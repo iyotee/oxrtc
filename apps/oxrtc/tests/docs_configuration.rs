@@ -273,3 +273,18 @@ fn every_example_parses_without_a_warning() {
     }
     assert!(examples >= 8, "an example per section: {examples}");
 }
+
+#[test]
+fn the_other_pages_examples_parse_without_a_warning() {
+    for page in [&["README.md"][..], &["docs", "SECURITY.md"], &["docs", "OUTPUTS.md"], &["docs", "BROWSERS.md"]] {
+        let text = workspace_file(page);
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find("```yaml\n") {
+            let body = &rest[start + 8..];
+            let end = body.find("```").expect("a closed example");
+            let (_, said) = parse(&body[..end]).unwrap_or_else(|e| panic!("{page:?}: {e}: {}", &body[..end]));
+            assert!(said.is_empty(), "{page:?}: {said:?} in {}", &body[..end]);
+            rest = &body[end + 3..];
+        }
+    }
+}
