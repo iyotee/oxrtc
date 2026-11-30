@@ -236,7 +236,12 @@ A viewer's offer for `?src=<name>`, in go2rtc's three forms:
 
 - `Content-Type: application/sdp` (or none): WHEP (RFC 9725). `201`, the
   answer in the body, **`Location: /api/webrtc/<id>`** (the session) and
-  `Accept-Patch: application/trickle-ice-sdpfrag`.
+  `Accept-Patch: application/trickle-ice-sdpfrag`. Behind a reverse proxy
+  that serves the API under a path and says so in `X-Forwarded-Prefix`
+  (`/oxrtc`), the `Location` is under it, `/oxrtc/api/webrtc/<id>`
+  (**oxrtc only**; [SECURITY.md](SECURITY.md)). A prefix that is not a plain
+  absolute path (segments of `A-Z a-z 0-9 - . _ ~`, no `.` or `..`, 128 bytes
+  at most), or two of them, is not used.
 - `application/json` `{"type": "offer", "sdp": "..."}`: `200`
   `{"type": "answer", "sdp": "..."}` (Home Assistant).
 - `application/x-www-form-urlencoded` with the offer base64 in `data`:

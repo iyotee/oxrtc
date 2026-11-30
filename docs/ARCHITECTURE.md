@@ -435,7 +435,8 @@ picks one:
   is added or removed in the same call.
 
 **The session resource** (`resource.rs`, R45, D23). Each answered offer is a
-resource, `Location: /api/webrtc/<id>`, `<id>` being 128 random bits in hex
+resource, `Location: /api/webrtc/<id>` (under the path a reverse proxy names
+in `X-Forwarded-Prefix`, `resource::forwarded_prefix`, D52), `<id>` being 128 random bits in hex
 (`getrandom`) that the registry maps to the session (`Registry::by_resource`,
 filled at `register`, emptied at `retire`). `PATCH` (`WebRtcServer::trickle`)
 reads an `application/trickle-ice-sdpfrag` body (`parse_fragment`: its

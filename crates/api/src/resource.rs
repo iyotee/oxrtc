@@ -4,7 +4,7 @@
 //! the same connection limits per address as the offer itself.
 
 use axum::extract::{Path, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::ApiState;
@@ -14,9 +14,37 @@ use crate::routes::{MAX_BODY_BYTES, Reply, text};
 /// The media type of a `PATCH` body.
 pub const TRICKLE_CONTENT_TYPE: &str = "application/trickle-ice-sdpfrag";
 
-/// The path of the resource of session `id`, as `Location` gives it.
-pub(crate) fn location(id: &str) -> String {
-    format!("/api/webrtc/{id}")
+/// The longest prefix `X-Forwarded-Prefix` may give.
+const MAX_PREFIX_BYTES: usize = 128;
+
+/// The path under which a reverse proxy serves this API, from the
+/// `X-Forwarded-Prefix` it sets (`/oxrtc` for `https://host/oxrtc/api/...`),
+/// so that the `Location` of an answer names the session where the client
+/// can reach it. One header, an absolute path of `A-Z a-z 0-9 - . _ ~` in
+/// segments that are neither empty nor `.` nor `..`, at most 128 bytes, a
+/// trailing `/` left out; anything else, or none, is no prefix. The header
+/// only shapes the answer to the request that carries it.
+pub(crate) fn forwarded_prefix(headers: &HeaderMap) -> String {
+    let mut values = headers.get_all("x-forwarded-prefix").iter();
+    let (Some(value), None) = (values.next(), values.next()) else { return String::new() };
+    let Ok(prefix) = value.to_str() else { return String::new() };
+    let prefix = prefix.trim();
+    let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
+    let segments_fine = prefix.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && segment.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+        })
+    });
+    if segments_fine && prefix.len() <= MAX_PREFIX_BYTES { prefix.to_owned() } else { String::new() }
+}
+
+/// The path of the resource of session `id`, as `Location` gives it, under
+/// the proxy's `prefix` (empty without one).
+pub(crate) fn location(prefix: &str, id: &str) -> String {
+    format!("{prefix}/api/webrtc/{id}")
 }
 
 /// An id shaped like one this server makes: anything else cannot name a
@@ -93,11 +121,11 @@ pub(crate) async fn delete(State(state): State<ApiState>, Path(id): Path<String>
 
 /// The headers of a `201` answer to an offer: its media type, the resource of
 /// the session, and what that resource takes.
-pub(crate) fn created(answer: crate::backend::Answered) -> Response {
+pub(crate) fn created(answer: crate::backend::Answered, prefix: &str) -> Response {
     Response::builder()
         .status(StatusCode::CREATED)
         .header(header::CONTENT_TYPE, "application/sdp")
-        .header(header::LOCATION, location(&answer.resource))
+        .header(header::LOCATION, location(prefix, &answer.resource))
         .header("Accept-Patch", TRICKLE_CONTENT_TYPE)
         .body(axum::body::Body::from(answer.sdp))
         .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "response").into_response())

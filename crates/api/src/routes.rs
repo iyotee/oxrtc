@@ -308,9 +308,9 @@ impl OfferForm {
 
     /// The answer in the offer's form; the session's resource named in every
     /// form (oxrtc only: go2rtc names none).
-    fn answer(self, answered: crate::backend::Answered) -> Response {
+    fn answer(self, answered: crate::backend::Answered, prefix: &str) -> Response {
         let (kind, body) = match self {
-            Self::Sdp => return crate::resource::created(answered),
+            Self::Sdp => return crate::resource::created(answered, prefix),
             Self::Json => ("application/json", serde_json::json!({"type": "answer", "sdp": answered.sdp}).to_string()),
             Self::Form => (
                 "application/x-www-form-urlencoded",
@@ -320,7 +320,7 @@ impl OfferForm {
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, kind)
-            .header(header::LOCATION, crate::resource::location(&answered.resource))
+            .header(header::LOCATION, crate::resource::location(prefix, &answered.resource))
             .header("Accept-Patch", crate::resource::TRICKLE_CONTENT_TYPE)
             .body(axum::body::Body::from(body))
             .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "response").into_response())
@@ -335,13 +335,14 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     // A header that is not text is left out, as one that is absent.
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let form = OfferForm::of(request.headers());
+    let prefix = crate::resource::forwarded_prefix(request.headers());
     let body = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
         .await
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
     match answerer.answer(stream, offer, remote, user_agent).await {
-        Ok(answer) => Ok(form.answer(answer)),
+        Ok(answer) => Ok(form.answer(answer, &prefix)),
         Err(error) => Err(refused_offer(&state, &name, &error)),
     }
 }
