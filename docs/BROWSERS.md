@@ -1,0 +1,66 @@
+# Codecs by browser
+
+What a viewer gets depends on two things: the codecs of the camera (and of the
+stream's other sources) and what the reader says it decodes. oxrtc never reads
+a `User-Agent` to decide: a WebRTC offer lists the browser's codecs, an MSE
+request carries the list its `MediaSource.isTypeSupported` accepted, and the
+web interface's player detects what the browser has before it picks a mode.
+From those, oxrtc gives each reader the **first source of the stream whose
+codecs it takes** - the camera's own picture when it can, a transcode only
+for a reader that cannot - and starts nothing for nothing.
+
+Each line below says whether it was **measured** here (on the owner's PC:
+Windows 11, RTX 4080, headless and headed Chromium browsers, headless
+Firefox) or **read** from go2rtc's player and the browsers' documentation;
+nothing was run on a Mac, an iPhone or a Chromecast.
+
+## The camera's codec, through each output
+
+| Camera sends | WebRTC | MSE (`/api/ws`) | MP4 over HTTP | HLS | RTSP | Motion JPEG, `frame.jpeg` |
+|---|---|---|---|---|---|---|
+| H.264 | as is | as is | as is | as is (MPEG-TS or fMP4) | as is | encoded by one shared FFmpeg |
+| H.265 | as is to a browser whose offer takes the camera's profile, tier and level; else the stream's next source without H.265 (an `ffmpeg:#video=h264` source); a stream with no such source sends its H.265 anyway | the same rule, read from the list's `hvc1`/`hev1` strings | as is | as is | as is | encoded by one shared FFmpeg |
+| Motion JPEG (a webcam) | needs an `ffmpeg:<stream>#video=h264` source | needs one too | needs one too | needs one too | as is (RTP/JPEG) | the camera's own pictures, untouched |
+| AAC sound | needs an `ffmpeg:<stream>#audio=opus` source | as is | as is | as is | as is | - |
+| G.711 (PCMA, PCMU) sound | as is when the browser offers that codec at the camera's rate; else `ffmpeg:<stream>#audio=opus`, made inside oxrtc with no FFmpeg | as FLAC, packed by oxrtc | as FLAC with `mp4=flac` | as FLAC with `mp4=flac` (fMP4) | as is | - |
+| L16 (PCM) sound | `ffmpeg:<stream>#audio=opus`, made inside oxrtc | as FLAC | as FLAC with `mp4=flac` | as FLAC with `mp4=flac` | as is | - |
+| Opus sound | as is | as is | with `mp4=all` | with `mp4=all` (fMP4) | as is | - |
+
+The usual stream for browsers is therefore the camera, an H.264 transcode and
+an Opus one ([SOURCES.md](SOURCES.md), "Several sources, one stream"): a
+browser that decodes the camera's H.265 gets it with no FFmpeg running.
+
+## By browser
+
+| Browser | WebRTC | MSE | MP4 (`<video src>`) | HLS | MJPEG | Checked |
+|---|---|---|---|---|---|---|
+| Chrome 136 and later, desktop | H.264, H.265 (Main and Main 10 up to level 6.0), Opus, G.711 | H.264, H.265 where the GPU decodes it, AAC, Opus, FLAC | H.264, H.265, AAC, FLAC, Opus | through hls.js (the web player reads HLS over MSE) | yes | WebRTC measured (Chrome 157: H.265 from libx265 720p and an XM camera at 2304x1296, no FFmpeg started); the rest read |
+| Edge, desktop | H.264 only (Edge 157 offers no H.265 for WebRTC, headed or headless), Opus, G.711 | H.264, H.265 (`hvc1`, `hev1` listed on this PC), AAC, Opus, FLAC | H.264, AAC, FLAC: 4.0 s played in 4.0 s | Edge's own HLS plays nothing (`DEMUXER_ERROR_COULD_NOT_PARSE`, go2rtc's too); hls.js 1.7.4 plays fMP4 and MPEG-TS, 0.3 s behind the camera; dash.js 5.3.0 plays DASH | yes | measured, Edge 157 and 158 headless, go2rtc's player and the web player |
+| Firefox, desktop | H.264, Opus, G.711 | H.264, AAC, Opus, FLAC (no H.265: the transcode) | H.264, AAC | through hls.js | yes | measured: Motion JPEG in Firefox 159 headless; the rest read |
+| Chrome, Android | as Chrome desktop | as Chrome desktop | as Chrome desktop | through hls.js | yes | read |
+| Safari 17.1 and later (macOS, iPadOS, iOS) | H.264, Opus, G.711; H.265 from Safari 18 | `ManagedMediaSource`: H.264, H.265, AAC, FLAC (go2rtc's player drops `opus` for Safari) | no: Safari plays no endless MP4 (`frame.mp4`, with its length, shows) | native HLS: MPEG-TS and fMP4 | yes | read, not run |
+| Safari on iPhone before iOS 17.1 | H.264, Opus, G.711 | none | no | native HLS | yes | read, not run |
+| Home Assistant (core `go2rtc` integration) | the dashboard's browser, as its row above, the offer relayed by Home Assistant over `/api/ws` | - | - | - | stills from `frame.jpeg` | measured with its client library `go2rtc-client` 0.4.0: H.264 and Opus, 146 pictures and 256 sound packets in 5 s; Home Assistant itself not run |
+
+Two limits of browsers, the same in front of go2rtc:
+
+- **MSE and long groups of pictures.** go2rtc's player keeps 5 s of MSE buffer
+  and trims it at each append; a camera whose keyframes are more than 5 s
+  apart does not play in its `mse` mode, from either server (measured). It
+  plays over WebRTC, which the player tries first. oxrtc's own player trims
+  only what is more than 30 s behind the playhead, down to 15 s, so a 6 s
+  group is not cut (read from its code, not measured with such a camera).
+- **H.265 over WebRTC** needs a browser that offers it at the camera's level;
+  a camera above it (or Main 10 to a Main-only browser) gets the stream's H.264
+  source, which is why the H.264 transcode stays in the stream. go2rtc sends
+  every H.265 it has and starts the transcode beside it; MediaMTX checks no
+  level.
+
+## The web interface's player
+
+`/stream.html?src=<name>` tries WebRTC, then MSE (`MediaSource` or
+`ManagedMediaSource`, with the codecs it accepts), then HLS (over MSE through
+hls.js where MSE exists, native where only HLS exists), then MJPEG, each until
+its first picture, and shows the mode it plays; `mode=` forces one. Measured in
+headless Edge on the release build: each mode forced and advancing, the
+fall-back as features are taken away, a phone's width in dark mode.

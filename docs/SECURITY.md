@@ -1,0 +1,133 @@
+# Security
+
+This page is for whoever runs oxrtc: what is reachable by default, what to set
+before exposing it, and what oxrtc does about the threats a camera gateway
+faces. The full model - assets, adversaries, every threat with its control
+and the test that proves it - is [THREAT_MODEL.md](THREAT_MODEL.md).
+
+A camera gateway holds the cameras' passwords and sits on the network where
+the cameras live: a gateway that can be made to run a command is a way into
+that network. oxrtc's rule is that **no request, from any address, can run a
+program or read a file**, and that nothing that changes the server is open
+until the configuration file says so.
+
+## What is open by default
+
+| Listener | Default | Who reaches it | What protects it |
+|---|---|---|---|
+| HTTP API and web interface (`api.listen`) | `127.0.0.1:1984`: this machine only | local programs | a credential on **every** request, loopback included; oxrtc refuses to start without one unless `api.allow_unauthenticated: true` says otherwise |
+| RTSP server (`rtsp.listen`) | `127.0.0.1:8554`: this machine only | local programs (a recorder, FFmpeg) | **nothing by default**: set `rtsp.username` and `rtsp.password` to ask every reader, loopback included |
+| WebRTC media (`webrtc.listen`) | `:8555` UDP and TCP, every interface | anyone on the network | only sessions made through the authenticated API use it; media is encrypted (DTLS-SRTP); a TCP connection no session claims within 10 s is closed |
+| HLS and DASH session routes (`/api/hls/...`) | on the API's address | whoever holds a session's id | the id: 128 random bits handed out only by an authenticated request, gone with the session (5 s without a request), never logged |
+
+go2rtc 1.9.15, by comparison, listens on `:1984` and `:8554` on every
+interface, asks no credential of a caller on loopback (measured: a wrong
+password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
+`expr:` sources that run commands through its API.
+
+## Before exposing it
+
+1. **Set a long random `api.password`** (and `api.token` for programs). The
+   web interface needs `api.username` and `api.password`: a browser page
+   cannot send a bearer token.
+2. **Put TLS in front.** oxrtc has no TLS listener: on a network you do not
+   trust, serve the API through a reverse proxy with HTTPS (below) and keep
+   `api.listen` on loopback. Basic authentication over plain HTTP gives the
+   password to anyone on the path.
+3. **Protect RTSP before it leaves loopback**: `rtsp.username` and
+   `rtsp.password` (Digest or Basic; Digest never sends the password).
+   Leave `rtsp.local_auth` at `true`, so that a local process - or a web
+   backend tricked into a request (SSRF) - needs it too.
+4. **Leave the `api.allow_*` switches off** unless you need them:
+   `allow_config_read` hands out the file with every credential in it,
+   `allow_config_write` lets the API rewrite it (never `api.allow_*`, the
+   authentication switches nor `ffmpeg:`), `allow_restart` and `allow_exit`
+   let the API stop the server. `allow_stream_changes` (on, because openIVR
+   and Home Assistant add their cameras through it) can be turned off when the
+   file is the only source of streams.
+5. **Leave `api.origin` empty.** It refuses a page of another site that would
+   use the credential the browser holds for oxrtc (a WebSocket, a form posted
+   to `/api/restart`). `"*"` removes that guard; behind a reverse proxy, pass
+   the browser's `Host` on instead.
+6. **Open the WebRTC port, and only it,** to viewers outside the LAN (UDP and
+   TCP 8555), or give them a TURN server (`webrtc.ice_servers`). The API need
+   not be reachable by them directly.
+7. **Keep the file private** (`chmod 600`, the service's own user): it holds
+   the cameras' and the API's passwords. oxrtc never writes it unless
+   `api.allow_config_write` says so, and then with the file's own permissions.
+8. **On Linux keep `oxrtc-exec` beside `oxrtc`**: FFmpeg then runs confined
+   (below). Without it oxrtc says so at start and runs FFmpeg unconfined.
+9. **Run as an unprivileged user.** oxrtc needs no privilege; bind ports
+   above 1024 or let the proxy hold 443.
+10. **Check certificates where the network is not yours**: an `rtsps` camera
+    with `#verify`; an `https` webcam is verified unless its source says
+    `#insecure`.
+
+A configuration for a server reached from the LAN, the API behind a proxy:
+
+```yaml
+api:
+  listen: "127.0.0.1:1984"
+  username: "admin"
+  password: "a long random password"
+  allow_stream_changes: false
+rtsp:
+  listen: ":8554"
+  username: "recorder"
+  password: "another long random password"
+webrtc:
+  listen: ":8555"
+  candidates: ["192.168.1.20"]
+```
+
+## Behind a reverse proxy
+
+The proxy terminates TLS, passes the browser's `Host` on (so that the
+cross-site rule recognises the server's own pages) and carries the WebSocket
+upgrade. oxrtc pings every WebSocket every 20 s.
+
+    # nginx
+    location /oxrtc/ {
+        proxy_pass http://127.0.0.1:1984/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
+    }
+
+    # Caddy 2 (passes Host and the upgrade on by default)
+    nvr.example.net {
+        handle_path /oxrtc/* {
+            reverse_proxy 127.0.0.1:1984
+        }
+    }
+
+A proxy that cannot pass `Host` on sets `api.origin: "*"`, the credential
+then being the only guard.
+
+## What oxrtc does about it
+
+| Threat | oxrtc | go2rtc 1.9.15 |
+|---|---|---|
+| A local process or an SSRF reaching the API | a credential on every request, loopback included | loopback trusted unless `api.local_auth: true` |
+| A source that runs a command | none exists: `exec:`, `echo:`, `expr:` refused; `ffmpeg:` names templates of the file, never arguments; FFmpeg runs from an argument vector, never a shell | `exec:`, `echo:`, `expr:` through the API (its `allow_paths` and `modules` restrict them) |
+| The API changing the server | every route that does is off until the file allows it (`api.allow_*`), except stream changes | every route open to a caller it lets in, unless `api.allow_paths` narrows them |
+| A page of another site using the browser's credential | refused (`403`) for the WebSocket and every change; a `GET` of another site never sets a stream | checked on the WebSocket alone; its `POST` routes take another site's form (measured) |
+| The web interface framed or scripted by another page | Content-Security-Policy with this server's scripts only, `X-Frame-Options: SAMEORIGIN`, `nosniff`; every text shown as text | none of the three headers (measured) |
+| Credentials in logs and answers | every source shown as `rtsp://***@host/...`: in the log, `/api/streams`, errors, the web interface; TURN credentials and the API's never logged | sources masked in `/api/streams` |
+| A compromised FFmpeg (a hostile camera's stream exploiting a decoder) | on Linux, through `oxrtc-exec`: killed with oxrtc even on `SIGKILL`, no new privileges, 4 GiB of address space, no file written, Landlock read-only to the system's libraries (not the configuration, not oxrtc's environment); on Windows a job object that dies with oxrtc | an ordinary child process, which outlives a killed go2rtc |
+| A camera or a viewer exhausting memory | every queue, buffer, map and connection count bounded, each with a test: a frame 8 MiB, a viewer's queue 2 s or 8 MiB, a recorder's 10 s or 32 MiB, one budget for every HTTP and WebSocket reader (`api.output_memory`) | no budget for its RTSP readers (measured) |
+| A flood of connections | 256 API connections (128 per address), 256 RTSP (128 per address), 64 WebRTC sessions (32 per address), 128 WebSockets (64 per address), 64 HLS sessions (16 per address); request heads within 10 s; FFmpeg processes 64 | no head deadline on RTSP, no ping on a WebSocket (a silent one stays open: measured), no cap on FFmpeg processes |
+| Malformed input from a camera or a client | no panic on input (the workspace denies `unwrap`, `expect`, indexing); every parser of network input fuzzed, with a property test over the same harness | - |
+
+Not covered (THREAT_MODEL.md says why): FFmpeg's network access (it can reach
+what oxrtc reaches), system-call filtering, Windows confinement beyond the job
+object, an `rtsps` camera without `#verify` against someone who can answer in
+its place. Release archives carry a SHA-256 sum and an SBOM, and are not
+signed.
+
+## Reporting a vulnerability
+
+Please report it privately through the repository's GitHub security advisories
+("Report a vulnerability" on the Security tab), not in a public issue.

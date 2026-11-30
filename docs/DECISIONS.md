@@ -4173,3 +4173,31 @@ the browser's events.
   being the first `Stream::specs` of its snapshot) and the editor leaves it out
   (`crates/api/tests/stream_mjpeg.rs` `the_transcode_is_listed_as_derived_and_the_own_sources_are_not`,
   which failed before; `review.mjs` `edit-after-mjpeg-keeps-the-transcode-out`).
+
+## D51 - The operator's documents are pages of `docs/`, each held to the code by a test (2026-11-30)
+
+M5 F9. go2rtc 1.9.15 documents itself in its README and 80 `README.md`
+files beside its modules (`internal/*/README.md`, read in the refs clone);
+no test reads them, and its `openapi.yaml` lives on its web site, not in the
+server. MediaMTX 1.21.3 has 88 pages under `docs/` and an `openapi.yaml`
+under `api/`; linters behind a build tag check that every link and anchor
+of the pages exists (`internal/linters/docslinks`), that their numbering has
+no gap (`docsorder`) and that the sample `mediamtx.yml` writes no
+`yes`/`no` booleans (`linters/conf`); no test holds the OpenAPI file or the
+pages to the routes or the keys the code reads.
+
+oxrtc's are pages of `docs/` by the question a newcomer asks - CONFIGURATION,
+SOURCES, OUTPUTS, API, BROWSERS, SECURITY - beside the contracts that were
+there (COMPATIBILITY, PARITY, THREAT_MODEL), and the README says what it is,
+how to start it, and what it does against go2rtc and MediaMTX with the bench's
+numbers, lost rows included. Every page that names a key, a route, a scheme
+or a default is held to the code both ways by a test that runs in `cargo
+test` (ARCHITECTURE, "The documents and their tests"): a key the parser
+accepts and the page does not list fails, and so does a key listed and gone,
+a default other than the crate's constant, a route the router serves and the
+page does not list, an example a driver refuses; and every relative link and
+anchor of the pages exists (MediaMTX's linter's check, here in the default
+test run rather than behind a tag). Pages that carry measurements (BROWSERS)
+or advice (SECURITY) say on each line whether it was measured here or read.
+The pages and the README are rewritten at the end of each milestone, never
+ahead of the code (ROADMAP F9).
