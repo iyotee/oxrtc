@@ -66,8 +66,17 @@ fn setup(limits: HlsLimits) -> (axum::Router, Arc<Hub>) {
         "live",
         Script { interval: Duration::from_millis(40), keyframe_every: 25, ..Script::tracks(vec![h264()], 100_000) },
     );
+    // H.264 and AAC in turn, a frame every 20 ms, a keyframe every 25 pictures.
+    factory.add(
+        "live_sound",
+        Script {
+            interval: Duration::from_millis(20),
+            keyframe_every: 25,
+            ..Script::tracks(vec![h264(), aac()], 100_000)
+        },
+    );
     let hub = hub(factory);
-    for name in ["video", "cam", "few", "changes", "long", "stalls", "live"] {
+    for name in ["video", "cam", "few", "changes", "long", "stalls", "live", "live_sound"] {
         hub.upsert(name, &[&format!("fake:{name}")]).unwrap();
     }
     let state = ApiState::new(hub.clone(), "1.9.15", auth()).with_hls_limits(limits);

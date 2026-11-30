@@ -307,12 +307,13 @@ async fn media_playlist(State(state): State<ApiState>, request: Request) -> Repl
             // much, and hls.js starts at its keyframe - where, answered as the
             // first segment completed, it started in that segment and read it
             // whole from its keyframe first (a 6.4 s group of pictures: 0.4 s
-            // more behind the camera for as long as it played, F6P).
+            // more behind the camera for as long as it played, F6P) - for
+            // MPEG-TS with sound, only when that keyframe's part holds sound
+            // (`Window::first_playlist_ready`, the F6P review).
             let low_latency = session.low_latency;
-            let first = |s: &super::session::Shared| {
-                s.window.last_segment().is_some()
-                    && (!low_latency || s.window.open_media() >= s.window.part_hold_back())
-            };
+            let sound_first =
+                session.kind == Kind::Ts && session.read(|s| s.codecs.as_ref().is_some_and(|c| c.len() > 1));
+            let first = |s: &super::session::Shared| s.window.first_playlist_ready(low_latency, sound_first);
             wait_for(&state, remote, &session, FIRST_WAIT.min(state.hls.limits.max_wait), first).await?;
         }
     }

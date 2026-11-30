@@ -341,3 +341,41 @@ fn a_late_keyframe_after_a_close_at_its_target_still_starts_its_segment() {
     let held: usize = window.segment(1).unwrap().iter().map(Bytes::len).sum();
     assert_eq!(held, 25 * 10 + 2 * 3);
 }
+
+/// The first playlist of an MPEG-TS session with sound (F6P review): hls.js
+/// starts at the open segment's keyframe only when that keyframe's part holds
+/// sound - a camera that sends its sound a few frames at a time leaves the
+/// first 80 ms part without any, and hls.js, which builds its buffers from the
+/// first piece it reads, then had no sound buffer. Without sound in it the
+/// playlist is answered before the parts reach `PART-HOLD-BACK`, and hls.js
+/// starts in the complete segment.
+#[test]
+fn the_first_ts_playlist_waits_for_a_keyframe_part_with_sound_or_starts_in_the_complete_segment() {
+    let wall = SystemTime::UNIX_EPOCH;
+    for sound_in_first_part in [true, false] {
+        let mut window = Window::new(Settings::default());
+        window.new_init(true, None);
+        let mut answers = Vec::new();
+        for n in 0..40u64 {
+            let at = ms(n * 40);
+            window.push(vec![Bytes::from(vec![b'v'; 10])], true, n % 25 == 0, at, None, wall);
+            // The sound: with every picture, or (a few frames at a time) none
+            // until 120 ms into each segment.
+            let late = n % 25 < 3;
+            if sound_in_first_part || !late {
+                window.push(vec![Bytes::from_static(b"snd")], false, true, at + ms(5), None, wall);
+            }
+            answers.push((n, window.first_playlist_ready(true, true), window.first_playlist_ready(true, false)));
+        }
+        // The first segment completes with picture 25 (1 s).
+        let ts: Vec<u64> = answers.iter().filter(|a| a.1).map(|a| a.0).collect();
+        let fmp4: Vec<u64> = answers.iter().filter(|a| a.2).map(|a| a.0).collect();
+        assert_eq!(fmp4.first(), Some(&31), "fMP4: once the open segment holds 0.2 s of parts (three of 80 ms)");
+        if sound_in_first_part {
+            assert_eq!(ts, fmp4, "sound in the keyframe's part: TS starts there too");
+        } else {
+            assert_eq!(ts.first(), Some(&27), "no sound in it: answered at once, the complete segment first");
+            assert!(!ts.contains(&31), "never once the parts reach the hold back: {ts:?}");
+        }
+    }
+}

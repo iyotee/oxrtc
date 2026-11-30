@@ -3677,6 +3677,28 @@ probed: failed before, pictures 56 to 105 one tick apart), and `gaps.rs`
 `one_track_s_gap_while_another_goes_on_is_kept`, `a_slow_camera_s_pictures_keep_their_times` and
 `a_track_late_from_inside_a_closed_gap_opens_it_again`, which failed before.
 
+**Amended 2026-11-30 (F6P review): the first Low-Latency MPEG-TS playlist of a camera with sound starts
+hls.js where the sound is.** hls.js 1.7.4 builds its buffers from the first parts it reads, and a TS part
+names no track it holds no frame of (its remuxer writes an init segment of the tracks it has samples of,
+and the sound found later has no buffer: `bufferAppendError`, fatal). A camera that sends its sound a
+few frames a packet (FFmpeg's RTP muxer sends five AAC frames a packet, 320 ms at 16 kHz: every
+transcoded sound, and the real-path camera of the tests) has its sound of a segment's first 80 ms come
+after that part is closed: on the real path (`f6p-review-work/ts_key_part_sound.py`, go2rtc 1.9.15 and
+FFmpeg 8.0.1 as a camera, AAC 16 and 8 kHz, 20 s each) 0 keyframe parts of 41 held sound, 44 % of all
+parts did. Since the first playlist waited for the open segment to hold `PART-HOLD-BACK` of parts
+(aed4802), hls.js started at that keyframe's part and had no sound buffer (three runs of three in headless
+Edge on 6cde622, before the lock was exclusive; the fMP4 form is not touched: its init segment names both
+tracks). Now, for MPEG-TS with sound, the first playlist waits for that hold back only when the open
+segment's first part holds sound; when it holds none it is answered as soon as that part is complete, so
+that hls.js starts in the complete segment, whose parts it reads at once, the sound among them
+(`Window::first_playlist_ready`). The cost is that segment: hls.js on oxrtc's MPEG-TS with sound plays
+from where it did before aed4802 (the review's numbers in F6P-review.md). go2rtc 1.9.15's MPEG-TS is
+refused by hls.js and MediaMTX 1.21.3's mpegts variant has no parts (6 s behind), so neither has the
+case. Proven by `apps/oxrtc/tests/hls.rs` `the_first_low_latency_ts_playlist_starts_hls_js_where_the_sound_is`
+(the start hls.js computes, read off three first playlists of the real-path camera; its part probed),
+which failed before (segment 1's first part, no sound), and `window_tests.rs`
+`the_first_ts_playlist_waits_for_a_keyframe_part_with_sound_or_starts_in_the_complete_segment`.
+
 ## D48 - The rest of go2rtc's API: go2rtc's version on `GET /api`, oxrtc's beside it; what changes the server is off until the file allows it (2026-11-24)
 
 M5 F7: the routes Home Assistant's go2rtc integration (`go2rtc-client` 0.4.0), the WebRTC

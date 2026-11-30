@@ -91,6 +91,30 @@ async fn the_first_low_latency_playlist_holds_its_hold_back_past_a_keyframe() {
     }
 }
 
+/// The first Low-Latency playlist of a session with sound in every part
+/// starts hls.js at the open segment's keyframe in both containers (F6P);
+/// the MPEG-TS one only because that keyframe's part holds sound - hls.js
+/// builds its buffers from the first piece it reads, and started at a TS part
+/// with none, three hls.js sessions of six had no sound buffer
+/// (`bufferAppendError`) or stalled and ran 15 to 24 s behind (the F6P
+/// review; a camera that sends its sound a few frames at a time:
+/// `Window::first_playlist_ready` and its unit tests).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_playlist_with_sound_starts_at_a_keyframe_whose_part_holds_sound() {
+    let (router, _hub) = setup(HlsLimits::default());
+    for query in ["src=live_sound", "src=live_sound&mp4"] {
+        let master = get(&router, &format!("/api/stream.m3u8?{query}"), true).await.text();
+        let text = get(&router, &format!("/api/{}", master.lines().last().unwrap()), false).await.text();
+        let after_segments = text.rsplit_once("#EXTINF:").map(|(_, rest)| rest).unwrap_or_default();
+        let open: f64 = after_segments
+            .lines()
+            .filter_map(|l| l.strip_prefix("#EXT-X-PART:DURATION="))
+            .map(|l| l.split(',').next().unwrap().parse::<f64>().unwrap())
+            .sum();
+        assert!(open >= 0.2, "{query}: the open segment holds {open} s: {text}");
+    }
+}
+
 /// A camera nobody read, with 6.4 s groups of pictures (the owner's): its
 /// first DASH manifest waits past the 10 s a first HLS playlist waits, for a
 /// segment and the margin more than the one being played (F6P) - answered at

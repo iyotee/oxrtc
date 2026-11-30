@@ -318,3 +318,83 @@ async fn a_camera_whose_sound_drops_out_keeps_its_pictures_in_time() {
     camera.stop().await;
     assert!(app.shutdown().await);
 }
+
+/// Where hls.js starts on a Low-Latency playlist: `PART-HOLD-BACK` behind the
+/// newest part, from the first part (the keyframe's, `INDEPENDENT=YES`) of the
+/// segment that holds that point - its number, whether it is the one being
+/// written (listed after the last `EXTINF`), and that first part's URI.
+fn hls_js_start(playlist: &str) -> (u64, bool, String) {
+    let hold_back: f64 = playlist
+        .split("PART-HOLD-BACK=")
+        .nth(1)
+        .and_then(|rest| rest.split([',', '\n']).next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    // Each segment: its start, its end, its first part's URI, whether open.
+    let mut listed: Vec<(f64, f64, Option<String>, bool)> = Vec::new();
+    let mut at = 0.0;
+    let mut current: Option<(f64, f64, Option<String>)> = None;
+    for line in playlist.lines() {
+        if let Some(part) = line.strip_prefix("#EXT-X-PART:DURATION=") {
+            let duration: f64 = part.split(',').next().unwrap().parse().unwrap();
+            let uri = part.split("URI=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+            let segment = current.get_or_insert((at, at, Some(uri)));
+            segment.1 += duration;
+        } else if let Some(extinf) = line.strip_prefix("#EXTINF:") {
+            let extinf: f64 = extinf.trim_end_matches(',').parse().unwrap();
+            let first = current.take().and_then(|c| c.2);
+            listed.push((at, at + extinf, first, false));
+            at += extinf;
+        }
+    }
+    if let Some((start, end, first)) = current {
+        listed.push((start, end, first, true));
+    }
+    let edge = listed.last().unwrap().1;
+    let target = (edge - hold_back).max(0.0);
+    let (index, segment) = listed.iter().enumerate().rfind(|(_, s)| s.0 <= target + 1e-6).unwrap();
+    let first_msn: u64 =
+        playlist.split("#EXT-X-MEDIA-SEQUENCE:").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+    (first_msn + index as u64, segment.3, segment.2.clone().unwrap_or_default())
+}
+
+/// The first Low-Latency MPEG-TS playlist of a camera with sound starts
+/// hls.js where it finds the sound (the F6P review): hls.js builds its
+/// buffers from the first part it reads, and a TS part names no track it
+/// holds no frame of. The camera's FFmpeg sends five AAC frames a packet, so
+/// the sound of a segment's first 80 ms comes after its part is closed: the
+/// keyframe's part holds the picture alone. Answered once the segment being
+/// written held `PART-HOLD-BACK` of parts (F6P), the playlist started hls.js
+/// at that part, and hls.js 1.7.4 in headless Edge had no sound buffer
+/// (`bufferAppendError`, three runs of three) - now it starts in the
+/// complete segment, read whole at once, or at a keyframe's part with sound.
+#[tokio::test]
+async fn the_first_low_latency_ts_playlist_starts_hls_js_where_the_sound_is() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let camera = FakeCamera::start_with_aac(&tools).await;
+    let app = App::start(&parse(&config(&tools, &camera, "")).unwrap().0, None).await.unwrap();
+    let api = app.addresses().api;
+    let dir = temp_dir("hls-aac-first");
+    for run in 0..3 {
+        let master = get(api, "/api/stream.m3u8?src=aac").await.text();
+        let media = master.lines().last().unwrap().to_owned();
+        let playlist = get(api, &format!("/api/{media}")).await.text();
+        let (msn, open, first) = hls_js_start(&playlist);
+        if !open {
+            continue;
+        }
+        let part = get(api, &format!("/api/hls/{first}")).await;
+        assert_eq!(part.status, 200, "{first}");
+        let path = dir.join(format!("{run}.ts"));
+        std::fs::write(&path, &part.body).unwrap();
+        let sound = sound_packets(&tools, path.to_str().unwrap()).await;
+        assert!(
+            !sound.is_empty(),
+            "run {run}: hls.js starts at segment {msn}'s first part, which holds no sound: {playlist}"
+        );
+    }
+    remove_dir(&dir).await;
+    camera.stop().await;
+    assert!(app.shutdown().await);
+}

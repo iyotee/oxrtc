@@ -36,6 +36,39 @@ impl Window {
         self.open.iter().flat_map(|s| &s.parts).map(|p| p.duration).sum()
     }
 
+    /// Whether a session's first media playlist can be answered: a complete
+    /// segment (a player that reads no part finds nothing to play in one
+    /// without), and for a Low-Latency player the segment being written
+    /// holding `PART-HOLD-BACK` of parts, so that hls.js, which starts that
+    /// far behind the newest part and from the keyframe before, starts at its
+    /// keyframe (F6P). With `sound_first` (MPEG-TS with sound: hls.js builds
+    /// its buffers from the first parts it reads, and a TS part names no track
+    /// it holds no frame of) only when that segment's first part holds sound;
+    /// when it holds none (a camera whose sound comes a few frames a packet:
+    /// FFmpeg's five, every keyframe's part on the real path), at once, before
+    /// the parts reach `PART-HOLD-BACK`, so that hls.js starts in the complete
+    /// segment and reads its parts, the sound among them, at once (F6P review:
+    /// three runs of three without a sound buffer before, none after). A first
+    /// request that comes once the parts are past it waits for the next
+    /// segment, within the first playlist's bound.
+    pub(crate) fn first_playlist_ready(&self, low_latency: bool, sound_first: bool) -> bool {
+        if self.last_segment().is_none() {
+            return false;
+        }
+        if !low_latency {
+            return true;
+        }
+        let held = self.open_media() >= self.part_hold_back();
+        if !sound_first {
+            return held;
+        }
+        match self.open.as_ref().and_then(|open| open.parts.first()) {
+            None => false,
+            Some(first) if first.other.is_empty() => !held,
+            Some(_) => held,
+        }
+    }
+
     /// The media of the complete segments, together.
     pub(crate) fn complete(&self) -> Duration {
         self.done.iter().map(|s| s.duration).sum()
