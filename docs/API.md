@@ -38,7 +38,9 @@ With `api.origin: "*"` every answer carries `Access-Control-Allow-Origin: *`
 (with go2rtc's `Access-Control-Allow-Methods` and `-Headers`), so a page of
 another origin reads the API with a credential of its own, and a CORS
 preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204`
-without a credential (D54).
+without a credential (D54). A WHEP answer's `Location`, `Accept-Patch`
+and `ETag` are exposed to such a page and `If-Match` is allowed, so that it
+trickles and ends its session as MediaMTX's reader does (D55).
 
 ## What every request shares
 

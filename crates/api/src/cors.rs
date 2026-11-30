@@ -17,7 +17,7 @@
 //! own credentials (a browser sends neither cookies nor a kept Basic
 //! credential to read an answer allowed to `*`): what guards the API is still
 //! the credential the page itself must hold. Any other `api.origin` adds
-//! nothing.
+//! nothing. A WHEP answer's own headers are exposed to the page (D55).
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -27,11 +27,16 @@ use axum::response::{IntoResponse, Response};
 use crate::ApiState;
 use crate::ws::OriginPolicy;
 
-/// go2rtc's three headers, its values.
-const HEADERS: [(header::HeaderName, &str); 3] = [
+/// go2rtc's three headers, and what a WHEP reader of another origin needs
+/// besides, as MediaMTX 1.21.3 gives it (D55): `If-Match` allowed (its reader
+/// sends it with a trickle `PATCH`) and the answer's `Location`,
+/// `Accept-Patch` and `ETag` exposed (a page reads none of them otherwise,
+/// so it could neither trickle nor end its session).
+const HEADERS: [(header::HeaderName, &str); 4] = [
     (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
     (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-    (header::ACCESS_CONTROL_ALLOW_HEADERS, "Authorization, Content-Type"),
+    (header::ACCESS_CONTROL_ALLOW_HEADERS, "Authorization, Content-Type, If-Match"),
+    (header::ACCESS_CONTROL_EXPOSE_HEADERS, "Location, Accept-Patch, ETag"),
 ];
 
 /// How long a browser may keep a preflight's answer, in seconds.

@@ -94,3 +94,63 @@ async fn without_any_origin_nothing_is_added_and_a_preflight_meets_authenticatio
         assert_eq!(preflight.status, StatusCode::UNAUTHORIZED, "{policy:?}");
     }
 }
+
+#[tokio::test]
+async fn with_any_origin_a_page_reads_a_whep_answer_s_location_and_may_trickle_with_if_match() {
+    // MediaMTX 1.21.3 exposes Location (and its other WHEP headers) to a page
+    // of another origin and allows If-Match, which its own reader sends with
+    // a trickle PATCH; without them such a page reads a null Location and can
+    // neither trickle nor end its session (D55).
+    let answerer = FakeAnswerer::new(Ok("v=0\r\nanswer".into()));
+    let api = Api::build(|s| s.with_ws_origin(OriginPolicy::Any).with_webrtc(answerer.clone()));
+    api.factory.add("cam1", Script::video(oxrtc_core::Codec::H264, 0));
+    api.call(Method::PUT, "/api/streams?name=cam&src=fake:cam1").await;
+    let answer = api
+        .send_with(
+            Method::POST,
+            "/api/webrtc?src=cam",
+            b"v=0\r\n".to_vec(),
+            Some(&basic(USER, PASS)),
+            &[(header::ORIGIN, PAGE), (header::CONTENT_TYPE, b"application/sdp")],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CREATED);
+    assert!(answer.headers.contains_key(header::LOCATION));
+    let exposed: Vec<String> = answer
+        .headers
+        .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .split(',')
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect();
+    for name in ["location", "accept-patch", "etag"] {
+        assert!(exposed.iter().any(|e| e == name), "{name} exposed: {exposed:?}");
+    }
+    let preflight = api
+        .send_with(
+            Method::OPTIONS,
+            "/api/webrtc/0123456789abcdef0123456789abcdef",
+            Vec::new(),
+            None,
+            &[
+                (header::ORIGIN, PAGE),
+                (header::ACCESS_CONTROL_REQUEST_METHOD, b"PATCH"),
+                (header::ACCESS_CONTROL_REQUEST_HEADERS, b"content-type,if-match"),
+            ],
+        )
+        .await;
+    assert_eq!(preflight.status, StatusCode::NO_CONTENT);
+    let allowed = preflight.headers[header::ACCESS_CONTROL_ALLOW_HEADERS].to_str().unwrap().to_ascii_lowercase();
+    for name in ["authorization", "content-type", "if-match"] {
+        assert!(allowed.split(',').any(|a| a.trim() == name), "{name} allowed: {allowed}");
+    }
+}
+
+#[tokio::test]
+async fn without_any_origin_nothing_is_exposed() {
+    let api = Api::build(|s| s.with_ws_origin(OriginPolicy::SameHost));
+    let reply =
+        api.send_with(Method::GET, "/api", Vec::new(), Some(&basic(USER, PASS)), &[(header::ORIGIN, PAGE)]).await;
+    assert!(!reply.headers.contains_key(header::ACCESS_CONTROL_EXPOSE_HEADERS));
+}

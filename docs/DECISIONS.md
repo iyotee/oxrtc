@@ -4356,3 +4356,40 @@ the guard `api.origin: "*"` already named.
 before the change; nothing added under the other two policies. On the release
 build, the Advanced Camera Card's `go2rtc` provider in headless Edge: no CORS
 error, the stream played in WebRTC and MSE (CLIENTS report).
+
+## D55 - Under `api.origin: "*"`, a WHEP answer's headers exposed to the page and `If-Match` allowed (2026-11-30)
+
+**Context.** The review of M5's real clients (CLIENTS-review report): D54
+gave go2rtc's three `Access-Control-Allow-*` headers, which let a page of
+another origin post a WHEP offer and read the answer's body, but a browser
+hands a cross-origin page only the "safelisted" headers of an answer unless
+`Access-Control-Expose-Headers` names more. A WHEP reader on such a page
+(MediaMTX's reader page, a dashboard's player) read `Location` as `null`:
+measured in headless Edge 158 on the release build of `0cbe6f7` under
+`api.origin: "*"` (`clients-review-work/cors-whep.mjs`), the offer was
+answered `201` and the peer connection connected, but the page could neither
+send its trickled candidates (`PATCH` to the session) nor end the session
+(`DELETE`), the consumer staying until ICE timed out. Its `PATCH` with
+`If-Match: *` (MediaMTX's reader sends one) would also fail the preflight:
+`If-Match` was not among the allowed headers.
+
+**What the others do (measured, 2026-11-30, the same page).** MediaMTX 1.21.3
+(its defaults, `webrtcAllowOrigins: ['*']`) answers its WHEP offer with
+`Access-Control-Expose-Headers: ETag, ID, Accept-Patch, Link, Location` and
+allows `Authorization, Content-Type, If-Match`: the page read
+`/cam1/whep/<uuid>` and its `PATCH` was `204`. go2rtc 1.9.15 under
+`api.origin: "*"` answers `201` with no `Location` at all: a page has no
+session to name.
+
+**Decision.** Under `api.origin: "*"`, every answer also carries
+`Access-Control-Expose-Headers: Location, Accept-Patch, ETag` (the headers
+oxrtc sends that a client reads: the WHEP session, its trickle media type,
+the web interface's tag), and `If-Match` joins the allowed headers. Any other
+`api.origin` adds nothing, as before. Nothing new is readable that the page
+did not create itself with its own credential.
+
+**Proof.** `crates/api/tests/cors.rs`
+`with_any_origin_a_page_reads_a_whep_answer_s_location_and_may_trickle_with_if_match`
+failed before; `without_any_origin_nothing_is_exposed`. On the release build
+with the fix, the same page: `Location` read, `PATCH` `204`, `DELETE` `200`,
+`GET /api/streams` lists no consumer after it.

@@ -786,7 +786,12 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   (measured). The Advanced Camera Card's `go2rtc` provider (v8.2.0) reads
   `GET /api/streams?src=<stream>&video=all&audio=all` from the dashboard's
   page: without the headers Edge blocked it (`blocked by CORS policy`, CLIENTS
-  report), with them it reads it, as from go2rtc.
+  report), with them it reads it, as from go2rtc. A WHEP reader on a page of
+  another origin also reads the answer's `Location`, `Accept-Patch` and
+  `ETag` (`Access-Control-Expose-Headers`) and may send `If-Match` with its
+  trickle `PATCH`, as MediaMTX 1.21.3 allows (D55): without them such a page
+  read a null `Location` and could neither trickle nor end its session
+  (go2rtc 1.9.15 exposes nothing and names no session).
 
   or serve the dashboard and oxrtc under one origin through a reverse proxy
   that passes the browser's `Host` on (the nginx and Caddy lines above). Any
