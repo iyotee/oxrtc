@@ -235,3 +235,48 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Any bytes: a `Host`, a NUL, an `If-None-Match`.
+    #[test]
+    fn web_headers_random_bytes(data in prop::collection::vec(any::<u8>(), 0..200)) {
+        prop_assert_eq!(web_headers(&data), Ok(()));
+    }
+
+    /// Hosts and tag lists as clients write them, and as an attacker would.
+    #[test]
+    fn web_headers_as_written(
+        host in prop_oneof![
+            Just("127.0.0.1:1984".to_owned()),
+            Just("[::1]:1984".to_owned()),
+            "[a-z0-9.:\\[\\]-]{0,40}",
+            "[ -~]{0,40}",
+        ],
+        tags in prop::collection::vec(prop_oneof![
+            Just(crate::web::tag_of(b"oxrtc")),
+            Just(format!("W/{}", crate::web::tag_of(b"oxrtc"))),
+            Just(format!("W/W/{}", crate::web::tag_of(b"oxrtc"))),
+            Just("*".to_owned()),
+            Just("W/*".to_owned()),
+            "[ -~]{0,20}",
+        ], 0..4),
+    ) {
+        let data = format!("{host}\0{}", tags.join(", "));
+        prop_assert_eq!(web_headers(data.as_bytes()), Ok(()));
+    }
+}
+
+/// The committed seeds of the fuzz target pass.
+#[test]
+fn web_headers_seeds_pass() {
+    let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/web_headers");
+    let mut replayed = 0;
+    for entry in std::fs::read_dir(&seeds).unwrap() {
+        let data = std::fs::read(entry.unwrap().path()).unwrap();
+        assert_eq!(web_headers(&data), Ok(()));
+        replayed += 1;
+    }
+    assert!(replayed >= 3, "only {replayed} seeds under {}", seeds.display());
+}

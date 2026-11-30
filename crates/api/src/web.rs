@@ -106,7 +106,7 @@ pub(crate) fn content_security_policy(headers: &HeaderMap) -> String {
 }
 
 /// FNV-1a over the bytes: the file's `ETag`.
-fn tag_of(body: &[u8]) -> String {
+pub(crate) fn tag_of(body: &[u8]) -> String {
     let hash = body
         .iter()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3));
@@ -114,14 +114,14 @@ fn tag_of(body: &[u8]) -> String {
 }
 
 /// Whether `If-None-Match` names `tag` (or `*`).
-fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
+pub(crate) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
     headers
         .get_all(header::IF_NONE_MATCH)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
-        .map(|v| v.trim().trim_start_matches("W/"))
-        .any(|v| v == tag || v == "*")
+        .map(str::trim)
+        .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == tag)
 }
 
 fn serve(asset: Asset, headers: &HeaderMap) -> Response {

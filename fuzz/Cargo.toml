@@ -207,3 +207,10 @@ path = "fuzz_targets/config_text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "web_headers"
+path = "fuzz_targets/web_headers.rs"
+test = false
+doc = false
+bench = false

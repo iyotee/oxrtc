@@ -305,3 +305,56 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Any `Host` and `If-None-Match` (the bytes before and after the first
+/// NUL) through the web interface's headers (D50): the policy keeps its
+/// eleven directives in printable ASCII, names a WebSocket origin only as
+/// `ws://<host> wss://<host>` of the request's own `Host` when that is a
+/// plain authority (no quote, space, semicolon or comma of it ever in the
+/// policy), and a tag is answered `304` exactly when the header lists it
+/// (strong or weak) or `*`.
+pub fn web_headers(data: &[u8]) -> Result<(), String> {
+    use axum::http::{HeaderMap, HeaderValue, header};
+    let (host, listed) = match data.iter().position(|b| *b == 0) {
+        Some(at) => (data.get(..at).unwrap_or_default(), data.get(at + 1..).unwrap_or_default()),
+        None => (data, &[][..]),
+    };
+    let mut headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_bytes(host) {
+        headers.insert(header::HOST, value);
+    }
+    if let Ok(value) = HeaderValue::from_bytes(listed) {
+        headers.insert(header::IF_NONE_MATCH, value);
+    }
+    let policy = crate::web::content_security_policy(&headers);
+    if policy.matches("; ").count() != 10 || policy.matches(';').count() != 10 {
+        return Err(format!("a policy of other directives: {policy}"));
+    }
+    if !policy.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+        return Err(format!("a policy with a byte a header cannot hold: {policy:?}"));
+    }
+    let connect = policy.split("; ").find(|d| d.starts_with("connect-src ")).ok_or("no connect-src")?;
+    let named: Vec<&str> = connect.split(' ').skip(2).collect();
+    match named.as_slice() {
+        [] => {}
+        [ws, wss] => {
+            let given = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
+            let plain =
+                given.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+            if *ws != format!("ws://{given}") || *wss != format!("wss://{given}") || !plain || given.is_empty() {
+                return Err(format!("a WebSocket origin that is not the plain Host {given:?}: {connect}"));
+            }
+        }
+        _ => return Err(format!("connect-src names more: {connect}")),
+    }
+    let tag = crate::web::tag_of(b"oxrtc");
+    let expected = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| {
+        v.split(',')
+            .map(str::trim)
+            .any(|entry| entry == "*" || entry == tag || entry.strip_prefix("W/") == Some(tag.as_str()))
+    });
+    if crate::web::not_modified(&headers, &tag) != expected {
+        return Err(format!("If-None-Match {listed:?} read otherwise than it lists"));
+    }
+    Ok(())
+}
