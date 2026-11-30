@@ -20,10 +20,24 @@ async fn a_camera_that_stalls_keeps_its_part_target_and_hold_back() {
         let query = if form == "mp4" { "src=stalls&mp4" } else { "src=stalls" };
         let master = get(&router, &format!("/api/stream.m3u8?{query}"), true).await.text();
         let media = format!("/api/{}", master.lines().last().unwrap());
+        let sequence = |text: &str| -> u64 {
+            text.lines().find_map(|l| l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:")).unwrap().parse().unwrap()
+        };
+        // 2.4 s of pictures, 3 s of nothing, then a picture every 40 ms again:
+        // the segments to 6.0 s and the one after the stall are complete 7 s
+        // after the camera started. Read for 8 s, and on to 12 s while that
+        // segment is not listed yet (a loaded machine starts the camera late:
+        // the full workspace once saw 0.88 s of it at 8 s).
+        let moved_on = |text: &str| text.matches("#EXTINF:").count() + sequence(text) as usize >= 4;
         let started = Instant::now();
-        let mut seen = Vec::new();
-        while started.elapsed() < Duration::from_secs(8) {
+        let mut seen: Vec<String> = Vec::new();
+        loop {
             seen.push(get(&router, &media, false).await.text());
+            let elapsed = started.elapsed();
+            let done = seen.last().is_some_and(|text| moved_on(text));
+            if elapsed >= Duration::from_secs(12) || (elapsed >= Duration::from_secs(8) && done) {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         for text in &seen {
@@ -38,13 +52,8 @@ async fn a_camera_that_stalls_keeps_its_part_target_and_hold_back() {
                 assert!(duration < 1.5, "{form}: the gap is in no segment: {extinf}");
             }
         }
-        let sequence = |text: &str| -> u64 {
-            text.lines().find_map(|l| l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:")).unwrap().parse().unwrap()
-        };
-        // 2.4 s of pictures, 3 s of nothing, 2.6 s more in the test's 8 s:
-        // the segments to 6.0 s and the one after the stall are complete.
         let last = seen.last().unwrap();
-        assert!(last.matches("#EXTINF:").count() + sequence(last) as usize >= 4, "{form}: it moved on: {last}");
+        assert!(moved_on(last), "{form}: it moved on: {last}");
     }
 }
 
