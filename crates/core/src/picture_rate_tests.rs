@@ -21,6 +21,48 @@ fn dated(gaps: &[u64]) -> PictureRate {
     rate
 }
 
+/// The owner's 30-a-second webcam (camera_5) as one of its connections
+/// opened on 2026-11-30, each picture dated as it arrived (ms): handed over
+/// slowly for the first 0.2 s, then at its rate.
+const OPENING_THIRTY: [f64; 40] = [
+    94.86, 65.33, 34.69, 31.18, 31.55, 30.64, 21.25, 16.41, 20.51, 13.43, 25.08, 27.53, 37.23, 24.62, 41.58, 31.32,
+    39.57, 31.81, 32.48, 29.21, 36.79, 38.6, 9.64, 54.99, 32.57, 30.15, 38.55, 32.7, 24.16, 43.16, 32.42, 27.98, 50.52,
+    19.2, 33.57, 32.99, 38.96, 30.8, 32.91, 22.39,
+];
+
+#[test]
+fn a_webcams_rate_is_believed_once_its_connection_has_opened() {
+    // Its first three gaps read 15.4 a second, and the first transcode of
+    // the webcam was told that rate: x264 coded twice the bits it was given
+    // (RC4 of round 2: 3719 kbit/s with 1800 imposed).
+    let (mut rate, mut now) = (PictureRate::default(), 0.0);
+    rate.picture(0, CLOCK);
+    let mut told = None;
+    for (n, gap) in OPENING_THIRTY.iter().enumerate() {
+        now += gap;
+        rate.picture((now * 90.0) as i64, CLOCK);
+        if n == 2 {
+            let first = rate.rate_interval().map(|d| 1.0 / d.as_secs_f64());
+            assert!(first.is_some_and(|r| (r - 15.4).abs() < 0.1), "{first:?}");
+        }
+        if now < 1000.0 {
+            assert!(!rate.settled(), "{now} ms");
+        } else if told.is_none() {
+            assert!(rate.settled(), "{now} ms");
+            told = rate.rate_interval();
+        }
+    }
+    assert_eq!(told, thirtieth(), "a second in, its newest gaps read 29.7 a second: 30");
+    // A new connection opens again, the rate read before it is kept.
+    rate.restart();
+    rate.picture((now * 90.0) as i64 + 900_000, CLOCK);
+    assert!(rate.settled());
+    // A camera of one picture a second has shown a second at its first gap.
+    assert!(!stepped(&[]).settled());
+    assert!(stepped(&[90_000]).settled());
+    assert!(!stepped(&[89_999]).settled());
+}
+
 #[test]
 fn the_pace_of_pictures_is_told_after_three_gaps_and_follows_a_change() {
     let (mut rate, mut now) = (PictureRate::default(), 100_000);

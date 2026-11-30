@@ -27,7 +27,7 @@
 
 use std::time::Duration;
 
-use oxrtc_core::Subscription;
+use oxrtc_core::{Codec, MediaKind, Subscription, TrackInfo};
 use tokio::time::Instant;
 
 /// Longest wait for the pace of a transcode's pictures: three gaps of a
@@ -80,10 +80,22 @@ fn reader_timeout(query: &str, default: Duration) -> Duration {
 /// The pace of `sub`'s pictures, waited for at most `limit` when it is not
 /// known yet. The subscription is not read meanwhile: what its source sends
 /// stays in its queue for `PLAY`.
-pub(crate) async fn pace_within(sub: &mut Subscription, limit: Duration) -> Option<Duration> {
+///
+/// A Motion JPEG track (the first video track of `tracks`) is told its grid, else its rate
+/// (`sdp.rs` `framerate`), and that rate is waited for once its source's
+/// connection has shown a second of pictures
+/// ([`Subscription::picture_rate_settled`]): a webcam over HTTP hands its
+/// first pictures over at half its rate while its connection opens, and the
+/// first transcode of a webcam nothing held was told 15.4 pictures a second
+/// of the owner's 30 and coded twice the bits it was given (RC4 of round 2,
+/// measured again on 2026-11-30).
+pub(crate) async fn pace_within(sub: &mut Subscription, limit: Duration, tracks: &[TrackInfo]) -> Option<Duration> {
+    let jpeg = tracks.iter().find(|t| t.kind == MediaKind::Video).is_some_and(|t| t.codec == Codec::Jpeg);
     let deadline = Instant::now() + limit;
     loop {
-        if let Some(pace) = sub.picture_interval() {
+        let told = !jpeg
+            || (sub.picture_rate_settled() && (sub.picture_grid().is_some() || sub.picture_rate_interval().is_some()));
+        if let Some(pace) = sub.picture_interval().filter(|_| told) {
             return Some(pace);
         }
         if Instant::now() >= deadline {

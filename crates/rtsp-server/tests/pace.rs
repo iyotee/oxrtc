@@ -219,3 +219,47 @@ async fn ffmpeg_reads_the_pace_of_a_coded_camera_without_guessing() {
     let read = out.trim().split_once('/').and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
     assert!(read.is_some_and(|r| (r - 10.0).abs() < 0.05), "FFmpeg read {out:?} where the relay said ten a second");
 }
+
+/// The owner's 30-a-second webcam (camera_5) as a connection to it opened on
+/// 2026-11-30, the gaps between its pictures as they arrived (ms), then its
+/// rate's gaps over and over.
+const OPENING_THIRTY: [u64; 16] = [95, 65, 35, 31, 32, 31, 21, 16, 21, 13, 25, 28, 37, 25, 42, 31];
+const THEN_THIRTY: [u64; 15] = [40, 32, 32, 29, 37, 39, 10, 55, 33, 30, 39, 33, 24, 43, 32];
+
+/// The first transcode of a Motion JPEG webcam nothing held is told the
+/// rate the webcam sends, not the rate its connection opened at: the first
+/// three gaps of the owner's 30-a-second webcam read 15.4 a second, and its
+/// transcode was told that (`a=framerate:15.437`) and coded 3529 kbit/s with
+/// 1800 imposed for as long as it ran (oxrtc's release build on his webcam,
+/// 2026-11-30; RC4 of round 2: 3719). Its answer now waits for a second of
+/// the webcam's pictures.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_transcode_of_a_webcam_is_told_its_rate_not_its_opening() {
+    let factory = Arc::new(Factory::default());
+    let mut sinks = factory.handoff("cam", vec![(MediaKind::Video, Codec::Jpeg)]);
+    let hub = hub(factory);
+    hub.upsert("cam", &["handoff:cam"]).unwrap();
+    let server = start(hub, config()).await;
+    let publisher = tokio::spawn(async move {
+        let sink = sinks.recv().await.unwrap();
+        sink.set_tracks(vec![oxrtc_core::TrackInfo::video(Codec::Jpeg)]).unwrap();
+        let picture = Bytes::from_static(include_bytes!("data/pil420.jpg"));
+        let opened = tokio::time::Instant::now();
+        let mut at = 0;
+        for gap in OPENING_THIRTY.iter().chain(THEN_THIRTY.iter().cycle()) {
+            // Dated as it arrives, as a webcam over HTTP is.
+            if sink.publish(Frame::new(0, i64::try_from(at * 90).unwrap(), true, picture.clone())).is_err()
+                || at > 20_000
+            {
+                break;
+            }
+            at += gap;
+            tokio::time::sleep_until(opened + Duration::from_millis(at)).await;
+        }
+    });
+    let (sdp, took) = described(&server, TRANSCODE).await;
+    let said = rate_said(&sdp).unwrap_or_else(|| panic!("no rate said to the transcode: {sdp}"));
+    assert!((said - 30.0).abs() < 1.5, "{sdp}");
+    assert!(took >= Duration::from_millis(900) && took < Duration::from_secs(3), "{took:?}");
+    publisher.abort();
+}

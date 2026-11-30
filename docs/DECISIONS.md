@@ -2322,6 +2322,36 @@ recorder. Tests that failed before: `picture_rate_tests.rs`
 `sdp_tests.rs` `a_webcam_is_announced_at_its_rate_however_fast` (its burst
 case).
 
+**M4 fix round 2, 2026-11-30: a webcam's rate is read once its connection has
+opened.** The "fresh connection's first windows" above were what RC4 of the
+full bench's round 2 measured: ten viewers asking for a webcam nothing held,
+its transcode started with its source and was told the rate of the source's
+first three gaps. The owner's 30-a-second webcam hands its first pictures over
+at about half its rate while its connection opens (five openings measured on
+2026-11-30 at the relay's place, gaps as they arrived: 95, 65 and 35 ms for
+the first three, 15.3 to 15.4 a second; camera_11, 25 a second: 13.4 and 20.1;
+fifteen gaps read 29.1 and 24.0 to 26.6, the whole connection 29.5 to 29.9 and
+24.9 to 25.0). On oxrtc's release build of `189b3e3` reading his webcam cold
+with openIVR's live template and `#bitrate=1800k`, the transcode's H.264 said
+15.437 pictures a second in its timing (`a=framerate:15.437`) and carried
+3529 kbit/s for 40 s; read warm (the source held 20 s first) 1882. RC4 read
+3719 and 7052 kbit/s with 1800 and 4000 imposed, and the webcams' FFmpeg CPU
+rows were lost. A Motion JPEG track's rate is now waited for until a
+connection of its source has shown a second of pictures
+(`picture_rate.rs` `RATE_SETTLE`, `PictureRate::settled`, kept from then on;
+`pace.rs` `pace_within`): a second in, the newest fifteen gaps of a fast
+webcam are its own, and a slow one (one picture a second) has shown that
+second at its first gap, so its wait does not change; coded tracks are not
+held longer. The first picture of a cold webcam transcode comes about 0.8 s
+later; a webcam held by openIVR's recorder is never cold. Measured after the
+change on the same webcams, cold: 29.644 pictures a second in the transcode's
+timing and 1850 kbit/s (1800 imposed), camera_11 25 and 4047 (4000). Tests
+that failed before: `picture_rate_tests.rs`
+`a_webcams_rate_is_believed_once_its_connection_has_opened` (the recorded
+opening; its first three gaps read 15.4) and `tests/pace.rs`
+`the_first_transcode_of_a_webcam_is_told_its_rate_not_its_opening` (said
+`a=framerate:15.385` before).
+
 ## D37 - The sound of a G.711 camera is transcoded in process; libopus is linked, through a safe wrapper (2026-11-20)
 
 W5 (R33). Every camera with a microphone cost one FFmpeg (about 80 MiB and a

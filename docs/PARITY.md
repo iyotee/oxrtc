@@ -226,6 +226,19 @@ lost to tied; RC5's freezes, L01's sound concealed and B06's frames dropped from
 tied. B03's tree RSS mean and RC5's two recorder rates went from tied to lost, B04's frames
 presented from tied to tied behind.
 
+M4 fix round 2 (2026-11-30, the report in openIVR's `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-fix-2.md`):
+**RC4's webcam rows** had two causes. oxrtc's first transcode of a webcam nothing held was told the rate of
+the webcam's first three gaps, which its connection opens at half its rate (the owner's camera_5: 95, 65 and
+35 ms, 15.4 a second of its 30), and coded twice the bits it was given for as long as it ran (3529 kbit/s of
+1800 cold on the release build, 1882 warm); the rate is now waited for until a second of pictures (D36
+amended; cold after the fix 1850 of 1800, camera_11 4047 of 4000). And go2rtc's transcodes sent 24 and 26
+kbit/s of the 1800 and 4000 imposed: not at equal bitrate, so by the owner's rule of 2026-11-24 the bench now
+leaves a contender under 80 % of the most sent (capped at the rate imposed) out of a camera's transcode
+verdicts (`bench/equal_bits.py`, D29 amended). Round 2 read again with that rule, no run changed: 129 won,
+156 tied, 2 tied behind, 7 lost, 49 without verdict (RC4 camera_5 and camera_12 without verdict, camera_11's
+CPU tied with MediaMTX and per picture won, RC5 camera_5 won, RC1 camera_2 from won to without verdict:
+go2rtc and MediaMTX sent two thirds of oxrtc's 4587 of 4600).
+
 The full bench of 2026-11-23 (round 1; openIVR `results_bench/history/2026-11-23/`,
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
 oxrtc in its default mode): the D29 count **352 rows, 106 won, 185 tied, 4 tied

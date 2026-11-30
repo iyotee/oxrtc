@@ -61,6 +61,16 @@ const WHOLE_RATE_SPREAD: f64 = 2.0;
 /// left only the short gaps, read as 23226 pictures a second (W6 review).
 const PAUSE_MEANS: u128 = 4;
 
+/// How long a connection must have shown pictures before the rate of dates
+/// on no grid is believed ([`PictureRate::settled`]): a second. A webcam over
+/// HTTP hands its first pictures over slowly while its connection opens (the
+/// owner's 30-a-second webcam, five openings measured on 2026-11-30: 95, 65
+/// and 35 ms for the first three gaps, 15.4 a second, then 30), and the first
+/// transcode of a webcam nothing held was told that rate: x264 coded twice
+/// the bits it was given for as long as it ran (RC4 of round 2, 3719 kbit/s
+/// with 1800 imposed). A second in, the newest gaps are the camera's own.
+pub const RATE_SETTLE: Duration = Duration::from_secs(1);
+
 /// The fastest rate read from dates on no grid that is a camera's
 /// ([`PictureRate::rate_interval`]): 120 pictures a second. A faster one is
 /// the network's, pictures that arrived together (a burst as a connection
@@ -107,6 +117,11 @@ pub(crate) struct PictureRate {
     seen: usize,
     /// Where the next gap goes.
     next: usize,
+    /// The ticks the gaps of the current connection span, up to
+    /// [`RATE_SETTLE`].
+    span: u64,
+    /// A connection has shown [`RATE_SETTLE`] of pictures: kept from then on.
+    settled: bool,
 }
 
 impl PictureRate {
@@ -135,11 +150,24 @@ impl PictureRate {
         self.next = (self.next + 1) % RATE_WINDOW;
         self.seen = (self.seen + 1).min(RATE_WINDOW);
         self.latest = Some((at, 0));
+        let settle = crate::timeline::ticks(RATE_SETTLE, clock);
+        self.span = self.span.saturating_add(step).min(u64::try_from(settle).unwrap_or(u64::MAX));
+        self.settled |= i64::try_from(self.span).is_ok_and(|span| span >= settle);
     }
 
-    /// A new connection: its first picture follows none of its own.
+    /// A new connection: its first picture follows none of its own, and its
+    /// first gaps are its opening's.
     pub(crate) fn restart(&mut self) {
         self.latest = None;
+        self.span = 0;
+    }
+
+    /// Whether a connection has shown pictures for [`RATE_SETTLE`]: the rate
+    /// of dates on no grid ([`Self::rate_interval`]) is the camera's from
+    /// then on, not its connection's opening. What the first transcode of a
+    /// Motion JPEG camera waits for before it is told a rate.
+    pub(crate) fn settled(&self) -> bool {
+        self.settled
     }
 
     /// The gaps seen, once there are [`RATE_GAPS`] of them.

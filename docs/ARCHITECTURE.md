@@ -342,7 +342,13 @@ counted (`pace.rs`; the timeout is the source's `#timeout=`, else the
 `ffmpeg.timeout` template, which the binary hands the server as
 `RtspServerConfig::transcode_timeout`): its FFmpeg encodes at the rate that answer says, and with none
 said x264 is told 90000 pictures a second - half the bits on the owner's
-H.265 cameras (D36). An `https` connection that ends with no TLS `close_notify` ends the
+H.265 cameras (D36). For a Motion JPEG track that pace is its rate once a
+connection of the source has shown a second of pictures (`RATE_SETTLE`,
+`PictureRate::settled`): a webcam over HTTP hands its first pictures over at
+half its rate while its connection opens (the owner's 30-a-second webcam:
+15.4 a second from its first three gaps), and the first transcode of a webcam
+nothing held was told that rate and coded twice the bits it was given (D36,
+M4 fix round 2). An `https` connection that ends with no TLS `close_notify` ends the
 data, as in Go (`eof.rs`): small cameras end a body with no length by closing
 their socket.
 

@@ -327,6 +327,13 @@ impl Channel {
         self.lock().picture_rate.rate_interval()
     }
 
+    /// Whether a connection of its video track's source has shown pictures
+    /// long enough for their rate to be the camera's
+    /// ([`PictureRate::settled`]).
+    pub(crate) fn picture_rate_settled(&self) -> bool {
+        self.lock().picture_rate.settled()
+    }
+
     /// The grid its video track's pictures are dated on, when they are
     /// ([`PictureRate::grid`]).
     pub(crate) fn picture_grid(&self) -> Option<Duration> {

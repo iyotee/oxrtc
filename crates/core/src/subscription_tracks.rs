@@ -33,6 +33,15 @@ impl Subscription {
         self.video_channel().and_then(Channel::picture_rate_interval)
     }
 
+    /// Whether a connection of that source has shown its pictures for
+    /// [`crate::picture_rate::RATE_SETTLE`]: before it, the rate of dates on
+    /// no grid ([`Self::picture_rate_interval`]) is the connection's opening,
+    /// not the camera's (a webcam over HTTP hands its first pictures over at
+    /// half its rate). `false` with no video.
+    pub fn picture_rate_settled(&self) -> bool {
+        self.video_channel().is_some_and(Channel::picture_rate_settled)
+    }
+
     /// The grid those pictures are dated on, when they are: the greatest
     /// step every gap between two of them is a whole number of (40 ms for a
     /// camera that stamps 25 slots a second, whether it fills each or one in
