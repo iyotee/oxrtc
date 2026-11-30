@@ -198,13 +198,41 @@ configuration file names what it may do.
 
 ## The bench (the other half of the goal)
 
-Scoreboard of the full bench of 2026-11-23 (round 1; openIVR `results_bench/`,
+Scoreboard of the full bench of 2026-11-24 to 2026-11-30 (round 2; openIVR `results_bench/`,
+go2rtc 1.9.15, oxrtc 0.2.0 at `7ccd91f`, MediaMTX 1.21.3, six repetitions A B B A,
+oxrtc in its default mode, every transcode held to the same bitrate, the owner's NVR stopped):
+the D29 count **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict**; the
+stress rows apart (B05, B06; D35) 26: 12 won, 7 tied, 1 tied behind, 2 lost, 4 without verdict;
+the live-mode sessions apart 90: 36, 31, 2, 6, 15. The rows still lost or tied behind, go2rtc /
+oxrtc / MediaMTX (mean +/- the 95 % half-width):
+
+| Scenario | Row | go2rtc / oxrtc / MediaMTX | Class |
+|---|---|---|---|
+| RC4 | camera_5: its FFmpeg children's CPU (% of one core) | 9.01 +/- 0.83 / 13.5 +/- 0.5 / 13.2 +/- 1.1 | lost (go2rtc); go2rtc's viewers received 23.9 kbit/s of the 1800 imposed in all six runs, oxrtc's 3719, MediaMTX's 1261; per picture no difference (4.52 / 5.01 / 6.54 ms) |
+| RC4 | camera_11: its FFmpeg children's CPU | 9.14 +/- 1.31 / 15.4 +/- 1.6 / 14.5 +/- 2.1 | lost (go2rtc); 26.5 / 7052 / 4001 kbit/s of 4000 imposed; per picture no difference (go2rtc, oxrtc) |
+| RC5 | camera_1, camera_2: recorder frames read per s | 14.22 / 14.30 / 14.52; 14.28 / 14.29 / 14.62 | lost (MediaMTX), 2 rows; the cameras make 14.3 a second, MediaMTX's recorder reads more than that |
+| RC5 | frames dropped by the browser per viewer | 1.42 +/- 0.94 / 14.8 +/- 3.4 / 13.6 +/- 4.7 | lost (go2rtc), as in round 1 (the XM cameras' late keyframes); live mode 1.37 / 18.5 / 23.7, its freezes 1.86 / 14.2 / 3.24 |
+| B03 | server tree RSS (mean); FFmpeg children's RSS while every transcode runs (MiB) | 1092 / 1519 / 2785; 1085 / 1549 / 2836 | lost (go2rtc), 2 rows; B03's CPU rows won (682 against 824 and 864 % of a core while every transcode runs) |
+| B07 | server tree RSS (mean); FFmpeg children's RSS while every transcode runs (MiB) | 1280 / 1438; 1232 / 1371 (MediaMTX not run) | lost (go2rtc), 2 rows; B07's tree CPU (724 against 836) and CPU per delivered frame now won |
+| RC4 | camera_12: its FFmpeg children's CPU | 6.09 / 7.55 / 7.80 | tied behind (881 / 2497 / 924 kbit/s; per picture won) |
+| B04 | frames presented (fps); frames dropped (browser) | 11.34 / 10.49 / 10.86; 948 / 989 / 953 | tied behind, 2 rows |
+| B05 (stress) | frames presented (fps); frames dropped | 4.49 / 3.73 / 6.67; 1216 / 1685 / 382 | lost (MediaMTX), outside the count |
+| B05 (stress) | freezes (browser) | 59.7 / 68.1 / 49.7 | tied behind, outside the count |
+
+Since round 1: RC1 camera_5's FFmpeg CPU and CPU per picture, RC4's FFmpeg children's CPU, B07's
+tree CPU and CPU per delivered frame went from lost to won; RC4 camera_5's CPU per picture, RC5
+camera_1's longest gap, B07's frames dropped and tree RSS max, and L03's cold first frame from
+lost to tied; RC5's freezes, L01's sound concealed and B06's frames dropped from tied behind to
+tied. B03's tree RSS mean and RC5's two recorder rates went from tied to lost, B04's frames
+presented from tied to tied behind.
+
+The full bench of 2026-11-23 (round 1; openIVR `results_bench/history/2026-11-23/`,
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
 oxrtc in its default mode): the D29 count **352 rows, 106 won, 185 tied, 4 tied
 behind, 16 lost, 41 without verdict**; the stress rows apart (B05, B06; D35) 26: 14
 won, 4 tied, 2 tied behind, 2 lost, 4 without verdict. The previous session
-(2026-11-17, 3 repetitions) read 142 counted rows: 20, 92, 5, 14 and 11. The rows
-still lost or tied behind, go2rtc / oxrtc / MediaMTX (mean +/- the 95 % half-width):
+(2026-11-17, 3 repetitions) read 142 counted rows: 20, 92, 5, 14 and 11. Round 1's
+rows lost or tied behind, go2rtc / oxrtc / MediaMTX (mean +/- the 95 % half-width):
 
 | Scenario | Row | go2rtc / oxrtc / MediaMTX | Class |
 |---|---|---|---|
