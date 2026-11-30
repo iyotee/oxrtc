@@ -1,0 +1,423 @@
+# HTTP API
+
+Every route below is served on `api.listen` (`127.0.0.1:1984` by default).
+The surface is go2rtc 1.9.15's - its paths, its query parameters, its
+answers - so that go2rtc's clients (openIVR, Home Assistant's `go2rtc`
+integration, the WebRTC Camera card, go2rtc's own player) work unchanged;
+what oxrtc adds is marked **oxrtc only**. The same routes are described for
+programs in OpenAPI 3.1 at `GET /api/openapi.yaml`. Two tests hold this page
+to the server: `crates/api/tests/api_doc.rs` fails when a route of the router
+or of the OpenAPI file is missing here, or a route here is not answered or not
+in the OpenAPI file; `crates/api/tests/openapi.rs` holds the OpenAPI file to
+the router both ways. The wire details of each answer, measured against
+go2rtc, are in [COMPATIBILITY.md](COMPATIBILITY.md).
+
+## Authentication
+
+Every request needs the API's credential, **loopback included** (go2rtc lets
+any process of the machine in by default):
+
+- HTTP Basic with `api.username` and `api.password`;
+- or `Authorization: Bearer <api.token>`.
+
+A missing or wrong credential is `401` with `WWW-Authenticate: Basic`. A
+credential in the query string is not one (it would land in proxies' logs and
+browser history). With `api.allow_unauthenticated: true` and no credential
+configured, every request is taken, and the log says so at every start. The
+only routes read without the credential are an HLS or DASH session's own
+(`/api/hls/...`): they take the session's 128-bit id, which only an
+authenticated `stream.m3u8`, `stream.mpd` or `/api/ws` hands out.
+
+**Pages of other sites.** A request that may change the server (any method
+but `GET`, `HEAD` and `OPTIONS`) and the `/api/ws` handshake are refused
+`403` when they carry an `Origin` other than the request's own `Host`
+(`api.origin`, [CONFIGURATION.md](CONFIGURATION.md)); a `GET` sent by a page
+of another site (`Sec-Fetch-Site: cross-site` or `same-site`) never sets a
+stream from its `src`. A program that sends no `Origin` is not concerned.
+
+## What every request shares
+
+- **Errors** are `text/plain` with the reason (`stream not found`, `src is
+  required`, `disabled by configuration: set api.allow_restart: true in the
+  file to allow it`). A reason never carries a source's credential: every URL
+  in it is redacted (`rtsp://***@camera/...`).
+- **Bodies** are at most 64 KiB (`413`), the configuration file 1 MiB.
+- **Deadlines**: 10 s for most requests, 60 s for those that wait for a
+  source (`/api/webrtc`, `/api/preload`, the media routes' head), `408`
+  past it. A request's head must arrive within 10 s of its first byte; a
+  connection silent for 75 s is closed.
+- **Connections**: 256 at once, `api.max_connections_per_ip` (128) from one
+  address.
+- **Query**: at most 64 parameters (`400`).
+- **What changes the server** answers only as the file's `api.allow_*` keys
+  allow, `403` naming the key otherwise. No route can turn one on.
+- An unknown path is `404 not found`; a known path with another method `405`.
+
+## Application
+
+### `GET /api`
+
+Health and facts. `200` `application/json`:
+
+```json
+{
+  "version": "1.9.15+oxrtc.0.2.0",
+  "oxrtc_version": "0.2.0",
+  "host": "127.0.0.1:1984",
+  "config_path": "/etc/oxrtc/oxrtc.yaml",
+  "rtsp": {"listen": "127.0.0.1:8554"},
+  "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0},
+  "uptime_seconds": 3600,
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
+  "log": true,
+  "web_ui": true
+}
+```
+
+`version` is the go2rtc API this server answers with oxrtc's release as build
+metadata, which Home Assistant's client checks (`api.reported_version: oxrtc`
+makes it the release alone); **`oxrtc_version` is the release**: compare it,
+not `version`. `host` is the request's own `Host`. `output_memory`,
+`uptime_seconds`, `allow`, `log` and `web_ui` are oxrtc only.
+
+### `GET /api/openapi.yaml`
+
+This API in OpenAPI 3.1, its version filled in. `200` `application/yaml`.
+go2rtc publishes its own on its web site; its server answers `404` here.
+
+### `GET /api/schemes`
+
+The schemes a source may have here, sorted: `200`
+`["ffmpeg", "http", "https", "rtsp", "rtsps", "stream"]`. Home Assistant
+hands a camera over only when its source's scheme is listed.
+
+### `GET /api/log`
+
+The newest log lines (1 MiB), one JSON object a line (`application/jsonlines`):
+`level`, `time` (Unix milliseconds), `module`, the event's fields and
+`message`, every text redacted. go2rtc's `log.html` reads it. `501` when the
+binary keeps no log in memory.
+
+### `DELETE /api/log`
+
+Forgets the lines kept in memory (the process's own output is untouched):
+`200 OK`.
+
+### `POST /api/restart`
+
+**`api.allow_restart`** (`403` otherwise). The file is read and checked
+first: one the server would not start from is `400` with the reason and the
+server goes on. Then `200 OK`, and once the answer is written every listener
+stops and starts again from the file, in the same process (on Windows too,
+where go2rtc 1.9.15 answers `200` and does nothing). A restart that still
+cannot start (a port taken meanwhile) comes back on the configuration that
+ran. `501` where the binary takes no command.
+
+### `POST /api/exit`
+
+**`api.allow_exit`**. `?code=N`, 0 to 125 (`400 Code must be in the range
+[0, 125]` otherwise). `200 OK`, then the server stops as on a signal and the
+process ends with `N`.
+
+## Configuration
+
+### `GET /api/config`
+
+The file as written, comments and credentials included: `200`
+`application/yaml`. **`api.allow_config_read` or `api.allow_config_write`**
+(`403` otherwise; go2rtc answers every caller). `410` when the server runs
+without a file, `404` when it cannot be read.
+
+### `POST /api/config`
+
+**`api.allow_config_write`.** The body becomes the file, once oxrtc's own
+parser takes it: `400` with the key at fault, or when the API would have no
+credential; `403` when it changes `api.allow_*`, `api.allow_unauthenticated`,
+`rtsp.local_auth` or anything under `ffmpeg:` (what the API may do and what
+runs are edited by hand only); `409` when the file on disk does not parse;
+`413` over 1 MiB. Written to a temporary file with the file's permissions,
+synced, renamed over it. The running server is unchanged until
+`POST /api/restart`. **`?check`** (oxrtc only): the same checks, nothing
+written, `200 configuration is valid` - what the web interface's editor asks
+before it saves.
+
+### `PATCH /api/config`
+
+**`api.allow_config_write`.** go2rtc's merge of a YAML map into the file
+(maps merged key by key, anything else replaced), then the checks and the
+write of `POST`. The file is written again from the merged tree: its
+comments are lost, as go2rtc loses them. `400` when the body is not a map.
+
+## Streams
+
+### `GET /api/streams`
+
+Every stream: `200 {"<name>": StreamInfo, ...}`; `?src=<name>` one stream
+(`404 stream not found`). With `video`, `audio` or `microphone` in the
+query (go2rtc's probe link, `&video=all&audio=all&microphone`) the stream is
+first opened for those media and answered once its tracks are known (5 s at
+most), `500 streams: <reason>` when no source gives them.
+
+`StreamInfo` is go2rtc's, every source a `producer` (its redacted `url`
+alone until it connects, then `format_name`, `medias`, `receivers`,
+`bytes_recv`), every reader a `consumer` (`format_name`: `webrtc/whep`,
+`mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
+`probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
+and `dropped`, and a `sources` list with **every** source, running or not,
+its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`), its
+last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
+`bytes`, `rejected`, `demand`; a source the server runs for the stream (its
+Motion JPEG transcode) is marked `derived: true`. go2rtc shows a source that
+keeps failing as nothing at all.
+
+### `PUT /api/streams`
+
+**`api.allow_stream_changes`** (on by default). `?name=<name>&src=<source>[&src=...]`
+creates or replaces a stream; the same sources again change nothing; `200`.
+`400` with the reason for a source no driver takes ([SOURCES.md](SOURCES.md):
+`exec:`, `echo:` and `expr:` are always refused). Without `name` the stream
+is named after its first source, `src_<16 hex digits>`. Written into the file
+only when `api.allow_config_write` allows it, the stream's entry edited in
+place and every other line and comment kept; otherwise the change is the
+running server's. **oxrtc only**: a `src` that is exactly the redacted form of
+one of the stream's sources (as `GET /api/streams` shows it) stands for that
+source, password included, and `from=<stream>` names the stream a rename
+starts from: an editor sends back what it was shown and keeps the password it
+never saw.
+
+### `PATCH /api/streams`
+
+**`api.allow_stream_changes`.** go2rtc's update of one source:
+`?name=<name>&src=<source>` creates the stream or replaces its sources by that
+one; a `src` naming a stream of this server, or linking to one over this
+server's RTSP port, makes `name` an alias of it. `400` without `name` or
+`src`, or for a source no driver takes. Not written into the file, as go2rtc's.
+
+### `POST /api/streams`
+
+go2rtc plays a source into a stream (a sound to a camera's speaker) or pushes
+a stream to a URL (RTMP) with `?src=&dst=`. Neither is served yet: `400`
+without `src` or `dst`, `404` when neither names a stream, then `501`.
+
+### `DELETE /api/streams`
+
+**`api.allow_stream_changes`.** `?src=<name>` removes the stream; its readers
+end. `200`, `404` for a name that is no stream. Removed from the file under
+`api.allow_config_write`.
+
+### `GET /api/streams.dot`
+
+The streams as a Graphviz graph (`text/vnd.graphviz`), go2rtc's shape: a node
+per address, source, track and reader, edges labelled with what went through.
+`?src=<name>`, repeated, for some streams. URLs redacted.
+
+### `GET /api/preload`
+
+The streams held open: `200 {"<name>": {...}}`.
+
+### `PUT /api/preload`
+
+Holds a stream's sources open with no viewer, as go2rtc's preload:
+`?src=<name>[&video=...][&audio=...]`. Answered `200` **once the sources have
+connected**; `500 streams: <reason>` when a wanted media cannot be produced (a
+camera with no microphone). An unknown stream is `500 streams: stream not
+found: <name>`, never `404` (openIVR reads a `404` as "this server has no
+preload"). A second `PUT` of the same stream replaces the first once it holds.
+
+### `DELETE /api/preload`
+
+`?src=<name>` releases the hold: `200`, also for a stream held by nothing.
+
+## WebRTC
+
+### `POST /api/webrtc`
+
+A viewer's offer for `?src=<name>`, in go2rtc's three forms:
+
+- `Content-Type: application/sdp` (or none): WHEP (RFC 9725). `201`, the
+  answer in the body, **`Location: /api/webrtc/<id>`** (the session) and
+  `Accept-Patch: application/trickle-ice-sdpfrag`.
+- `application/json` `{"type": "offer", "sdp": "..."}`: `200`
+  `{"type": "answer", "sdp": "..."}` (Home Assistant).
+- `application/x-www-form-urlencoded` with the offer base64 in `data`:
+  `200`, the answer base64.
+
+The answer is complete (no trickle needed): host candidates of every local
+address and `webrtc.candidates`, ICE-TCP, and a reflexive or relayed one per
+STUN or TURN server. The offer's codecs choose the source (a browser that
+decodes the camera's H.265 gets it; one that does not gets the stream's H.264
+source). `404 stream not found`; `400` for an offer that shares no codec with
+the stream (go2rtc's words: `streams: codecs not matched: video:H265 => video:H264`);
+`500 streams: <reason>` when no source opens; `503` past `webrtc.max_sessions`
+or `webrtc.max_sessions_per_ip`.
+
+### `PATCH /api/webrtc/{id}`
+
+**oxrtc only.** Trickled candidates for a session, `application/trickle-ice-sdpfrag`
+(`415` otherwise): `204`. `404` for an unknown or ended session, `400` past 16
+candidates a request or 64 a session, `501` for an ICE restart.
+
+### `DELETE /api/webrtc/{id}`
+
+**oxrtc only.** Ends the session: `200` once its viewer has left
+`GET /api/streams`; `404` for an unknown or ended one.
+
+### `PUT /api/webrtc/ice`
+
+**oxrtc only.** Replaces the STUN and TURN servers of the running server for
+the sessions made from then on, cutting none: the body is the shape of
+`webrtc.ice_servers`, `[{"urls": [...], "username": "...", "credential": "..."}]`
+(16 entries of 16 URLs, 1 KiB a field, at most). `200 {"turn": N, "stun": M}`,
+the servers that were usable; `400` for another body (the answer never quotes
+it); `501` when WebRTC is off. A TURN server whose credential changed is
+allocated again beside the old allocation, which the sessions that use it keep.
+
+### `GET /api/ws`
+
+go2rtc's WebSocket API, `?src=<name>`: `101`, then JSON messages
+`{"type": ..., "value": ...}`. A client sends `webrtc/offer` (go2rtc's
+player) or `webrtc` (Home Assistant's library), `webrtc/candidate`, `mse`,
+`mp4`, `hls` or `mjpeg`; the server answers in kind and sends the media of
+`mse`, `mp4` and `mjpeg` as binary frames ([OUTPUTS.md](OUTPUTS.md)).
+`403` before the upgrade for a page of another origin (`api.origin`), `503`
+past 128 sockets or 64 from one address. **oxrtc only**: `start=next` starts
+an `mse`, `mp4` or `mjpeg` at the next keyframe instead of the cached one.
+A `src` that names no stream is, while `api.allow_stream_changes` holds and
+the request is no other site's, a source: the stream `name` (or
+`src_<hash>`) is set to read it (go2rtc's "get or patch").
+
+## Media
+
+Each media route answers `404 stream not found` for an unknown `src` and
+`400 src is required` without one, starts its stream's sources if they are
+not running, and is listed as a consumer while it reads. `queue=live` (the
+default) or `queue=recorder` (oxrtc only) chooses the reader's queue budget.
+
+### `GET /api/frame.jpeg`
+
+A still picture, `image/jpeg`. `width` (`w`) and `height` (`h`), 1 to 7680, a
+side alone keeping the shape; `rotate` `90`, `180`, `270` or `-90`;
+`cache=<duration>` (`10s`, `500ms`) serves a picture that young, per stream
+and shape. A stream whose source is Motion JPEG gives the camera's own
+picture when no change is asked; any other is encoded by FFmpeg. A `src` that
+is a source sets a stream as `/api/ws` does. `501` when stills are off;
+`500` with the reason when no picture can be made.
+
+### `GET /api/frame.mp4`
+
+One keyframe as a fragmented MP4 with its `Content-Length` (Safari wants
+it): `200 video/mp4; codecs="..."`. `filename=F` adds
+`Content-Disposition: attachment`. **oxrtc only**: `start=next` takes a
+picture after the request rather than the cached keyframe. `500 no keyframe
+within 30s`; `503` past 64 MP4 and MJPEG responses or 16 from one address.
+
+### `GET /api/stream.mp4`
+
+A progressive fragmented MP4 over a chunked body, for a `<video src>`, VLC,
+FFmpeg or a recorder: `200 video/mp4; codecs="..."`, from the cached
+keyframe (a picture at once). Codecs as go2rtc chooses them: none of the
+below, H.264 or H.265 and AAC; `mp4=flac` adds G.711 and L16 written as FLAC;
+`mp4=all` adds Opus; `video=...`, `audio=...` filter. `duration=S` ends the
+file after `S` seconds of media; `filename=F` makes it a download;
+`start=next` (oxrtc only) starts at the next keyframe. A `src` that is a
+source sets a stream as `/api/ws` does. `500` when no source opens or no
+codec matches; `503` past the response bounds.
+
+### `GET /api/stream.mjpeg`
+
+Motion JPEG for an `<img src>`: `multipart/x-mixed-replace; boundary=frame`,
+one JPEG a part. The camera's own pictures when a source is Motion JPEG,
+else the stream's one shared FFmpeg encode (go2rtc answers such a stream an
+empty body). `500` when no picture can be made; `503` past the response
+bounds.
+
+### `GET /api/stream.m3u8`
+
+HLS: go2rtc's master playlist of a new session (`application/vnd.apple.mpegurl`),
+its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
+H.265, AAC) by default; fMP4 when the query names codecs as `stream.mp4`
+reads them (`mp4`, `mp4=flac`, `video`, `audio`). Segments cut at
+keyframes, Low-Latency HLS parts of 100 ms in both containers. `503` past
+`hls.max_sessions` or `hls.max_sessions_per_ip`.
+
+### `GET /api/stream.mpd`
+
+**oxrtc only** (neither go2rtc nor MediaMTX serves DASH). A dynamic
+MPEG-DASH manifest (`application/dash+xml`) over the same session's fMP4
+segments, the picture and the sound in an adaptation set each; its manifest
+is reloaded at `hls/manifest.mpd?id=<session>`.
+
+## HLS and DASH sessions
+
+A session's routes take its `id` (128 random bits, handed out by
+`stream.m3u8`, `stream.mpd` or the `hls` message) in place of the credential,
+so that a player given the playlist needs nothing else. An unknown or ended id
+is `404`. A session no request touches for `hls.idle_seconds` ends. A request
+that waits (a blocking reload, a part not complete yet) holds one of
+`hls.max_waiting` slots, `503` past them, and waits `hls.max_wait_seconds`
+at most. Answers carry `Access-Control-Allow-Origin: *` (a player on another
+page).
+
+### `GET /api/hls/playlist.m3u8`
+
+The media playlist. `_HLS_msn=N[&_HLS_part=P]`: a blocking reload, answered
+once that segment or part exists (`400` more than two segments ahead).
+
+### `GET /api/hls/init.mp4`
+
+The fMP4 init segment (`i=` the one an `EXT-X-MAP` names). With
+`track=video` or `track=audio`, DASH's per-track init.
+
+### `GET /api/hls/segment.m4s`
+
+An fMP4 segment, `n=<sequence>` (HLS) or `t=<start>` (DASH's `$Time$`),
+`track=` as above.
+
+### `GET /api/hls/segment.ts`
+
+An MPEG-TS segment, `n=<sequence>`.
+
+### `GET /api/hls/part.m4s`
+
+A Low-Latency fMP4 part, `n=<segment>&p=<part>`; a part about to be complete
+is waited for.
+
+### `GET /api/hls/part.ts`
+
+The same in MPEG-TS.
+
+### `GET /api/hls/manifest.mpd`
+
+A DASH session's manifest again; a reader at the live edge gets it once the
+next segment exists.
+
+## Web interface
+
+oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the
+API's credential (the browser asks for the Basic one; a bearer token cannot be
+given from a page), `GET` and `HEAD` only, with a Content-Security-Policy that
+allows this server's own scripts and nothing else, `X-Frame-Options:
+SAMEORIGIN`, `X-Content-Type-Options: nosniff` and an `ETag`. `api.web_ui:
+false` answers `404` for each.
+
+| Path | What |
+|---|---|
+| `/`, `/index.html` | the streams, each source's state, codecs and error, and each viewer, live |
+| `/stream.html` | the player: `?src=<name>[&mode=webrtc,mse,hls,mjpeg]`, WebRTC, then MSE, then HLS, then MJPEG by what the browser can do, or the mode asked (go2rtc's query) |
+| `/links.html` | every address of a stream (`?src=`), each with a copy button |
+| `/add.html` | add or edit a stream (`PUT /api/streams`), absent when `api.allow_stream_changes` is off |
+| `/config.html` | the configuration file, read and, under `api.allow_config_write`, checked by oxrtc's parser and saved |
+| `/log.html` | the log, by level and words |
+| `/net.html` | each stream's sources and viewers, drawn |
+| `/ui/style.css`, `/ui/icon.svg` | the style sheet and icon |
+| `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js` | their scripts |
+
+## go2rtc's routes not served here
+
+| go2rtc route | Here |
+|---|---|
+| `POST /api/streams?dst=` (to a camera, to RTMP) | `501` (M6: two-way audio and pushing) |
+| `/api/stream.ts`, `.aac`, `.flv`, `.y4m`, `.ascii` | `404` (M6) |
+| publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
+| `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
+| go2rtc's `video-rtc.js`, `video-stream.js`, `webrtc.html`, `hls.html` | not served: oxrtc's own player is `/stream.html` |

@@ -1,0 +1,131 @@
+//! `docs/API.md` held to the router and to `openapi.yaml` both ways (M5
+//! F9): every operation the page documents (`### \`METHOD /path\``) is
+//! in the OpenAPI file and answered by the router, every operation of the
+//! OpenAPI file and every route the router serves is on the page, and the
+//! web interface's table lists exactly the files the binary serves.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use axum::http::{Method, StatusCode};
+use common::*;
+use serde_norway::Value;
+
+fn page() -> String {
+    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "docs", "API.md"].iter().collect();
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The operations the page documents, `(method, path)` in the OpenAPI
+/// file's spelling (lower-case method).
+fn documented(page: &str) -> BTreeSet<(String, String)> {
+    let mut found = BTreeSet::new();
+    for line in page.lines() {
+        let Some(heading) = line.strip_prefix("### `") else { continue };
+        let Some((operation, _)) = heading.split_once('`') else { continue };
+        let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
+        assert!(path.starts_with("/api"), "{line}");
+        assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
+    }
+    assert!(found.len() >= 37, "{} operations on the page", found.len());
+    found
+}
+
+async fn described(api: &Api) -> BTreeSet<(String, String)> {
+    let reply = api.call(Method::GET, "/api/openapi.yaml").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let doc: Value = serde_norway::from_str(&reply.text()).unwrap();
+    let Value::Mapping(paths) = &doc["paths"] else { panic!("no paths") };
+    let mut found = BTreeSet::new();
+    for (path, operations) in paths {
+        let Value::Mapping(operations) = operations else { panic!("{path:?}") };
+        for method in operations.keys().filter_map(Value::as_str).filter(|m| *m != "parameters") {
+            found.insert((method.to_owned(), path.as_str().unwrap().to_owned()));
+        }
+    }
+    found
+}
+
+/// The router's routes, as `tests/openapi.rs` reads them: `ROUTES`, the
+/// HLS session's (read with its id) and the description itself.
+fn routed() -> BTreeSet<(String, String)> {
+    let mut found: BTreeSet<(String, String)> = ROUTES
+        .iter()
+        .filter(|(_, uri)| uri.starts_with("/api"))
+        .map(|(method, uri)| (method.to_ascii_lowercase(), uri.split('?').next().unwrap().to_owned()))
+        .collect();
+    for path in [
+        "/api/hls/playlist.m3u8",
+        "/api/hls/init.mp4",
+        "/api/hls/segment.m4s",
+        "/api/hls/segment.ts",
+        "/api/hls/part.m4s",
+        "/api/hls/part.ts",
+        "/api/hls/manifest.mpd",
+        "/api/stream.m3u8",
+        "/api/stream.mpd",
+        "/api/openapi.yaml",
+    ] {
+        found.insert(("get".into(), path.into()));
+    }
+    found.insert(("patch".into(), "/api/webrtc/{id}".into()));
+    found.insert(("delete".into(), "/api/webrtc/{id}".into()));
+    found
+}
+
+#[tokio::test]
+async fn the_page_and_the_openapi_file_name_the_same_operations() {
+    let api = Api::new();
+    let page = documented(&page());
+    let described = described(&api).await;
+    let missing: Vec<_> = described.difference(&page).collect();
+    let extra: Vec<_> = page.difference(&described).collect();
+    assert!(missing.is_empty(), "in openapi.yaml, not in docs/API.md: {missing:?}");
+    assert!(extra.is_empty(), "in docs/API.md, not in openapi.yaml: {extra:?}");
+}
+
+#[tokio::test]
+async fn every_route_the_router_serves_is_on_the_page() {
+    let page = documented(&page());
+    let missing: Vec<_> = routed().into_iter().filter(|route| !page.contains(route)).collect();
+    assert!(missing.is_empty(), "served, not in docs/API.md: {missing:?}");
+}
+
+#[tokio::test]
+async fn every_operation_on_the_page_is_answered() {
+    let api = Api::new();
+    for (method, path) in documented(&page()) {
+        let path = path.replace("{id}", "abc");
+        let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
+        let reply = api.call(method.clone(), &path).await;
+        assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
+        assert!(
+            !(reply.status == StatusCode::NOT_FOUND && reply.text() == "not found"),
+            "{method} {path}: no such route"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_web_interface_table_lists_the_files_served() {
+    let page = page();
+    let start = page.find("## Web interface").expect("the web interface's section");
+    let section = &page[start..];
+    let end = section[3..].find("\n## ").map_or(section.len(), |at| at + 3);
+    let listed: BTreeSet<String> = section[..end]
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .filter_map(|line| line.split('|').nth(1))
+        .flat_map(|cell| cell.split('`').skip(1).step_by(2).map(str::to_owned).collect::<Vec<_>>())
+        .filter(|path| path.starts_with('/'))
+        .collect();
+    let served: BTreeSet<String> = oxrtc_api::web_ui_paths().map(str::to_owned).collect();
+    assert_eq!(listed, served);
+    let api = Api::new();
+    for path in &served {
+        assert_eq!(api.call(Method::GET, path).await.status, StatusCode::OK, "{path}");
+    }
+}
