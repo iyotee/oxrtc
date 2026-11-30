@@ -8,10 +8,12 @@ Home Assistant and anything else built for go2rtc's API. It transcodes with
 FFmpeg only for the viewer that needs it, starts sources on demand, bounds
 every buffer, and never opens its administration API without a password.
 
-> **Status: 0.2.0** (released 2026-11-19). It is the media server of
-> openIVR since 2026-11-17, in place of go2rtc. Not yet run on a Raspberry Pi itself (its arm64 build is tested in a
-> Debian 13 arm64 container in CI), not signed, and no stability promise for
-> the configuration or the API before 1.0 ([ROADMAP.md](docs/ROADMAP.md)).
+> **Status: 0.3.0** (released 2026-11-30). It is the media server of
+> openIVR since 2026-11-17, in place of go2rtc. Its arm64 build is tested in a
+> Debian 13 arm64 container in CI, and 0.2.0's has run on a Raspberry Pi inside
+> openIVR since 2026-11-21 (this release's not yet); not signed, and no
+> stability promise for the configuration or the API before 1.0
+> ([ROADMAP.md](docs/ROADMAP.md)).
 
 ## Why
 
@@ -63,7 +65,7 @@ Raspberry Pi OS Bookworm 64-bit) and nothing else: no OpenSSL. Use `arm64` on a
 Raspberry Pi 4 or 5 with a 64-bit system, `amd64` on a PC.
 
 ```sh
-v=v0.2.0; arch=arm64
+v=v0.3.0; arch=arm64
 curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/oxrtc-$v-linux-$arch.tar.gz
 curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -80,7 +82,7 @@ FFmpeg 6.1, 7.1 and 8.0 are tested in CI.
 ### Windows (10 and later, x86-64)
 
 ```powershell
-$v = "v0.2.0"
+$v = "v0.3.0"
 Invoke-WebRequest "https://github.com/iyotee/oxrtc/releases/download/$v/oxrtc-$v-windows-amd64.zip" -OutFile "oxrtc-$v-windows-amd64.zip"
 Invoke-WebRequest "https://github.com/iyotee/oxrtc/releases/download/$v/SHA256SUMS" -OutFile SHA256SUMS
 (Get-FileHash "oxrtc-$v-windows-amd64.zip" -Algorithm SHA256).Hash.ToLower()   # the same as its line in SHA256SUMS
@@ -97,7 +99,7 @@ viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 ### Running it
 
 - `oxrtc -config <file>` (go2rtc's flag; `--config`, `-config=<file>` too);
-  `oxrtc --version` prints `oxrtc version 0.2.0 linux/arm64`.
+  `oxrtc --version` prints `oxrtc version 0.3.0 linux/arm64`.
 - FFmpeg is `ffmpeg.bin` of the file, else `$OXRTC_FFMPEG`, else `ffmpeg` from
   the `PATH`.
 - Logs go to standard output, one line an event, go2rtc's shape:
@@ -140,7 +142,7 @@ Read from their sources and checked on their binaries (go2rtc 1.9.15,
 MediaMTX 1.21.3); every row, with what is planned for the gaps, is in
 [PARITY.md](docs/PARITY.md).
 
-| | go2rtc | MediaMTX | oxrtc 0.2.0 |
+| | go2rtc | MediaMTX | oxrtc 0.3.0 |
 |---|---|---|---|
 | RTSP and RTSPS cameras (TCP) | yes | yes | yes, the certificate checked on request (`#verify`) |
 | RTSP over UDP, multicast | no | yes | not yet (M6) |

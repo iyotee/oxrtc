@@ -1449,7 +1449,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "oxrtc-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64",
@@ -1472,11 +1472,11 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-audio"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "oxrtc-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "fastrand",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-depacketize"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "oxrtc-core",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-http-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "http",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-mp4"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "oxrtc-audio",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-mpegts"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "oxrtc-core",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustls",
  "rustls-native-certs",
@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-rtsp-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "bytes",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "oxrtc-webrtc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "crc",
