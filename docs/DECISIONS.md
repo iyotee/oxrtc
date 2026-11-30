@@ -4311,3 +4311,48 @@ walks a live session of each container through a stand-in of the card's
 proxy (every address `200`) and holds a part under either name to the same
 bytes. On the release build, through Home Assistant's own proxy: see the
 CLIENTS report.
+
+## D54 - `api.origin: "*"` lets pages of other origins read the API (CORS), a preflight answered without a credential (2026-11-30)
+
+**Context.** M5's check against the real clients (CLIENTS report): the
+Advanced Camera Card v8.2.0's `go2rtc` live provider, configured with a
+server's URL (`go2rtc: {url, stream}`), opens `/api/ws?src=` from the
+dashboard's page and also fetches `GET /api/streams?src=<stream>&video=all&audio=all`
+from it, a request of another origin (Home Assistant's port). Against oxrtc
+`d53` set as go2rtc is for such a card (`api.origin: "*"`, no credential,
+`api.allow_unauthenticated`), headless Edge played the stream but blocked
+the fetch: `No 'Access-Control-Allow-Origin' header is present`, the card
+logging `Could not fetch URL` on every view. oxrtc sent no CORS header at
+all; `api.origin` governed only which pages may open `/api/ws` and change
+the server.
+
+**What the others do (measured, 2026-11-30).** go2rtc 1.9.15 with
+`api.origin: "*"` wraps its whole API in a layer setting
+`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST,
+PUT, DELETE, OPTIONS` and `Access-Control-Allow-Headers: Authorization,
+Content-Type` (curl: on `GET /api/streams` and on an `OPTIONS` preflight,
+which its streams route answers `200` with the listing); the layer sits
+inside its authentication, so with a credential set a preflight is a `401`
+without the headers and no page can ever send a credential. MediaMTX 1.21.3
+(its defaults, a page of `http://127.0.0.1:8123`) answers its API's
+`GET /v3/paths/list` with no `Access-Control-Allow-Origin`, a preflight
+`204` with `Allow-Methods` and `Allow-Headers` but no `Allow-Origin`, and its
+HLS with the page's own origin echoed (`Vary: Origin`); it has no go2rtc API
+for such a card to read.
+
+**Decision.** With `api.origin: "*"` every answer carries go2rtc's three
+headers (`PATCH` added to the methods: a WHEP session's trickle), a `401`
+too, from a layer outside the authentication; a CORS preflight (`OPTIONS`
+with `Origin` and `Access-Control-Request-Method`) is answered `204` with
+the headers and `Access-Control-Max-Age: 600`, without a credential and
+with no route run. Any other `api.origin` adds nothing and leaves `OPTIONS`
+to the authentication, as before. `*` grants no credentialed read (a
+browser sends no kept Basic credential or cookie in a read allowed to `*`),
+so a page reads the API only with a credential of its own, as a program does:
+the guard `api.origin: "*"` already named.
+
+**Proof.** `crates/api/tests/cors.rs`: every answer's headers under `*` (a
+`401` included) and the preflight answered `204` with nothing run failed
+before the change; nothing added under the other two policies. On the release
+build, the Advanced Camera Card's `go2rtc` provider in headless Edge: no CORS
+error, the stream played in WebRTC and MSE (CLIENTS report).

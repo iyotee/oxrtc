@@ -765,14 +765,28 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   refusal stays (the owner, 2026-11-24, D48 amended).
 - **A dashboard on another port** (a page of `http://nvr.lan:8123` talking to
   oxrtc at `http://nvr.lan:1984`, or of another host) is another origin: its
-  page may read (`GET`: `/api/streams`, `frame.jpeg` of a stream that exists,
-  `stream.mp4`, HLS) but neither open `/api/ws` nor change anything
+  page may show what it does not read from script (an `<img>` of `frame.jpeg`
+  of a stream that exists, a `<video>` of `stream.mp4`; HLS segments carry
+  `Access-Control-Allow-Origin: *` always) but reads no answer of the API from
+  script (no CORS header), neither opens `/api/ws` nor changes anything
   (`PUT`/`PATCH`/`POST`/`DELETE`, a stream set by a `GET`'s `src`, which a
   page of another port of the same host sends as `Sec-Fetch-Site: same-site`).
   It must set one of:
 
       api:
-        origin: "*"     # every page may open /api/ws and change the server; the credential is then the only guard
+        origin: "*"     # every page may open /api/ws, read the API and change the server; the credential is then the only guard
+
+  With `origin: "*"` every answer carries go2rtc's
+  `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` and
+  `Access-Control-Allow-Headers: Authorization, Content-Type` (D54), a `401`
+  too, and a CORS preflight (`OPTIONS` with `Access-Control-Request-Method`)
+  is answered `204` with them and a `Max-Age`, without a credential and with
+  nothing run - go2rtc 1.9.15 sets the same three headers inside its
+  authentication, so its preflight is a `401` once a credential is set
+  (measured). The Advanced Camera Card's `go2rtc` provider (v8.2.0) reads
+  `GET /api/streams?src=<stream>&video=all&audio=all` from the dashboard's
+  page: without the headers Edge blocked it (`blocked by CORS policy`, CLIENTS
+  report), with them it reads it, as from go2rtc.
 
   or serve the dashboard and oxrtc under one origin through a reverse proxy
   that passes the browser's `Host` on (the nginx and Caddy lines above). Any

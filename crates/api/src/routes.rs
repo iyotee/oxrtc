@@ -210,6 +210,8 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(auth, crate::auth::require))
         .merge(sessions)
+        // Outside authentication: a preflight carries no credential (D54).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         .with_state(state)
 }
 

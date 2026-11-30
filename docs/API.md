@@ -34,6 +34,11 @@ but `GET`, `HEAD` and `OPTIONS`) and the `/api/ws` handshake are refused
 (`api.origin`, [CONFIGURATION.md](CONFIGURATION.md)); a `GET` sent by a page
 of another site (`Sec-Fetch-Site: cross-site` or `same-site`) never sets a
 stream from its `src`. A program that sends no `Origin` is not concerned.
+With `api.origin: "*"` every answer carries `Access-Control-Allow-Origin: *`
+(with go2rtc's `Access-Control-Allow-Methods` and `-Headers`), so a page of
+another origin reads the API with a credential of its own, and a CORS
+preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204`
+without a credential (D54).
 
 ## What every request shares
 
