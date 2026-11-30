@@ -173,10 +173,10 @@ The bench (`bench/`) runs go2rtc, MediaMTX and oxrtc one at a time on the same
 machine, the same cameras and the same minutes, interleaved A B B A, six
 repetitions, the owner's real cameras and synthetic ones with a frame code
 read off the picture in headless Edge. A row is **won** only when oxrtc's 95 %
-interval is clear of both others', and a transcode's row is judged only
-between the servers whose viewers received the bitrate imposed (D29). The
+interval is clear of both others', and a transcode's row is judged only on
+the runs whose viewers received the bitrate imposed (D29). The
 latest full session (round 2, 2026-11-24 to 2026-11-30, every transcode given
-the same bitrate): **343 rows: 129 won, 156 tied, 2 tied behind, 7 lost, 49
+the same bitrate): **343 rows: 130 won, 155 tied, 2 tied behind, 7 lost, 49
 without verdict.**
 
 - **Latency**, glass to glass, with lip sync on: 70.5 +/- 10.3 ms against
