@@ -40,7 +40,7 @@ browser that decodes the camera's H.265 gets it with no FFmpeg running.
 | Chrome, Android | as Chrome desktop | as Chrome desktop | as Chrome desktop | over MSE: hls.js, or the web player's own reader | yes | read |
 | Safari 17.1 and later (macOS, iPadOS, iOS) | H.264, Opus, G.711; H.265 from Safari 18 | `ManagedMediaSource`: H.264, H.265, AAC, FLAC (go2rtc's player drops `opus` for Safari) | no: Safari plays no endless MP4 (`frame.mp4`, with its length, shows) | native HLS: MPEG-TS and fMP4 | yes | read, not run |
 | Safari on iPhone before iOS 17.1 | H.264, Opus, G.711 | none | no | native HLS | yes | read, not run |
-| Home Assistant (core `go2rtc` integration) | the dashboard's browser, as its row above, the offer relayed by Home Assistant over `/api/ws` | - | - | - | stills from `frame.jpeg` | measured with its client library `go2rtc-client` 0.4.0: H.264 and Opus, 146 pictures and 256 sound packets in 5 s; Home Assistant itself not run |
+| Home Assistant (core `go2rtc` integration) | the dashboard's browser, as its row above, the offer relayed by Home Assistant over `/api/ws` | - | - | - | stills from `frame.jpeg` | measured with its client library `go2rtc-client` 0.4.0: H.264 and Opus, 146 pictures and 256 sound packets in 5 s; Home Assistant 2026.11.3 itself run with its frontend in headless Edge 158 (COMPATIBILITY's "Home Assistant and its cards"): an H.264 camera plays over WebRTC with its sound, an H.265 camera gets the sound only over WebRTC (Edge offers no H.265, as from go2rtc 1.9.15) and its picture through Home Assistant's own HLS |
 
 Two limits of browsers, the same in front of go2rtc:
 

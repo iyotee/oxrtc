@@ -889,6 +889,46 @@ answers today (the input of F7; measured with `go2rtc-client` 0.4.0):
 | `GET /api/frame.jpeg?src=&width=` | `200`, a JPEG | `200` |
 | `POST /api/webrtc?src=` with a JSON body `{"type":"offer","sdp":...}` | `400 bad offer` (oxrtc reads an SDP body only) | `200 {"type":"answer","sdp":...}` |
 
+
+### Home Assistant and its cards, run for real (M5, 2026-11-30)
+
+Home Assistant 2026.11.3 (core, from PyPI, CPython 3.14.10, in the WSL1
+distribution `ivr-test` of the development PC: the WSL2 Debian's disk is gone),
+its frontend in headless Edge 158, against oxrtc's release build and, the same
+way, against go2rtc 1.9.15 (a second Home Assistant configured identically).
+Two synthetic cameras from go2rtc 1.9.15 as RTSP servers: `cam1` H.264 High
+1280x720 with G.711 A-law, as a **generic** camera (Home Assistant hands it
+over as `ffmpeg:rtsp://...`); `cam2` H.265 Main 1280x720 with AAC, as an
+**ffmpeg** camera (handed over as `rtsp://...`). Every view read each second
+through the shadow roots (`<video>` size, time, frames; the peer connection's
+SDP and `getStats`). The CLIENTS report in openIVR's `docs/plans` has the
+scripts and every number.
+
+| Client (version) | What | oxrtc | go2rtc 1.9.15 |
+|---|---|---|---|
+| Home Assistant's `go2rtc` integration (core 2026.11.3, `go2rtc-client` 0.4.0) | `go2rtc: url, username, password`: version check, schemes, preload list; each camera set as `[source, ffmpeg:<camera>#audio=opus#query=log_level=debug]` | loaded, both cameras set | the same |
+| Its WebRTC player (the frontend's `ha-web-rtc-player`, a `picture-entity` card with `camera_view: live`) | `cam1` | plays: 1280x720, 24-25 pictures a second decoded, no loss, A-law answered | the same |
+| | `cam2` (H.265; Edge offers no H.265 over WebRTC) | sound only (Opus); the frontend shows Home Assistant's own HLS (its `stream` component), which plays | the same (go2rtc answers the picture `inactive`) |
+| Its snapshot (`/api/camera_proxy`, a generic camera reads `frame.jpeg`) | ten in a row | `200`, median 81 ms (the first, cold, 1.1 s) | `200`, median 2244 ms |
+| WebRTC Camera card (AlexxIT/WebRTC v3.6.1: its integration's `url` the server, the card's `/api/webrtc/ws` proxied by Home Assistant to `/api/ws?src=<camera's URL>&name=<entity>`) | default modes (`webrtc,mse,hls,mjpeg`) | `cam1` WebRTC with sound (its samples decoded), `cam2` MSE (H.265 in Edge) | the same |
+| | `mode: webrtc`, `mode: mse` | plays, plays | plays, plays |
+| | `mode: mjpeg` | plays (the stream's derived Motion JPEG, D46) | `mjpeg: streams: codecs not matched` |
+| | `mode: hls` in Edge | no picture: the card hands the playlist to the browser's own HLS, which Edge has not | the same |
+| | HLS through Home Assistant's `/api/webrtc/hls/` (Safari's path; read by a script) | every address `200` (D53; its Low-Latency parts were `404` there before) | `200` (no parts) |
+| Advanced Camera Card v8.2.0 | `live_provider: ha` | as Home Assistant's player above (`cam1` WebRTC with sound, `cam2` HLS) | the same |
+| | `live_provider: webrtc-card` | plays (WebRTC, sound) | plays |
+| | `live_provider: image` (a snapshot each second) | shows the camera | shows nothing: each snapshot outlasts the card's 1 s refresh, every request aborted |
+| | `live_provider: go2rtc`, `go2rtc.url` the server (`api.origin: "*"`, no credential, as go2rtc's defaults) | WebRTC and MSE play, its `/api/streams?src=&video=all&audio=all` read (D54: it was blocked by CORS) | the same |
+| | the same, `modes: [mjpeg]` | shows the stream's Motion JPEG | no picture (`codecs not matched`; the card shows its snapshot) |
+| Frigate | | not run: Docker does not answer on the PC (`docker info`: no engine) and Docker Desktop is not started by these checks | - |
+
+Not measured: Safari and iOS (the card's HLS path is read by a script, not by
+a player), Chrome and Firefox, Home Assistant's own HLS against oxrtc (it reads
+the camera itself, not oxrtc), the first picture beyond one-second sampling
+(`cam1` in Home Assistant's player: 3.4 and 2.3 s from the page's load
+against go2rtc's 2.5 and 2.2 s; the WebRTC Camera card's `webrtc` mode 3.2 and
+4.3 s against 4.3 and 5.2 s, A B B A).
+
 ## MP4 over HTTP (`stream.mp4`, `frame.mp4`, M5 F4, D42)
 
 go2rtc's `GET /api/stream.mp4` and `GET /api/frame.mp4` (its `internal/mp4`), written by the
