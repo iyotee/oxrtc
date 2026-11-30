@@ -158,3 +158,59 @@ fn every_test_the_pages_name_as_proof_exists() {
     }
     assert!(named >= 20, "{named} test files named");
 }
+
+/// GitHub's anchor of a heading: lower case, spaces to `-`, every character
+/// but letters, digits, `-` and `_` left out.
+fn anchor(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// MediaMTX's documents have a linter for their links (`internal/linters/docslinks`):
+/// every relative link of README.md and `docs/`, and its anchor, exists.
+#[test]
+fn every_relative_link_of_the_documents_exists() {
+    let mut pages = vec![root().join("README.md")];
+    for entry in std::fs::read_dir(root().join("docs")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "md") {
+            pages.push(path);
+        }
+    }
+    let mut checked = 0;
+    for page in pages {
+        let text = std::fs::read_to_string(&page).unwrap();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("](") {
+            let tail = &rest[at + 2..];
+            let Some(end) = tail.find(')') else { break };
+            let target = &tail[..end];
+            rest = &tail[end..];
+            if target.contains("://") || target.starts_with("mailto:") || target.contains(' ') || target.is_empty() {
+                continue;
+            }
+            let (file, fragment) = target.split_once('#').unwrap_or((target, ""));
+            let linked = if file.is_empty() { page.clone() } else { page.parent().unwrap().join(file) };
+            assert!(linked.exists(), "{}: {target} does not exist", page.display());
+            if !fragment.is_empty() {
+                let headings = std::fs::read_to_string(&linked).unwrap();
+                let found = headings
+                    .lines()
+                    .filter_map(|line| line.strip_prefix('#'))
+                    .map(|line| anchor(line.trim_start_matches('#')))
+                    .any(|slug| slug == fragment);
+                assert!(found, "{}: no heading of {} has the anchor #{fragment}", page.display(), linked.display());
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 40, "{checked} links");
+}

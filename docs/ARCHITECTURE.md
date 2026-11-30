@@ -921,6 +921,22 @@ tests, two fuzz targets with their proptest twins) and against FFmpeg 8.0.1
 alone, one packet per frame at its time with its keyframe flag; ffmpeg decodes
 with `-xerror` and says nothing).
 
+## The documents and their tests (M5 F9)
+
+The operator's documents are held to the code by tests, so that a key, a
+route, a scheme or a default cannot change without the page that describes it:
+
+| Page | Held by | What fails it |
+|---|---|---|
+| `docs/CONFIGURATION.md` | `apps/oxrtc/tests/docs_configuration.rs` | a key the parser accepts and the page does not list (every literal of the parser's match arms probed in every place a key goes), a key listed and gone, a default other than the crates' constant, a built-in template other than `oxrtc_ffmpeg::builtin_templates`, an example of any page that does not parse or warns |
+| `docs/API.md` | `crates/api/tests/api_doc.rs` | an operation of `openapi.yaml` or of the router missing, one listed that the router does not answer or the OpenAPI file does not describe, a web interface file listed and not served or the reverse (`openapi.rs` holds the OpenAPI file to the router both ways) |
+| `docs/SOURCES.md`, `docs/OUTPUTS.md` | `apps/oxrtc/tests/docs_examples.rs` | a stream of an example the binary's drivers refuse, a scheme table other than `GET /api/schemes`, an `/api/` address that is no route of API.md, an RTSP query the server's parsers refuse, a test named as proof that does not exist |
+
+`docs/BROWSERS.md` and `docs/SECURITY.md` carry measurements and advice
+with no test of their own: each line says whether it was measured, and where.
+README.md, the pages above and the bench's numbers are rewritten at the end of
+each milestone, never ahead of the code.
+
 ## Processes
 
 One process. FFmpeg runs as child processes only when a transcode or a still
