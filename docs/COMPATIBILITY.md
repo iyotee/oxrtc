@@ -791,7 +791,11 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   `ETag` (`Access-Control-Expose-Headers`) and may send `If-Match` with its
   trickle `PATCH`, as MediaMTX 1.21.3 allows (D55): without them such a page
   read a null `Location` and could neither trickle nor end its session
-  (go2rtc 1.9.15 exposes nothing and names no session).
+  (go2rtc 1.9.15 exposes nothing and names no session). `/api/config` alone
+  carries no header and its preflight is left to the route (D56): go2rtc
+  1.9.15 under `origin: "*"` hands its whole file, credentials included, to
+  any page (measured), so that without a credential any site the operator
+  visits read a camera's password; no client of another origin reads it.
 
   or serve the dashboard and oxrtc under one origin through a reverse proxy
   that passes the browser's `Host` on (the nginx and Caddy lines above). Any

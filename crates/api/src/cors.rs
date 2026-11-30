@@ -17,7 +17,8 @@
 //! own credentials (a browser sends neither cookies nor a kept Basic
 //! credential to read an answer allowed to `*`): what guards the API is still
 //! the credential the page itself must hold. Any other `api.origin` adds
-//! nothing. A WHEP answer's own headers are exposed to the page (D55).
+//! nothing. A WHEP answer's own headers are exposed to the page (D55). The
+//! configuration file is never shared with another origin (D56).
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -39,6 +40,14 @@ const HEADERS: [(header::HeaderName, &str); 4] = [
     (header::ACCESS_CONTROL_EXPOSE_HEADERS, "Location, Accept-Patch, ETag"),
 ];
 
+/// The configuration file, credentials included: never shared with a page
+/// of another origin, its preflight left to the route (D56). go2rtc 1.9.15
+/// under `api.origin: "*"` hands it to any page; no client of another
+/// origin reads it (the Advanced Camera Card reads `/api/streams` and
+/// `/api/ws`), while an API without credentials let any site the operator
+/// visits read a camera's password from it.
+const UNSHARED: &str = "/api/config";
+
 /// How long a browser may keep a preflight's answer, in seconds.
 const MAX_AGE: &str = "600";
 
@@ -52,7 +61,7 @@ fn with_headers(mut response: Response) -> Response {
 
 /// The layer: nothing unless `api.origin` is `*`.
 pub(crate) async fn headers(State(state): State<ApiState>, request: Request, next: Next) -> Response {
-    if state.ws_origin != OriginPolicy::Any {
+    if state.ws_origin != OriginPolicy::Any || request.uri().path() == UNSHARED {
         return next.run(request).await;
     }
     let preflight = request.method() == Method::OPTIONS

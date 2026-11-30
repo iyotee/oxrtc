@@ -4393,3 +4393,38 @@ did not create itself with its own credential.
 failed before; `without_any_origin_nothing_is_exposed`. On the release build
 with the fix, the same page: `Location` read, `PATCH` `204`, `DELETE` `200`,
 `GET /api/streams` lists no consumer after it.
+
+## D56 - The configuration file is never shared with a page of another origin (2026-11-30)
+
+**Context.** The review of M5's real clients (CLIENTS-review report): D54
+put `Access-Control-Allow-Origin: *` on every answer under `api.origin: "*"`,
+`/api/config` included, and answered its preflight `204`. With the API run
+as go2rtc's users run it for the Advanced Camera Card (`allow_unauthenticated`,
+`origin: "*"`) and the web interface's configuration page on
+(`allow_config_read`), any web page the operator opened read the whole file,
+camera passwords included: `clients-review-work/cors-read.mjs` in headless
+Edge 158 on the release build of `7a32e71`, a page on another port, `fetch`
+of `/api/config`: `200`, the stream's password read; its cross-origin
+`PATCH` passed the preflight and reached the route (`403` only because
+`allow_config_write` was off). Before D54 the page could send but not read.
+
+**What the others do (measured, 2026-11-30).** go2rtc 1.9.15 under
+`api.origin: "*"` without credentials answers `GET /api/config` from any
+origin with `Access-Control-Allow-Origin: *` and the file, and its preflight
+`200` with the headers (curl and the same page: the file read). MediaMTX
+1.21.3 has no route that hands out its file; its API sends no
+`Access-Control-Allow-Origin` by default.
+
+**Decision.** The CORS layer leaves `/api/config` untouched: no header on
+its answers, its preflight passed to the route (a `401`, or `405` without
+credentials), so no page of another origin reads or patches the file, with or
+without a credential. No client of another origin reads it (the Advanced
+Camera Card reads `/api/streams` and `/api/ws`; the web interface is of the
+same origin); a program sends no `Origin` and is not concerned. Every other
+answer keeps D54's and D55's headers.
+
+**Proof.** `crates/api/tests/cors.rs`
+`with_any_origin_the_configuration_file_is_never_shared_with_another_origin`
+failed before. On the release build with the fix, the same page: `fetch` of
+`/api/config` blocked (`Failed to fetch`), its `PATCH` blocked by the
+preflight, `/api/streams` read as before.

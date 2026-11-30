@@ -40,7 +40,9 @@ another origin reads the API with a credential of its own, and a CORS
 preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204`
 without a credential (D54). A WHEP answer's `Location`, `Accept-Patch`
 and `ETag` are exposed to such a page and `If-Match` is allowed, so that it
-trickles and ends its session as MediaMTX's reader does (D55).
+trickles and ends its session as MediaMTX's reader does (D55). `/api/config`
+is the exception: no header, its preflight left to the route, so that no page
+of another origin reads the file and its credentials (D56).
 
 ## What every request shares
 

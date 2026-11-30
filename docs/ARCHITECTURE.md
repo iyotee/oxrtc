@@ -810,7 +810,8 @@ method but `GET`, `HEAD`, `OPTIONS`) from a page `api.origin` does not let open
 with `api.origin: "*"` it puts go2rtc's three `Access-Control-Allow-*`
 headers on every answer (with `If-Match` allowed and a WHEP answer's
 `Location`, `Accept-Patch` and `ETag` exposed, D55) and answers a CORS
-preflight `204` itself (D54); any
+preflight `204` itself (D54), except on `/api/config`, which it leaves
+untouched (D56); any
 other `api.origin` passes every request through untouched.
 
 ## The web interface (`crates/api/src/web.rs`, `crates/api/src/web/`, M5 F8)

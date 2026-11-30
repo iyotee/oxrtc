@@ -154,3 +154,48 @@ async fn without_any_origin_nothing_is_exposed() {
         api.send_with(Method::GET, "/api", Vec::new(), Some(&basic(USER, PASS)), &[(header::ORIGIN, PAGE)]).await;
     assert!(!reply.headers.contains_key(header::ACCESS_CONTROL_EXPOSE_HEADERS));
 }
+
+#[tokio::test]
+async fn with_any_origin_the_configuration_file_is_never_shared_with_another_origin() {
+    // go2rtc 1.9.15 under api.origin "*" hands its whole file, credentials
+    // included, to any page (Access-Control-Allow-Origin: * on /api/config,
+    // measured); with no credential set, any site the operator visits read
+    // a camera's password from oxrtc the same way (D56).
+    let dir = std::env::temp_dir().join(format!("oxrtc-api-cors-config-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("oxrtc.yaml");
+    std::fs::write(&path, "streams:\n  cam: rtsp://viewer:s3cret@192.0.2.1/live\n").unwrap();
+    let all = oxrtc_api::config::Permissions {
+        stream_changes: true,
+        config_read: true,
+        config_write: true,
+        restart: true,
+        exit: true,
+    };
+    let api = Api::build(|s| s.with_ws_origin(OriginPolicy::Any).with_config_path(path.clone()).with_permissions(all));
+    let read = api
+        .send_with(Method::GET, "/api/config", Vec::new(), Some(&basic(USER, PASS)), &[(header::ORIGIN, PAGE)])
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "a program still reads it");
+    assert!(read.text().contains("s3cret"));
+    assert!(!read.headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN), "{:?}", read.headers);
+    for method in [&b"PATCH"[..], b"POST", b"GET"] {
+        let preflight = api
+            .send_with(
+                Method::OPTIONS,
+                "/api/config",
+                Vec::new(),
+                None,
+                &[(header::ORIGIN, PAGE), (header::ACCESS_CONTROL_REQUEST_METHOD, method)],
+            )
+            .await;
+        assert_ne!(preflight.status, StatusCode::NO_CONTENT);
+        assert!(!preflight.headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+    // Every other answer still carries the headers.
+    let streams = api
+        .send_with(Method::GET, "/api/streams", Vec::new(), Some(&basic(USER, PASS)), &[(header::ORIGIN, PAGE)])
+        .await;
+    assert_eq!(cors(&streams).map(|c| c.0), Some("*"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
