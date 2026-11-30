@@ -1,0 +1,175 @@
+# Sources
+
+A stream is a name and a list of sources: the ways oxrtc can get that
+camera's media. Sources are opened **on demand** - by the first viewer,
+reader or preload - and closed `api.idle_grace_ms` (5 s) after the last one
+leaves (`api.transcode_idle_grace_ms`, 0, for a transcode). One connection to
+the camera serves every reader. A source that fails is tried again on a
+backoff (from 0.5 s up to 5 s; twice a second for two minutes after a healthy
+camera drops; 30 s to 10 minutes after a refused password), and
+`GET /api/streams` shows each source's `state` and last `error`.
+
+`GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
+`https`, `rtsp`, `rtsps`, `stream`. A source with any other scheme is refused
+with the reason, and **no scheme runs a program or reads a file**: go2rtc's
+`exec:`, `echo:` and `expr:` are refused in the file and through the API.
+
+Every example on this page is started by `apps/oxrtc/tests/docs_examples.rs`
+on the real binary's drivers, and each stream of it must be accepted; the
+media path of each scheme is proven by the tests the table names.
+
+| Scheme | What | Proven by |
+|---|---|---|
+| `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
+| `rtsps://` | RTSP inside TLS | `crates/rtsp-client/tests/rtsps.rs` |
+| `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
+| `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
+| `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
+
+A source's options follow it as `#key=value` fragments, go2rtc's notation
+(`rtsp://cam/stream#timeout=15`). A credential is written in the URL
+(`rtsp://user:password@host/...`, percent-encoded where it holds `@`, `:` or
+`/`); it is never shown back: the API, the log and the web interface write
+`rtsp://***@host/...`.
+
+## `rtsp://` and `rtsps://`
+
+| Fragment | Default | What it does |
+|---|---|---|
+| `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: a ceiling, since a camera that has shown its cadence is restarted after four times its longest gap between two frames (at least 10 s) |
+| `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
+| `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
+
+RTSP is read over TCP, Digest or Basic, the camera's name resolved to every
+address it has and each tried in turn. An `rtsps` URL without a port dials
+322. A camera that answers with a status other than 401 or 404 (an XM
+camera's `461`, a `503`) is retried on the backoff, never twice a second.
+
+```yaml
+streams:
+  hall: "rtsp://admin:secret@192.168.1.100:554/Streaming/Channels/101#timeout=20"
+  hall_sub: "rtsp://admin:secret@192.168.1.100:554/Streaming/Channels/102"
+  porch: "rtsps://admin:secret@192.168.1.101:322/stream1"
+  porch_checked: "rtsps://admin:secret@camera.example.net:322/stream1#verify"
+```
+
+## `http://` and `https://` - webcams
+
+A `GET` of the URL, then what its `Content-Type` says:
+`multipart/x-mixed-replace` is the camera's stream, one JPEG per part, for as
+long as the response stays open; `image/jpeg`, `application/octet-stream` or
+no type is one picture per request, asked every `#interval`; anything else is
+an error naming the type. The track is `video, recvonly, JPEG`: no sound.
+Basic and Digest from the URL's credential, sent to that origin only; up to 5
+redirects.
+
+| Fragment | Default | What it does |
+|---|---|---|
+| `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600, as for RTSP |
+| `#interval=MS` | 100 | the time between two requests of a camera that serves one picture per request, 10 to 60000 ms (go2rtc asks again the moment it has the picture) |
+| `#insecure` | off | does not check an `https` camera's certificate (go2rtc 1.9.15 checks none: a camera that works there with a certificate of its own needs it here) |
+
+```yaml
+streams:
+  street: "http://192.168.1.50/mjpg/video.mjpg"
+  shop: "http://user:pass@192.168.1.51/snapshot.jpg#interval=500"
+  roof: "https://192.168.1.52/video.mjpg#insecure#timeout=30"
+```
+
+A Motion JPEG stream is passed on as it came (RTSP as RTP/JPEG, WebRTC
+through an H.264 transcode, `stream.mjpeg` and `frame.jpeg` as the camera's
+own pictures); for a browser's WebRTC or MSE add an H.264 transcode (below).
+
+## `stream:` - another stream of this server
+
+`stream:<name>[?<query>]` reads stream `<name>` in the same process: its
+consumers read that stream's own source, chosen when they subscribe, with the
+query's filter (`video`, `audio`, `video=h264`, `audio=opus`). go2rtc's
+spelling, a loopback RTSP URL of this server's own port
+(`rtsp://127.0.0.1:8554/<name>?video`), is read the same way (its
+`#timeout` is accepted and has no effect). A stream that would read itself,
+directly or through others, is refused.
+
+```yaml
+streams:
+  yard_src: "rtsp://user:pass@192.168.1.102/stream1"
+  yard_video: "stream:yard_src?video"
+  yard: ["rtsp://127.0.0.1:8554/yard_src?video#timeout=20", "ffmpeg:yard_src#audio=opus"]
+```
+
+## `ffmpeg:` - transcodes
+
+`ffmpeg:<input>#<fragments>`: FFmpeg reads `<input>` and the stream gets
+what it encodes. `<input>` is a stream of this server by name (read through
+the RTSP server, nothing on the network), an `rtsp(s)://` URL or an
+`http(s)://` URL. A stream may name itself (`ffmpeg:<own name>#audio=opus`,
+what Home Assistant writes): the transcode reads the stream's other sources,
+never itself. FFmpeg runs from an argument vector built from the templates
+of the file's `ffmpeg:` section and go2rtc's built-in ones
+([CONFIGURATION.md](CONFIGURATION.md)), never through a shell, confined on
+Linux by `oxrtc-exec` and killed with oxrtc.
+
+A transcode **declares its output**: `ffmpeg:cam#video=h264` is known to give
+H.264 before it runs, so a viewer that can take the camera's own codec never
+starts it, and FFmpeg starts only for the viewer who needs it.
+
+| Fragment | What it does |
+|---|---|
+| `#video=<codec>` | encode the picture: `h264`, `h265`, `mjpeg` (alone, no other `#video` and no `#audio`), `copy`, or the name of a template of the file. Repeated, several tracks (go2rtc's multi-codec mode) |
+| `#audio=<codec>` | encode the sound: `opus`, `opus/16000`, `pcma`, `pcmu`, `pcm` and their `/8000`, `/16000`, `/48000`, `aac`, `aac/16000`, `copy`, or a template's name. `opus`, `pcma`, `pcmu` and `pcm` of a G.711 or L16 input are made inside oxrtc with no FFmpeg (`ffmpeg.native_audio`) |
+| `#width=W`, `#height=H` | scale, 1 to 16384, or `-1` for the side that keeps the shape |
+| `#rotate=90`, `180`, `270`, `-90` | turn the picture clockwise |
+| `#bitrate=B` | the video rate, `2000k`, `4M` or bits a second (`-b:v`, `-maxrate`, `-bufsize`) |
+| `#raw=<template>` | add a template's arguments to the output options |
+| `#input=<template>` | read the input with a template of the file instead of `rtsp` or `http` |
+| `#timeout=N` | the input's socket timeout and the source's stall timeout, 1 to 3600 s (the `timeout` template's 5 otherwise) |
+| `#query=<key=value>` | add to the query of a stream read by name (`#query=queue=recorder`) |
+| `#async` | FFmpeg dates the input by the wall clock (`-use_wallclock_as_timestamps 1 -async 1`) |
+
+Refused with the reason: `#hardware` and `#drawtext` (not supported yet),
+`#video=raw`, `#audio=mp3`, `#audio=pcml` (outputs RTP cannot carry here),
+an input of another scheme (a file, a device: M6).
+
+```yaml
+ffmpeg:
+  low_delay: "-fflags nobuffer -flags low_delay -i {input}"
+streams:
+  gate_src: "rtsp://user:pass@192.168.1.103/h265"
+  gate:
+    - "rtsp://127.0.0.1:8554/gate_src?video"
+    - "ffmpeg:gate_src#video=h264#width=1280#height=720#bitrate=2000k"
+    - "ffmpeg:gate_src#audio=opus"
+  gate_turned: "ffmpeg:gate_src#video=h264#rotate=90"
+  gate_jpeg: "ffmpeg:gate_src#video=mjpeg#width=640"
+  shed: "ffmpeg:rtsp://user:pass@192.168.1.104/stream1#video=copy#audio=aac#input=low_delay#timeout=10"
+  attic: "ffmpeg:http://192.168.1.53/mjpg/video.mjpg#video=h264"
+```
+
+## Several sources, one stream
+
+A reader is given the first source whose codecs it takes; a source that
+cannot give them is not opened. One stream can therefore hold a camera's own
+H.265 and an H.264 transcode of it: a browser whose WebRTC or MSE decodes
+the camera's profile and level gets the camera's picture with no FFmpeg
+running; another gets the transcode, which starts for it alone. The sound
+works the same way: a camera's AAC goes to MSE and HLS as it is, an Opus
+transcode of it to WebRTC.
+
+```yaml
+streams:
+  drive_src: "rtsp://user:pass@192.168.1.105/main"
+  drive:
+    - "rtsp://127.0.0.1:8554/drive_src"           # the camera's H.265 and AAC, as they are
+    - "ffmpeg:drive_src#video=h264"               # for a browser without H.265
+    - "ffmpeg:drive_src#audio=opus"               # for WebRTC
+```
+
+## What go2rtc or MediaMTX reads that oxrtc does not yet
+
+[PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and
+multicast, `rtspx://`, RTSP over WebSocket or HTTP, a camera's backchannel
+(two-way audio), RTMP, SRT, HLS and WebRTC (WHEP) as inputs, ONVIF, FFmpeg's
+files, devices and hardware encoders, a test pattern, HomeKit, the vendor
+and cloud protocols (Tapo, DVR-IP, Nest, Ring...), and the raw HTTP and TCP
+formats (FLV, MPEG-TS, ADTS, WAV, Y4M). `exec:`, `echo:` and `expr:` stay
+refused by default ([SECURITY.md](SECURITY.md)).
