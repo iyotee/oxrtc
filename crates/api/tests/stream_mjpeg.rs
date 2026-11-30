@@ -206,6 +206,33 @@ async fn a_stream_with_no_jpeg_is_encoded_once_for_every_reader() {
     assert_eq!(transcoder.1.lock().unwrap().len(), 1);
 }
 
+/// The transcode is listed with the stream, marked as this server's: the
+/// web interface's editor, which sets a stream again from its listing, would
+/// otherwise make it one of the stream's own sources (and write it into the
+/// file) once anyone had watched the stream as MJPEG.
+#[tokio::test]
+async fn the_transcode_is_listed_as_derived_and_the_own_sources_are_not() {
+    let (state, _hub, _) = setup(Mp4Limits::default(), true);
+    let router = oxrtc_api::router(state);
+    let mut reader = Parts::of(&router, "/api/stream.mjpeg?src=camera").await;
+    assert!(reader.picture(true).await.is_some());
+    let response = router.clone().oneshot(get("/api/streams?src=camera")).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let sources = listed["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2, "{listed}");
+    assert_eq!(sources[0]["url"], "fake:camera");
+    assert!(sources[0].get("derived").is_none(), "an own source says nothing: {listed}");
+    assert_eq!(sources[1]["url"], "ffmpeg:camera#video=mjpeg");
+    assert_eq!(sources[1]["derived"], true, "{listed}");
+    let all = router.clone().oneshot(get("/api/streams")).await.unwrap();
+    let all: serde_json::Value =
+        serde_json::from_slice(&axum::body::to_bytes(all.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(all["camera"]["sources"][1]["derived"], true, "{all}");
+    assert!(all["webcam"]["sources"][0].get("derived").is_none(), "{all}");
+    drop(reader);
+}
+
 #[tokio::test]
 async fn what_cannot_be_served_is_refused_with_go2rtcs_words() {
     let (state, _hub, _) = setup(Mp4Limits::default(), false);

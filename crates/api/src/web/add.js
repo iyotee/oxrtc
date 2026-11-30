@@ -46,7 +46,9 @@
       document.title = 'Edit ' + editing + ' - oxrtc';
       try {
         const stream = await OX.json('api/streams?src=' + q(editing));
-        const listed = (stream.sources && stream.sources.length ? stream.sources : stream.producers || []).map(s => s.url).filter(Boolean);
+        // A source this server runs for the stream (`derived`: the MJPEG
+        // transcode) is not one of its own: set again, it would become one.
+        const listed = (stream.sources && stream.sources.length ? stream.sources.filter(s => !s.derived) : stream.producers || []).map(s => s.url).filter(Boolean);
         if (listed.length) sources = listed;
         original = editing;
       } catch (error) {
@@ -96,6 +98,22 @@
         fill(result, el('p', { class: 'notice bad' }, 'Give one source at least.'));
         (list.querySelector('input') || sourceRow(list, '')).focus();
         return;
+      }
+      // A PUT replaces a stream of that name: never without the operator's word.
+      if (wanted !== original) {
+        let exists = false;
+        try {
+          const all = await OX.json('api/streams');
+          exists = !!all && Object.prototype.hasOwnProperty.call(all, wanted);
+        } catch (_) { /* the PUT says what is wrong */ }
+        const replace = exists && await OX.confirm('Replace the stream ' + wanted + '?',
+          'This server has a stream of this name: its sources would become these.' +
+          (info.allow.config_write ? ' The configuration file is changed too.' : ''), 'Replace', true);
+        if (exists && !replace) {
+          fill(result, el('p', { class: 'notice warn' }, 'Not saved: a stream named ' + wanted + ' exists. Choose another name.'));
+          name.focus();
+          return;
+        }
       }
       const url = new URL('api/streams', location.href);
       url.searchParams.set('name', wanted);

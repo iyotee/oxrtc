@@ -36,7 +36,7 @@ fn may_change(state: &ApiState) -> Result<(), Fail> {
 }
 
 fn info_of(state: &ApiState, stream: &Arc<Stream>) -> crate::info::StreamInfo {
-    stream_info(&stream.snapshot(), state.preloads.medias_of(stream).as_deref())
+    stream_info(&stream.snapshot(), stream.specs().count(), state.preloads.medias_of(stream).as_deref())
 }
 
 /// `GET /api/streams`: every stream by name, or one (`src`, `404` when

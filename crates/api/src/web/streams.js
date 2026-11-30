@@ -38,6 +38,7 @@
         el('code', { text: source.url }),
         codecs.length ? el('div', { class: 'muted' }, codecs.join(' · ')) : null,
         source.reads ? el('div', { class: 'muted' }, 'reads ', el('code', { text: source.reads })) : null,
+        source.derived ? el('div', { class: 'muted' }, 'run by this server for its Motion JPEG readers') : null,
         source.error ? el('div', { class: 'error-text' }, source.error) : null,
         source.frames ? el('div', { class: 'muted' }, source.frames + ' frames, ' + OX.bytes(source.bytes)) : null);
     });

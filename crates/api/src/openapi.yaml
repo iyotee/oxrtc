@@ -127,8 +127,12 @@ components:
               dropped: { type: integer }
         sources:
           type: array
-          description: oxrtc only - every source with its state and counters.
-          items: { type: object }
+          description: oxrtc only - every source with its state and counters; a source the server runs for the stream (the Motion JPEG transcode of a stream with no JPEG) after the stream's own, with derived true.
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources; written only when true" }
 
 paths:
   /api:

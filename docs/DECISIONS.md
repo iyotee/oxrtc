@@ -4110,3 +4110,14 @@ the browser's events.
   `mp4` (go2rtc's keyframes shown one by one, for a browser with neither MSE nor HLS) is played as
   MJPEG, every picture where go2rtc shows keyframes; go2rtc's `width` and `background=false` are
   read too. `player.js` split: `session.js` holds one attempt in one mode and the detection.
+- **The editor replaced a stream without a word, and wrote the MJPEG transcode into it.** *Add the
+  stream* with the name of a stream that exists (or an edit renamed onto one) was a `PUT`, which
+  replaces: `cam2`'s sources became the form's, in the running server and in the file (go2rtc's
+  `add.html` does the same); it now asks first (*Replace the stream cam2?*), and Cancel keeps it.
+  And `GET /api/streams` lists a stream's Motion JPEG transcode (`ffmpeg:<stream>#video=mjpeg`, D46)
+  among its sources while it exists, so editing a stream anyone had watched as MJPEG offered that
+  transcode as one of its own and Save made it one, in the file too; a source the server runs for
+  the stream is now listed with `derived: true` (`info::stream_info`, the stream's own sources
+  being the first `Stream::specs` of its snapshot) and the editor leaves it out
+  (`crates/api/tests/stream_mjpeg.rs` `the_transcode_is_listed_as_derived_and_the_own_sources_are_not`,
+  which failed before; `review.mjs` `edit-after-mjpeg-keeps-the-transcode-out`).

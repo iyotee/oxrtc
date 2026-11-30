@@ -224,6 +224,11 @@ took the answer with it.
   `demand`. go2rtc shows a source that keeps failing as nothing at all. An
   alias also carries `reads`, the stream it names: its other fields are then
   the source it reads there, and as a producer it lists the tracks it passes.
+  A source the server runs for the stream, not one of its own - the Motion
+  JPEG transcode of a stream with no JPEG (`ffmpeg:<stream>#video=mjpeg`,
+  D46), listed after the stream's own while it exists - carries
+  `derived: true` (M5 F8 review): a client that sets the stream again from
+  its listing leaves it out, as the web interface's editor does.
 - A relay is not a consumer of the stream it reads: go2rtc lists its loopback
   RTSP session as an `rtsp` consumer of the upstream, oxrtc lists nothing
   there (openIVR reads the upstream's `producers` and its own stream's

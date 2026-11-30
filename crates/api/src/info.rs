@@ -30,6 +30,12 @@ struct SourceInfo {
     /// An alias's stream: the fields above are then the source it reads there.
     #[serde(skip_serializing_if = "Option::is_none")]
     reads: Option<String>,
+    /// A source this server runs for the stream, not one of its own: the
+    /// Motion JPEG transcode of a stream with no JPEG (D46). A client that
+    /// sets the stream again from its listing (the web interface's editor)
+    /// leaves it out; written only when true.
+    #[serde(skip_serializing_if = "is_false")]
+    derived: bool,
 }
 
 /// One source as go2rtc lists it: every source of the stream, its `url`
@@ -91,6 +97,10 @@ struct Consumer {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// go2rtc's (SDP's) upper-case codec name.
@@ -161,9 +171,10 @@ pub(crate) fn preload_medias(want: &Want, tracks: Option<&[TrackInfo]>) -> Vec<S
         .collect()
 }
 
-/// The JSON of one stream. `preload` is what the stream's preload lists, if
-/// it has one.
-pub(crate) fn stream_info(snapshot: &StreamSnapshot, preload: Option<&[String]>) -> StreamInfo {
+/// The JSON of one stream. `own` is how many of its sources are the
+/// stream's own (`Stream::specs`): the snapshot lists its derived streams'
+/// after them. `preload` is what the stream's preload lists, if it has one.
+pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option<&[String]>) -> StreamInfo {
     let producers = snapshot
         .sources
         .iter()
@@ -214,7 +225,8 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, preload: Option<&[String]>)
     let sources = snapshot
         .sources
         .iter()
-        .map(|s| SourceInfo {
+        .enumerate()
+        .map(|(index, s)| SourceInfo {
             url: s.url.clone(),
             state: s.state.as_str(),
             // A driver's error may quote a URL (FFmpeg does): redacted too.
@@ -226,6 +238,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, preload: Option<&[String]>)
             rejected: s.rejected,
             demand: s.demand,
             reads: s.reads.clone(),
+            derived: index >= own,
         })
         .collect();
     StreamInfo { producers, consumers, sources }
