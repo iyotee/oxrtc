@@ -149,6 +149,18 @@ paths:
                   config_path: { type: string }
                   rtsp: { type: object, properties: { listen: { type: string } } }
                   output_memory: { type: object }
+                  uptime_seconds: { type: integer, description: "oxrtc only: seconds since the process first served its API (a restart from the API keeps counting)" }
+                  allow:
+                    type: object
+                    description: "oxrtc only: whether each route that changes the server answers here (api.allow_*; restart and exit also need the binary's command channel)"
+                    properties:
+                      stream_changes: { type: boolean }
+                      config_read: { type: boolean }
+                      config_write: { type: boolean }
+                      restart: { type: boolean }
+                      exit: { type: boolean }
+                  log: { type: boolean, description: "oxrtc only: whether /api/log answers" }
+                  web_ui: { type: boolean, description: "oxrtc only: whether the web interface is served (api.web_ui)" }
         "401": { $ref: "#/components/responses/unauthorized" }
 
   /api/openapi.yaml:
@@ -211,6 +223,12 @@ paths:
     post:
       tags: [Configuration]
       summary: Replace the file (api.allow_config_write); applied at the next restart
+      parameters:
+        - name: check
+          in: query
+          required: false
+          description: "oxrtc only: run the checks of a write and write nothing (200 configuration is valid, or the write's refusal)"
+          schema: { type: string }
       requestBody: { required: true, content: { application/yaml: {} } }
       responses:
         "200": { $ref: "#/components/responses/ok" }
@@ -255,6 +273,11 @@ paths:
           description: The stream's name; without one, src_<hash> of the first source (go2rtc names it by the source).
           schema: { type: string, pattern: "^[A-Za-z0-9_.-]{1,128}$" }
         - { $ref: "#/components/parameters/source" }
+        - name: from
+          in: query
+          required: false
+          description: "oxrtc only: the stream a rename starts from. A src that is exactly the redacted form of one of the stream's sources (or of from's) stands for that source, its password kept."
+          schema: { type: string }
       responses:
         "200": { $ref: "#/components/responses/ok" }
         "400": { description: A source no driver takes. }

@@ -6,7 +6,7 @@
   const { el, fill, q } = OX;
   const box = document.getElementById('form-box');
   const editing = OX.params.get('name');
-  const NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+  const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
   const examples = [
     ['rtsp://user:password@192.168.1.10:554/stream1', 'a camera over RTSP'],
@@ -57,7 +57,7 @@
     let schemes = [];
     try { schemes = await OX.json('api/schemes'); } catch (_) { schemes = []; }
 
-    const name = el('input', { id: 'name', type: 'text', required: true, value: editing || '', maxlength: '64', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'name-hint' });
+    const name = el('input', { id: 'name', type: 'text', required: true, value: editing || '', maxlength: '128', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'name-hint' });
     const list = el('ol', { class: 'sources', id: 'sources', 'aria-describedby': 'sources-hint' });
     sources.forEach(s => sourceRow(list, s));
     const result = el('div', { id: 'result', role: 'status', 'aria-live': 'polite' });
@@ -69,7 +69,7 @@
       el('div', { class: 'field' },
         el('label', { for: 'name' }, 'Name'),
         name,
-        el('span', { id: 'name-hint', class: 'hint' }, 'Letters, digits, ', el('code', { text: '_' }), ', ', el('code', { text: '.' }), ' and ', el('code', { text: '-' }), ', 64 at most. The players and RTSP readers ask for it.')),
+        el('span', { id: 'name-hint', class: 'hint' }, 'Letters, digits, ', el('code', { text: '_' }), ', ', el('code', { text: '.' }), ' and ', el('code', { text: '-' }), ', 128 at most. The players and RTSP readers ask for it.')),
       el('div', { class: 'field' },
         el('span', { class: 'label', id: 'sources-label' }, 'Sources'),
         list,
@@ -88,7 +88,7 @@
       const wanted = name.value.trim();
       const given = [...list.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);
       if (!NAME.test(wanted)) {
-        fill(result, el('p', { class: 'notice bad' }, 'The name may hold letters, digits, _ . and - only (64 at most).'));
+        fill(result, el('p', { class: 'notice bad' }, 'The name may hold letters, digits, _ . and - only (128 at most).'));
         name.focus();
         return;
       }
