@@ -129,3 +129,34 @@ async fn the_web_interface_table_lists_the_files_served() {
         assert_eq!(api.call(Method::GET, path).await.status, StatusCode::OK, "{path}");
     }
 }
+
+/// The path of every `.route("...", ...)` the crate's source registers, read
+/// from the source itself, so that a route added beside `ROUTES` and the
+/// OpenAPI file is not missed.
+fn registered(dir: &std::path::Path, found: &mut BTreeSet<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            registered(&path, found);
+        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (_, after) in text.match_indices(".route(").map(|(at, _)| text.split_at(at + 7)) {
+                let literal = after.trim_start();
+                if let Some(rest) = literal.strip_prefix('"') {
+                    found.insert(rest.split('"').next().unwrap().to_owned());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_path_the_source_routes_is_on_the_page() {
+    let mut found = BTreeSet::new();
+    registered(&[env!("CARGO_MANIFEST_DIR"), "src"].iter().collect::<PathBuf>(), &mut found);
+    assert!(found.len() >= 25, "{found:?}");
+    let page = documented(&page());
+    let missing: Vec<&String> = found.iter().filter(|path| !page.iter().any(|(_, p)| p == *path)).collect();
+    assert!(missing.is_empty(), "routed in crates/api/src, not in docs/API.md: {missing:?}");
+}
