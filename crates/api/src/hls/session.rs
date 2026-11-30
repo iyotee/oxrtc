@@ -253,6 +253,7 @@ impl Session {
                 self.write(|s| {
                     s.init = Some(init).filter(|i| !i.is_empty());
                     s.window.new_init(video, s.init.clone());
+                    s.window.set_sound_first(self.kind == Kind::Ts && codecs.len() > 1);
                     s.codecs = Some(codecs);
                     s.video = track;
                     s.track_inits = track_inits;

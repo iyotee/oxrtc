@@ -307,7 +307,11 @@ async fn a_camera_whose_sound_drops_out_keeps_its_pictures_in_time() {
         }
         let path = dir.join(format!("all.{extension}"));
         std::fs::write(&path, &bytes).unwrap();
-        let times = picture_times(&tools, path.to_str().unwrap()).await;
+        let mut times = picture_times(&tools, path.to_str().unwrap()).await;
+        // Segment 0 is the first keyframe alone and segment 1 starts at it
+        // again (D47, the owner's option (c)): that one picture is read twice.
+        assert!(times.len() > 1 && times[0] == times[1], "{form}: the first keyframe twice: {:?}", times.get(..3));
+        times.remove(0);
         assert!(times.len() >= 25 * 8, "{form}: {} pictures in {} segments", times.len(), seen.len());
         let steps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
         let odd: Vec<(usize, f64)> =

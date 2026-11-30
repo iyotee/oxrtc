@@ -59,7 +59,8 @@ async fn through_the_card(router: &axum::Router, uri: &str) -> (StatusCode, Vec<
 }
 
 /// The media playlist of a new session once it lists parts of a complete
-/// segment, and every address it names.
+/// segment past the first (the first keyframe alone, D47), and every address
+/// it names.
 async fn session_playlist(router: &axum::Router, query: &str) -> (String, String, Vec<String>) {
     let (status, master) = get(router, &format!("/api/stream.m3u8?{query}"), true).await;
     assert_eq!(status, StatusCode::OK);
@@ -74,9 +75,8 @@ async fn session_playlist(router: &axum::Router, query: &str) -> (String, String
             text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(str::to_owned).collect();
         uris.extend(text.split("URI=\"").skip(1).filter_map(|r| r.split('"').next()).map(str::to_owned));
         let complete_parts = text.lines().filter(|l| l.starts_with("#EXT-X-PART:")).count();
-        if (complete_parts > 3 && uris.iter().any(|u| !u.contains("&p=") && u.contains("&n=")))
-            || Instant::now() > deadline
-        {
+        let whole = uris.iter().filter(|u| !u.contains("&p=") && u.contains("&n=")).count();
+        if (complete_parts > 3 && whole >= 2) || Instant::now() > deadline {
             return (id, text, uris);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -116,7 +116,7 @@ async fn a_part_under_the_segment_s_name_is_the_part() {
             assert_eq!(by_segment, by_part, "{query}: part {n}.{p}");
         }
         // A whole segment is still the segment, not its first part.
-        let whole = uris.iter().find(|u| !u.contains("&p=") && u.starts_with("segment.")).unwrap();
+        let whole = uris.iter().rfind(|u| !u.contains("&p=") && u.starts_with("segment.")).unwrap();
         let n = whole.split("&n=").nth(1).unwrap();
         let (_, segment) = get(&router, &format!("/api/hls/segment.{ext}?id={id}&n={n}"), false).await;
         let (_, first_part) = get(&router, &format!("/api/hls/segment.{ext}?id={id}&n={n}&p=0"), false).await;

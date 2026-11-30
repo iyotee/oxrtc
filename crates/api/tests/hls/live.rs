@@ -120,7 +120,18 @@ async fn the_first_playlist_with_sound_starts_at_a_keyframe_whose_part_holds_sou
             .filter_map(|l| l.strip_prefix("#EXT-X-PART:DURATION="))
             .map(|l| l.split(',').next().unwrap().parse::<f64>().unwrap())
             .sum();
-        assert!(open >= 0.2, "{query}: the open segment holds {open} s: {text}");
+        if query.ends_with("&mp4") || open >= 0.2 {
+            assert!(open >= 0.2, "{query}: the open segment holds {open} s: {text}");
+            continue;
+        }
+        // MPEG-TS whose open segment's first part holds no sound (its first
+        // sound frame went into the first keyframe's own segment, D47 option
+        // (c)): answered at once, hls.js starts in the complete segment, which
+        // holds sound.
+        let last = text.lines().rfind(|l| l.starts_with("segment.ts?") && !l.contains("&p=")).unwrap();
+        let segment = get(&router, &format!("/api/hls/{last}"), false).await;
+        let read = oxrtc_mpegts::reader::read(&segment.body).unwrap();
+        assert!(read.pes.iter().any(|p| p.pid == 0x101), "{query}: {last} holds sound: {text}");
     }
 }
 

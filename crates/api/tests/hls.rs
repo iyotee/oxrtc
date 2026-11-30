@@ -473,15 +473,18 @@ async fn a_session_with_a_request_waiting_on_it_does_not_end_as_idle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_camera_with_long_groups_of_pictures_gets_its_first_segment() {
-    // Its first segment is complete at its second keyframe, 6.4 s after the
-    // first: longer than go2rtc's 5 s of idle time, which the first
-    // playlist's request waits through.
+    // Its first group of pictures is complete at its second keyframe, 6.4 s
+    // after the first: longer than go2rtc's 5 s of idle time, which the
+    // session lives through (the first playlist no longer waits for it: the
+    // first keyframe is a segment of its own, `first.rs`).
     let (router, _hub) = setup(HlsLimits::default());
     let (id, _) = open(&router, "src=long&mp4").await;
     let first = get(&router, &format!("/api/hls/playlist.m3u8?id={id}"), false).await;
     assert_eq!(first.status, StatusCode::OK);
     assert_eq!(segments(&first.text(), "m4s"), [0], "{}", first.text());
-    assert_eq!(get(&router, &format!("/api/hls/segment.m4s?id={id}&n=0"), false).await.status, StatusCode::OK);
+    let later = playlist_with(&router, &id, 2, "m4s").await;
+    assert_eq!(segments(&later, "m4s"), [0, 1], "{later}");
+    assert_eq!(get(&router, &format!("/api/hls/segment.m4s?id={id}&n=1"), false).await.status, StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,10 +492,10 @@ async fn every_request_that_waits_counts_against_the_waiting_bound() {
     // One request may wait; another that would is refused, one that need not is answered.
     let (router, _hub) = setup(HlsLimits { max_waiting: 1, max_waiting_per_ip: 1, ..HlsLimits::default() });
     let (id, _) = open(&router, "src=long&mp4").await;
-    // The long camera's first segment is 6.4 s away: its first playlist waits for it.
+    // A part 2 s into the long camera's first group: a blocking reload waits for it.
     let waiting = tokio::spawn({
         let (router, id) = (router.clone(), id.clone());
-        async move { get(&router, &format!("/api/hls/playlist.m3u8?id={id}"), false).await.status }
+        async move { get(&router, &format!("/api/hls/playlist.m3u8?id={id}&_HLS_msn=1&_HLS_part=20"), false).await.status }
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mpd = get(&router, "/api/stream.mpd?src=long", true).await;
@@ -505,3 +508,6 @@ async fn every_request_that_waits_counts_against_the_waiting_bound() {
 
 #[path = "hls/live.rs"]
 mod live;
+
+#[path = "hls/first.rs"]
+mod first;

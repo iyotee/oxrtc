@@ -3776,6 +3776,37 @@ case. Proven by `apps/oxrtc/tests/hls.rs` `the_first_low_latency_ts_playlist_sta
 which failed before (segment 1's first part, no sound), and `window_tests.rs`
 `the_first_ts_playlist_waits_for_a_keyframe_part_with_sound_or_starts_in_the_complete_segment`.
 
+
+**Amended 2026-12-01 (HLS1C, the owner's answers of 2026-11-30 to M5 D2 (2) and the F6P review): the first
+keyframe is a segment of its own (option (c)), and MPEG-TS with sound starting one segment back is accepted.**
+The owner chose (1) option (c) of the D2 review for the first HLS picture of a camera nobody reads - a first
+segment holding the first keyframe alone, the segment being written starting at that same keyframe again - over
+a first segment cut before a keyframe (a) and an older group of pictures kept per stream (b), neither of which is
+built; and (2) accepted as it is MPEG-TS with sound starting hls.js in the complete segment (460 +/- 178 ms
+behind the camera where go2rtc 1.9.15's fMP4 is 833 +/- 345, the amendment of 2026-11-30 above). Built: an HLS
+session's window (`Settings::hls`; `crates/api/src/hls/window_first.rs`) makes its first keyframe segment 0,
+complete at once, its `EXTINF` the picture's own length (the container's sample in fMP4, the step between
+pictures in MPEG-TS), and opens segment 1 at that same keyframe with the same bytes: every segment still starts
+with a keyframe (`EXT-X-INDEPENDENT-SEGMENTS` stays), a player that waits for a complete segment (FFmpeg, the
+first playlist of every client) has one at the camera's first keyframe instead of its second - 6.4 s later on
+the owner's cameras - and hls.js, whose Low-Latency first playlist still waits for `PART-HOLD-BACK` of parts
+(it starts that far behind the newest part and does not go on from a complete segment into the parts of the
+open one: traced in hls.js 1.7.4, `shouldLoadParts`; a playlist answered as segment 0 completed left it on that
+one picture until segment 1 completed, measured), starts at that keyframe one hold back after it. For MPEG-TS
+with sound, segment 0 is listed once a sound frame has come, and holds it (hls.js makes no buffer for a track a
+TS segment holds no frame of); that frame is moved there, not copied: FFmpeg 8.0.1 reading both segments got
+it twice ("non monotonically increasing dts", `apps/oxrtc/tests/hls.rs` on the real path, before the move); if
+segment 1 completes first, segment 0 is given up. Only the session's first segment (a new track list starts none),
+only at a keyframe of the video, never for DASH (whose segments are addressed by their start: two would share
+one `$Time$`). The picture is in two segments, so a player reading both decodes it twice: FFmpeg's decoder gives
+it twice and its output drops the second (no line under `-xerror`); MSE replaces the overlap. Proven by
+`window_first_tests.rs` (seven), `crates/api/tests/hls/first.rs`
+`a_long_gop_camera_s_first_keyframe_is_listed_at_once_and_starts_the_next_segment_again` (both containers; failed
+before: the first playlist answered 6.4 s after the first picture), `an_mpeg_ts_first_keyframe_alone_holds_a_sound_frame`,
+`a_dash_session_s_segments_each_start_at_their_own_time`, and on the real path `apps/oxrtc/tests/hls.rs` (FFmpeg
+decodes both forms of a camera with AAC sound with `-xerror` and no line; every segment of 13 s read one after
+the other holds its pictures 40 ms apart, the first keyframe twice).
+
 ## D48 - The rest of go2rtc's API: go2rtc's version on `GET /api`, oxrtc's beside it; what changes the server is off until the file allows it (2026-11-24)
 
 M5 F7: the routes Home Assistant's go2rtc integration (`go2rtc-client` 0.4.0), the WebRTC

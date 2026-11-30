@@ -102,6 +102,7 @@ pub(crate) async fn open(
     asked: Asked,
     kind: Kind,
     wish: Wish,
+    settings: Settings,
     wait: Duration,
 ) -> Result<Arc<Session>, Fail> {
     let remote = asked.remote;
@@ -116,9 +117,7 @@ pub(crate) async fn open(
     let stream_name = stream.name().to_owned();
     let session = state
         .hls
-        .open(remote, |id, permit| {
-            Session::new(id, kind, stream_name.clone(), permit, Settings::default(), state.hls.limits.idle)
-        })
+        .open(remote, |id, permit| Session::new(id, kind, stream_name.clone(), permit, settings, state.hls.limits.idle))
         .map_err(|e| text(StatusCode::SERVICE_UNAVAILABLE, e))?;
     let shutdown = asked.shutdown;
     let epoch_wall = SystemTime::now().checked_sub(state.hub.epoch().elapsed()).unwrap_or(SystemTime::UNIX_EPOCH);
@@ -158,7 +157,7 @@ pub(crate) async fn stream_m3u8(State(state): State<ApiState>, request: Request)
         wish_of(request.uri().query().unwrap_or_default()).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
     let (stream, asked) = asked(&state, &request)?;
     drop(request);
-    let session = open(&state, stream, asked, kind, wish, OPEN_WAIT).await?;
+    let session = open(&state, stream, asked, kind, wish, Settings::hls(), OPEN_WAIT).await?;
     let codecs = session.read(|s| s.codecs.clone().unwrap_or_default());
     Ok(with_cors(playlist::master(&session.id, &codecs).into_response(), M3U8))
 }
@@ -176,7 +175,9 @@ pub(crate) async fn stream_mpd(State(state): State<ApiState>, request: Request) 
             let wish = crate::mp4::stream_wish(&key).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
             let (stream, asked) = asked(&state, &request)?;
             drop(request);
-            let session = open(&state, stream, asked, Kind::Fmp4, wish, OPEN_WAIT).await?;
+            // DASH addresses a segment by its start: no first segment of its
+            // own, which would start where the next one does.
+            let session = open(&state, stream, asked, Kind::Fmp4, wish, Settings::default(), OPEN_WAIT).await?;
             state.hls.set_dash(key, &session.id);
             session
         }

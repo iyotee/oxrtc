@@ -266,7 +266,17 @@ impl Socket {
             class: oxrtc_core::ConsumerClass::default(),
         };
         let state = self.context.state.clone();
-        match crate::hls::open(&state, stream, asked, crate::hls::Kind::Fmp4, wish, HLS_WAIT).await {
+        match crate::hls::open(
+            &state,
+            stream,
+            asked,
+            crate::hls::Kind::Fmp4,
+            wish,
+            crate::hls::window::Settings::hls(),
+            HLS_WAIT,
+        )
+        .await
+        {
             Ok(session) => {
                 let codecs = session.read(|s| s.codecs.clone().unwrap_or_default());
                 self.send(Outgoing::Hls(crate::hls::master(&session.id, &codecs))).await

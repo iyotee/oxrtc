@@ -55,11 +55,23 @@ pub struct Settings {
     pub part: Duration,
     /// [`MAX_SEGMENTS`].
     pub max_segments: usize,
+    /// Whether the first keyframe is a segment of its own, the next one
+    /// starting at it again ([`Settings::hls`]; off for DASH, whose
+    /// segments are addressed by their start).
+    pub first_alone: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { segment: SEGMENT_TARGET, part: PART_TARGET, max_segments: MAX_SEGMENTS }
+        Self { segment: SEGMENT_TARGET, part: PART_TARGET, max_segments: MAX_SEGMENTS, first_alone: false }
+    }
+}
+
+impl Settings {
+    /// An HLS session's: the default, its first keyframe a segment of its
+    /// own (D47, the owner's option (c)).
+    pub(crate) fn hls() -> Self {
+        Self { first_alone: true, ..Self::default() }
     }
 }
 
@@ -119,6 +131,12 @@ pub(crate) struct Window {
     target: Option<Duration>,
     /// Where the part closed at its target ended, until the next opens.
     sealed: Option<Duration>,
+    /// The first keyframe as a segment of its own ([`Settings::first_alone`]).
+    alone: Alone,
+    /// Whether that segment waits for a frame of another track (MPEG-TS
+    /// with sound: hls.js makes no buffer for a track a TS segment holds no
+    /// frame of).
+    sound_first: bool,
     longest: Duration,
     size: usize,
 }
@@ -139,6 +157,8 @@ impl Window {
             steps: Steps::default(),
             target: None,
             sealed: None,
+            alone: if settings.first_alone { Alone::Armed } else { Alone::Spent },
+            sound_first: false,
             longest: Duration::ZERO,
             size: 0,
         }
@@ -199,6 +219,7 @@ impl Window {
     /// Closes the segment being written (and its part, as [`Window::close_part`]).
     fn close_open(&mut self, next: Option<Duration>) {
         self.close_part(next);
+        self.drop_pending_first();
         let Some(mut open) = self.open.take() else { return };
         // What its parts hold: a gap of a stalled source is in none of them.
         open.duration = open.parts.iter().map(|p| p.duration).sum();
@@ -282,6 +303,12 @@ impl Window {
         }
         let mut chunks = tagged(chunks, lead);
         let size: usize = chunks.iter().map(|(_, c)| c.len()).sum();
+        // The first sound frame of an MPEG-TS stream goes into the first
+        // segment of its own alone: once, so that a reader of both
+        // segments gets the sound once.
+        if !lead && self.sound_into_first(&chunks) {
+            return;
+        }
         let independent = key || !self.video;
         let other_end = end.unwrap_or(at);
         // A part opened after one closed at its target starts where that one
@@ -316,6 +343,7 @@ impl Window {
             Cut::Segment => {
                 self.close_open(Some(at));
                 let discontinuity = std::mem::take(&mut self.discontinuity);
+                self.first_alone(key, (at, end), start, wall, &chunks, size + carried.0);
                 self.open = Some(Segment {
                     msn: self.next_msn,
                     start,
@@ -376,6 +404,10 @@ mod read;
 
 #[path = "window_cut.rs"]
 mod cut;
+
+#[path = "window_first.rs"]
+mod first;
+use first::Alone;
 
 #[cfg(test)]
 #[path = "window_tests.rs"]
