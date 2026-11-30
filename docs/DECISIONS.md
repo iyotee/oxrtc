@@ -4086,3 +4086,27 @@ text. Not done: go2rtc's `add.html` helpers that need routes oxrtc has not (ONVI
 Assistant, FFmpeg devices and hardware: F16, F18), its HomeKit and two-way audio sections (M6, M8),
 `video-rtc.js` as an element for other sites' pages, and the player's own stall detection beyond
 the browser's events.
+
+**Amended (F8 review, 2026-11-30).** Measured in headless Edge on the release build
+(`f8-review-work/deputy.mjs` and `review.mjs`, go2rtc 1.9.15 as the camera):
+
+- **A link of another site made the server read a source of its choosing.** A page of
+  `http://localhost:<port>/` linking to `stream.html?src=rtsp://127.0.0.1:7/planted` (the
+  operator's browser holding the Basic credential): WebRTC answered `404`, then the player's MSE
+  opened `/api/ws?src=<that URL>` from oxrtc's own page, whose `Origin` passes the cross-site rule,
+  and go2rtc's GetOrPatch set stream `src_598f153cc00832dd` reading that address (F7's rule keeps
+  another site's own requests from doing it; its link to this page did it through the page). go2rtc
+  1.9.15's `stream.html` does the same, every mode going through its `/api/ws`. The player now asks
+  `GET /api/streams` first and plays a `src` that names no stream only once the operator clicks
+  *Play this source* on the page (shown where `allow_stream_changes` lets the API set it; the
+  snapshot link, whose `frame.jpeg` sets one too, hidden until then): go2rtc's feature kept, one
+  click more, nothing set by a link alone.
+- **go2rtc's `mode` was read as one list for every `src`.** go2rtc's `stream.html` gives the n-th
+  `mode` to the n-th `src` (more modes than sources: the first source again for each; more sources:
+  the first mode), so `?src=a&src=b&mode=webrtc&mode=mjpeg` plays `a` by WebRTC and `b` by MJPEG
+  and `?src=a&mode=mse&mode=mjpeg` shows `a` twice; oxrtc played both streams by WebRTC and `a`
+  once. Its `webrtc/tcp` and `mp4` were dropped (automatic played): `webrtc/tcp` is now WebRTC
+  with the answer's UDP candidates left out (the pair Edge chose: TCP to the WebRTC port, measured),
+  `mp4` (go2rtc's keyframes shown one by one, for a browser with neither MSE nor HLS) is played as
+  MJPEG, every picture where go2rtc shows keyframes; go2rtc's `width` and `background=false` are
+  read too. `player.js` split: `session.js` holds one attempt in one mode and the detection.

@@ -254,8 +254,15 @@ fetched from another site), at go2rtc's page names so that a bookmark of
 go2rtc's keeps working: `/` and `/index.html` (the streams, their sources,
 producers and viewers, live), `/stream.html?src=<stream>[&src=...][&mode=...]`
 (the player: WebRTC, then MSE, then HLS, then MJPEG by what the browser can do,
-or the `mode` asked - go2rtc's query, one mode or a comma list in order; `hls=mse`
-reads HLS over MSE where the browser has HLS of its own), `/links.html?src=`
+or the `mode` asked - go2rtc's query: the n-th `mode` is the n-th `src`'s, more
+modes than sources play the first source once more for each, more sources than
+modes play the rest in the first; a mode is one of `webrtc`, `mse`, `hls`, `mjpeg`
+or a comma list of them in order, go2rtc's `webrtc/tcp` WebRTC with the server's
+UDP candidates left out and its `mp4` played as MJPEG; go2rtc's `width` and
+`background=false` too; `hls=mse` reads HLS over MSE where the browser has HLS
+of its own; a `src` that names no stream of this server - a source, which
+go2rtc's player has the server read at once - is played only after the operator
+clicks for it on the page, since a link of any site can open it), `/links.html?src=`
 (every address of the stream, each with a copy button), `/add.html[?name=]` (add
 or edit a stream: `PUT /api/streams`, absent when `api.allow_stream_changes` is
 off), `/config.html` (the file, read when `api.allow_config_read` or
