@@ -69,7 +69,7 @@ fn a_low_latency_fmp4_playlist() {
     let (msn, part) = w.next_part().unwrap();
     assert_eq!(
         lines.last().unwrap(),
-        &format!("#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part.m4s?id=s1&n={msn}&p={part}\"")
+        &format!("#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"segment.m4s?id=s1&n={msn}&p={part}\"")
     );
 }
 
@@ -124,5 +124,25 @@ fn a_dash_manifest_gives_the_picture_and_the_sound_a_set_each() {
         let text = mpd("d", &w, &codecs, video, zero, zero, MpdAt::Session);
         assert_eq!(text.matches("<AdaptationSet ").count(), 1);
         assert!(text.contains(&format!(r#"contentType="{content}""#)) && !text.contains("track="), "{text}");
+    }
+}
+
+/// Every address a media playlist names is one of the four file names the
+/// WebRTC Camera card's Home Assistant proxy forwards (`playlist.m3u8`,
+/// `init.mp4`, `segment.m4s`, `segment.ts`: v3.6.1's `HLSView`), parts
+/// and the preload hint included (D53). A part was `part.m4s` before, a
+/// `404` through that proxy.
+#[test]
+fn every_address_of_a_media_playlist_passes_the_webrtc_camera_card_s_proxy() {
+    let w = window(15, 5);
+    for kind in [Kind::Fmp4, Kind::Ts] {
+        let text = View { id: "s1", kind, window: &w, low_latency: true }.media();
+        let mut uris: Vec<&str> = text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
+        uris.extend(text.split("URI=\"").skip(1).filter_map(|rest| rest.split('"').next()));
+        assert!(uris.iter().any(|u| u.contains("&p=")), "{kind:?} lists parts: {text}");
+        for uri in &uris {
+            let name = uri.split('?').next().unwrap_or_default();
+            assert!(["playlist.m3u8", "init.mp4", "segment.m4s", "segment.ts"].contains(&name), "{kind:?}: {uri}");
+        }
     }
 }

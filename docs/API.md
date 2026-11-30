@@ -381,16 +381,21 @@ The fMP4 init segment (`i=` the one an `EXT-X-MAP` names). With
 ### `GET /api/hls/segment.m4s`
 
 An fMP4 segment, `n=<sequence>` (HLS) or `t=<start>` (DASH's `$Time$`),
-`track=` as above.
+`track=` as above. With `p=<part>` beside `n=`, that segment's Low-Latency
+part: the name the media playlists give a part and its preload hint (D53), a
+part about to be complete waited for; `400` without `n=`.
 
 ### `GET /api/hls/segment.ts`
 
-An MPEG-TS segment, `n=<sequence>`.
+An MPEG-TS segment, `n=<sequence>`; with `p=<part>`, its part.
 
 ### `GET /api/hls/part.m4s`
 
-A Low-Latency fMP4 part, `n=<segment>&p=<part>`; a part about to be complete
-is waited for.
+A Low-Latency fMP4 part, `n=<segment>&p=<part>`, the same bytes as
+`segment.m4s?n=&p=`. The playlists named parts so before D53; the name stays
+for links written then. The WebRTC Camera card's Home Assistant proxy forwards
+`playlist.m3u8`, `init.mp4`, `segment.m4s` and `segment.ts` alone, so a part
+of this name is a `404` through it.
 
 ### `GET /api/hls/part.ts`
 

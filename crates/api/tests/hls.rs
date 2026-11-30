@@ -154,7 +154,7 @@ async fn an_fmp4_session_s_playlists_init_and_segments() {
     assert!(tag(&first, "#EXT-X-MAP").unwrap().starts_with(&format!("URI=\"init.mp4?id={id}&i=1\"")));
     assert!(tag(&first, "#EXT-X-SERVER-CONTROL").unwrap().starts_with("CAN-BLOCK-RELOAD=YES"));
     assert!(tag(&first, "#EXT-X-PROGRAM-DATE-TIME").unwrap().ends_with('Z'));
-    assert!(tag(&first, "#EXT-X-PRELOAD-HINT").unwrap().starts_with("TYPE=PART,URI=\"part.m4s?id="));
+    assert!(tag(&first, "#EXT-X-PRELOAD-HINT").unwrap().starts_with("TYPE=PART,URI=\"segment.m4s?id="));
     let target: f64 = tag(&first, "#EXT-X-TARGETDURATION").unwrap().parse().unwrap();
     for extinf in first.lines().filter_map(|l| l.strip_prefix("#EXTINF:")) {
         let d: f64 = extinf.trim_end_matches(',').parse().unwrap();
@@ -218,7 +218,10 @@ async fn a_blocking_reload_answers_once_the_part_exists() {
     let uri = format!("/api/hls/playlist.m3u8?id={id}&_HLS_msn={n}&_HLS_part={p}");
     let blocked = get(&router, &uri, false).await;
     assert_eq!(blocked.status, StatusCode::OK);
-    assert!(blocked.text().contains(&format!("URI=\"part.m4s?id={id}&n={n}&p={p}\"")), "the part asked for is listed");
+    assert!(
+        blocked.text().contains(&format!("URI=\"segment.m4s?id={id}&n={n}&p={p}\"")),
+        "the part asked for is listed"
+    );
     assert!(started.elapsed() < Duration::from_secs(3));
     // The hinted part, asked before it exists, is answered once it does.
     let next = tag(&blocked.text(), "#EXT-X-PRELOAD-HINT").unwrap().to_owned();

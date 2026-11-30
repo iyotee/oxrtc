@@ -359,12 +359,16 @@ fn content_type(kind: Kind) -> &'static str {
 
 /// `GET /api/hls/segment.{m4s,ts}?id=&n=`: a complete segment; the one being
 /// written once it is complete. `t=` in place of `n=` names it by its start
-/// in milliseconds, as DASH's `$Time$` does.
+/// in milliseconds, as DASH's `$Time$` does. With `p=`, that segment's part
+/// (the name the playlists give a part, D53).
 async fn segment(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     let session = session_of(&state, &query)?;
     let remote = crate::mp4::remote(request.extensions());
     drop(request);
+    if number(&query, "p")?.is_some() {
+        return part_of(&state, remote, &session, &query).await;
+    }
     let n = match (number(&query, "n")?, number(&query, "t")?) {
         (Some(n), _) => n,
         (None, Some(t)) => {
@@ -388,19 +392,26 @@ async fn segment(State(state): State<ApiState>, request: Request) -> Reply {
 }
 
 /// `GET /api/hls/part.{m4s,ts}?id=&n=&p=`: a complete part; the next one (a
-/// preload hint) once it is complete.
+/// preload hint) once it is complete. The playlists name a part
+/// `segment.{m4s,ts}?id=&n=&p=` (D53); this name stays for links written
+/// before.
 async fn part(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     let session = session_of(&state, &query)?;
     let remote = crate::mp4::remote(request.extensions());
     drop(request);
-    let n = number(&query, "n")?.ok_or_else(|| text(StatusCode::BAD_REQUEST, "n is required"))?;
-    let p = number(&query, "p")?.ok_or_else(|| text(StatusCode::BAD_REQUEST, "p is required"))?;
+    part_of(&state, remote, &session, &query).await
+}
+
+/// A part, under either name.
+async fn part_of(state: &ApiState, remote: Option<std::net::SocketAddr>, session: &Session, query: &Query) -> Reply {
+    let n = number(query, "n")?.ok_or_else(|| text(StatusCode::BAD_REQUEST, "n is required"))?;
+    let p = number(query, "p")?.ok_or_else(|| text(StatusCode::BAD_REQUEST, "p is required"))?;
     let p = usize::try_from(p).unwrap_or(usize::MAX);
     let soon =
         session.read(|s| s.window.next_part().is_some_and(|next| (n, p) >= next && n <= next.0 + 1 && p <= MAX_PART));
     if soon {
-        wait_for(&state, remote, &session, wait_bound(&state, &session), |s| s.window.has(n, Some(p))).await?;
+        wait_for(state, remote, session, wait_bound(state, session), |s| s.window.has(n, Some(p))).await?;
     }
     let bytes = session.read(|s| s.window.part(n, p)).ok_or_else(|| text(StatusCode::NOT_FOUND, "no such part"))?;
     Ok(with_cors(Body::from(bytes).into_response(), content_type(session.kind)))

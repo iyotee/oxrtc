@@ -4269,3 +4269,45 @@ forms) and `a_prefix_that_is_not_a_plain_path_is_no_prefix` (both failed before
 the change); on the release build, the same proxy with the header: the
 player's `DELETE /oxrtc/api/webrtc/{id}` and curl's answered `200`, no error
 in the console, no consumer left.
+
+## D53 - A Low-Latency HLS part is named as its segment, with `p=` (2026-11-30)
+
+**Context.** M5's check against the real clients (CLIENTS report): the WebRTC
+Camera card (AlexxIT/WebRTC v3.6.1, inside Home Assistant 2026.11.3) plays
+HLS - its `mode: hls`, and what go2rtc's player falls back to in a browser
+without MSE - from a session it opens with `{"type":"hls"}` on `/api/ws`,
+through Home Assistant's own view `/api/webrtc/hls/<file>` (its
+`HLSView`), which forwards `playlist.m3u8`, `init.mp4`, `segment.m4s`
+and `segment.ts` with their query and answers `404` for any other name.
+oxrtc's Low-Latency playlists named each part `part.m4s?id=&n=&p=` (and the
+preload hint so): through that proxy, measured on the release build of
+c82bee7 (`clients-work/card_hls.py`, 8 s), the init segment and 4 segments
+were `200` and all 120 parts `404`. A player that reads parts (Safari's and
+iOS's native HLS, which the card hands the playlist to) asked for addresses
+the proxy refuses.
+
+**What the others do (measured, 2026-11-30).** go2rtc 1.9.15 writes no parts:
+two pseudo-segments of 0.5 s named `segment.m4s?id=&n=` (through the same
+proxy: init and 14 segments, all `200`). MediaMTX 1.21.3's Low-Latency
+variant names its parts `<id>_video1_part<N>.mp4` and its segments
+`<id>_video1_seg<N>.mp4`; no Home Assistant card proxies it.
+
+**Decision.** A part is addressed as its segment with `p=` after its
+number - `segment.m4s?id=&n=&p=` (`segment.ts` for MPEG-TS), in
+`EXT-X-PART` and in `EXT-X-PRELOAD-HINT` - and the segment routes answer
+the part when `p=` is given (the same bytes, the same wait for a part about
+to be complete, `400` without `n=`). `part.m4s` and `part.ts` still
+answer, for links written before. Every address a media playlist names is now
+one of the four the card forwards, so oxrtc keeps its Low-Latency parts
+(go2rtc has none) and the card's HLS reaches all of them.
+
+**Proof.** `crates/api/src/hls/playlist_tests.rs`
+`every_address_of_a_media_playlist_passes_the_webrtc_camera_card_s_proxy`
+(fMP4 and MPEG-TS) and `crates/api/tests/hls.rs`
+`an_fmp4_session_s_playlists_init_and_segments` and
+`a_blocking_reload_answers_once_the_part_exists` (the hint's part read on the
+segment route) failed before the change; `crates/api/tests/hls_proxy.rs`
+walks a live session of each container through a stand-in of the card's
+proxy (every address `200`) and holds a part under either name to the same
+bytes. On the release build, through Home Assistant's own proxy: see the
+CLIENTS report.

@@ -12,9 +12,10 @@ use super::window::{Segment, Window};
 /// What a session's segments are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// Fragmented MP4: `init.mp4`, `segment.m4s`, `part.m4s`.
+    /// Fragmented MP4: `init.mp4`, `segment.m4s` (a part: `segment.m4s`
+    /// with `p=`).
     Fmp4,
-    /// MPEG-TS: `segment.ts`, `part.ts`.
+    /// MPEG-TS: `segment.ts` (a part: with `p=`).
     Ts,
 }
 
@@ -98,13 +99,17 @@ impl View<'_> {
         let _ = writeln!(out, "#EXT-X-PROGRAM-DATE-TIME:{}", rfc3339(segment.wall));
     }
 
+    /// A segment's parts, each named as its segment with `p=` after its
+    /// number: the WebRTC Camera card's Home Assistant proxy forwards
+    /// `playlist.m3u8`, `init.mp4`, `segment.m4s` and `segment.ts` alone, so a
+    /// part of another name was a `404` through it (D53).
     fn parts(&self, out: &mut String, segment: &Segment) {
         let ext = self.kind.extension();
         for (index, part) in segment.parts.iter().enumerate() {
             let independent = if part.independent { ",INDEPENDENT=YES" } else { "" };
             let _ = writeln!(
                 out,
-                "#EXT-X-PART:DURATION={},URI=\"part.{ext}?id={}&n={}&p={index}\"{independent}",
+                "#EXT-X-PART:DURATION={},URI=\"segment.{ext}?id={}&n={}&p={index}\"{independent}",
                 seconds(part.duration),
                 self.id,
                 segment.msn
@@ -159,8 +164,11 @@ impl View<'_> {
             self.head(&mut out, open, &mut init);
             self.parts(&mut out, open);
             if let Some((msn, part)) = window.next_part() {
-                let _ =
-                    writeln!(out, "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part.{ext}?id={}&n={msn}&p={part}\"", self.id);
+                let _ = writeln!(
+                    out,
+                    "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"segment.{ext}?id={}&n={msn}&p={part}\"",
+                    self.id
+                );
             }
         }
         out

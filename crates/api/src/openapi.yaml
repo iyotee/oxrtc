@@ -482,13 +482,13 @@ paths:
     get: { tags: [HLS], summary: A session's init segment, security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/mp4: {} } } } }
 
   /api/hls/segment.m4s:
-    get: { tags: [HLS], summary: An fMP4 segment, security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/iso.segment: {} } } } }
+    get: { tags: [HLS], summary: An fMP4 segment (with p= beside n=, that segment's Low-Latency part), security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/iso.segment: {} } } } }
 
   /api/hls/segment.ts:
-    get: { tags: [HLS], summary: An MPEG-TS segment, security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/mp2t: {} } } } }
+    get: { tags: [HLS], summary: An MPEG-TS segment (with p= beside n=, its part), security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/mp2t: {} } } } }
 
   /api/hls/part.m4s:
-    get: { tags: [HLS], summary: An fMP4 part, security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/iso.segment: {} } } } }
+    get: { tags: [HLS], summary: An fMP4 part (the older name of segment.m4s with p=), security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/iso.segment: {} } } } }
 
   /api/hls/part.ts:
     get: { tags: [HLS], summary: An MPEG-TS part, security: [], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: OK, content: { video/mp2t: {} } } } }
