@@ -233,11 +233,12 @@ the webcam's first three gaps, which its connection opens at half its rate (the 
 1800 cold on the release build, 1882 warm); the rate is now waited for until a second of pictures (D36
 amended; cold after the fix 1850 of 1800, camera_11 4047 of 4000). And go2rtc's transcodes sent 24 and 26
 kbit/s of the 1800 and 4000 imposed: not at equal bitrate, so by the owner's rule of 2026-11-24 the bench now
-leaves a contender under 80 % of the most sent (capped at the rate imposed) out of a camera's transcode
-verdicts (`bench/equal_bits.py`, D29 amended). Round 2 read again with that rule, no run changed: 129 won,
-156 tied, 2 tied behind, 7 lost, 49 without verdict (RC4 camera_5 and camera_12 without verdict, camera_11's
-CPU tied with MediaMTX and per picture won, RC5 camera_5 won, RC1 camera_2 from won to without verdict:
-go2rtc and MediaMTX sent two thirds of oxrtc's 4587 of 4600). L01 after the change (3 reps A B B A): no row lost
+leaves each run under 80 % of the rate (or of the best contender's median run when nobody reaches it) or over
+125 % of it out of a camera's transcode verdicts (`bench/equal_bits.py`, D29 amended, and its review: runs,
+not contenders' means). Round 2 read again with that rule, no run changed: 130 won, 155 tied, 2 tied behind,
+7 lost, 49 without verdict (RC4 camera_5, camera_11 and camera_12 without verdict - oxrtc's 3719 and 7052 of
+1800 and 4000 were its cold-start defect -, RC1 camera_2 and RC5 camera_11 won, RC5 camera_5 tied: go2rtc's
+three runs at the rate). L01 after the change (3 reps A B B A): no row lost
 or tied behind, oxrtc the lowest mean on each. Not changed, with the cause measured from round 2's files:
 **RC5's recorder rate** - the reader counts packets within 180 s of the stream's dates, and MediaMTX's
 recorder stream (the bench's FFmpeg copy republisher) dates pictures back by about 0.8 s (41 to 302 non-monotonic

@@ -1195,6 +1195,30 @@ CPU tied with MediaMTX, its CPU per picture and RC5 camera_5's two rows won
 (go2rtc 913 of 1800), RC1 camera_2's two rows from won to without verdict
 (go2rtc 3066 and MediaMTX 3234 against oxrtc's 4587 of 4600).
 
+**Review of M4 fix round 2, 2026-11-30: each run, and both ways.** Judging a
+contender's mean bitrate left out runs at the rate with those that were not,
+or kept runs that were not: go2rtc's camera_5 transcode met 1800 kbit/s in
+four runs of RC1 and three of RC5 and sent 24 in the others (its FFmpeg's CPU
+the lowest of all in those), and its mean of 913 left its three good runs of
+RC5 out and counted RC5's two camera_5 rows won, where on the runs at the rate
+they are a tie; and a contender far above the rate set the bar at the rate and
+was judged against those at it (oxrtc's 7052 kbit/s of 4000 in RC4 camera_11
+counted a row won and one tied against MediaMTX's 4001). So `equal_bits.py`
+now leaves out RUNS, not contenders: a run whose viewers received under 80 %
+of what the transcode can be held to (the rate imposed, or the highest
+contender's median run when no one reaches it - an ESP32 that fills about 900
+of 2400 under all three), above the rate over 80 % (125 %: MediaMTX's 2155 of
+1800 is in), or that read no bitrate; a contender with no run left is not
+judged, oxrtc with none left leaves the row without a verdict, and the note
+says how many runs of each were left out
+(`[not at equal bitrate, 1800 kbit/s imposed, left out: go2rtc 2 of 6 runs (24 kbit/s)]`).
+Round 2 read again (no run changed): 130 won, 155 tied, 2 tied behind, 7 lost,
+49 without verdict - RC1 camera_2's two rows won again (go2rtc's two runs and
+MediaMTX's three at 4600 against oxrtc's six), RC5 camera_11's two rows won
+(go2rtc's one run at 26 kbit/s out), RC5 camera_5's two rows tied (go2rtc's
+three runs at the rate), RC4 camera_11's two rows without verdict (oxrtc at
+176 % of the rate, its cold-start defect).
+
 
 ## D30 - One MediaStream per session: the ids are rewritten in the answer's text, and the sound starts at the connection (2026-11-17)
 

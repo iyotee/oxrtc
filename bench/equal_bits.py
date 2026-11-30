@@ -9,22 +9,35 @@ pictures a second by FFmpeg's own guess, and so about 100 bytes a picture),
 and its FFmpeg's CPU row was read as a win over a transcode coding 75 times
 its bits.
 
-So a contender whose viewers of a camera received less than SHARE of the
-bits of the contender that sent the most (never more than the rate imposed on
-that camera's transcode: a contender that overshoots it sets no bar) is left
-out of the verdict of that camera's transcode rows (its FFmpeg children's CPU, and per picture), and the
-verdict says so: `oxrtc better [not at equal bitrate, left out: go2rtc 24 of
-1800 kbit/s]`. Its figures stay in the table; nothing is left out when no
-rate was imposed (`OXRTC_BENCH_BITRATE=defaults`), and the rule is the same
-for oxrtc. A camera whose pictures cannot fill the rate (the owner's ESP32:
-about 900 kbit/s of 2400 under all three) leaves nobody out. The scenario totals are not judged this way: they add cameras
-whose transcodes may each be at their rate or not.
+So a RUN whose viewers of a camera received less than SHARE of what that
+camera's transcode can be held to - the rate imposed, or less when no
+contender's runs reach it: the highest of the contenders' median runs, runs
+above the ceiling not counted - or more than the rate imposed over SHARE (an
+overshoot is no equal bitrate either), or whose viewers read no bitrate, is
+left out of the verdict of that camera's transcode rows (its FFmpeg children's
+CPU, and per picture), and the verdict says so: `oxrtc better [not at equal
+bitrate, 1800 kbit/s imposed, left out: go2rtc 6 of 6 runs (24 kbit/s)]`.
+Each run, not each contender's mean (review of 2026-11-30): in RC1 of round 2
+go2rtc's camera_5 transcode met the rate in four runs and sent 24 kbit/s in
+two, and judging the mean either left the four out with the two or, at a
+higher share, kept the two (their CPU the lowest of all) with the four. And
+both ways (same review): a contender above the rate sets no bar higher than
+the rate, but it is not judged against those that met it, whoever it is (the
+first rule judged oxrtc's 7052 kbit/s of 4000 against MediaMTX's 4001 and
+counted a row won). Its figures stay in the table; nothing is left out when
+no rate was imposed (`OXRTC_BENCH_BITRATE=defaults`), and the rule is the
+same for oxrtc. A camera whose pictures cannot fill the rate (the owner's
+ESP32: about 900 kbit/s of 2400 under all three in RC5) leaves nobody out. The
+scenario totals are not judged this way: they add cameras whose transcodes may
+each be at their rate or not.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import statistics
+from dataclasses import dataclass
 
 #: The share of the imposed rate a transcode's viewers must receive for its
 #: rows to be judged: x264 told the camera's rate meets the rate it is given
@@ -39,8 +52,9 @@ MARK = " ["
 
 def imposed_kbps(runs_by_contender: dict[str, list[dict]], camera: str) -> int | None:
     """The rate imposed on `camera`'s transcode, read from the configuration a
-    run gave its server (go2rtc's and oxrtc's `#bitrate=`; MediaMTX's runs say
-    the same rate as `-b:v`, read where the others' are absent)."""
+    go2rtc or oxrtc run gave its server (`#bitrate=`). MediaMTX's runs say the
+    same rate as FFmpeg's `-b:v` in a path's command, which is not read: a
+    session of MediaMTX alone leaves nobody out."""
     line = re.compile(r"ffmpeg:" + re.escape(camera) + r"_src#[^\s\"']*?#bitrate=(\d+)k")
     for runs in runs_by_contender.values():
         for run in runs:
@@ -52,34 +66,71 @@ def imposed_kbps(runs_by_contender: dict[str, list[dict]], camera: str) -> int |
     return None
 
 
-def received_kbps(runs: list[dict], camera: str) -> float | None:
-    """The mean, over `runs`, of the picture bitrate `camera`'s viewers received."""
-    values = [((run.get("per_camera") or {}).get(camera) or {}).get("video_kbps") for run in runs]
-    values = [v for v in values if isinstance(v, (int, float))]
-    return sum(values) / len(values) if values else None
+def run_kbps(run: dict, camera: str) -> float | None:
+    """The picture bitrate `camera`'s viewers received in `run`, None when it says none."""
+    value = ((run.get("per_camera") or {}).get(camera) or {}).get("video_kbps")
+    return float(value) if isinstance(value, (int, float)) else None
 
 
-def unequal(runs_by_contender: dict[str, list[dict]], camera: str) -> dict[str, tuple[float, int]]:
-    """Each contender whose viewers of `camera` received less than SHARE of
-    the most any contender's received, that most taken no higher than the
-    rate imposed on the transcode: (what they received, the rate imposed)."""
+@dataclass(frozen=True)
+class LeftOut:
+    """A contender's runs left out of a transcode row's verdict."""
+
+    #: the indices of its runs left out, in the order of its runs
+    runs: tuple[int, ...]
+    #: how many runs it has
+    total: int
+    #: the mean bitrate its viewers received in the runs left out (None: none read)
+    kbps: float | None
+    #: the rate imposed on the transcode
+    imposed: int
+
+    @property
+    def whole(self) -> bool:
+        """Every run of the contender left out."""
+        return len(self.runs) == self.total
+
+
+def unequal(runs_by_contender: dict[str, list[dict]], camera: str) -> dict[str, LeftOut]:
+    """Each contender with runs not at equal bitrate on `camera`: under SHARE
+    of what the transcode can be held to (the rate imposed, or the highest
+    contender's median run when that is lower, runs above the ceiling not
+    counted), above the rate imposed over SHARE, or with no bitrate read."""
     imposed = imposed_kbps(runs_by_contender, camera)
     if not imposed:
         return {}
-    got = {name: received_kbps(runs, camera) for name, runs in runs_by_contender.items()}
-    got = {name: kbps for name, kbps in got.items() if kbps is not None}
-    if not got:
-        return {}
-    bar = SHARE * min(float(imposed), max(got.values()))
-    return {name: (kbps, imposed) for name, kbps in got.items() if kbps < bar}
+    received = {name: [run_kbps(run, camera) for run in runs] for name, runs in runs_by_contender.items()}
+    if not any(v is not None for values in received.values() for v in values):
+        return {}  # a session that read no bitrate: nothing to hold the runs to
+    ceiling = imposed / SHARE
+    medians = [statistics.median(within) for values in received.values()
+               if (within := [v for v in values if v is not None and v <= ceiling])]
+    bar = SHARE * min(float(imposed), max(medians, default=float(imposed)))
+    left_out = {}
+    for name, values in received.items():
+        runs = tuple(i for i, v in enumerate(values) if v is None or v < bar or v > ceiling)
+        if runs:
+            read = [v for i in runs if (v := values[i]) is not None]
+            left_out[name] = LeftOut(runs, len(values), sum(read) / len(read) if read else None, imposed)
+    return left_out
 
 
-def note(left_out: dict[str, tuple[float, int]], titles: dict[str, str]) -> str:
-    """The verdict's note naming who was left out, empty when nobody was."""
+def kept(values: list, left: LeftOut | None) -> list:
+    """`values` (one per run) without the runs `left` leaves out."""
+    skip = set(left.runs) if left else set()
+    return [v for i, v in enumerate(values) if i not in skip]
+
+
+def note(left_out: dict[str, LeftOut], titles: dict[str, str]) -> str:
+    """The verdict's note naming whose runs were left out, empty when nobody's were."""
     if not left_out:
         return ""
-    each = ", ".join(f"{titles.get(n, n)} {got:.0f} of {imposed} kbit/s" for n, (got, imposed) in left_out.items())
-    return f"[not at equal bitrate, left out: {each}]"
+    imposed = next(iter(left_out.values())).imposed
+    each = ", ".join(
+        f"{titles.get(n, n)} {len(lo.runs)} of {lo.total} runs ("
+        + ("no bitrate read" if lo.kbps is None else f"{lo.kbps:.0f} kbit/s") + ")"
+        for n, lo in left_out.items())
+    return f"[not at equal bitrate, {imposed} kbit/s imposed, left out: {each}]"
 
 
 def verdict_head(verdict: str) -> str:

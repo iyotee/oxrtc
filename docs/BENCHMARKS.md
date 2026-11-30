@@ -56,10 +56,12 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
   told no rate, the same x264 template sent 400 kbit/s under go2rtc against 3993
   under oxrtc from the same webcam (round 1, RC4 camera_11), because FFmpeg's
   rate control reads the pictures' dates each server writes its own way (D36).
-  A contender whose viewers received less than 80 % of the bits of the one that
-  sent the most (no higher than the rate imposed) is left out of the verdict of
-  that camera's transcode rows, which says so (`bench/equal_bits.py`, D29
-  amended 2026-11-30: go2rtc sent 24 kbit/s of 1800 in RC4 of round 2).
+  A run whose viewers received less than 80 % of what the transcode can be held
+  to (the rate imposed, or the best contender's median run when nobody reaches
+  it), more than 125 % of the rate, or no bitrate read, is left out of the
+  verdict of that camera's transcode rows, which says so (`bench/equal_bits.py`,
+  D29 amended 2026-11-30: go2rtc sent 24 kbit/s of 1800 in RC4 of round 2, and
+  met it in four runs of six in RC1).
   Each rate is at least what oxrtc sent at its defaults in round 1 (the others
   are brought up to oxrtc's rate, never oxrtc down to theirs), oxrtc's own
   defaults do not change, and the bitrate each viewer received stays in the

@@ -50,8 +50,8 @@ class Row:
     per_run: dict[str, list[tuple[float | None, str | None]]] = field(default_factory=dict)
     #: the oxrtc mode its runs used (work.oxrtc_mode), "" when oxrtc did not run
     mode: str = ""
-    #: contenders left out of the verdict, not at equal bitrate (equal_bits.py)
-    unequal: dict[str, tuple[float, int]] = field(default_factory=dict)
+    #: contenders' runs left out of the verdict, not at equal bitrate (equal_bits.py)
+    unequal: dict[str, equal_bits.LeftOut] = field(default_factory=dict)
 
 
 def load(session: Path | None) -> list[dict]:
@@ -431,6 +431,12 @@ def interval(row: Row, name: str) -> Interval | None:
     return mean_ci([v for v, _ in row.per_run.get(name, []) if v is not None])
 
 
+def judged_interval(row: Row, name: str) -> Interval | None:
+    """The interval of the runs a verdict reads: those at equal bitrate (equal_bits.py)."""
+    runs = equal_bits.kept(row.per_run.get(name, []), row.unequal.get(name))
+    return mean_ci([v for v, _ in runs if v is not None])
+
+
 def runs_of(row: Row, name: str) -> int:
     return len(row.per_run.get(name, []))
 
@@ -468,8 +474,9 @@ def cell_text(row: Row, name: str, unsupported: dict[str, str]) -> str:
 def verdict(row: Row) -> tuple[str, str | None]:
     """(text, winner's adapter name when it clearly wins); a transcode row
     says who it left out, not at equal bitrate (equal_bits.py)."""
-    # oxrtc left out: nothing is judged (the rows are oxrtc's against the others).
-    text, winner = judged(row) if "oxrtc" not in row.unequal else ("", None)
+    # Every oxrtc run left out: nothing is judged (the rows are oxrtc's against the others).
+    oxrtc = row.unequal.get("oxrtc")
+    text, winner = judged(row) if oxrtc is None or not oxrtc.whole else ("", None)
     left_out = equal_bits.note(row.unequal, dict(CONTENDERS))
     return (f"{text} {left_out}".strip() if left_out else text), winner
 
@@ -478,7 +485,7 @@ def judged(row: Row) -> tuple[str, str | None]:
     """The verdict among the contenders not left out."""
     if row.lower is None:
         return "", None
-    ivs = {n: interval(row, n) for n, _ in CONTENDERS if n not in row.unequal}
+    ivs = {n: judged_interval(row, n) for n, _ in CONTENDERS}
     present = {n: iv for n, iv in ivs.items() if iv is not None}
     if len(present) < 2:
         return "", None

@@ -1,4 +1,4 @@
-"""bench/equal_bits.py: a transcode row is not judged against a contender that sent fewer bits than imposed."""
+"""bench/equal_bits.py: a transcode row is judged on the runs at equal bitrate only."""
 
 from __future__ import annotations
 
@@ -53,22 +53,24 @@ class EqualBits(unittest.TestCase):
     def test_a_transcode_that_sent_a_seventieth_of_the_rate_is_left_out_of_the_verdict(self):
         # RC4 of round 2: go2rtc's viewers received 24 kbit/s of 1800, its FFmpeg's CPU the lowest.
         row = cpu_row(session(24.0, 1790.0))
-        self.assertEqual(row.unequal, {"go2rtc": (24.0, 1800)})
+        self.assertEqual(row.unequal, {"go2rtc": equal_bits.LeftOut((0, 1, 2), 3, 24.0, 1800)})
         text, winner = tables.verdict(row)
-        self.assertEqual(text, "oxrtc better [not at equal bitrate, left out: go2rtc 24 of 1800 kbit/s]")
+        self.assertEqual(text, "oxrtc better [not at equal bitrate, 1800 kbit/s imposed, left out: go2rtc 3 of 3 runs"
+                               " (24 kbit/s)]")
         self.assertEqual(winner, "oxrtc")
         self.assertEqual(scoreboard.classify(csv_row(row)), "won")
         # The CPU per picture is judged the same way; the bitrate row itself is not.
         rows = tables.rows_real(session(24.0, 1790.0))
         per_picture = next(r for r in rows if "per picture" in r.label)
         bits = next(r for r in rows if "bitrate" in r.label)
-        self.assertEqual(per_picture.unequal, {"go2rtc": (24.0, 1800)})
+        self.assertEqual(per_picture.unequal, row.unequal)
         self.assertEqual(bits.unequal, {})
 
     def test_with_every_other_left_out_there_is_no_verdict(self):
         row = cpu_row(session(24.0, 1081.0))
         text, winner = tables.verdict(row)
-        self.assertTrue(text.startswith("[not at equal bitrate, left out: go2rtc 24 of 1800 kbit/s, MediaMTX 1081"), text)
+        self.assertTrue(text.startswith("[not at equal bitrate, 1800 kbit/s imposed, left out: go2rtc 3 of 3 runs"
+                                        " (24 kbit/s), MediaMTX 3 of 3 runs (1081"), text)
         self.assertIsNone(winner)
         self.assertEqual(scoreboard.classify(csv_row(row)), "without verdict")
 
@@ -86,11 +88,6 @@ class EqualBits(unittest.TestCase):
         for run in real["RC4"]["oxrtc"]:
             run["per_camera"]["camera_5"]["video_kbps"] = 907.0
         self.assertEqual(cpu_row(real).unequal, {})
-        # A contender above the rate imposed sets no bar higher than that rate.
-        real = session(1790.0, 1700.0)
-        for run in real["RC4"]["oxrtc"]:
-            run["per_camera"]["camera_5"]["video_kbps"] = 3719.0
-        self.assertEqual(cpu_row(real).unequal, {})
 
     def test_the_rule_is_oxrtcs_too(self):
         real = session(1800.0, 1790.0)
@@ -99,6 +96,48 @@ class EqualBits(unittest.TestCase):
         row = cpu_row(real)
         self.assertEqual(set(row.unequal), {"oxrtc"})
         self.assertEqual(scoreboard.classify(csv_row(row)), "without verdict")
+
+    def test_each_run_is_judged_not_the_contenders_mean(self):
+        # RC1 of round 2: go2rtc's camera_5 transcode met the rate in four runs and sent 24 kbit/s in two,
+        # its FFmpeg's CPU the lowest of all in those two. Its mean (1206 of 1800) is no contender's rate.
+        real = session(1797.0, 1790.0)
+        for run, (kbps, cpu) in zip(real["RC4"]["go2rtc"], ((1797.0, 14.6), (24.0, 2.0), (1800.0, 14.4))):
+            run["per_camera"]["camera_5"].update(video_kbps=kbps, transcode_cpu_pct_core=cpu)
+        real["RC4"]["go2rtc"] += [real_run("go2rtc", 1795.0, cpu) for cpu in (14.5, 14.7, 14.3)]
+        row = cpu_row(real)
+        self.assertEqual(row.unequal, {"go2rtc": equal_bits.LeftOut((1,), 6, 24.0, 1800)})
+        # Judged on its five runs at the rate, go2rtc's transcode costs more than oxrtc's; with the sixth
+        # (a mean of 1504 kbit/s, over 80 % of 1800) the intervals overlapped and the row was a tie.
+        self.assertEqual(tables.verdict(row), ("oxrtc better [not at equal bitrate, 1800 kbit/s imposed, left out:"
+                                               " go2rtc 1 of 6 runs (24 kbit/s)]", "oxrtc"))
+        # Its figures stay in the table: all six runs.
+        self.assertEqual(tables.interval(row, "go2rtc").n, 6)
+
+    def test_a_contender_above_the_rate_is_not_judged_against_those_at_it(self):
+        # MediaMTX coding twice the rate imposed (and its CPU with it) is no win for oxrtc.
+        real = session(24.0, 3719.0)
+        for run, cpu in zip(real["RC4"]["mediamtx"], (13.0, 13.1, 13.2)):
+            run["per_camera"]["camera_5"]["transcode_cpu_pct_core"] = cpu
+        row = cpu_row(real)
+        self.assertEqual(set(row.unequal), {"go2rtc", "mediamtx"})
+        self.assertEqual(tables.verdict(row)[1], None)
+        self.assertEqual(scoreboard.classify(csv_row(row)), "without verdict")
+        # Nor is oxrtc's own: its 3719 kbit/s of 1800 is not judged against go2rtc's 1790 and MediaMTX's 1700,
+        # and sets no bar above the rate (the others, at it, stay in).
+        real = session(1790.0, 1700.0)
+        for run in real["RC4"]["oxrtc"]:
+            run["per_camera"]["camera_5"]["video_kbps"] = 3719.0
+        row = cpu_row(real)
+        self.assertEqual(set(row.unequal), {"oxrtc"})
+        self.assertEqual(scoreboard.classify(csv_row(row)), "without verdict")
+        # Within a fifth of the rate above it (MediaMTX's 2155 of 1800 in RC1 of round 2) is at the rate.
+        self.assertEqual(cpu_row(session(1797.0, 2155.0)).unequal, {})
+
+    def test_a_run_that_read_no_bitrate_is_left_out(self):
+        real = session(1797.0, 1790.0)
+        del real["RC4"]["mediamtx"][2]["per_camera"]["camera_5"]["video_kbps"]
+        self.assertEqual(cpu_row(real).unequal, {"mediamtx": equal_bits.LeftOut((2,), 3, None, 1800)})
+        self.assertIn("MediaMTX 1 of 3 runs (no bitrate read)", tables.verdict(cpu_row(real))[0])
 
 
 if __name__ == "__main__":
