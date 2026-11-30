@@ -72,18 +72,25 @@ pub(crate) async fn get(State(state): State<ApiState>) -> Reply {
 }
 
 /// `POST /api/config`: the body becomes the file (its comments with it).
-pub(crate) async fn post(State(state): State<ApiState>, body: Bytes) -> Reply {
+/// With `check` in the query (oxrtc only, D50) the body is checked as a
+/// write would check it and nothing is written: what the web interface's
+/// editor asks before it saves.
+pub(crate) async fn post(State(state): State<ApiState>, uri: axum::http::Uri, body: Bytes) -> Reply {
     if !state.permissions.config_write {
         return Err(forbidden("allow_config_write"));
     }
     let path = path_of(&state)?;
     let new =
         String::from_utf8(body.to_vec()).map_err(|_| text(StatusCode::BAD_REQUEST, "configuration is not UTF-8"))?;
+    let only_check = crate::routes::Query::of(&uri)?.has("check");
     blocking(state.config_lock.clone(), move || {
         let current = read(&path)?;
-        checked_write(&path, &current, &new)
+        if only_check { check(&current, &new) } else { checked_write(&path, &current, &new) }
     })
     .await?;
+    if only_check {
+        return Ok(([(header::CONTENT_TYPE, "text/plain")], "configuration is valid").into_response());
+    }
     tracing::warn!("api: configuration file written (POST /api/config); it applies at the next restart");
     Ok(StatusCode::OK.into_response())
 }
@@ -219,6 +226,14 @@ pub(crate) fn merge(into: &mut Value, change: Value) {
 
 /// Checks `new` against the file's `current` text, then writes it.
 pub(crate) fn checked_write(path: &Path, current: &str, new: &str) -> Result<(), Fail> {
+    check(current, new)?;
+    replace(path, new)
+        .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write the configuration: {e}")))
+}
+
+/// Whether `new` may replace the file's `current` text: it parses, it still
+/// authenticates the API and it keeps what the API may not change.
+fn check(current: &str, new: &str) -> Result<(), Fail> {
     if new.len() > MAX_CONFIG_BYTES {
         return Err(text(StatusCode::PAYLOAD_TOO_LARGE, "configuration too large"));
     }
@@ -235,8 +250,7 @@ pub(crate) fn checked_write(path: &Path, current: &str, new: &str) -> Result<(),
              edit the file by hand",
         ));
     }
-    replace(path, new)
-        .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write the configuration: {e}")))
+    Ok(())
 }
 
 /// Writes `text` beside `path`, with its permissions, then renames it over

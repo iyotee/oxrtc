@@ -1,0 +1,164 @@
+//! The web interface (M5 F8, D50): every page and file served under the
+//! API's authentication, with its security headers, its cache tag, and
+//! nothing at all when `api.web_ui` is off.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+mod common;
+
+use axum::http::{Method, StatusCode, header};
+use common::*;
+
+/// The pages, at go2rtc's names (and `/`).
+const PAGES: [&str; 8] =
+    ["/", "/index.html", "/stream.html", "/links.html", "/add.html", "/config.html", "/log.html", "/net.html"];
+
+fn paths() -> Vec<&'static str> {
+    oxrtc_api::web_ui_paths().collect()
+}
+
+#[tokio::test]
+async fn every_page_and_file_is_served_with_its_type_and_security_headers() {
+    let api = Api::new();
+    let all = paths();
+    for page in PAGES {
+        assert!(all.contains(&page), "{page} is not served");
+    }
+    assert!(all.iter().any(|p| p.ends_with(".css")) && all.iter().any(|p| p.ends_with(".js")));
+    for path in all {
+        let reply = api
+            .send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[(header::HOST, b"192.168.1.10:1984")])
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(!reply.body.is_empty(), "{path}");
+        let kind = reply.content_type();
+        let expected = match path.rsplit('.').next().unwrap() {
+            "css" => "text/css; charset=utf-8",
+            "js" => "text/javascript; charset=utf-8",
+            "svg" => "image/svg+xml",
+            _ => "text/html; charset=utf-8",
+        };
+        assert_eq!(kind, expected, "{path}");
+        let header = |name: &str| reply.headers.get(name).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default();
+        let policy = header("content-security-policy");
+        for directive in [
+            "default-src 'none'",
+            "script-src 'self'",
+            "style-src 'self'",
+            "connect-src 'self' ws://192.168.1.10:1984 wss://192.168.1.10:1984",
+            "frame-ancestors 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+        ] {
+            assert!(policy.contains(directive), "{path}: {directive} not in {policy}");
+        }
+        assert!(!policy.contains("unsafe"), "{path}: {policy}");
+        assert_eq!(header("x-content-type-options"), "nosniff", "{path}");
+        assert_eq!(header("x-frame-options"), "SAMEORIGIN", "{path}");
+        assert_eq!(header("referrer-policy"), "same-origin", "{path}");
+        assert_eq!(header("cache-control"), "no-cache", "{path}");
+        assert!(header("etag").starts_with('"'), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_the_browser_holds_is_answered_not_modified() {
+    let api = Api::new();
+    let first = api.call(Method::GET, "/stream.html").await;
+    let tag = first.headers.get(header::ETAG).unwrap().to_str().unwrap().to_owned();
+    let again = api
+        .send_with(
+            Method::GET,
+            "/stream.html",
+            Vec::new(),
+            Some(&basic(USER, PASS)),
+            &[(header::IF_NONE_MATCH, tag.as_bytes())],
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert!(again.body.is_empty());
+    assert!(again.headers.get("content-security-policy").is_some(), "the headers on a 304 too");
+    let other = api
+        .send_with(
+            Method::GET,
+            "/stream.html",
+            Vec::new(),
+            Some(&basic(USER, PASS)),
+            &[(header::IF_NONE_MATCH, b"\"0\"")],
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::OK);
+    // Two files, two tags.
+    let index = api.call(Method::GET, "/index.html").await;
+    assert_ne!(index.headers.get(header::ETAG), first.headers.get(header::ETAG));
+}
+
+#[tokio::test]
+async fn every_page_asks_for_the_api_credential_and_a_browser_can_give_it() {
+    let api = Api::new();
+    for path in paths() {
+        for authorization in [None, Some(basic(USER, "wrong")), Some("Bearer nope".into())] {
+            let reply = api.send(Method::GET, path, Vec::new(), authorization.as_deref()).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path} with {authorization:?}");
+            // The challenge a browser answers with its own prompt.
+            let challenge = reply.headers.get(header::WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+            assert!(challenge.starts_with("Basic"), "{path}: {challenge}");
+            assert!(!reply.text().contains("<html"), "{path}: nothing of the page before the credential");
+        }
+        let reply = api.send(Method::GET, path, Vec::new(), Some(&format!("Bearer {TOKEN}"))).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path} with the token");
+    }
+}
+
+#[tokio::test]
+async fn head_answers_as_get_without_a_body() {
+    let api = Api::new();
+    let reply = api.call(Method::HEAD, "/").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.is_empty());
+    assert_eq!(reply.content_type(), "text/html; charset=utf-8");
+}
+
+#[tokio::test]
+async fn nothing_else_is_served_and_no_other_method_answers() {
+    let api = Api::new();
+    for path in
+        ["/ui/", "/ui/missing.js", "/ui/../index.html", "/video-rtc.js", "/main.js", "/index.htm", "/ui/style.css/"]
+    {
+        assert_eq!(api.call(Method::GET, path).await.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
+        let reply = api
+            .send_with(
+                method.clone(),
+                "/index.html",
+                Vec::new(),
+                Some(&basic(USER, PASS)),
+                &[(header::ORIGIN, b"http://localhost:1984"), (header::HOST, b"localhost:1984")],
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn the_file_can_turn_the_pages_off() {
+    let (config, _) = oxrtc_api::config::parse("api:\n  token: t\n  web_ui: false\n").unwrap();
+    assert!(!config.api.web_ui);
+    let api = Api::build(|s| s.with_web_ui(config.api.web_ui));
+    for path in paths() {
+        assert_eq!(api.call(Method::GET, path).await.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(api.call(Method::GET, "/api").await.json()["web_ui"], false);
+    // On by default, as go2rtc's; an empty value keeps the default; anything
+    // but a boolean is refused.
+    assert!(oxrtc_api::config::parse("api:\n  token: t\n").unwrap().0.api.web_ui);
+    assert!(oxrtc_api::config::parse("api:\n  token: t\n  web_ui:\n").unwrap().0.api.web_ui);
+    assert!(oxrtc_api::config::parse("api:\n  token: t\n  web_ui: maybe\n").is_err());
+    assert_eq!(Api::new().call(Method::GET, "/api").await.json()["web_ui"], true);
+}
+
+#[test]
+fn the_key_is_documented_with_the_others() {
+    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/COMPATIBILITY.md")).unwrap();
+    assert!(doc.contains("| `api.web_ui` |"), "api.web_ui is not in COMPATIBILITY.md's table of keys");
+}

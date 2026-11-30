@@ -20,7 +20,12 @@ async fn version() {
     assert_eq!(reply.content_type(), "application/json");
     // go2rtc's API version, which Home Assistant's library checks, with this
     // server's own beside it and in its build metadata.
-    assert_eq!(reply.json(), json!({"version": "1.9.15+oxrtc.1.2.3-test", "oxrtc_version": "1.2.3-test"}));
+    let shown = reply.json();
+    assert_eq!((&shown["version"], &shown["oxrtc_version"]), (&json!("1.9.15+oxrtc.1.2.3-test"), &json!("1.2.3-test")));
+    // And oxrtc's own (D45, D50), nothing else.
+    let mut keys: Vec<&str> = shown.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["allow", "log", "oxrtc_version", "uptime_seconds", "version", "web_ui"]);
 }
 
 #[tokio::test]

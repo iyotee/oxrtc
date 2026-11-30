@@ -105,6 +105,7 @@ pub(crate) async fn put(State(state): State<ApiState>, uri: Uri) -> Reply {
     may_change(&state)?;
     let query = Query::of(&uri)?;
     let sources: Vec<String> = query.all("src").into_iter().map(str::to_owned).collect();
+    let sources = kept_secrets(&state, [query.first("name"), query.first("from")], sources);
     let Some(first) = sources.first() else {
         return Err(text(StatusCode::BAD_REQUEST, "src is required"));
     };
@@ -124,6 +125,32 @@ pub(crate) async fn put(State(state): State<ApiState>, uri: Uri) -> Reply {
     // the API write it (`api.allow_config_write`, D48).
     crate::config_file::persist_stream(&state, name, Some(sources)).await?;
     Ok(StatusCode::OK.into_response())
+}
+
+/// The sources of a `PUT` with each one that is exactly the redacted form
+/// of a source of the stream it replaces (or of `from`, the stream a
+/// rename starts from) given back that source (oxrtc only, D50). The API
+/// never shows a source's credentials (`GET /api/streams` lists them as
+/// `rtsp://***@camera/...`), so the web interface's editor sends back what
+/// it was shown for a source the operator left as it was; taken as written,
+/// that source would lose its password. Each existing source stands for one
+/// sent source at most, in order.
+fn kept_secrets(state: &ApiState, streams: [Option<&str>; 2], sources: Vec<String>) -> Vec<String> {
+    if !sources.iter().any(|s| s.contains("***")) {
+        return sources;
+    }
+    let held: Vec<Arc<Stream>> = streams.into_iter().flatten().filter_map(|name| state.hub.get(name)).collect();
+    let mut existing: Vec<&oxrtc_core::SourceSpec> = held.iter().flat_map(|s| s.specs()).collect();
+    sources
+        .into_iter()
+        .map(|source| {
+            let found = existing.iter().position(|spec| spec.expose() != source && spec.redacted() == source);
+            match found {
+                Some(at) if source.contains("***") => existing.remove(at).expose().to_owned(),
+                _ => source,
+            }
+        })
+        .collect()
 }
 
 /// `PATCH /api/streams?name=&src=`: go2rtc's update of one stream to one

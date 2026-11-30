@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="same-origin">
+<title>Streams - oxrtc</title>
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/style.css">
+<script src="ui/common.js" defer></script>
+<script src="ui/streams.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<a class="brand" href="index.html"><img src="ui/icon.svg" alt="" width="24" height="24">oxrtc</a>
+<nav aria-label="Pages">
+<ul>
+<li><a href="index.html">Streams</a></li>
+<li data-needs="stream_changes" hidden><a href="add.html">Add</a></li>
+<li><a href="config.html">Configuration</a></li>
+<li><a href="log.html">Log</a></li>
+<li><a href="net.html">Connections</a></li>
+</ul>
+</nav>
+</header>
+<main id="main" tabindex="-1">
+<h1>Streams</h1>
+<div class="toolbar">
+<label class="inline" for="filter">Filter <input type="search" id="filter" placeholder="name or source" autocomplete="off"></label>
+<fieldset class="modes">
+<legend>Play with</legend>
+<label class="inline"><input type="checkbox" name="mode" value="webrtc" checked>WebRTC</label>
+<label class="inline"><input type="checkbox" name="mode" value="mse" checked>MSE</label>
+<label class="inline"><input type="checkbox" name="mode" value="hls" checked>HLS</label>
+<label class="inline"><input type="checkbox" name="mode" value="mjpeg" checked>MJPEG</label>
+</fieldset>
+<button type="button" id="play-selected" class="primary">Play selected</button>
+<label class="inline"><input type="checkbox" id="live" checked>Refresh live</label>
+<span class="grow"></span>
+<a class="button" href="add.html" data-needs="stream_changes" hidden>Add a stream</a>
+</div>
+<p id="summary" class="muted" aria-live="polite"></p>
+<table class="streams cards">
+<caption class="sr-only">Every stream, its sources and its viewers</caption>
+<thead>
+<tr>
+<th scope="col"><input type="checkbox" id="select-all" aria-label="Select every stream shown"></th>
+<th scope="col">Name</th>
+<th scope="col">Sources</th>
+<th scope="col">Viewers</th>
+<th scope="col">Actions</th>
+</tr>
+</thead>
+<tbody id="streams"></tbody>
+</table>
+<p id="empty" class="notice" hidden>No stream yet.</p>
+</main>
+<footer class="server" id="server" aria-label="Server"></footer>
+</body>
+</html>

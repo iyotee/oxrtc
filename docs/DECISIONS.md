@@ -4005,3 +4005,84 @@ machine's (on Windows, 16 logical CPUs, the same transcode alternated three time
 core by default against 38.2 +/- 1.1 with two, 171.8 against 113.2 MiB, 4.18 +/- 1.22 against 5.88 +/-
 0.39 ms a frame); on a four-core Pi two threads would cost and save about nothing, if an x86 stand-in
 speaks for an ARM board (openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-opt-review.md`).
+
+## D50 - The web interface: oxrtc's own pages, embedded, behind the API's credential under a strict policy, a player that detects what the browser can do (2026-11-30)
+
+M5 F8. go2rtc serves its own pages from its binary (`www/`, `static_dir` replaces them); MediaMTX
+has none for the server, only a read page per path on its HLS and WebRTC listeners. oxrtc had none,
+and go2rtc's own pages ran against its API (F7). Measured on the reference binaries
+(`f8-work/measure_refs.py`, `refs-pages.json`, scratch configurations on loopback):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (F8) |
+|---|---|---|---|
+| Pages | `/`, `index.html`, `stream.html`, `links.html`, `add.html`, `config.html`, `log.html`, `net.html` (+ `video-rtc.js`, `main.js`, test pages) | none on the API (`/` 404); `/<path>/` on the HLS and WebRTC ports | go2rtc's eight names, `/ui/` for the style sheet, scripts and icon |
+| Credential | asked (`Basic realm="go2rtc"`) - but not from loopback unless `api.local_auth` | asked on both listeners | asked, loopback included (D7) |
+| `Content-Security-Policy` | none | none | `default-src 'none'`, this server's scripts and styles only, no inline code, `frame-ancestors 'self'` |
+| `X-Frame-Options`, `X-Content-Type-Options` | none on a page (`nosniff` on a 404 only) | none | `SAMEORIGIN`, `nosniff` |
+| Caching | no header | `max-age=3600` (HLS page), `no-cache` (WebRTC page) | `no-cache` with an `ETag`, `304` |
+| `POST /index.html` | `200`, the page | - | `405` |
+| Fetched from another site | Monaco and js-yaml from a CDN (`config.html`), vis-network (`net.html`), a QR code script (`links.html`), go2rtc.org icons (`stream.html`) | no | nothing |
+
+**Chosen.** oxrtc's own pages, written for it from what go2rtc's let an operator do (never their code):
+plain HTML, one style sheet, plain scripts, no framework, no build step, embedded with
+`include_bytes!` (`crates/api/src/web.rs`, `web/`), served at go2rtc's names so that a bookmark or a
+link of go2rtc's works. They speak only to the API and show only what any client may do: each button
+that changes the server is there only where `GET /api`'s `allow` says its route answers
+(`api.allow_stream_changes`, `allow_config_read`, `allow_config_write`, `allow_restart`), removed
+otherwise. `api.web_ui` (oxrtc only, default `true`, as go2rtc's always-on pages) turns them off.
+
+- **Authentication as it is.** A page is a route: the browser's Basic prompt, then the same
+  credential on every request it makes (fetch, `<img>`, `<video>`, the WebSocket). A client that
+  holds only the bearer token cannot give it from a page's `<img>` or `<video>`, so the interface
+  wants `api.username`/`api.password` (or the unauthenticated API); no session, no cookie, no login
+  form of its own (nothing new to steal or to fix). Every change the pages make is under the
+  cross-site rule of 45c0422 (their `Origin` is the server's own).
+- **The policy.** `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:;
+  media-src 'self' blob:; connect-src 'self' ws://<host> wss://<host>; manifest-src 'self';
+  object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'` - the request's
+  own `Host` written for the WebSocket only when it is a plain authority (CSP level 2 browsers do
+  not take `'self'` for `ws:`), never a quote or a space. Every text the pages show is written as
+  text (`OX.el`), never as HTML: a stream name, a source, a log line or a `User-Agent` cannot
+  become markup.
+- **The player** (`stream.html`, `player.js`) reads what the browser has, once:
+  `RTCPeerConnection`; `MediaSource` or `ManagedMediaSource` and the codecs `isTypeSupported`
+  takes (go2rtc's list); `canPlayType` of HLS. Never its `User-Agent` (a test gives Edge an old
+  Safari's and it still plays WebRTC). WebRTC (WHEP, the session's resource deleted at the end, the
+  connection closed once the server has answered), then MSE (`/api/ws`'s `mse`), then HLS, then
+  MJPEG; each until its first picture, the next when it fails, the same mode again after a growing
+  pause when a playing one stops; go2rtc's `mode` (one, or a list in order) and `src` repeated;
+  the mode shown on the picture and in words, with why each one before it was passed over, and
+  forced by hand. go2rtc's `video-rtc.js` runs WebRTC and MSE side by side and keeps the first
+  picture; oxrtc's tries them in turn, which opens one session at a time on the camera.
+- **HLS over MSE where the browser has MSE.** Headless Edge says it plays HLS
+  (`canPlayType('application/vnd.apple.mpegurl')`) and does not: on the same camera (H.264 and Opus
+  from FFmpeg 8.0.1 through go2rtc), `PipelineStatus::DEMUXER_ERROR_COULD_NOT_PARSE` on go2rtc
+  1.9.15's MPEG-TS and fMP4 playlists and on oxrtc's alike (`f8-work/out/ui.json`,
+  `record-edge-native-hls`). So the player reads oxrtc's fMP4 playlists itself over MSE
+  (`web/hls.js`: the init segment, then each complete segment from the newest) wherever
+  `MediaSource` exists, and leaves HLS to the browser where it has none (an iPhone's Safari),
+  on the MPEG-TS form every native player reads; `hls=native` or `hls=mse` asks for one. go2rtc's
+  player asks its HLS over `/api/ws` and plays it only where the browser has HLS of its own.
+- **What the pages ask of the API**, all oxrtc's own and additive: `GET /api` says
+  `uptime_seconds` (from the process's first API: a restart from the API keeps it), `allow`, `log`
+  and `web_ui`; `POST /api/config?check` runs a write's checks alone, the editor's Check (go2rtc's
+  editor checks against a JSON schema of its own in the browser; oxrtc's asks the parser the
+  server starts from); a `PUT /api/streams` source that is exactly the redacted form of one of the
+  stream's sources (or of `from=`'s, a rename) stands for it, password included, since the API
+  never shows a credential and the editor sends back what it was shown (go2rtc lists sources with
+  their passwords: its editor needs no such rule, and every client reads them).
+
+Proven by `crates/api/tests/web_ui.rs` and `web_ui_api.rs` and `web.rs`'s tests, and in headless
+Edge on the release build (`f8-work/proof.py`, `ui.mjs`: go2rtc 1.9.15 as two synthetic cameras made
+by FFmpeg 8.0.1): every page opened; cam1 played by WebRTC, MSE, HLS (over MSE) and MJPEG, each
+forced and each advancing 2.5 s of video; automatic picks WebRTC, then MSE with `RTCPeerConnection`
+taken away, then MJPEG with MSE taken away too; two streams side by side; the mode changed by hand;
+a stream added, edited (its password kept, written into the file) and deleted (gone from the file);
+the file checked (the parser's line selected), then saved; the log filtered; the graph drawn with a
+viewer; a phone's width in dark mode with no horizontal scroll; the first Tab stop the skip link; a
+second server with `api.allow_stream_changes: false` and the file unreadable shows no Add, Edit,
+Delete or form, and says why; no console error but the deliberate `400` of the Check of a broken
+text. Not done: go2rtc's `add.html` helpers that need routes oxrtc has not (ONVIF discovery, Home
+Assistant, FFmpeg devices and hardware: F16, F18), its HomeKit and two-way audio sections (M6, M8),
+`video-rtc.js` as an element for other sites' pages, and the player's own stall detection beyond
+the browser's events.

@@ -45,6 +45,7 @@ mod slots;
 mod snapshot;
 mod streams;
 mod unread;
+mod web;
 pub mod ws;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
@@ -68,6 +69,7 @@ pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
+pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
 
 use preload::Preloads;
@@ -116,6 +118,8 @@ pub struct ApiState {
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
     /// Held while `/api/config` reads or writes the file.
     config_lock: Arc<std::sync::Mutex<()>>,
+    /// Whether the web interface's pages are served (`api.web_ui`, D50).
+    web_ui: bool,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -138,6 +142,7 @@ impl ApiState {
     /// The API of `hub`, answering `version` on `GET /api`.
     pub fn new(hub: Arc<Hub>, version: &str, auth: Auth) -> Self {
         let max_preloads = hub.limits().max_streams;
+        control::started();
         Self {
             hub,
             version: version.into(),
@@ -161,7 +166,15 @@ impl ApiState {
             logs: None,
             commands: None,
             config_lock: Arc::default(),
+            web_ui: true,
         }
+    }
+
+    /// Whether the web interface's pages are served (`api.web_ui`; on by
+    /// default, as go2rtc's).
+    pub fn with_web_ui(mut self, on: bool) -> Self {
+        self.web_ui = on;
+        self
     }
 
     /// The log lines `GET /api/log` answers.

@@ -1,0 +1,227 @@
+//! The web interface (M5 F8): this server's own pages, written for it and
+//! embedded in the binary - no framework, no build step, nothing fetched from
+//! another site.
+//!
+//! The pages are served at the names go2rtc gives its own (`/`,
+//! `index.html`, `stream.html`, `links.html`, `add.html`, `config.html`,
+//! `log.html`, `net.html`), so that a link or a bookmark to one of go2rtc's
+//! keeps working; their style sheet, scripts and icon under `/ui/`. They are
+//! behind the API's authentication and its cross-site rule like every route
+//! (`crate::auth`, `crate::cross_site`), and every answer carries a strict
+//! Content-Security-Policy (scripts and styles of this server only, no inline
+//! script or style, no plug-in, no other site's frame), `nosniff`, a
+//! same-origin frame rule and an `ETag`. `api.web_ui: false` leaves them out
+//! of the router (D50).
+
+use axum::Router;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+
+/// One embedded file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Asset {
+    /// Where it is served.
+    pub(crate) path: &'static str,
+    /// Its `Content-Type`.
+    pub(crate) kind: &'static str,
+    /// Its bytes.
+    pub(crate) body: &'static [u8],
+}
+
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml";
+
+macro_rules! asset {
+    ($path:literal, $file:literal, $kind:expr) => {
+        Asset { path: $path, kind: $kind, body: include_bytes!(concat!("web/", $file)) }
+    };
+}
+
+/// Every file of the interface, by the path it is served at.
+pub(crate) const ASSETS: &[Asset] = &[
+    asset!("/", "index.html", HTML),
+    asset!("/index.html", "index.html", HTML),
+    asset!("/stream.html", "stream.html", HTML),
+    asset!("/links.html", "links.html", HTML),
+    asset!("/add.html", "add.html", HTML),
+    asset!("/config.html", "config.html", HTML),
+    asset!("/log.html", "log.html", HTML),
+    asset!("/net.html", "net.html", HTML),
+    asset!("/ui/style.css", "style.css", CSS),
+    asset!("/ui/common.js", "common.js", JS),
+    asset!("/ui/streams.js", "streams.js", JS),
+    asset!("/ui/player.js", "player.js", JS),
+    asset!("/ui/hls.js", "hls.js", JS),
+    asset!("/ui/links.js", "links.js", JS),
+    asset!("/ui/add.js", "add.js", JS),
+    asset!("/ui/config.js", "config.js", JS),
+    asset!("/ui/log.js", "log.js", JS),
+    asset!("/ui/net.js", "net.js", JS),
+    asset!("/ui/icon.svg", "icon.svg", SVG),
+];
+
+/// The paths of the interface (for the documents and the tests).
+pub fn paths() -> impl Iterator<Item = &'static str> {
+    ASSETS.iter().map(|a| a.path)
+}
+
+/// The interface's routes: `GET` (and so `HEAD`) of each file.
+pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    ASSETS.iter().fold(Router::new(), |router, asset| {
+        let asset = *asset;
+        router.route(asset.path, get(move |headers: HeaderMap| async move { serve(asset, &headers) }))
+    })
+}
+
+/// Longest `Host` written into the policy's WebSocket sources.
+const MAX_HOST: usize = 255;
+
+/// The request's `Host` when it is a plain authority (a name or an address
+/// and a port): what the policy may name as this server's WebSocket origin.
+fn host_of(headers: &HeaderMap) -> Option<&str> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let plain = !host.is_empty()
+        && host.len() <= MAX_HOST
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+    plain.then_some(host)
+}
+
+/// The Content-Security-Policy of every file: this server's own scripts and
+/// styles only (no inline script, no inline style, no `eval`), media from
+/// this server and the `blob:` URLs MSE plays from, requests and
+/// WebSockets to this server only, no plug-in, no `<base>`, forms posted
+/// here only, and framed by this server's own pages only. A browser that
+/// does not take `'self'` for a WebSocket (CSP level 2) gets the request's
+/// own host for `ws:` and `wss:`.
+pub(crate) fn content_security_policy(headers: &HeaderMap) -> String {
+    let sockets = host_of(headers).map(|host| format!(" ws://{host} wss://{host}")).unwrap_or_default();
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
+         connect-src 'self'{sockets}; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
+         frame-ancestors 'self'"
+    )
+}
+
+/// FNV-1a over the bytes: the file's `ETag`.
+fn tag_of(body: &[u8]) -> String {
+    let hash = body
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3));
+    format!("\"{hash:016x}\"")
+}
+
+/// Whether `If-None-Match` names `tag` (or `*`).
+fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|v| v.trim().trim_start_matches("W/"))
+        .any(|v| v == tag || v == "*")
+}
+
+fn serve(asset: Asset, headers: &HeaderMap) -> Response {
+    let tag = tag_of(asset.body);
+    let mut response =
+        if not_modified(headers, &tag) { StatusCode::NOT_MODIFIED.into_response() } else { asset.body.into_response() };
+    let out = response.headers_mut();
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_static(asset.kind));
+    if let Ok(policy) = HeaderValue::from_str(&content_security_policy(headers)) {
+        out.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+    out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    out.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+    out.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    out.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
+    out.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    out.insert(
+        "permissions-policy",
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self)"),
+    );
+    // Asked again each time, answered 304 while the binary is the same.
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(tag) = HeaderValue::from_str(&tag) {
+        out.insert(header::ETAG, tag);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(name: header::HeaderName, value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(name, HeaderValue::from_str(value).unwrap());
+        headers
+    }
+
+    #[test]
+    fn the_policy_names_a_plain_host_for_websockets_and_nothing_else() {
+        let policy = content_security_policy(&with(header::HOST, "192.168.1.10:1984"));
+        assert!(policy.contains("connect-src 'self' ws://192.168.1.10:1984 wss://192.168.1.10:1984;"), "{policy}");
+        let policy = content_security_policy(&with(header::HOST, "[::1]:1984"));
+        assert!(policy.contains("ws://[::1]:1984"), "{policy}");
+        for bad in ["evil; script-src *", "a b", "x'y", &"h".repeat(300)] {
+            let policy = content_security_policy(&with(header::HOST, bad));
+            assert!(policy.contains("connect-src 'self';"), "{bad}: {policy}");
+        }
+        assert!(content_security_policy(&HeaderMap::new()).contains("connect-src 'self';"));
+    }
+
+    #[test]
+    fn the_policy_allows_no_inline_code_and_no_other_site() {
+        let policy = content_security_policy(&HeaderMap::new());
+        assert!(!policy.contains("unsafe"), "{policy}");
+        assert!(!policy.contains('*'), "{policy}");
+        assert!(!policy.contains("http"), "{policy}");
+        for directive in ["default-src 'none'", "script-src 'self'", "style-src 'self'", "frame-ancestors 'self'"] {
+            assert!(policy.contains(directive), "{directive}: {policy}");
+        }
+    }
+
+    #[test]
+    fn a_tag_is_matched_strong_weak_listed_or_starred() {
+        let tag = tag_of(b"abc");
+        assert_eq!(tag.len(), 18);
+        assert_ne!(tag, tag_of(b"abd"));
+        assert!(not_modified(&with(header::IF_NONE_MATCH, &tag), &tag));
+        assert!(not_modified(&with(header::IF_NONE_MATCH, &format!("W/{tag}")), &tag));
+        assert!(not_modified(&with(header::IF_NONE_MATCH, &format!("\"x\", {tag}")), &tag));
+        assert!(not_modified(&with(header::IF_NONE_MATCH, "*"), &tag));
+        assert!(!not_modified(&with(header::IF_NONE_MATCH, "\"x\""), &tag));
+        assert!(!not_modified(&HeaderMap::new(), &tag));
+    }
+
+    #[test]
+    fn every_file_is_served_once_and_every_page_names_only_files_served_here() {
+        let mut seen = std::collections::HashSet::new();
+        for asset in ASSETS {
+            assert!(seen.insert(asset.path), "{} twice", asset.path);
+            assert!(!asset.body.is_empty(), "{} is empty", asset.path);
+        }
+        for asset in ASSETS.iter().filter(|a| a.kind == HTML) {
+            let page = std::str::from_utf8(asset.body).unwrap();
+            assert!(!page.contains("<script>"), "{}: an inline script", asset.path);
+            assert!(!page.contains("style="), "{}: an inline style", asset.path);
+            assert!(!page.contains("://"), "{}: a link to another site", asset.path);
+            for part in page.split("src=\"").skip(1).chain(page.split("href=\"").skip(1)) {
+                let target = part.split('"').next().unwrap();
+                let file = target.split('?').next().unwrap();
+                // The API's own routes, which every page reads.
+                if file.is_empty() || file.starts_with('#') || file.starts_with("api/") {
+                    continue;
+                }
+                assert!(
+                    seen.contains(format!("/{file}").as_str()),
+                    "{} names {target}, which is not served",
+                    asset.path
+                );
+            }
+        }
+    }
+}

@@ -211,6 +211,14 @@ impl Walker {
                     _ => return Err(invalid(&path, "true or false")),
                 },
                 "reported_version" => api.reported_version = super::permissions::reported_version(value, &path)?,
+                // The web interface (D50): on unless the file turns it off.
+                "web_ui" => {
+                    api.web_ui = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
                 other if super::permissions::key(&mut api.permissions, other, value, &path)? => {}
                 other => self.warn_unknown("api.", other),
             }

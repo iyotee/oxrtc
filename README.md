@@ -124,6 +124,15 @@ console too, and a hard kill takes the FFmpeg processes with it through their
 job objects). A port already in
 use or an unusable configuration exits with 1 and says why; a usage error with 2.
 
+The API's address in a browser (`http://127.0.0.1:1984/` above) opens oxrtc's
+own web interface, embedded in the binary and behind the same credential: the
+streams with their sources and viewers, live; a player that picks WebRTC, MSE,
+HLS or MJPEG by what the browser can do (or the one you choose); every address
+of a stream with a copy button; adding, editing and deleting a stream where
+`api.allow_stream_changes` allows it; the configuration file where
+`api.allow_config_read` or `allow_config_write` does; the log and the
+connections. `api.web_ui: false` turns it off.
+
 ## Documents
 
 - [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/DECISIONS.md)

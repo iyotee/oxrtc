@@ -800,6 +800,42 @@ method but `GET`, `HEAD`, `OPTIONS`) from a page `api.origin` does not let open
 `/api/ws` (`ws::OriginPolicy`) is refused `403`, and a `GET` whose
 `Sec-Fetch-Site` names another site never sets a stream from its `src`.
 
+## The web interface (`crates/api/src/web.rs`, `crates/api/src/web/`, M5 F8)
+
+oxrtc's own pages, written for it (go2rtc's were read for what an operator
+does with them, never copied): plain HTML, one style sheet and plain scripts,
+no framework, no build step, nothing fetched from another site, embedded in
+the binary by `include_bytes!` (`web.rs`'s `ASSETS`). `web::router` gives
+each file a `GET` route (`HEAD` with it) at go2rtc's page names and under
+`/ui/`, merged into the API's router under its authentication and its
+cross-site layer, unless `api.web_ui: false` (`ApiState::with_web_ui`).
+Every answer carries the Content-Security-Policy of `content_security_policy`
+(no inline script or style, no `eval`, the request's own host for `ws:` and
+`wss:` when it is a plain authority), `nosniff`, a same-origin frame rule
+and an `ETag` (FNV-1a of the bytes; `304` on `If-None-Match`). The pages
+speak only to the API: what they show and do is what any client can (D50).
+
+| File | What |
+|---|---|
+| `web.rs` | the files, their routes, their headers |
+| `web/common.js` | `OX`: an element builder that writes text, never HTML; `api` (`fetch` with the server's words on a refusal), the footer (`GET /api`: version, uptime, output memory, the file), `data-needs` (an element shown only where `GET /api`'s `allow` says the route answers, removed otherwise), the copy button (the clipboard API on a secure page, a selection otherwise), the polling that pauses while the page is hidden, the modal question (`<dialog>`) |
+| `web/index.html`, `streams.js` | the streams (`GET /api/streams` each second): sources with their state, codecs and error, viewers, play (several at once, in the modes ticked), links, edit, delete; a row's cell written again only when what it shows changed (focus and open details kept) |
+| `web/stream.html`, `player.js` | the player: what the browser has is read once (`RTCPeerConnection`, `MediaSource` or `ManagedMediaSource` and the codecs `isTypeSupported` takes, `canPlayType` of HLS), never its `User-Agent`; WebRTC (WHEP: `POST /api/webrtc`, the resource deleted at the end), MSE (`/api/ws`'s `mse`, the buffer held near its live edge and trimmed), HLS (`hls.js` over MSE, the browser's own where it has no MSE), MJPEG (`stream.mjpeg` in an `<img>`), tried in that order (or go2rtc's `mode`), each until its first picture (30 s at most), the next on failure, the same again after a pause that grows to 15 s when one stops; the mode shown and forced by hand |
+| `web/hls.js` | `OXHls.Reader`: this server's fMP4 playlists read over MSE - the master's `CODECS`, the init segment, then each complete segment from the newest, the playlist read again at 0.4 of its target duration |
+| `web/links.html`, `links.js` | every address of a stream (the player in each mode, WHEP, `/api/ws`, `stream.mp4`, `frame.mp4`, `stream.m3u8` in both forms, `stream.mpd`, `stream.mjpeg`, `frame.jpeg`, RTSP on the port `GET /api` gives, an FFplay line, the state, the probe, the graph), each with a copy button |
+| `web/add.html`, `add.js` | add or edit a stream (`PUT /api/streams`; a rename with `from=` then `DELETE` of the old name), the schemes this server reads, the probe of what was saved |
+| `web/config.html`, `config.js` | the file (`GET /api/config`), read only unless `allow_config_write`; Check (`POST /api/config?check`, the place of a parser's error selected), Save, Save and restart, read again, download; a line-number gutter |
+| `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
+| `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
+| `web/style.css`, `icon.svg` | light and dark by `prefers-color-scheme`, a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
+
+`GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
+`allow`, `log`, `web_ui`: `control::info`); `POST /api/config?check`
+runs a write's checks alone (`config_file::check`); a `PUT /api/streams`
+source that is exactly the redacted form of one of the stream's (or `from`'s)
+stands for it, its password kept (`streams::kept_secrets`), since the API
+never shows a source's credential to the editor that sends it back.
+
 ## Fragmented MP4 (`crates/mp4`)
 
 A `Writer` is built from a subscription's track list and gives an init

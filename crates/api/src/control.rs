@@ -44,6 +44,16 @@ pub(crate) struct AppFacts {
     pub(crate) reported: crate::config::ReportedVersion,
 }
 
+/// When this process first built an API: what `GET /api`'s `uptime_seconds`
+/// counts from. A restart from the API (`Command::Restart`) builds another
+/// in the same process and keeps it.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Marks the process started, once.
+pub(crate) fn started() -> std::time::Instant {
+    *STARTED.get_or_init(std::time::Instant::now)
+}
+
 /// Longest `Host` quoted back by `GET /api`, in characters.
 const MAX_HOST_SHOWN: usize = 256;
 
@@ -90,6 +100,23 @@ pub(crate) async fn info(State(state): State<ApiState>, headers: HeaderMap) -> R
             }),
         );
     }
+    // oxrtc only (D50): how long the process has run, what the API lets a
+    // client change (the web interface shows a button only where it
+    // answers), and whether the log and the web interface are there.
+    out.insert("uptime_seconds".into(), started().elapsed().as_secs().into());
+    let allowed = state.permissions;
+    out.insert(
+        "allow".into(),
+        serde_json::json!({
+            "stream_changes": allowed.stream_changes,
+            "config_read": allowed.reads_config(),
+            "config_write": allowed.config_write,
+            "restart": allowed.restart && state.commands.is_some(),
+            "exit": allowed.exit && state.commands.is_some(),
+        }),
+    );
+    out.insert("log".into(), state.logs.is_some().into());
+    out.insert("web_ui".into(), state.web_ui.into());
     json(&out)
 }
 

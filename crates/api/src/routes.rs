@@ -89,6 +89,11 @@ impl Query {
         self.0.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty()).collect()
     }
 
+    /// Whether the query holds `key`, with a value or not.
+    pub(crate) fn has(&self, key: &str) -> bool {
+        self.0.iter().any(|(k, _)| k == key)
+    }
+
     /// Whether the query names a media (`video`, `audio`, `microphone`, with a
     /// value or not): go2rtc's probe of `GET /api/streams`.
     pub(crate) fn probes(&self) -> bool {
@@ -188,11 +193,19 @@ pub fn router(state: ApiState) -> Router {
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
         .layer(DefaultBodyLimit::max(crate::config::MAX_CONFIG_BYTES))
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
+    // The web interface (D50): files of the binary, under the same
+    // authentication and cross-site rule as the API itself.
+    let web = if state.web_ui {
+        crate::web::router().layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+    } else {
+        Router::new()
+    };
     quick
         .merge(slow)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .merge(config)
+        .merge(web)
         .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(auth, crate::auth::require))

@@ -121,6 +121,9 @@ pub struct ApiConfig {
     pub permissions: Permissions,
     /// `api.reported_version` (oxrtc only, D48): what `GET /api`'s `version` says.
     pub reported_version: ReportedVersion,
+    /// `api.web_ui` (oxrtc only, D50, default `true`): whether the web
+    /// interface's pages are served (go2rtc serves its own always).
+    pub web_ui: bool,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -168,6 +171,7 @@ impl Default for ApiConfig {
             output_memory: None,
             permissions: Permissions::default(),
             reported_version: ReportedVersion::default(),
+            web_ui: true,
         }
     }
 }
@@ -342,6 +346,7 @@ impl fmt::Debug for ApiConfig {
             .field("output_memory", &self.output_memory)
             .field("permissions", &self.permissions)
             .field("reported_version", &self.reported_version)
+            .field("web_ui", &self.web_ui)
             .finish()
     }
 }
