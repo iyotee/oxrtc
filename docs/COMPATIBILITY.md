@@ -918,7 +918,7 @@ scripts and every number.
 | Home Assistant's `go2rtc` integration (core 2026.11.3, `go2rtc-client` 0.4.0) | `go2rtc: url, username, password`: version check, schemes, preload list; each camera set as `[source, ffmpeg:<camera>#audio=opus#query=log_level=debug]` | loaded, both cameras set | the same |
 | Its WebRTC player (the frontend's `ha-web-rtc-player`, a `picture-entity` card with `camera_view: live`) | `cam1` | plays: 1280x720, 24-25 pictures a second decoded, no loss, A-law answered | the same |
 | | `cam2` (H.265; Edge offers no H.265 over WebRTC) | sound only (Opus); the frontend shows Home Assistant's own HLS (its `stream` component), which plays | the same (go2rtc answers the picture `inactive`) |
-| Its snapshot (`/api/camera_proxy`, a generic camera reads `frame.jpeg`) | ten in a row | `200`, median 81 ms (the first, cold, 1.1 s) | `200`, median 2244 ms |
+| Its snapshot (`/api/camera_proxy`, a generic camera reads `frame.jpeg`) | ten in a row | `200`, median 81 ms (the first, cold, 1.1 s): the stream's latest keyframe, from its cached group of pictures, so as old as the camera's keyframe interval at most (2 s here) | `200`, median 2244 ms: it waits for the next keyframe, a picture newer by up to that interval |
 | WebRTC Camera card (AlexxIT/WebRTC v3.6.1: its integration's `url` the server, the card's `/api/webrtc/ws` proxied by Home Assistant to `/api/ws?src=<camera's URL>&name=<entity>`) | default modes (`webrtc,mse,hls,mjpeg`) | `cam1` WebRTC with sound (its samples decoded), `cam2` MSE (H.265 in Edge) | the same |
 | | `mode: webrtc`, `mode: mse` | plays, plays | plays, plays |
 | | `mode: mjpeg` | plays (the stream's derived Motion JPEG, D46) | `mjpeg: streams: codecs not matched` |

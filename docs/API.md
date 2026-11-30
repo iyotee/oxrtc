@@ -314,7 +314,9 @@ default) or `queue=recorder` (oxrtc only) chooses the reader's queue budget.
 
 ### `GET /api/frame.jpeg`
 
-A still picture, `image/jpeg`. `width` (`w`) and `height` (`h`), 1 to 7680, a
+A still picture, `image/jpeg`: the stream's latest keyframe, at once from
+its cached group of pictures while the source runs (so as old as the camera's
+keyframe interval at most; go2rtc waits for the next keyframe). `width` (`w`) and `height` (`h`), 1 to 7680, a
 side alone keeping the shape; `rotate` `90`, `180`, `270` or `-90`;
 `cache=<duration>` (`10s`, `500ms`) serves a picture that young, per stream
 and shape. A stream whose source is Motion JPEG gives the camera's own
