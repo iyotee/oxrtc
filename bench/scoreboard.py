@@ -58,7 +58,8 @@ def has_value(row: dict, title: str) -> bool:
 
 def classify(row: dict) -> str:
     """One CSV row's class (one of CLASSES)."""
-    verdict = (row.get("verdict") or "").strip()
+    # A transcode row's note (bench/equal_bits.py) follows its verdict in brackets.
+    verdict = (row.get("verdict") or "").split(" [", 1)[0].strip()
     if not has_value(row, OXRTC):
         return "without verdict"
     if verdict == f"{OXRTC} better":

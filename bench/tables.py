@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import equal_bits  # noqa: E402
 import report  # noqa: E402
 import scoreboard  # noqa: E402
 import work  # noqa: E402
@@ -49,6 +50,8 @@ class Row:
     per_run: dict[str, list[tuple[float | None, str | None]]] = field(default_factory=dict)
     #: the oxrtc mode its runs used (work.oxrtc_mode), "" when oxrtc did not run
     mode: str = ""
+    #: contenders left out of the verdict, not at equal bitrate (equal_bits.py)
+    unequal: dict[str, tuple[float, int]] = field(default_factory=dict)
 
 
 def load(session: Path | None) -> list[dict]:
@@ -263,6 +266,7 @@ def rows_real(real: dict[str, dict[str, list[dict]]]) -> list[Row]:
         for name, _ in CONTENDERS:
             row.per_run[name] = [getter(run) for run in real.get(scenario, {}).get(name, [])]
         rows.append(row)
+        return row
 
     rate = source_rates(real.get("RC1", {}))
     for scenario in ("RC1", "RC4", "RC5"):
@@ -283,10 +287,11 @@ def rows_real(real: dict[str, dict[str, list[dict]]]) -> list[Row]:
             add(scenario, cam, f"{what}: freezes > 1 s per viewer", "count", LOW, 1, camera_value(cam, "freezes_1s"))
             add(scenario, cam, f"{what}: longest gap between frames", "ms", LOW, 0, camera_value(cam, "longest_gap_ms"))
             add(scenario, cam, f"{what}: first frame", "ms", LOW, 0, camera_first_frame(cam))
+            left_out = equal_bits.unequal(real[scenario], cam)
             add(scenario, cam, f"{what}: its FFmpeg children's CPU", "% of one core", LOW, 1,
-                camera_value(cam, "transcode_cpu_pct_core"))
+                camera_value(cam, "transcode_cpu_pct_core")).unequal = left_out
             add(scenario, cam, f"{what}: its FFmpeg children's CPU per picture its viewer decoded",
-                "ms of one core", LOW, 2, work.camera_cpu_per_picture(cam))
+                "ms of one core", LOW, 2, work.camera_cpu_per_picture(cam)).unequal = left_out
             add(scenario, cam, f"{what}: picture bitrate its viewer received", "kbit/s", INFO, 0,
                 camera_value(cam, "video_kbps"))
         add(scenario, TOTAL, "viewers that showed a picture", "viewers", HIGH, 1, viewers_with_a_picture)
@@ -461,10 +466,19 @@ def cell_text(row: Row, name: str, unsupported: dict[str, str]) -> str:
 
 
 def verdict(row: Row) -> tuple[str, str | None]:
-    """(text, winner's adapter name when it clearly wins)."""
+    """(text, winner's adapter name when it clearly wins); a transcode row
+    says who it left out, not at equal bitrate (equal_bits.py)."""
+    # oxrtc left out: nothing is judged (the rows are oxrtc's against the others).
+    text, winner = judged(row) if "oxrtc" not in row.unequal else ("", None)
+    left_out = equal_bits.note(row.unequal, dict(CONTENDERS))
+    return (f"{text} {left_out}".strip() if left_out else text), winner
+
+
+def judged(row: Row) -> tuple[str, str | None]:
+    """The verdict among the contenders not left out."""
     if row.lower is None:
         return "", None
-    ivs = {n: interval(row, n) for n, _ in CONTENDERS}
+    ivs = {n: interval(row, n) for n, _ in CONTENDERS if n not in row.unequal}
     present = {n: iv for n, iv in ivs.items() if iv is not None}
     if len(present) < 2:
         return "", None

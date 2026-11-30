@@ -207,7 +207,15 @@ no substream, his cameras have none). Nothing identifying is in the repository:
   codec), MediaMTX's FFmpeg the same three arguments. The run's JSON records
   the rates (`server.transcode_kbps`). `OXRTC_BENCH_BITRATE=defaults` imposes
   none, each server at its own defaults (an experiment; a session that judges
-  a row leaves it unset).
+  a row leaves it unset). Imposed is not always met: in RC4 of round 2 go2rtc's transcode of the owner's 30-a-second webcam sent
+  its viewers 24 kbit/s of the 1800 imposed in all six runs (x264 told 90000 pictures a second by FFmpeg's
+  own guess), and its CPU row was read as a win. So a contender whose viewers of a camera received less than
+  80 % of what the contender that sent the most received (that most taken no higher than the rate imposed)
+  is left out of the verdict of that camera's two transcode rows (its FFmpeg children's CPU, and per
+  picture), and the verdict says so (`oxrtc better [not at equal bitrate, left out: go2rtc 24 of 1800
+  kbit/s]`; `equal_bits.py`, M4 fix round 2, 2026-11-30); oxrtc is held to the same rule (left out, the
+  row has no verdict), and a camera nobody's transcode can fill (the ESP32, about 900 of 2400 under all
+  three) leaves nobody out.
 - **Not for publication as is**: the per-run folders (configs, logs) name the
   cameras. Publish `bench/tables.py`'s output and `bench/slim.py`'s run files,
   never a run folder.

@@ -1173,6 +1173,28 @@ optimise by code, never by bitrate): every imposed rate is at least what
 oxrtc sent at its defaults in round 1, so the others are brought up to
 oxrtc's. The bitrate each viewer received stays reported beside those rows.
 
+**M4 fix round 2, 2026-11-30: a contender that did not send the rate is left
+out of the verdict.** Imposing a rate is not meeting it: in RC4 of round 2
+go2rtc's transcodes of the owner's two fast webcams sent their viewers 24 and
+26 kbit/s of the 1800 and 4000 imposed in all six runs (29.97 pictures a
+second decoded, about 100 bytes each: x264 told 90000 pictures a second by
+FFmpeg's own guess), and those transcodes' CPU rows were counted lost to them.
+The owner's rule above says such a row is not lost, so `bench/equal_bits.py`
+leaves out of the verdict of a camera's two transcode rows (its FFmpeg
+children's CPU, and per picture) every contender whose viewers received less
+than 80 % of what the contender that sent the most received, that most taken
+no higher than the rate imposed; the verdict says who and with what
+(`[not at equal bitrate, left out: go2rtc 24 of 1800 kbit/s]`), oxrtc is held
+to the same rule (left out, the row has no verdict), and nothing is left out
+where no rate was imposed. Read again on round 2 (no run changed): the D29
+count goes from 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict
+to 129, 156, 2, 7, 49 - RC4 camera_5's and camera_12's rows without verdict
+(go2rtc 24 and 881, MediaMTX 1261 and 924 of 1800 and 2400; oxrtc's own 3719
+and 2497 were its cold-start defect, D36's amendment of this date), camera_11's
+CPU tied with MediaMTX, its CPU per picture and RC5 camera_5's two rows won
+(go2rtc 913 of 1800), RC1 camera_2's two rows from won to without verdict
+(go2rtc 3066 and MediaMTX 3234 against oxrtc's 4587 of 4600).
+
 
 ## D30 - One MediaStream per session: the ids are rewritten in the answer's text, and the sound starts at the connection (2026-11-17)
 
