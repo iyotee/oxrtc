@@ -367,7 +367,7 @@ fn hls_js_start(playlist: &str) -> (u64, bool, String) {
 /// keyframe's part holds the picture alone. Answered once the segment being
 /// written held `PART-HOLD-BACK` of parts (F6P), the playlist started hls.js
 /// at that part, and hls.js 1.7.4 in headless Edge had no sound buffer
-/// (`bufferAppendError`, three runs of three) - now it starts in the
+/// (`bufferAppendError`) or stalled in two runs of three - now it starts in the
 /// complete segment, read whole at once, or at a keyframe's part with sound.
 #[tokio::test]
 async fn the_first_low_latency_ts_playlist_starts_hls_js_where_the_sound_is() {

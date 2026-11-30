@@ -3686,13 +3686,14 @@ transcoded sound, and the real-path camera of the tests) has its sound of a segm
 after that part is closed: on the real path (`f6p-review-work/ts_key_part_sound.py`, go2rtc 1.9.15 and
 FFmpeg 8.0.1 as a camera, AAC 16 and 8 kHz, 20 s each) 0 keyframe parts of 41 held sound, 44 % of all
 parts did. Since the first playlist waited for the open segment to hold `PART-HOLD-BACK` of parts
-(aed4802), hls.js started at that keyframe's part and had no sound buffer (three runs of three in headless
-Edge on 6cde622, before the lock was exclusive; the fMP4 form is not touched: its init segment names both
-tracks). Now, for MPEG-TS with sound, the first playlist waits for that hold back only when the open
+(aed4802), hls.js started at that keyframe's part: on the build before the fix, behind the bench lock, in
+headless Edge, one run of three had no sound buffer and no picture after 0.4 s, another stalled and ran
+16 s behind, one played (the fMP4 form is not touched: its init segment names both tracks). Now, for MPEG-TS with sound, the first playlist waits for that hold back only when the open
 segment's first part holds sound; when it holds none it is answered as soon as that part is complete, so
 that hls.js starts in the complete segment, whose parts it reads at once, the sound among them
-(`Window::first_playlist_ready`). The cost is that segment: hls.js on oxrtc's MPEG-TS with sound plays
-from where it did before aed4802 (the review's numbers in F6P-review.md). go2rtc 1.9.15's MPEG-TS is
+(`Window::first_playlist_ready`): seven runs of seven play picture and sound, 460 +/- 178 ms behind the
+camera in four runs A B B A (oxrtc's fMP4 422 +/- 63, go2rtc 1.9.15's fMP4 833 +/- 345, MediaMTX 1.21.3's
+Low-Latency 2293 +/- 173). The cost is that segment, read whole at the start, as before aed4802. go2rtc 1.9.15's MPEG-TS is
 refused by hls.js and MediaMTX 1.21.3's mpegts variant has no parts (6 s behind), so neither has the
 case. Proven by `apps/oxrtc/tests/hls.rs` `the_first_low_latency_ts_playlist_starts_hls_js_where_the_sound_is`
 (the start hls.js computes, read off three first playlists of the real-path camera; its part probed),
