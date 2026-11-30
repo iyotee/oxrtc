@@ -69,6 +69,12 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("pcml/44100", "-c:a pcm_s16le -ar:a 44100 -ac:a 1"),
 ];
 
+/// go2rtc's built-in templates as oxrtc keeps them, in their order: what
+/// `docs/CONFIGURATION.md` lists (its test compares the two).
+pub fn builtin() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DEFAULTS.iter().copied()
+}
+
 /// FFmpeg's log level, as go2rtc sets it by default (`log.ffmpeg: error`):
 /// appended to the global template, overridden or not.
 const LOG_LEVEL: &str = " -v error";

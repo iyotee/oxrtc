@@ -1,0 +1,313 @@
+# Configuration
+
+oxrtc reads one YAML file, named on the command line:
+
+    oxrtc -config oxrtc.yaml        # go2rtc's flag; --config, -config=FILE and --config=FILE work too
+    oxrtc --version                 # "oxrtc version 0.2.0 linux/arm64", go2rtc's line with this name
+
+The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
+as far as its keys are listed here, and go2rtc, which ignores keys it does not
+know, still reads a file that carries oxrtc's own. Every key of the file is in
+the tables below, with its type, its default, what it takes and what it does;
+the test `apps/oxrtc/tests/docs_configuration.rs` probes the parser for every
+key it accepts and fails when one is missing here, or listed here and gone
+from the parser, and parses every example of this page.
+
+## How the file is read
+
+- **At most 1 MiB.** A larger file, a file that is not YAML, or a value of the
+  wrong shape stops the start with exit code 1 and a line that names the key
+  (`invalid configuration: webrtc.max_sessions: expected a whole number of at
+  least 1`), never the value: a value may hold a camera's password.
+- **An unknown key is warned about and ignored** (`config: unknown key
+  api.static_dir ignored`), so a go2rtc file with sections oxrtc does not have
+  starts, and says what it left out.
+- **A key with an empty value is its default** (`max_sessions:` alone).
+- **Lists** are written either way: `["a", "b"]` (flow style, what openIVR
+  and Home Assistant write) or one `- item` per line. A single string is a
+  list of one.
+- **Numbers** are whole numbers. `_mib` keys count mebibytes, `_seconds`
+  keys seconds, `_ms` keys milliseconds. A size in MiB is at most 4096, a
+  time in seconds at most 3600, unless the table says otherwise.
+- **Addresses** (`listen`) are `":port"` (every interface), `"ip:port"`,
+  `"[ipv6]:port"` or `"localhost:port"`. An empty `listen` is refused:
+  go2rtc turns that listener off, oxrtc needs all three (the transcoders
+  publish into the RTSP server, a viewer's media goes through the WebRTC port).
+- **The file is read at start.** It is read again by `POST /api/restart`
+  when `api.allow_restart` lets the API restart the server; nothing watches
+  it for changes. A stream added or changed through the API lives in the
+  running server only, unless `api.allow_config_write` lets the API write the
+  file (see [API.md](API.md)).
+- **Per-address limits** count an IPv4 peer by its address, a global or
+  unique-local IPv6 peer by its `/64` (the viewers of one IPv6 subnet share
+  one bound) and a link-local one by its own address. Loopback is counted like
+  any address. A per-address limit is effective up to its listener's total.
+
+## A complete file
+
+The smallest file that starts is a credential for the API (oxrtc refuses to
+start with an API anyone can call, unless the file says so); everything else
+has a default. A typical one:
+
+```yaml
+api:
+  listen: "127.0.0.1:1984"   # the API and the web interface, on this machine only
+  username: "admin"
+  password: "change-me"
+rtsp:
+  listen: "127.0.0.1:8554"   # the RTSP server, for recorders on this machine
+webrtc:
+  listen: ":8555"            # WebRTC media, UDP and TCP, on every interface
+  candidates: ["192.168.1.20"]
+streams:
+  garden: "rtsp://user:pass@192.168.1.100:554/stream1"
+  garden_h264:
+    - "rtsp://127.0.0.1:8554/garden?video"
+    - "ffmpeg:garden#video=h264#width=1280#height=720"
+log:
+  level: info
+```
+
+## `api:` - the HTTP API and the web interface
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `api.listen` | address | `127.0.0.1:1984` | an address | where the HTTP API, the web interface, MP4, MJPEG, HLS and DASH are served. go2rtc's default is `:1984` (every interface) |
+| `api.username` | string | none | with `api.password`; both or neither | HTTP Basic user name every request must give, loopback included (go2rtc trusts loopback by default) |
+| `api.password` | string | none | with `api.username` | HTTP Basic password |
+| `api.token` | string | none | any | a bearer token (`Authorization: Bearer <token>`) taken besides Basic, for programs. A browser cannot give it from a page, so the web interface wants `username` and `password` |
+| `api.allow_unauthenticated` | true/false | `false` | | without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start |
+| `api.local_auth` | true/false | `true` | | go2rtc's switch to authenticate loopback callers too. oxrtc always does: `true` is accepted, `false` is warned about and not followed |
+| `api.origin` | string | none | empty, `*`, or anything else | which web pages may open `/api/ws` and change the server (any method but `GET`, `HEAD`, `OPTIONS`): empty, a page of the request's own `Host` (any port when the `Host` names none, as behind a reverse proxy); `*`, any page, the credential then being the only guard; anything else, a page of exactly the request's `Host`. A program that sends no `Origin` (openIVR, Home Assistant, curl) is never refused for it. go2rtc's key and rule, extended to every change (see [SECURITY.md](SECURITY.md)) |
+| `api.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | API connections one address keeps open; more are closed when accepted. The API holds 256 connections at once in all |
+| `api.max_streams` | count | `512` | 1 and up | streams at once, from the file and the API together; one more is refused |
+| `api.max_consumers_per_stream` | count | `64` | 1 and up | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`) |
+| `api.max_frame_mib` | MiB | `8` | 1 to 4096 | the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there |
+| `api.gop_cache_mib` | MiB | `8` | 1 to 4096 | the current group of pictures kept per source: what a new viewer starts from at once and what a viewer's keyframe request is answered with. A longer group is not cached and the log says so once (8 MiB is a 6 s group at about 10.6 Mbit/s) |
+| `api.output_memory` | share or size | `12.5%` | `"0.1%"` to `"100%"`, or 1 to 4096 MiB (`256`, `"256MiB"`, `"2GiB"`) | one memory budget for every reader that writes over HTTP or a WebSocket (MP4, MSE, MJPEG, HLS): a share of what the process may still take (its control group's limit less its use, else the memory available), read again every 5 s, at least 32 MiB; when it is full the reader furthest behind skips to its next keyframe. `GET /api` shows it |
+| `api.idle_grace_ms` | milliseconds | `5000` | 0 to 3600000 | how long a source with no consumer left keeps running: a viewer who comes back within it finds the camera's session open. go2rtc stops a source with its last consumer |
+| `api.transcode_idle_grace_ms` | milliseconds | `0` | 0 to 3600000 | the same for an `ffmpeg:` source that encodes (a transcode costs a core while it waits); one that only copies keeps `api.idle_grace_ms` |
+| `api.allow_stream_changes` | true/false | `true` | | `PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's "get or patch"), answer; `false` refuses them `403`. On by default because openIVR and Home Assistant add their cameras that way; a source added so is held to the same rules as the file's (no scheme runs a command or reads a file) |
+| `api.allow_config_read` | true/false | `false` | | `GET /api/config` answers the file as written, credentials included |
+| `api.allow_config_write` | true/false | `false` | | `POST` and `PATCH /api/config` write the file (and its read answers), and `PUT`/`DELETE /api/streams` write their change into it. What the API may do (`api.allow_*`, `api.allow_unauthenticated`, `rtsp.local_auth`) and the whole `ffmpeg:` section are never changed through it |
+| `api.allow_restart` | true/false | `false` | | `POST /api/restart` answers: the file is read again and every listener restarted in the same process |
+| `api.allow_exit` | true/false | `false` | | `POST /api/exit?code=N` answers and the process ends with `N` |
+| `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
+| `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
+
+```yaml
+api:
+  listen: ":1984"                # every interface: set a strong password first
+  username: "admin"
+  password: "a long random password"
+  token: "another long random string, for scripts"
+  origin: ""                     # pages of this server only
+  allow_stream_changes: true     # openIVR and Home Assistant need it
+  allow_config_read: true        # the web interface's configuration page
+  allow_restart: true
+  output_memory: "256MiB"
+  idle_grace_ms: 5000
+```
+
+## `rtsp:` - the RTSP server
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `rtsp.listen` | address | `127.0.0.1:8554` | an address | where RTSP readers (recorders, FFmpeg, VLC) read the streams, and where oxrtc's own transcoders publish. go2rtc's default is `:8554` |
+| `rtsp.username` | string | none | with `rtsp.password`; no `:`; at most 256 bytes | the credential every RTSP reader must give, as Digest or Basic; both or neither (one alone refuses the file) |
+| `rtsp.password` | string | none | with `rtsp.username`; at most 256 bytes | its password |
+| `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
+| `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | RTSP connections one address holds; the server holds 256 in all |
+| `rtsp.queue_max_mib` | MiB | `32` | 1 to 4096 | what one RTSP reader's queue holds (a recorder's: it loses nothing while it pauses within this) |
+| `rtsp.queue_max_seconds` | seconds | `10` | 1 to 3600 | how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so |
+
+A reader that shows what it reads rather than recording it says
+`?queue=live` in its URL and gets the live budget (`webrtc.queue_*`) instead
+([OUTPUTS.md](OUTPUTS.md)).
+
+```yaml
+rtsp:
+  listen: ":8554"
+  username: "recorder"
+  password: "another long random password"
+  local_auth: true
+  queue_max_seconds: 20
+```
+
+## `webrtc:` - WebRTC media
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `webrtc.listen` | address | `:8555` | an address | the UDP port every WebRTC session shares, and a TCP listener on the same port for ICE over TCP (a TCP port that cannot be bound is warned about, and only TCP is lost) |
+| `webrtc.candidates` | list of strings | none | `"ip"` or `"ip:port"` | addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`"203.0.113.5:8555"`). A name or go2rtc's `stun:` form is warned about and left out |
+| `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs |
+| `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]` | the server's URLs (port 3478 by default). `turns:` and `stuns:` (TLS) are said at start and not used |
+| `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |
+| `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
+| `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
+| `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
+| `webrtc.queue_max_mib` | MiB | `8` | 1 to 4096 | the queue of a live consumer: a WebRTC viewer, a still, a preload, an RTSP reader that says `queue=live`, a video transcode's own read. One budget for all of them |
+| `webrtc.queue_max_seconds` | seconds | `2` | 1 to 3600 | its age bound; past either bound the consumer resumes at a keyframe |
+| `webrtc.lip_sync` | true/false | `true` | | `true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as "show it as soon as it is decoded"; the sound then trails it by its own buffer |
+| `webrtc.max_sound_late_ms` | milliseconds | `400` | 0 to 60000 | sound further behind its stream's clock than this is not sent to a viewer (what a stalled camera delivers at once when it comes back, which a browser would buffer and hold the picture for); `0` sends all of it |
+| `webrtc.sound_lag_ms` | milliseconds | `20` | 0 to 40 | with lip sync on, how much later than the picture that arrived with it the sound is dated, so that the browser shows the picture it holds that much sooner; `0` dates both when they arrived |
+
+```yaml
+webrtc:
+  listen: ":8555"
+  candidates: ["192.168.1.20", "203.0.113.5:8555"]
+  ice_servers:
+    - urls: ["stun:stun.example.net:3478"]
+    - urls: ["turn:turn.example.net:3478?transport=udp", "turn:turn.example.net:3478?transport=tcp"]
+      username: "user"
+      credential: "secret"
+  max_sessions: 32
+  lip_sync: true
+```
+
+## `streams:` - the cameras
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `streams.<name>` | string or list of strings | | a name of 1 to 128 of `A-Z a-z 0-9 _ . -`; 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source is warned about; a source no driver takes is refused with the reason and the other streams start |
+
+A stream's sources are its ways to get media, not a playlist: a reader is
+given the first source whose codecs it takes, so a camera's H.265 and an
+H.264 transcode of it in one stream let a browser that decodes H.265 have
+the camera's own picture and one that does not have the transcode.
+
+```yaml
+streams:
+  driveway: "rtsp://user:pass@192.168.1.101/Streaming/Channels/101"
+  garden:
+    - "rtsp://user:pass@192.168.1.100:554/stream1#timeout=15"
+    - "ffmpeg:garden#video=h264"
+    - "ffmpeg:garden#audio=opus"
+  webcam: "http://192.168.1.50/mjpg/video.mjpg"
+  garden_alias: "stream:garden?video"
+```
+
+## `ffmpeg:` - FFmpeg and its templates
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `ffmpeg.bin` | path | `ffmpeg` | | the FFmpeg program; without it `$OXRTC_FFMPEG`, else `ffmpeg` from the `PATH` |
+| `ffmpeg.max_processes` | count | `64` | 1 and up | FFmpeg processes at once, stills included; a source past it fails its start (`ffmpeg: 64 processes already running`, in its `error`) and is retried on its backoff. go2rtc has no bound |
+| `ffmpeg.max_memory_mib` | MiB | `4096` | 1 and up | the address space of each FFmpeg, on Linux, where FFmpeg runs confined through `oxrtc-exec` |
+| `ffmpeg.native_audio` | true/false | `true` | | a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source |
+| `ffmpeg.<name>` | string | the built-in table below | | an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one. The arguments are split as a shell would split them and run with no shell; `{input}`, `{output}` and `{timeout}` are filled in |
+
+go2rtc reads oxrtc's `max_processes`, `max_memory_mib` and
+`native_audio` as templates nothing names, so a file that carries them still
+runs there. Only the file names templates: a source names one, it never
+brings its own arguments.
+
+The built-in templates are go2rtc 1.9.15's, except that `rtsp` has no
+`-fflags nobuffer` (it made every transcode wait for the camera's next
+keyframe), the hardware encoders are not there (`#hardware` is refused), and
+`global` is followed by ` -v error` (go2rtc's FFmpeg log level). An x264
+encode whose templates name no thread count is given two (`-threads:v 2`):
+the same quality for 38 to 43 % less CPU on a 1080p transcode (D49).
+
+`timeout` is not an argument list but the value of `{timeout}` in the RTSP
+input templates, in seconds; a source's `#timeout=N` replaces it.
+
+| Template | Arguments |
+|---|---|
+| `global` | `-hide_banner` |
+| `timeout` | `5` |
+| `file` | `-re -i {input}` |
+| `http` | `-fflags nobuffer -flags low_delay -i {input}` |
+| `rtsp` | `-flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}` |
+| `rtsp/udp` | `-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}` |
+| `output` | `-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}` |
+| `output/mjpeg` | `-f mjpeg -` |
+| `output/raw` | `-f yuv4mpegpipe -` |
+| `output/aac` | `-f adts -` |
+| `output/wav` | `-f wav -` |
+| `h264` | `-c:v libx264 -g 50 -profile:v high -level:v 4.1 -preset:v superfast -tune:v zerolatency -pix_fmt:v yuv420p` |
+| `h265` | `-c:v libx265 -g 50 -profile:v main -x265-params level=5.1:high-tier=0 -preset:v superfast -tune:v zerolatency -pix_fmt:v yuv420p` |
+| `mjpeg` | `-c:v mjpeg` |
+| `raw` | `-c:v rawvideo` |
+| `raw/gray8` | `-c:v rawvideo -pix_fmt:v gray8` |
+| `raw/yuv420p` | `-c:v rawvideo -pix_fmt:v yuv420p` |
+| `raw/yuv422p` | `-c:v rawvideo -pix_fmt:v yuv422p` |
+| `raw/yuv444p` | `-c:v rawvideo -pix_fmt:v yuv444p` |
+| `opus` | `-c:a libopus -application:a lowdelay -min_comp 0` |
+| `opus/16000` | `-c:a libopus -application:a lowdelay -min_comp 0 -ar:a 16000 -ac:a 1` |
+| `pcmu` | `-c:a pcm_mulaw -ar:a 8000 -ac:a 1` |
+| `pcmu/8000` | `-c:a pcm_mulaw -ar:a 8000 -ac:a 1` |
+| `pcmu/16000` | `-c:a pcm_mulaw -ar:a 16000 -ac:a 1` |
+| `pcmu/48000` | `-c:a pcm_mulaw -ar:a 48000 -ac:a 1` |
+| `pcma` | `-c:a pcm_alaw -ar:a 8000 -ac:a 1` |
+| `pcma/8000` | `-c:a pcm_alaw -ar:a 8000 -ac:a 1` |
+| `pcma/16000` | `-c:a pcm_alaw -ar:a 16000 -ac:a 1` |
+| `pcma/48000` | `-c:a pcm_alaw -ar:a 48000 -ac:a 1` |
+| `aac` | `-c:a aac` |
+| `aac/16000` | `-c:a aac -ar:a 16000 -ac:a 1` |
+| `mp3` | `-c:a libmp3lame -q:a 8` |
+| `pcm` | `-c:a pcm_s16be -ar:a 8000 -ac:a 1` |
+| `pcm/8000` | `-c:a pcm_s16be -ar:a 8000 -ac:a 1` |
+| `pcm/16000` | `-c:a pcm_s16be -ar:a 16000 -ac:a 1` |
+| `pcm/48000` | `-c:a pcm_s16be -ar:a 48000 -ac:a 1` |
+| `pcml` | `-c:a pcm_s16le -ar:a 8000 -ac:a 1` |
+| `pcml/8000` | `-c:a pcm_s16le -ar:a 8000 -ac:a 1` |
+| `pcml/16000` | `-c:a pcm_s16le -ar:a 16000 -ac:a 1` |
+| `pcml/44100` | `-c:a pcm_s16le -ar:a 44100 -ac:a 1` |
+
+```yaml
+ffmpeg:
+  bin: "/usr/bin/ffmpeg"
+  max_processes: 16
+  h264: "-c:v libx264 -g 50 -preset:v superfast -tune:v zerolatency -pix_fmt:v yuv420p"
+  low_delay_input: "-fflags nobuffer -flags low_delay -i {input}"
+```
+
+## `hls:` - HLS and DASH sessions
+
+go2rtc has no such section (its session's 5 s keep-alive is a constant) and
+reads a file that carries one unchanged.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `hls.max_sessions` | count | `64` | 1 and up | HLS and DASH sessions at once, every client together; one more `stream.m3u8`, `stream.mpd` or `hls` message is refused `503` |
+| `hls.max_sessions_per_ip` | count | `16` | 1 and up | sessions one address holds |
+| `hls.max_waiting` | count | `128` | 1 and up | requests waiting at once on every session (a blocking playlist reload, a part not complete yet, a first playlist) |
+| `hls.max_waiting_per_ip` | count | `32` | 1 and up | the same from one address |
+| `hls.max_wait_seconds` | seconds | `30` | 1 to 55 | the longest a request waits, whatever the segments' length (under the 60 s deadline of the slow routes) |
+| `hls.idle_seconds` | seconds | `5` | 1 to 3600 | a session no request has touched for this long ends, or after three of its longest segments when that is longer |
+
+```yaml
+hls:
+  max_sessions: 16
+  max_sessions_per_ip: 4
+  idle_seconds: 10
+```
+
+## `log:`
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` | the level written to standard output, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log` |
+
+```yaml
+log:
+  level: debug
+```
+
+## Not read: go2rtc's other keys
+
+A go2rtc file may carry these; oxrtc warns about each and goes on.
+
+| go2rtc key | Here |
+|---|---|
+| `api.base_path`, `api.static_dir` | the web interface is served at `/`, from the binary; behind a reverse proxy, strip the prefix there ([SECURITY.md](SECURITY.md)) |
+| `api.tls_listen`, `api.tls_cert`, `api.tls_key` | no TLS listener: put a reverse proxy with TLS in front (nginx, Caddy) |
+| `api.unix_listen` | no Unix socket |
+| `api.allow_paths` | the `api.allow_*` switches instead, each route that changes the server off until the file allows it |
+| `rtsp.default_query` | a reader with no query gets every track; give the query in the URL (`?video&audio`) |
+| `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
+| `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
+| `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
+| `log.<module>`, `log.format`, `log.output` | one level for the whole server, standard output only |
+| `preload:`, `publish:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
