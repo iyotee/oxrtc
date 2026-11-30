@@ -237,7 +237,13 @@ leaves a contender under 80 % of the most sent (capped at the rate imposed) out 
 verdicts (`bench/equal_bits.py`, D29 amended). Round 2 read again with that rule, no run changed: 129 won,
 156 tied, 2 tied behind, 7 lost, 49 without verdict (RC4 camera_5 and camera_12 without verdict, camera_11's
 CPU tied with MediaMTX and per picture won, RC5 camera_5 won, RC1 camera_2 from won to without verdict:
-go2rtc and MediaMTX sent two thirds of oxrtc's 4587 of 4600).
+go2rtc and MediaMTX sent two thirds of oxrtc's 4587 of 4600). L01 after the change (3 reps A B B A): no row lost
+or tied behind, oxrtc the lowest mean on each. Not changed, with the cause measured from round 2's files:
+**RC5's recorder rate** - the reader counts packets within 180 s of the stream's dates, and MediaMTX's
+recorder stream (the bench's FFmpeg copy republisher) dates pictures back by about 0.8 s (41 to 302 non-monotonic
+dates per run and camera, none under go2rtc and oxrtc): 2571-2573 packets in its run with the fewest, as oxrtc's
+2571-2591, and 2597-2668 with 135-302; a reader counted on the wall clock is the fix, still to make. RC4 and RC5
+were not measured again (the owner's NVR holds the XM cameras, and stopping it was refused to this round).
 
 The full bench of 2026-11-23 (round 1; openIVR `results_bench/history/2026-11-23/`,
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
