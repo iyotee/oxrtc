@@ -173,9 +173,11 @@ The bench (`bench/`) runs go2rtc, MediaMTX and oxrtc one at a time on the same
 machine, the same cameras and the same minutes, interleaved A B B A, six
 repetitions, the owner's real cameras and synthetic ones with a frame code
 read off the picture in headless Edge. A row is **won** only when oxrtc's 95 %
-interval is clear of both others'. The latest full session (round 2,
-2026-11-24 to 2026-11-30, every transcode held to the same bitrate):
-**343 rows: 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict.**
+interval is clear of both others', and a transcode's row is judged only
+between the servers whose viewers received the bitrate imposed (D29). The
+latest full session (round 2, 2026-11-24 to 2026-11-30, every transcode given
+the same bitrate): **343 rows: 129 won, 156 tied, 2 tied behind, 7 lost, 49
+without verdict.**
 
 - **Latency**, glass to glass, with lip sync on: 70.5 +/- 10.3 ms against
   MediaMTX's 110.6 +/- 5.5 and go2rtc's 605.1 (won).
@@ -183,8 +185,7 @@ interval is clear of both others'. The latest full session (round 2,
   scenario of the bench): 271 +/- 13 ms behind the camera against go2rtc's
   fMP4 497 +/- 7 and MediaMTX's Low-Latency 675 +/- 50; but the first HLS
   picture comes later than both (oxrtc waits for a complete segment).
-- **Lost**: two webcams' FFmpeg CPU (go2rtc's encoder sent 24 and 26 kbit/s
-  of the 1800 and 4000 imposed), two cameras' recorder rate under MediaMTX,
+- **Lost**: two cameras' recorder rate under MediaMTX,
   the browser's frames dropped on the owner's cameras (their keyframes arrive
   late), and the memory of B03 and B07 (ten cameras each; their CPU rows are
   won).

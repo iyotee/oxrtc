@@ -66,7 +66,7 @@ Health and facts. `200` `application/json`:
   "host": "127.0.0.1:1984",
   "config_path": "/etc/oxrtc/oxrtc.yaml",
   "rtsp": {"listen": "127.0.0.1:8554"},
-  "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0},
+  "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
   "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
   "log": true,
@@ -77,7 +77,12 @@ Health and facts. `200` `application/json`:
 `version` is the go2rtc API this server answers with oxrtc's release as build
 metadata, which Home Assistant's client checks (`api.reported_version: oxrtc`
 makes it the release alone); **`oxrtc_version` is the release**: compare it,
-not `version`. `host` is the request's own `Host`. `output_memory`,
+not `version`. `host` is the request's own `Host`. `output_memory` (the budget
+of `api.output_memory`, what it holds, its readers and the skips it made, and
+the host's reading it is sized from: the process's `limit` and what it could
+still take, `available`, in bytes, and their `source`: `cgroup v2 memory.max`,
+`cgroup v1 memory.limit_in_bytes`, `/proc/meminfo` or `physical memory`;
+`null` and `unknown` when the host could not be read),
 `uptime_seconds`, `allow`, `log` and `web_ui` are oxrtc only.
 
 ### `GET /api/openapi.yaml`
@@ -236,7 +241,12 @@ A viewer's offer for `?src=<name>`, in go2rtc's three forms:
 
 - `Content-Type: application/sdp` (or none): WHEP (RFC 9725). `201`, the
   answer in the body, **`Location: /api/webrtc/<id>`** (the session) and
-  `Accept-Patch: application/trickle-ice-sdpfrag`.
+  `Accept-Patch: application/trickle-ice-sdpfrag`. Behind a reverse proxy
+  that serves the API under a path and says so in `X-Forwarded-Prefix`
+  (`/oxrtc`), the `Location` is under it, `/oxrtc/api/webrtc/<id>`
+  (**oxrtc only**; [SECURITY.md](SECURITY.md)). A prefix that is not a plain
+  absolute path (segments of `A-Z a-z 0-9 - . _ ~`, no `.` or `..`, 128 bytes
+  at most), or two of them, is not used.
 - `application/json` `{"type": "offer", "sdp": "..."}`: `200`
   `{"type": "answer", "sdp": "..."}` (Home Assistant).
 - `application/x-www-form-urlencoded` with the offer base64 in `data`:

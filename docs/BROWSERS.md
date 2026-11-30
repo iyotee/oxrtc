@@ -34,10 +34,10 @@ browser that decodes the camera's H.265 gets it with no FFmpeg running.
 
 | Browser | WebRTC | MSE | MP4 (`<video src>`) | HLS | MJPEG | Checked |
 |---|---|---|---|---|---|---|
-| Chrome 136 and later, desktop | H.264, H.265 (Main and Main 10 up to level 6.0), Opus, G.711 | H.264, H.265 where the GPU decodes it, AAC, Opus, FLAC | H.264, H.265, AAC, FLAC, Opus | through hls.js (the web player reads HLS over MSE) | yes | WebRTC measured (Chrome 157: H.265 from libx265 720p and an XM camera at 2304x1296, no FFmpeg started); the rest read |
+| Chrome 136 and later, desktop | H.264, H.265 (Main and Main 10 up to level 6.0), Opus, G.711 | H.264, H.265 where the GPU decodes it, AAC, Opus, FLAC | H.264, H.265, AAC, FLAC, Opus | over MSE: hls.js, or the web player's own reader | yes | WebRTC measured (Chrome 157: H.265 from libx265 720p and an XM camera at 2304x1296, no FFmpeg started); the rest read |
 | Edge, desktop | H.264 only (Edge 157 offers no H.265 for WebRTC, headed or headless), Opus, G.711 | H.264, H.265 (`hvc1`, `hev1` listed on this PC), AAC, Opus, FLAC | H.264, AAC, FLAC: 4.0 s played in 4.0 s | Edge's own HLS plays nothing (`DEMUXER_ERROR_COULD_NOT_PARSE`, go2rtc's too); hls.js 1.7.4 plays fMP4 and MPEG-TS, 0.3 s behind the camera; dash.js 5.3.0 plays DASH | yes | measured, Edge 157 and 158 headless, go2rtc's player and the web player |
-| Firefox, desktop | H.264, Opus, G.711 | H.264, AAC, Opus, FLAC (no H.265: the transcode) | H.264, AAC | through hls.js | yes | measured: Motion JPEG in Firefox 159 headless; the rest read |
-| Chrome, Android | as Chrome desktop | as Chrome desktop | as Chrome desktop | through hls.js | yes | read |
+| Firefox, desktop | H.264, Opus, G.711 | H.264, AAC, Opus, FLAC (no H.265: the transcode) | H.264, AAC | over MSE: hls.js, or the web player's own reader | yes | measured: Motion JPEG in Firefox 159 headless; the rest read |
+| Chrome, Android | as Chrome desktop | as Chrome desktop | as Chrome desktop | over MSE: hls.js, or the web player's own reader | yes | read |
 | Safari 17.1 and later (macOS, iPadOS, iOS) | H.264, Opus, G.711; H.265 from Safari 18 | `ManagedMediaSource`: H.264, H.265, AAC, FLAC (go2rtc's player drops `opus` for Safari) | no: Safari plays no endless MP4 (`frame.mp4`, with its length, shows) | native HLS: MPEG-TS and fMP4 | yes | read, not run |
 | Safari on iPhone before iOS 17.1 | H.264, Opus, G.711 | none | no | native HLS | yes | read, not run |
 | Home Assistant (core `go2rtc` integration) | the dashboard's browser, as its row above, the offer relayed by Home Assistant over `/api/ws` | - | - | - | stills from `frame.jpeg` | measured with its client library `go2rtc-client` 0.4.0: H.264 and Opus, 146 pictures and 256 sound packets in 5 s; Home Assistant itself not run |
@@ -59,8 +59,11 @@ Two limits of browsers, the same in front of go2rtc:
 ## The web interface's player
 
 `/stream.html?src=<name>` tries WebRTC, then MSE (`MediaSource` or
-`ManagedMediaSource`, with the codecs it accepts), then HLS (over MSE through
-hls.js where MSE exists, native where only HLS exists), then MJPEG, each until
+`ManagedMediaSource`, with the codecs it accepts), then HLS (where MSE exists,
+its own small reader of the fMP4 playlist, `/ui/hls.js` - whole segments, no
+Low-Latency parts, so a segment or more behind the camera, not measured,
+where hls.js is 0.3 s; where
+only HLS exists, the browser's own), then MJPEG, each until
 its first picture, and shows the mode it plays; `mode=` forces one. Measured in
 headless Edge on the release build: each mode forced and advancing, the
 fall-back as features are taken away, a phone's width in dark mode.

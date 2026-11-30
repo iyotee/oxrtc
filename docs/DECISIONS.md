@@ -4225,3 +4225,47 @@ test run rather than behind a tag). Pages that carry measurements (BROWSERS)
 or advice (SECURITY) say on each line whether it was measured here or read.
 The pages and the README are rewritten at the end of each milestone, never
 ahead of the code (ROADMAP F9).
+
+## D52 - A WebRTC answer's `Location` under a reverse proxy's path (`X-Forwarded-Prefix`) (2026-11-30)
+
+**Context.** docs/SECURITY.md (F9) shows nginx and Caddy serving oxrtc under
+`/oxrtc/`, the prefix stripped. Every address of the web interface is
+relative, but the `Location` of a WHEP answer is the absolute
+`/api/webrtc/<id>` (R45, D23): the web player resolved it to
+`https://host/api/webrtc/<id>`, outside the prefix, and its `DELETE` was
+answered `404` by the proxy (the F9 review, `f9-review-work/prefix-proxy.mjs`
+and `prefix-play.mjs` in headless Edge on the release build of 07bb292, the
+player's Stop pressed: `POST /oxrtc/api/webrtc 201 Location=/api/webrtc/{id}`,
+then `OUTSIDE DELETE /api/webrtc/{id} 404` and a `404` in the page's console).
+The player's session still ended when it closed its peer connection; a WHEP
+client that ends its session with `DELETE` (curl through the same proxy) got
+`404` and its consumer stayed in `GET /api/streams`, and one that trickles
+with `PATCH` reached nothing.
+
+**What the others do (measured, 2026-11-30, a headless Edge offer posted with
+`X-Forwarded-Prefix: /oxrtc`).** go2rtc 1.9.15 answers a WHEP offer `201`
+with no `Location` at all (its `webrtc?id=` is for WHIP), so a client has no
+session to end. MediaMTX 1.21.3 answers `Location: /cam/whep/<uuid>`, absolute
+and blind to the header: the same loss behind a prefix.
+
+**Decision.** The `Location` stays `/api/webrtc/<id>` (what COMPATIBILITY.md
+and openIVR's planned forwarding read as a path), and is put under the path a
+proxy names in `X-Forwarded-Prefix` (the header Traefik, Spring and ASP.NET
+read for this): `/oxrtc/api/webrtc/<id>`, in all three forms of the offer. The
+value is taken only as a plain absolute path - one header, segments of
+`A-Z a-z 0-9 - . _ ~`, none empty, `.` or `..`, 128 bytes at most, a trailing
+`/` dropped - and anything else is no prefix: it shapes only the answer to the
+request that carries it, cannot name another host (`//host`, `https://`) and
+cannot break the header. SECURITY.md's nginx and Caddy blocks set it.
+
+**Why not a relative `Location`** (`webrtc/<id>`, which any client that
+resolves it against the request finds under any prefix): a client that joins
+the server's address and the `Location` as a path (openIVR's plan in
+COMPATIBILITY.md) would break, for no gain where no proxy is.
+
+**Proof.** `crates/api/tests/whep_resource.rs`
+`behind_a_proxy_s_prefix_the_location_names_the_session_under_it` (the three
+forms) and `a_prefix_that_is_not_a_plain_path_is_no_prefix` (both failed before
+the change); on the release build, the same proxy with the header: the
+player's `DELETE /oxrtc/api/webrtc/{id}` and curl's answered `200`, no error
+in the console, no consumer left.

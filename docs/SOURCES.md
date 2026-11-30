@@ -172,4 +172,4 @@ multicast, `rtspx://`, RTSP over WebSocket or HTTP, a camera's backchannel
 files, devices and hardware encoders, a test pattern, HomeKit, the vendor
 and cloud protocols (Tapo, DVR-IP, Nest, Ring...), and the raw HTTP and TCP
 formats (FLV, MPEG-TS, ADTS, WAV, Y4M). `exec:`, `echo:` and `expr:` stay
-refused by default ([SECURITY.md](SECURITY.md)).
+refused, with no key to allow them ([SECURITY.md](SECURITY.md)).

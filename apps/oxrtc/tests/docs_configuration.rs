@@ -71,11 +71,16 @@ fn documented(page: &str) -> BTreeMap<String, Vec<String>> {
     rows
 }
 
-/// Every string literal that opens a match arm (`"name" =>`) in the parser.
+/// Every string literal that opens a match arm (`"name" =>`) in the parser:
+/// every file of `crates/api/src/config/` and `config.rs`, so that a key read
+/// in a file of its own is probed too.
 fn literals() -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    for file in ["yaml.rs", "hls.rs", "permissions.rs"] {
-        let text = workspace_file(&["crates", "api", "src", "config", file]);
+    let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "crates", "api", "src", "config"].iter().collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+    files.push(dir.with_extension("rs"));
+    for file in files.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         let mut rest = text.as_str();
         while let Some(start) = rest.find('"') {
             let after = &rest[start + 1..];

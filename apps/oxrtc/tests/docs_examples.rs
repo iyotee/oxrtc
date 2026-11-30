@@ -12,8 +12,10 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use common::http::Request;
 use oxrtc::App;
 use oxrtc_api::config::parse;
+use serde_json::Value;
 
 fn root() -> PathBuf {
     [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().collect()
@@ -213,4 +215,38 @@ fn every_relative_link_of_the_documents_exists() {
         }
     }
     assert!(checked >= 40, "{checked} links");
+}
+
+/// Every key of a JSON value, as dotted paths (`output_memory.budget`).
+fn keys(value: &Value, at: &str, out: &mut BTreeSet<String>) {
+    if let Value::Object(map) = value {
+        for (key, inner) in map {
+            let path = if at.is_empty() { key.clone() } else { format!("{at}.{key}") };
+            keys(inner, &path, out);
+            out.insert(path);
+        }
+    }
+}
+
+/// The answer of `GET /api` that docs/API.md shows is the binary's, key for
+/// key: the page showed four of `output_memory`'s seven.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answer_of_get_api_on_the_api_page_is_the_binarys() {
+    let page = doc("API.md");
+    let section = &page[page.find("### `GET /api`\n").expect("GET /api's section")..];
+    let body = &section[section.find("```json\n").expect("its example") + 8..];
+    let shown: Value = serde_json::from_str(&body[..body.find("```").unwrap()]).unwrap();
+    let rtsp_port = common::free_tcp_port();
+    let text = format!(
+        "api:\n  listen: 127.0.0.1:0\n  username: a\n  password: b\nrtsp:\n  listen: 127.0.0.1:{rtsp_port}\nwebrtc:\n  listen: 127.0.0.1:0\n"
+    );
+    let (config, _) = parse(&text).unwrap();
+    let launch = oxrtc::Launch { config_path: Some(root().join("oxrtc.yaml")), ..Default::default() };
+    let app = App::start_with(&config, None, launch).await.unwrap();
+    let reply = Request::new("GET", "/api").auth("a", "b").send(app.addresses().api).await;
+    assert!(app.shutdown().await);
+    let (mut answered, mut documented) = (BTreeSet::new(), BTreeSet::new());
+    keys(&reply.json(), "", &mut answered);
+    keys(&shown, "", &mut documented);
+    assert_eq!(documented, answered, "docs/API.md's GET /api against the binary's answer");
 }

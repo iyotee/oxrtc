@@ -83,8 +83,14 @@ webrtc:
 ## Behind a reverse proxy
 
 The proxy terminates TLS, passes the browser's `Host` on (so that the
-cross-site rule recognises the server's own pages) and carries the WebSocket
-upgrade. oxrtc pings every WebSocket every 20 s.
+cross-site rule recognises the server's own pages), carries the WebSocket
+upgrade, and, when it serves oxrtc under a path, names that path in
+`X-Forwarded-Prefix`: the `Location` of a WebRTC answer then names the
+session under it (`/oxrtc/api/webrtc/<id>`), where the web player and any
+WHEP client end it with a `DELETE`. Without it that `DELETE` goes to
+`/api/webrtc/<id>` outside the path and is lost (the session still ends
+when the browser closes the connection). oxrtc pings every WebSocket every
+20 s.
 
     # nginx
     location /oxrtc/ {
@@ -93,13 +99,16 @@ upgrade. oxrtc pings every WebSocket every 20 s.
         proxy_set_header Host $http_host;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_set_header X-Forwarded-Prefix /oxrtc;
         proxy_read_timeout 120s;
     }
 
     # Caddy 2 (passes Host and the upgrade on by default)
     nvr.example.net {
         handle_path /oxrtc/* {
-            reverse_proxy 127.0.0.1:1984
+            reverse_proxy 127.0.0.1:1984 {
+                header_up X-Forwarded-Prefix /oxrtc
+            }
         }
     }
 

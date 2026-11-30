@@ -161,3 +161,74 @@ async fn without_webrtc_the_resource_is_not_implemented() {
     assert_eq!(api.call(Method::DELETE, &resource_path()).await.status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(patch(&api, &resource_path(), Some(TRICKLE), FRAGMENT).await.status, StatusCode::NOT_IMPLEMENTED);
 }
+
+/// The `Location` of an answer made through a reverse proxy that serves the
+/// API under a prefix (`X-Forwarded-Prefix`, docs/SECURITY.md): `/api/webrtc/...`
+/// alone sent the client's `PATCH` and `DELETE` outside the prefix.
+async fn location_through(api: &Api, form: &str, prefixes: &[&[u8]]) -> String {
+    let (kind, body): (&[u8], &[u8]) = match form {
+        "json" => (b"application/json", br#"{"type":"offer","sdp":"v=0\r\n"}"#),
+        "form" => (b"application/x-www-form-urlencoded", b"data=dj0wDQo="),
+        _ => (b"application/sdp", b"v=0\r\n"),
+    };
+    let prefix = header::HeaderName::from_static("x-forwarded-prefix");
+    let mut headers = vec![(header::CONTENT_TYPE, kind)];
+    headers.extend(prefixes.iter().map(|value| (prefix.clone(), *value)));
+    let auth = basic(USER, PASS);
+    let reply = api.send_with(Method::POST, "/api/webrtc?src=cam", body.to_vec(), Some(&auth), &headers).await;
+    assert!(reply.status.is_success(), "{form}: {:?} {}", reply.status, reply.text());
+    reply.headers.get(header::LOCATION).expect("a Location").to_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn behind_a_proxy_s_prefix_the_location_names_the_session_under_it() {
+    let answerer = FakeAnswerer::new(Ok("v=0\r\nanswer".into()));
+    let api = api_with(&answerer).await;
+    for form in ["sdp", "json", "form"] {
+        for (sent, prefix) in
+            [(&b"/oxrtc"[..], "/oxrtc"), (b"/oxrtc/", "/oxrtc"), (b" /nvr/media.v2_~x ", "/nvr/media.v2_~x")]
+        {
+            assert_eq!(
+                location_through(&api, form, &[sent]).await,
+                format!("{prefix}{}", resource_path()),
+                "{form} {sent:?}"
+            );
+        }
+        assert_eq!(location_through(&api, form, &[]).await, resource_path(), "{form}: no proxy, no prefix");
+    }
+}
+
+#[tokio::test]
+async fn a_prefix_that_is_not_a_plain_path_is_no_prefix() {
+    let answerer = FakeAnswerer::new(Ok("v=0".into()));
+    let api = api_with(&answerer).await;
+    let long = format!("/{}", "a".repeat(128));
+    let refused: [&[u8]; 13] = [
+        b"//evil.example",
+        b"https://evil.example",
+        b"oxrtc",
+        b"/",
+        b"/a/../b",
+        b"/a/./b",
+        b"/a//b",
+        b"/a b",
+        b"/a?x=1",
+        b"/a#x",
+        b"/a%2Fb",
+        b"/caf\xc3\xa9",
+        long.as_bytes(),
+    ];
+    for sent in refused {
+        assert_eq!(
+            location_through(&api, "sdp", &[sent]).await,
+            resource_path(),
+            "{:?}",
+            String::from_utf8_lossy(sent)
+        );
+    }
+    // Two proxies that disagree: neither is believed.
+    assert_eq!(location_through(&api, "sdp", &[b"/a", b"/b"]).await, resource_path());
+    // 128 bytes is still a prefix.
+    let longest = format!("/{}", "a".repeat(127));
+    assert_eq!(location_through(&api, "sdp", &[longest.as_bytes()]).await, format!("{longest}{}", resource_path()));
+}
