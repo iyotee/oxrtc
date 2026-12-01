@@ -228,8 +228,10 @@ async fn a_live_input_arrives_as_it_is_made() {
     while let Some(item) = stream.next().await {
         item.unwrap();
         let connected = server.first.lock().unwrap().unwrap();
-        // The sound of frame i was made at connected + 20 ms (i + 1).
-        let made = connected + Duration::from_millis(20 * (u64::from(i) + 1));
+        // The sound of the i-th frame handed out was made at connected + 20 ms (i + 1) plus the
+        // frames the ring let go before it: they are the oldest, so each one pushes the
+        // frame after it a step later in the sound.
+        let made = connected + Duration::from_millis(20 * (u64::from(i) + 1 + stream.dropped()));
         lags.push(Instant::now().saturating_duration_since(made));
         i += 1;
         if i >= 200 {
