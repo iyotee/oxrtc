@@ -33,7 +33,11 @@ python bench/report.py bench/results/<session> --out bench/results/<session>/rep
 `--scenarios all` runs every file in `scenarios/`; `--reps` (6) and `--order`
 (`abba`, the contender order reversed every other repetition; `abab` keeps it)
 set the repetitions; `--duration 20` shortens every scenario (smoke
-runs only - never report a shortened run).
+runs only - never report a shortened run). `--first-rep N --last-rep M` runs a
+block of the repetitions in the order the whole session would have run them (a
+long session in blocks that each take the machine once; the blocks of one
+`--session` are read as one), and `--stop-after-errors N` ends a session after
+N runs in a row that are errors, so a broken set-up does not hold the machine.
 
 On a machine shared with other work (builds, test suites), a hook gives every run a
 quiet machine (`quiet.py`): `OXRTC_BENCH_HOOK`, or the first line of
@@ -59,6 +63,9 @@ python -m unittest discover -s bench/tests
 | `clients/rtsp_reader.py` | ffprobe readers over TCP: the packets of the first video stream stamped with when they arrived, or the frames decoded (`frames: true`) |
 | `clients/arrivals.py` | the arrival stamps of a reader's packets and the window of wall clock its rate is read in (see "How the measurements work") |
 | `clients/preload.py` | holds a stream open: the server's preload API, or an RTSP reader where there is none |
+| `family_run.py`, `families/*.py` | the family scenarios (H, M, J, O: a scenario file with `family: {kind: ...}`): the same camera side as the WebRTC rows, then one driver a kind (`hls`, `hls_cold`, `hls_readers`, `mse`, `mse_cold`, `mp4`, `mjpeg`, `snapshot`, `start`, `idle`, `swarm`) that runs its readers against the server under test and records what it saw in `record["family"]`; `family_rows.py` turns those into the tables' rows. A contender with no such output (MediaMTX: MSE, MP4, MJPEG, snapshots) has no run, its cells say why |
+| `clients/hls_probe.mjs`, `page_server.mjs` | hls.js 1.7.4 and dash.js 5.3.0 (`npm install` in `bench/clients`), a `<video src>` and go2rtc's own player page (read from the reference's clone, `OXRTC_GO2RTC_WWW`, never copied) in one headless browser, `channel: firefox` for Firefox: the picture shown is read by its frame code against the camera's clock (latency mean and P95, first picture, frames dropped, sound decoded, behind the live edge); every request goes through a same-origin proxy to the server under test, which adds the credential. A headless Chromium is shown to the servers with a headed browser's user agent (go2rtc takes `HeadlessChrome` for Safari and redirects `stream.mp4` to HLS) |
+| `clients/hls_readers.py`, `mjpeg_readers.py`, `rtsp_swarm.py`, `jpeg_probe.mjs` | plain readers with no browser: a hundred HLS sessions (cookies, retries as a player does), Motion JPEG readers, a thousand RTSP readers over TCP in one asyncio process (packets, gaps in the sequence numbers), and a page that fetches `frame.jpeg` and reads the picture's age from its frame code |
 | `scenarios/*.yaml` | one declarative file per scenario ID (format in `scenario.py`) |
 | `sample.py` | process-tree CPU, RSS, private bytes, threads and handles every second; background load before each run |
 | `run.py` | the interleaved runner; one raw JSON per run in `bench/results/<session>/` |
@@ -90,6 +97,17 @@ python -m unittest discover -s bench/tests
 | RC4 | ready | real cameras, fan-out: ten viewers on each camera at once for two minutes |
 | RC5 | ready | **the real case** (the owner, 2026-11-19: two to five viewers, each on a device of its own): five browser processes started together, each showing openIVR's live grid - one 600 px tile per enabled camera, each a WHEP session on `camera_N` (the transcode with its sound) - while the recorder and its hold run as in RC1, for three minutes; RC1's rows per camera and over all, and B04 to B06's browser rows (first frame, frames presented, dropped, freezes per viewer). `OXRTC_BENCH_LIP_SYNC=0` is the live-mode session of the same rows (each mode against its peer, D30) |
 | S01 | ready | 24 h soak: RSS, handles, threads, delivery |
+| H01 | ready | HLS in a player (hls.js; dash.js for oxrtc's DASH): latency by frame code (mean, P95), first picture, frames dropped, the server's CPU and RSS, per variant: fMP4 (go2rtc `&mp4`, oxrtc Low-Latency, MediaMTX Low-Latency), MPEG-TS (go2rtc, oxrtc), DASH (oxrtc, information) |
+| H02 | ready | HLS cold first picture: twenty cameras nobody read, one hls.js player each in turn: mean, P95, slowest, readers without a picture |
+| H03 | ready | a hundred plain HLS readers of one camera: the server's CPU and RSS, readers served |
+| M01 | ready | go2rtc's own MSE player over `/api/ws`, four cameras (H.264 + A-law made FLAC, H.264 + Opus, H.265, H.264 + AAC): first picture cold and joining, latency, CPU. MediaMTX has no MSE |
+| M02 | ready | `stream.mp4` in a `<video>`: first picture cold and joining, latency, CPU |
+| M03 | ready | MSE cold first picture, twenty cameras (alternating FLAC and Opus), sixty starts a session: M01's six per case cannot tell a quarter of a second from a keyframe's luck |
+| J01 | ready | `stream.mjpeg` held by 1, 5 and 10 readers: the server's CPU and its FFmpeg's, first picture, pictures a second; a browser `<img>`'s latency |
+| J02 | ready | `frame.jpeg` twenty times on a held camera: the time and the picture's age by frame code; oxrtc's `start=next` judged against go2rtc's `frame.jpeg` (the same policy) |
+| O01 | ready | start-up to a 200 on the API and to the first RTSP DESCRIBE answered; the binary's size (information) |
+| O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |
+| O03 | ready | a thousand RTSP readers of one stream: CPU, RSS, packets delivered and lost, readers that could not play |
 | X01 | not-implemented | hostile clients: needs an attacker the bench does not have yet |
 
 ## How the measurements work
