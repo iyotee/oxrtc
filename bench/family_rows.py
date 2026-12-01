@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tables  # noqa: E402
 from tables import CONTENDERS, HIGH, INFO, LOW, Row, run_error  # noqa: E402
 
-FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "J01", "J02", "O01", "O02", "O03")
+FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03")
 
 
 def _mean(values):
@@ -108,6 +108,19 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         add("H03", "segments each reader received", "segments", INFO, 1, getter(lambda f, r: f["segments_per_reader"]))
         add("H03", "bytes each reader received", "MiB", INFO, 2, getter(lambda f, r: f["mb_per_reader"]))
         add("H03", "first segment (mean of the readers)", "ms", INFO, 0, getter(lambda f, r: _mean(f["first_segment_ms"])))
+    if "M03" in syn:
+        for sound, title in (("flac", "A-law made FLAC"), ("opus", "Opus")):
+            def starts(f, sound=sound):
+                return [r.get("first_picture_ms") for r in f["readers"] if r.get("sound") == sound]
+
+            add("M03", f"MSE cold, H.264 with {title}: first picture (mean)", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: _mean(starts(f))))
+            add("M03", f"MSE cold, H.264 with {title}: first picture (P95)", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: _p95(starts(f))))
+            add("M03", f"MSE cold, H.264 with {title}: the slowest start", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: max(v for v in starts(f) if v is not None)))
+        add("M03", "MSE cold: readers without a picture (of 20)", "readers", LOW, 1,
+            getter(lambda f, r: sum(1 for x in f["readers"] if x.get("first_picture_ms") is None)))
     for sid in ("M01", "M02"):
         if sid not in syn:
             continue
@@ -139,19 +152,45 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
                 getter(lambda f, r, key=key: _mean(f["phases"][key]["pictures_per_s"])))
             cpu_rows("J01", f"{who}: ", lambda f, key=key: f["phases"][key]["window"])
     if "J02" in syn:
+        def times(f, v):
+            return [r["time_ms"] for r in f["variants"][v] if r.get("status") == 200 and r.get("bytes")]
+
+        def ages(f, v):
+            return [r["age_ms"] for r in f["variants"][v] if r.get("status") == 200 and r.get("age_ms") is not None]
+
+        def missed(f, v):
+            return sum(1 for x in f["variants"][v] if not (x.get("status") == 200 and x.get("bytes")))
+
+        def only_oxrtc(v, fn):
+            """A figure of one variant; a server without it (go2rtc takes every still at the next keyframe: its default
+            is that policy) says so instead of failing."""
+
+            def get(run: dict):
+                family = run.get("family") or {}
+                if run_error(run) is None and v not in (family.get("variants") or {}):
+                    return None, "unsupported: this server has no such variant (go2rtc's frame.jpeg waits for the next keyframe)"
+                return getter(lambda f, r: fn(f, v))(run)
+
+            return get
+
         for v, title, lower in (("default", "frame.jpeg", LOW), ("next", "frame.jpeg?start=next (oxrtc only)", INFO)):
-            def times(f, v=v):
-                return [r["time_ms"] for r in f["variants"][v] if r.get("status") == 200 and r.get("bytes")]
-
-            def ages(f, v=v):
-                return [r["age_ms"] for r in f["variants"][v] if r.get("status") == 200 and r.get("age_ms") is not None]
-
-            add("J02", f"{title}: time to the picture (mean)", "ms", lower, 0, getter(lambda f, r, times=times: _mean(times(f))))
-            add("J02", f"{title}: time to the picture (P95)", "ms", lower, 0, getter(lambda f, r, times=times: _p95(times(f))))
-            add("J02", f"{title}: the picture's age when it arrived (mean)", "ms", lower, 0, getter(lambda f, r, ages=ages: _mean(ages(f))))
-            add("J02", f"{title}: the picture's age when it arrived (P95)", "ms", lower, 0, getter(lambda f, r, ages=ages: _p95(ages(f))))
-            add("J02", f"{title}: requests not answered with a picture (of 20)", "requests", lower, 1,
-                getter(lambda f, r, v=v: sum(1 for x in f["variants"][v] if not (x.get("status") == 200 and x.get("bytes")))))
+            for what, fn, unit in (("time to the picture (mean)", lambda f, v: _mean(times(f, v)), "ms"),
+                                   ("time to the picture (P95)", lambda f, v: _p95(times(f, v)), "ms"),
+                                   ("the picture's age when it arrived (mean)", lambda f, v: _mean(ages(f, v)), "ms"),
+                                   ("the picture's age when it arrived (P95)", lambda f, v: _p95(ages(f, v)), "ms"),
+                                   ("requests not answered with a picture (of 20)", missed, "requests")):
+                add("J02", f"{title}: {what}", unit, lower, 1 if unit == "requests" else 0, only_oxrtc(v, fn))
+        # The same freshness on both sides: oxrtc answers from the next keyframe with start=next, as go2rtc does by
+        # default, so these rows judge oxrtc's start=next against go2rtc's frame.jpeg (the default policies differ:
+        # D60, the owner's answer 7 of 2026-11-30).
+        for what, fn in (("time to the picture (mean)", lambda f, v: _mean(times(f, v))),
+                         ("the picture's age when it arrived (mean)", lambda f, v: _mean(ages(f, v)))):
+            row = Row("synthetic", "J02", "", f"frame.jpeg of the next keyframe (oxrtc: start=next; go2rtc: its default): {what}",
+                      "ms", LOW, 0)
+            for name, _ in CONTENDERS:
+                variant = "next" if name == "oxrtc" else "default"
+                row.per_run[name] = [only_oxrtc(variant, fn)(run) for run in syn.get("J02", {}).get(name, [])]
+            rows.append(row)
     if "O01" in syn:
         add("O01", "start-up to a 200 on the API (mean of 5 starts)", "ms", LOW, 0, getter(lambda f, r: _mean(f["api_ms"])))
         add("O01", "start-up to the first RTSP DESCRIBE answered (mean of 5 starts)", "ms", LOW, 0,

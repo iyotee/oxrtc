@@ -22,6 +22,10 @@
 
 mod candidates;
 mod hevc;
+mod mic;
+mod mic_ingest;
+mod mic_offer;
+mod mic_sdp;
 mod mismatch;
 mod msid;
 mod negotiate;
@@ -48,6 +52,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use hevc::HevcPtl;
+pub use mic::{MicOutcome, MicState};
+pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};
+pub use mic_offer::{MicCodec, MicLine, MicOffer};
 pub use offer::{MAX_NAMED, MAX_OFFER_BYTES, OfferedCodecs};
 pub use resource::{Answered, MAX_CANDIDATES_PER_PATCH, MAX_TRICKLED_CANDIDATES, ResourceError};
 pub use server::WebRtcServer;
@@ -94,6 +101,10 @@ pub struct WebRtcConfig {
     pub tcp: bool,
     /// How the sound and the picture are sent to be played together.
     pub playout: Playout,
+    /// Why a page's microphone is not taken, when it is switched off
+    /// (`webrtc.allow_microphone`, `api.allow_talk`): the reason a page is
+    /// told. `None`: a page that has a speaker to talk to may.
+    pub microphone_off: Option<String>,
 }
 
 /// How a session's sound and picture are sent to be played together (D30).
@@ -166,6 +177,7 @@ impl Default for WebRtcConfig {
             ice_retire_grace: Duration::from_secs(60),
             tcp: true,
             playout: Playout::default(),
+            microphone_off: None,
         }
     }
 }

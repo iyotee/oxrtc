@@ -8,6 +8,7 @@ use str0m::format::Codec as RtcCodec;
 use str0m::media::{Direction, MediaKind as RtcKind};
 
 use crate::WhepError;
+use crate::mic_offer::MicOffer;
 use oxrtc_core::h265_receiver::HevcReceiver;
 
 /// Longest accepted offer (the HTTP API caps request bodies at the same size).
@@ -34,6 +35,9 @@ pub struct OfferedCodecs {
     pub named: Vec<String>,
     /// Whether a receiving video line is offered.
     pub video_line: bool,
+    /// The lines that only send: a microphone, and what is refused
+    /// ([`crate::mic_offer`]).
+    pub mic: MicOffer,
 }
 
 /// Codec names an offer keeps for its refusal, at most.
@@ -145,6 +149,7 @@ pub fn parse_offer(sdp: &str) -> Result<(SdpOffer, OfferedCodecs), WhepError> {
         h265,
         named,
         video_line,
+        mic: MicOffer::read(&offer),
     };
     Ok((offer, codecs))
 }
@@ -169,7 +174,7 @@ fn written_level_id(sdp: &str, index: usize, pt: u8) -> Option<u8> {
 /// A media codec's name as go2rtc prints it (`H264`, `VP8`, `OPUS`), or
 /// `None` for what carries no media of its own (retransmissions, redundancy,
 /// comfort noise, DTMF, what str0m does not know).
-fn media_codec_name(codec: RtcCodec) -> Option<String> {
+pub(crate) fn media_codec_name(codec: RtcCodec) -> Option<String> {
     match codec {
         RtcCodec::Rtx | RtcCodec::Red | RtcCodec::CN | RtcCodec::Tele | RtcCodec::Null | RtcCodec::Unknown => None,
         known => Some(known.to_string().to_ascii_uppercase()),

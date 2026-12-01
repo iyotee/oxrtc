@@ -11,6 +11,7 @@ use oxrtc_core::h265_fallback::{self, Untaken};
 use oxrtc_core::{
     CancellationToken, ConsumerTag, MediaKind, PerIpLimit, Stream, SubscribeError, Subscription, TrackInfo,
 };
+use str0m::change::SdpOffer;
 use str0m::config::DtlsCert;
 use str0m::crypto::CryptoProvider;
 use str0m::media::Mid;
@@ -18,6 +19,8 @@ use tokio::net::UdpSocket;
 use tracing::{info, warn};
 
 use crate::candidates::{LocalCandidates, host_candidates, offer_addresses};
+use crate::mic::{MicOutcome, MicRx};
+use crate::mic_sdp::{only_codec, refuse_lines, without_msid};
 use crate::mismatch::not_matched;
 use crate::msid::{new_stream_id, one_stream};
 use crate::negotiate::{negotiate, outputs, rtc_config};
@@ -34,6 +37,10 @@ use crate::{WebRtcConfig, WhepError};
 /// How long an offer answered right after startup waits for the ICE
 /// servers' first answers (a TURN allocation takes two round trips).
 const ICE_SETTLE: Duration = Duration::from_secs(2);
+
+/// How long the answer waits for the speaker's formats before it refuses a
+/// page's microphone (the viewer's own subscription runs meanwhile).
+const MIC_DECIDE: Duration = Duration::from_secs(5);
 
 /// How often [`WebRtcServer::stopped`] looks.
 const STOP_POLL: Duration = Duration::from_millis(5);
@@ -238,15 +245,17 @@ impl WebRtcServer {
         if shared.cancel.is_cancelled() {
             return Err(WhepError::Internal("server stopped".into()));
         }
+        let mut refusal: Option<String> = None;
         let reservation = shared.reserve(remote)?;
         let (offer, codecs) = parse_offer(offer_sdp)?;
-        if codecs.is_empty() {
+        let microphone = codecs.mic.microphone().map(|(line, shared_line)| (line.clone(), shared_line));
+        let viewer = !codecs.is_empty();
+        if !viewer && microphone.is_none() {
             // Nothing to subscribe to: the stream's side is what its sources
             // showed, never a source started for a refusal.
             return Err(not_matched(&stream, None, &codecs));
         }
         let peer_ips = offer_addresses(offer_sdp);
-        let mids: Vec<Mid> = offer.media_lines.iter().map(|line| line.mid()).collect();
         // go2rtc's name for a consumer whose offer came over WHEP.
         let mut tag = ConsumerTag::new("webrtc/whep");
         if let Some(remote) = remote {
@@ -256,16 +265,72 @@ impl WebRtcServer {
             tag = tag.with_user_agent(agent);
         }
         let wait = shared.config.answer_timeout;
-        let subscribed = tokio::time::timeout(wait, subscribe(&stream, &codecs, tag));
-        let (subscribed, ()) = tokio::join!(subscribed, shared.ice.settle(ICE_SETTLE.min(wait)));
-        let (subscription, tracks, codecs) = subscribed
-            .map_err(|_| WhepError::SourceUnavailable(format!("no tracks within {} ms", wait.as_millis())))??;
+        let mic_tag = ConsumerTag { kind: "webrtc".to_owned(), ..tag.clone() };
+        let subscribed = async {
+            if !viewer {
+                return Ok(None);
+            }
+            tokio::time::timeout(wait, subscribe(&stream, &codecs, tag))
+                .await
+                .map_err(|_| WhepError::SourceUnavailable(format!("no tracks within {} ms", wait.as_millis())))?
+                .map(Some)
+        };
+        let decided = async {
+            let (line, shared_line) = microphone.as_ref()?;
+            let off = shared.config.microphone_off.as_deref();
+            let decision = tokio::time::timeout(
+                MIC_DECIDE,
+                crate::mic::decide(&stream, line, *shared_line, off, shared.cancel.child_token()),
+            )
+            .await
+            .unwrap_or_else(|_| Err(format!("no answer from the speaker within {} ms", MIC_DECIDE.as_millis())));
+            Some(decision)
+        };
+        let (subscribed, decided, ()) = tokio::join!(subscribed, decided, shared.ice.settle(ICE_SETTLE.min(wait)));
+        let (subscription, tracks, codecs) = match subscribed? {
+            Some((subscription, tracks, codecs)) => (Some(subscription), tracks, codecs),
+            None => (None, Arc::from(Vec::new()), codecs),
+        };
+        let accepted = match decided {
+            Some(Ok(accepted)) => Some(accepted),
+            Some(Err(reason)) => {
+                if !viewer {
+                    return Err(WhepError::NoMatchingCodec(format!("streams: {reason}")));
+                }
+                info!(stream = stream.name(), %reason, "a page's microphone line is refused");
+                refusal = Some(reason);
+                None
+            }
+            None => None,
+        };
+        // The lines the answer refuses: what only sends and is not the
+        // microphone, and the microphone itself when it is not taken.
+        let mut refused = codecs.mic.refused.clone();
+        if accepted.is_none()
+            && let Some((line, false)) = microphone.as_ref().map(|(line, shared_line)| (line, *shared_line))
+        {
+            refused.push(line.index);
+        }
+        let offer = if refused.is_empty() {
+            offer
+        } else {
+            SdpOffer::from_sdp_string(&refuse_lines(offer_sdp, &refused))
+                .map_err(|_| WhepError::BadOffer("the SDP cannot be parsed".into()))?
+        };
+        let mids: Vec<Mid> = offer.media_lines.iter().map(|line| line.mid()).collect();
         let local = shared.local_candidates();
-        let config = rtc_config(&shared.crypto, &shared.cert, &codecs, &tracks, local.host_only());
+        let config = rtc_config(
+            &shared.crypto,
+            &shared.cert,
+            &codecs,
+            &tracks,
+            accepted.as_ref().map(|a| a.codec.codec),
+            local.host_only(),
+        );
         let config = crate::negotiate::with_playout(config, shared.config.playout);
         let (mut rtc, answer) = negotiate(config, &local, offer)?;
         let outputs = outputs(&mut rtc, &mids);
-        if !tracks.iter().any(|t| choose(&outputs, t).is_some()) {
+        if viewer && !tracks.iter().any(|t| choose(&outputs, t).is_some()) {
             return Err(not_matched(&stream, Some(&tracks), &codecs));
         }
         let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
@@ -273,11 +338,23 @@ impl WebRtcServer {
         let resource = new_resource_id().ok_or_else(no_random)?;
         // The picture and the sound of the session as ONE MediaStream: str0m
         // names a stream per media line (`msid.rs`).
-        let sdp = one_stream(&answer.to_sdp_string(), &new_stream_id().ok_or_else(no_random)?);
+        let mut sdp = one_stream(&answer.to_sdp_string(), &new_stream_id().ok_or_else(no_random)?);
+        // The microphone's line lists the one codec it is received in.
+        if let Some(a) = accepted.as_ref().filter(|a| !a.shared) {
+            sdp = without_msid(&only_codec(&sdp, &a.mid.to_string(), a.codec.codec), &a.mid.to_string());
+        }
         let session = Arc::new(
             Session::new(id, rtc, shared.cancel.child_token(), local.host.clone(), local.tcp.clone())
                 .with_resource(resource.clone(), offer_ufrag(offer_sdp)),
         );
+        let (mic, outcome) = match accepted {
+            Some(a) => {
+                let (sink, state) = crate::mic::start(stream.clone(), mic_tag, session.cancel.clone());
+                let outcome = MicOutcome::Accepted { codec: a.codec.codec, state };
+                (Some(MicRx::new(a.mid, sink)), Some(outcome))
+            }
+            None => (None, refusal.map(MicOutcome::Refused)),
+        };
         shared.register(reservation, session.clone());
         // The viewer's checks to a relayed candidate pass the server only
         // with a permission for its address: asked for before it sends them.
@@ -287,8 +364,8 @@ impl WebRtcServer {
             }
         }
         info!(session = id, stream = stream.name(), relayed = local.relayed.len(), "webrtc session negotiated");
-        tokio::spawn(session::run(shared.clone(), session, subscription, outputs, tracks));
-        Ok(Answered { sdp, resource })
+        tokio::spawn(session::run(shared.clone(), session, subscription, outputs, tracks, mic));
+        Ok(Answered { sdp, resource, mic: outcome })
     }
 
     /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to

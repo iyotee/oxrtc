@@ -34,12 +34,15 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// An answered offer: the SDP answer, and the id of the session resource the
 /// client reaches the session by.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Answered {
     /// The complete SDP answer.
     pub sdp: String,
     /// The opaque id of the session resource (32 hex characters).
     pub resource: String,
+    /// What was made of the offer's microphone line; `None` when the offer
+    /// had none.
+    pub mic: Option<crate::mic::MicOutcome>,
 }
 
 /// Why a request on a session resource was refused.

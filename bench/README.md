@@ -251,8 +251,15 @@ no substream, his cameras have none). Nothing identifying is in the repository:
   (`oxrtc better [not at equal bitrate, 1800 kbit/s imposed, left out: go2rtc 2 of 6 runs (24 kbit/s)]`;
   `equal_bits.py`, M4 fix round 2 and its review, 2026-11-30); each run, not each contender's mean (go2rtc
   met the rate in four runs of RC1 and sent 24 kbit/s in two); oxrtc is held to the same rule (every run
-  left out, the row has no verdict), and a camera nobody's transcode can fill (the ESP32, about 900 of 2400
-  under all three) leaves nobody out.
+  left out, the row has no verdict). The ESP32 (camera_12) shows both ways a camera can sit against the rate.
+  Its pictures are dated on a 25-a-second grid and fill one slot in three to five (D36). In RC5 the
+  recorder holds its source, every transcode is told the grid's 25 a second and x264 has 2400/25 kbit of
+  budget a picture: about 900 kbit/s of 2400 under all three, nobody is left out. In RC4 the ten viewers ask
+  for the transcode at once (cold): oxrtc's first transcode of a source nothing holds is told the pace it
+  has seen, 8.3 a second, and sends the rate (2062 to 3212 kbit/s of 2400 in round 2), where go2rtc's and
+  MediaMTX's, told 25, send 788 to 1001; they are left out and the rows have no verdict, said so in the row.
+  That is a camera of 25-slot dating asked cold, not a transcode that cannot be filled (the sentence this
+  replaces, "nobody's transcode can fill the ESP32", was wrong for RC4).
 - **Not for publication as is**: the per-run folders (configs, logs) name the
   cameras. Publish `bench/tables.py`'s output and `bench/slim.py`'s run files,
   never a run folder.

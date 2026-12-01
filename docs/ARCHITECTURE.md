@@ -492,6 +492,24 @@ measurements). The
 rewrite reads text str0m serialised from a remote offer, so it has a fuzz
 target (`answer_streams`) with its proptest twin.
 
+**A page's microphone** (`mic.rs`, `mic_offer.rs`, `mic_sdp.rs`, `mic_ingest.rs`,
+M6 F12B1, D68). The offer's sending lines are read with its receiving ones
+(`OfferedCodecs::mic`): the first audio line that only sends is the
+microphone, any other line that only sends is refused, and an audio line that
+sends and receives carries the microphone when none only sends. The answer
+decides, beside the viewer's subscription, whether the microphone can reach a
+speaker (`Stream::talk_formats`, the choice of `choose`: the speaker's own
+G.711 or Opus passed through, else Opus through the hub's adapter) and writes
+that into the offer's text before str0m reads it (a refused line is port 0 and
+out of the bundle) and into the answer's text before it is returned (the
+microphone's line lists one codec and names no stream). The session reads the
+line's `MediaData` in `Sender::poll`, checks it (`Ingest`: 1200 bytes, twice
+real time, a clock that cannot leap) and hands it to a task that opens the
+speaker at the first packet (`Stream::open_talk`) and feeds its
+`TalkHandle`; the task ends, and the speaker is let go, with the session. A
+session with no subscription (a microphone alone) is a session whose
+`Subscription` is absent.
+
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
 answered and read once ICE and DTLS are up. The picture that waited is sent

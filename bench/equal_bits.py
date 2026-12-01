@@ -26,8 +26,11 @@ the rate, but it is not judged against those that met it, whoever it is (the
 first rule judged oxrtc's 7052 kbit/s of 4000 against MediaMTX's 4001 and
 counted a row won). Its figures stay in the table; nothing is left out when
 no rate was imposed (`OXRTC_BENCH_BITRATE=defaults`), and the rule is the
-same for oxrtc. A camera whose pictures cannot fill the rate (the owner's
-ESP32: about 900 kbit/s of 2400 under all three in RC5) leaves nobody out. The
+same for oxrtc. A camera whose three transcodes all send less than the rate (the
+owner's ESP32 in RC5: about 900 kbit/s of 2400 under all three, the source held and x264 told the grid's 25 a
+second) leaves nobody out; the same camera asked cold, as RC4's viewers do, is told its pace by oxrtc (8.3 a
+second, D36) and sent at the rate (2062 to 3212 kbit/s of 2400) where go2rtc and MediaMTX sent 788 to 1001, so
+those two are left out and its rows have no verdict. The
 scenario totals are not judged this way: they add cameras whose transcodes may
 each be at their rate or not.
 """
