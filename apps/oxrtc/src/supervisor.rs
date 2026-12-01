@@ -4,9 +4,11 @@
 //! program (`main.rs`), the service control manager's stop for the Windows
 //! service (`service.rs`) - both end up cancelling one token.
 
+use std::path::PathBuf;
+
 use oxrtc_api::Command as ApiCommand;
+use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
-use std::path::Path;
 
 use crate::logging::LogHandle;
 use crate::{App, Launch, VERSION};
@@ -20,10 +22,9 @@ use crate::{App, Launch, VERSION};
 /// the first start succeeded: the service manager is told it is running then.
 /// The result is the process's exit code: 0 after a stop, 1 when the server
 /// cannot start, the code `POST /api/exit` gave.
-pub async fn serve(path: &Path, logs: &LogHandle, stop: CancellationToken, started: impl Fn()) -> u8 {
+pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, started: impl Fn()) -> u8 {
     tracing::info!(version = VERSION, platform = std::env::consts::OS, arch = std::env::consts::ARCH, "oxrtc");
-    // As go2rtc names it on `GET /api`: absolute.
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let path = config_path(layers);
     // One command at a time: a second while the first is acted on waits.
     let (commands, mut received) = tokio::sync::mpsc::channel(1);
     // The configuration the running server started from, once one has.
@@ -31,8 +32,8 @@ pub async fn serve(path: &Path, logs: &LogHandle, stop: CancellationToken, start
     let mut announced = false;
     loop {
         let launch =
-            || Launch { config_path: Some(path.clone()), logs: Some(logs.memory()), commands: Some(commands.clone()) };
-        let started_from_file = match oxrtc_api::config::load(&path) {
+            || Launch { config_path: path.clone(), logs: Some(logs.memory()), commands: Some(commands.clone()) };
+        let started_from_file = match oxrtc_api::config::load_layers(layers) {
             Ok(config) => start(config, logs, launch()).await,
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
@@ -67,11 +68,20 @@ pub async fn serve(path: &Path, logs: &LogHandle, stop: CancellationToken, start
         app.shutdown().await;
         tracing::info!("stopped");
         match command {
-            Some(ApiCommand::Restart) => tracing::info!("restarting from {}", path.display()),
+            Some(ApiCommand::Restart) => tracing::info!("restarting from the configuration"),
             Some(ApiCommand::Exit(code)) => return code,
             None => return 0,
         }
     }
+}
+
+/// The first file among the pieces, absolute: the one `/api/config` reads
+/// and writes (go2rtc's `ConfigPath`, as `GET /api` names it).
+fn config_path(layers: &[Layer]) -> Option<PathBuf> {
+    layers.iter().find_map(|layer| match layer {
+        Layer::File(path) => Some(std::path::absolute(path).unwrap_or_else(|_| path.clone())),
+        _ => None,
+    })
 }
 
 /// Starts the server from `config`, its log level first; the configuration

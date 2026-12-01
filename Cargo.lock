@@ -1641,6 +1641,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "futures-util",
+ "oxrtc-core",
  "proptest",
  "thiserror 2.0.21",
  "tokio",

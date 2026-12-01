@@ -83,6 +83,9 @@ pub struct SourceSnapshot {
     /// For an alias ([`crate::local`]), the stream it names: every field
     /// above is then the source it reads there, its tracks those it passes.
     pub reads: Option<String>,
+    /// For a source that has a speaker ([`crate::SourceDriver::talker`]),
+    /// what it takes and whether a line is open to it.
+    pub talk: Option<TalkSourceSnapshot>,
 }
 
 /// One consumer of a stream.
@@ -105,4 +108,76 @@ pub struct ConsumerSnapshot {
     /// Frames lost because the consumer fell behind its queue budget
     /// ([`crate::queue`]).
     pub dropped: u64,
+    /// For a talk line (kind `talk/<origin>`, [`crate::talk`]), what it is.
+    pub talk: Option<TalkSnapshot>,
+}
+
+/// Where a talk line stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TalkState {
+    /// Its speaker's session is being opened.
+    Opening = 0,
+    /// Frames reach the speaker.
+    Open = 1,
+    /// No frame for the idle timeout: the speaker's session is closed and
+    /// the next frame opens it again.
+    Idle = 2,
+    /// Over.
+    Ended = 3,
+}
+
+impl TalkState {
+    pub(crate) fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::Opening,
+            1 => Self::Open,
+            2 => Self::Idle,
+            _ => Self::Ended,
+        }
+    }
+
+    /// A one-word name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opening => "opening",
+            Self::Open => "open",
+            Self::Idle => "idle",
+            Self::Ended => "ended",
+        }
+    }
+}
+
+/// One talk line, as a consumer of its stream.
+#[derive(Debug, Clone)]
+pub struct TalkSnapshot {
+    /// The source whose speaker it feeds, redacted.
+    pub source: String,
+    /// The format of what it is given.
+    pub input: String,
+    /// The format the speaker takes.
+    pub speaker: String,
+    /// Where it stands.
+    pub state: TalkState,
+    /// Packets given to the speaker's session.
+    pub packets_out: u64,
+    /// Bytes given to it.
+    pub bytes_out: u64,
+    /// Packets lost between the converter and the speaker's session.
+    pub dropped_out: u64,
+    /// The converter's counts (concealed packets, late packets, level).
+    pub converter: crate::talk::ConverterStats,
+}
+
+/// What a source's speaker is, as last probed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TalkSourceSnapshot {
+    /// Whether the speaker was asked and answered (a speaker or none) and the
+    /// answer is kept.
+    pub probed: bool,
+    /// What it takes, in its order (`pcma/8000`).
+    pub formats: Vec<String>,
+    /// Why there are no formats, when the last probe found none.
+    pub reason: Option<String>,
+    /// Whether a line is open to it now.
+    pub line: bool,
 }

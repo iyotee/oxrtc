@@ -35,6 +35,15 @@ equivalent of openIVR's streams through its own means, never go2rtc's:
   pixel count), sound to Opus (go2rtc's `ffmpeg:...#video=h264/live`).
 - there is no preload API: openIVR's hold of `camera_N_rec` is an RTSP reader.
 
+With `layout: openivr` (B07: ten synthetic H.265 cameras with A-law sound over RTSP, the
+streams openIVR's go2rtc_manager.py writes) MediaMTX gets the same four paths as
+for a real RTSP camera - `camera_N_src` native, `camera_N_rec` an FFmpeg copy of the
+video with the sound to Opus (`runOnDemand`), `camera_N` an FFmpeg H.264 transcode
+at 1080p's pixel budget with the sound to Opus (`runOnDemand`) - and `camera_N_sub`,
+the camera's substream, as a native `source:` path of its own (the AI's frame grabber
+reads it). Round 2 skipped MediaMTX in B07 ("cannot express the layout"); it can,
+with its own means, as RC1-RC5 already do.
+
 Every listener is pinned to a free 127.0.0.1 port (the WebRTC UDP port to a
 free port on every interface, as for go2rtc) and every protocol the bench does
 not use is off: MediaMTX's defaults (8554, 8000, 8189, 1935, 8888, 8890)
@@ -74,13 +83,30 @@ class Mediamtx(Server):
     webrtc_http_port: int = field(default_factory=free_port)
     rtp_port: int = field(default_factory=free_udp_port)
     rtcp_port: int = field(default_factory=free_udp_port)
+    hls_port: int = field(default_factory=free_port)
 
     name = "mediamtx"
     binary_name = "mediamtx"
     tested = True
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
-    layouts = frozenset({"plain", "real"})
+    layouts = frozenset({"plain", "openivr", "real"})
+    unsupported = {
+        "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
+        "mp4": "MediaMTX serves no progressive MP4 of a live stream",
+        "mjpeg": "MediaMTX has no Motion JPEG output",
+        "jpeg": "MediaMTX has no snapshot route",
+    }
+
+    def output_origin(self, kind: str) -> str:
+        return f"http://127.0.0.1:{self.hls_port}" if kind == "hls" else super().output_origin(kind)
+
+    def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
+        # One HLS variant a server (hlsVariant): the Low-Latency one, MediaMTX's own player's. Its
+        # MPEG-TS and plain fMP4 variants are the same muxer with other settings, not run beside it.
+        if kind == "hls" and variant in ("", "fmp4"):
+            return f"/{stream}/index.m3u8"
+        return None
 
     def _ffmpeg_publish(self, inputs: list[str], codec_args: list[str]) -> str:
         """An FFmpeg command line that reads `inputs` and publishes to its own MediaMTX path."""
@@ -90,7 +116,7 @@ class Mediamtx(Server):
         return " ".join(_quoted(arg) for arg in argv)
 
     def real_paths(self) -> dict[str, dict]:
-        """The paths of `layout: real`; see the module docstring."""
+        """The paths of `layout: real` and `layout: openivr`; see the module docstring."""
         # openIVR's live template (go2rtc's `#video=h264/live`): its encode and its
         # scale, which keeps the camera's own size up to 1080p's pixel count.
         live = shlex.split(self.live_template or LIVE_TEMPLATE)
@@ -103,6 +129,9 @@ class Mediamtx(Server):
             if url.startswith("rtsp"):
                 paths[src] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True,
                               "sourceOnDemandStartTimeout": START_TIMEOUT}
+                if self.layout == "openivr" and cam.sub_url:
+                    paths[f"{name}_sub"] = {"source": cam.sub_url.split("#", 1)[0], "rtspTransport": "tcp",
+                                            "sourceOnDemand": True, "sourceOnDemandStartTimeout": START_TIMEOUT}
             else:
                 # A short probe: a webcam sending one picture a second would otherwise
                 # make FFmpeg wait several pictures before it publishes the first.
@@ -143,14 +172,15 @@ class Mediamtx(Server):
         return paths
 
     def paths(self, wants: set[str]) -> dict[str, dict]:
-        if self.layout == "real":
+        if self.layout in ("real", "openivr"):
             return self.real_paths()
         ffmpeg = binary("ffmpeg") or "ffmpeg"
         paths: dict[str, dict] = {}
         for cam in self.cameras:
             copy = self.stream(cam.index)
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
-                paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
+                if url:
+                    paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")
@@ -196,8 +226,12 @@ class Mediamtx(Server):
             "rtpAddress": f"127.0.0.1:{self.rtp_port}",
             "rtcpAddress": f"127.0.0.1:{self.rtcp_port}",
             "rtmp": False,
-            "hls": False,
+            "hls": bool(self.outputs),
             "srt": False,
+            # MediaMTX 1.21 listens for MoQ on :8892 and :8893 by default, and a lane's own MoQ server
+            # may hold them: the bench does not read over MoQ, and a listener that cannot bind stops it.
+            "moq": False,
+            **({"hlsAddress": f"127.0.0.1:{self.hls_port}", "hlsVariant": "lowLatency"} if self.outputs else {}),
             "webrtc": True,
             "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
             # every interface, as for go2rtc (servers/go2rtc.py says why)
@@ -232,7 +266,8 @@ class Mediamtx(Server):
 
     def describe(self) -> dict:
         facts = super().describe()
-        facts["ports"].update(webrtc_http=self.webrtc_http_port, rtp=self.rtp_port, rtcp=self.rtcp_port)
+        facts["ports"].update(webrtc_http=self.webrtc_http_port, rtp=self.rtp_port, rtcp=self.rtcp_port,
+                              hls=self.hls_port if self.outputs else None)
         return facts
 
 

@@ -114,6 +114,16 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | R03 | 1 | 1 slow WebRTC viewer (netem 2 % loss, 300 ms) | the other viewers unaffected |
 | S01 | 10 | 10 | 24 h soak: RSS, FDs, tasks, frames dropped |
 | X01 | - | hostile | malformed RTSP, SDP floods, connection floods: survives, bounded |
+| H01 | 1 H.264 + AAC, a keyframe a second | hls.js 1.7.4 (dash.js 5.3.0 for oxrtc's DASH) in headless Edge, per variant (fMP4 Low-Latency, MPEG-TS, DASH) | HLS latency by frame code (mean, P95), first picture, frames dropped, the server tree's CPU and RSS - go2rtc `&mp4`, MediaMTX Low-Latency HLS, oxrtc |
+| H02 | 20 H.264 + AAC cameras, none read before | one hls.js player a camera, one after the other, each started a second plus a spread of one group after the last | the HLS first picture of a cold camera: mean, P95, slowest, readers without a picture |
+| H03 | 1 H.264 + AAC | 100 plain HLS readers (no browser; a session each) | server tree CPU and RSS, readers served, segments and megabytes each read |
+| M01 | 4 cameras: H.264 + A-law 16 kHz, H.264 + Opus, H.265, H.264 + AAC | go2rtc's own player (`stream.html?mode=mse`, /api/ws) in headless Edge: a cold viewer, a second joining 7 s later | MSE first picture cold and joining, latency, frames dropped, sound decoded, CPU, per case; go2rtc and oxrtc (MediaMTX has no MSE) |
+| M02 | 1 H.264 + AAC | `<video src=stream.mp4>`: a cold viewer, a second joining | first picture, latency, CPU; go2rtc and oxrtc |
+| J01 | 1 H.264 | stream.mjpeg held by 1, 5 and 10 plain readers; one browser `<img>` | first picture, pictures a second, the server's CPU and its FFmpeg's, Motion JPEG latency; go2rtc and oxrtc |
+| J02 | 1 H.264, held by a preload | 20 frame.jpeg requests from a page | time to the picture and the picture's age by frame code (speed weighed against freshness); `start=next` (D60) an information variant; go2rtc and oxrtc |
+| O01 | 1 | - | start-up to a 200 on the API and to the first RTSP DESCRIBE answered (5 starts); the binary's size |
+| O02 | 0, 10 and 100 configured streams | none | resident memory of the idle tree (and threads, handles) |
+| O03 | 1 H.264 (the substream) | 1,000 RTSP readers over TCP | server tree CPU and RSS, RTP packets delivered, lost (gaps in the sequence numbers), readers short, readers that could not play |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264

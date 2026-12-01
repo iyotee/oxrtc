@@ -105,6 +105,16 @@ def merge_probes(outputs: list[dict]) -> dict:
             "consoleErrors": [e for o in outputs for e in o.get("consoleErrors") or []][:50]}
 
 
+def check_cameras(data: dict, wait_s: float = real.CAMERA_WAIT_S) -> None:
+    """Before a real scenario's first run: every camera it names answers, or `real.CamerasDown` says which.
+
+    Without it the first run measured whichever cameras answered at that minute and pinned that reduced set
+    for the whole session (bench round 2: camera_12 missing from RC1 and RC2, camera_4 and camera_12 from the
+    live RC5). A camera the owner removed from openIVR is not waited for: the run records it as absent."""
+    cams = real.load_cameras(scenarios.real_ids(data), real.load_config(), absent=[])
+    real.require_cameras(cams, wait_s)
+
+
 class SetChanged(real.RealCameraError):
     """A camera of the session's first run is no longer in openIVR's configuration."""
 

@@ -14,6 +14,7 @@ import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from typing import ClassVar
 from pathlib import Path
 
 from common import Child, binary, binary_version, free_port, free_udp_port, wait_until
@@ -25,7 +26,8 @@ class Camera:
 
     index: int
     main_url: str
-    sub_url: str
+    #: The substream's URL, or None: the camera has no substream (O02's idle streams).
+    sub_url: str | None
 
 
 @dataclass
@@ -49,6 +51,11 @@ class Server:
     #: to, by camera number (bitrate.py: the transcode rows at equal bitrate), or
     #: None: each server at its own defaults.
     transcode_kbps: dict[int, int] | None = None
+    #: The family scenarios' HTTP outputs (HLS, MSE, MP4, MJPEG, snapshots) are asked for: an adapter
+    #: that has to switch them on (MediaMTX's HLS listener is off by default) does.
+    outputs: bool = False
+    #: The scenario's own settings for the server under test (family scenarios): `hls_sessions`, `rtsp_max`.
+    options: dict = field(default_factory=dict)
 
     name = "base"
     binary_name = "base"
@@ -99,6 +106,21 @@ class Server:
         token = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
         return {"Authorization": f"Basic {token}"}
 
+    # -- outputs (family scenarios) -----------------------------------------
+    #: Why a server has no such output: kind -> reason. A kind in it is "unsupported: <reason>" in the tables.
+    unsupported: ClassVar[dict[str, str]] = {}
+
+    def output_origin(self, kind: str) -> str:
+        """The base URL the media of `kind` is served from (the API's, unless the server has another listener)."""
+        return f"http://127.0.0.1:{self.api_port}"
+
+    def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
+        """The path (with its query) a browser or a reader asks for, or None when this server has no such output.
+
+        kinds: `hls` (variants `fmp4`: the format the server's low-latency player reads, `ts`, `dash`),
+        `mse` (the player page of go2rtc's own, over /api/ws), `mp4`, `mjpeg`, `jpeg`."""
+        return None
+
     # -- lifecycle -----------------------------------------------------------
     def config_text(self, wants: set[str]) -> str:
         raise NotImplementedError
@@ -112,7 +134,8 @@ class Server:
     def health_url(self) -> str:
         return f"http://127.0.0.1:{self.api_port}/api"
 
-    def start(self, wants: set[str]) -> "Server":
+    def spawn(self, wants: set[str]) -> "Server":
+        """Write the configuration and start the process, without waiting for it (O01 times the wait)."""
         if not self.available():
             raise FileNotFoundError(f"{self.name}: binary {self.binary_name} not found")
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -120,6 +143,10 @@ class Server:
         path.write_text(self.config_text(wants), encoding="utf-8")
         self.child = Child(self.name, self.argv(path), self.workdir / f"{self.name}.log",
                            cwd=self.workdir).start()
+        return self
+
+    def start(self, wants: set[str]) -> "Server":
+        self.spawn(wants)
         if not wait_until(self.healthy, 15):
             tail = self.child.tail()
             self.stop()

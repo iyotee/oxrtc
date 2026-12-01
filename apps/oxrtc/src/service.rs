@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
 use windows_service::service::{
     Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
@@ -307,7 +308,7 @@ fn serve(run: &Run) {
         tracing::error!("cannot start the runtime");
         return stopped(1);
     };
-    let code = runtime.block_on(supervisor::serve(&run.config, &logs, stop, || {
+    let code = runtime.block_on(supervisor::serve(&[Layer::File(run.config.clone())], &logs, stop, || {
         report(
             ServiceState::Running,
             ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,

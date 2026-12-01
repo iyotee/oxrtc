@@ -817,6 +817,15 @@ the service control manager's Stop in `service.rs`): a restart shuts the
 (from the configuration that ran before when the file's cannot start: a port
 another program holds); an exit shuts it down and returns the code.
 
+The command line (`apps/oxrtc/src/cli.rs`, D63) is go2rtc's: `-c` any number
+of times (at most 16) makes a list of `config::Layer`s - a file, an inline
+YAML or JSON text, a `key.sub=value` - which `config::load_layers` merges as
+`PATCH /api/config` merges and reads as one document (`config/layers.rs`; one
+file is read as it is); `main.rs` looks for `oxrtc.yaml`, then `go2rtc.yaml`,
+when there is none and the first file is the one `Launch.config_path` names.
+`--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
+and the listen addresses); `-d` is `daemon.rs`.
+
 The viewer routes go2rtc resolves with `GetOrPatch` (`/api/ws`,
 `/api/frame.jpeg`, `/api/stream.mp4`) read their `src` through
 `streams::get_or_patch` (`Query::stream_or_patch`, `ws::conn::Context::stream`):
@@ -1004,6 +1013,52 @@ route, a scheme or a default cannot change without the page that describes it:
 with no test of their own: each line says whether it was measured, and where.
 README.md, the pages above and the bench's numbers are rewritten at the end of
 each milestone, never ahead of the code.
+
+## Two-way audio (`crates/core/src/talk*.rs`, M6 F12A1, D66)
+
+Sound sent TO a camera's speaker. The core holds the contract and no codec,
+no protocol and no socket; the speakers (an RTSP camera's backchannel, then
+the vendors') are protocol crates, the sources of sound (a browser's
+microphone, a file or a text played on a camera) are other crates, and the
+binary wires them through the hub like the H.264 transcode's hook.
+
+| File | What it holds |
+|---|---|
+| `talk.rs` | the vocabulary: `TalkFormat` (codec, clock, channels, ptime), `TalkFrame`, `TalkError`, `Talker` (`formats(cancel)`, `open(format, TalkOpen)`), `TalkAdapter` and `TalkConverter` (what turns one sound into another, installed by the binary), `TalkWant`, `TalkLimits` |
+| `talk_line.rs` | `TalkLine` / `TalkReceiver`: the bounded line between a sound source and a speaker's session, in bytes and in age, its sender never waiting; the oldest frames are dropped and counted |
+| `talk_open.rs` | `Stream::talkers`, `talk_formats`, `open_talk`: which source, which format (the speaker's own format is passed through, else the adapter converts), `Hub::set_talk_adapter` |
+| `talk_seat.rs` | what a source remembers of its speaker (the probe cache, the negative cache, who holds it) and what a line holds in the hub and in the stream's listing |
+| `talk_task.rs` | the task that keeps a line open: input to converter to speaker, the session closed when idle and opened again by the next frame, the duration bound |
+| `talk_testing.rs` | feature `testing`: `FakeSpeaker`, `SpeakerFactory`, `SpeakerFixture` and `conformance(make)`, the suite every speaker of every lane runs |
+
+A **line** is a session of its own, never the session that reads the camera:
+go2rtc reconnects the reading session when a consumer needs the speaker
+(`pkg/rtsp/consumer.go` `AddTrack`), so every viewer of that camera sees a
+break; here a talker connects on demand (`SourceDriver::talker()`, next to
+`alias()` and `declared()`) and a viewer never notices. `open_talk` takes the
+first source of the stream (an alias brings the speakers of the stream it
+names) whose speaker takes a format the input can be, one line per source
+(`talk.takeover`: `replace` ends the older line with `TakenOver`, as go2rtc's
+`Play` stops the previous playback; `refuse` answers `Busy`), and returns a
+`TalkHandle` that accepts frames of the INPUT's format. The line is listed as
+a consumer of kind `talk/<origin>` (`ConsumerSnapshot::talk`: the source,
+the input and speaker formats, packets and bytes given to the speaker, drops,
+the converter's counts), and a source that has a speaker shows what it takes
+(`SourceSnapshot::talk`). A talk line is no viewer: it does not count against
+`max_consumers_per_stream` and does not keep a source running.
+
+Bounds (`Limits::talk`, the `talk:` section of the file): lines in the hub (8),
+a line's queue on both sides of the converter (64 KiB and 500 ms: past either
+the OLDEST frames go, counted), a duration (30 min for a microphone, 1 h for a
+playback), 20 s without a frame (the speaker's session closes, the next frame
+opens it again), 10 s to probe or open (abandoned after, and a cancelled open
+ends within a second), a 60 s cache of what a speaker takes and a 10 min
+negative cache of "no speaker". The core cannot decode or encode: with no
+`TalkAdapter` only an input in the speaker's own format is accepted (go2rtc's
+behaviour); `crates/talk` (F12A2) is the adapter the binary installs. It is a
+third helper crate with the exception CLAUDE.md allows for `crates/net` and
+`crates/depacketize`: protocol crates depend on the core only and receive the
+adapter through the hub.
 
 ## Processes
 

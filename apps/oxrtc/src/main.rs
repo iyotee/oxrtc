@@ -1,16 +1,20 @@
-//! `oxrtc -config <path>`: the media gateway.
+//! `oxrtc [-c <config>]...`: the media gateway.
 //!
 //! Exit codes: 0 after a signal-driven stop, 1 when the server cannot start
-//! (configuration, a port in use), 2 for a usage error, the code
-//! `POST /api/exit?code=` gave (0 to 125) when the API asked for it.
+//! (configuration, a port in use) or `--check` found the file wrong, 2 for a
+//! usage error, the code `POST /api/exit?code=` gave (0 to 125) when the API
+//! asked for it.
 #![forbid(unsafe_code)]
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use oxrtc::cli::{self, Command};
+use oxrtc::cli::{self, CliError, Command};
+use oxrtc::daemon::{self, Daemon};
 use oxrtc::logging;
 use oxrtc::{VERSION, supervisor};
+use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
 
 fn main() -> ExitCode {
@@ -19,17 +23,37 @@ fn main() -> ExitCode {
         eprintln!("oxrtc: an argument is not valid UTF-8\n{}", cli::USAGE);
         return ExitCode::from(2);
     };
-    let path = match cli::parse(args) {
+    let layers = match cli::parse(args.iter().cloned()) {
         Ok(Command::Version) => {
             println!("{}", cli::version_line(VERSION));
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Run(path)) => path,
-        Ok(Command::Service(command)) => return service(command),
-        Err(error) => {
-            eprintln!("oxrtc: {error}\n{}", cli::USAGE);
-            return ExitCode::from(2);
+        Ok(Command::Help) => {
+            println!("{}", cli::USAGE);
+            return ExitCode::SUCCESS;
         }
+        Ok(Command::Check(path)) => return check(&path),
+        Ok(Command::Service(command)) => return service(command),
+        Ok(Command::Run { layers, daemon }) => match with_default(layers) {
+            Ok(layers) if daemon => match daemon::detach(&args) {
+                Daemon::Here => layers,
+                Daemon::Started(pid) => {
+                    println!("Running in daemon mode with PID: {pid}");
+                    return ExitCode::SUCCESS;
+                }
+                Daemon::Unsupported => {
+                    println!("{}", daemon::UNSUPPORTED);
+                    return ExitCode::FAILURE;
+                }
+                Daemon::Failed(error) => {
+                    println!("Failed to start daemon: {error}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Ok(layers) => layers,
+            Err(error) => return usage_error(&error),
+        },
+        Err(error) => return usage_error(&error),
     };
     let logs = match logging::init() {
         Ok(logs) => logs,
@@ -53,12 +77,45 @@ fn main() -> ExitCode {
             stop_signal().await;
             on_signal.cancel();
         });
-        ExitCode::from(supervisor::serve(&path, &logs, stop, || {}).await)
+        ExitCode::from(supervisor::serve(&layers, &logs, stop, || {}).await)
     });
     // Nothing left to wait for once the servers are down; with the 4 s task
     // deadline the stop stays inside the 5 s openIVR gives before a kill.
     runtime.shutdown_timeout(Duration::from_millis(500));
     code
+}
+
+fn usage_error(error: &CliError) -> ExitCode {
+    eprintln!("oxrtc: {error}\n{}", cli::USAGE);
+    ExitCode::from(2)
+}
+
+/// The pieces the command line named, or else the default file of the
+/// working directory (`oxrtc.yaml`, then `go2rtc.yaml`).
+fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
+    if !layers.is_empty() {
+        return Ok(layers);
+    }
+    cli::default_layer(Path::new(".")).map(|layer| vec![layer]).ok_or(CliError::NoConfig)
+}
+
+/// `--check`: what a start would say of the file, without starting.
+fn check(path: &Path) -> ExitCode {
+    match oxrtc::check::check_file(path) {
+        Ok(warnings) => {
+            println!("configuration file: {}", path.display());
+            for warning in warnings {
+                println!("warning: {warning}");
+            }
+            println!("configuration file is valid");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("configuration file: {}", path.display());
+            eprintln!("oxrtc: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `oxrtc service ...`: Windows only; the service control manager and

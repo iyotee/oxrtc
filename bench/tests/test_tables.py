@@ -36,6 +36,50 @@ class CellText(unittest.TestCase):
         self.assertEqual(tables.cell_text(r, "oxrtc", {}), "failed: first line second line (1 of 1 runs)")
 
 
+def real_run(scenario: str, cameras: dict[str, dict]) -> dict:
+    ids = [int(name.rsplit("_", 1)[1]) for name in cameras]
+    return {"status": "ok", "scenario": {"id": scenario, "cameras": {"ids": ids, "labels": {}}},
+            "cameras": {name: {"reachable": entry.get("reachable", True)} for name, entry in cameras.items()},
+            "per_camera": cameras}
+
+
+class SourceRate(unittest.TestCase):
+    def share_row(self, rows: list[tables.Row], scenario: str, camera: str) -> tables.Row:
+        return next(r for r in rows if r.scenario == scenario and r.label == f"{camera}: share of the source rate")
+
+    def test_a_camera_rc1_lacks_is_read_against_rc5_s_recorder(self):
+        # Bench round 2: the ESP32 (camera_12) was off the network in RC1 and on in RC5 and RC4, so RC4's
+        # share of the source rate failed as "no source rate" for all three contenders.
+        off = {"camera_12": {"reachable": False}}
+        on = {"camera_12": {"reachable": True, "decoded_fps": 9.0, "recorder_fps": 9.4}}
+        real = {
+            "RC1": {"oxrtc": [real_run("RC1", off)], "go2rtc": [real_run("RC1", off)]},
+            "RC4": {"oxrtc": [real_run("RC4", on)], "go2rtc": [real_run("RC4", on)]},
+            "RC5": {"oxrtc": [real_run("RC5", on)], "go2rtc": [real_run("RC5", on)]},
+        }
+        self.assertEqual(tables.source_rates_for(real, "RC4"), {"camera_12": 9.4})
+        rows = tables.rows_real(real)
+        row = self.share_row(rows, "RC4", "camera_12")
+        value, reason = row.per_run["oxrtc"][0]
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(value, 100.0 * 9.0 / 9.4)
+
+    def test_rc1_s_own_rate_wins_where_it_has_one(self):
+        both = lambda rc1, rc5: {  # noqa: E731 - a two-line fixture
+            "RC1": {"oxrtc": [real_run("RC1", {"camera_1": {"recorder_fps": rc1}})]},
+            "RC5": {"oxrtc": [real_run("RC5", {"camera_1": {"recorder_fps": rc5}})]},
+        }
+        self.assertEqual(tables.source_rates_for(both(14.3, 14.6), "RC1"), {"camera_1": 14.3})
+        self.assertEqual(tables.source_rates_for(both(14.3, 14.6), "RC4"), {"camera_1": 14.3})
+        self.assertEqual(tables.source_rates_for(both(14.3, 14.6), "RC5"), {"camera_1": 14.6})
+
+    def test_a_camera_no_recorder_read_still_has_no_source_rate(self):
+        on = {"camera_12": {"reachable": True, "decoded_fps": 9.0}}
+        real = {"RC4": {"oxrtc": [real_run("RC4", on)]}}
+        row = self.share_row(tables.rows_real(real), "RC4", "camera_12")
+        self.assertEqual(row.per_run["oxrtc"][0], (None, "no source rate"))
+
+
 class Scoreboard(unittest.TestCase):
     def test_the_tables_open_with_the_scoreboard_and_each_row_names_the_mode(self):
         won = tables.Row(table="synthetic", scenario="L01", camera="", label="latency", unit="ms", lower=True,
