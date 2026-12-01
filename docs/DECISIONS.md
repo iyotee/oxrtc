@@ -4982,6 +4982,86 @@ keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
 
+## D62 - HTTPS, RTSPS, a Unix socket, a base path and trusted proxies are served by oxrtc itself (2026-12-01)
+
+SECURITY.md sent every user who left loopback to a reverse proxy for TLS, and
+behind that proxy every viewer was 127.0.0.1, so D9's per-address bounds
+collapsed onto one address (its "changes if", which this fulfils). go2rtc 1.9.15
+serves HTTPS (`api.tls_listen`, `tls_cert`, `tls_key`: a path or the PEM
+itself), a Unix socket (`unix_listen`) and a prefix (`base_path`); MediaMTX
+1.21.3 serves RTSPS (`rtspsAddress`, `serverKey`, `serverCert`) and lists its
+proxies (`apiTrustedProxies`, `rtspTrustedProxies`, the latter reading the
+PROXY protocol). oxrtc does each of them, and does them with its own bounds.
+
+**Read from go2rtc's source** (`internal/api/api.go`, `pkg/core/connection.go`):
+the HTTPS server is `http.Server` with `ReadHeaderTimeout` 5 s; a certificate
+or key that cannot be read is logged and the start goes on with no HTTPS; the
+Unix socket's path is unlinked whatever it is; `base_path` prefixes the
+registered routes; `X-Forwarded-For` is copied, from any caller, into the text
+of a consumer's remote address (`... forwarded <value>`), counted nowhere
+(go2rtc has no per-address bound). It serves no RTSPS and no PROXY protocol.
+
+**What oxrtc does.**
+
+- `api.tls_listen`, `api.tls_cert`, `api.tls_key` (go2rtc's names; PEM text or
+  a path as go2rtc reads them): a rustls `ServerConfig` (the TLS crate the
+  client side already uses; no new dependency in the release build) serves
+  the router unchanged, so the API, the pages, WHEP, `wss`, MP4, MJPEG, HLS
+  and DASH are all over TLS. HTTP/1.1 only (the API speaks nothing else);
+  TLS 1.2 and 1.3. Everything bounded as the plain listener: 256 connections,
+  128 an address, 75 s idle, 10 s for a request's head, and a handshake of at
+  most 10 s from the connection's first byte, made by the connection's own
+  first read so that a stalled client holds its own slots and nobody else's.
+  The login cookie is `Secure` on it with no proxy header. A certificate or a
+  key that cannot be taken, a key of another certificate, a chain over 16
+  certificates, a file over 256 KiB, or a TLS listener without both keys
+  **stops the start** with a message naming the key at fault
+  (`api.tls_key`, `api.tls_cert`, both for a mismatch) and quoting neither,
+  where go2rtc logs and runs with no HTTPS. An empty `api.listen` beside
+  `api.tls_listen` or `api.unix_listen` serves no plain port, as go2rtc does.
+- `rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key` (MediaMTX's
+  `rtspsAddress`, `serverCert`, `serverKey`; go2rtc has no RTSPS server): a
+  second listener on the same readers, authentication, queue budgets and
+  bounds (the two listeners share the total and the per-address bound).
+- `api.unix_listen` (go2rtc's): a Unix socket serving the same router (not on
+  Windows, where it is warned about). Unlike go2rtc's unlink of any path, only
+  a socket is replaced; a file or a directory is never removed. The
+  credentials apply as on TCP: oxrtc has no trusted socket. The peer has no
+  address: the total bounds it.
+- `api.base_path` (go2rtc's): every route and page under the prefix, none
+  outside it (`404`); the prefix alone is redirected to itself with a slash
+  (the pages' links are relative); the prefix is taken off the request before
+  routing, so the router is the same with or without one. The WHEP `Location`
+  carries it after the proxy's own `X-Forwarded-Prefix` (D52).
+- `api.trusted_proxies` and `rtsp.trusted_proxies` (MediaMTX's names; an
+  address or a network, 64 at most, empty by default). API: from a listed
+  peer the client is the right-most entry of `X-Forwarded-For` (then
+  `Forwarded`, then `X-Real-IP`) that is not itself listed, over at most 32
+  hops, and from any other peer the headers are never read. The client's
+  address then is the one every per-address bound (WebRTC, HLS, MP4,
+  WebSocket, failed logins), the consumer listing (`remote_addr`, port 0, the
+  port being unknown) and the log see. A trusted proxy's own connections are
+  counted in the total of the listener alone. RTSP: a listed peer writes the
+  PROXY protocol, version 1 or 2, within 5 s; the client it names takes the
+  per-address slot and is the address the log, the listing and
+  `rtsp.local_auth` see; a listed peer that sends none or a bad one is
+  closed, and a peer that is not listed is never read for one (the same
+  bytes are no RTSP request).
+
+**Not done**: TLS on the WebRTC listener's TCP port (ICE-TCP is DTLS-SRTP
+inside), RTMPS (the RTMP lane's), client certificates (mTLS), `turns:` (R43),
+a reload of a certificate without a restart (`POST /api/restart` reads the
+file again, certificate included), PROXY protocol on the API, `X-Forwarded-Proto`
+trust (the TLS listener knows it is TLS; behind a proxy the existing
+`X-Forwarded-Proto` reading for the login cookie is unchanged).
+
+**Proven by** `crates/api/tests/edge_tls.rs`, `edge_unix.rs`,
+`edge_base_path.rs`, `edge_proxies.rs`, `crates/rtsp-server/tests/rtsps.rs`,
+`crates/net` unit tests (`server_tls_tests.rs`, `trusted_tests.rs`,
+`proxy_protocol_tests.rs`, `fuzzing_tests.rs`), `apps/oxrtc/tests/edge.rs`
+(through the application's own start), and the fuzz targets `proxy_header`
+and `forwarded_headers`. The proof on the real path is below.
+
 ## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
 
 go2rtc 1.9.15 (`internal/app/app.go`, measured on the binary: `-h` prints its

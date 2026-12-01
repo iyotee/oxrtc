@@ -255,6 +255,44 @@ later one wins and the earlier answers `500` (`replaced`). go2rtc serialises
 every preload behind one global mutex; oxrtc must not (a failing camera must
 not delay the others).
 
+## HTTPS, RTSPS, a Unix socket, a prefix and the proxies in front (D62)
+
+Off until the file names them; the same router, routes, credentials and bounds
+as the plain listener.
+
+- **HTTPS** (`api.tls_listen`, `api.tls_cert`, `api.tls_key`, go2rtc's keys): TLS
+  1.2 and 1.3, HTTP/1.1 only (ALPN `http/1.1`: a client that offers `h2` and
+  `http/1.1` is served `http/1.1`). The API, the web interface, WHEP,
+  `/api/ws` (`wss://`), MP4, MJPEG, HLS and DASH are all on it, and the login
+  cookie is `Secure` with no proxy header. A client that does not trust the
+  certificate is refused by the client; plain HTTP on the TLS port gets no
+  answer (the connection is closed); a handshake not finished 10 s after the
+  connection's first byte is closed. `api.listen: ""` with `api.tls_listen` or
+  `api.unix_listen` serves no plain port, as in go2rtc.
+- **RTSPS** (`rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key`, MediaMTX's
+  `rtspsAddress` with `serverCert` and `serverKey`; go2rtc 1.9.15 has no RTSPS
+  server): a second RTSP listener, every connection TLS from its first byte,
+  the same readers, authentication, queue budgets and connection bounds (the
+  two listeners count together). `rtsps://user:pass@host:port/stream` from
+  FFmpeg, VLC and the cameras' own clients.
+- **Unix socket** (`api.unix_listen`, go2rtc's key, not on Windows): the API
+  over `AF_UNIX`, authenticated as on TCP (go2rtc lets a Unix-socket caller in with no
+  credential, as it does loopback, and unlinks any path; oxrtc asks the
+  credential and replaces a socket only).
+- **Prefix** (`api.base_path`, go2rtc's key): `/rtc` serves `/rtc/api/...`,
+  `/rtc/`, `/rtc/api/webrtc`; any other path is `404`; `/rtc` alone is `308` to
+  `/rtc/`. A WHEP answer's `Location` is `<X-Forwarded-Prefix><base_path>/api/webrtc/<id>`.
+- **Trusted proxies**: `api.trusted_proxies` (MediaMTX's `apiTrustedProxies`)
+  and `rtsp.trusted_proxies` (`rtspTrustedProxies`), an address or a network
+  or a list of them. HTTP: from a listed peer the client is the right-most
+  `X-Forwarded-For` hop that is not itself listed (then `Forwarded: for=`, then
+  `X-Real-IP`), its address counted with port 0 by every per-address bound, the
+  failed-login limit, the consumer listing's `remote_addr` and the log; a hop
+  that is no address ends the walk at the last proxy; from an unlisted peer
+  the headers are not read. RTSP: a listed peer writes a PROXY protocol header
+  (version 1 or 2) before anything else, within 5 s, and is closed without
+  one; an unlisted peer's `PROXY ...` bytes are not an RTSP request.
+
 ## Web interface (`/`, M5 F8, D50)
 
 oxrtc's own pages, embedded in the binary (no file read from disk, nothing
