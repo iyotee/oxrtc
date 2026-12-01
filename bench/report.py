@@ -73,6 +73,9 @@ def run_metrics(record: dict) -> dict:
         "latency_ms_p95": _mean([v.get("latency_ms_p95") for v in viewers]),
         "presented_fps": _mean([v.get("presented_fps") for v in viewers]),
         "frames_dropped": _mean([s.get("framesDropped") for s in stats]),
+        # What a viewer holds back to smooth what it is sent, and the keyframes it asked for (B04 to B06's trade).
+        "jitter_buffer_ms": _mean([v.get("jitter_buffer_ms_mean") for v in viewers]),
+        "pli_per_viewer": _mean([s.get("pliCount") for s in stats]),
         "freezes": _mean([s.get("freezeCount") for s in stats]),
         "reader_per_s": _mean([r.get("per_s") for r in readers]),
         "recovery_ms": _mean(recovery),

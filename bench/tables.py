@@ -52,6 +52,11 @@ class Row:
     mode: str = ""
     #: contenders' runs left out of the verdict, not at equal bitrate (equal_bits.py)
     unequal: dict[str, equal_bits.LeftOut] = field(default_factory=dict)
+    #: a signed figure whose verdict reads its size: |-255| ms is further from 0 than 105 (L01's beep minus flash)
+    by_magnitude: bool = False
+    #: a direction that holds only while oxrtc runs with its lip sync on (set_modes): in live mode it does
+    #: not synchronise the picture with the sound by design (D30), and the row is information
+    synced_only: bool = False
 
 
 def load(session: Path | None) -> list[dict]:
@@ -223,6 +228,21 @@ def source_rates(rc1: dict[str, list[dict]]) -> dict[str, float | None]:
     return best
 
 
+def source_rates_for(real: dict[str, dict[str, list[dict]]], scenario: str) -> dict[str, float | None]:
+    """The source rates a scenario's "share of the source rate" rows are read against.
+
+    RC1's recorders for RC1 and RC4, RC5's own for RC5 (each scenario's figure is
+    the one its own recorders gave), and for a camera the first lacks - the ESP32
+    was off the network during RC1 of bench round 2, so RC4's camera_12 had "no
+    source rate" for all three contenders - the other's, the same cameras read by
+    the same recorders in the same session (P1 BENCHFIX, item 2)."""
+    first, other = ("RC5", "RC1") if scenario == "RC5" else ("RC1", "RC5")
+    rates = dict(source_rates(real.get(first, {})))
+    for camera, value in source_rates(real.get(other, {})).items():
+        rates.setdefault(camera, value)
+    return rates
+
+
 def unreachable_everywhere(runs_by_c: dict[str, list[dict]], camera: str) -> bool:
     """True when no run of any contender could connect to the camera."""
     seen = [bool((r.get("cameras") or {}).get(camera, {}).get("reachable"))
@@ -268,7 +288,6 @@ def rows_real(real: dict[str, dict[str, list[dict]]]) -> list[Row]:
         rows.append(row)
         return row
 
-    rate = source_rates(real.get("RC1", {}))
     for scenario in ("RC1", "RC4", "RC5"):
         if scenario not in real:
             continue
@@ -278,8 +297,7 @@ def rows_real(real: dict[str, dict[str, list[dict]]]) -> list[Row]:
                 add(scenario, cam, f"{cam}: every figure", "-", INFO, 0, camera_value(cam, "decoded_fps"))
                 continue
             add(scenario, cam, f"{what}: frames decoded per s", "fps", HIGH, 1, camera_value(cam, "decoded_fps"))
-            # RC5 records as RC1 does: its own recorders read the source rate.
-            source = source_rates(real["RC5"]) if scenario == "RC5" else rate
+            source = source_rates_for(real, scenario)
             add(scenario, cam, f"{what}: share of the source rate", "%", HIGH, 1, camera_of_source(cam, source))
             if scenario in ("RC1", "RC5"):
                 add(scenario, cam, f"{what}: recorder frames read per s", "fps", HIGH, 1,
@@ -339,22 +357,24 @@ def rows_real(real: dict[str, dict[str, list[dict]]]) -> list[Row]:
 def rows_synthetic(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
     rows: list[Row] = []
 
-    def add(scenario, label, unit, lower, digits, getter):
-        row = Row("synthetic", scenario, "", label, unit, lower, digits)
+    def add(scenario, label, unit, lower, digits, getter, **flags):
+        row = Row("synthetic", scenario, "", label, unit, lower, digits, **flags)
         for name, _ in CONTENDERS:
             row.per_run[name] = [getter(run) for run in syn.get(scenario, {}).get(name, [])]
         rows.append(row)
 
-    def metric(sid, key, label, unit, lower, digits):
-        add(sid, label, unit, lower, digits, synthetic_metric(key))
+    def metric(sid, key, label, unit, lower, digits, **flags):
+        add(sid, label, unit, lower, digits, synthetic_metric(key), **flags)
 
     if "L01" in syn:
         metric("L01", "latency_ms_mean", "glass-to-glass latency (mean)", "ms", LOW, 1)
         metric("L01", "latency_ms_p95", "glass-to-glass latency (P95)", "ms", LOW, 1)
         metric("L01", "sound_held_ms", "sound held by the browser", "ms", LOW, 1)
-        metric("L01", "picture_asked_ms", "picture held for the sound (browser's target beyond the network's)", "ms", INFO, 1)
+        metric("L01", "picture_asked_ms", "picture held for the sound (browser's target beyond the network's)", "ms", LOW, 1,
+               synced_only=True)
         metric("L01", "sound_behind_ms", "sound behind the picture (by the server's dates)", "ms", INFO, 1)
-        metric("L01", "av_offset_ms", "sound behind the picture (beep heard minus flash seen)", "ms", INFO, 1)
+        metric("L01", "av_offset_ms", "sound behind the picture (beep heard minus flash seen; the smaller size wins)", "ms", LOW, 1,
+               by_magnitude=True, synced_only=True)
         metric("L01", "sound_concealed_pct", "sound concealed (browser)", "% of the samples", LOW, 2)
         metric("L01", "first_frame_ms", "first frame", "ms", LOW, 0)
         metric("L01", "presented_fps", "frames presented", "fps", HIGH, 2)
@@ -390,6 +410,10 @@ def rows_synthetic(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         metric(sid, "presented_fps", "frames presented", "fps", HIGH, 2)
         metric(sid, "frames_dropped", "frames dropped (browser)", "frames", LOW, 1)
         metric(sid, "freezes", "freezes (browser)", "count", LOW, 1)
+        # The trade the rows above are bought with (D35: information, no verdict).
+        metric(sid, "latency_ms_mean", "viewer latency (glass-to-glass, mean)", "ms", INFO, 1)
+        metric(sid, "jitter_buffer_ms", "viewer's jitter buffer (mean)", "ms", INFO, 1)
+        metric(sid, "pli_per_viewer", "keyframe requests (PLI) per viewer", "count", INFO, 1)
         metric(sid, "machine_cpu", "machine CPU during the run", "%", INFO, 1)
     # The other synthetic scenarios a full session runs (bench round 1, 2026-11-23): until then
     # their runs were made and published but no row of the tables read them.
@@ -432,9 +456,10 @@ def interval(row: Row, name: str) -> Interval | None:
 
 
 def judged_interval(row: Row, name: str) -> Interval | None:
-    """The interval of the runs a verdict reads: those at equal bitrate (equal_bits.py)."""
+    """The interval of the runs a verdict reads: those at equal bitrate (equal_bits.py), by size for a
+    row that says so."""
     runs = equal_bits.kept(row.per_run.get(name, []), row.unequal.get(name))
-    return mean_ci([v for v, _ in runs if v is not None])
+    return mean_ci([abs(v) if row.by_magnitude else v for v, _ in runs if v is not None])
 
 
 def runs_of(row: Row, name: str) -> int:
@@ -494,7 +519,8 @@ def judged(row: Row) -> tuple[str, str | None]:
     title = dict(CONTENDERS)
     if any(iv.half_width is None for iv in present.values()):
         return "n<2: no conclusion", None
-    tied = [n for n, iv in ranked[1:] if best.overlaps(iv)]
+    margin = scoreboard.resolution(row.unit)
+    tied = [n for n, iv in ranked[1:] if best.overlaps(iv, margin)]
     if tied:
         names = ", ".join(title[n] for n in [best_name, *tied])
         return f"no difference ({names})", None
@@ -567,7 +593,11 @@ def set_modes(rows: list[Row], by_sid: dict[str, dict[str, list[dict]]]) -> None
     """Each row names the oxrtc mode of its scenario's oxrtc runs (the owner, 2026-11-20, D30)."""
     for row in rows:
         runs = by_sid.get(row.scenario, {}).get("oxrtc", [])
-        row.mode = " + ".join(sorted({work.oxrtc_mode(r) for r in runs}))
+        modes = sorted({work.oxrtc_mode(r) for r in runs})
+        row.mode = " + ".join(modes)
+        # A direction that needs the picture held for the sound is given only where oxrtc does it (D61).
+        if row.synced_only and not (modes and all(m.startswith(work.LIP_SYNC) for m in modes)):
+            row.lower = None
 
 
 def machine_facts(runs: list[dict]) -> list[str]:
