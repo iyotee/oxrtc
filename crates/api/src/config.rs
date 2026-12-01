@@ -11,18 +11,31 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod check;
+mod filters;
 mod hls;
 mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
+mod preload;
+mod timeouts;
 mod yaml;
 
 pub use check::{validate, validate_file};
-pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
+pub use filters::{FILTER_KEYS, MAX_FILTER_ENTRIES, MAX_INTERFACE_NAME, WebRtcFilters};
+pub use hls::{
+    HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
+    MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
+};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
+pub use timeouts::{
+    ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
+    MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, MIN_PKT_SIZE,
+    MIN_SLOW_TIMEOUT_SECONDS,
+};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -86,6 +99,9 @@ pub struct Config {
     pub webrtc: WebRtcSection,
     /// `streams:`, in file order: name and sources.
     pub streams: Vec<(String, Vec<String>)>,
+    /// `preload:` (go2rtc's), in file order: the stream and the query that
+    /// says which tracks are held from the start (empty: all).
+    pub preload: Vec<(String, String)>,
     /// `ffmpeg:`.
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
@@ -133,6 +149,10 @@ pub struct ApiConfig {
     /// `api.web_ui` (oxrtc only, D50, default `true`): whether the web
     /// interface's pages are served (go2rtc serves its own always).
     pub web_ui: bool,
+    /// `api.head_timeout_seconds`, `idle_timeout_seconds`,
+    /// `request_timeout_seconds` and `slow_request_timeout_seconds` (oxrtc
+    /// only): the deadlines the API held as constants until 0.3.0.
+    pub timeouts: ApiTimeouts,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -182,6 +202,7 @@ impl Default for ApiConfig {
             permissions: Permissions::default(),
             reported_version: ReportedVersion::default(),
             web_ui: true,
+            timeouts: ApiTimeouts::default(),
         }
     }
 }
@@ -210,6 +231,18 @@ pub struct RtspSection {
     /// `rtsp.queue_max_mib` / `rtsp.queue_max_seconds` (oxrtc only): the
     /// budget of an RTSP reader's queue (a recorder, D15).
     pub queue: QueueLimits,
+    /// `rtsp.request_timeout_seconds` (oxrtc only): how long one message may
+    /// take to arrive, from its first byte (10).
+    pub request_timeout_seconds: Option<usize>,
+    /// `rtsp.session_timeout_seconds` (oxrtc only): a connection that sends
+    /// nothing for this long is closed (60).
+    pub session_timeout_seconds: Option<usize>,
+    /// `rtsp.setup_play_timeout_seconds` (oxrtc only): the longest between
+    /// `SETUP` and `PLAY` (5).
+    pub setup_play_timeout_seconds: Option<usize>,
+    /// `rtsp.pkt_size` (go2rtc's key): the largest RTP payload a reader's
+    /// packets carry (1200).
+    pub pkt_size: Option<usize>,
 }
 
 impl Default for RtspSection {
@@ -221,6 +254,10 @@ impl Default for RtspSection {
             local_auth: true,
             max_connections_per_ip: None,
             queue: QueueLimits::default(),
+            request_timeout_seconds: None,
+            session_timeout_seconds: None,
+            setup_play_timeout_seconds: None,
+            pkt_size: None,
         }
     }
 }
@@ -234,6 +271,10 @@ impl fmt::Debug for RtspSection {
             .field("local_auth", &self.local_auth)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("queue", &self.queue)
+            .field("request_timeout_seconds", &self.request_timeout_seconds)
+            .field("session_timeout_seconds", &self.session_timeout_seconds)
+            .field("setup_play_timeout_seconds", &self.setup_play_timeout_seconds)
+            .field("pkt_size", &self.pkt_size)
             .finish()
     }
 }
@@ -245,6 +286,8 @@ pub struct WebRtcSection {
     pub listen: String,
     /// Extra host candidates, with or without `:port`.
     pub candidates: Vec<String>,
+    /// `webrtc.filters` (go2rtc's): which addresses are advertised.
+    pub filters: WebRtcFilters,
     /// STUN/TURN servers: the server-reflexive and relayed candidates a
     /// viewer outside the LAN needs (`oxrtc_webrtc::IceServer`).
     pub ice_servers: Vec<IceServer>,
@@ -281,6 +324,7 @@ impl Default for WebRtcSection {
         Self {
             listen: DEFAULT_WEBRTC_LISTEN.to_owned(),
             candidates: Vec::new(),
+            filters: WebRtcFilters::default(),
             ice_servers: Vec::new(),
             max_sessions: None,
             max_sessions_per_ip: None,
@@ -363,6 +407,7 @@ impl fmt::Debug for ApiConfig {
             .field("permissions", &self.permissions)
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
+            .field("timeouts", &self.timeouts)
             .finish()
     }
 }
@@ -409,6 +454,7 @@ impl fmt::Debug for Config {
             .field("rtsp", &self.rtsp)
             .field("webrtc", &self.webrtc)
             .field("streams", &streams)
+            .field("preload", &self.preload)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("log", &self.log)

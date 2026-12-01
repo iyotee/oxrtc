@@ -52,6 +52,7 @@ use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
 pub use auth::ReadAuth;
+pub use packetize::{MAX_PKT_SIZE, MIN_PKT_SIZE};
 pub use publish::{PublishHandle, Publishers};
 
 /// Default [`RtspServerConfig::max_connections_per_ip`]: half the total, so
@@ -96,6 +97,9 @@ pub struct RtspServerConfig {
     /// held for the pace of its pictures past it, a second kept back (`pace`,
     /// D36).
     pub transcode_timeout: Duration,
+    /// Largest RTP payload a reader's packets carry (go2rtc's `rtsp.pkt_size`),
+    /// held to [`MIN_PKT_SIZE`] to [`MAX_PKT_SIZE`].
+    pub max_payload: usize,
 }
 
 impl Default for RtspServerConfig {
@@ -110,6 +114,7 @@ impl Default for RtspServerConfig {
             max_request_bytes: 64 * 1024,
             auth: None,
             transcode_timeout: Duration::from_secs(5),
+            max_payload: packetize::MAX_PAYLOAD,
         }
     }
 }

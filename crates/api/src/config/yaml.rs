@@ -221,6 +221,7 @@ impl Walker {
                     }
                 }
                 other if super::permissions::key(&mut api.permissions, other, value, &path)? => {}
+                other if super::timeouts::api_key(&mut api.timeouts, other, value, &path)? => {}
                 other => self.warn_unknown("api.", other),
             }
         }
@@ -246,6 +247,7 @@ impl Walker {
                     }
                 }
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
+                other if super::timeouts::rtsp_key(&mut rtsp, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
         }
@@ -258,8 +260,13 @@ impl Walker {
         for (key, value) in self.entries(mapping(value, "webrtc")?, "webrtc") {
             match key {
                 "listen" => webrtc.listen = scalar(value, "webrtc.listen")?.unwrap_or(webrtc.listen),
-                "candidates" => webrtc.candidates = string_list(value, "webrtc.candidates")?,
+                "candidates" => {
+                    let list = string_list(value, "webrtc.candidates")?;
+                    super::filters::check_candidates(&list)?;
+                    webrtc.candidates = list;
+                }
                 "ice_servers" => webrtc.ice_servers = self.ice_servers(value)?,
+                "filters" => webrtc.filters = super::filters::parse(value, &mut self.warnings)?,
                 "max_sessions" => webrtc.max_sessions = count(value, "webrtc.max_sessions")?,
                 "max_sessions_per_ip" => {
                     webrtc.max_sessions_per_ip = count(value, "webrtc.max_sessions_per_ip")?;
@@ -354,6 +361,7 @@ impl Walker {
                 self.warn_unknown("hls.", key);
             }
         }
+        hls.check()?;
         Ok(hls)
     }
 
@@ -383,11 +391,13 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "rtsp" => config.rtsp = walker.rtsp(value)?,
             "webrtc" => config.webrtc = walker.webrtc(value)?,
             "streams" => config.streams = walker.streams(value)?,
+            "preload" => config.preload = super::preload::parse(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
             "log" => config.log = walker.log(value)?,
             other => walker.warn_unknown("", other),
         }
     }
+    super::timeouts::check(&config.api, &config.hls)?;
     Ok((config, walker.warnings))
 }

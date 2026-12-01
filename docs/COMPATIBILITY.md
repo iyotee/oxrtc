@@ -119,6 +119,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `api.transcode_idle_grace_ms` | 0 | the same for an `ffmpeg:` source that encodes (a `#video=` or `#audio=` other than `copy`, a `#raw=`, a filter; one that only copies is a camera read through FFmpeg and keeps `api.idle_grace_ms`), which costs a core and 70 to 110 MiB while it waits: stopped with its last consumer, as go2rtc's; its next start is 0.1 to 0.3 s for a camera the recorder holds (D36) |
 | `rtsp.queue_max_mib` | 32 | what one RTSP reader's queue holds, in MiB (a recorder, D15) |
 | `rtsp.queue_max_seconds` | 10 | how long its oldest frame may wait; beyond either, it resumes at a keyframe |
+| `rtsp.pkt_size` | 1200 | go2rtc's key: the largest RTP payload of a reader's packets, 188 to 1460 (go2rtc applies it to H.264 and H.265 and only when given; here to every codec) (D69) |
+| `rtsp.request_timeout_seconds`, `rtsp.session_timeout_seconds`, `rtsp.setup_play_timeout_seconds` | 10, 60, 5 | the RTSP server's three deadlines, which were constants until 0.3.0 (1 to 3600; MediaMTX's `readTimeout`, `rtspSessionTimeout`; go2rtc has none) (D69) |
+| `api.head_timeout_seconds`, `api.idle_timeout_seconds`, `api.request_timeout_seconds`, `api.slow_request_timeout_seconds` | 10, 75, 10, 60 | the API's four deadlines, which were constants until 0.3.0: a request's head, an idle connection, most requests, the routes that wait for a source; held against one another (an idle connection outlasts the slow deadline, which outlasts `hls.max_wait_seconds`) (D69) |
 | `webrtc.queue_max_mib` | 8 | the same for a live consumer: a WebRTC viewer, the API's stills and preloads, and every RTSP reader that says `queue=live` (openIVR's analysis decoder, the `ffmpeg:` driver's own read for a video transcode, D18): one budget for all of them, so tightening it for viewers tightens the transcodes and the detector too |
 | `webrtc.queue_max_seconds` | 2 | its age bound |
 | `hls.max_sessions` | 64 | (**oxrtc only**, a section go2rtc 1.9.15 does not have and reads unchanged, D47) HLS and DASH sessions at once, every client together: one more `stream.m3u8`, `stream.mpd` or `{"type":"hls"}` is refused `503` `too many hls sessions` (logged at most once a second). go2rtc does not bound its sessions; MediaMTX keeps one muxer per path, whatever the clients |
@@ -126,6 +129,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `hls.max_waiting` | 128 | requests waiting at once on every session together - a blocking reload, a part or segment not complete yet, a first playlist or manifest, `init.mp4`; one more is `503` `too many hls requests waiting` |
 | `hls.max_waiting_per_ip` | 32 | the same from one address |
 | `hls.max_wait_seconds` | 30 | the longest a request waits, whatever the segments' length (a blocking reload waits three of the longest segments within it, a first playlist 10 s within it); 1 to 55, under the slow routes' 60 s deadline |
+| `hls.segment_ms` | 1000 | how long a segment runs before the next keyframe closes it - MediaMTX's `hlsSegmentDuration` (1 s) - 200 to 10000; a segment that meets no keyframe is cut at 30 s whatever it says (D69) |
+| `hls.part_ms` | 100 | a part's target, MediaMTX's `hlsPartDuration` (200 ms; 100 ms plays hls.js 0.29 s behind the camera against its 0.5 s, D47), 20 to 1000 and at most `hls.segment_ms` |
+| `hls.segment_count` | 7 | segments a playlist lists at most, MediaMTX's `hlsSegmentCount` (7; it takes 3 at least, 7 in its Low-Latency variant), 3 to 30 |
 | `hls.idle_seconds` | 5 | a session no request has touched for this long ends with its subscription (go2rtc's `keepalive`, 5 s, a constant there; MediaMTX's `hlsMuxerCloseAfter` is 60 s), or for three of its longest segments when that is longer; a request waiting on it keeps it; 1 to 3600 |
 
 The limits are whole numbers of at least 1 (the streams' and queues' sizes in
@@ -1070,9 +1076,9 @@ H.265 test source; F4's report):
 | behind the live edge in that `<video>` | 2.4 s (it plays from the cached keyframe: up to one group of pictures) | - |
 | `duration=5.5`, `-1`, `abc` | ignored, an endless stream, and a warning naming it (`400 invalid duration` before D2); `%2B5` (`+5`) 5 s, as Go's `Atoi` reads it | ignored: an endless stream; `+5` 5 s |
 | `src` absent | `400 src is required` | `404 stream not found` |
-| Safari `User-Agent`, no `duration` | the MP4 (no HLS yet: F6) | `301` to `stream.m3u8?...&mp4` |
+| Safari `User-Agent`, no `duration` | `301` to `/api/stream.m3u8?<query>&mp4` (`&mp4` only when the query has no `mp4`), the status, headers and body of go2rtc's, measured (P7, D69; not `302`) | `301` to `stream.m3u8?...&mp4` |
 | Chrome `User-Agent`, no `Range`, `frame.mp4` | the file | an empty `200 video/mp4` |
-| `rotate`, `scale` | not done: the picture as the source sends it, and a warning naming each (`rotate="90" not read (F4)`, D2 review); `rotate=0` none, as go2rtc | the init segment's matrix and `pasp` patched |
+| `rotate`, `scale` | the init segment's `tkhd` matrix (90, 180, 270) and `pasp` (`scale=4:3`) patched, the bytes go2rtc writes (read back from its init segments; P7, D69); another angle, a scale that is not two positive whole numbers: the picture as it is and a warning naming each (`rotate="45" ignored`), `rotate=0` none, as go2rtc | the init segment's matrix and `pasp` patched |
 | `ffmpeg -xerror` of `duration=5`, `frame.mp4` | no error; one picture | no error; one picture |
 
 ## Motion JPEG (`stream.mjpeg`, `frame.jpeg`, the `mjpeg` message, M5 F5, D46)
@@ -1143,7 +1149,7 @@ FFmpeg for the five on both. Firefox 159 and Edge draw a webcam's pictures that 
 tables from both servers; oxrtc writes the standard tables into them anyway (D46).
 
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
-`stream.ascii` and `stream.y4m` (M6).
+`stream.ascii` (M6). `stream.aac` (ADTS) and `stream.y4m` (YUV4MPEG2) are served (P7, D69, [API.md](API.md)): go2rtc's `stream.aac` is `500 codecs not matched` for a stream with no AAC source and its `stream.y4m` an empty `200` (measured, both), oxrtc's encode the sound once for every reader and decode the picture in one FFmpeg a reader (4 at once).
 
 ## HLS and DASH (`stream.m3u8`, `stream.mpd`, M5 F6, D47)
 

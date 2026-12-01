@@ -21,6 +21,7 @@ use bytes::Bytes;
 use serde_norway::Value;
 
 use crate::config::{self, Config, MAX_CONFIG_BYTES};
+use crate::config_patch::Entry;
 use crate::routes::{Fail, Reply, text};
 use crate::streams::forbidden;
 use crate::{ApiState, Auth};
@@ -141,50 +142,66 @@ pub(crate) async fn patch(State(state): State<ApiState>, body: Bytes) -> Reply {
 /// that is not a block map is written from the parsed tree instead. The text
 /// written is checked as any configuration write is.
 pub(crate) async fn persist_stream(state: &ApiState, name: &str, sources: Option<Vec<String>>) -> Result<(), Fail> {
+    persist_entry(state, "streams", name, sources.as_deref().map(Entry::Sources))
+        .await
+        .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("stream set, file not written: {}", e.message())))
+}
+
+/// Writes preload `name` (its `query`, or its removal) into the file, as
+/// go2rtc's `PUT` and `DELETE /api/preload` do (`app.PatchConfig`), under the
+/// same conditions as [`persist_stream`]: the next start holds it again.
+pub(crate) async fn persist_preload(state: &ApiState, name: &str, query: Option<&str>) -> Result<(), Fail> {
+    persist_entry(state, "preload", name, query.map(Entry::Text))
+        .await
+        .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("preload set, file not written: {}", e.message())))
+}
+
+/// `section`'s entry `name` set or removed in the file.
+async fn persist_entry(
+    state: &ApiState,
+    section: &'static str,
+    name: &str,
+    value: Option<Entry<'_>>,
+) -> Result<(), Fail> {
     let Some(path) = state.facts.config_path.clone().filter(|_| state.permissions.config_write) else {
         return Ok(());
     };
     let name = name.to_owned();
+    let owned: Option<Value> = value.map(|v| v.value());
+    let sources: Option<Vec<String>> = match value {
+        Some(Entry::Sources(sources)) => Some(sources.to_vec()),
+        _ => None,
+    };
+    let query: Option<String> = match value {
+        Some(Entry::Text(text)) => Some(text.to_owned()),
+        _ => None,
+    };
     blocking(state.config_lock.clone(), move || {
         let current = read(&path)?;
-        let edited = crate::config_patch::patch_stream(&current, &name, sources.as_deref());
-        let next = match edited {
-            Some(text)
-                if streams_after(&text).is_some()
-                    && streams_after(&text) == streams_expected(&current, &name, sources.as_deref()) =>
-            {
-                text
-            }
-            _ => tree_with_stream(&current, &name, sources.as_deref())?,
+        let entry = match (&sources, &query) {
+            (Some(sources), _) => Some(Entry::Sources(sources)),
+            (_, Some(query)) => Some(Entry::Text(query)),
+            _ => None,
         };
+        let expected = tree_with(&current, section, &name, owned)?;
+        let edited = crate::config_patch::patch_entry(&current, section, &name, entry)
+            .filter(|edited| serde_norway::from_str::<Value>(edited).ok().as_ref() == Some(&expected));
+        let next = match edited {
+            Some(text) => text,
+            None => serde_norway::to_string(&expected)
+                .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "configuration cannot be written"))?,
+        };
+        if next == current {
+            return Ok(());
+        }
         checked_write(&path, &current, &next)
     })
     .await
-    .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("stream set, file not written: {}", e.message())))
 }
 
-/// The streams `text` holds, by name; `None` when it does not parse.
-fn streams_after(text: &str) -> Option<std::collections::BTreeMap<String, Vec<String>>> {
-    config::parse(text).ok().map(|(c, _)| c.streams.into_iter().collect())
-}
-
-/// What `current`'s streams are once `name` is set or removed.
-fn streams_expected(
-    current: &str,
-    name: &str,
-    sources: Option<&[String]>,
-) -> Option<std::collections::BTreeMap<String, Vec<String>>> {
-    let mut streams = streams_after(current)?;
-    match sources {
-        Some(sources) => streams.insert(name.to_owned(), sources.to_vec()),
-        None => streams.remove(name),
-    };
-    Some(streams)
-}
-
-/// `current` written again from its tree with `name` set or removed (its
-/// comments lost): when the text itself could not be edited.
-fn tree_with_stream(current: &str, name: &str, sources: Option<&[String]>) -> Result<String, Fail> {
+/// `current`'s tree with `section`'s entry `name` set to `value` or removed
+/// (what the file must parse to once written).
+fn tree_with(current: &str, section: &str, name: &str, value: Option<Value>) -> Result<Value, Fail> {
     let mut tree: Value = serde_norway::from_str(current)
         .map_err(|_| text(StatusCode::CONFLICT, "the file on disk is not valid YAML: fix it by hand"))?;
     if tree.is_null() {
@@ -193,25 +210,21 @@ fn tree_with_stream(current: &str, name: &str, sources: Option<&[String]>) -> Re
     let Value::Mapping(root) = &mut tree else {
         return Err(text(StatusCode::CONFLICT, "the file on disk is not a map"));
     };
-    let streams = root.entry(Value::from("streams")).or_insert_with(|| Value::Mapping(serde_norway::Mapping::new()));
-    if !matches!(streams, Value::Mapping(_)) {
-        *streams = Value::Mapping(serde_norway::Mapping::new());
-    }
-    if let Value::Mapping(streams) = streams {
-        match sources {
-            Some(sources) => {
-                streams.insert(
-                    Value::from(name),
-                    Value::Sequence(sources.iter().map(|s| Value::from(s.as_str())).collect()),
-                );
-            }
-            None => {
-                streams.remove(name);
-            }
+    let Some(value) = value else {
+        // A removal leaves a section that is not a map as it is.
+        if let Some(Value::Mapping(entries)) = root.get_mut(section) {
+            entries.remove(name);
         }
+        return Ok(tree);
+    };
+    let entries = root.entry(Value::from(section)).or_insert_with(|| Value::Mapping(serde_norway::Mapping::new()));
+    if !matches!(entries, Value::Mapping(_)) {
+        *entries = Value::Mapping(serde_norway::Mapping::new());
     }
-    serde_norway::to_string(&tree)
-        .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "configuration cannot be written"))
+    if let Value::Mapping(entries) = entries {
+        entries.insert(Value::from(name), value);
+    }
+    Ok(tree)
 }
 
 /// go2rtc's merge: maps key by key, anything else (lists included) replaced.

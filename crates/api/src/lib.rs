@@ -19,8 +19,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{Hub, Refusals};
+use oxrtc_core::{CancellationToken, Hub, Refusals};
 
+mod aac;
 mod auth;
 mod backend;
 pub mod config;
@@ -40,6 +41,7 @@ mod log_ring;
 mod login;
 pub mod mjpeg;
 mod mp4;
+mod mp4_picture;
 pub mod origins;
 mod preload;
 mod resource;
@@ -51,6 +53,7 @@ mod streams;
 mod unread;
 mod web;
 pub mod ws;
+mod y4m;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -58,7 +61,10 @@ pub mod ws;
 pub mod fuzzing;
 
 pub use auth::Auth;
-pub use backend::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
+pub use backend::{
+    AnswerError, Answered, IceSummary, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter,
+    WebRtcAnswerer,
+};
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
 pub use hls::HlsLimits;
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
@@ -88,6 +94,10 @@ pub struct ApiState {
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    /// Raw video for `GET /api/stream.y4m`.
+    raw: Option<Arc<dyn RawVideo>>,
+    /// The raw responses open, against their own small bounds.
+    y4m: Arc<slots::Slots>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
@@ -126,6 +136,8 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether the web interface's pages are served (`api.web_ui`, D50).
     web_ui: bool,
+    /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
+    timeouts: config::ApiTimeouts,
     /// Which sites may frame them (`api.frame_ancestors`, D59).
     framing: Framing,
     /// The web interface's login sessions (D58).
@@ -163,6 +175,8 @@ impl ApiState {
             auth: Arc::new(auth),
             answerer: None,
             snapshotter: None,
+            raw: None,
+            y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
@@ -181,6 +195,7 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             web_ui: true,
+            timeouts: config::ApiTimeouts::default(),
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
@@ -192,6 +207,14 @@ impl ApiState {
     pub fn with_login_limits(mut self, limits: LoginLimits) -> Self {
         self.sessions = Arc::new(session::Sessions::new(limits));
         self.logins = Arc::new(session::Logins::new(limits));
+        self
+    }
+
+    /// The deadlines of the routes (`api.request_timeout_seconds` and
+    /// `api.slow_request_timeout_seconds`; the listener's are
+    /// [`config::ApiTimeouts::serve_limits`]).
+    pub fn with_timeouts(mut self, timeouts: config::ApiTimeouts) -> Self {
+        self.timeouts = timeouts;
         self
     }
 
@@ -282,6 +305,12 @@ impl ApiState {
         self
     }
 
+    /// Enables `GET /api/stream.y4m`.
+    pub fn with_raw_video(mut self, raw: Arc<dyn RawVideo>) -> Self {
+        self.raw = Some(raw);
+        self
+    }
+
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
@@ -293,6 +322,13 @@ impl ApiState {
     pub fn with_preload_wait(mut self, wait: Duration) -> Self {
         self.preload_wait = wait.min(PRELOAD_WAIT);
         self
+    }
+
+    /// Holds the preloads of the configuration (`preload:`, go2rtc's), each
+    /// in a task of its own, asked again until it holds (see `Preloads::keep`);
+    /// they end with `stop`, or when a request releases or replaces them.
+    pub fn hold_preloads(&self, items: Vec<(String, String)>, stop: &CancellationToken) {
+        self.preloads.keep(&self.hub, items, self.preload_wait, stop);
     }
 
     /// Releases every preload (at shutdown).

@@ -79,6 +79,9 @@ fn the_hls_limits_are_read_and_reach_the_sessions() {
   max_waiting_per_ip: 4
   max_wait_seconds: 20
   idle_seconds: 60
+  segment_ms: 2000
+  part_ms: 200
+  segment_count: 5
 ",
     )
     .unwrap();
@@ -90,6 +93,9 @@ fn the_hls_limits_are_read_and_reach_the_sessions() {
         max_waiting_per_ip: Some(4),
         max_wait_seconds: Some(20),
         idle_seconds: Some(60),
+        segment_ms: Some(2000),
+        part_ms: Some(200),
+        segment_count: Some(5),
     };
     assert_eq!(cfg.hls, section);
     let limits = HlsLimits {
@@ -99,6 +105,9 @@ fn the_hls_limits_are_read_and_reach_the_sessions() {
         max_waiting_per_ip: 4,
         max_wait: Duration::from_secs(20),
         idle: Duration::from_secs(60),
+        segment: Duration::from_secs(2),
+        part: Duration::from_millis(200),
+        segments: 5,
     };
     assert_eq!(cfg.hls.limits(), limits);
     // Absent, empty or a section of go2rtc's file: the server's defaults; a key misspelt is warned.

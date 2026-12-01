@@ -1,8 +1,9 @@
-//! A stream set or removed in the configuration file's text, every other line
-//! kept as it is (comments included), as go2rtc's `PUT` and `DELETE
-//! /api/streams` write its file. Only a block-style `streams:` map is edited
-//! in place; anything else (`streams: {...}`, a file that is not a map) is
-//! left to the caller, which writes the parsed tree instead.
+//! A stream (or a preload) set or removed in the configuration file's text,
+//! every other line kept as it is (comments included), as go2rtc's `PUT` and
+//! `DELETE /api/streams` and `/api/preload` write its file. Only a block-style
+//! map of the section (`streams:`, `preload:`) is edited in place; anything else
+//! (`streams: {...}`, a file that is not a map) is left to the caller, which
+//! writes the parsed tree instead.
 
 use serde_norway::{Mapping, Value};
 
@@ -55,74 +56,106 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// The lines of one entry: `name:` and its sources as a list, go2rtc's form.
-fn entry(name: &str, sources: &[String], at: usize, eol: &str) -> String {
-    let pad = " ".repeat(at);
-    let mut out = format!("{pad}{name}:{eol}");
-    for source in sources {
-        out.push_str(&format!("{pad}  - {}{eol}", quoted(source)));
-    }
-    out
+/// What an entry of a section holds: a stream's sources, or a preload's query.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Entry<'a> {
+    /// `streams:`: a list of sources.
+    Sources(&'a [String]),
+    /// `preload:`: a query, one scalar.
+    Text(&'a str),
 }
 
-/// The parsed file split into what is not `streams:` and the streams map.
-fn split(value: Value) -> Option<(Mapping, Mapping)> {
+impl Entry<'_> {
+    /// The value the entry parses to.
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Self::Sources(sources) => Value::Sequence(sources.iter().map(|s| Value::from(s.as_str())).collect()),
+            Self::Text(text) => Value::from(*text),
+        }
+    }
+}
+
+/// The lines of one entry: `name:` and its sources as a list, go2rtc's form,
+/// or `name: "query"`.
+fn entry(name: &str, value: Entry<'_>, at: usize, eol: &str) -> String {
+    let pad = " ".repeat(at);
+    match value {
+        Entry::Sources(sources) => {
+            let mut out = format!("{pad}{name}:{eol}");
+            for source in sources {
+                out.push_str(&format!("{pad}  - {}{eol}", quoted(source)));
+            }
+            out
+        }
+        Entry::Text(text) => format!("{pad}{name}: {}{eol}", quoted(text)),
+    }
+}
+
+/// The parsed file split into what is not `section:` and the section's map.
+fn split(value: Value, section: &str) -> Option<(Mapping, Mapping)> {
     let mut root = match value {
         Value::Mapping(root) => root,
         Value::Null => Mapping::new(),
         _ => return None,
     };
-    let streams = match root.remove("streams") {
+    let entries = match root.remove(section) {
         None | Some(Value::Null) => Mapping::new(),
-        Some(Value::Mapping(streams)) => streams,
+        Some(Value::Mapping(entries)) => entries,
         Some(_) => return None,
     };
-    Some((root, streams))
+    Some((root, entries))
 }
 
 /// Whether `out` is `text` with that one stream set or removed and nothing
 /// else changed, as both parse: a line that only looks like a key (inside a
 /// quoted scalar that runs over several lines) is never edited.
-fn verified(text: &str, out: &str, name: &str, sources: Option<&[String]>) -> bool {
+fn verified(text: &str, out: &str, section: &str, name: &str, value: Option<Entry<'_>>) -> bool {
     let (Ok(before), Ok(after)) = (serde_norway::from_str::<Value>(text), serde_norway::from_str::<Value>(out)) else {
         return false;
     };
-    let (Some((rest, mut expected)), Some((rest_after, streams_after))) = (split(before), split(after)) else {
+    let (Some((rest, mut expected)), Some((rest_after, entries_after))) =
+        (split(before, section), split(after, section))
+    else {
         return false;
     };
-    match sources {
-        Some(sources) => {
-            expected
-                .insert(Value::from(name), Value::Sequence(sources.iter().map(|s| Value::from(s.as_str())).collect()));
+    match value {
+        Some(value) => {
+            expected.insert(Value::from(name), value.value());
         }
         None => {
             expected.remove(name);
         }
     }
-    rest == rest_after && expected == streams_after
+    rest == rest_after && expected == entries_after
 }
 
 /// `text` with stream `name` set to `sources` (`Some`) or removed (`None`):
 /// `None` back when the file's `streams:` is not a block map this can edit,
 /// or when the edit would change anything else (checked on the parsed text).
+#[cfg(test)]
 pub(crate) fn patch_stream(text: &str, name: &str, sources: Option<&[String]>) -> Option<String> {
-    let out = edit(text, name, sources)?;
-    verified(text, &out, name, sources).then_some(out)
+    patch_entry(text, "streams", name, sources.map(Entry::Sources))
 }
 
-fn edit(text: &str, name: &str, sources: Option<&[String]>) -> Option<String> {
+/// [`patch_stream`] for any section: `preload:`'s entries are queries.
+pub(crate) fn patch_entry(text: &str, section: &str, name: &str, value: Option<Entry<'_>>) -> Option<String> {
+    let out = edit(text, section, name, value)?;
+    verified(text, &out, section, name, value).then_some(out)
+}
+
+fn edit(text: &str, section: &str, name: &str, value: Option<Entry<'_>>) -> Option<String> {
     let eol = ending(text);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let header = lines.iter().position(|line| !line.starts_with([' ', '\t', '#']) && key_of(line) == Some("streams"));
+    let header = lines.iter().position(|line| !line.starts_with([' ', '\t', '#']) && key_of(line) == Some(section));
     let Some(header) = header else {
         // No section: added at the end, as go2rtc adds it.
-        let Some(sources) = sources else { return Some(text.to_owned()) };
+        let Some(value) = value else { return Some(text.to_owned()) };
         let mut out = text.to_owned();
         if !out.is_empty() && !out.ends_with('\n') {
             out.push_str(eol);
         }
-        out.push_str(&format!("streams:{eol}"));
-        out.push_str(&entry(name, sources, 2, eol));
+        out.push_str(&format!("{section}:{eol}"));
+        out.push_str(&entry(name, value, 2, eol));
         return Some(out);
     };
     // `streams:` with nothing after it but a comment: a block map follows.
@@ -161,13 +194,13 @@ fn edit(text: &str, name: &str, sources: Option<&[String]>) -> Option<String> {
                 last = i;
             }
             out.push_str(&children.get(..start)?.concat());
-            if let Some(sources) = sources {
-                out.push_str(&entry(name, sources, at, eol));
+            if let Some(value) = value {
+                out.push_str(&entry(name, value, at, eol));
             }
             out.push_str(&children.get(last + 1..)?.concat());
         }
         None => {
-            let Some(sources) = sources else { return Some(text.to_owned()) };
+            let Some(value) = value else { return Some(text.to_owned()) };
             // After the last entry's lines, before the blank lines and
             // comments that lead into the next section.
             let tail = children.iter().rposition(|line| !is_blank_or_comment(line)).map_or(0, |i| i + 1);
@@ -175,7 +208,7 @@ fn edit(text: &str, name: &str, sources: Option<&[String]>) -> Option<String> {
             if !out.ends_with('\n') {
                 out.push_str(eol);
             }
-            out.push_str(&entry(name, sources, at, eol));
+            out.push_str(&entry(name, value, at, eol));
             out.push_str(&children.get(tail..)?.concat());
         }
     }
@@ -262,6 +295,44 @@ mod tests {
     #[test]
     fn what_is_not_a_block_map_is_left_to_the_caller() {
         assert_eq!(patch_stream("streams: {cam: rtsp://a/x}\n", "cam", None), None);
+    }
+
+    fn preloads(text: &str) -> Vec<(String, String)> {
+        crate::config::parse(text).map(|(c, _)| c.preload).unwrap_or_default()
+    }
+
+    const WITH_PRELOAD: &str = "# top\nstreams:\n  cam: rtsp://a/x\n\n# held from the start\npreload:\n  # the first\n  cam: video\n  two:\n\nlog:\n  level: info\n";
+
+    #[test]
+    fn a_preload_is_set_in_place_added_and_removed_with_every_comment_kept() {
+        let set =
+            patch_entry(WITH_PRELOAD, "preload", "cam", Some(Entry::Text("video=h264&audio=opus"))).unwrap_or_default();
+        assert!(
+            set.contains("# held from the start\npreload:\n  # the first\n  cam: \"video=h264&audio=opus\"\n  two:\n"),
+            "{set}"
+        );
+        assert_eq!(preloads(&set)[0], ("cam".to_owned(), "video=h264&audio=opus".to_owned()));
+        let added = patch_entry(&set, "preload", "new", Some(Entry::Text(""))).unwrap_or_default();
+        assert!(added.contains("  two:\n  new: \"\"\n\nlog:\n"), "{added}");
+        assert_eq!(preloads(&added).len(), 3);
+        let removed = patch_entry(&added, "preload", "cam", None).unwrap_or_default();
+        assert!(!removed.contains("video=h264") && removed.contains("  # the first\n"), "{removed}");
+        assert_eq!(preloads(&removed).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["two", "new"]);
+        // Nothing of streams: moved.
+        assert_eq!(streams(&removed), streams(WITH_PRELOAD));
+        assert_eq!(patch_entry(&removed, "preload", "absent", None).as_deref(), Some(removed.as_str()));
+    }
+
+    #[test]
+    fn a_file_with_no_preload_gets_the_section_at_its_end() {
+        let out = patch_entry("api:\r\n  token: t", "preload", "cam", Some(Entry::Text("video"))).unwrap_or_default();
+        assert_eq!(out, "api:\r\n  token: t\r\npreload:\r\n  cam: \"video\"\r\n");
+        assert_eq!(preloads(&out), [("cam".to_owned(), "video".to_owned())]);
+    }
+
+    #[test]
+    fn a_flow_style_preload_is_left_to_the_caller() {
+        assert_eq!(patch_entry("preload: {cam: video}\n", "preload", "cam", None), None);
     }
 
     #[test]

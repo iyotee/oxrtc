@@ -50,6 +50,13 @@ pub struct HlsLimits {
     /// A session no request has touched for this long ends (go2rtc's
     /// `keepalive`, 5 s), or for three of its longest segments if longer.
     pub idle: Duration,
+    /// How long a segment runs before the next keyframe closes it
+    /// (MediaMTX's `hlsSegmentDuration`, 1 s).
+    pub segment: Duration,
+    /// A part's target length (MediaMTX's `hlsPartDuration`; 100 ms here, D47).
+    pub part: Duration,
+    /// Segments a session's playlist keeps at most (MediaMTX's `hlsSegmentCount`, 7).
+    pub segments: usize,
 }
 
 /// Sessions at once by default.
@@ -66,6 +73,9 @@ impl Default for HlsLimits {
             max_waiting_per_ip: 32,
             max_wait: Duration::from_secs(30),
             idle: session::IDLE,
+            segment: window::SEGMENT_TARGET,
+            part: window::PART_TARGET,
+            segments: window::MAX_SEGMENTS,
         }
     }
 }

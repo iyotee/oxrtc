@@ -21,9 +21,11 @@
 #![forbid(unsafe_code)]
 
 mod candidates;
+mod filters;
 mod hevc;
 mod mismatch;
 mod msid;
+mod names;
 mod negotiate;
 mod offer;
 mod pace;
@@ -47,6 +49,7 @@ pub mod fuzzing;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;
 pub use offer::{MAX_NAMED, MAX_OFFER_BYTES, OfferedCodecs};
 pub use resource::{Answered, MAX_CANDIDATES_PER_PATCH, MAX_TRICKLED_CANDIDATES, ResourceError};
@@ -69,8 +72,13 @@ pub struct WebRtcConfig {
     /// The UDP address every session shares, e.g. `0.0.0.0:8555`.
     pub listen: SocketAddr,
     /// Extra host candidates, as `"ip"` (the listen port is used) or
-    /// `"ip:port"` (a port forwarded by a NAT).
+    /// `"ip:port"` (a port forwarded by a NAT), `"name:port"` (resolved at
+    /// start and every five minutes) or go2rtc's `"stun:port"` (the public
+    /// address the STUN servers of `ice_servers` see, with that port).
     pub candidates: Vec<String>,
+    /// go2rtc's `webrtc.filters`: which addresses found are advertised, and
+    /// the range of the UDP port when `listen` has none.
+    pub filters: Filters,
     /// Sessions at once, negotiating ones included.
     pub max_sessions: usize,
     /// Sessions at once requested from one address (the WHEP caller's; an
@@ -158,6 +166,7 @@ impl Default for WebRtcConfig {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8555)),
             candidates: Vec::new(),
+            filters: Filters::default(),
             max_sessions: DEFAULT_MAX_SESSIONS,
             max_sessions_per_ip: DEFAULT_MAX_SESSIONS_PER_IP,
             session_idle_timeout: Duration::from_secs(30),

@@ -41,11 +41,13 @@ mod h264;
 mod h265;
 mod init;
 mod opus;
+mod patch;
 mod timing;
 mod track;
 mod writer;
 
 pub use error::Mp4Error;
+pub use patch::{pixel_aspect, rotate, turn_is_supported};
 pub use track::{codec_string, picture_size, supported};
 pub use writer::{Fragment, Fragmenting, HevcEntry, Options, Span, Writer};
 

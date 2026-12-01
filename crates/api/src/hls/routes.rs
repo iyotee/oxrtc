@@ -115,6 +115,8 @@ pub(crate) async fn open(
         tag = tag.with_user_agent(agent);
     }
     let stream_name = stream.name().to_owned();
+    // The cutting is the configuration's (`hls.segment_ms`, `hls.part_ms`, `hls.segment_count`).
+    let settings = settings.cut_by(&state.hls.limits);
     let session = state
         .hls
         .open(remote, |id, permit| Session::new(id, kind, stream_name.clone(), permit, settings, state.hls.limits.idle))

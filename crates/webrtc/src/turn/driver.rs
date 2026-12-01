@@ -221,7 +221,7 @@ impl Relay {
         let now = Instant::now();
         let allocation = match self.url.transport {
             Transport::Udp => Allocation::new(self.credentials.clone(), hmac, now),
-            Transport::Tcp => Allocation::reliable(self.credentials.clone(), hmac, now),
+            Transport::Tcp | Transport::Tls => Allocation::reliable(self.credentials.clone(), hmac, now),
         };
         *lock(&self.active) = Some(Active { allocation, link: link.clone() });
         loop {

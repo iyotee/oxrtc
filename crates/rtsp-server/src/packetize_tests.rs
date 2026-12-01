@@ -129,6 +129,39 @@ fn h264_keyframe_gets_parameter_sets_and_fragments() {
     assert_eq!(vcl(&frames[0].data, |n| h264_nal_type(n) == Some(5)), vec![idr]);
 }
 
+/// `rtsp.pkt_size`: the payloads of every codec are cut at the size asked, held to the bounds.
+#[test]
+fn the_rtp_payload_size_is_the_one_asked_within_its_bounds() {
+    let idr = nal(&[0x65], 6000);
+    let frame = Frame::new(0, 3600, true, avcc(std::slice::from_ref(&idr)));
+    let mut counts = Vec::new();
+    for (asked, held) in [
+        (0, MIN_PKT_SIZE),
+        (MIN_PKT_SIZE, MIN_PKT_SIZE),
+        (500, 500),
+        (MAX_PKT_SIZE, MAX_PKT_SIZE),
+        (65_535, MAX_PKT_SIZE),
+    ] {
+        let mut p = Packetizer::new(&TrackInfo::video(Codec::H264), 96, 0).with_max_payload(asked);
+        let mut out = BytesMut::new();
+        p.packetize(&frame, &h264_params(), &mut out);
+        let packets = media(&out);
+        let largest = packets.iter().map(|(_, pkt)| pkt.len() - RTP_HEADER).max().unwrap();
+        assert!(largest <= held, "asked {asked}: a payload of {largest} over {held}");
+        assert!(largest + 8 >= held, "asked {asked}: the payloads are filled ({largest} of {held})");
+        let frames = roundtrip(&packets, video_spec("h264", Some(H264_FMTP.into())), Codec::H264);
+        assert_eq!(vcl(&frames[0].data, |n| h264_nal_type(n) == Some(5)), vec![idr.clone()], "asked {asked}");
+        counts.push(packets.len());
+    }
+    assert!(counts.windows(2).all(|w| w[0] >= w[1]), "bigger payloads, fewer packets: {counts:?}");
+    // Sound and pictures of the other codecs too: G.711 in pieces of the size, JPEG fragments within it.
+    let mut pcm = Packetizer::new(&TrackInfo::audio(Codec::Pcma, 8000, 1), 8, 0).with_max_payload(300);
+    let mut out = BytesMut::new();
+    pcm.packetize(&Frame::new(0, 0, true, Bytes::from(vec![7u8; 1000])), &CodecParams::None, &mut out);
+    let sizes: Vec<usize> = media(&out).iter().map(|(_, pkt)| pkt.len() - RTP_HEADER).collect();
+    assert_eq!(sizes, [300, 300, 300, 100]);
+}
+
 #[test]
 fn h264_parameter_sets_carried_in_band_are_not_repeated() {
     let mut p = Packetizer::new(&TrackInfo::video(Codec::H264), 96, 2);

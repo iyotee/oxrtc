@@ -35,12 +35,27 @@ pub(crate) struct Egress {
     waiting_key: bool,
     dropped: u64,
     next_report: Instant,
+    /// Largest RTP payload its packetizers make (`rtsp.pkt_size`).
+    max_payload: usize,
 }
 
 impl Egress {
     pub(crate) fn new(tracks: Arc<[TrackInfo]>) -> Self {
         let packetizers = tracks.iter().map(|_| None).collect();
-        Self { tracks, packetizers, waiting_key: false, dropped: 0, next_report: Instant::now() + REPORT_INTERVAL }
+        Self {
+            tracks,
+            packetizers,
+            waiting_key: false,
+            dropped: 0,
+            next_report: Instant::now() + REPORT_INTERVAL,
+            max_payload: crate::packetize::MAX_PAYLOAD,
+        }
+    }
+
+    /// The same with RTP payloads of at most `bytes`.
+    pub(crate) fn with_max_payload(mut self, bytes: usize) -> Self {
+        self.max_payload = bytes;
+        self
     }
 
     /// Frames dropped because the reader was too slow.
@@ -195,7 +210,8 @@ impl Reader {
             .header(CONTENT_BASE, base.as_str())
             .build(sdp);
         let deadline = Instant::now().checked_add(shared.config.setup_play_timeout);
-        Ok((Self { sub, base, egress: Egress::new(tracks), playing: false, deadline }, response))
+        let egress = Egress::new(tracks).with_max_payload(shared.config.max_payload);
+        Ok((Self { sub, base, egress, playing: false, deadline }, response))
     }
 
     /// When the session is dropped for not reaching `PLAY`.
@@ -240,7 +256,9 @@ impl Reader {
         if taken {
             return fail(StatusCode::BadRequest);
         }
-        let packetizer = Packetizer::new(track, payload_type(index, track), channels.0).with_rtcp_channel(channels.1);
+        let packetizer = Packetizer::new(track, payload_type(index, track), channels.0)
+            .with_rtcp_channel(channels.1)
+            .with_max_payload(self.egress.max_payload);
         let header = format!(
             "RTP/AVP/TCP;unicast;interleaved={}-{};ssrc={:08X};mode=play",
             channels.0,

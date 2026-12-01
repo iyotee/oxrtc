@@ -824,6 +824,18 @@ when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
 
+### The configuration and the media routes of P7 (D69)
+
+| File | What it does |
+|---|---|
+| `crates/api/src/config/preload.rs` | `preload:` (go2rtc's): name to query, read by `Want::from_query`; `App::start_with` hands it to `ApiState::hold_preloads`, which `Preloads::keep` runs as one task per entry (at most 8 asking at once, 2 s doubling to 60 s until held, ended by a release, a request or the stop). `PUT`/`DELETE /api/preload` write it back through `config_file::persist_preload` and `config_patch::patch_entry` (the streams' writer made generic over its section) |
+| `crates/api/src/config/timeouts.rs` | the API's four deadlines and the RTSP server's three, and `rtsp.pkt_size`; `ApiTimeouts::{request, slow}` are the router's `TimeoutLayer`s, `serve_limits` the listener's, `check` holds them against one another and against `hls.max_wait_seconds`; the RTSP server's `RtspServerConfig` takes the rest, and `Packetizer::with_max_payload` the size |
+| `crates/api/src/config/hls.rs`, `hls/window.rs` | `hls.segment_ms`, `hls.part_ms`, `hls.segment_count` become `HlsLimits::{segment, part, segments}`, which `hls::open` lays over the session's `Settings` (`Settings::cut_by`) |
+| `crates/api/src/config/filters.rs`, `crates/webrtc/src/{filters,names}.rs` | `webrtc.filters` and the forms of `webrtc.candidates`: `Filters` choose the addresses `host_candidates` finds and advertises and `LocalCandidates::networks` the transports; `Extras` sorts the entries into addresses, names (resolved at `bind` and by `resolve_loop` every 5 minutes) and `stun:` (expanded at each answer from the STUN servers' mapped addresses, `Shared::local_candidates`); `socket::bind_udp_in` takes the UDP port of `udp_ports` |
+| `crates/mp4/src/patch.rs`, `crates/api/src/mp4_picture.rs` | `stream.mp4`'s `rotate` and `scale`: the init segment walked as a box tree, the video track's `tkhd` matrix set, a `pasp` set or added (the boxes around it grow); the query's values read as go2rtc reads them, what it reads as nothing set aside and logged (`unread.rs`); and Safari's `301` to `stream.m3u8` |
+| `crates/mpegts/src/adts.rs`, `crates/api/src/aac.rs` | `stream.aac`: the headers HLS's MPEG-TS writes (`es.rs`), alone; a pooled subscription to the stream's AAC, else to the derived `ffmpeg:<stream>#audio=aac`, under `stream.mp4`'s slots |
+| `crates/ffmpeg/src/raw.rs`, `crates/api/src/y4m.rs`, `apps/oxrtc/src/backends.rs` | `stream.y4m`: `RawVideo` (the stills' stdin feed, one process a reader, 4 at once) behind the API's `RawVideo` trait, its chunks read by a body under slots of their own (4, 2 an address) |
+
 The viewer routes go2rtc resolves with `GetOrPatch` (`/api/ws`,
 `/api/frame.jpeg`, `/api/stream.mp4`) read their `src` through
 `streams::get_or_patch` (`Query::stream_or_patch`, `ws::conn::Context::stream`):

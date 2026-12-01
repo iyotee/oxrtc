@@ -20,13 +20,14 @@ use tracing::{info, warn};
 use crate::candidates::{LocalCandidates, host_candidates, offer_addresses};
 use crate::mismatch::not_matched;
 use crate::msid::{new_stream_id, one_stream};
+use crate::names::{Extras, REFRESH};
 use crate::negotiate::{negotiate, outputs, rtc_config};
 use crate::offer::{OfferedCodecs, parse_offer};
 use crate::payload::choose;
 use crate::registry::{Registry, Session, Via};
 use crate::resource::{Answered, ResourceError, new_resource_id, offer_ufrag};
 use crate::session;
-use crate::socket::{bind_udp, receive_loop};
+use crate::socket::{bind_udp_in, receive_loop};
 use crate::tcp::TcpEgress;
 use crate::turn::servers::{IceServer, IceServers, IceSummary};
 use crate::{WebRtcConfig, WhepError};
@@ -56,14 +57,43 @@ pub(crate) struct Shared {
     pub(crate) cancel: CancellationToken,
     pub(crate) ice: IceServers,
     pub(crate) tcp: Option<Arc<TcpEgress>>,
+    /// `webrtc.candidates` by kind: addresses, names, `stun:`.
+    extras: Extras,
+    /// The names of `extras` as they resolved last, as `ip:port`.
+    resolved: Mutex<Vec<String>>,
 }
 
 impl Shared {
     /// The candidates an answer offers now.
     fn local_candidates(&self) -> LocalCandidates {
-        let host = host_candidates(self.local, &self.config.candidates);
+        let mapped = self.ice.reflexive();
+        let mut written = self.extras.addresses.clone();
+        written.extend(self.resolved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned());
+        // go2rtc's `stun:8555`: the public address of the STUN servers, at the port written.
+        for port in &self.extras.stun {
+            for ip in mapped
+                .iter()
+                .map(SocketAddr::ip)
+                .filter(|ip| !ip.is_loopback())
+                .collect::<std::collections::BTreeSet<_>>()
+            {
+                written.push(SocketAddr::new(ip, port.unwrap_or(self.local.port())).to_string());
+            }
+        }
+        let host = host_candidates(self.local, &written, &self.config.filters);
         let tcp = self.tcp.as_ref().map(|t| t.local_addr().port());
-        LocalCandidates::gather(host, tcp, &self.ice.reflexive(), self.ice.relayed())
+        LocalCandidates::gather(host, tcp, &mapped, self.ice.relayed()).networks(&self.config.filters)
+    }
+
+    /// Resolves the names of `webrtc.candidates` again.
+    async fn resolve_names(&self) {
+        if self.extras.names.is_empty() {
+            return;
+        }
+        let found = crate::names::resolve(&self.extras.names, self.local.port()).await;
+        let mut resolved = self.resolved.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::names::report(&resolved, &found);
+        *resolved = found;
     }
 }
 
@@ -90,7 +120,7 @@ impl WebRtcServer {
     /// starts the receive loops and the ICE servers' tasks, which stop (and
     /// every session with them) when `cancel` fires.
     pub async fn bind(config: WebRtcConfig, cancel: CancellationToken) -> io::Result<Self> {
-        let socket = Arc::new(bind_udp(config.listen)?);
+        let socket = Arc::new(bind_udp_in(config.listen, config.filters.udp_ports)?);
         let local = socket.local_addr()?;
         let crypto = Arc::new(str0m::crypto::from_feature_flags());
         let cert = crypto
@@ -116,6 +146,10 @@ impl WebRtcServer {
         // A child: dropping the server stops it without cancelling the caller.
         let stop = cancel.child_token();
         let ice = IceServers::new(&config.ice_servers, &stop);
+        let extras = Extras::of(&config.candidates);
+        if !extras.stun.is_empty() && !config.ice_servers.iter().any(|s| s.urls.iter().any(|u| u.starts_with("stun"))) {
+            warn!("webrtc.candidates has a stun: candidate and webrtc.ice_servers no STUN server: it is left out");
+        }
         let shared = Arc::new(Shared {
             socket,
             local,
@@ -128,7 +162,15 @@ impl WebRtcServer {
             cancel: stop,
             ice,
             tcp: tcp.as_ref().map(|(egress, _)| egress.clone()),
+            extras,
+            resolved: Mutex::new(Vec::new()),
         });
+        // The names are resolved before the first offer is answered, and again
+        // every five minutes: an address that changes (dynamic DNS) is followed.
+        shared.resolve_names().await;
+        if !shared.extras.names.is_empty() {
+            tokio::spawn(resolve_loop(Arc::downgrade(&shared), shared.cancel.clone()));
+        }
         tokio::spawn(receive_loop(shared.clone()));
         if let Some((egress, listener)) = tcp {
             let weak = Arc::downgrade(&shared);
@@ -307,6 +349,18 @@ impl WebRtcServer {
     /// its consumer has left the stream.
     pub async fn close(&self, id: &str) -> Result<(), ResourceError> {
         self.shared.close_resource(id).await
+    }
+}
+
+/// Resolves the names of `webrtc.candidates` every [`REFRESH`] until the server stops.
+async fn resolve_loop(shared: std::sync::Weak<Shared>, cancel: CancellationToken) {
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            () = tokio::time::sleep(REFRESH) => {}
+        }
+        let Some(shared) = shared.upgrade() else { return };
+        shared.resolve_names().await;
     }
 }
 

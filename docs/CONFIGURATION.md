@@ -110,6 +110,10 @@ log:
 | `api.allow_exit` | true/false | `false` | | `POST /api/exit?code=N` answers and the process ends with `N` |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
+| `api.head_timeout_seconds` | seconds | `10` | 1 to 300 | a request's head (its line and headers) must arrive within this long of its first byte, or its connection is closed: a client that trickles bytes cannot hold a connection. MediaMTX's `readTimeout` is 10 s too; go2rtc has none |
+| `api.idle_timeout_seconds` | seconds | `75` | 6 to 3600, and over `api.slow_request_timeout_seconds` | a connection that neither reads nor writes for this long is closed; longer than the slowest request, so that a request waiting for its answer is never cut |
+| `api.request_timeout_seconds` | seconds | `10` | 1 to 300 | the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one |
+| `api.slow_request_timeout_seconds` | seconds | `60` | 5 to 600, at least `api.request_timeout_seconds`, over `hls.max_wait_seconds` | the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads |
 
 ```yaml
 api:
@@ -137,6 +141,10 @@ api:
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | RTSP connections one address holds; the server holds 256 in all |
 | `rtsp.queue_max_mib` | MiB | `32` | 1 to 4096 | what one RTSP reader's queue holds (a recorder's: it loses nothing while it pauses within this) |
 | `rtsp.queue_max_seconds` | seconds | `10` | 1 to 3600 | how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so |
+| `rtsp.pkt_size` | bytes | `1200` | 188 to 1460 | the largest RTP payload a reader's packets carry, for every codec: a picture's NAL units fragment (FU-A), sound and JPEG split at it. go2rtc's key (it applies it to H.264 and H.265 only, and not at all unless given); 1200 fits a 1500-byte link with room for a tunnel, 1460 fills an Ethernet frame |
+| `rtsp.request_timeout_seconds` | seconds | `10` | 1 to 3600 | one message (a request, an interleaved frame) must arrive within this long of its first byte (`408`): a peer that trickles one cannot hold its connection to the size limit. MediaMTX's `readTimeout` is 10 s |
+| `rtsp.session_timeout_seconds` | seconds | `60` | 1 to 3600 | a connection that sends nothing (no request, no RTCP report) for this long is closed; MediaMTX's `rtspSessionTimeout` is 60 s |
+| `rtsp.setup_play_timeout_seconds` | seconds | `5` | 1 to 3600 | the longest between `DESCRIBE` or `SETUP` and `PLAY` (or `ANNOUNCE` and `RECORD`) before the session is dropped |
 
 A reader that shows what it reads rather than recording it says
 `?queue=live` in its URL and gets the live budget (`webrtc.queue_*`) instead
@@ -156,9 +164,15 @@ rtsp:
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
 | `webrtc.listen` | address | `:8555` | an address | the UDP port every WebRTC session shares, and a TCP listener on the same port for ICE over TCP (a TCP port that cannot be bound is warned about, and only TCP is lost) |
-| `webrtc.candidates` | list of strings | none | `"ip"` or `"ip:port"` | addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`"203.0.113.5:8555"`). A name or go2rtc's `stun:` form is warned about and left out |
+| `webrtc.candidates` | list of strings | none | at most 32 of at most 255 bytes: `"ip"`, `"ip:port"`, `"name:port"`, `"stun:port"` | addresses the answers advertise besides the machine's own, as go2rtc's: a public address, or one a NAT forwards (`"203.0.113.5:8555"`); a name (`"home.duckdns.org:8555"`), resolved at start and again every 5 minutes, at most 8 of them, the first IPv4 address of each; go2rtc's `"stun:8555"`, the public address the STUN servers of `webrtc.ice_servers` see, with the port written (a STUN server is needed: none is used by default). The order is the priority |
+| `webrtc.filters.candidates` | list of IP addresses | none | at most 32 | which of the addresses found on the machine are advertised (loopback included); `[]` advertises none of them; the entries of `webrtc.candidates` are never filtered by it |
+| `webrtc.filters.loopback` | true/false | on | | `false` leaves 127.0.0.1 (and `::1`) out; go2rtc's is off unless asked, but a viewer on the same machine needs it, so here it is on |
+| `webrtc.filters.networks` | list | none | `udp4`, `udp6`, `tcp4`, `tcp6` | the transports and families advertised, for the addresses written too (go2rtc filters only the ones found) |
+| `webrtc.filters.interfaces` | list of names | none | at most 32 names | where a `listen` with no address (`":8555"`) looks for addresses: these interfaces only |
+| `webrtc.filters.ips` | list of IP addresses | none | at most 32 | the addresses a `listen` with no address takes: these only |
+| `webrtc.filters.udp_ports` | `[first, last]` | none | two ports, first at most last | the range the UDP port is taken from when `webrtc.listen` has port 0, the first free one from a random start. go2rtc takes a random port of it for each connection; one shared socket has no use for that, and a `listen` with a port ignores it |
 | `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs |
-| `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]` | the server's URLs (port 3478 by default). `turns:` and `stuns:` (TLS) are said at start and not used |
+| `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]`, `turns:host[:port]` | the server's URLs (port 3478 by default, 5349 for `turns:`). `turns:` (R43, RFC 7065) is TURN over TLS on one TCP connection, for a network that lets only TLS through (443 or 5349): the server's certificate must be one the system trusts and carry the URL's name; a TURN server with a certificate of its own is not served yet. `stuns:` is said at start and not used (a reflexive address learned over TCP is not the UDP one a peer reaches) |
 | `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |
 | `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
@@ -202,6 +216,28 @@ streams:
     - "ffmpeg:garden#audio=opus"
   webcam: "http://192.168.1.50/mjpg/video.mjpg"
   garden_alias: "stream:garden?video"
+```
+
+## `preload:` - streams held from the start
+
+go2rtc's section (1.9.11), read as it does: a stream's name and the query that
+says which tracks are held. A camera that takes a long time to answer then has
+its session open before the first viewer asks.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `preload.<name>` | string | empty (every track) | a stream's name of 1 to 128 bytes; a query of at most 256 bytes; at most 1024 entries | the query of `PUT /api/preload`: `video`, `audio`, `video=h264&audio=opus`; empty is video and audio, any codec. The hold is made once the servers are up, in the background; a stream that is not there yet or whose camera does not answer is asked again after 2 s, doubling to 60 s, until it holds (go2rtc asks once and logs the failure); a request for the same stream, or `DELETE /api/preload`, ends the asking |
+
+`PUT /api/preload?src=<name>` and `DELETE` write the entry into this section
+when `api.allow_config_write` is on and the server runs from a file, as
+go2rtc's do (the query as Go encodes it, `audio=opus&video=`, every other line
+of the file kept), so that the next start holds it again.
+
+```yaml
+preload:
+  driveway:                      # video and audio, any codec
+  garden: "video"                # the picture alone
+  porch: "video=h264&audio=opus"
 ```
 
 ## `ffmpeg:` - FFmpeg and its templates
@@ -294,12 +330,18 @@ reads a file that carries one unchanged.
 | `hls.max_waiting_per_ip` | count | `32` | 1 and up | the same from one address |
 | `hls.max_wait_seconds` | seconds | `30` | 1 to 55 | the longest a request waits, whatever the segments' length (under the 60 s deadline of the slow routes) |
 | `hls.idle_seconds` | seconds | `5` | 1 to 3600 | a session no request has touched for this long ends, or after three of its longest segments when that is longer |
+| `hls.segment_ms` | milliseconds | `1000` | 200 to 10000 | how long a segment runs before the next keyframe closes it (MediaMTX's `hlsSegmentDuration`, also 1 s): a camera whose keyframes come every 6 s has 6 s segments whatever the key says, and a segment that meets no keyframe is cut at 30 s. Shorter segments start a player sooner and cost it more requests |
+| `hls.part_ms` | milliseconds | `100` | 20 to 1000, at most `hls.segment_ms` | a part's target length (Low-Latency HLS; MediaMTX's `hlsPartDuration` is 200 ms, which with its hold-back played hls.js 0.5 s behind the camera against 0.29 s at 100 ms, D47): a part closes before the frame that would take it past this, and a frame longer than it is a part alone |
+| `hls.segment_count` | count | `7` | 3 to 30 | segments a playlist lists at most (MediaMTX's `hlsSegmentCount`, 7: it takes 3 at least, 7 in its Low-Latency variant), also bounded by the session's share of `api.output_memory`, which drops the oldest first, two being kept whatever the share |
 
 ```yaml
 hls:
   max_sessions: 16
   max_sessions_per_ip: 4
   idle_seconds: 10
+  segment_ms: 2000               # longer segments, fewer requests
+  part_ms: 200
+  segment_count: 5
 ```
 
 ## `log:`
@@ -324,8 +366,6 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `api.unix_listen` | no Unix socket |
 | `api.allow_paths` | the `api.allow_*` switches instead, each route that changes the server off until the file allows it |
 | `rtsp.default_query` | a reader with no query gets every track; give the query in the URL (`?video&audio`) |
-| `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
-| `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
 | `log.<module>`, `log.format`, `log.output` | one level for the whole server, standard output only |
-| `preload:`, `publish:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
+| `publish:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each) |

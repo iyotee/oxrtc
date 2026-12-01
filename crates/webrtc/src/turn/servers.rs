@@ -74,8 +74,8 @@ impl Wanted {
             for (index, raw) in server.urls.iter().enumerate() {
                 let url = match parse(raw) {
                     Ok(url) => url,
-                    // A valid URL of a transport not supported (`turns:`, TLS
-                    // to the server): said, not warned.
+                    // A valid URL of a transport not supported (`stuns:`, TLS
+                    // to a STUN server): said, not warned.
                     Err(reason @ UrlError::Secure(_)) => {
                         info!(entry, url = index, %reason, "webrtc.ice_servers: URL not used");
                         continue;

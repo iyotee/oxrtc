@@ -423,6 +423,30 @@ file after `S` seconds of media; `filename=F` makes it a download;
 source sets a stream as `/api/ws` does. `500` when no source opens or no
 codec matches; `503` past the response bounds.
 
+`rotate=90|180|270` turns the picture and `scale=<x>:<y>` sets its pixel
+aspect ratio, both written in the init segment as go2rtc writes them (the
+media is untouched; Safari ignores the turn, Firefox the ratio; a value that
+is none of those is set aside and logged). A Safari `User-Agent` (`Safari/`
+and no `Chrome/`) with no `duration` is answered `301` to
+`stream.m3u8?<the query>` (and `&mp4` when it has none), as go2rtc does.
+
+### `GET /api/stream.aac`
+
+The stream's AAC sound as ADTS over a chunked body (`audio/aac`), for
+`ffplay`, VLC or a speaker. The stream's own AAC when a source has it, else
+one shared FFmpeg encode of its sound (go2rtc answers `500 codecs not
+matched`). `500` when there is no sound; `503` past the response bounds.
+
+### `GET /api/stream.y4m`
+
+The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
+for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
+it for each reader (go2rtc serves it only from a source that is raw already,
+`ffmpeg:camera#raw`): four at once, two an address, `503` past them, so
+that decoded video (a 1080p picture at 25 a second is 78 MB/s) cannot take
+the machine. `width`, `height` and `rotate` shape it as `frame.jpeg`'s do.
+`500` when the stream has no picture or FFmpeg cannot read it.
+
 ### `GET /api/stream.mjpeg`
 
 Motion JPEG for an `<img src>`: `multipart/x-mixed-replace; boundary=frame`,

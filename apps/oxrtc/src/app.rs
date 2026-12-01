@@ -9,7 +9,7 @@ use std::time::Duration;
 use oxrtc_api::config::{Config, QueueLimits};
 use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
-use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, Stills};
+use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, RawVideo, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{ReadAuth, RtspServer, RtspServerConfig};
@@ -17,7 +17,7 @@ use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{Answerer, LateFactory, ServerTarget, Snapshots, WavBodies, ice_servers};
+use crate::backends::{Answerer, LateFactory, RawY4m, ServerTarget, Snapshots, WavBodies, ice_servers};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -124,6 +124,10 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // What the transcodes' FFmpeg waits on its input: a transcode's
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
+        request_timeout: seconds(config.rtsp.request_timeout_seconds, defaults.request_timeout),
+        session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
+        setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),
+        max_payload: config.rtsp.pkt_size.unwrap_or(defaults.max_payload),
         ..defaults
     }
 }
@@ -135,11 +139,28 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
     WebRtcConfig {
         listen,
         candidates: config.webrtc.candidates.clone(),
+        filters: webrtc_filters(&config.webrtc.filters),
         ice_servers: ice_servers(&config.webrtc.ice_servers),
         max_sessions: config.webrtc.max_sessions.unwrap_or(defaults.max_sessions),
         max_sessions_per_ip: config.webrtc.max_sessions_per_ip.unwrap_or(defaults.max_sessions_per_ip),
         playout: playout(config, defaults.playout),
         ..defaults
+    }
+}
+
+/// `webrtc.filters` as the WebRTC server takes them: the parser has checked every
+/// address and network, so what does not read is left out.
+fn webrtc_filters(filters: &oxrtc_api::config::WebRtcFilters) -> oxrtc_webrtc::Filters {
+    oxrtc_webrtc::Filters {
+        candidates: filters.candidates.clone(),
+        loopback: filters.loopback,
+        networks: filters
+            .networks
+            .as_ref()
+            .map(|list| list.iter().filter_map(|name| oxrtc_webrtc::Network::parse(name)).collect()),
+        interfaces: filters.interfaces.clone(),
+        ips: filters.ips.clone(),
+        udp_ports: filters.udp_ports,
     }
 }
 
@@ -154,6 +175,11 @@ fn playout(config: &Config, defaults: oxrtc_webrtc::Playout) -> oxrtc_webrtc::Pl
     };
     let sound_lag = config.webrtc.sound_lag_ms.map_or(defaults.sound_lag, std::time::Duration::from_millis);
     oxrtc_webrtc::Playout { lip_sync: config.webrtc.lip_sync, sound_late_max: late, sound_lag, ..defaults }
+}
+
+/// A whole number of seconds over a default.
+fn seconds(configured: Option<usize>, default: Duration) -> Duration {
+    configured.map_or(default, |s| Duration::from_secs(s as u64))
 }
 
 /// A MiB count in bytes (the parser bounds it: `config::MAX_MIB`).
@@ -192,10 +218,10 @@ fn hub_limits(config: &Config) -> Limits {
 /// The API listener's bounds.
 fn serve_limits(config: &Config) -> ServeLimits {
     let defaults = ServeLimits::default();
-    ServeLimits {
+    config.api.timeouts.serve_limits(ServeLimits {
         max_connections_per_ip: config.api.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         ..defaults
-    }
+    })
 }
 
 fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
@@ -284,10 +310,12 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_webrtc(Arc::new(Answerer(webrtc.clone())))
+            .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
-            .with_hls_limits(config.hls.limits());
+            .with_hls_limits(config.hls.limits())
+            .with_timeouts(config.api.timeouts);
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
@@ -320,6 +348,12 @@ impl App {
         });
         tracing::info!(addr = %addrs.api, "api: listen");
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
+        // go2rtc's `preload:`: the streams held from the start, once the API
+        // that answers for them is served.
+        if !config.preload.is_empty() {
+            tracing::info!(preload = config.preload.len(), "preload: configured");
+            api.hold_preloads(config.preload.clone(), &cancel);
+        }
         // The WebRTC server logs its own "webrtc listening" line.
 
         Ok(Self { hub, api, webrtc, cancel, tasks, addrs })

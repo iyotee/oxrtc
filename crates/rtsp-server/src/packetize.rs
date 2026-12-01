@@ -27,8 +27,13 @@ use tokio::time::Instant;
 use crate::jpeg;
 use crate::wire::interleaved_header;
 
-/// Largest RTP payload: fits a 1500-byte MTU with room for tunnels.
+/// Largest RTP payload by default: fits a 1500-byte MTU with room for tunnels.
 pub(crate) const MAX_PAYLOAD: usize = 1200;
+/// The smallest `rtsp.pkt_size` that carries every codec (a JPEG's first
+/// fragment with its tables and a fragmented NAL's headers fit).
+pub const MIN_PKT_SIZE: usize = 188;
+/// The largest: an Ethernet frame less its IP, UDP and RTP headers.
+pub const MAX_PKT_SIZE: usize = 1460;
 
 const RTP_HEADER: usize = 12;
 const FU_A: u8 = 28;
@@ -71,9 +76,18 @@ pub(crate) struct Packetizer {
     first: Option<(i64, SystemTime)>,
     /// A JPEG that RTP/JPEG cannot carry was refused and said so (once).
     jpeg_refusal_logged: bool,
+    /// Largest RTP payload ([`MAX_PAYLOAD`] unless `rtsp.pkt_size` says).
+    max_payload: usize,
 }
 
 impl Packetizer {
+    /// The same with RTP payloads of at most `bytes`, held to
+    /// [`MIN_PKT_SIZE`] to [`MAX_PKT_SIZE`] (`rtsp.pkt_size`, go2rtc's key).
+    pub(crate) fn with_max_payload(mut self, bytes: usize) -> Self {
+        self.max_payload = bytes.clamp(MIN_PKT_SIZE, MAX_PKT_SIZE);
+        self
+    }
+
     /// A packetizer sending on interleaved `channel` (RTCP on `channel + 1`),
     /// with a random SSRC, sequence start and timestamp offset.
     pub(crate) fn new(track: &TrackInfo, payload_type: u8, channel: u8) -> Self {
@@ -98,6 +112,7 @@ impl Packetizer {
             last_pts: 0,
             first: None,
             jpeg_refusal_logged: false,
+            max_payload: MAX_PAYLOAD,
         }
     }
 
@@ -213,7 +228,7 @@ impl Packetizer {
     }
 
     fn nal(&mut self, nal: &[u8], ts: u32, last: bool, out: &mut BytesMut) -> usize {
-        if nal.len() <= MAX_PAYLOAD {
+        if nal.len() <= self.max_payload {
             return usize::from(self.packet(out, ts, last, &[nal]));
         }
         // Fragmentation: the NAL header is replaced by the FU indicator/header.
@@ -228,7 +243,7 @@ impl Packetizer {
             },
         };
         let Some((&fu_type, indicator)) = prefix.split_last() else { return 0 };
-        let chunk = MAX_PAYLOAD - prefix.len();
+        let chunk = self.max_payload.saturating_sub(prefix.len()).max(1);
         let pieces = body.len().div_ceil(chunk);
         let mut written = 0;
         for (index, piece) in body.chunks(chunk).enumerate() {
@@ -260,7 +275,7 @@ impl Packetizer {
             }
         };
         let mut written = 0;
-        for fragment in jpeg.fragments(MAX_PAYLOAD) {
+        for fragment in jpeg.fragments(self.max_payload) {
             written += usize::from(self.packet(out, ts, fragment.last, &[fragment.header(), fragment.data]));
         }
         written
@@ -277,7 +292,7 @@ impl Packetizer {
     }
 
     fn samples(&mut self, data: &[u8], ts: u32, out: &mut BytesMut) -> usize {
-        let chunk = (MAX_PAYLOAD / self.sample_bytes).max(1) * self.sample_bytes;
+        let chunk = (self.max_payload / self.sample_bytes).max(1) * self.sample_bytes;
         let mut written = 0;
         let mut offset = 0u32;
         for piece in data.chunks(chunk) {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
-use oxrtc_core::{BoxFuture, Start, Stream};
+use oxrtc_core::{BoxFuture, ConsumerTag, Start, Stream};
 use thiserror::Error;
 
 use crate::config::IceServer;
@@ -103,6 +103,39 @@ pub trait Snapshotter: Send + Sync + 'static {
     /// the call (`frame.jpeg?start=next`), up to one group of pictures later.
     fn jpeg(&self, stream: Arc<Stream>, shape: Shape, start: Start)
     -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
+}
+
+/// Produces a stream's picture as raw video (`GET /api/stream.y4m`).
+pub trait RawVideo: Send + Sync + 'static {
+    /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read
+    /// through `tag`'s subscription; resolves once the file's first bytes
+    /// are there, and ends with the chunks (dropping them ends the process).
+    fn y4m(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        tag: ConsumerTag,
+    ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>>;
+}
+
+/// The chunks of a raw file as they are made.
+pub trait RawChunks: Send {
+    /// The next chunk; `None` once the file has ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<Bytes>>;
+}
+
+/// Why no raw video was produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RawVideoError {
+    /// The stream has no picture to give (`500`).
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// As many raw readers as the server allows are running (`503`).
+    #[error("too many raw readers")]
+    Busy,
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
 }
 
 /// Why no picture was produced.

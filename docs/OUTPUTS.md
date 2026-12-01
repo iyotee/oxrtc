@@ -118,6 +118,9 @@ stream an empty body). `frame.jpeg` takes `width`, `height`, `rotate` and
 gets `401`: put the image behind the site's own server, or a reverse proxy
 that adds the credential.
 
+`stream.aac` is a stream's sound as ADTS, `stream.y4m` its picture as raw YUV4MPEG2 (a vision pipeline's input;
+at most four readers decode at once) - see [API.md](API.md).
+
 ## HLS and Low-Latency HLS
 
     ffplay "http://admin:change-me@127.0.0.1:1984/api/stream.m3u8?src=garden"

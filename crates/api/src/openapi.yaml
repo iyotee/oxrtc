@@ -515,9 +515,12 @@ paths:
         - { $ref: "#/components/parameters/audio" }
         - { name: duration, in: query, schema: { type: integer } }
         - { name: filename, in: query, schema: { type: string } }
+        - { name: rotate, in: query, description: "Turns the picture by writing the video track's matrix in the init segment (go2rtc's)", schema: { type: integer, enum: [0, 90, 180, 270] } }
+        - { name: scale, in: query, description: "The pixel aspect ratio, x:y, written in the init segment (go2rtc's)", schema: { type: string, example: "4:3" } }
         - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { video/mp4: {} } }
+        "301": { description: "Safari's user agent, with no duration, is sent to stream.m3u8 with the same query (and mp4 when it has none), as go2rtc does" }
 
   /api/stream.mjpeg:
     get:
@@ -526,6 +529,26 @@ paths:
       parameters: [{ $ref: "#/components/parameters/src" }]
       responses:
         "200": { description: OK, content: { multipart/x-mixed-replace: {} } }
+
+  /api/stream.y4m:
+    get:
+      tags: [Media]
+      summary: The stream's picture as raw video, YUV4MPEG2, chunked (decoded by one FFmpeg per reader; go2rtc's needs a source that is raw already)
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: width, in: query, schema: { type: integer } }
+        - { name: height, in: query, schema: { type: integer } }
+        - { name: rotate, in: query, schema: { type: integer, enum: [0, 90, 180, 270, -90] } }
+      responses:
+        "200": { description: OK, content: { video/x-yuv4mpeg: {} } }
+
+  /api/stream.aac:
+    get:
+      tags: [Media]
+      summary: The stream's AAC sound as ADTS, chunked (go2rtc's; a stream with no AAC source is encoded by one shared FFmpeg, which go2rtc does not)
+      parameters: [{ $ref: "#/components/parameters/src" }]
+      responses:
+        "200": { description: OK, content: { audio/aac: {} } }
 
   /api/stream.m3u8:
     get:

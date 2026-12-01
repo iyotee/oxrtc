@@ -121,6 +121,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("webrtc:\n  ice_servers:\n    - {literal}:\n")).is_empty() {
             keys.insert(format!("webrtc.ice_servers[].{literal}"));
         }
+        if warnings(&format!("webrtc:\n  filters:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("webrtc.filters.{literal}"));
+        }
         // Every key of `ffmpeg:` is accepted: the ones that are not a
         // template are the parser's own.
         let (parsed, said) = parse(&format!("ffmpeg:\n  {literal}:\n")).unwrap();
@@ -129,11 +132,13 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
             keys.insert(format!("ffmpeg.{literal}"));
         }
     }
+    // `filters` holds keys of its own, each documented: it is no key itself.
+    keys.remove("webrtc.filters");
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template.
-const ANY_NAME: [&str; 2] = ["streams.<name>", "ffmpeg.<name>"];
+/// The rows that stand for any name: a stream, a preload, a template.
+const ANY_NAME: [&str; 3] = ["streams.<name>", "preload.<name>", "ffmpeg.<name>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -155,7 +160,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 7, "{sections:?}");
+    assert_eq!(sections.len(), 8, "{sections:?}");
 }
 
 #[test]
@@ -177,6 +182,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let ffmpeg = oxrtc_ffmpeg::FfmpegConfig::default();
     let api = ApiConfig::default();
     let rtsp = RtspSection::default();
+    let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
@@ -217,6 +223,12 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.ice_servers", None),
         ("webrtc.ice_servers[].username", None),
         ("webrtc.ice_servers[].credential", None),
+        ("webrtc.filters.candidates", None),
+        ("webrtc.filters.loopback", None),
+        ("webrtc.filters.networks", None),
+        ("webrtc.filters.interfaces", None),
+        ("webrtc.filters.ips", None),
+        ("webrtc.filters.udp_ports", None),
         ("webrtc.max_sessions", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS)),
         ("webrtc.max_sessions_per_ip", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP)),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
@@ -234,7 +246,18 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.max_waiting", s(&hls.max_waiting)),
         ("hls.max_waiting_per_ip", s(&hls.max_waiting_per_ip)),
         ("hls.max_wait_seconds", s(&hls.max_wait.as_secs())),
+        ("api.head_timeout_seconds", s(&oxrtc_api::HEAD_TIMEOUT.as_secs())),
+        ("api.idle_timeout_seconds", s(&oxrtc_api::IDLE_TIMEOUT.as_secs())),
+        ("api.request_timeout_seconds", s(&oxrtc_api::QUICK_TIMEOUT.as_secs())),
+        ("api.slow_request_timeout_seconds", s(&oxrtc_api::SLOW_TIMEOUT.as_secs())),
+        ("rtsp.pkt_size", s(&rtsp_server.max_payload)),
+        ("rtsp.request_timeout_seconds", s(&rtsp_server.request_timeout.as_secs())),
+        ("rtsp.session_timeout_seconds", s(&rtsp_server.session_timeout.as_secs())),
+        ("rtsp.setup_play_timeout_seconds", s(&rtsp_server.setup_play_timeout.as_secs())),
         ("hls.idle_seconds", s(&hls.idle.as_secs())),
+        ("hls.segment_ms", s(&hls.segment.as_millis())),
+        ("hls.part_ms", s(&hls.part.as_millis())),
+        ("hls.segment_count", s(&hls.segments)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
     ])
 }

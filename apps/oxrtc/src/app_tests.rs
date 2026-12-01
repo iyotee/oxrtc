@@ -160,3 +160,40 @@ fn the_h264_transcode_is_sized_by_the_camera_s_picture() {
     assert_eq!(h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))), "ffmpeg:cam#video=h264");
     assert_eq!(h264_transcode_source("cam", None), "ffmpeg:cam#video=h264");
 }
+
+/// The RTSP server's deadlines and `rtsp.pkt_size` (P7), and the API's, reach
+/// their servers; the bounds the file's parser holds are the servers' own.
+#[test]
+fn the_deadlines_and_the_payload_size_reach_the_servers() {
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let unset = rtsp_config(&Config::default(), addr);
+    let defaults = oxrtc_rtsp_server::RtspServerConfig::default();
+    assert_eq!(
+        (unset.request_timeout, unset.session_timeout, unset.setup_play_timeout, unset.max_payload),
+        (defaults.request_timeout, defaults.session_timeout, defaults.setup_play_timeout, defaults.max_payload)
+    );
+    let (set, _) = oxrtc_api::config::parse(
+        "rtsp:
+  request_timeout_seconds: 4
+  session_timeout_seconds: 90
+  setup_play_timeout_seconds: 2
+  pkt_size: 1400
+api:
+  head_timeout_seconds: 3
+  idle_timeout_seconds: 100
+",
+    )
+    .unwrap();
+    let rtsp = rtsp_config(&set, addr);
+    assert_eq!(
+        (rtsp.request_timeout, rtsp.session_timeout, rtsp.setup_play_timeout, rtsp.max_payload),
+        (Duration::from_secs(4), Duration::from_secs(90), Duration::from_secs(2), 1400)
+    );
+    let serve = serve_limits(&set);
+    assert_eq!((serve.head_timeout, serve.idle_timeout), (Duration::from_secs(3), Duration::from_secs(100)));
+    // The parser's bounds are the RTSP server's.
+    assert_eq!(oxrtc_api::config::MIN_PKT_SIZE, oxrtc_rtsp_server::MIN_PKT_SIZE);
+    assert_eq!(oxrtc_api::config::MAX_PKT_SIZE, oxrtc_rtsp_server::MAX_PKT_SIZE);
+    assert_eq!(defaults.max_payload, 1200);
+}

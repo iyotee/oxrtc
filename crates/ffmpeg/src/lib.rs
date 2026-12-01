@@ -30,6 +30,7 @@ mod driver;
 mod limiter;
 mod native;
 mod process;
+mod raw;
 mod relay;
 mod spawner;
 pub mod split;
@@ -47,6 +48,7 @@ use oxrtc_core::ProducerSink;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};
+pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 

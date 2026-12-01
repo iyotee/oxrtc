@@ -47,7 +47,7 @@ use oxrtc_core::{CancellationToken, Start};
 use tokio::time::Instant;
 
 use crate::ApiState;
-use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, Query, Reply, text};
+use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, Query, Reply, text};
 use crate::unread::{Ignored, Route, whole};
 
 /// Most pictures the cache keeps, every stream and shape together.
@@ -239,7 +239,7 @@ fn answer(jpeg: Bytes) -> axum::response::Response {
         .into_response()
 }
 
-/// `GET /api/frame.jpeg`. Its deadline is its own: [`QUICK_TIMEOUT`] for the
+/// `GET /api/frame.jpeg`. Its deadline is its own: [`crate::QUICK_TIMEOUT`] for the
 /// latest keyframe, as for every quick route; with `start=next`, the wait for
 /// the next keyframe ([`crate::Mp4Limits::frame_timeout`]) and as much again
 /// to encode it.
@@ -266,7 +266,8 @@ pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) 
     } else {
         None
     };
-    let deadline = if next { state.mp4_limits.frame_timeout + QUICK_TIMEOUT } else { QUICK_TIMEOUT };
+    let quick = state.timeouts.request();
+    let deadline = if next { state.mp4_limits.frame_timeout + quick } else { quick };
     let shutdown =
         request.extensions().get::<crate::ws::Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
     let made = tokio::select! {

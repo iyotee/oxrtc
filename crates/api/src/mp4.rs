@@ -43,7 +43,7 @@ use crate::fmp4::{Feed, Step, Wish};
 use crate::listener::PeerAddr;
 use crate::routes::{Fail, Query, Reply, text};
 use crate::slots::{Slot, Slots};
-use crate::unread::{Ignored, Route, mp4_not_done, whole};
+use crate::unread::{Ignored, Route, whole};
 use crate::ws::Shutdown;
 
 /// go2rtc's name for these consumers, which `/api/streams` lists.
@@ -290,11 +290,17 @@ fn failed(name: &str, what: &str, reason: &str) -> Fail {
 /// `GET /api/stream.mp4`.
 pub(crate) async fn stream_mp4(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let asked = asked(&state, &request, &query, true)?;
     let raw = request.uri().query().unwrap_or_default();
+    // Safari plays no progressive MP4: go2rtc sends it to HLS (D69).
+    if let Some(redirect) = crate::mp4_picture::safari_redirect(request.headers(), raw, &query) {
+        return Ok(redirect);
+    }
+    let asked = asked(&state, &request, &query, true)?;
     let wish = stream_wish(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
     let (until, ignored) = duration(query.first("duration"));
-    let ignored: Vec<Ignored> = ignored.into_iter().chain(mp4_not_done(&query)).collect();
+    // `rotate` and `scale` patch the init segment, as go2rtc does (D69).
+    let (retouch, unread) = crate::mp4_picture::Retouch::of(&query);
+    let ignored: Vec<Ignored> = ignored.into_iter().chain(unread).collect();
     let slot = slot(&state, asked.remote)?;
     let name = asked.stream.name().to_owned();
     state.unread.report(Route::StreamMp4, &name, &ignored);
@@ -304,7 +310,7 @@ pub(crate) async fn stream_mp4(State(state): State<ApiState>, request: Request) 
     tracing::debug!(stream = %name, %mime, "api: stream.mp4 started");
     let mut body = Progressive {
         feed,
-        queued: VecDeque::from([init]),
+        queued: VecDeque::from([retouch.apply(init)]),
         until,
         ends_at: None,
         silence: state.mp4_limits.silence,
