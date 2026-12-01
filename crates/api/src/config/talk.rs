@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
-use oxrtc_core::talk::{TalkLimits, TalkTakeover};
 use oxrtc_core::QueueBudget;
+use oxrtc_core::talk::{TalkLimits, TalkTakeover};
 use serde_norway::Value;
 
 use super::ConfigError;
