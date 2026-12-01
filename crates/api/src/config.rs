@@ -6,18 +6,21 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+mod check;
 mod hls;
+mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
 mod yaml;
 
+pub use check::{validate, validate_file};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
+pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 
@@ -416,12 +419,7 @@ impl fmt::Debug for Config {
 /// Reads and parses a configuration file. Warnings about unknown keys are
 /// logged (they never hold a value, only a key name).
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let io = |source| ConfigError::Io { path: path.to_owned(), source };
-    let file = std::fs::File::open(path).map_err(io)?;
-    let mut text = String::new();
-    let cap = u64::try_from(MAX_CONFIG_BYTES).unwrap_or(u64::MAX).saturating_add(1);
-    file.take(cap).read_to_string(&mut text).map_err(io)?;
-    let (config, warnings) = parse(&text)?;
+    let (config, warnings) = parse(&layers::read_text(path)?)?;
     for warning in warnings {
         tracing::warn!("config: {warning}");
     }

@@ -1,18 +1,21 @@
-//! `oxrtc -config <path>`: the media gateway.
+//! `oxrtc [-c <config>]...`: the media gateway.
 //!
 //! Exit codes: 0 after a signal-driven stop, 1 when the server cannot start
-//! (configuration, a port in use), 2 for a usage error, the code
-//! `POST /api/exit?code=` gave (0 to 125) when the API asked for it.
+//! (configuration, a port in use) or `--check` found the file wrong, 2 for a
+//! usage error, the code `POST /api/exit?code=` gave (0 to 125) when the API
+//! asked for it.
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use oxrtc::cli::{self, Command};
+use oxrtc::cli::{self, CliError, Command};
+use oxrtc::daemon::{self, Daemon};
 use oxrtc::logging::{self, LogHandle};
 use oxrtc::{App, Launch, VERSION};
 use oxrtc_api::Command as ApiCommand;
+use oxrtc_api::config::Layer;
 
 fn main() -> ExitCode {
     let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
@@ -20,16 +23,36 @@ fn main() -> ExitCode {
         eprintln!("oxrtc: an argument is not valid UTF-8\n{}", cli::USAGE);
         return ExitCode::from(2);
     };
-    let path = match cli::parse(args) {
+    let layers = match cli::parse(args.iter().cloned()) {
         Ok(Command::Version) => {
             println!("{}", cli::version_line(VERSION));
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Run(path)) => path,
-        Err(error) => {
-            eprintln!("oxrtc: {error}\n{}", cli::USAGE);
-            return ExitCode::from(2);
+        Ok(Command::Help) => {
+            println!("{}", cli::USAGE);
+            return ExitCode::SUCCESS;
         }
+        Ok(Command::Check(path)) => return check(&path),
+        Ok(Command::Run { layers, daemon }) => match with_default(layers) {
+            Ok(layers) if daemon => match daemon::detach(&args) {
+                Daemon::Here => layers,
+                Daemon::Started(pid) => {
+                    println!("Running in daemon mode with PID: {pid}");
+                    return ExitCode::SUCCESS;
+                }
+                Daemon::Unsupported => {
+                    println!("{}", daemon::UNSUPPORTED);
+                    return ExitCode::FAILURE;
+                }
+                Daemon::Failed(error) => {
+                    println!("Failed to start daemon: {error}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Ok(layers) => layers,
+            Err(error) => return usage_error(&error),
+        },
+        Err(error) => return usage_error(&error),
     };
     let logs = match logging::init() {
         Ok(logs) => logs,
@@ -45,11 +68,53 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = runtime.block_on(run(&path, &logs));
+    let code = runtime.block_on(run(&layers, &logs));
     // Nothing left to wait for once the servers are down; with the 4 s task
     // deadline the stop stays inside the 5 s openIVR gives before a kill.
     runtime.shutdown_timeout(Duration::from_millis(500));
     code
+}
+
+fn usage_error(error: &CliError) -> ExitCode {
+    eprintln!("oxrtc: {error}\n{}", cli::USAGE);
+    ExitCode::from(2)
+}
+
+/// The pieces the command line named, or else the default file of the
+/// working directory (`oxrtc.yaml`, then `go2rtc.yaml`).
+fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
+    if !layers.is_empty() {
+        return Ok(layers);
+    }
+    cli::default_layer(Path::new(".")).map(|layer| vec![layer]).ok_or(CliError::NoConfig)
+}
+
+/// `--check`: what a start would say of the file, without starting.
+fn check(path: &Path) -> ExitCode {
+    match oxrtc::check::check_file(path) {
+        Ok(warnings) => {
+            println!("configuration file: {}", path.display());
+            for warning in warnings {
+                println!("warning: {warning}");
+            }
+            println!("configuration file is valid");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("configuration file: {}", path.display());
+            eprintln!("oxrtc: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The first file among the pieces, absolute: the one `/api/config` reads
+/// and writes (go2rtc's `ConfigPath`).
+fn config_path(layers: &[Layer]) -> Option<PathBuf> {
+    layers.iter().find_map(|layer| match layer {
+        Layer::File(path) => Some(std::path::absolute(path).unwrap_or_else(|_| path.clone())),
+        _ => None,
+    })
 }
 
 /// Runs the server until a signal, or until `POST /api/exit`; `POST
@@ -58,18 +123,18 @@ fn main() -> ExitCode {
 /// port another program holds) starts again from the configuration that ran
 /// before, so that the API asked to restart is still there to answer (go2rtc
 /// goes on without a listener it cannot bind).
-async fn run(path: &Path, logs: &LogHandle) -> ExitCode {
+async fn run(layers: &[Layer], logs: &LogHandle) -> ExitCode {
     tracing::info!(version = VERSION, platform = std::env::consts::OS, arch = std::env::consts::ARCH, "oxrtc");
     // As go2rtc names it on `GET /api`: absolute.
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let path = config_path(layers);
     // One command at a time: a second while the first is acted on waits.
     let (commands, mut received) = tokio::sync::mpsc::channel(1);
     // The configuration the running server started from, once one has.
     let mut ran: Option<oxrtc_api::config::Config> = None;
     loop {
         let launch =
-            || Launch { config_path: Some(path.clone()), logs: Some(logs.memory()), commands: Some(commands.clone()) };
-        let started = match oxrtc_api::config::load(&path) {
+            || Launch { config_path: path.clone(), logs: Some(logs.memory()), commands: Some(commands.clone()) };
+        let started = match oxrtc_api::config::load_layers(layers) {
             Ok(config) => start(config, logs, launch()).await,
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
@@ -100,7 +165,7 @@ async fn run(path: &Path, logs: &LogHandle) -> ExitCode {
         app.shutdown().await;
         tracing::info!("stopped");
         match command {
-            Some(ApiCommand::Restart) => tracing::info!("restarting from {}", path.display()),
+            Some(ApiCommand::Restart) => tracing::info!("restarting from the configuration"),
             Some(ApiCommand::Exit(code)) => return ExitCode::from(code),
             None => return ExitCode::SUCCESS,
         }

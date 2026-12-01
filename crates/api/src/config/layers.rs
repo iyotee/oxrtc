@@ -1,0 +1,228 @@
+//! Several configurations in one (go2rtc's `-c` given more than once, D63).
+//!
+//! go2rtc reads each `-c` in turn into the same structure: a file, a text
+//! that starts with `{` (YAML or JSON), or `key.sub=value`, which it writes
+//! out as `{key: {sub: value}}`. Here the pieces are merged as `PATCH
+//! /api/config` merges (maps key by key, anything else replaced by the later
+//! one) and the result is read as one document, so a key of the later piece
+//! wins whatever section it is in. Everything is bounded: a piece is a file
+//! of at most [`MAX_CONFIG_BYTES`] bytes or an argument, and there are at
+//! most [`MAX_LAYERS`] of them.
+
+use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde_norway::{Mapping, Value};
+
+use super::{Config, ConfigError, MAX_CONFIG_BYTES, parse};
+
+/// Most pieces one configuration is made of.
+pub const MAX_LAYERS: usize = 16;
+
+/// Longest dotted path of a `key.sub=value` piece.
+pub const MAX_SET_DEPTH: usize = 8;
+
+/// One piece of the configuration.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Layer {
+    /// A file.
+    File(PathBuf),
+    /// YAML or JSON given as it is.
+    Inline(String),
+    /// `key.sub=value`: the value alone is set at the path.
+    Set {
+        /// The keys from the section down.
+        path: Vec<String>,
+        /// The value, read as a YAML scalar (or list) when it is one.
+        value: String,
+    },
+}
+
+impl fmt::Debug for Layer {
+    /// An inline text and a value may hold a password: only their shape shows.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
+            Self::Inline(text) => write!(f, "Inline({} bytes)", text.len()),
+            Self::Set { path, .. } => write!(f, "Set({})", path.join(".")),
+        }
+    }
+}
+
+impl Layer {
+    /// What a `-c` argument is, as go2rtc reads it: a text starting with
+    /// `{` is a document, `a.b=value` sets one key, anything else is a file.
+    /// A `:` or a path separator before the `=` makes it a file (a path such
+    /// as `C:/lab.d/go2rtc=1.yaml`).
+    pub fn of_argument(arg: &str) -> Result<Self, ConfigError> {
+        if arg.starts_with('{') {
+            return Ok(Self::Inline(arg.to_owned()));
+        }
+        if let Some((keys, value)) = arg.split_once('=') {
+            let is_path = keys.contains(['/', '\\', ':']);
+            if !is_path && keys.contains('.') {
+                let path: Vec<String> = keys.split('.').map(str::to_owned).collect();
+                let bad = path.iter().any(|key| key.is_empty() || key.contains(char::is_whitespace));
+                if bad || path.len() > MAX_SET_DEPTH {
+                    return Err(ConfigError::Invalid(format!(
+                        "-c: a key.sub=value has 2 to {MAX_SET_DEPTH} keys, none empty"
+                    )));
+                }
+                if value.len() > MAX_CONFIG_BYTES {
+                    return Err(ConfigError::TooLarge { limit: MAX_CONFIG_BYTES });
+                }
+                return Ok(Self::Set { path, value: value.to_owned() });
+            }
+        }
+        Ok(Self::File(PathBuf::from(arg)))
+    }
+
+    /// The piece as a YAML tree.
+    fn tree(&self) -> Result<Value, ConfigError> {
+        match self {
+            Self::File(path) => tree_of(&read_text(path)?),
+            Self::Inline(text) => tree_of(text),
+            Self::Set { path, value } => {
+                let leaf = serde_norway::from_str::<Value>(value)
+                    .ok()
+                    .filter(|v| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Sequence(_)))
+                    .unwrap_or_else(|| Value::String(value.clone()));
+                Ok(path.iter().rev().fold(leaf, |inner, key| {
+                    let mut map = Mapping::new();
+                    map.insert(Value::from(key.as_str()), inner);
+                    Value::Mapping(map)
+                }))
+            }
+        }
+    }
+}
+
+fn tree_of(text: &str) -> Result<Value, ConfigError> {
+    if text.len() > MAX_CONFIG_BYTES {
+        return Err(ConfigError::TooLarge { limit: MAX_CONFIG_BYTES });
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Mapping(Mapping::new()));
+    }
+    match serde_norway::from_str(text).map_err(|e| ConfigError::Yaml(e.to_string()))? {
+        Value::Null => Ok(Value::Mapping(Mapping::new())),
+        map @ Value::Mapping(_) => Ok(map),
+        _ => Err(ConfigError::Invalid("the document: expected a map".into())),
+    }
+}
+
+/// A file's text, at most [`MAX_CONFIG_BYTES`] bytes of it.
+pub(super) fn read_text(path: &Path) -> Result<String, ConfigError> {
+    let io = |source| ConfigError::Io { path: path.to_owned(), source };
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut text = String::new();
+    let cap = u64::try_from(MAX_CONFIG_BYTES).unwrap_or(u64::MAX).saturating_add(1);
+    file.take(cap).read_to_string(&mut text).map_err(io)?;
+    Ok(text)
+}
+
+/// The configuration the pieces make together, the warnings logged. One file
+/// is read as it is.
+pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
+    if let [Layer::File(path)] = layers {
+        return super::load(path);
+    }
+    if layers.len() > MAX_LAYERS {
+        return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
+    }
+    let mut tree = Value::Mapping(Mapping::new());
+    for layer in layers {
+        crate::config_file::merge(&mut tree, layer.tree()?);
+    }
+    let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
+    let (config, warnings) = parse(&text)?;
+    for warning in warnings {
+        tracing::warn!("config: {warning}");
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(arg: &str) -> Layer {
+        Layer::of_argument(arg).unwrap_or(Layer::Inline(String::new()))
+    }
+
+    #[test]
+    fn go2rtcs_three_kinds_of_argument() {
+        assert_eq!(of("go2rtc.yaml"), Layer::File("go2rtc.yaml".into()));
+        assert_eq!(of("{log: {level: debug}}"), Layer::Inline("{log: {level: debug}}".into()));
+        assert_eq!(
+            of("log.level=trace"),
+            Layer::Set { path: vec!["log".into(), "level".into()], value: "trace".into() }
+        );
+        // Paths with an equals sign are files, as are names with no dot before it.
+        assert_eq!(of("C:/lab.d/go2rtc=1.yaml"), Layer::File("C:/lab.d/go2rtc=1.yaml".into()));
+        assert_eq!(of("a=b"), Layer::File("a=b".into()));
+    }
+
+    #[test]
+    fn a_set_with_an_empty_key_or_too_deep_is_refused() {
+        assert!(Layer::of_argument("log..level=1").is_err());
+        assert!(Layer::of_argument(".level=1").is_err());
+        let deep = format!("{}=1", ["k"; MAX_SET_DEPTH].join("."));
+        assert!(Layer::of_argument(&deep).is_ok());
+        let deeper = format!("{}=1", ["k"; MAX_SET_DEPTH + 1].join("."));
+        assert!(Layer::of_argument(&deeper).is_err());
+    }
+
+    #[test]
+    fn later_pieces_win_and_maps_merge() {
+        let layers = [
+            Layer::Inline("api: {listen: '127.0.0.1:0', allow_unauthenticated: true}\nlog: {level: warn}\n".into()),
+            Layer::Inline("{\"log\": {\"level\": \"debug\"}, \"streams\": {\"a\": [\"rtsp://x/y\"]}}".into()),
+            of("rtsp.max_connections_per_ip=7"),
+            of("api.allow_unauthenticated=false"),
+            of("api.token=abc"),
+        ];
+        let config = load_layers(&layers).unwrap_or_default();
+        assert_eq!(config.log.level, "debug");
+        assert_eq!(config.rtsp.max_connections_per_ip, Some(7));
+        assert!(!config.api.allow_unauthenticated);
+        assert_eq!(config.api.token.as_deref(), Some("abc"));
+        assert_eq!(config.api.listen, "127.0.0.1:0");
+        assert_eq!(config.streams, vec![("a".to_owned(), vec!["rtsp://x/y".to_owned()])]);
+    }
+
+    #[test]
+    fn a_value_is_read_as_yaml_so_a_number_is_a_number() {
+        let layers = [of("api.max_streams=12"), of("api.allow_unauthenticated=true")];
+        let config = load_layers(&layers).unwrap();
+        assert_eq!(config.api.streams.max_streams, Some(12));
+    }
+
+    #[test]
+    fn the_number_of_pieces_is_bounded() {
+        let many: Vec<Layer> = (0..=MAX_LAYERS).map(|_| Layer::Inline("{}".into())).collect();
+        assert!(load_layers(&many).is_err());
+        assert!(load_layers(&many[..MAX_LAYERS]).is_ok());
+    }
+
+    #[test]
+    fn a_piece_that_is_not_a_map_is_refused_without_its_text() {
+        let error = load_layers(&[Layer::Inline("{a: 1}".into()), Layer::Inline("[secret-token]".into())]);
+        let shown = error.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!shown.contains("secret-token"), "{shown}");
+        assert!(shown.contains("map"), "{shown}");
+    }
+
+    #[test]
+    fn the_debug_form_hides_what_may_be_a_secret() {
+        let shown = format!("{:?}", [Layer::Inline("{api: {password: hunter2}}".into()), of("api.token=hunter2")]);
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_naming_the_path() {
+        let error = load_layers(&[Layer::File("definitely/not/here.yaml".into()), Layer::Inline("{}".into())]);
+        assert!(error.err().is_some_and(|e| e.to_string().contains("not")));
+    }
+}
