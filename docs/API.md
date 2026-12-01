@@ -46,7 +46,10 @@ whatever `api.origin` says. A session ends 8 hours after its last use, 24
 hours after its login, at `POST /api/logout`, or when 64 newer ones push the
 least recently used out; the server's restart ends them all. A browser that
 navigates to a page of the interface without a credential is sent `303` to
-`login.html?next=<the page>`. `login.html`, `/ui/login.js`,
+`login.html?next=<the page>` - but where `api.username` is set and no session
+cookie is sent, it is still challenged `Basic` (the browser's prompt, a preset
+credential), with a page that goes to the login page if the prompt is
+cancelled. `login.html`, `/ui/login.js`,
 `/ui/style.css` and `/ui/icon.svg` are read without a credential.
 
 **Pages of other sites.** A request that may change the server (any method

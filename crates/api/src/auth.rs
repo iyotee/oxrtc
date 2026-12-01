@@ -100,7 +100,7 @@ impl Auth {
 
     /// Whether HTTP Basic is configured (its challenge is then the one a
     /// `401` gives).
-    fn has_basic(&self) -> bool {
+    pub(crate) fn has_basic(&self) -> bool {
         matches!(self, Self::Credentials { basic: Some(_), .. })
     }
 }
@@ -170,7 +170,7 @@ pub(crate) async fn require(State(state): State<ApiState>, mut request: Request,
 }
 
 /// The challenge of a `401` when HTTP Basic is configured.
-const BASIC_CHALLENGE: &str = "Basic realm=\"oxrtc\"";
+pub(crate) const BASIC_CHALLENGE: &str = "Basic realm=\"oxrtc\"";
 /// The challenge otherwise (a token alone, or a session that ended): no
 /// browser prompts for it.
 pub(crate) const BEARER_CHALLENGE: &str = "Bearer realm=\"oxrtc\"";

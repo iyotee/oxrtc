@@ -131,6 +131,32 @@ async fn a_token_only_server_sends_a_browser_to_its_login_page_and_challenges_no
 #[tokio::test]
 async fn with_basic_a_program_and_a_typed_api_address_are_still_challenged_with_basic() {
     let api = router(auth(), |s| s);
+    // A page navigated to without any credential: the Basic prompt as before
+    // (a kiosk's preset credential answers it), and the login page if the
+    // operator cancels it.
+    let navigate = [("sec-fetch-mode", "navigate"), ("sec-fetch-site", "none")];
+    let page = send(&api, Method::GET, "/stream.html?src=cam", &navigate, "", None).await;
+    assert_eq!(page.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(page.header("www-authenticate"), "Basic realm=\"oxrtc\"");
+    assert_eq!(page.header("content-type"), "text/html; charset=utf-8");
+    assert!(page.header("content-security-policy").contains("default-src 'none'"));
+    assert!(
+        page.body.contains("<meta http-equiv=\"refresh\" content=\"0; url=login.html?next=stream.html%3Fsrc%3Dcam\">"),
+        "{}",
+        page.body
+    );
+    // A browser whose session ended goes to the login page, no prompt.
+    let ended = send(
+        &api,
+        Method::GET,
+        "/index.html",
+        &[navigate[0], navigate[1], ("cookie", "oxrtc_session_1984=gone")],
+        "",
+        None,
+    )
+    .await;
+    assert_eq!(ended.status, StatusCode::SEE_OTHER);
+    assert_eq!(ended.header("location"), "login.html?next=index.html");
     for headers in [&[][..], &[("sec-fetch-mode", "navigate")][..]] {
         let sent = send(&api, Method::GET, "/api/streams", headers, "", None).await;
         assert_eq!(sent.header("www-authenticate"), "Basic realm=\"oxrtc\"");

@@ -68,8 +68,12 @@ fn navigates(headers: &HeaderMap) -> bool {
     }
 }
 
-/// `303` to `login.html?next=<the page>` for a navigation to a page of the
-/// interface that has no credential; `None` for anything else.
+/// For a navigation to a page of the interface that has no credential:
+/// `303` to `login.html?next=<the page>` - or, where HTTP Basic is set and
+/// the browser shows no ended session, `401` with the Basic challenge (the
+/// browser's own prompt, a kiosk's preset credential, as before D58) and a
+/// page that goes to the login page when the prompt is cancelled. `None`
+/// for anything else.
 pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Response> {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let path = request.uri().path();
@@ -84,11 +88,29 @@ pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Resp
     }
     let next: String = form_urlencoded::byte_serialize(next.as_bytes()).collect();
     // Relative: the same directory under a reverse proxy's path too.
-    let location = HeaderValue::from_str(&format!("login.html?next={next}")).ok()?;
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::LOCATION, location);
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let target = format!("login.html?next={next}");
+    let ended = !crate::session::presented(request.headers()).is_empty();
+    let mut response = if state.auth.has_basic() && !ended {
+        // `byte_serialize` leaves no quote, `<` or `&` in `target`.
+        let body = format!(
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" \
+             content=\"0; url={target}\"><title>Sign in - oxrtc</title></head><body><p><a href=\"{target}\">Sign \
+             in</a></p></body></html>"
+        );
+        let mut response = (StatusCode::UNAUTHORIZED, body).into_response();
+        let headers = response.headers_mut();
+        headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BASIC_CHALLENGE));
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        if let Ok(policy) = HeaderValue::from_str(&crate::web::content_security_policy(request.headers())) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+        }
+        response
+    } else {
+        let mut response = StatusCode::SEE_OTHER.into_response();
+        response.headers_mut().insert(header::LOCATION, HeaderValue::from_str(&target).ok()?);
+        response
+    };
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Some(response)
 }
 

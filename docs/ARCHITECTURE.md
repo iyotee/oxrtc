@@ -843,7 +843,8 @@ credentials a login takes; never `401`); the cookie is named by the port the
 `Sessions` (bounded, idle and lifetime ends, constant-time lookup); the
 cookie is taken only from a page of this server (`Sec-Fetch-Site`, or the
 `Origin` without it); a navigation to a page without a credential is sent
-`303` to `login.html`; a page's own request is challenged `Bearer` (no
+`303` to `login.html` (where Basic is set and no ended session shows, `401`
+Basic with a page that goes there when the prompt is cancelled); a page's own request is challenged `Bearer` (no
 browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).

@@ -4622,7 +4622,7 @@ loopback, a user name and password set, `local_auth` on for go2rtc):
 
 | | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (D58) |
 |---|---|---|---|
-| A page navigated to without a credential | `401`, `Basic realm="go2rtc"` (the browser's prompt) | the read page `401`, `Basic realm="mediamtx"` | `303` to `login.html?next=<the page>` |
+| A page navigated to without a credential | `401`, `Basic realm="go2rtc"` (the browser's prompt) | the read page `401`, `Basic realm="mediamtx"` | `303` to `login.html?next=<the page>` (a token alone, or a session that ended); where Basic is set, the Basic prompt as before, its page going to the login page when the prompt is cancelled |
 | A token | none (`Bearer` refused `401`) | a JWT (`authMethod: jwt`), in `Authorization` or the query (`?token=`, `?jwt=`); `Bearer user:pass` | `api.token`, typed on the login page or sent as `Bearer` |
 | A login route, a session | none (`POST /api/login` `401`) | none for the API (`POST /login` `401`); an HLS session cookie of its own (`cookieCheck`, `SameSite=None; Partitioned`) | `POST /api/login`, `POST /api/logout`, a session cookie |
 | 40 wrong credentials in a row, then the right one | 40 `401`, then `200`: no limit | 40 `401`, then `200`: no limit | 5 per address (an IPv6 /64 as one), 30 in all, a minute: `429` with `Retry-After`, the right credential included until it ends |
@@ -4672,6 +4672,13 @@ credential:
   only server challenges `Bearer` always (there is no Basic to give): an ended session sends the
   operator to the login page, not into a prompt over it. A program, or an API address typed in a
   tab, is still challenged `Basic` where Basic is set.
+- **Where Basic is set**, a page navigated to without any credential is still challenged `Basic`
+  (the browser's prompt, or a kiosk's preset credential, which answers it: the F8 proof drove the
+  pages so), with an HTML body that goes to the login page (`<meta http-equiv="refresh">`, no
+  script) when the operator cancels the prompt; `login.html` is opened directly too. A browser
+  whose session ended (its cookie still sent) goes to the login page with no prompt. Sending
+  every navigation to the login page would have broken a preset Basic credential, which a browser
+  sends only after a challenge.
 - **Nothing else changes.** Basic and `Bearer` are taken on every route as before, the login page
   takes the user name and password too, a program never needs a cookie; `api.allow_unauthenticated`
   answers a login `204` with no cookie and redirects nothing; `api.web_ui: false` serves no login
@@ -4686,3 +4693,21 @@ page: the rule above refuses it there; a service that is itself hostile could re
 own client, as it could replay a Basic credential sent to it by mistake); a dedicated host name
 (a reverse proxy's) avoids it. No key changes the bounds yet (`LoginLimits` in code, a test
 setting them); keys come when an operator asks.
+
+Proven in headless Edge 158 on the release build (`weblogin-work/proof.py`, `proof.mjs`,
+`out/proof-result.json` of the WEBLOGIN report: go2rtc 1.9.15 as an H.264 + Opus camera, server A
+with `api.token` alone, server B with a user name, password and token, no `httpCredentials` but
+where said): a link to `stream.html?src=cam1&mode=webrtc` lands on `login.html?next=...` with the
+token form alone; a wrong token says *Wrong credential.* and clears the field; the right one goes
+back to the player, which plays WebRTC (1280x720, 2.5 s of video in 2.5 s), the cookie
+`oxrtc_session_44950` `HttpOnly`, `SameSite=Strict`, ending with the browser, not readable by
+`document.cookie`, the token in no storage; MSE, HLS and MJPEG play; every page works (the
+streams, the links, a stream added and deleted, the file read and checked, the log, the graph with
+a viewer); a reload and a new tab keep the session; from go2rtc's page (another port of the same
+host, whose request the browser sends the cookie with) an `<img>` of A's `frame.jpeg` fails and a
+credentialed `fetch` is blocked, where A's own page loads it; *Log out* removes the cookie, the API
+answers `401` `Bearer` (no prompt) and a page goes back to the login page; five wrong tokens then
+*Too many failed logins ... 60 s*, the right token refused meanwhile; a new browser asks again; on
+B the user name and password log in and play, a preset Basic credential plays with no cookie and no
+*Log out*, and a navigation without any is `401` Basic with the page to the login page; no console
+error but the deliberate refusals; the token in neither server's log.
