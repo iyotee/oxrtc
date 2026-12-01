@@ -1631,6 +1631,7 @@ name = "oxrtc-audio"
 version = "0.3.0"
 dependencies = [
  "opus",
+ "opusic-sys",
  "proptest",
 ]
 
