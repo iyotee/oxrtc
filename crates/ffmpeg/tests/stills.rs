@@ -16,7 +16,7 @@ use common::{Clip, Harness, encode, ffmpeg, jpeg_size};
 use oxrtc_core::Start::{Cached, NextKeyframe};
 use oxrtc_core::jpeg::{Rotate, Shape};
 use oxrtc_core::{Codec, ConsumerTag, Want};
-use oxrtc_ffmpeg::{FfmpegConfig, StillError, Stills};
+use oxrtc_ffmpeg::{FfmpegConfig, NEXT_KEYFRAME_WAIT, StillError, Stills};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_h265_keyframe_becomes_a_jpeg_320_wide() {
@@ -207,4 +207,31 @@ async fn the_next_keyframe_is_a_picture_published_after_the_request() {
             NextKeyframe => assert_eq!(number, (latest_keyframe + 10) % 100, "the next one, asked at {asked}"),
         }
     }
+}
+
+/// A camera whose next keyframe is far off (one keyframe in a 40 s loop):
+/// `start=next` gives up after [`NEXT_KEYFRAME_WAIT`] with an error naming
+/// it, where the default answers the cached keyframe at once.
+#[tokio::test(start_paused = true)]
+async fn the_next_keyframe_is_waited_for_at_most_its_bound() {
+    let missing = Path::new("no-such-ffmpeg-binary");
+    let picture = |n: u32| Bytes::from(vec![0xff, 0xd8, 0xff, 0xe0, 0, 3, u8::try_from(n % 200).unwrap(), 0xff, 0xd9]);
+    let frames = (0..2000u32).map(|n| (n == 0, picture(n))).collect();
+    let sparse = Clip { frames, interval: Duration::from_millis(20), ..Clip::jpeg(Bytes::new()) };
+    let h = Harness::start(missing, vec![("sparse", sparse)], &[], 4, Duration::from_secs(5), None).await;
+    let stream = h.stream("webcam", &["clip:sparse"]);
+    let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
+    let _keeper = stream.subscribe(&Want::all(), ConsumerTag::new("keep")).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while published(&stream) < 5 {
+        assert!(tokio::time::Instant::now() < deadline, "the camera did not run");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let asked = tokio::time::Instant::now();
+    let next = stills.jpeg(stream.clone(), Shape::default(), NextKeyframe).await;
+    assert_eq!(next, Err(StillError::NoKeyframe(NEXT_KEYFRAME_WAIT)));
+    let waited = asked.elapsed();
+    assert!(waited >= NEXT_KEYFRAME_WAIT && waited < NEXT_KEYFRAME_WAIT + Duration::from_secs(1), "{waited:?}");
+    let cached = stills.jpeg(stream, Shape::default(), Cached).await.unwrap();
+    assert_eq!(cached[6], 0, "the cached keyframe, the camera's one");
 }
