@@ -743,7 +743,7 @@ tables written in when it has none.
 | File | What |
 |---|---|
 | `mjpeg.rs` | `Pictures` (the stream's own JPEG, else its transcode; losses logged once per 10 s); `stream_mjpeg`: the slot (shared with the MP4 responses), the head once the first picture is there (or the server's stop), then a body of parts (`part`: go2rtc's part headers and `Content-Length`, the next delimiter after each picture) ended by its client, the server's stop, the stream's end or 75 s without a picture |
-| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB) |
+| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB); `start` (D60): the latest keyframe by default, under the quick deadline (10 s), or with `start=next` the first one after the request (the stills subscribe with `Start::NextKeyframe`, 30 s at most for it, `NEXT_KEYFRAME_WAIT`, then 10 s to encode), never served from the cache, holding an MP4 response's slot and ended by the server's stop - so the route sits with the slow ones and keeps its own deadlines |
 | `unread.rs` | the query values `frame.jpeg` and `stream.mp4` set aside as go2rtc 1.9.15 sets them aside (`Ignored`: the parameter, its value, what was done instead), `whole` the one reading of a count as go2rtc's `Atoi` (a `+` taken; the sides and `duration`), `mp4_not_done` `stream.mp4`'s `rotate` and `scale`, which go2rtc reads and this server does not yet (F4), named in one warning per route at most once per 10 s with the requests it stands for (`Unread`, over the core's `Refusals`), the value quoted with escapes and cut at 64 characters (D2, D46 amended) |
 
 ## HLS and DASH (`crates/api/src/hls/`)
@@ -1169,7 +1169,8 @@ upgraded, its frames start no request-head clock. A response of
 too, and has its own bound on top (D42): 64 at once and 16 per address, the
 head within 60 s, 75 s without a fragment written at most for `stream.mp4`,
 30 s for `frame.mp4`'s keyframe. A `stream.mjpeg` is counted with them (D46),
-under the same 75 s without a picture.
+under the same 75 s without a picture, and a `frame.jpeg?start=next` while it
+waits for its keyframe (D60: 30 s for it, 40 s in all).
 
 The API closes a connection in two steps (D31, `crates/api/src/linger.rs`).
 hyper answers as soon as a route has its answer and drops the connection when

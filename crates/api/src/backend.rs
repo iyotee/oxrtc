@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
-use oxrtc_core::{BoxFuture, Stream};
+use oxrtc_core::{BoxFuture, Start, Stream};
 use thiserror::Error;
 
 use crate::config::IceServer;
@@ -96,9 +96,13 @@ pub enum AnswerError {
 
 /// Produces a still picture of a stream.
 pub trait Snapshotter: Send + Sync + 'static {
-    /// A JPEG of the stream's current picture, shaped as `shape` asks
-    /// (scaled, then turned; a side given alone keeps the picture's shape).
-    fn jpeg(&self, stream: Arc<Stream>, shape: Shape) -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
+    /// A JPEG of one of the stream's keyframes, shaped as `shape` asks
+    /// (scaled, then turned; a side given alone keeps the picture's shape):
+    /// with [`Start::Cached`] its latest keyframe, at once when the source
+    /// runs; with [`Start::NextKeyframe`] the first one published after
+    /// the call (`frame.jpeg?start=next`), up to one group of pictures later.
+    fn jpeg(&self, stream: Arc<Stream>, shape: Shape, start: Start)
+    -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
 }
 
 /// Why no picture was produced.

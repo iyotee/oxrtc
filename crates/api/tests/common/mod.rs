@@ -17,7 +17,7 @@ use oxrtc_api::{AnswerError, Answered, ApiState, Auth, ResourceError, SnapshotEr
 use oxrtc_core::jpeg::Shape;
 use oxrtc_core::{
     BoxFuture, CancellationToken, Codec, Declared, Drivers, FactoryCtx, Frame, Hub, Limits, MediaKind, ProducerSink,
-    SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError, Stream, TrackInfo,
+    SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError, Start, Stream, TrackInfo,
 };
 use tower::ServiceExt;
 
@@ -318,20 +318,33 @@ pub struct FakeSnapshotter {
     pub result: Result<Bytes, SnapshotError>,
     pub delay: Duration,
     pub shapes: Mutex<Vec<Shape>>,
+    /// The start of each picture asked, in order.
+    pub starts: Mutex<Vec<Start>>,
 }
 
 impl FakeSnapshotter {
     pub fn new(result: Result<Bytes, SnapshotError>) -> Arc<Self> {
-        Arc::new(Self { result, delay: Duration::ZERO, shapes: Mutex::new(Vec::new()) })
+        Arc::new(Self { result, delay: Duration::ZERO, shapes: Mutex::new(Vec::new()), starts: Mutex::new(Vec::new()) })
     }
     pub fn slow(delay: Duration) -> Arc<Self> {
-        Arc::new(Self { result: Ok(Bytes::from_static(b"\xff\xd8")), delay, shapes: Mutex::new(Vec::new()) })
+        Arc::new(Self {
+            result: Ok(Bytes::from_static(b"\xff\xd8")),
+            delay,
+            shapes: Mutex::new(Vec::new()),
+            starts: Mutex::new(Vec::new()),
+        })
     }
 }
 
 impl Snapshotter for FakeSnapshotter {
-    fn jpeg(&self, _stream: Arc<Stream>, shape: Shape) -> BoxFuture<'static, Result<Bytes, SnapshotError>> {
+    fn jpeg(
+        &self,
+        _stream: Arc<Stream>,
+        shape: Shape,
+        start: Start,
+    ) -> BoxFuture<'static, Result<Bytes, SnapshotError>> {
         self.shapes.lock().unwrap().push(shape);
+        self.starts.lock().unwrap().push(start);
         let result = self.result.clone();
         let delay = self.delay;
         Box::pin(async move {

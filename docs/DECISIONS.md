@@ -4871,3 +4871,56 @@ by `origins_tests.rs` (`mediamtx_s_wildcards_and_host_names_with_an_underscore_a
 HTTP, `192.168.1.evil.example` refused; failed before), the fuzz harness's
 new property (a `*` within a name never matches across a dot) with its
 proptest strategies and a seed.
+
+## D60 - `frame.jpeg?start=next`: a still of the next keyframe, as an opt-in; the cached keyframe stays the default (2026-12-01)
+
+The owner's answer (7) of 2026-11-30. `GET /api/frame.jpeg` answers the
+stream's latest keyframe, at once from its cached group of pictures while the
+source runs (D46): Home Assistant's snapshots through a generic camera in a
+median of 81 ms against go2rtc 1.9.15's 2244 (COMPATIBILITY's "Home Assistant
+and its cards"), a picture as old as the camera's keyframe interval at most
+(6.4 s on the owner's cameras). go2rtc 1.9.15 takes every still from the next
+keyframe: its `frame.jpeg` (`internal/mjpeg`, `handlerKeyframe`) adds a
+keyframe consumer to the stream and waits for its first keyframe, with no
+bound of its own, so its picture is new and its answer waits up to a group of
+pictures. MediaMTX 1.21.3 serves no still (neither its API nor its servers
+have a picture route, read in its sources).
+
+**Decision.** The default is unchanged. `start=next` (`frame.mp4`'s key and
+values, D42 as amended) asks for a picture taken after the request: the
+stills subscribe with `Start::NextKeyframe` (the core's setting: the first
+routes attached without the cached group), take the first keyframe that
+comes, and encode it as any still (shape, Motion JPEG as it came). Its
+bounds are the existing ones of the routes that wait for a keyframe: 30 s
+for it (`frame.mp4`'s `frame_timeout`, past the 28 s a subscription waits
+for a source still starting, D27; `NEXT_KEYFRAME_WAIT` in the stills), then
+the stills' 10 s to encode it; the route's own deadline is 10 s by default
+as before and 40 s with `start=next` (`408`), so it moved from the quick
+routes to the slow ones and enforces its own. While it waits it holds an MP4
+response's slot, as `frame.mp4?start=next` does (64 at once, 16 per address,
+`503 too many mp4 responses`), and the server's stop ends it at once. It is
+never served from `cache` (a picture kept from before the request is not
+one taken after it), but what it made is kept for a later `cache` request
+of the same stream and shape. `start=cache` or none is the default. Another
+value, or `cache` and `next` together, is the default, named in the route's
+spaced warning (D2 (1): what `frame.jpeg` cannot read is answered as go2rtc,
+which has no such key, answers it), where `frame.mp4` and `stream.mp4`
+answer `400`. The other still routes already take it: `frame.mp4` and the
+`mp4` message of `/api/ws` (D42 as amended).
+
+**Why the same or better.** By default oxrtc stays far ahead on what the
+clients measure (the answer's time; Home Assistant's image provider aborts
+go2rtc's requests, COMPATIBILITY); with `start=next` a caller that wants
+go2rtc's fresh picture gets it, with a bound go2rtc does not have (a camera
+that stops sending keyframes is a `500 no keyframe within 30s`, not a
+request held forever) and a cache that a fresh picture refills.
+
+Proven by `crates/ffmpeg/tests/stills.rs`
+`the_next_keyframe_is_a_picture_published_after_the_request` (a camera whose
+pictures say their number: the default gives the cached keyframe, older than
+the request, `next` the one after it), `crates/api/tests/frame_jpeg_start.rs`
+(the start handed to the snapshotter, the cache, the deadlines, the slot, the
+server's stop), `snapshot_tests.rs`, and on the real path
+`apps/oxrtc/tests/mjpeg.rs` (go2rtc and FFmpeg as the camera: the next
+keyframe of an H.264 camera encoded 320x180, a webcam's next picture as it
+came).

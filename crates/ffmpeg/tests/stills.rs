@@ -1,7 +1,9 @@
 //! JPEG stills: from an H.265 stream through real FFmpeg (skipped when absent),
 //! scaled and turned; a Motion JPEG frame passed through untouched when asked
 //! as it is, encoded again when asked another shape, and when its header is
-//! one go2rtc's FixJPEG encodes again (served as it came should that fail).
+//! one go2rtc's FixJPEG encodes again (served as it came should that fail);
+//! by default the latest keyframe, with `Start::NextKeyframe` the first one
+//! published after the request.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 mod common;
@@ -11,8 +13,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use common::{Clip, Harness, encode, ffmpeg, jpeg_size};
-use oxrtc_core::Codec;
+use oxrtc_core::Start::{Cached, NextKeyframe};
 use oxrtc_core::jpeg::{Rotate, Shape};
+use oxrtc_core::{Codec, ConsumerTag, Want};
 use oxrtc_ffmpeg::{FfmpegConfig, StillError, Stills};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -30,13 +33,15 @@ async fn an_h265_keyframe_becomes_a_jpeg_320_wide() {
     .await;
     let stream = h.stream("camera", &["clip:cam"]);
     let stills = Stills::new(h.config.clone());
-    let jpeg = stills.jpeg(stream.clone(), width(320)).await.unwrap();
+    let jpeg = stills.jpeg(stream.clone(), width(320), Cached).await.unwrap();
     assert_eq!(&jpeg[..2], &[0xff, 0xd8]);
     assert_eq!(&jpeg[jpeg.len() - 2..], &[0xff, 0xd9]);
     assert_eq!(jpeg_size(&jpeg), Some((320, 180)));
     // At its own size, and twice at once.
-    let (a, b) =
-        tokio::join!(stills.jpeg(stream.clone(), Shape::default()), stills.jpeg(stream.clone(), Shape::default()));
+    let (a, b) = tokio::join!(
+        stills.jpeg(stream.clone(), Shape::default(), Cached),
+        stills.jpeg(stream.clone(), Shape::default(), Cached)
+    );
     assert_eq!(jpeg_size(&a.unwrap()), Some((640, 360)));
     assert_eq!(jpeg_size(&b.unwrap()), Some((640, 360)));
     // go2rtc's `height`, `width` and `height`, and `rotate`: scaled, then turned.
@@ -48,7 +53,7 @@ async fn an_h265_keyframe_becomes_a_jpeg_320_wide() {
         (Shape { rotate: Rotate::ThreeQuarters, ..Shape::default() }, (360, 640)),
     ];
     for (shape, size) in cases {
-        assert_eq!(jpeg_size(&stills.jpeg(stream.clone(), shape).await.unwrap()), Some(size), "{shape:?}");
+        assert_eq!(jpeg_size(&stills.jpeg(stream.clone(), shape, Cached).await.unwrap()), Some(size), "{shape:?}");
     }
 }
 
@@ -74,9 +79,9 @@ async fn a_jpeg_frame_asked_another_shape_is_encoded_again() {
         Harness::start(&bin, vec![("webcam", Clip::jpeg(picture.clone()))], &[], 4, Duration::from_secs(5), None).await;
     let stream = h.stream("webcam", &["clip:webcam"]);
     let stills = Stills::new(h.config.clone());
-    assert_eq!(stills.jpeg(stream.clone(), Shape::default()).await.unwrap(), picture, "as it is");
+    assert_eq!(stills.jpeg(stream.clone(), Shape::default(), Cached).await.unwrap(), picture, "as it is");
     let turned = Shape { width: Some(320), rotate: Rotate::Quarter, ..Shape::default() };
-    assert_eq!(jpeg_size(&stills.jpeg(stream, turned).await.unwrap()), Some((180, 320)));
+    assert_eq!(jpeg_size(&stills.jpeg(stream, turned, Cached).await.unwrap()), Some((180, 320)));
 }
 
 /// A picture FFmpeg writes (JFIF first), made in a directory of its own.
@@ -112,7 +117,7 @@ async fn a_jpeg_frame_whose_header_file_tools_cannot_read_is_encoded_again() {
         Harness::start(&bin, vec![("webcam", Clip::jpeg(picture.clone()))], &[], 4, Duration::from_secs(5), None).await;
     let stream = h.stream("webcam", &["clip:webcam"]);
     let stills = Stills::new(h.config.clone());
-    let still = stills.jpeg(stream, Shape::default()).await.unwrap();
+    let still = stills.jpeg(stream, Shape::default(), Cached).await.unwrap();
     assert_ne!(still, picture, "encoded again, as go2rtc's FixJPEG does");
     assert_eq!(&still[6..10], b"JFIF", "a header Python's imghdr and Telegram read");
     assert_eq!(jpeg_size(&still), Some((640, 360)), "at its own size");
@@ -126,7 +131,11 @@ async fn a_jpeg_frame_that_cannot_be_encoded_again_is_served_as_it_came() {
         .await;
     let stream = h.stream("webcam", &["clip:mjpeg"]);
     let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
-    assert_eq!(stills.jpeg(stream, Shape::default()).await.unwrap(), picture, "as go2rtc: the picture, not an error");
+    assert_eq!(
+        stills.jpeg(stream, Shape::default(), Cached).await.unwrap(),
+        picture,
+        "as go2rtc: the picture, not an error"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -137,7 +146,7 @@ async fn a_jpeg_frame_is_returned_as_it_is() {
         Harness::start(missing, vec![("mjpeg", Clip::jpeg(frame.clone()))], &[], 4, Duration::from_secs(5), None).await;
     let stream = h.stream("webcam", &["clip:mjpeg"]);
     let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
-    assert_eq!(stills.jpeg(stream, Shape::default()).await.unwrap(), frame);
+    assert_eq!(stills.jpeg(stream, Shape::default(), Cached).await.unwrap(), frame);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -149,9 +158,53 @@ async fn a_missing_ffmpeg_and_bad_widths_are_errors() {
     let h = Harness::start(missing, vec![("cam", clip)], &[], 4, Duration::from_secs(5), None).await;
     let stream = h.stream("camera", &["clip:cam"]);
     let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
-    assert!(matches!(stills.jpeg(stream.clone(), Shape::default()).await, Err(StillError::Spawn(_))));
-    assert_eq!(stills.jpeg(stream.clone(), width(0)).await, Err(StillError::Width));
-    assert_eq!(stills.jpeg(stream.clone(), width(100_000)).await, Err(StillError::Width));
+    assert!(matches!(stills.jpeg(stream.clone(), Shape::default(), Cached).await, Err(StillError::Spawn(_))));
+    assert_eq!(stills.jpeg(stream.clone(), width(0), Cached).await, Err(StillError::Width));
+    assert_eq!(stills.jpeg(stream.clone(), width(100_000), Cached).await, Err(StillError::Width));
     let high = Shape { height: Some(7681), ..Shape::default() };
-    assert_eq!(stills.jpeg(stream, high).await, Err(StillError::Width));
+    assert_eq!(stills.jpeg(stream, high, Cached).await, Err(StillError::Width));
+}
+
+/// A Motion JPEG camera whose pictures say their number (an `APP0` segment
+/// of the number, served as it came), a keyframe every 10 pictures 20 ms
+/// apart: a group of 200 ms.
+fn numbered_camera() -> Clip {
+    let frames =
+        (0..100u8).map(|n| (n % 10 == 0, Bytes::from(vec![0xff, 0xd8, 0xff, 0xe0, 0, 3, n, 0xff, 0xd9]))).collect();
+    Clip { frames, interval: Duration::from_millis(20), ..Clip::jpeg(Bytes::new()) }
+}
+
+/// Pictures the camera published so far.
+fn published(stream: &oxrtc_core::Stream) -> u64 {
+    stream.snapshot().sources[0].frames
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_keyframe_is_a_picture_published_after_the_request() {
+    let missing = Path::new("no-such-ffmpeg-binary");
+    let h = Harness::start(missing, vec![("numbered", numbered_camera())], &[], 4, Duration::from_secs(5), None).await;
+    let stream = h.stream("webcam", &["clip:numbered"]);
+    let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
+    // The camera runs, held by a reader of the test's own, and its group is
+    // a few pictures past its keyframe: the cached keyframe is older than
+    // the request.
+    let _keeper = stream.subscribe(&Want::all(), ConsumerTag::new("keep")).await.unwrap();
+    let ready = |s: &oxrtc_core::Stream| published(s) > 20 && (3..=6).contains(&(published(s) % 10));
+    for picked in [Cached, NextKeyframe] {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !ready(&stream) {
+            assert!(tokio::time::Instant::now() < deadline, "the camera did not run");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let asked = published(&stream);
+        let still = stills.jpeg(stream.clone(), Shape::default(), picked).await.unwrap();
+        let number = u64::from(still[6]);
+        assert_eq!(number % 10, 0, "{picked:?}: a keyframe");
+        // The numbers wrap at 100; the camera has published far fewer since.
+        let latest_keyframe = (asked - 1) / 10 * 10 % 100;
+        match picked {
+            Cached => assert_eq!(number, latest_keyframe, "the cached keyframe, asked at {asked}"),
+            NextKeyframe => assert_eq!(number, (latest_keyframe + 10) % 100, "the next one, asked at {asked}"),
+        }
+    }
 }

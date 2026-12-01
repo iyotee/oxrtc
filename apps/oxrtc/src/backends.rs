@@ -11,7 +11,9 @@ use oxrtc_api::config::IceServer;
 use oxrtc_api::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
 use oxrtc_core::jpeg::Shape;
 use oxrtc_core::spec::redact;
-use oxrtc_core::{BoxFuture, FactoryCtx, ProducerSink, SourceDriver, SourceFactory, SourceSpec, SpecError, Stream};
+use oxrtc_core::{
+    BoxFuture, FactoryCtx, ProducerSink, SourceDriver, SourceFactory, SourceSpec, SpecError, Start, Stream,
+};
 use oxrtc_ffmpeg::{AudioHttp, HttpBody, PublishLease, PublishTarget, StillError, Stills};
 use oxrtc_http_client::{Bodies, Body};
 use oxrtc_rtsp_server::{PublishHandle, Publishers};
@@ -181,9 +183,11 @@ pub struct Snapshots(pub Arc<Stills>);
 pub fn snapshot_error(error: StillError) -> SnapshotError {
     let reason = redact(&error.to_string());
     match error {
-        StillError::Subscribe(_) | StillError::Closed | StillError::Timeout(_) | StillError::Unsupported(_) => {
-            SnapshotError::Unavailable(reason)
-        }
+        StillError::Subscribe(_)
+        | StillError::Closed
+        | StillError::Timeout(_)
+        | StillError::NoKeyframe(_)
+        | StillError::Unsupported(_) => SnapshotError::Unavailable(reason),
         StillError::Width
         | StillError::Config(_)
         | StillError::Spawn(_)
@@ -193,9 +197,14 @@ pub fn snapshot_error(error: StillError) -> SnapshotError {
 }
 
 impl Snapshotter for Snapshots {
-    fn jpeg(&self, stream: Arc<Stream>, shape: Shape) -> BoxFuture<'static, Result<Bytes, SnapshotError>> {
+    fn jpeg(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        start: Start,
+    ) -> BoxFuture<'static, Result<Bytes, SnapshotError>> {
         let stills = self.0.clone();
-        Box::pin(async move { stills.jpeg(stream, shape).await.map_err(snapshot_error) })
+        Box::pin(async move { stills.jpeg(stream, shape, start).await.map_err(snapshot_error) })
     }
 }
 
@@ -222,6 +231,7 @@ mod tests {
             StillError::Subscribe(SubscribeError::NoMatchingSource),
             StillError::Closed,
             StillError::Timeout(std::time::Duration::from_secs(1)),
+            StillError::NoKeyframe(std::time::Duration::from_secs(30)),
             StillError::Unsupported("opus"),
         ];
         for error in unavailable {

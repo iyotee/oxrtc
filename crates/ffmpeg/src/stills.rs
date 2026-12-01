@@ -6,6 +6,13 @@
 //! an unknown segment first: [`wants_encoding_again`]), and encoded again
 //! when asked otherwise - go2rtc 1.9.15 ignores `width`, `height` and
 //! `rotate` for it.
+//!
+//! Which keyframe is the reader's [`Start`]: by default the latest one, at
+//! once from the cached group of pictures (a picture as old as the camera's
+//! keyframe interval at most), or with [`Start::NextKeyframe`]
+//! (`frame.jpeg?start=next`) the first one published after the request, as
+//! go2rtc 1.9.15 takes every still: up to one group of pictures of waiting,
+//! [`NEXT_KEYFRAME_WAIT`] at most, then [`STILL_TIMEOUT`] to encode it.
 
 use std::process::Stdio;
 use std::sync::Arc;
@@ -14,7 +21,7 @@ use std::time::Duration;
 use bytes::{BufMut, Bytes, BytesMut};
 use oxrtc_core::frame::{h264_nal_type, h265_nal_type};
 use oxrtc_core::jpeg::{Rotate, Shape, wants_encoding_again, with_huffman_tables};
-use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, Frame, MediaWant, Stream, SubscribeError, Want};
+use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, Frame, MediaWant, Start, Stream, SubscribeError, Want};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
@@ -26,8 +33,14 @@ use crate::templates::Templates;
 
 /// Stills encoded at once.
 const MAX_CONCURRENT: usize = 2;
-/// Longest a still may take, from subscribing to the last byte of JPEG.
-const STILL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest a still may take, from subscribing to the last byte of JPEG; for a
+/// still of the next keyframe, from that keyframe to the last byte.
+pub const STILL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest a still of the next keyframe waits for it, from subscribing:
+/// `frame.mp4`'s wait for its keyframe, past the 28 s a subscription waits
+/// for a source still starting (D27), and four groups of pictures of the
+/// owner's cameras (6.4 s).
+pub const NEXT_KEYFRAME_WAIT: Duration = Duration::from_secs(30);
 /// Largest JPEG read back.
 const MAX_JPEG_BYTES: usize = 8 * 1024 * 1024;
 /// Widest (and highest) still that may be asked for.
@@ -45,6 +58,10 @@ pub enum StillError {
     /// No keyframe, or no JPEG, within the time limit.
     #[error("no still within {0:?}")]
     Timeout(Duration),
+    /// No keyframe after the request within the time limit
+    /// ([`Start::NextKeyframe`]).
+    #[error("no keyframe within {0:?}")]
+    NoKeyframe(Duration),
     /// A video codec FFmpeg is not fed here.
     #[error("cannot make a still from {0}")]
     Unsupported(&'static str),
@@ -89,20 +106,35 @@ impl Stills {
         }
     }
 
-    /// The stream's latest keyframe as a JPEG, shaped as `shape` asks: a side
+    /// A keyframe of the stream as a JPEG, shaped as `shape` asks: a side
     /// given alone keeps the aspect ratio. A Motion JPEG picture asked as it
-    /// is comes as it is.
-    pub async fn jpeg(&self, stream: Arc<Stream>, shape: Shape) -> Result<Bytes, StillError> {
+    /// is comes as it is. `start` says which keyframe: the latest one, at
+    /// once when the source runs, within [`STILL_TIMEOUT`] in all; or the
+    /// first one after this call, within [`NEXT_KEYFRAME_WAIT`], then
+    /// encoded within [`STILL_TIMEOUT`].
+    pub async fn jpeg(&self, stream: Arc<Stream>, shape: Shape, start: Start) -> Result<Bytes, StillError> {
         if [shape.width, shape.height].into_iter().flatten().any(|side| side == 0 || side > MAX_WIDTH) {
             return Err(StillError::Width);
         }
-        tokio::time::timeout(STILL_TIMEOUT, self.make(stream, shape))
+        let timed_out = |_| StillError::Timeout(STILL_TIMEOUT);
+        match start {
+            Start::Cached => tokio::time::timeout(STILL_TIMEOUT, async {
+                let picked = keyframe(&stream, start).await?;
+                self.make(picked, shape).await
+            })
             .await
-            .map_err(|_| StillError::Timeout(STILL_TIMEOUT))?
+            .map_err(timed_out)?,
+            Start::NextKeyframe => {
+                let picked = tokio::time::timeout(NEXT_KEYFRAME_WAIT, keyframe(&stream, start))
+                    .await
+                    .map_err(|_| StillError::NoKeyframe(NEXT_KEYFRAME_WAIT))??;
+                tokio::time::timeout(STILL_TIMEOUT, self.make(picked, shape)).await.map_err(timed_out)?
+            }
+        }
     }
 
-    async fn make(&self, stream: Arc<Stream>, shape: Shape) -> Result<Bytes, StillError> {
-        let (codec, params, frame) = keyframe(&stream).await?;
+    async fn make(&self, picked: Picked, shape: Shape) -> Result<Bytes, StillError> {
+        let (codec, params, frame) = picked;
         // A Motion JPEG picture asked as it is is encoded again only when
         // go2rtc's FixJPEG would (a header the tools that sniff a file's type
         // do not read), and served as it came should that fail, as go2rtc does.
@@ -194,11 +226,15 @@ impl Stills {
     }
 }
 
-/// The first video keyframe of the stream - at once from the GOP cache when
-/// the source runs - with its track's codec and parameters.
-async fn keyframe(stream: &Arc<Stream>) -> Result<(Codec, CodecParams, Arc<Frame>), StillError> {
+/// A keyframe with its track's codec and parameters.
+type Picked = (Codec, CodecParams, Arc<Frame>);
+
+/// The first video keyframe the stream gives a reader that starts at
+/// `start`: at once from the GOP cache when the source runs, or the first
+/// one published after the subscription.
+async fn keyframe(stream: &Arc<Stream>, start: Start) -> Result<Picked, StillError> {
     let want = Want { video: MediaWant::Any, audio: MediaWant::Skip };
-    let mut subscription = stream.subscribe(&want, ConsumerTag::new("still")).await?;
+    let mut subscription = stream.subscribe(&want, ConsumerTag::new("still").with_start(start)).await?;
     let mut tracks = None;
     loop {
         match subscription.recv().await.map_err(|_| StillError::Closed)? {

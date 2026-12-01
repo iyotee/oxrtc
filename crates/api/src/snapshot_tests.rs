@@ -1,3 +1,5 @@
+use axum::http::Uri;
+
 use super::*;
 
 fn query(text: &str) -> Query {
@@ -75,6 +77,7 @@ fn what_cannot_be_read_is_answered_as_go2rtc_answers_it() {
         ("cache=10", "cache"),
         ("hardware=vaapi", "hardware"),
         ("hw=x", "hw"),
+        ("start=now", "start"),
     ] {
         let (got, ignored) = asked(&query(&format!("src=x&{bad}")));
         assert_eq!(got, plain, "{bad}: the plain picture, as go2rtc");
@@ -99,7 +102,10 @@ fn what_cannot_be_read_is_answered_as_go2rtc_answers_it() {
     assert_eq!((got.shape.width, ignored.len()), (Some(7680), 1), "longer than any integer");
     // Several at once: each named, what can be read keeps its meaning.
     let (got, ignored) = asked(&query("src=x&rotate=45&width=0&cache=abc&h=120"));
-    assert_eq!(got, Asked { shape: Shape { height: Some(120), ..Shape::default() }, cache: None });
+    assert_eq!(
+        got,
+        Asked { shape: Shape { height: Some(120), ..Shape::default() }, cache: None, start: Start::Cached }
+    );
     let keys: Vec<&str> = ignored.iter().map(|i| i.key.as_str()).collect();
     assert_eq!(keys, ["rotate", "width", "cache"]);
     // cache=-1s is a duration: never served, as go2rtc; nothing set aside.
@@ -177,5 +183,22 @@ proptest::proptest! {
             let read = crate::unread::whole(value).unwrap_or(0);
             proptest::prop_assert_eq!(u64::from(width), read.min(u64::from(MAX_SNAPSHOT_WIDTH)));
         }
+    }
+}
+
+/// oxrtc's `start` (D60), read as `frame.mp4` reads it; what is not `cache`
+/// or `next` is the default, named, as go2rtc ignores the key.
+#[test]
+fn start_names_the_keyframe_and_anything_else_is_the_default() {
+    let start = |text: &str| asked(&query(text)).0.start;
+    assert_eq!(start("src=x"), Start::Cached);
+    assert_eq!(start("src=x&start=cache"), Start::Cached);
+    assert_eq!(start("src=x&start=next"), Start::NextKeyframe);
+    assert_eq!(start("src=x&start=next&start=next"), Start::NextKeyframe, "the same twice");
+    assert_eq!(start("src=x&start="), Start::Cached, "an empty value is none");
+    for bad in ["src=x&start=now", "src=x&start=NEXT", "src=x&start=next&start=cache"] {
+        let (got, ignored) = asked(&query(bad));
+        assert_eq!((got.start, ignored.len()), (Start::Cached, 1), "{bad}");
+        assert_eq!(ignored[0].key, "start", "{bad}");
     }
 }

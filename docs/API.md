@@ -393,8 +393,15 @@ side alone keeping the shape; `rotate` `90`, `180`, `270` or `-90`;
 `cache=<duration>` (`10s`, `500ms`) serves a picture that young, per stream
 and shape. A stream whose source is Motion JPEG gives the camera's own
 picture when no change is asked; any other is encoded by FFmpeg. A `src` that
-is a source sets a stream as `/api/ws` does. `501` when stills are off;
-`500` with the reason when no picture can be made.
+is a source sets a stream as `/api/ws` does. **oxrtc only**: `start=next`
+waits for the first keyframe after the request and answers that picture, as
+go2rtc takes every still (up to one group of pictures of waiting, then a
+picture as new as the camera's); it is never served from `cache` but keeps
+what it made for a later one, waits 30 s at most for its keyframe and is
+counted with the MP4 responses meanwhile (`503` past them); `start=cache`
+or none is the default; another value is the default too, named in the log.
+`501` when stills are off; `500` with the reason when no picture can be
+made; `408` past 10 s (`start=next`: 40 s).
 
 ### `GET /api/frame.mp4`
 

@@ -16,7 +16,17 @@
 //!   a cache, and the cache is bounded ([`MAX_CACHED`], [`MAX_CACHED_BYTES`]).
 //!   A value that is no duration (`abc`, `10` without its unit) is no cache,
 //!   as go2rtc's `time.ParseDuration` failing is;
-//! - `hardware` (or `hw`): not read (R12), the picture encoded in software.
+//! - `hardware` (or `hw`): not read (R12), the picture encoded in software;
+//! - `start` (**oxrtc only**, D60): `cache` (the default) the stream's latest
+//!   keyframe, at once from its cached group of pictures when the source runs
+//!   (as old as the camera's keyframe interval at most); `next` the first
+//!   keyframe published after the request, as go2rtc 1.9.15 takes every still
+//!   (up to one group of pictures of waiting, then a picture as new as the
+//!   camera's). `next` is never served from `cache` (it asks for a picture
+//!   taken after it), but keeps what it made for a later `cache`; it waits
+//!   [`crate::Mp4Limits::frame_timeout`] at most for its keyframe and holds an
+//!   MP4 response's slot meanwhile, as `frame.mp4?start=next` does. Another
+//!   value is the default, named in the warning, as go2rtc ignores the key.
 //!
 //! What cannot be read is answered as go2rtc 1.9.15 answers it (measured on
 //! the binary, D46 amended) and named in a spaced warning ([`crate::unread`]).
@@ -28,15 +38,16 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use bytes::Bytes;
 use oxrtc_core::jpeg::{Rotate, Shape};
+use oxrtc_core::{CancellationToken, Start};
 use tokio::time::Instant;
 
 use crate::ApiState;
-use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, Query, Reply, text};
+use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, Query, Reply, text};
 use crate::unread::{Ignored, Route, whole};
 
 /// Most pictures the cache keeps, every stream and shape together.
@@ -53,6 +64,8 @@ pub struct Asked {
     pub shape: Shape,
     /// How old a cached picture may be (`cache`), when one is asked for.
     pub cache: Option<Duration>,
+    /// Which keyframe (`start`).
+    pub start: Start,
 }
 
 /// The first of `long` and `short` the query names, with its name.
@@ -101,7 +114,32 @@ pub(crate) fn asked(query: &Query) -> (Asked, Vec<Ignored>) {
     if let Some((key, value)) = named(query, "hardware", "hw") {
         ignored.push(Ignored::new(key, value, "not read (R12): encoded in software"));
     }
-    (Asked { shape: Shape { width, height, rotate }, cache }, ignored)
+    let start = start(query, &mut ignored);
+    (Asked { shape: Shape { width, height, rotate }, cache, start }, ignored)
+}
+
+/// oxrtc's `start`, as `frame.mp4` reads it (`cache` or `next`, every value
+/// given the same); anything else is the default, set aside as go2rtc, which
+/// has no such key, ignores it.
+fn start(query: &Query, ignored: &mut Vec<Ignored>) -> Start {
+    let values = query.all(oxrtc_core::START_QUERY_KEY);
+    let mut named = None;
+    for &value in &values {
+        let read = match value {
+            "cache" => Start::Cached,
+            "next" => Start::NextKeyframe,
+            _ => {
+                ignored.push(Ignored::new("start", value, "ignored, the cached keyframe (cache or next)"));
+                return Start::Cached;
+            }
+        };
+        if named.is_some_and(|earlier| earlier != read) {
+            ignored.push(Ignored::new("start", value, "ignored, the cached keyframe (cache or next, once)"));
+            return Start::Cached;
+        }
+        named = Some(read);
+    }
+    named.unwrap_or_default()
 }
 
 /// Go's `time.ParseDuration`: a sign, then numbers with an optional
@@ -201,20 +239,45 @@ fn answer(jpeg: Bytes) -> axum::response::Response {
         .into_response()
 }
 
-/// `GET /api/frame.jpeg`.
-pub(crate) async fn frame_jpeg(State(state): State<ApiState>, headers: HeaderMap, uri: Uri) -> Reply {
-    let query = Query::of(&uri)?;
+/// `GET /api/frame.jpeg`. Its deadline is its own: [`QUICK_TIMEOUT`] for the
+/// latest keyframe, as for every quick route; with `start=next`, the wait for
+/// the next keyframe ([`crate::Mp4Limits::frame_timeout`]) and as much again
+/// to encode it.
+pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) -> Reply {
+    let query = Query::of(request.uri())?;
     // go2rtc's `GetOrPatch`: `src` may be a source (the WebRTC Camera card's poster).
-    let stream = query.stream_or_patch(&state, &headers)?;
+    let stream = query.stream_or_patch(&state, request.headers())?;
     let (asked, ignored) = asked(&query);
     let snapshotter =
         state.snapshotter.clone().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "snapshots are not enabled"))?;
     let name = stream.name().to_owned();
     state.unread.report(Route::FrameJpeg, &name, &ignored);
-    if let Some(jpeg) = asked.cache.and_then(|age| state.stills.get(&name, asked.shape, age)) {
+    let next = asked.start == Start::NextKeyframe;
+    // A picture taken after the request is never one kept from before it.
+    if let Some(jpeg) = asked.cache.filter(|_| !next).and_then(|age| state.stills.get(&name, asked.shape, age)) {
         return Ok(answer(jpeg));
     }
-    match snapshotter.jpeg(stream, asked.shape).await {
+    // A still that waits for the next keyframe holds its connection up to a
+    // group of pictures: counted with the MP4 responses, as `frame.mp4`.
+    let _slot = if next {
+        let remote = crate::mp4::remote(request.extensions());
+        let slot = state.mp4.try_open_as(remote, "frame.jpeg response");
+        Some(slot.ok_or_else(|| text(StatusCode::SERVICE_UNAVAILABLE, "too many mp4 responses"))?)
+    } else {
+        None
+    };
+    let deadline = if next { state.mp4_limits.frame_timeout + QUICK_TIMEOUT } else { QUICK_TIMEOUT };
+    let shutdown =
+        request.extensions().get::<crate::ws::Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
+    let made = tokio::select! {
+        () = shutdown.cancelled() => return Err(text(StatusCode::SERVICE_UNAVAILABLE, "the server is stopping")),
+        made = tokio::time::timeout(deadline, snapshotter.jpeg(stream, asked.shape, asked.start)) => made,
+    };
+    let Ok(made) = made else {
+        tracing::warn!(stream = %name, "api: snapshot failed: no picture within {deadline:?}");
+        return Err(text(StatusCode::REQUEST_TIMEOUT, format!("no picture within {deadline:?}")));
+    };
+    match made {
         Ok(jpeg) => {
             if asked.cache.is_some() {
                 state.stills.put(&name, asked.shape, jpeg.clone());

@@ -3,7 +3,8 @@
 //! client reads `stream.mjpeg` of an H.264 camera (its transcode) and decodes
 //! fifty pictures with no error; three readers of it share one FFmpeg, which
 //! stops once they are gone; a webcam's pictures are passed on as they came,
-//! with no FFmpeg; `frame.jpeg` scales and turns. Skipped (and passed) when
+//! with no FFmpeg; `frame.jpeg` scales and turns, and with `start=next`
+//! encodes the camera's next keyframe (D60). Skipped (and passed) when
 //! FFmpeg or go2rtc is absent.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -204,6 +205,11 @@ async fn ffmpeg_reads_stream_mjpeg_one_transcode_serves_every_reader_and_a_webca
     assert!(pictures.contains(&still.body), "the webcam's picture as it is");
     let still = Request::new("GET", "/api/frame.jpeg?src=webcam&h=180").auth(USER, PASS).send(api).await;
     assert_eq!(jpeg_size(&still.body), Some((320, 180)), "a webcam's picture is scaled too (go2rtc does not)");
+    // `start=next` (D60): the first keyframe after the request, through FFmpeg too.
+    let still = Request::new("GET", "/api/frame.jpeg?src=cam&start=next&w=320").auth(USER, PASS).send(api).await;
+    assert_eq!((still.status, jpeg_size(&still.body)), (200, Some((320, 180))), "{}", still.text());
+    let still = Request::new("GET", "/api/frame.jpeg?src=webcam&start=next").auth(USER, PASS).send(api).await;
+    assert!(pictures.contains(&still.body), "the webcam's next picture as it is");
 
     drop(webcam);
     camera.stop().await;

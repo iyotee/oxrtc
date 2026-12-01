@@ -47,7 +47,7 @@ use oxrtc_core::ProducerSink;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};
-pub use stills::{MAX_WIDTH, StillError, Stills};
+pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 
 /// Settings shared by the transcoders and the stills.

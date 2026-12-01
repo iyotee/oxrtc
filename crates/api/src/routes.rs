@@ -158,7 +158,6 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
         .route("/api/restart", post(crate::control::restart))
         .route("/api/exit", post(crate::control::exit))
-        .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/webrtc/ice", put(crate::ice::put_ice_servers))
         .route("/api/webrtc/{id}", patch(crate::resource::patch).delete(crate::resource::delete))
         .route("/api/ws", get(crate::ws::upgrade))
@@ -171,6 +170,9 @@ pub fn router(state: ApiState) -> Router {
         // not a deadline.
         .route("/api/stream.mp4", get(crate::mp4::stream_mp4))
         .route("/api/frame.mp4", get(crate::mp4::frame_mp4))
+        // Its deadline is its own (`snapshot.rs`): the quick one for the
+        // latest keyframe, longer for `start=next`'s wait for the next one.
+        .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/stream.mjpeg", get(crate::mjpeg::stream_mjpeg))
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
