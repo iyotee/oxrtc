@@ -228,6 +228,9 @@ class Mediamtx(Server):
             "rtmp": False,
             "hls": bool(self.outputs),
             "srt": False,
+            # MediaMTX 1.21 listens for MoQ on :8892 and :8893 by default, and a lane's own MoQ server
+            # may hold them: the bench does not read over MoQ, and a listener that cannot bind stops it.
+            "moq": False,
             **({"hlsAddress": f"127.0.0.1:{self.hls_port}", "hlsVariant": "lowLatency"} if self.outputs else {}),
             "webrtc": True,
             "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
