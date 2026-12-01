@@ -17,6 +17,7 @@ until the configuration file says so.
 |---|---|---|---|
 | HTTP API and web interface (`api.listen`) | `127.0.0.1:1984`: this machine only | local programs | a credential on **every** request, loopback included; oxrtc refuses to start without one unless `api.allow_unauthenticated: true` says otherwise |
 | RTSP server (`rtsp.listen`) | `127.0.0.1:8554`: this machine only | local programs (a recorder, FFmpeg) | **nothing by default**: set `rtsp.username` and `rtsp.password` to ask every reader, loopback included |
+| HTTPS (`api.tls_listen`), RTSPS (`rtsp.tls_listen`), a Unix socket (`api.unix_listen`) | **off** until the file names them | as the plain listeners | the same credentials, bounds and deadlines as the plain ones; a TLS handshake is cut after 10 s; the Unix socket is the file system's (its directory's permissions), and its connections are bounded in all |
 | WebRTC media (`webrtc.listen`) | `:8555` UDP and TCP, every interface | anyone on the network | only sessions made through the authenticated API use it; media is encrypted (DTLS-SRTP); a TCP connection no session claims within 10 s is closed |
 | HLS and DASH session routes (`/api/hls/...`) | on the API's address | whoever holds a session's id | the id: 128 random bits handed out only by an authenticated request, gone with the session (5 s without a request), never logged |
 
@@ -34,10 +35,15 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    ended by *Log out*, by 8 hours unused or 24 hours after the login; 5
    wrong logins from one address in a minute, or 30 from all, and every
    login waits for the minute's end (D58).
-2. **Put TLS in front.** oxrtc has no TLS listener: on a network you do not
-   trust, serve the API through a reverse proxy with HTTPS (below) and keep
-   `api.listen` on loopback. Basic authentication over plain HTTP gives the
-   password to anyone on the path.
+2. **Serve over TLS.** On a network you do not trust, give oxrtc a
+   certificate (`api.tls_listen`, `api.tls_cert`, `api.tls_key`: PEM text or
+   the path of a file, as go2rtc's; `rtsp.tls_listen` and its two keys for
+   RTSPS, as MediaMTX's `rtspsAddress`) and keep `api.listen` on loopback or
+   empty, or terminate TLS in a reverse proxy (below): the choice is yours,
+   the proxy is no longer needed for it (D62). Basic authentication over plain
+   HTTP gives the password to anyone on the path. A certificate that cannot be
+   read, a key that is not its own, or a listener without both stops the start
+   with a message naming the key; neither is ever logged.
 3. **Protect RTSP before it leaves loopback**: `rtsp.username` and
    `rtsp.password` (Digest or Basic; Digest never sends the password).
    Leave `rtsp.local_auth` at `true`, so that a local process - or a web
@@ -122,6 +128,35 @@ when the browser closes the connection). oxrtc pings every WebSocket every
 A proxy that cannot pass `Host` on sets `api.origin: "*"`, the credential
 then being the only guard.
 
+**The client behind the proxy.** Every request reaches oxrtc from the proxy's
+address, so the per-address bounds (D9) count all the viewers as one. List the
+proxy in `api.trusted_proxies` (an address or a network, MediaMTX's
+`apiTrustedProxies`): from a listed peer, and from it alone, the client is the
+right-most hop of `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) that
+is not itself listed, and the WebRTC, HLS, MP4 and WebSocket limits, the failed
+logins, the consumer listing and the log count it, not the proxy. A header
+from a peer that is not listed is never read: a viewer cannot pose as another
+or dodge its own bound by writing one, and the entries to the left of the
+last untrusted hop are never read either. A proxy in front of RTSP writes the
+PROXY protocol (HAProxy, version 1 or 2: nginx `proxy_protocol on`, HAProxy
+`send-proxy-v2`) and is listed in `rtsp.trusted_proxies`
+(MediaMTX's `rtspTrustedProxies`): a listed peer that sends no header is
+closed.
+
+Under a path, `api.base_path: /oxrtc` serves every route and page under it
+(go2rtc's `base_path`), so the proxy need not strip it: pass the request
+through unchanged and name no `X-Forwarded-Prefix` for it (a prefix the proxy
+strips and names is still honoured, before `base_path`).
+
+    # nginx, TLS to oxrtc as well, the client's address passed on
+    location /oxrtc/ {
+        proxy_pass https://127.0.0.1:8443;   # api.tls_listen, api.base_path: /oxrtc
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
 ## What oxrtc does about it
 
 | Threat | oxrtc | go2rtc 1.9.15 |
@@ -134,6 +169,8 @@ then being the only guard.
 | Credentials in logs and answers | every source shown as `rtsp://***@host/...`: in the log, `/api/streams`, errors, the web interface; TURN credentials and the API's never logged | sources masked in `/api/streams` |
 | A compromised FFmpeg (a hostile camera's stream exploiting a decoder) | on Linux, through `oxrtc-exec`: killed with oxrtc even on `SIGKILL`, no new privileges, 4 GiB of address space, no file written, Landlock read-only to the system's libraries (not the configuration, not oxrtc's environment); on Windows a job object that dies with oxrtc | an ordinary child process, which outlives a killed go2rtc |
 | A camera or a viewer exhausting memory | every queue, buffer, map and connection count bounded, each with a test: a frame 8 MiB, a viewer's queue 2 s or 8 MiB, a recorder's 10 s or 32 MiB, one budget for every HTTP and WebSocket reader (`api.output_memory`) | no budget for its RTSP readers (measured) |
+| A viewer posing as another through a forwarding header, or all viewers counted as the proxy | `X-Forwarded-For` is read from the peers of `api.trusted_proxies` only, right to left to the first hop that is not listed; PROXY protocol headers from `rtsp.trusted_proxies` only | go2rtc only writes the header's text beside the peer's address in a consumer's listing, believed from any caller (`pkg/core/connection.go`), and counts no address; MediaMTX has both lists |
+| A TLS handshake held open, or a certificate leaked | 10 s from the first byte, the slots freed with the connection (2 s at most after); neither the certificate nor the key is logged or answered | `ReadHeaderTimeout` 5 s on the server; a bad certificate is logged and the server runs on without TLS (read from its source; the handshake's time is measured in D62) |
 | A flood of connections | 256 API connections (128 per address), 256 RTSP (128 per address), 64 WebRTC sessions (32 per address), 128 WebSockets (64 per address), 64 HLS sessions (16 per address); request heads within 10 s; FFmpeg processes 64 | no head deadline on RTSP, no ping on a WebSocket (a silent one stays open: measured), no cap on FFmpeg processes |
 | Malformed input from a camera or a client | no panic on input (the workspace denies `unwrap`, `expect`, indexing); every parser of network input fuzzed, with a property test over the same harness | - |
 

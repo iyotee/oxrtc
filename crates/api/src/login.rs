@@ -189,7 +189,7 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
         Ok(attempt) => attempt,
         Err(wait) => return too_many(&state, peer, wait),
     };
-    let secure = over_https(request.headers());
+    let secure = over_https(request.headers()) || crate::mp4::is_tls(request.extensions());
     let headers = request.headers().clone();
     let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_LOGIN_BODY).await else {
         state.logins.refund(attempt);

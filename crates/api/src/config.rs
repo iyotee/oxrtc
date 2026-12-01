@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod check;
+mod edge;
 mod filters;
 mod hls;
 mod layers;
@@ -23,6 +24,7 @@ mod timeouts;
 mod yaml;
 
 pub use check::{validate, validate_file};
+pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use filters::{FILTER_KEYS, MAX_FILTER_ENTRIES, MAX_INTERFACE_NAME, WebRtcFilters};
 pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
@@ -157,6 +159,16 @@ pub struct ApiConfig {
     /// `request_timeout_seconds` and `slow_request_timeout_seconds` (oxrtc
     /// only): the deadlines the API held as constants until 0.3.0.
     pub timeouts: ApiTimeouts,
+    /// `api.tls_listen`, `tls_cert`, `tls_key` (go2rtc's, D62): HTTPS.
+    pub tls: TlsSettings,
+    /// `api.unix_listen` (go2rtc's, D62): a Unix socket (not on Windows).
+    pub unix_listen: Option<String>,
+    /// `api.base_path` (go2rtc's, D62): every route and page under this
+    /// prefix, none outside it; empty for none.
+    pub base_path: String,
+    /// `api.trusted_proxies` (MediaMTX's `apiTrustedProxies`, D62): the
+    /// peers whose `X-Forwarded-For` names the client behind them.
+    pub trusted_proxies: oxrtc_net::TrustedProxies,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -207,6 +219,10 @@ impl Default for ApiConfig {
             reported_version: ReportedVersion::default(),
             web_ui: true,
             timeouts: ApiTimeouts::default(),
+            tls: TlsSettings::default(),
+            unix_listen: None,
+            base_path: String::new(),
+            trusted_proxies: oxrtc_net::TrustedProxies::default(),
         }
     }
 }
@@ -247,6 +263,12 @@ pub struct RtspSection {
     /// `rtsp.pkt_size` (go2rtc's key): the largest RTP payload a reader's
     /// packets carry (1200).
     pub pkt_size: Option<usize>,
+    /// `rtsp.tls_listen`, `tls_cert`, `tls_key` (MediaMTX's
+    /// `rtspsAddress`, D62): RTSPS.
+    pub tls: TlsSettings,
+    /// `rtsp.trusted_proxies` (MediaMTX's `rtspTrustedProxies`, D62): the
+    /// peers that write a PROXY protocol header naming the client first.
+    pub trusted_proxies: oxrtc_net::TrustedProxies,
 }
 
 impl Default for RtspSection {
@@ -262,6 +284,8 @@ impl Default for RtspSection {
             session_timeout_seconds: None,
             setup_play_timeout_seconds: None,
             pkt_size: None,
+            tls: TlsSettings::default(),
+            trusted_proxies: oxrtc_net::TrustedProxies::default(),
         }
     }
 }
@@ -279,6 +303,8 @@ impl fmt::Debug for RtspSection {
             .field("session_timeout_seconds", &self.session_timeout_seconds)
             .field("setup_play_timeout_seconds", &self.setup_play_timeout_seconds)
             .field("pkt_size", &self.pkt_size)
+            .field("tls", &self.tls)
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }
@@ -412,6 +438,10 @@ impl fmt::Debug for ApiConfig {
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
             .field("timeouts", &self.timeouts)
+            .field("tls", &self.tls)
+            .field("unix_listen", &self.unix_listen)
+            .field("base_path", &self.base_path)
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }

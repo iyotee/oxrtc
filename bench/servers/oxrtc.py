@@ -56,6 +56,7 @@ RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 
 class Oxrtc(Go2rtc):
     serves_dash = True
+    mjpeg_needs_source = False
     name = "oxrtc"
     binary_name = "oxrtc"
     tested = True

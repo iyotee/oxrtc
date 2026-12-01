@@ -325,7 +325,8 @@ A viewer's offer for `?src=<name>`, in go2rtc's three forms:
   `Accept-Patch: application/trickle-ice-sdpfrag`. Behind a reverse proxy
   that serves the API under a path and says so in `X-Forwarded-Prefix`
   (`/oxrtc`), the `Location` is under it, `/oxrtc/api/webrtc/<id>`
-  (**oxrtc only**; [SECURITY.md](SECURITY.md)). A prefix that is not a plain
+  (**oxrtc only**; [SECURITY.md](SECURITY.md)), and under `api.base_path`
+  (go2rtc's key, D62) after it: `/oxrtc/rtc/api/webrtc/<id>`. A prefix that is not a plain
   absolute path (segments of `A-Z a-z 0-9 - . _ ~`, no `.` or `..`, 128 bytes
   at most), or two of them, is not used.
 - `application/json` `{"type": "offer", "sdp": "..."}`: `200`

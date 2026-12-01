@@ -9,8 +9,7 @@ use std::time::Duration;
 use oxrtc_core::CancellationToken;
 use rtsp_types::headers::{PUBLIC, RtpLowerTransport, SESSION, Transport, TransportMode, Transports};
 use rtsp_types::{Method, Request, Response, StatusCode};
-use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
 
 use crate::Shared;
@@ -83,8 +82,12 @@ pub(crate) fn target(request: &Req) -> Option<(String, String)> {
     Some((path, uri.query().unwrap_or_default().to_owned()))
 }
 
-pub(crate) async fn serve(socket: TcpStream, peer: SocketAddr, shared: Arc<Shared>, cancel: CancellationToken) {
-    let (mut read, write) = socket.into_split();
+/// Serves one connection: a TCP socket, or what TLS made of one (RTSPS).
+pub(crate) async fn serve<S>(socket: S, peer: SocketAddr, shared: Arc<Shared>, cancel: CancellationToken)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut read, write) = tokio::io::split(socket);
     let (outbox, inbox) = outbox::outbox(QUEUE_ITEMS, QUEUE_BYTES);
     let writer_done = CancellationToken::new();
     let writer = tokio::spawn(outbox::write_loop(inbox, write, shared.config.session_timeout, writer_done.clone()));
@@ -129,9 +132,9 @@ async fn ended(token: Option<CancellationToken>) {
 }
 
 impl Conn {
-    async fn run(
+    async fn run<R: AsyncRead + Unpin>(
         &mut self,
-        read: &mut tokio::net::tcp::OwnedReadHalf,
+        read: &mut R,
         cancel: &CancellationToken,
         writer_done: &CancellationToken,
     ) -> &'static str {
