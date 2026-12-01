@@ -109,6 +109,10 @@ class Go2rtc(Server):
             for want in sorted(wants - {"copy"}):
                 rate = bitrate.fragment(self.kbps(cam.index))
                 streams[self.stream(cam.index, want)] = [f"ffmpeg:{copy}#video={want}{rate}"]
+            if self.outputs and self.mjpeg_needs_source:
+                # go2rtc answers stream.mjpeg of an H.264 stream with an empty 200 (measured, 1.9.15): its
+                # documented way to a Motion JPEG from such a camera is a stream that transcodes it.
+                streams[f"{copy}_mjpeg"] = [f"ffmpeg:{copy}#video=mjpeg"]
         return streams
 
     def config(self, wants: set[str]) -> dict:
@@ -151,11 +155,14 @@ class Go2rtc(Server):
         if kind == "hls":
             return {"fmp4": f"/api/stream.m3u8?src={stream}&mp4", "ts": f"/api/stream.m3u8?src={stream}",
                     "dash": f"/api/stream.mpd?src={stream}" if self.serves_dash else None}[variant or "fmp4"]
+        mjpeg = f"{stream}_mjpeg" if self.mjpeg_needs_source else stream
         return {"mse": f"/stream.html?src={stream}&mode=mse", "mp4": f"/api/stream.mp4?src={stream}",
-                "mjpeg": f"/api/stream.mjpeg?src={stream}", "jpeg": f"/api/frame.jpeg?src={stream}"}.get(kind)
+                "mjpeg": f"/api/stream.mjpeg?src={mjpeg}", "jpeg": f"/api/frame.jpeg?src={stream}"}.get(kind)
 
     #: oxrtc serves DASH; go2rtc does not (nor does MediaMTX).
     serves_dash = False
+    #: go2rtc needs a stream of its own that transcodes the camera to Motion JPEG; oxrtc encodes one itself.
+    mjpeg_needs_source = True
 
     def supports_preload_api(self) -> bool:
         return True

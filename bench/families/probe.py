@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -13,6 +14,19 @@ HLS_PROBE = CLIENTS / "hls_probe.mjs"
 JPEG_PROBE = CLIENTS / "jpeg_probe.mjs"
 #: A probe that has not written its answer this long after it should have is stopped.
 GRACE_S = 90.0
+
+
+def go2rtc_www() -> str | None:
+    """go2rtc's own web pages (a reference project's client, read from its clone at run time, never copied):
+    OXRTC_GO2RTC_WWW, else refs/go2rtc/www beside the folder bench-bin/ the reference binary lives in."""
+    given = os.environ.get("OXRTC_GO2RTC_WWW")
+    if given:
+        return given
+    exe = binary("go2rtc")
+    if not exe:
+        return None
+    guess = Path(exe).resolve().parents[2] / "refs" / "go2rtc" / "www"
+    return str(guess) if guess.is_dir() else None
 
 
 def auth(server) -> str | None:
@@ -28,6 +42,7 @@ def run_node(run, script: Path, job: dict, name: str, seconds: float) -> dict:
     workdir = run.dir / "clients"
     workdir.mkdir(parents=True, exist_ok=True)
     job_path, out_path = workdir / f"{name}-job.json", workdir / f"{name}-out.json"
+    job = {**job, "www": go2rtc_www()} if script == HLS_PROBE and "www" not in job else job
     job_path.write_text(json.dumps(job), encoding="utf-8")
     out_path.unlink(missing_ok=True)
     child = Child(name, [node, str(script), str(job_path), str(out_path)], workdir / f"{name}.log").start()
