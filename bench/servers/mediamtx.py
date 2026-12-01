@@ -74,6 +74,7 @@ class Mediamtx(Server):
     webrtc_http_port: int = field(default_factory=free_port)
     rtp_port: int = field(default_factory=free_udp_port)
     rtcp_port: int = field(default_factory=free_udp_port)
+    hls_port: int = field(default_factory=free_port)
 
     name = "mediamtx"
     binary_name = "mediamtx"
@@ -81,6 +82,22 @@ class Mediamtx(Server):
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
     layouts = frozenset({"plain", "real"})
+    unsupported = {
+        "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
+        "mp4": "MediaMTX serves no progressive MP4 of a live stream",
+        "mjpeg": "MediaMTX has no Motion JPEG output",
+        "jpeg": "MediaMTX has no snapshot route",
+    }
+
+    def output_origin(self, kind: str) -> str:
+        return f"http://127.0.0.1:{self.hls_port}" if kind == "hls" else super().output_origin(kind)
+
+    def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
+        # One HLS variant a server (hlsVariant): the Low-Latency one, MediaMTX's own player's. Its
+        # MPEG-TS and plain fMP4 variants are the same muxer with other settings, not run beside it.
+        if kind == "hls" and variant in ("", "fmp4"):
+            return f"/{stream}/index.m3u8"
+        return None
 
     def _ffmpeg_publish(self, inputs: list[str], codec_args: list[str]) -> str:
         """An FFmpeg command line that reads `inputs` and publishes to its own MediaMTX path."""
@@ -150,7 +167,8 @@ class Mediamtx(Server):
         for cam in self.cameras:
             copy = self.stream(cam.index)
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
-                paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
+                if url:
+                    paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")
@@ -196,8 +214,9 @@ class Mediamtx(Server):
             "rtpAddress": f"127.0.0.1:{self.rtp_port}",
             "rtcpAddress": f"127.0.0.1:{self.rtcp_port}",
             "rtmp": False,
-            "hls": False,
+            "hls": bool(self.outputs),
             "srt": False,
+            **({"hlsAddress": f"127.0.0.1:{self.hls_port}", "hlsVariant": "lowLatency"} if self.outputs else {}),
             "webrtc": True,
             "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
             # every interface, as for go2rtc (servers/go2rtc.py says why)
@@ -232,7 +251,8 @@ class Mediamtx(Server):
 
     def describe(self) -> dict:
         facts = super().describe()
-        facts["ports"].update(webrtc_http=self.webrtc_http_port, rtp=self.rtp_port, rtcp=self.rtcp_port)
+        facts["ports"].update(webrtc_http=self.webrtc_http_port, rtp=self.rtp_port, rtcp=self.rtcp_port,
+                              hls=self.hls_port if self.outputs else None)
         return facts
 
 
