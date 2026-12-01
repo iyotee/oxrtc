@@ -5,8 +5,8 @@
 //! holds; written only while `allow_config_write` holds, and then only a
 //! text this server's own parser takes, that still authenticates the API and
 //! that keeps the keys deciding what the API may do and what runs
-//! (`api.allow_*`, `api.allow_unauthenticated`, `rtsp.local_auth`, the
-//! whole `ffmpeg:` section) as they are in the file. It is written to a
+//! (`api.allow_*`, `api.allow_unauthenticated`, `api.origin`,
+//! `api.frame_ancestors`, `rtsp.local_auth`, the whole `ffmpeg:` section) as they are in the file. It is written to a
 //! temporary file beside it, with its permissions, then renamed over it. The
 //! running server does not change: `POST /api/restart` reads it again.
 
@@ -28,7 +28,14 @@ use crate::{ApiState, Auth};
 /// What the API may not change: what decides what the API may do and what
 /// runs.
 fn protected(config: &Config) -> impl PartialEq + '_ {
-    (config.api.permissions, config.api.allow_unauthenticated, config.rtsp.local_auth, &config.ffmpeg)
+    (
+        config.api.permissions,
+        config.api.allow_unauthenticated,
+        &config.api.origin,
+        &config.api.frame_ancestors,
+        config.rtsp.local_auth,
+        &config.ffmpeg,
+    )
 }
 
 fn path_of(state: &ApiState) -> Result<PathBuf, Fail> {
@@ -246,8 +253,8 @@ fn check(current: &str, new: &str) -> Result<(), Fail> {
     if protected(&before) != protected(&config) {
         return Err(text(
             StatusCode::FORBIDDEN,
-            "the API cannot change api.allow_*, api.allow_unauthenticated, rtsp.local_auth or the ffmpeg section: \
-             edit the file by hand",
+            "the API cannot change api.allow_*, api.allow_unauthenticated, api.origin, api.frame_ancestors, \
+             rtsp.local_auth or the ffmpeg section: edit the file by hand",
         ));
     }
     Ok(())

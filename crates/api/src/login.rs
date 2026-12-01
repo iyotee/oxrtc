@@ -101,7 +101,9 @@ pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Resp
         let headers = response.headers_mut();
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BASIC_CHALLENGE));
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-        if let Ok(policy) = HeaderValue::from_str(&crate::web::content_security_policy(request.headers())) {
+        if let Ok(policy) =
+            HeaderValue::from_str(&crate::web::content_security_policy(request.headers(), &state.framing.directive()))
+        {
             headers.insert(header::CONTENT_SECURITY_POLICY, policy);
         }
         response

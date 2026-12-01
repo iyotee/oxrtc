@@ -73,9 +73,8 @@ async fn a_page_of_another_site_cannot_change_the_server() {
 #[tokio::test]
 async fn api_origin_star_lets_every_page_in_as_it_does_for_the_websocket() {
     let (commands, mut received) = tokio::sync::mpsc::channel(1);
-    let api = Api::build(move |s| {
-        s.with_permissions(allow_all()).with_commands(commands).with_ws_origin(OriginPolicy::from_config(Some("*")))
-    });
+    let api =
+        Api::build(move |s| s.with_permissions(allow_all()).with_commands(commands).with_ws_origin(OriginPolicy::Any));
     let reply = from(&api, Method::POST, "/api/restart", Some(b"http://evil.example"), None).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert!(received.recv().await.is_some());

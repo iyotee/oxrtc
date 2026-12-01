@@ -52,7 +52,10 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
 5. **Leave `api.origin` empty.** It refuses a page of another site that would
    use the credential the browser holds for oxrtc (a WebSocket, a form posted
    to `/api/restart`). `"*"` removes that guard; behind a reverse proxy, pass
-   the browser's `Host` on instead.
+   the browser's `Host` on instead. A dashboard of another origin is named in
+   a list (`origin: [http://ha.lan:8123]`, D59) rather than `"*"`: every other
+   site stays refused. Likewise `api.frame_ancestors` names the sites allowed
+   to frame the pages; leave it empty unless a dashboard frames them.
 6. **Open the WebRTC port, and only it,** to viewers outside the LAN (UDP and
    TCP 8555), or give them a TURN server (`webrtc.ice_servers`). The API need
    not be reachable by them directly.
@@ -127,7 +130,7 @@ then being the only guard.
 | A source that runs a command | none exists: `exec:`, `echo:`, `expr:` refused; `ffmpeg:` names templates of the file, never arguments; FFmpeg runs from an argument vector, never a shell | `exec:`, `echo:`, `expr:` through the API (its `allow_paths` and `modules` restrict them) |
 | The API changing the server | every route that does is off until the file allows it (`api.allow_*`), except stream changes | every route open to a caller it lets in, unless `api.allow_paths` narrows them |
 | A page of another site using the browser's credential | refused (`403`) for the WebSocket and every change; a `GET` of another site never sets a stream | checked on the WebSocket alone; its `POST` routes take another site's form (measured) |
-| The web interface framed or scripted by another page | Content-Security-Policy with this server's scripts only, `X-Frame-Options: SAMEORIGIN`, `nosniff`; every text shown as text | none of the three headers (measured) |
+| The web interface framed or scripted by another page | Content-Security-Policy with this server's scripts only and frames by the sites `api.frame_ancestors` lists only (none by default), `X-Frame-Options: SAMEORIGIN`, `nosniff`; every text shown as text | none of the three headers, so any site frames its pages (measured) |
 | Credentials in logs and answers | every source shown as `rtsp://***@host/...`: in the log, `/api/streams`, errors, the web interface; TURN credentials and the API's never logged | sources masked in `/api/streams` |
 | A compromised FFmpeg (a hostile camera's stream exploiting a decoder) | on Linux, through `oxrtc-exec`: killed with oxrtc even on `SIGKILL`, no new privileges, 4 GiB of address space, no file written, Landlock read-only to the system's libraries (not the configuration, not oxrtc's environment); on Windows a job object that dies with oxrtc | an ordinary child process, which outlives a killed go2rtc |
 | A camera or a viewer exhausting memory | every queue, buffer, map and connection count bounded, each with a test: a frame 8 MiB, a viewer's queue 2 s or 8 MiB, a recorder's 10 s or 32 MiB, one budget for every HTTP and WebSocket reader (`api.output_memory`) | no budget for its RTSP readers (measured) |

@@ -230,7 +230,9 @@ async fn the_user_name_and_password_open_a_session_too() {
 
 #[tokio::test]
 async fn the_cookie_is_taken_only_from_a_page_of_this_server_whatever_api_origin_says() {
-    for origin in [OriginPolicy::SameHost, OriginPolicy::Any] {
+    // A listed origin (D59) is not this server's page either.
+    let listed = OriginPolicy::from_list(["http://127.0.0.1:7999"]).unwrap();
+    for origin in [OriginPolicy::SameHost, OriginPolicy::Any, listed] {
         let api = router(token_only(), |s| s.with_ws_origin(origin.clone()));
         let cookie = login(&api, &token_body(TOKEN)).await.session();
         let refused: [&[(&str, &str)]; 4] = [

@@ -15,9 +15,9 @@ fn headers(origin: Option<&str>, host: &str) -> HeaderMap {
 
 #[test]
 fn the_default_takes_a_page_of_the_request_s_own_host() {
-    let policy = OriginPolicy::from_config(None);
+    let policy = OriginPolicy::default();
     assert_eq!(policy, OriginPolicy::SameHost);
-    assert_eq!(OriginPolicy::from_config(Some("")), OriginPolicy::SameHost);
+    assert_eq!(OriginPolicy::from_scalar(""), Ok(OriginPolicy::SameHost));
     // Not a browser page: Home Assistant's library, a script.
     assert!(policy.allows(&headers(None, "192.168.1.5:1984")));
     assert!(policy.allows(&headers(Some("http://192.168.1.5:1984"), "192.168.1.5:1984")));
@@ -46,10 +46,12 @@ fn the_default_takes_a_page_of_the_request_s_own_host() {
 
 #[test]
 fn any_takes_every_page_and_another_value_the_exact_host() {
-    let any = OriginPolicy::from_config(Some("*"));
+    let any = OriginPolicy::from_scalar("*").unwrap();
     assert_eq!(any, OriginPolicy::Any);
     assert!(any.allows(&headers(Some("http://evil.example"), "192.168.1.5:1984")));
-    let exact = OriginPolicy::from_config(Some("http://nvr.lan"));
+    // A value that names no origin: go2rtc's exact host and port (an origin
+    // is listed, D59: `crate::origins`).
+    let exact = OriginPolicy::from_scalar("same").unwrap();
     assert_eq!(exact, OriginPolicy::SameHostAndPort);
     assert!(exact.allows(&headers(Some("http://192.168.1.5:1984"), "192.168.1.5:1984")));
     assert!(!exact.allows(&headers(Some("http://192.168.1.5:8123"), "192.168.1.5:1984")));

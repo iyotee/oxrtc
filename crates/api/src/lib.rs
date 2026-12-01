@@ -40,6 +40,7 @@ mod log_ring;
 mod login;
 pub mod mjpeg;
 mod mp4;
+pub mod origins;
 mod preload;
 mod resource;
 mod routes;
@@ -67,6 +68,7 @@ pub use listener::{
 };
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
+pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use preload::PRELOAD_WAIT;
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
@@ -124,6 +126,8 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether the web interface's pages are served (`api.web_ui`, D50).
     web_ui: bool,
+    /// Which sites may frame them (`api.frame_ancestors`, D59).
+    framing: Framing,
     /// The web interface's login sessions (D58).
     sessions: Arc<session::Sessions>,
     /// The limit on failed logins (D58).
@@ -140,6 +144,7 @@ impl std::fmt::Debug for ApiState {
             .field("snapshots", &self.snapshotter.is_some())
             .field("preloads", &self.preloads.len())
             .field("ws_origin", &self.ws_origin)
+            .field("framing", &self.framing)
             .field("ws_limits", &self.ws_limits)
             .field("mp4_limits", &self.mp4_limits)
             .field("web_sessions", &self.sessions.len(std::time::Instant::now()))
@@ -176,6 +181,7 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             web_ui: true,
+            framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
         }
@@ -193,6 +199,13 @@ impl ApiState {
     /// default, as go2rtc's).
     pub fn with_web_ui(mut self, on: bool) -> Self {
         self.web_ui = on;
+        self
+    }
+
+    /// Which sites may frame the web interface's pages
+    /// (`api.frame_ancestors`; this server's own by default).
+    pub fn with_frame_ancestors(mut self, framing: Framing) -> Self {
+        self.framing = framing;
         self
     }
 

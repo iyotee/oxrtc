@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod hls;
+mod origins;
 mod output_memory;
 mod permissions;
 mod yaml;
@@ -106,11 +107,16 @@ pub struct ApiConfig {
     /// `api.max_connections_per_ip` (oxrtc only): connections one peer
     /// address keeps open at once; `None` is the server's default.
     pub max_connections_per_ip: Option<usize>,
-    /// `api.origin` (go2rtc's): which browser pages may open `/api/ws`.
-    /// Empty or absent, a page of the request's own `Host` (of that host on
-    /// any port when the `Host` names none); `*`, any page; anything else, a
-    /// page of exactly the request's `Host`.
-    pub origin: Option<String>,
+    /// `api.origin` (go2rtc's, a list as MediaMTX's `apiAllowOrigins`,
+    /// D59): which browser pages may open `/api/ws`, change the server and
+    /// read the API from another origin. Empty or absent, a page of the
+    /// request's own `Host` (of that host on any port when the `Host` names
+    /// none); `*`, any page; an origin or a list of them, those pages
+    /// besides; anything else, a page of exactly the request's `Host`.
+    pub origin: crate::OriginPolicy,
+    /// `api.frame_ancestors` (oxrtc only, D59): which sites may frame the
+    /// web interface's pages; this server's own by default.
+    pub frame_ancestors: crate::Framing,
     /// The streams' own limits (oxrtc only, D16): the hub the API manages.
     pub streams: StreamLimits,
     /// `api.output_memory` (oxrtc only, D45): the memory budget of every
@@ -166,7 +172,8 @@ impl Default for ApiConfig {
             token: None,
             allow_unauthenticated: false,
             max_connections_per_ip: None,
-            origin: None,
+            origin: crate::OriginPolicy::SameHost,
+            frame_ancestors: crate::Framing::SelfOnly,
             streams: StreamLimits::default(),
             output_memory: None,
             permissions: Permissions::default(),
@@ -347,6 +354,7 @@ impl fmt::Debug for ApiConfig {
             .field("allow_unauthenticated", &self.allow_unauthenticated)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("origin", &self.origin)
+            .field("frame_ancestors", &self.frame_ancestors)
             .field("streams", &self.streams)
             .field("output_memory", &self.output_memory)
             .field("permissions", &self.permissions)

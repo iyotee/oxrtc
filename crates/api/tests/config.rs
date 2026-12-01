@@ -139,7 +139,7 @@ rtsp:
     assert_eq!(cfg.api.listen, ":1984");
     assert_eq!(cfg.api.token.as_deref(), Some("tok"));
     // go2rtc's `api.origin` is read (`/api/ws`, D39), not warned about.
-    assert_eq!(cfg.api.origin.as_deref(), Some("*"));
+    assert_eq!(cfg.api.origin, oxrtc_api::OriginPolicy::Any);
     assert_eq!(cfg.log.level, "debug");
     let all = warnings.join("\n");
     for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.format", "rtsp.default_query"] {

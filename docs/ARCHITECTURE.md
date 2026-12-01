@@ -829,8 +829,18 @@ with `api.origin: "*"` it puts go2rtc's three `Access-Control-Allow-*`
 headers on every answer (with `If-Match` allowed and a WHEP answer's
 `Location`, `Accept-Patch` and `ETag` exposed, D55) and answers a CORS
 preflight `204` itself (D54), except on `/api/config`, which it leaves
-untouched (D56); any
-other `api.origin` passes every request through untouched.
+untouched (D56); with a list of origins it does the same for a page of a
+listed origin, that origin echoed, and adds `Vary: Origin` to every answer
+(D59); go2rtc's other values pass every request through untouched.
+`crates/api/src/origins.rs` holds what both read (D59): `OriginPolicy` (the
+four forms of `api.origin`, `allows` for the websocket and the cross-site
+layer, `listed` for the CORS layer and a `GET`'s `src`), `Origin` (one
+`scheme://host[:port]`, its default port and `*.` wildcard, the same reader
+for the file's entries and a page's `Origin`, fuzzed with the policy:
+`fuzz/fuzz_targets/origins.rs`, `fuzzing::origins`) and `Framing`
+(`api.frame_ancestors`, the policy's `frame-ancestors` directive);
+`config/origins.rs` reads both keys from the file, a single value or a list,
+32 origins at most.
 
 `crates/api/src/auth.rs` takes the request's `Authorization` (Basic or the
 token) and, failing it, the web interface's session cookie (D58,
@@ -864,8 +874,9 @@ icon (`Asset::public`), merged outside it (D58) - unless `api.web_ui: false`
 (`ApiState::with_web_ui`).
 Every answer carries the Content-Security-Policy of `content_security_policy`
 (no inline script or style, no `eval`, the request's own host for `ws:` and
-`wss:` when it is a plain authority), `nosniff`, a same-origin frame rule
-and an `ETag` (FNV-1a of the bytes; `304` on `If-None-Match`). The pages
+`wss:` when it is a plain authority, `frame-ancestors` from
+`api.frame_ancestors`: `Framing::directive`, given to `web::router` once),
+`nosniff`, `X-Frame-Options: SAMEORIGIN` and an `ETag` (FNV-1a of the bytes; `304` on `If-None-Match`). The pages
 speak only to the API: what they show and do is what any client can (D50).
 
 | File | What |

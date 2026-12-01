@@ -64,9 +64,20 @@ another origin reads the API with a credential of its own, and a CORS
 preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204`
 without a credential (D54). A WHEP answer's `Location`, `Accept-Patch`
 and `ETag` are exposed to such a page and `If-Match` is allowed, so that it
-trickles and ends its session as MediaMTX's reader does (D55). `/api/config`
-is the exception: no header, its preflight left to the route, so that no page
-of another origin reads the file and its credentials (D56).
+trickles and ends its session as MediaMTX's reader does (D55). With
+`api.origin` a list of origins (`[http://nvr.lan:8123]`, as MediaMTX's
+`apiAllowOrigins`, D59), a page of a listed origin gets the same - its own
+origin echoed in `Access-Control-Allow-Origin`, its preflight answered `204`,
+its changes and its `/api/ws` let in - and a page of another origin nothing;
+every answer then says `Vary: Origin`. `/api/config` is the exception: no
+header, its preflight left to the route, so that no page of another origin
+reads the file and its credentials (D56), whatever the list.
+
+**Frames.** The web interface's pages are framed by this server's own pages
+only (`Content-Security-Policy: ... frame-ancestors 'self'` and
+`X-Frame-Options: SAMEORIGIN`) unless `api.frame_ancestors` lists other sites,
+which `frame-ancestors` then names (`*`: any site); `X-Frame-Options` stays
+for a browser that reads only it (D59).
 
 ## What every request shares
 
@@ -483,9 +494,10 @@ oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the
 API's credential (the browser's kept Basic credential, or the session of the
 login page where the token or the user name and password is typed once, D58),
 `GET` and `HEAD` only, with a Content-Security-Policy that
-allows this server's own scripts and nothing else, `X-Frame-Options:
-SAMEORIGIN`, `X-Content-Type-Options: nosniff` and an `ETag`. `api.web_ui:
-false` answers `404` for each.
+allows this server's own scripts and nothing else and frames of this
+server's own pages and of the sites `api.frame_ancestors` lists (D59),
+`X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` and an
+`ETag`. `api.web_ui: false` answers `404` for each.
 
 | Path | What |
 |---|---|

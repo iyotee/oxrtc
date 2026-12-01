@@ -4722,3 +4722,113 @@ answers `401` `Bearer` (no prompt) and a page goes back to the login page; five 
 B the user name and password log in and play, a preset Basic credential plays with no cookie and no
 *Log out*, and a navigation without any is `401` Basic with the page to the login page; no console
 error but the deliberate refusals; the token in neither server's log.
+
+## D59 - `api.origin` takes a list of origins, as MediaMTX's `apiAllowOrigins`; `api.frame_ancestors` lists the sites that may frame the web interface (2026-12-01)
+
+**Context.** The owner's answers (5) and (6) of 2026-11-30: "pages framed by
+another site: a key listing the origins allowed to frame them, strict by
+default"; "`api.origin`: also a list of origins, as MediaMTX does, besides
+`*`". Until now `api.origin` had go2rtc's three forms (empty: the server's own
+host; `*`: every page; anything else: exactly the request's `Host`), so a
+dashboard on another origin (Home Assistant on `:8123`, a page of another
+host) could read the API only under `*`, which lets every site in; and the
+web interface's pages were framed by their own server only (`frame-ancestors
+'self'`, `X-Frame-Options: SAMEORIGIN`, D50), so a Home Assistant Webpage card
+or a dashboard on another port could not show `stream.html` at all.
+
+**What the others do (measured 2026-12-01, `ORIGINS` report,
+`origins-work/`).** MediaMTX 1.21.3 with `apiAllowOrigins: ['http://ha.lan:8123',
+'https://*.example.org']`: a request of a listed origin is answered with
+`Access-Control-Allow-Origin` echoing it and `Vary: Origin`
+(`GET /v3/paths/list`, its WebRTC and HLS pages alike); an origin not listed
+gets neither header; `https://*.example.org` echoes `https://example.org` and
+`https://a.b.example.org` but not `https://a.example.org:8443` (the port
+defaults to 443) nor `https://xexample.org`; its preflight is `204` with
+`Allow-Methods` and `Allow-Headers` for any origin, `Allow-Origin` only for a
+listed one; a `POST` with `Sec-Fetch-Site: cross-site` from an origin not
+listed is `403`, from a listed one it reaches the route; no
+`Access-Control-Allow-Credentials`. Its pages send neither
+Content-Security-Policy nor `X-Frame-Options`: any site frames them. go2rtc
+1.9.15 reads `api.origin` as a string: a YAML list is a load warning
+(`cannot unmarshal !!seq into string`) and the key is dropped (the default
+rule); a single origin (`origin: 'http://ha.lan:8123'`) is "exactly the
+request's `Host`", so that very origin's `/api/ws` is `403` and its reads get
+no CORS header. Its pages send neither header either.
+
+**Decision.**
+
+1. `api.origin` takes, besides go2rtc's forms, an origin or a YAML list of
+   origins (`origin: [http://nvr.lan:8123, "https://*.example.org"]`), as
+   MediaMTX's `apiAllowOrigins`. A page of a listed origin gets what `*`
+   gives every page (D54, D55): every answer carries the CORS headers with its
+   own origin echoed, a preflight is answered `204` without a credential,
+   `/api/ws` and every change are let in (the cross-site rule of the F7
+   review), a `fetch` naming that origin may set a stream from a `GET`'s
+   `src` (an `<img>` names no origin and stays refused). The server's own
+   pages are let in as under the default. A page of an origin not listed gets
+   nothing, as under the default; every answer under a list says `Vary:
+   Origin` (a cache must not hand one page's answer to another; MediaMTX sets
+   it on the listed ones only). No `Access-Control-Allow-Credentials`: a
+   listed page reads with a credential of its own, never the browser's. A
+   list naming `*` is `*`. A single value that names an origin
+   (`scheme://...`) is that origin listed - go2rtc's reading of it refuses the
+   very page the operator named, which no operator means; any other value
+   keeps go2rtc's "exactly the request's `Host`".
+2. An origin is `scheme://host[:port]` as a browser writes it in `Origin`:
+   no path, user, query or fragment; a port left out is the scheme's default,
+   written or not (`https://ha.example` is `https://ha.example:443`); `*.`
+   before the host names the host and every name under it, as MediaMTX reads
+   it, and nowhere else. Each is checked when the file is read: 32 origins a
+   key at most, 300 bytes each; a refusal names the key and the entry's place,
+   never the value. A page's `Origin` is matched by the same reader (`null`,
+   a path, a user or a wildcard match nothing).
+3. `api.frame_ancestors` (oxrtc only) lists the sites whose pages may frame
+   the web interface's: absent or empty, its own only (as before); an origin
+   or a list, the Content-Security-Policy's `frame-ancestors` names them after
+   `'self'` (`*.<host>` is written with `<host>` beside it, a policy's
+   wildcard naming only the names under it); `*`, any site, what go2rtc and
+   MediaMTX allow always. `X-Frame-Options: SAMEORIGIN` is kept: a browser that
+   reads `frame-ancestors` follows it and leaves that header aside (CSP level
+   2, measured in headless Edge 158), one that reads only the header refuses
+   every other site - the safe side. An IPv6 address is refused there: a
+   policy's host cannot name one.
+4. Neither key changes what is never shared: the configuration file gets no
+   CORS header and its preflight goes to the route whatever the list (D56);
+   the web interface's session cookie is taken from a page of this server only
+   (D58), so a listed origin never uses the operator's session. Both keys join
+   what `/api/config` cannot change (`api.allow_*` and the rest, D48): a
+   page or a program with the credential cannot widen who reads the API or
+   frames its pages.
+5. The session cookie is `SameSite=Strict`: a page framed by another site
+   (another registrable domain; another port of the same host is the same
+   site) is not sent it, so the login page in such a frame cannot open a
+   session. The login page now says so after the login ("open it in a tab of
+   its own") instead of showing itself again; such a frame plays with a
+   credential the browser holds (Basic) or a server without one.
+
+**Why it is the same or better.** The list reads as MediaMTX's (the echo, the
+wildcard, the default ports), and also lets a listed page open `/api/ws` and
+change the server, where MediaMTX's list governs CORS and its `POST` check
+only; `Vary: Origin` is on every answer, not on the listed ones only; the
+origins are checked when the file is read, where MediaMTX's matcher skips an
+entry it cannot parse; go2rtc has no list at all (a list is dropped with a warning).
+Framing: both references let any site frame their pages and offer no way to
+choose; oxrtc keeps its strict default and lets the operator name the sites.
+
+**Proof.** `crates/api/src/origins_tests.rs` (the reader, the default ports,
+the wildcard, the forms of the key, the bounds, the directive),
+`crates/api/tests/origins.rs` (a listed origin echoed with `Vary`, others
+nothing, the preflight, changes and a `GET`'s `src`, the configuration file
+never shared, the framing directive on the pages and the login page, the file's forms and
+refusals with no value in an error), `control.rs` (neither key changed through `/api/config`),
+`login.rs` (a listed origin gets no session), `fuzz/fuzz_targets/origins.rs`
+with its proptest twins. On the release build in headless Edge 158
+(`origins-work/proof.mjs`, go2rtc 1.9.15 and FFmpeg as the camera): a page of a
+listed origin - the same host on another port, and another site
+(`localhost` against `127.0.0.1`) - reads `/api/streams`, adds a stream with
+`PUT`, opens `/api/ws`, posts a WHEP offer (`201`), reads its `Location` and
+deletes the session (`200`), and is refused the configuration file; a page of
+an origin not listed, and every page against a server with the default, is
+refused all five; `stream.html` framed by a listed site plays WebRTC
+(1280x720, 1.6 s to the first picture), framed by a site not listed or by any
+site against the default it is blocked (`violates ... frame-ancestors`).

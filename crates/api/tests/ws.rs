@@ -213,8 +213,11 @@ async fn a_page_of_another_host_is_refused() {
         )),
         "{body}"
     );
-    assert!(body.contains("proxy_set_header Host $http_host") && body.contains("api.origin: \"*\""), "{body}");
-    let any = state(&answerer).0.with_ws_origin(OriginPolicy::from_config(Some("*")));
+    assert!(
+        body.contains("proxy_set_header Host $http_host") && body.contains("api.origin lists the page's origin"),
+        "{body}"
+    );
+    let any = state(&answerer).0.with_ws_origin(OriginPolicy::Any);
     let server = serve(any, ServeLimits::default()).await;
     assert!(open(server.addr, "?src=cam", from("http://evil.example")).await.is_ok());
 }

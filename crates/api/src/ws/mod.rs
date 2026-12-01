@@ -88,57 +88,7 @@ impl Default for WsLimits {
     }
 }
 
-/// Which pages may open a socket (go2rtc's `api.origin`). A request with no
-/// `Origin` is not a browser page's, and is always taken: what protects the
-/// API from other programs is its credential.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum OriginPolicy {
-    /// A page of the request's own `Host`; when that `Host` names no port
-    /// (a proxy passing its host name on), a page of that host on any port
-    /// (go2rtc's default, measured on 1.9.15).
-    #[default]
-    SameHost,
-    /// Any page (`api.origin: "*"`).
-    Any,
-    /// A page whose host and port are the request's `Host` (any other value
-    /// of `api.origin`, as go2rtc then leaves the check to its library).
-    SameHostAndPort,
-}
-
-impl OriginPolicy {
-    /// `api.origin`.
-    pub fn from_config(origin: Option<&str>) -> Self {
-        match origin.map(str::trim) {
-            None | Some("") => Self::SameHost,
-            Some("*") => Self::Any,
-            Some(_) => Self::SameHostAndPort,
-        }
-    }
-
-    /// Whether a handshake with these headers comes from an allowed page.
-    pub fn allows(&self, headers: &HeaderMap) -> bool {
-        let Some(origin) = headers.get(header::ORIGIN) else { return true };
-        if *self == Self::Any {
-            return true;
-        }
-        let (Ok(origin), Some(Ok(host))) = (origin.to_str(), headers.get(header::HOST).map(|h| h.to_str())) else {
-            return false;
-        };
-        // `scheme://host[:port]`, nothing after it (RFC 6454).
-        let Some((_, authority)) = origin.split_once("://") else { return false };
-        if authority.contains(['/', '@', '?', '#']) {
-            return false;
-        }
-        if authority.eq_ignore_ascii_case(host) {
-            return true;
-        }
-        // go2rtc's default leaves the page's port out only when the
-        // request's `Host` names none: a proxy that passes its own host name
-        // on. A `Host` with a port is that server's origin, and a page of
-        // another port is another program's.
-        *self == Self::SameHost && without_port(host) == host && without_port(authority).eq_ignore_ascii_case(host)
-    }
-}
+pub use crate::origins::OriginPolicy;
 
 /// Longest `Origin` or `Host` a refusal quotes, in characters.
 const MAX_QUOTED: usize = 128;
@@ -157,18 +107,10 @@ pub(crate) fn origin_refusal(headers: &HeaderMap) -> String {
     format!(
         "origin not allowed: a page of {} may not open a websocket of host {} (api.origin); a reverse proxy \
          passes the browser's Host header on (nginx: proxy_set_header Host $http_host; Caddy does by default), \
-         or api.origin: \"*\" lets every page in",
+         or api.origin lists the page's origin (\"*\": every page)",
         quote(header::ORIGIN),
         quote(header::HOST)
     )
-}
-
-/// `host[:port]` or `[v6][:port]` without its port (the brackets kept).
-fn without_port(authority: &str) -> &str {
-    if authority.starts_with('[') {
-        return authority.find(']').and_then(|end| authority.get(..=end)).unwrap_or(authority);
-    }
-    authority.rsplit_once(':').map_or(authority, |(host, _)| host)
 }
 
 /// The most a socket's writer holds: one message, written whole before the

@@ -187,6 +187,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.password", None),
         ("api.token", None),
         ("api.origin", None),
+        ("api.frame_ancestors", None),
         ("api.allow_unauthenticated", s(&api.allow_unauthenticated)),
         ("api.local_auth", s(&true)),
         ("api.max_connections_per_ip", s(&oxrtc_api::MAX_CONNECTIONS_PER_IP)),

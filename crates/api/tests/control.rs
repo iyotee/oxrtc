@@ -105,6 +105,16 @@ async fn post_writes_a_file_this_server_starts_from_and_nothing_else() {
             next.replace("password: api-s3cret", "password: api-s3cret\n  allow_unauthenticated: true"),
             StatusCode::FORBIDDEN,
         ),
+        (
+            "pages of another origin let in",
+            next.replace("password: api-s3cret", "password: api-s3cret\n  origin: [http://evil.example]"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "another site let frame the pages",
+            next.replace("password: api-s3cret", "password: api-s3cret\n  frame_ancestors: '*'"),
+            StatusCode::FORBIDDEN,
+        ),
         ("another program as FFmpeg", next.replace("/usr/bin/ffmpeg", "/bin/sh"), StatusCode::FORBIDDEN),
         ("a template of FFmpeg arguments", format!("{next}  h264: -i /etc/shadow -f null -\n"), StatusCode::FORBIDDEN),
         (

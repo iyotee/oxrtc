@@ -12,6 +12,10 @@ use crate::ws::mse;
 mod login_harness;
 pub use login_harness::login_request;
 
+#[path = "fuzzing_origins.rs"]
+mod origins_harness;
+pub use origins_harness::origins;
+
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
 /// no `a=` and no line end, an `mse` codec list makes a wish of known codecs
@@ -330,7 +334,7 @@ pub fn web_headers(data: &[u8]) -> Result<(), String> {
     if let Ok(value) = HeaderValue::from_bytes(listed) {
         headers.insert(header::IF_NONE_MATCH, value);
     }
-    let policy = crate::web::content_security_policy(&headers);
+    let policy = crate::web::content_security_policy(&headers, &crate::origins::Framing::default().directive());
     if policy.matches("; ").count() != 10 || policy.matches(';').count() != 10 {
         return Err(format!("a policy of other directives: {policy}"));
     }

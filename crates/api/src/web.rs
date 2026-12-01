@@ -13,10 +13,14 @@
 //! same-origin frame rule and an `ETag`. `api.web_ui: false` leaves them out
 //! of the router (D50).
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+
+use crate::origins::Framing;
 
 /// One embedded file.
 #[derive(Debug, Clone, Copy)]
@@ -79,10 +83,13 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 /// The interface's routes behind the credential (`public` false) or
 /// without it (`public` true: the login page, its script, the style sheet
 /// and the icon): `GET` (and so `HEAD`) of each file.
-pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool) -> Router<S> {
+/// `framing` names the sites that may frame them (`api.frame_ancestors`).
+pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool, framing: &Framing) -> Router<S> {
+    let frame_ancestors: Arc<str> = framing.directive().into();
     ASSETS.iter().filter(|asset| asset.public == public).fold(Router::new(), |router, asset| {
         let asset = *asset;
-        router.route(asset.path, get(move |headers: HeaderMap| async move { serve(asset, &headers) }))
+        let frame_ancestors = frame_ancestors.clone();
+        router.route(asset.path, get(move |headers: HeaderMap| async move { serve(asset, &headers, &frame_ancestors) }))
     })
 }
 
@@ -109,15 +116,16 @@ fn host_of(headers: &HeaderMap) -> Option<&str> {
 /// styles only (no inline script, no inline style, no `eval`), media from
 /// this server and the `blob:` URLs MSE plays from, requests and
 /// WebSockets to this server only, no plug-in, no `<base>`, forms posted
-/// here only, and framed by this server's own pages only. A browser that
-/// does not take `'self'` for a WebSocket (CSP level 2) gets the request's
-/// own host for `ws:` and `wss:`.
-pub(crate) fn content_security_policy(headers: &HeaderMap) -> String {
+/// here only, and framed by this server's own pages only unless
+/// `frame_ancestors` (the directive of `api.frame_ancestors`, D59) names
+/// more. A browser that does not take `'self'` for a WebSocket (CSP level 2)
+/// gets the request's own host for `ws:` and `wss:`.
+pub(crate) fn content_security_policy(headers: &HeaderMap, frame_ancestors: &str) -> String {
     let sockets = host_of(headers).map(|host| format!(" ws://{host} wss://{host}")).unwrap_or_default();
     format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
          connect-src 'self'{sockets}; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
-         frame-ancestors 'self'"
+         {frame_ancestors}"
     )
 }
 
@@ -140,16 +148,20 @@ pub(crate) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
         .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == tag)
 }
 
-fn serve(asset: Asset, headers: &HeaderMap) -> Response {
+fn serve(asset: Asset, headers: &HeaderMap, frame_ancestors: &str) -> Response {
     let tag = tag_of(asset.body);
     let mut response =
         if not_modified(headers, &tag) { StatusCode::NOT_MODIFIED.into_response() } else { asset.body.into_response() };
     let out = response.headers_mut();
     out.insert(header::CONTENT_TYPE, HeaderValue::from_static(asset.kind));
-    if let Ok(policy) = HeaderValue::from_str(&content_security_policy(headers)) {
+    if let Ok(policy) = HeaderValue::from_str(&content_security_policy(headers, frame_ancestors)) {
         out.insert(header::CONTENT_SECURITY_POLICY, policy);
     }
     out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // Kept when the policy lets other sites frame the page: a browser that
+    // reads `frame-ancestors` follows it and leaves this header aside (CSP
+    // level 2; measured in headless Edge 158), and one that reads only this
+    // header refuses every other site.
     out.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     out.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     out.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
@@ -170,6 +182,8 @@ fn serve(asset: Asset, headers: &HeaderMap) -> Response {
 mod tests {
     use super::*;
 
+    const SELF: &str = "frame-ancestors 'self'";
+
     fn with(name: header::HeaderName, value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(name, HeaderValue::from_str(value).unwrap());
@@ -178,20 +192,20 @@ mod tests {
 
     #[test]
     fn the_policy_names_a_plain_host_for_websockets_and_nothing_else() {
-        let policy = content_security_policy(&with(header::HOST, "192.168.1.10:1984"));
+        let policy = content_security_policy(&with(header::HOST, "192.168.1.10:1984"), SELF);
         assert!(policy.contains("connect-src 'self' ws://192.168.1.10:1984 wss://192.168.1.10:1984;"), "{policy}");
-        let policy = content_security_policy(&with(header::HOST, "[::1]:1984"));
+        let policy = content_security_policy(&with(header::HOST, "[::1]:1984"), SELF);
         assert!(policy.contains("ws://[::1]:1984"), "{policy}");
         for bad in ["evil; script-src *", "a b", "x'y", &"h".repeat(300)] {
-            let policy = content_security_policy(&with(header::HOST, bad));
+            let policy = content_security_policy(&with(header::HOST, bad), SELF);
             assert!(policy.contains("connect-src 'self';"), "{bad}: {policy}");
         }
-        assert!(content_security_policy(&HeaderMap::new()).contains("connect-src 'self';"));
+        assert!(content_security_policy(&HeaderMap::new(), SELF).contains("connect-src 'self';"));
     }
 
     #[test]
     fn the_policy_allows_no_inline_code_and_no_other_site() {
-        let policy = content_security_policy(&HeaderMap::new());
+        let policy = content_security_policy(&HeaderMap::new(), SELF);
         assert!(!policy.contains("unsafe"), "{policy}");
         assert!(!policy.contains('*'), "{policy}");
         assert!(!policy.contains("http"), "{policy}");

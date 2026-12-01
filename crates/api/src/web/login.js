@@ -58,7 +58,18 @@
         cache: 'no-store',
       });
       if (response.ok) {
-        location.replace(next());
+        // The cookie is SameSite=Strict: a page framed by another site
+        // (api.frame_ancestors, D59) is not sent it, nor is a browser that
+        // refuses cookies. Said here, rather than a login page shown again.
+        const check = await fetch('api/login', { credentials: 'same-origin', cache: 'no-store' });
+        const status = check.ok ? await check.json() : {};
+        if (status.session) {
+          location.replace(next());
+          return;
+        }
+        fail(window.self !== window.top
+          ? 'Signed in, but the browser sends this server no session in a page framed by another site: open it in a tab of its own.'
+          : 'Signed in, but the browser keeps no session for this server: allow its cookies.');
         return;
       }
       if (response.status === 401) fail('Wrong credential.');

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxrtc_api::config::{Config, QueueLimits};
-use oxrtc_api::{ApiState, Auth, OriginPolicy, ServeLimits};
+use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
 use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
@@ -285,7 +285,8 @@ impl App {
             .with_web_ui(config.api.web_ui)
             .with_webrtc(Arc::new(Answerer(webrtc.clone())))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
-            .with_ws_origin(OriginPolicy::from_config(config.api.origin.as_deref()))
+            .with_ws_origin(config.api.origin.clone())
+            .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_hls_limits(config.hls.limits());
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);

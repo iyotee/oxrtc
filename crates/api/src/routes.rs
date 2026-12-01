@@ -195,12 +195,13 @@ pub fn router(state: ApiState) -> Router {
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
     let web = if state.web_ui {
-        crate::web::router(false).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+        crate::web::router(false, &state.framing)
+            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
     } else {
         Router::new()
     };
     // The login page and what it needs, read without a credential (D58).
-    let public = if state.web_ui { crate::web::router(true) } else { Router::new() };
+    let public = if state.web_ui { crate::web::router(true, &state.framing) } else { Router::new() };
     // The login and the logout, outside authentication: they check the
     // credential themselves (D58).
     let login = Router::new()

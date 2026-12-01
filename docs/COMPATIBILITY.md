@@ -35,7 +35,7 @@ api:
   listen: "127.0.0.1:1984"
   username: "..."        # optional in go2rtc; enforced by oxrtc on every call
   password: "..."
-  origin: ""             # pages that may open /api/ws or change the server: own host (default), "*" any
+  origin: ""             # pages that may open /api/ws or change the server: own host (default), "*" any, or a list of origins (D59)
 rtsp:
   listen: "127.0.0.1:8554"
 webrtc:
@@ -283,7 +283,9 @@ were out of reach) and the cross-site rule of `/api/ws`; every answer has a Cont
 (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:;
 media-src 'self' blob:; connect-src 'self' ws://<host> wss://<host>;
 object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors
-'self'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`,
+'self'`, with the sites `api.frame_ancestors` lists after `'self'`, D59: go2rtc
+1.9.15 and MediaMTX 1.21.3 send neither this policy nor `X-Frame-Options`, so
+any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`,
 `Referrer-Policy: same-origin`, `Cache-Control: no-cache` and an `ETag`
 (`304` on `If-None-Match`). `GET` and `HEAD` only (`405` otherwise).
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
@@ -733,15 +735,16 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   `Host`, and when that `Host` names no port (a reverse proxy passing its
   host name on) a page of that host on any port, as go2rtc 1.9.15 (measured:
   `Host: 127.0.0.1:43384` with `Origin: http://127.0.0.1:9999` is `403`,
-  `Host: 127.0.0.1` with it `101`); `"*"`, any page; any other value, a page
-  of exactly the request's `Host`. A handshake with no `Origin` (a program,
+  `Host: 127.0.0.1` with it `101`); `"*"`, any page; an origin or a list of
+  origins (D59, below), those pages besides the server's own; any other
+  value, a page of exactly the request's `Host`. A handshake with no `Origin` (a program,
   Home Assistant's library) is always taken. The rule is go2rtc's and stays
   (D39, confirmed by the owner 2026-11-23). A refused page gets `403` with
   the cause and the ways out in its body (the browser's network panel shows
   it; a page's `WebSocket` object sees only a failed connection), and the
   log says the same at `warn`, once per interval:
 
-      origin not allowed: a page of http://nvr.lan:8000 may not open a websocket of host 127.0.0.1:1984 (api.origin); a reverse proxy passes the browser's Host header on (nginx: proxy_set_header Host $http_host; Caddy does by default), or api.origin: "*" lets every page in
+      origin not allowed: a page of http://nvr.lan:8000 may not open a websocket of host 127.0.0.1:1984 (api.origin); a reverse proxy passes the browser's Host header on (nginx: proxy_set_header Host $http_host; Caddy does by default), or api.origin lists the page's origin ("*": every page)
 
   go2rtc 1.9.15 answers `403 Forbidden` and logs `websocket: request
   origin not allowed by Upgrader.CheckOrigin` with the host and origin
@@ -781,7 +784,8 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   `same-site` (an `<img>` of another page) never sets a stream from its `src`
   (go2rtc's `GetOrPatch`, above). A request with neither `Origin` nor
   `Sec-Fetch-Site` (openIVR, Home Assistant, Frigate, curl) is taken as
-  before; `api.origin: "*"` lets every page in. go2rtc 1.9.15 checks the
+  before; `api.origin: "*"` lets every page in, a list of origins the pages
+  it names. go2rtc 1.9.15 checks the
   origin of `/api/ws` alone: its `POST` routes take such a page's form. The
   refusal stays (the owner, 2026-11-24, D48 amended).
 - **A dashboard on another port** (a page of `http://nvr.lan:8123` talking to
@@ -818,10 +822,45 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   any page (measured), so that without a credential any site the operator
   visits read a camera's password; no client of another origin reads it.
 
-  or serve the dashboard and oxrtc under one origin through a reverse proxy
+  or name the dashboard's origin, as MediaMTX's `apiAllowOrigins` (D59):
+
+      api:
+        origin: [http://nvr.lan:8123, "https://*.example.org"]   # these pages too; every other site still refused
+
+  A page of a listed origin gets what `"*"` gives every page, its own origin
+  echoed (`Access-Control-Allow-Origin: http://nvr.lan:8123`), every answer
+  saying `Vary: Origin`; a page of another origin gets nothing; `*.` before a
+  host names it and every name under it, a port left out is the scheme's
+  default, as MediaMTX 1.21.3 reads its list (measured: its list echoes the
+  listed origin with `Vary: Origin` and gives no header to another; it lets a
+  listed page `POST`, but has no go2rtc API or WebSocket to open). go2rtc
+  1.9.15 drops a list with a load warning (`cannot unmarshal !!seq into
+  string`), and reads a single origin as "exactly the request's `Host`", so
+  the page it names is refused `403` on `/api/ws` (measured); oxrtc lists
+  that origin. Each origin is checked when the file is read (32 at most).
+  Or serve the dashboard and oxrtc under one origin through a reverse proxy
   that passes the browser's `Host` on (the nginx and Caddy lines above). Any
-  other value of `api.origin` (a list, a single origin) is go2rtc's
-  "same host and port" and does not let another port in. A dashboard whose own
+  other value of `api.origin` (text that names no origin) is go2rtc's
+  "same host and port" and does not let another port in.
+- **A page of another site framing the web interface** (a Home Assistant
+  Webpage card, a dashboard's `<iframe>` of `stream.html`): refused unless
+  `api.frame_ancestors` lists that site (D59):
+
+      api:
+        frame_ancestors: [http://ha.lan:8123]   # "*": any site, as go2rtc and MediaMTX allow always
+
+  go2rtc 1.9.15 and MediaMTX 1.21.3 send neither `frame-ancestors` nor
+  `X-Frame-Options`: any site frames their pages, and an operator cannot
+  narrow it. In headless Edge 158 on the release build, `stream.html` framed
+  by a listed page (the same host on another port, and another site) plays
+  WebRTC at 1280x720 within 1.6 s; framed by a page not listed, or by any page
+  against the default, the browser blocks it (`violates the following Content
+  Security Policy directive: "frame-ancestors 'self'"`). The login page's
+  session cookie is `SameSite=Strict`: in a frame of another site (another
+  domain; another port of the same host is the same site, and its frame logs
+  in and plays) the browser stores and sends no session, and the login page
+  says so; such a frame plays where the browser holds a Basic credential or
+  the server needs none. A dashboard whose own
   server talks to oxrtc (Home Assistant's integration, openIVR's backend) sends
   no `Origin` and needs nothing.
 

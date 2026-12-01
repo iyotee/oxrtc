@@ -165,7 +165,8 @@ it; reopened on the first request).
 | Metrics (Prometheus) | no (JSON stats, connection graph) | yes | no (`/api/streams` counters) | M7 |
 | Profiling endpoint | `/api/stack` | pprof | no | M7 (off by default) |
 | Absolute timestamps routed (NTP, `PROGRAM-DATE-TIME`) | no | yes | partial: one wall-clock anchored timeline per track (D12), not exported | M5 (HLS), M6 (RTSP sender reports) |
-| TLS on every listener (HTTPS, RTSPS, RTMPS), Unix socket, a base path, CORS | HTTPS, Unix socket, base path, CORS | yes | no | M7 |
+| TLS on every listener (HTTPS, RTSPS, RTMPS), Unix socket, a base path, CORS | HTTPS, Unix socket, base path, CORS | yes | partial: CORS (`api.origin`: go2rtc's `*`, D54-D56, and a list of origins as MediaMTX's `apiAllowOrigins`, each echoed with `Vary: Origin`, D59), a base path behind a proxy (`X-Forwarded-Prefix`, D52); no TLS listener, no Unix socket | M7 |
+| The web pages framed by other sites | any site (no header, measured) | any site (no header, measured) | this server's own pages by default, and the sites `api.frame_ancestors` lists (`*`: any), D59 | - |
 | Preload (keep a stream open) | yes | `sourceOnDemand: no` | done | - |
 | Stats per connection | yes | yes | done (JSON) | - |
 

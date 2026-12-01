@@ -42,7 +42,9 @@ pub(crate) async fn guard(State(state): State<ApiState>, request: Request, next:
 /// says (`Sec-Fetch-Site: cross-site` or `same-site`: an `<img>` or a link of
 /// another site's page; a page of another port of this host is `same-site`).
 pub(crate) fn sent_by_another_site(state: &ApiState, headers: &HeaderMap) -> bool {
-    if state.ws_origin == OriginPolicy::Any {
+    // Any page, or a page `api.origin` lists (its `fetch` names its origin;
+    // an `<img>` names none and is still held to the rule below).
+    if state.ws_origin == OriginPolicy::Any || state.ws_origin.listed(headers).is_some() {
         return false;
     }
     let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
@@ -57,7 +59,7 @@ fn refusal(headers: &HeaderMap) -> String {
     };
     format!(
         "origin not allowed: a page of {} may not change the server of host {} (api.origin); a reverse proxy \
-         passes the browser's Host header on, or api.origin: \"*\" lets every page in",
+         passes the browser's Host header on, or api.origin lists the page's origin (\"*\": every page)",
         quote(header::ORIGIN),
         quote(header::HOST)
     )

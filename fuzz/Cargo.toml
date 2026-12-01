@@ -221,3 +221,10 @@ path = "fuzz_targets/login_request.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "origins"
+path = "fuzz_targets/origins.rs"
+test = false
+doc = false
+bench = false
