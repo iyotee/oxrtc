@@ -1,0 +1,3 @@
+# The build context of the Dockerfile is the release assets in dist/ and nothing else.
+*
+!dist/

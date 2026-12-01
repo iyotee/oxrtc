@@ -4981,3 +4981,119 @@ with no group cached, both of oxrtc's starts take the source's first
 keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
+
+## D64 - Packaging: images made from the release archives, a hardened unit and a Windows service, 32-bit ARM through zig, signatures with no key, no path of the builder in a binary (2026-12-01)
+
+The audit's packaging rows (PARITY.md "Packaging and distribution", F32, F34,
+F35): go2rtc and MediaMTX ship container images for several architectures
+and run on a Raspberry Pi with a 32-bit system; oxrtc shipped three
+archives, no image, no service and archives with only a checksum.
+
+**What the two do** (read in their sources, 1.9.15 and 1.21.3, and in their
+workflows):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc 0.3.0 |
+|---|---|---|---|
+| Linux archives | amd64, 386, arm64, arm, armv6, mipsel | amd64, armv6, armv7, arm64 | amd64, arm64 |
+| Images | one Alpine image with FFmpeg, tini, bash, curl, python: linux/amd64, 386, arm/v6, arm/v7, arm64; hardware variants (VAAPI, Rockchip) | four: scratch (the Go binary), Alpine with FFmpeg, and two for the Raspberry Pi camera: linux/amd64, arm/v6, arm/v7, arm64 (not the Pi ones for amd64) | none |
+| User in the image | root | root | - |
+| Health check | none | none | - |
+| Service | documented (a unit to write) | documented: a systemd unit to write; Windows through a tool of another maker | none |
+| Signing | none | GitHub attestations of the archives and `checksums.sha256` (`gh attestation verify`); the images not | none |
+| The builder's paths in the binary | `go build -trimpath` (its release workflow) | `go build` with no `-trimpath` (`scripts/binaries.mk`), no check | the builder's home directory and user name in 212 places of the 0.3 Windows binary (the registry paths of cargo's sources; measured), no check |
+
+**Decision.**
+
+1. **Images are made from the release archives, never from the sources.** The
+   Dockerfile unpacks the archive of the image's architecture from `dist/`
+   after reading its checksum from `SHA256SUMS`, so an image holds the very
+   binary the release holds, whichever machine built the image. Two targets,
+   `plain` (distroless `cc-debian13`: glibc and the certificate authorities
+   the TLS clients need, no shell, no package manager; oxrtc's binary needs
+   nothing else) and `ffmpeg` (Debian 13, its FFmpeg 7.1: a line the CI tests
+   already, D5/R13). Both run as user 65532 (the two others run as root), from
+   `/config`, and are pinned by digest. For `linux/amd64`, `arm64` and
+   `arm/v7`, pushed to `ghcr.io/iyotee/oxrtc` by the release workflow only
+   after every image has run on every architecture (`scripts/smoke_image.py`,
+   under qemu-user for the two ARM ones): `--version`, `GET /api` 200 with the
+   credential and 401 without, an `RTSP DESCRIBE` of a camera read through it,
+   FFmpeg present or absent as the tag says. **No `linux/arm/v6` image**: no
+   distribution's glibc is built for ARMv6 with hardware floating point
+   (Debian's armhf is ARMv7), and a copy of a glibc of ARMv7 would stop a Pi
+   Zero at the first instruction; MediaMTX and go2rtc ship Go binaries with
+   no libc, which is why theirs run. The armv6 *archive* is shipped and is
+   the way on a Pi Zero or a Pi 1 (with the unit). No `HEALTHCHECK`: the API
+   asks a credential on every request and the plain image has no tool to
+   run one; the orchestrator's probe is `GET /api` with it.
+
+2. **A hardened systemd unit in every Linux archive**, and the Windows service
+   inside the binary. The unit is a `DynamicUser` (nothing to create), reads
+   the configuration as a credential (the file stays root's, mode 600),
+   writes only `/var/lib/oxrtc`, and sets every sandbox option a gateway can
+   live with (`systemd-analyze security` below); what a webcam or the
+   configuration writer need is a drop-in, written in PACKAGING.md. The Windows
+   side is `oxrtc service install|uninstall|start|stop|run`, the control
+   manager's own API through the `windows-service` crate (MIT OR Apache-2.0,
+   one dependency whose own are in the graph already; the `unsafe` stays
+   inside it, the workspace forbids its own): no `sc.exe`, no shell, no
+   second program as NSSM is for the other two. LocalService by default (no
+   privilege; `-account` chooses), started at boot (delayed), restarted after
+   a failure (5 s, 5 s, 30 s), the configuration checked at install, a log
+   file rotated at 10 MiB. The console program and the service run the
+   same `supervisor::serve`.
+
+3. **32-bit ARM through zig**, as the Linux archives are built from a
+   Windows machine already (D17): `armv7-unknown-linux-gnueabihf` (NEON and
+   VFPv3 on, which every Raspberry Pi 2 and later has) and
+   `arm-unknown-linux-gnueabihf` (ARMv6 with VFP, the Pi Zero and 1; libopus'
+   NEON code left out), the glibc floor the others have (2.35, zig's
+   `.2.35`). aws-lc-sys compiles through zig's C compiler (the proof below
+   says it builds): **R15 stands**, the crypto provider is not changed. Each
+   binary's ELF attributes are read for the ARM level the archive claims
+   (`Tag_CPU_arch`: a single ARMv7 object linked into the ARMv6 build would
+   stop a Pi Zero at its first instruction).
+
+4. **Signed with Sigstore, with no key, and attested as MediaMTX does.**
+   Every archive and `SHA256SUMS` (which covers the SBOMs) gets a bundle
+   (`cosign sign-blob --bundle`) made with the release workflow's GitHub
+   OIDC identity and recorded in the public transparency log; the images are
+   signed by digest (`cosign sign`). No key exists to leak, to rotate or to
+   lose, and the verification (`cosign verify-blob`, with the workflow's
+   identity and GitHub's issuer; `docs/SECURITY.md`) needs nothing of GitHub
+   but the bundle. Beside them every asset and image has GitHub's own
+   attestation (`actions/attest`; `gh attestation verify`), which is what
+   MediaMTX gives its archives and its images do not have. The choice of
+   Sigstore over a minisign key, which would have been smaller, is the
+   keyless property: a key kept as a repository secret is the thing an attack
+   on the repository takes, and a lost one leaves every release unverifiable.
+   **The owner may still prefer a key**: the bundles are one step of
+   `release.yml` and would be replaced by one `minisign -S` there.
+
+5. **No path of the builder in a binary.** `--remap-path-prefix` for rustc
+   and `-ffile-prefix-map` (`/d1trimfile` for MSVC's compiler) for the C code
+   (aws-lc, libopus) map the checkout, cargo's and rustup's directories to
+   `/oxrtc`, `/cargo`, `/rustup`; `scripts/release_paths.py` looks for the builder's
+   home, workspace, cargo and target directories in every binary
+   `release_local.py` builds and in every archive `release.yml` is about to
+   publish, and fails on one; CI's `release-paths` job does the same on a
+   release build of every push. go2rtc builds with `-trimpath`; neither
+   project checks the result.
+
+**Why the same or better.** Every platform and image of the two that a
+Raspberry Pi owner meets exists here but the ARMv6 image, whose reason is
+named; the images run as no root, never from a moving base, and are tested
+on every architecture before they exist; the service needs no second
+program; releases are signed in two ways verifiable offline and online where
+the two others sign nothing or only the archives; and the builder's
+paths are checked rather than hoped away.
+
+**Proof**, as it is made (each line says what ran and where):
+
+- `scripts/tests` (116 tests): the platforms and their ELF levels, the path
+  remapping of both compilers, `release_paths.py` on binaries and archives that
+  carry a path and that do not, the unit's options against PACKAGING.md, the
+  smoke test's parsers, the workflows' lists.
+- `apps/oxrtc` unit tests (argument handling of `service`, the rotated log),
+  `tests/service.rs` (what is refused before the manager is asked, what its
+  refusals are said as, with no administrator), `cargo deny check` clean with
+  `windows-service` added.

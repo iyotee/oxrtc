@@ -41,6 +41,13 @@ thiserror = "2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo = { version = "0.30.13", default-features = false }
 
+# The Windows service mode (service.rs): the service control manager's own API
+# in safe Rust, the unsafe calls inside the crate (MIT OR Apache-2.0; its
+# dependencies bitflags, widestring, windows-sys and thiserror are in the graph
+# already).
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+
 [dev-dependencies]
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util"] }
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }

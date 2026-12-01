@@ -5,14 +5,13 @@
 //! `POST /api/exit?code=` gave (0 to 125) when the API asked for it.
 #![forbid(unsafe_code)]
 
-use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use oxrtc::cli::{self, Command};
-use oxrtc::logging::{self, LogHandle};
-use oxrtc::{App, Launch, VERSION};
-use oxrtc_api::Command as ApiCommand;
+use oxrtc::logging;
+use oxrtc::{VERSION, supervisor};
+use oxrtc_core::CancellationToken;
 
 fn main() -> ExitCode {
     let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
@@ -26,6 +25,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Command::Run(path)) => path,
+        Ok(Command::Service(command)) => return service(command),
         Err(error) => {
             eprintln!("oxrtc: {error}\n{}", cli::USAGE);
             return ExitCode::from(2);
@@ -45,80 +45,33 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = runtime.block_on(run(&path, &logs));
+    let code = runtime.block_on(async {
+        // Ctrl+C or SIGTERM cancel the token the server runs under.
+        let stop = CancellationToken::new();
+        let on_signal = stop.clone();
+        tokio::spawn(async move {
+            stop_signal().await;
+            on_signal.cancel();
+        });
+        ExitCode::from(supervisor::serve(&path, &logs, stop, || {}).await)
+    });
     // Nothing left to wait for once the servers are down; with the 4 s task
     // deadline the stop stays inside the 5 s openIVR gives before a kill.
     runtime.shutdown_timeout(Duration::from_millis(500));
     code
 }
 
-/// Runs the server until a signal, or until `POST /api/exit`; `POST
-/// /api/restart` stops it and starts it again from the file, in this process.
-/// A restart that cannot start (the file changed since the route checked it, a
-/// port another program holds) starts again from the configuration that ran
-/// before, so that the API asked to restart is still there to answer (go2rtc
-/// goes on without a listener it cannot bind).
-async fn run(path: &Path, logs: &LogHandle) -> ExitCode {
-    tracing::info!(version = VERSION, platform = std::env::consts::OS, arch = std::env::consts::ARCH, "oxrtc");
-    // As go2rtc names it on `GET /api`: absolute.
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    // One command at a time: a second while the first is acted on waits.
-    let (commands, mut received) = tokio::sync::mpsc::channel(1);
-    // The configuration the running server started from, once one has.
-    let mut ran: Option<oxrtc_api::config::Config> = None;
-    loop {
-        let launch =
-            || Launch { config_path: Some(path.clone()), logs: Some(logs.memory()), commands: Some(commands.clone()) };
-        let started = match oxrtc_api::config::load(&path) {
-            Ok(config) => start(config, logs, launch()).await,
-            // A YAML error may quote the line it failed on.
-            Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
-        };
-        let (config, app) = match (started, ran.take()) {
-            (Ok(started), _) => started,
-            (Err(error), None) => {
-                tracing::error!("{error}");
-                return ExitCode::FAILURE;
-            }
-            (Err(error), Some(previous)) => {
-                tracing::error!("{error}: starting again from the configuration that ran before");
-                match start(previous, logs, launch()).await {
-                    Ok(started) => started,
-                    Err(error) => {
-                        tracing::error!("{error}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-        };
-        ran = Some(config);
-        let command = tokio::select! {
-            () = stop_signal() => None,
-            command = received.recv() => command,
-        };
-        tracing::info!("stopping");
-        app.shutdown().await;
-        tracing::info!("stopped");
-        match command {
-            Some(ApiCommand::Restart) => tracing::info!("restarting from {}", path.display()),
-            Some(ApiCommand::Exit(code)) => return ExitCode::from(code),
-            None => return ExitCode::SUCCESS,
-        }
-    }
+/// `oxrtc service ...`: Windows only; the service control manager and
+/// `service.rs` do the rest.
+#[cfg(windows)]
+fn service(command: cli::ServiceCommand) -> ExitCode {
+    oxrtc::service::main(command)
 }
 
-/// Starts the server from `config`, its log level first; the configuration
-/// is handed back with the running server.
-async fn start(
-    config: oxrtc_api::config::Config,
-    logs: &LogHandle,
-    launch: Launch,
-) -> Result<(oxrtc_api::config::Config, App), String> {
-    logs.set_level(&config.log.level);
-    match App::start_with(&config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
-        Ok(app) => Ok((config, app)),
-        Err(error) => Err(error.to_string()),
-    }
+#[cfg(not(windows))]
+fn service(_: cli::ServiceCommand) -> ExitCode {
+    eprintln!("oxrtc: a service is a Windows thing; on Linux run packaging/systemd/oxrtc.service (docs/PACKAGING.md)");
+    ExitCode::from(2)
 }
 
 /// Waits for Ctrl+C, or SIGTERM on Unix (Ctrl+Break, console close and

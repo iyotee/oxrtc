@@ -143,6 +143,40 @@ object, an `rtsps` camera without `#verify` against someone who can answer in
 its place. Release archives carry a SHA-256 sum and an SBOM, and are not
 signed.
 
+## Verifying a release
+
+Every archive and `SHA256SUMS` of a release has a Sigstore bundle beside it
+(`<asset>.sigstore.json`), made by the release workflow with GitHub's OIDC
+identity - **no signing key exists** to leak, rotate or lose - and recorded in
+Sigstore's public transparency log. The images are signed the same way, by
+digest. With [cosign](https://docs.sigstore.dev/cosign/installation/) 2 or later:
+
+```sh
+v=v0.3.1; asset=oxrtc-$v-linux-arm64.tar.gz
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/$asset
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/$asset.sigstore.json
+cosign verify-blob \
+  --bundle $asset.sigstore.json \
+  --certificate-identity "https://github.com/iyotee/oxrtc/.github/workflows/release.yml@refs/tags/$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  $asset
+
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/iyotee/oxrtc/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/iyotee/oxrtc:0.3.1
+```
+
+The first command says the asset was made by that workflow, from that tag, in
+that repository. `SHA256SUMS` is signed too, and covers every other asset (the
+SBOMs among them): `sha256sum -c --ignore-missing SHA256SUMS` after verifying
+its bundle checks them all. The archives are rebuilt byte for byte from the same
+commit by `scripts/release_local.py`, and name no path of the machine that
+built them (D64, [PACKAGING.md](PACKAGING.md)).
+
+Releases up to 0.3.0 are not signed (the version in the commands above is an example: use a release's own). A release made on a developer's
+machine because Actions could not run (D33) is not signed either, and says so.
+
 ## Reporting a vulnerability
 
 Please report it privately through the repository's GitHub security advisories
