@@ -183,6 +183,20 @@ class Rows(unittest.TestCase):
         self.assertEqual(self.values(rows[("H02", "cold first picture (the slowest reader)")], "go2rtc"), [300.0])
         self.assertEqual(self.values(rows[("H02", "readers without a picture")], "go2rtc"), [1.0])
 
+    def test_m03_splits_the_cold_starts_by_the_sound_of_their_camera(self):
+        readers = [{"first_picture_ms": v, "sound": s} for v, s in ((100, "flac"), (300, "flac"), (500, "opus"), (None, "opus"))]
+        rows = self.rows({"M03": {"oxrtc": [record("M03", "oxrtc", {"readers": readers})]}})
+        self.assertEqual(self.values(rows[("M03", "MSE cold, H.264 with A-law made FLAC: first picture (mean)")], "oxrtc"), [200.0])
+        self.assertEqual(self.values(rows[("M03", "MSE cold, H.264 with Opus: first picture (mean)")], "oxrtc"), [500.0])
+        self.assertEqual(self.values(rows[("M03", "MSE cold: readers without a picture (of 20)")], "oxrtc"), [1.0])
+
+    def test_m03_runs_go2rtcs_player_on_twenty_cameras_that_alternate_their_sound_and_mediamtx_has_none(self):
+        data = scenario.load("M03")
+        self.assertEqual(len(scenario.profiles(data)), 20)
+        self.assertEqual([p.audio for p in scenario.profiles(data)[:3]], ["pcma16", "opus", "pcma16"])
+        self.assertIsNotNone(runner.family_unsupported(data, runner.adapter("mediamtx")))
+        self.assertIsNone(runner.family_unsupported(data, runner.adapter("go2rtc")))
+
     def test_j02_weighs_time_against_the_age_of_the_picture(self):
         shots = [{"status": 200, "bytes": 9, "time_ms": t, "age_ms": a} for t, a in ((50, 400), (70, 600))]
         shots.append({"status": 503, "bytes": 0, "time_ms": 5, "age_ms": None})
