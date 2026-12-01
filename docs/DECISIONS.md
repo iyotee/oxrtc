@@ -5411,6 +5411,28 @@ workflows):
    release build of every push. go2rtc builds with `-trimpath`; neither
    project checks the result.
 
+6. **Every archive go2rtc or MediaMTX ships for a desktop or a Pi, bar two.**
+   go2rtc 1.9.15's `build.yml` builds windows amd64, 386 and arm64, linux amd64,
+   i386, arm64, arm (v7), armv6 and mipsel, macOS amd64 and arm64, FreeBSD
+   amd64 and arm64; MediaMTX 1.21.3's `binaries.mk` linux amd64, armv6, armv7
+   and arm64, windows amd64, macOS amd64 and arm64. oxrtc now ships ten:
+   `linux-amd64`, `linux-386`, `linux-arm64`, `linux-armv7`, `linux-armv6`
+   (zig), `windows-amd64`, `windows-386`, `windows-arm64` (MSVC, the C
+   runtime linked in) and `macos-arm64`, `macos-amd64` (Apple's linker, floor
+   macOS 11, exported as `MACOSX_DEPLOYMENT_TARGET`); each binary's own headers
+   are read at build time (ELF, PE32 and PE32+, a thin Mach-O: the machine,
+   the libraries, which on a Mac must be the system's, the floor) by
+   `release_elf.py`, `release_pe.py` and `release_macho.py`. **Not shipped:
+   FreeBSD** (the dry run built both targets through zig and failed at link:
+   `sysinfo`, which reads the host's memory where there is no `/proc`, calls
+   libkvm and libprocstat, which zig's FreeBSD stubs do not hold; it needs a
+   FreeBSD sysroot, and no FreeBSD runs here to prove a binary) and **mipsel**
+   (a tier 3 Rust target: no standard library to link without nightly's
+   `-Zbuild-std`). Both are listed for the owner in the report. The macOS
+   archives are **not notarized** (an Apple developer account is his
+   decision): the linker's ad-hoc signature runs a binary built or fetched with
+   `curl`, and a browser's download asks for `xattr -d com.apple.quarantine`.
+
 **Why the same or better.** Every platform and image of the two that a
 Raspberry Pi owner meets exists here but the ARMv6 image, whose reason is
 named; the images run as no root, never from a moving base, and are tested
@@ -5421,7 +5443,7 @@ paths are checked rather than hoped away.
 
 **Proof**, as it is made (each line says what ran and where):
 
-- `scripts/tests` (116 tests): the platforms and their ELF levels, the path
+- `scripts/tests` (150 tests): the platforms and their ELF levels, the path
   remapping of both compilers, `release_paths.py` on binaries and archives that
   carry a path and that do not, the unit's options against PACKAGING.md, the
   smoke test's parsers, the workflows' lists.
@@ -5429,6 +5451,25 @@ paths are checked rather than hoped away.
   `tests/service.rs` (what is refused before the manager is asked, what its
   refusals are said as, with no administrator), `cargo deny check` clean with
   `windows-service` added.
+
+- GitHub Actions dry run 46744182356 (`release.yml` by `workflow_dispatch` on the
+  branch `pkg-dry-run`, commit 1eb7f5d): the ten archives build (zig for the
+  Linux 32-bit ones, aws-lc-sys and libopus through it: **R15 stands**), every
+  binary passes its header checks, the paths check passes, `checksums` and
+  `publish` (signatures and attestations) pass, and the six smoke jobs pass:
+  each image, on each of `linux/amd64`, `arm64` and `arm/v7` (the last two under
+  qemu-user), prints `oxrtc version 0.3.0 linux/<arch>`, answers `GET /api` 200
+  with the credential and 401 without, answers an RTSP `DESCRIBE` of a camera it
+  reads from the host with a video track, runs as 65532, and has an FFmpeg
+  (`-ffmpeg`) or none (plain). The two earlier dry runs found and fixed: libopus'
+  NEON code in the ARMv6 build (c109329), FFmpeg's one-client RTSP listen mode
+  as the test camera (e739ce7), an apt mirror that stalled the smoke jobs
+  (the camera picture is committed now).
+- `cosign verify-blob` of a downloaded archive and of `SHA256SUMS` of that run
+  (bundles beside them) with the workflow's identity
+  (`.../release.yml@refs/heads/pkg-dry-run`) and GitHub's issuer: `Verified OK`;
+  the same bundle against another identity is refused; `sha256sum -c
+  SHA256SUMS` over the 25 assets passes; `gh attestation verify` exits 0.
 
 ## D65 - The audio player: what a request may play, and how FFmpeg is run to play it (2026-12-01)
 
