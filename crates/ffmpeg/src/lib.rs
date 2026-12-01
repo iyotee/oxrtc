@@ -27,9 +27,18 @@ mod confine;
 #[cfg(windows)]
 mod console;
 mod driver;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing;
 mod limiter;
 mod native;
 mod orientation;
+mod play;
+mod play_args;
+mod play_input;
+mod play_loop;
+mod play_native;
+mod play_process;
+mod play_url;
 mod process;
 mod relay;
 mod spawner;
@@ -49,6 +58,10 @@ pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};
 pub use orientation::layouts as builtin_layouts;
+pub use play::{AudioPlayer, PlayError, PlayFrame, PlayStream};
+pub use play_args::{MAX_VOLUME, PlayLimits, RATES as PLAY_RATES};
+pub use play_input::{InputError, InputPolicy, MAX_INPUT_BYTES, Pacing, PlayInput};
+pub use play_loop::FRAME as PLAY_FRAME;
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 

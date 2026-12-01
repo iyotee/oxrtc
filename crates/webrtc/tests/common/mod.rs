@@ -18,6 +18,7 @@ use oxrtc_webrtc::{IceServer, WebRtcConfig, WebRtcServer};
 use str0m::media::MediaKind as RtcKind;
 
 mod client;
+mod mic_client;
 pub mod paths;
 pub mod turn_server;
 pub mod turn_wire;
@@ -257,11 +258,14 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
         ice_retire_grace: Duration::from_secs(60),
         tcp: true,
         playout: oxrtc_webrtc::Playout::default(),
+        microphone_off: None,
     };
     WebRtcServer::bind(config, CancellationToken::new()).await.unwrap()
 }
 
 pub use client::*;
+#[allow(unused_imports)]
+pub use mic_client::*;
 
 /// How long a test waits for what it expects.
 pub const WAIT: Duration = Duration::from_secs(10);
@@ -306,4 +310,14 @@ pub async fn assert_video(client: &mut Client, frames: usize) {
         }
     }
     assert!(video >= frames, "{video} video frames of {frames}");
+}
+
+/// A hub whose `fake:` sources are scripts and whose `speaker:<name>` sources
+/// are the speakers registered in the returned factory.
+pub fn speaker_hub(factory: FakeFactory, limits: Limits) -> (Arc<Hub>, Arc<oxrtc_core::talk_testing::SpeakerFactory>) {
+    let speakers = Arc::new(oxrtc_core::talk_testing::SpeakerFactory::default());
+    let mut drivers = Drivers::new();
+    drivers.register(Arc::new(factory));
+    drivers.register(speakers.clone());
+    (Hub::new(drivers, limits), speakers)
 }

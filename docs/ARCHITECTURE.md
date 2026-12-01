@@ -506,6 +506,24 @@ measurements). The
 rewrite reads text str0m serialised from a remote offer, so it has a fuzz
 target (`answer_streams`) with its proptest twin.
 
+**A page's microphone** (`mic.rs`, `mic_offer.rs`, `mic_sdp.rs`, `mic_ingest.rs`,
+M6 F12B1, D68). The offer's sending lines are read with its receiving ones
+(`OfferedCodecs::mic`): the first audio line that only sends is the
+microphone, any other line that only sends is refused, and an audio line that
+sends and receives carries the microphone when none only sends. The answer
+decides, beside the viewer's subscription, whether the microphone can reach a
+speaker (`Stream::talk_formats`, the choice of `choose`: the speaker's own
+G.711 or Opus passed through, else Opus through the hub's adapter) and writes
+that into the offer's text before str0m reads it (a refused line is port 0 and
+out of the bundle) and into the answer's text before it is returned (the
+microphone's line lists one codec and names no stream). The session reads the
+line's `MediaData` in `Sender::poll`, checks it (`Ingest`: 1200 bytes, twice
+real time, a clock that cannot leap) and hands it to a task that opens the
+speaker at the first packet (`Stream::open_talk`) and feeds its
+`TalkHandle`; the task ends, and the speaker is let go, with the session. A
+session with no subscription (a microphone alone) is a session whose
+`Subscription` is absent.
+
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
 answered and read once ICE and DTLS are up. The picture that waited is sent
@@ -1108,6 +1126,20 @@ in the same run, before anything is published, and an HTTP input found so is
 FFmpeg's from the start of every later run (`NativeDriver::not_native`: the
 server is opened once an attempt, not twice). `ffmpeg.native_audio: false`
 builds FFmpeg's driver for every source.
+
+**The audio player** (F12C1, D65). `AudioPlayer` (`crates/ffmpeg/src/play.rs`)
+plays one sound: `PlayInput::classify` (`play_input.rs`, with `play_url.rs` for
+the host of a URL) checks a text against the input policy before anything
+starts, `play_args` (`play_args.rs`) is the fixed command line, `play_process.rs`
+reads FFmpeg's standard output (or `play_native.rs` the WAV that oxrtc reads
+itself, `ffmpeg.native_audio`), and `play_loop.rs` cuts the PCM into frames of
+20 ms and hands them out on the clock (a file) or into a ring that keeps the
+newest 200 ms (a live input). `FfmpegFactory::audio_player` shares the sources'
+process cap. The API sees it only as the `AudioPlayback` and `PlaybackStream`
+traits of `crates/api/src/playback.rs` (as it sees `Snapshotter`); the binary's
+`Playback` (`backends.rs`) maps the player's errors onto them (`Invalid`,
+`Forbidden`, `NotFound`, `Busy`, `Failed`: the statuses F12C2's routes answer).
+The talk adapter and the speakers (F12A) take the frames from there.
 
 **Reading the relay with `rtsp.username` set (R28, D24).** The server asks every
 reader for the operator's credential (`crates/rtsp-server/src/auth.rs`:

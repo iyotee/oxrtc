@@ -74,7 +74,9 @@ class Oxrtc(Go2rtc):
         # Every bench viewer offers from loopback, as openIVR's backend does, and
         # B05 holds 100 at once: the defaults (64 in all, 32 per address, D9)
         # would measure the cap, not the server. go2rtc has no such limit.
-        config.setdefault("webrtc", {}).update(max_sessions=BENCH_MAX_SESSIONS, max_sessions_per_ip=BENCH_MAX_SESSIONS)
+        # X01 runs oxrtc at its defaults (options: default_limits): the bounds are what it measures.
+        if not self.options.get("default_limits"):
+            config.setdefault("webrtc", {}).update(max_sessions=BENCH_MAX_SESSIONS, max_sessions_per_ip=BENCH_MAX_SESSIONS)
         # Family scenarios (H03: a hundred HLS readers; O03: a thousand RTSP ones): the defaults'
         # bounds (16 sessions an address, D9) would measure the cap, not the server.
         hls = int(self.options.get("hls_sessions", 0))
