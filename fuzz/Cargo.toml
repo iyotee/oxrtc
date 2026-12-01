@@ -19,6 +19,7 @@ libfuzzer-sys = "0.4"
 oxrtc-api = { path = "../crates/api", features = ["fuzzing"] }
 oxrtc-audio = { path = "../crates/audio", default-features = false, features = ["fuzzing"] }
 oxrtc-core = { path = "../crates/core" }
+oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
@@ -225,6 +226,13 @@ bench = false
 [[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "play_input"
+path = "fuzz_targets/play_input.rs"
 test = false
 doc = false
 bench = false

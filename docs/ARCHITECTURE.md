@@ -1040,6 +1040,20 @@ FFmpeg's from the start of every later run (`NativeDriver::not_native`: the
 server is opened once an attempt, not twice). `ffmpeg.native_audio: false`
 builds FFmpeg's driver for every source.
 
+**The audio player** (F12C1, D65). `AudioPlayer` (`crates/ffmpeg/src/play.rs`)
+plays one sound: `PlayInput::classify` (`play_input.rs`, with `play_url.rs` for
+the host of a URL) checks a text against the input policy before anything
+starts, `play_args` (`play_args.rs`) is the fixed command line, `play_process.rs`
+reads FFmpeg's standard output (or `play_native.rs` the WAV that oxrtc reads
+itself, `ffmpeg.native_audio`), and `play_loop.rs` cuts the PCM into frames of
+20 ms and hands them out on the clock (a file) or into a ring that keeps the
+newest 200 ms (a live input). `FfmpegFactory::audio_player` shares the sources'
+process cap. The API sees it only as the `AudioPlayback` and `PlaybackStream`
+traits of `crates/api/src/playback.rs` (as it sees `Snapshotter`); the binary's
+`Playback` (`backends.rs`) maps the player's errors onto them (`Invalid`,
+`Forbidden`, `NotFound`, `Busy`, `Failed`: the statuses F12C2's routes answer).
+The talk adapter and the speakers (F12A) take the frames from there.
+
 **Reading the relay with `rtsp.username` set (R28, D24).** The server asks every
 reader for the operator's credential (`crates/rtsp-server/src/auth.rs`:
 Digest or Basic, a nonce per connection, loopback included unless

@@ -32,5 +32,9 @@ tokio = { version = "1.54", default-features = false, features = ["process", "io
 tempfile = "3"
 proptest = "1"
 
+[features]
+# The harness of the player's input check, for fuzz/ (D65).
+fuzzing = []
+
 [lints]
 workspace = true
