@@ -1,0 +1,19 @@
+id: M02
+title: stream.mp4 in a <video> - first picture, latency
+measures: >
+  A <video src=stream.mp4> in headless Edge (H.264 with AAC): a cold viewer on a stream nobody reads (first
+  picture, latency over its last 6 s) and a second joining 7 s later, the server tree's CPU while one and while
+  two play. MediaMTX serves no progressive MP4 of a live stream (not run).
+status: ready
+duration_s: 14
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: aac}
+family:
+  kind: mp4
+  calibrate: [1]
+  seconds: 14
+  join_after_ms: 7000
+  warmup_ms: 8000
+  cases:
+    - {name: h264_aac, camera: 1, sound: true}

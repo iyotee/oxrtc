@@ -19,6 +19,9 @@ A scenario is data, never code. Its keys:
              group's viewers (N people on N devices), tiles of `tile_px` at 16:9
     rtsp:    [{cameras, per_camera, sub, suffix, frames}]
     preloads: [{cameras, sub, suffix, queries}]
+    family:  {kind, ...}         a family scenario (H, M, J, O: bench/families/): what `kind` it is and
+                                 its parameters; its run is a family_run.FamilyRun, not the WebRTC one.
+                                 `cameras.profiles` gives each camera a profile of its own (M01's cases)
 
 A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
@@ -43,10 +46,12 @@ from cams.media import Profile  # noqa: E402
 SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
-            "webrtc", "rtsp", "preloads", "faults", "notes", "layout"}
+            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family"}
+#: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
+FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm"}
 LAYOUTS = {"plain", "openivr", "real"}
 SUFFIXES = {"", "_rec", "_src"}
-AUDIOS = {"pcma", "pcma16", "none"}
+AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}
 WANTS = {"copy", "h264"}
 MAX_CAMERAS = 64
 MAX_VIEWERS = 256
@@ -82,6 +87,29 @@ def profile(data: dict) -> Profile:
     if raw.get("audio", "pcma") not in AUDIOS:
         raise ScenarioError(f"profile audio must be one of {sorted(AUDIOS)}")
     return Profile(**{k: (str(v) if k == "fps" else v) for k, v in raw.items()})
+
+
+def profiles(data: dict) -> list[Profile]:
+    """One profile per camera: `cameras.profiles` (a list, one per camera) or the profile every camera has."""
+    cams = data.get("cameras") or {}
+    listed = cams.get("profiles")
+    if not listed:
+        return [profile(data)] * int(cams.get("count", 1))
+    allowed = {f.name for f in fields(Profile)}
+    out = []
+    for raw in listed:
+        unknown = set(raw) - allowed
+        if unknown:
+            raise ScenarioError(f"unknown profile keys {sorted(unknown)}")
+        if raw.get("audio", "pcma") not in AUDIOS:
+            raise ScenarioError(f"profile audio must be one of {sorted(AUDIOS)}")
+        out.append(Profile(**{k: (str(v) if k == "fps" else v) for k, v in raw.items()}))
+    return out
+
+
+def family(data: dict) -> dict | None:
+    """The family scenario's parameters (`family:`), None for every other scenario."""
+    return data.get("family")
 
 
 def layout(data: dict) -> str:
@@ -125,6 +153,18 @@ def validate(data: dict) -> None:
     if not isinstance(data.get("duration_s"), (int, float)) or data["duration_s"] <= 0:
         raise ScenarioError("duration_s must be a positive number")
     profile(data)
+    listed = (data.get("cameras") or {}).get("profiles")
+    if listed is not None and (not isinstance(listed, list) or len(listed) != count):
+        raise ScenarioError("cameras.profiles is a list with one profile per camera (cameras.count)")
+    profiles(data)
+    fam = data.get("family")
+    if fam is not None:
+        if not isinstance(fam, dict) or fam.get("kind") not in FAMILY_KINDS:
+            raise ScenarioError(f"family.kind must be one of {sorted(FAMILY_KINDS)}")
+        if layout(data) != "plain":
+            raise ScenarioError("a family scenario has the plain layout")
+        if data.get("webrtc") or data.get("rtsp") or data.get("preloads") or data.get("faults"):
+            raise ScenarioError("a family scenario drives its own readers: no webrtc, rtsp, preloads or faults")
     if layout(data) not in LAYOUTS:
         raise ScenarioError(f"layout must be one of {sorted(LAYOUTS)}")
     ids = real_ids(data)

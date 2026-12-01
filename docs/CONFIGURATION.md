@@ -2,8 +2,23 @@
 
 oxrtc reads one YAML file, named on the command line:
 
-    oxrtc -config oxrtc.yaml        # go2rtc's flag; --config, -config=FILE and --config=FILE work too
-    oxrtc --version                 # "oxrtc version 0.2.0 linux/arm64", go2rtc's line with this name
+    oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
+    oxrtc                           # no flag: oxrtc.yaml, else go2rtc.yaml, of the working directory
+    oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
+    oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
+    oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
+
+`-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
+starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
+keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
+key by key, anything else, lists included, replaced by the later one) and read
+as one document; the first file is the one `/api/config` and the streams routes
+read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+well) reads the file as a start would - a key that is wrong names itself and
+never its value, the API must have a credential or `allow_unauthenticated`,
+the three `listen` values must be addresses - and prints `configuration file is
+valid` (exit 0) or the first error on standard error (exit 1). A usage error,
+and no `-c` with neither default file present, exit 2.
 
 The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
 as far as its keys are listed here, and go2rtc, which ignores keys it does not
@@ -285,6 +300,34 @@ hls:
   max_sessions: 16
   max_sessions_per_ip: 4
   idle_seconds: 10
+```
+
+## `talk:` - two-way audio
+
+Sound sent to a camera's speaker (an RTSP backchannel; the vendor speakers and
+the sources of sound come with the next steps of F12, D66). go2rtc has no such
+section: its playback and microphone lines are not bounded (no duration, no
+queue bound, one per camera) and it reads a file that carries one unchanged.
+MediaMTX has no two-way audio.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `talk.max_lines` | count | `8` | 0 to 64 | lines open at once, every speaker together; one more is refused; `0` turns talk off |
+| `talk.queue_kib` | KiB | `64` | 1 to 4096 | what one line's queue holds, on each side of the converter; past it the line loses its oldest frames, which it counts, and its sender is never made to wait |
+| `talk.queue_ms` | milliseconds | `500` | 1 to 10000 | how long a frame may wait in a line: older sound is dropped, not played late |
+| `talk.max_live_seconds` | seconds | `1800` | 1 to 86400 | how long a line that someone speaks into (a microphone) lasts |
+| `talk.max_play_seconds` | seconds | `3600` | 1 to 86400 | how long a file, a live stream or a text played on a camera lasts |
+| `talk.idle_seconds` | seconds | `20` | 1 to 86400 | a line with no frame for this long closes its speaker's session; the next frame opens it again (a muted page keeps its line) |
+| `talk.open_timeout_seconds` | seconds | `10` | 1 to 60 | how long a probe of a camera's speaker or an open of its session may take before it is abandoned |
+| `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
+| `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
+| `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+
+```yaml
+talk:
+  max_lines: 4
+  idle_seconds: 30
+  takeover: refuse
 ```
 
 ## `log:`

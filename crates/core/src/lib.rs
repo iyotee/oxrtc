@@ -52,6 +52,14 @@ pub mod spec;
 pub mod spec_options;
 pub mod stream;
 pub mod subscription;
+pub mod talk;
+mod talk_handle;
+pub mod talk_line;
+mod talk_open;
+mod talk_seat;
+mod talk_task;
+#[cfg(any(test, feature = "testing"))]
+pub mod talk_testing;
 pub mod timeline;
 pub mod want;
 
@@ -71,5 +79,12 @@ pub use spec::SourceSpec;
 pub use spec_options::{Fingerprint, MediaFilter, SourceHeader};
 pub use stream::{ConsumerTag, Preload, START_QUERY_KEY, Start, Stream};
 pub use subscription::{Event, Subscription};
+pub use talk::{
+    ConverterStats, TalkAdapter, TalkConverter, TalkError, TalkFormat, TalkFrame, TalkKind, TalkLimits, TalkOpen,
+    TalkSendError, TalkTakeover, TalkWant, Talker,
+};
+pub use talk_handle::{TalkHandle, TalkStats};
+pub use talk_line::{LineStats, TalkLine, TalkReceiver};
+pub use talk_open::{TalkProbe, TalkSource};
 pub use tokio_util::sync::CancellationToken;
 pub use want::{MediaWant, PREFERENCE, Want};

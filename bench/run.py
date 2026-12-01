@@ -67,6 +67,14 @@ def schedule(names: list[str], reps: int, order: str) -> list[tuple[int, str]]:
     return runs
 
 
+def family_unsupported(data: dict, server_cls) -> str | None:
+    """Why a family scenario's output does not exist on this contender (its adapter's `unsupported`), or None."""
+    fam = scenarios.family(data)
+    if not fam:
+        return None
+    return server_cls.unsupported.get(fam.get("output") or fam["kind"].split("_")[0])
+
+
 def redact_config(text: str, server) -> str:
     return text.replace(server.password, "***") if server.password else text
 
@@ -384,6 +392,10 @@ def main(argv: list[str] | None = None) -> int:
     for sid in ids:
         data = scenarios.load(sid)
         run_class = Run
+        if scenarios.family(data):
+            from family_run import FamilyRun  # imported late: it needs the drivers' clients
+
+            run_class = FamilyRun
         if scenarios.layout(data) == "real":
             from real_run import RealRun  # imported late: it needs openIVR's config, which no other run does
 
@@ -393,11 +405,13 @@ def main(argv: list[str] | None = None) -> int:
             skipped.append({"scenario": sid, "reason": data.get("reason", data["status"]).strip()})
             print(f"skip {sid}: {data['status']}")
             continue
-        able = [n for n in names if scenarios.layout(data) in adapter(n).layouts]
+        able = [n for n in names if scenarios.layout(data) in adapter(n).layouts
+                and not family_unsupported(data, adapter(n))]
         for name in sorted(set(names) - set(able)):
-            skipped.append({"scenario": sid, "server": name, "reason": f"no {scenarios.layout(data)} layout"})
-            print(f"skip {sid} on {name}: the adapter cannot configure the {scenarios.layout(data)} layout")
-        if run_class is not Run and able and not ns.accept_silent_cameras:
+            why = family_unsupported(data, adapter(name)) or f"no {scenarios.layout(data)} layout"
+            skipped.append({"scenario": sid, "server": name, "reason": why})
+            print(f"skip {sid} on {name}: {why}")
+        if scenarios.layout(data) == "real" and able and not ns.accept_silent_cameras:
             from real_run import check_cameras
 
             try:
@@ -409,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                 break
         pinned = None  # a real scenario's cameras, as its first run measured them
         for rep, name in schedule(able, ns.reps, ns.order):
-            extra = {"pinned": pinned} if run_class is not Run else {}
+            extra = {"pinned": pinned} if scenarios.layout(data) == "real" else {}
             run = run_class(data, adapter(name), rep, session_dir, ns.duration, **extra)
             print(f"run {run.run_id} ...", flush=True)
             with quiet_machine(f"{session}/{run.run_id}"):
@@ -419,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
                 skipped.append({"scenario": sid, "reason": record.get("error", "camera set changed")})
                 print(f"stop {sid}: its cameras changed during the session", flush=True)
                 break
-            if run_class is not Run and pinned is None:
+            if scenarios.layout(data) == "real" and pinned is None:
                 from real_run import measured_ids
 
                 pinned = measured_ids(record)

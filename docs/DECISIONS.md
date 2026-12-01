@@ -4982,6 +4982,46 @@ keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
 
+## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
+
+go2rtc 1.9.15 (`internal/app/app.go`, measured on the binary: `-h` prints its
+three flags and exits 0, `-v` and `--version` print `go2rtc version 1.9.15
+(7c05066) windows/amd64`) takes `-c`/`--config` any number of times - a file, a
+text starting with `{` as YAML or JSON, or `key.sub=value` - `-d`/`--daemon` and
+`-v`/`--version`, and with no `-c` reads `go2rtc.yaml` of the working
+directory, running with defaults when it is not there. MediaMTX 1.21.3 takes
+one file or none (`mediamtx.yml` beside the binary or in the working
+directory, else its built-in defaults), and `--validate-conf <file>`, measured:
+it prints `configuration file: <path>` and `configuration file is valid` with
+exit 0, or `ERR: <the error>` with exit 1 and starts nothing. It has no daemon
+mode and has a self-upgrade (`--upgrade`), which needs signed releases and is
+out (P8).
+
+**Decision.** oxrtc takes every flag go2rtc takes, spelled as Go's `flag`
+package takes them (`-c`, `--c`, `-config`, `--config`, a space or `=`), and
+`-h`/`--help`. `-c` is read up to 16 times (everything is bounded): the
+pieces are merged in order as `PATCH /api/config` merges (D48), so that
+`-c oxrtc.yaml -c log.level=debug` is oxrtc.yaml with the log at debug, and a
+`key.sub=value` has 2 to 8 keys. An inline text and a value are never shown
+by a `Debug` of the configuration's pieces, nor an error (the error names the
+key). The first file is the one `GET /api` reports, `/api/config` reads and
+the writers (`PUT /api/streams`, D48) edit. With no `-c`, the working
+directory's `oxrtc.yaml` is read, else `go2rtc.yaml` (go2rtc's file, so that an
+installation moved from it needs no flag - the owner's openIVR names its file
+and is unchanged); with neither, oxrtc cannot start as go2rtc does (an API
+with no credential is refused, D7) and says so with exit 2. `--check <file>`
+(also `--validate-conf`) reads the file as a start would, the same parser and
+checks `POST /api/config?check` uses, plus the three listen addresses, and
+says `configuration file is valid` (exit 0) or the first error on standard
+error (exit 1), the key and never the value. `-d` follows go2rtc (it starts
+itself again and exits, printing `Running in daemon mode with PID: N`; on
+Windows its `Daemon mode is not supported on Windows`, exit 1) with one
+change: the new process carries a marker, so that a parent that is not
+process 1 (a user session's manager, a container's init) cannot loop - go2rtc's
+test on the parent's number alone would start itself again for ever there.
+Self-upgrade stays out, with no verdict row to lose: MediaMTX's needs a signing
+key oxrtc's releases do not have yet.
+
 ## D61 - How the bench reads and judges five rows it had wrong or left open (2026-12-01)
 
 Bench round 2 ended with rows lost, tied behind or without a verdict that
@@ -5160,3 +5200,109 @@ filter when using raw one" for that, and here it is not true). D6's rule stands:
 program or an argument.
 
 <<PROOF>>
+
+## D66 - Two-way audio: a talker is a session of its own, one line per source, the newest wins, the sound is adapted in process (2026-12-01)
+
+F12 (the browser's microphone to a camera, a file, a live stream or a text
+played on one) needs a shape every speaker shares before any of them is
+written. The reference is go2rtc 1.9.15 alone: MediaMTX 1.21.3 has no two-way
+audio (its RTSP client sets up only the medias that are not back channels,
+`internal/staticsources/rtsp/source.go` `if !m.IsBackChannel`, and fails with
+"no medias have been setupped" when all are; its servers never offer one and
+it has no play-to-camera call; read in `refs/mediamtx`). What go2rtc does,
+read in `refs/go2rtc` and, for the RTSP dial, measured on the 1.9.15 binary by
+the planning lane (2026-12-01, a stand-in camera answering 551 to a request
+that names the backchannel: the first `DESCRIBE` carries `Require:
+www.onvif.org/ver20/backchannel`, after the 551 a second connection sends it
+without):
+
+- **The speaker is the reading session.** Backchannel is on for every RTSP
+  source; a consumer that needs the speaker arrives on a session already
+  playing and `Conn.AddTrack` (`pkg/rtsp/consumer.go`, `ModeActiveProducer`)
+  calls `Reconnect()`: the reading session is closed and opened again, so
+  every viewer of that camera sees a break. (Its length is a measurement of
+  the bench scenario TW03, F12D3, not yet made; the code is not in doubt.)
+- **A consumer's sound must be the speaker's own.** `add_consumer.go`'s
+  `DirectionSendonly` branch matches the consumer's media to the producer's
+  by codec name and clock rate (`core.MatchMedia`): no transcoding, a browser
+  that sends Opus to a camera that takes only G.711 finds "codecs not matched".
+- **One playback replaces the last.** `Stream.Play` stops the stream's earlier
+  internal producers, then plays on the first producer that is also a
+  consumer.
+- **No bound.** No limit on lines, queue, duration or idle time, and a camera
+  that has no speaker is dialled again at every request.
+
+**Decision.**
+
+1. *A talker is a session of its own, never the reading session.*
+   `SourceDriver::talker()` (default `None`, next to `alias()`) gives the core
+   a `Talker` that connects on demand (`formats()` probes, `open()` opens the
+   line) and leaves when idle. Opening a speaker costs the viewers of that
+   camera nothing: the one thing go2rtc's design cannot do. A camera that
+   accepts only one RTSP session (some do) is the talker's problem to report
+   (`TalkError::Busy`), not a reason to cut the viewers.
+2. *One line per source, the newest wins.* `talk.takeover = replace` (the
+   default) ends the older line with `TalkError::TakenOver`, as go2rtc's
+   `Play` stops the previous playback; `refuse` answers the newer `Busy`, for
+   an installation where a doorbell's call must not be cut by a script. A
+   request may ask for either (`TalkWant::takeover`). The first source in the
+   stream's order whose speaker takes a format the input can be is used
+   (go2rtc's first producer that is also a consumer); a source with no
+   speaker, no format that fits, or that cannot be reached is passed over for
+   the next, and when none opens the error that says most is returned (a
+   refused login, then busy, then unreachable, then the formats that do not
+   match, then no speaker).
+3. *The sound is adapted in process.* The core cannot decode or encode, so
+   `Hub::set_talk_adapter(Arc<dyn TalkAdapter>)` (a `OnceLock`, as
+   `set_h264_transcode`) takes what the binary installs (`crates/talk`,
+   F12A2): Opus, G.711 and L16 in, the speaker's format out, paced. A browser
+   that sends Opus reaches a camera that takes G.711, where go2rtc answers
+   "codecs not matched" (bench TW02 will say how often that is the case). With
+   no adapter only an input already in the speaker's own format is accepted,
+   which is go2rtc's behaviour, so a build without the adapter is never worse
+   than go2rtc; a speaker's own format is always passed through untouched,
+   whatever the speaker's order of preference.
+4. *Bounded everywhere, each bound a test* (`talk:` in CONFIGURATION.md):
+   8 lines in all, a queue of 64 KiB and 500 ms that drops its OLDEST frames
+   and counts them (sound that is late is worth less than sound that is
+   current, and a microphone must never be held by a camera), 30 minutes for a
+   microphone and an hour for a playback, 20 s without a frame closes the
+   speaker's session (a muted page keeps its line; the next frame opens it
+   again), 10 s to probe or open, a 60 s cache of what a speaker takes and a
+   10 min cache of "no speaker" (go2rtc asks again every time).
+5. *The line is a consumer of kind `talk/<origin>`* in `StreamSnapshot`
+   (`ConsumerSnapshot::talk`: source, formats, packets and bytes out, drops,
+   the converter's concealed and late counts and level), and a source that has
+   a speaker shows what it takes (`SourceSnapshot::talk`); a line does not
+   count against `max_consumers_per_stream` (a stream of 64 viewers can still
+   be talked to) and does not keep a source running.
+6. *A third helper crate*, `crates/talk` (F12A2), holds the adapter, like
+   `crates/mp4` (core and audio) and `crates/depacketize`: protocol crates
+   depend on the core only and receive the adapter through the hub, so "protocol
+   crates never depend on each other" holds; CLAUDE.md's exception for the
+   helper crates is the one that applies, and ARCHITECTURE.md says so. The
+   alternative, each protocol crate carrying its own converter, would write
+   Opus loss concealment, resampling and pacing once per speaker.
+7. *Every speaker runs one conformance suite* (`oxrtc_core::talk_testing::
+   conformance`, feature `testing`): the probe is cached; a line carries what
+   is sent in order and in the format asked; dropping the handle ends the
+   session within a second; a newer line takes over and `refuse` answers
+   `Busy`; a stalled speaker costs the sender nothing and the queue stays
+   bounded; a failing open leaves no line, no session and no count; an open
+   that hangs is abandoned at the open timeout; a speaker that hangs up ends
+   the line. The RTSP talker (F12A3) and the vendors' speakers (F27, F28, F29,
+   Wyoming, F18) run it.
+
+**Not decided here, the owner's:** `api.allow_talk`'s default (the plan builds
+it on, with the authentication every write has; F20 makes it a permission),
+an operator-configured TTS command, `exec:` speakers (CLAUDE.md forbids a
+shell), a self-signed certificate for the microphone on a LAN address
+(PLAN-F12-TWOWAY.md section 11).
+
+**Proven by** `crates/core/tests/talk.rs` (31 tests on in-memory speakers and
+virtual time, including the conformance suite on `FakeSpeaker`),
+`crates/core/src/talk_tests.rs` (the line's bounds, the format names), the
+`talk:` section's tests (`crates/api/src/config/talk.rs`) and
+`apps/oxrtc/tests/docs_configuration.rs` (every key documented with the
+core's own default). Not proven here, by design: a real speaker, which is
+F12A3's.

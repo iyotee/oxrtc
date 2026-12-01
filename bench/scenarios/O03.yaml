@@ -1,0 +1,19 @@
+id: O03
+title: a thousand RTSP readers of one stream
+measures: >
+  1,000 RTSP readers over TCP (one asyncio process; DESCRIBE, SETUP, PLAY, in batches of 50) of the camera's
+  substream for 30 s: the server tree's CPU and RSS, the packets delivered, the packets lost (gaps in the RTP
+  sequence numbers: a bounded queue's drops), the readers that received under 90 % of the median reader's, and the
+  readers that could not connect or play (a server's connection limit).
+status: ready
+duration_s: 35
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: swarm
+  readers: 1000
+  seconds: 30
+  calibrate: []
+  sub: true
+  options: {rtsp_connections: 1100, max_consumers: 1100}
