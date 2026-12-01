@@ -252,7 +252,15 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   `from_codec_string`, fuzzed as `hevc_codec_string`), the one comparison
   with a camera's SPS (`takes`), and the one subscription that passes a
   camera's H.265 over for the stream's H.264 when its reader does not take it
-  (`subscribe`), which the WebRTC egress and MSE both use.
+  (`subscribe`), which the WebRTC egress and MSE both use. With no H.264
+  source of the stream's own, and for a reader that lists no H.265 of a
+  stream whose only picture is H.265, that H.264 is the stream's transcode
+  made on demand (`h264_transcode.rs`, D57): the derived stream `h264`, its
+  sound the stream's own (`stream:<name>?audio`, an alias) and its picture
+  the source the application gives the hub (`Hub::set_h264_transcode`:
+  `ffmpeg:<name>#video=h264`, `ffmpeg.h265_to_h264`), the camera held by a
+  subscription to its H.265 until the transcode has its tracks; none set,
+  such a reader gets what it got before.
 - **JPEG pictures** (`jpeg.rs`, M5 F5, D46): what every Motion JPEG egress reads
   from a picture's markers (ITU-T T.81 annex B) - its size and whether it
   carries Huffman tables (`header`), the standard tables of annex K.3 written
@@ -270,7 +278,10 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   source; an ordinary slot run on demand (started by its first reader, stopped
   after its idle grace by the last), out of the hub's list, closed with its
   stream (a replaced stream ends its derived readers), its source and readers
-  shown in the stream's listing; four keys a stream at most.
+  shown in the stream's listing; four keys a stream at most. A derived
+  stream may read the sound of its stream through an alias beside its own
+  source (`Hub::derived_with`, the H.264 transcode), which the listing does
+  not show twice.
 
 Frames are access units; H.264/H.265 payloads are length-prefixed NAL units,
 validated on publish. Timestamps are in the track's clock rate, on the
@@ -565,8 +576,11 @@ for a Main 10 receiver (H.265 A.3.3); a tier no higher; a
 level no higher than one named) the same wish without H.265 is subscribed
 to, which picks the stream's next source (openIVR's H.264 transcode), the
 first subscription held until that one has tracks so the camera is not let
-go in between; a stream with no such source sends the camera's H.265
-anyway. `negotiate.rs` tells str0m the
+go in between; a stream with no such source gets its H.264 transcode made
+on demand (D57), and so does an offer that lists no H.265 of a stream whose
+only picture is H.265 (Edge, Firefox), where it got the sound alone; with
+`ffmpeg.h265_to_h264: false` the camera's H.265 is sent anyway, and the
+offer without H.265 gets the sound. `negotiate.rs` tells str0m the
 camera's own numbers (`add_h265`) in place of `enable_h265`'s Main, level
 6.0, so str0m matches the offer's payload type of that profile (Main 10 is
 not Main) and the answer names the camera's level (str0m answers the lower

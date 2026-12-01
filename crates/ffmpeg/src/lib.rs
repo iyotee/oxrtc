@@ -112,6 +112,19 @@ impl std::fmt::Debug for FfmpegConfig {
     }
 }
 
+/// `ffmpeg.h265_to_h264`'s default: an H.265 camera is encoded in H.264 for
+/// a reader that cannot decode it (D57).
+pub const DEFAULT_H265_TO_H264: bool = true;
+
+/// The source that encodes stream `stream`'s picture in H.264 for such a
+/// reader, through the `h264` template (an operator's `ffmpeg.h264`
+/// replaces go2rtc's, as for any source that names it); the core makes it a
+/// derived stream of `stream` (`oxrtc_core::h264_transcode`).
+#[must_use]
+pub fn h264_transcode_source(stream: &str) -> String {
+    format!("ffmpeg:{stream}#video=h264")
+}
+
 /// How long an FFmpeg of these `templates` (the configuration's `ffmpeg:`
 /// section) waits on its input when its source says no `#timeout=`: the
 /// `timeout` template, 5 s when it holds no number of seconds. The binary

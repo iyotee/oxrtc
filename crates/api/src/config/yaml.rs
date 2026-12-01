@@ -330,6 +330,13 @@ impl Walker {
                         _ => return Err(invalid("ffmpeg.native_audio", "true or false")),
                     }
                 }
+                "h265_to_h264" => {
+                    ffmpeg.h265_to_h264 = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.h265_to_h264", "true or false")),
+                    }
+                }
                 template => {
                     let text = scalar(value, &path)?.unwrap_or_default();
                     ffmpeg.templates.insert(template.to_owned(), text);

@@ -329,7 +329,9 @@ async fn reap_loop(shared: std::sync::Weak<Shared>, grace: Duration, cancel: Can
 /// profile, tier or level, `hevc.rs`) is passed over for the stream's next
 /// source without it (openIVR's H.264 transcode), the first subscription
 /// held until that one has tracks so the camera is not let go in between;
-/// with no such source, the camera's H.265 is sent as before. An offer
+/// with no such source, the stream's H.264 transcode made on demand, which
+/// an offer that lists no H.265 of an H.265 camera gets too (D57); with the
+/// transcode off, the camera's H.265 is sent as before. An offer
 /// whose video lists no codec this server sends is refused when the stream
 /// has a picture (go2rtc refuses it too), and answered with the sound when
 /// the stream has none (D43).
@@ -352,7 +354,7 @@ async fn subscribe(
     let taken = h265_fallback::subscribe(stream, &want, Some(&codecs.h265), tag)
         .await
         .map_err(|untaken| untaken_error(stream, codecs, untaken))?;
-    let codecs = if taken.passed_over.is_some() { codecs.without_h265() } else { codecs.clone() };
+    let codecs = if taken.passed_over.is_some() || taken.transcoded { codecs.without_h265() } else { codecs.clone() };
     Ok((taken.subscription, taken.tracks, codecs))
 }
 

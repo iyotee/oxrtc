@@ -311,6 +311,11 @@ pub struct FfmpegSection {
     /// D37); `None` is the default (on). go2rtc reads it as a template
     /// nothing names.
     pub native_audio: Option<bool>,
+    /// `ffmpeg.h265_to_h264` (oxrtc only): an H.265 camera's picture is
+    /// encoded in H.264, one FFmpeg per stream, for a reader that cannot
+    /// decode it (D57); `None` is the default (on). go2rtc reads it as a
+    /// template nothing names.
+    pub h265_to_h264: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -375,6 +380,7 @@ impl fmt::Debug for FfmpegSection {
             .field("max_processes", &self.max_processes)
             .field("max_memory_mib", &self.max_memory_mib)
             .field("native_audio", &self.native_audio)
+            .field("h265_to_h264", &self.h265_to_h264)
             .field("templates", &templates)
             .finish()
     }

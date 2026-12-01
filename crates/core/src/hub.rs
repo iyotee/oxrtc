@@ -29,6 +29,10 @@ pub struct Hub {
     /// The output memory budget the readers of HTTP and WebSocket egresses
     /// draw from, once the application set it ([`crate::memory`]).
     output_memory: std::sync::OnceLock<Arc<crate::memory::MemoryBudget>>,
+    /// What makes the source that encodes a stream's picture in H.264 for a
+    /// reader that cannot decode the camera's H.265, once the application
+    /// set it ([`crate::h264_transcode`]); never set, there is none.
+    h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -55,7 +59,19 @@ impl Hub {
             epoch: Instant::now(),
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
+            h264_transcode: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Sets what makes a stream's H.264 transcode, once: a later call is
+    /// ignored and returns `false` ([`crate::h264_transcode`]).
+    pub fn set_h264_transcode(&self, source: crate::h264_transcode::TranscodeSource) -> bool {
+        self.h264_transcode.set(source).is_ok()
+    }
+
+    /// What makes a stream's H.264 transcode, when one was set.
+    pub fn h264_transcode(&self) -> Option<crate::h264_transcode::TranscodeSource> {
+        self.h264_transcode.get().copied()
     }
 
     /// Sets the output memory budget, once: a later call is ignored and

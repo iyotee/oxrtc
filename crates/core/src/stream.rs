@@ -359,10 +359,12 @@ impl Stream {
                 dropped: c.stats.dropped.load(Ordering::Relaxed),
             })
             .collect();
-        // A derived stream's source and readers are this stream's to show.
+        // A derived stream's source and readers are this stream's to show;
+        // the sound it reads from this very stream is shown once, as this
+        // stream's own (its alias row is left out).
         for derived in self.derived.all() {
             let shown = derived.snapshot();
-            sources.extend(shown.sources);
+            sources.extend(shown.sources.into_iter().filter(|source| source.reads.is_none()));
             consumers.extend(shown.consumers);
         }
         StreamSnapshot { name: self.name.clone(), sources, consumers }

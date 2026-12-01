@@ -4512,3 +4512,45 @@ answer keeps D54's and D55's headers.
 failed before. On the release build with the fix, the same page: `fetch` of
 `/api/config` blocked (`Failed to fetch`), its `PATCH` blocked by the
 preflight, `/api/streams` read as before.
+
+## D57 - An H.265 camera is encoded in H.264 for a viewer that cannot decode it, on demand, one FFmpeg per stream (2026-12-01)
+
+**Context.** The owner's answer (3) of 2026-11-30 to the CLIENTS report's
+first question: an H.265 camera viewed over WebRTC by a browser that offers
+no H.265 (Edge 158 on this PC, Firefox, Chrome where the GPU has no H.265
+decoder) got the sound alone, from oxrtc as from go2rtc 1.9.15 (CLIENTS:
+Home Assistant 2026.11.3's own WebRTC player on an H.265 and AAC camera,
+Opus sound only; go2rtc answers the video line `inactive`, oxrtc
+`sendonly` with nothing sent), and Home Assistant then fell back to its own
+HLS. Until now oxrtc sent such a viewer H.264 only when the stream had an
+H.264 source of its own (openIVR's `ffmpeg:<camera>#video=h264`); go2rtc
+asks the operator to write that line, and MediaMTX transcodes nothing.
+
+**Decision.** When a reader that says what it decodes (a WebRTC offer, an
+MSE codec list) is given no picture it can take from a stream whose picture
+is H.265 - it lists no H.265 at all, or its H.265 does not take the camera's
+profile, tier or level (D41, D44) and the stream has no other source -
+oxrtc makes the stream's H.264 transcode on demand
+(`crates/core/src/h264_transcode.rs`): a derived stream `<stream>#h264`
+(D46's mechanism), whose sources are the stream's own sound
+(`stream:<stream>?audio`, an alias, so the reader's sound is chosen exactly
+as without the transcode: Opus from the camera's, A-law passed on, the
+stream's own sound transcode) and `ffmpeg:<stream>#video=h264`, go2rtc's
+`h264` template (an operator's `ffmpeg.h264` replaces it, as for any
+source that names it). One per stream, shared by every such viewer, started
+by the first, stopped after `api.transcode_idle_grace_ms` once the last has
+gone, counted in `ffmpeg.max_processes`, restarted on its backoff; the
+camera is held by a subscription to its H.265 until the transcode has its
+tracks. A viewer that decodes the camera's H.265 never starts it, nor does
+a stream with an H.264 source of its own (it is taken first, as before), nor
+a reader that says nothing of what it decodes (`stream.mp4`, RTSP). A
+transcode that gives no picture (FFmpeg absent, refused past the process
+cap) leaves the viewer what it had: the sound alone.
+
+**The key** `ffmpeg.h265_to_h264` (default `true`; in `ffmpeg:`, which the
+API never changes): `false` keeps the behaviour before, go2rtc's. Its cost
+is one x264 encoder per watched H.265 camera.
+
+**Changes if:** a browser decodes H.265 in WebRTC everywhere (then nothing
+starts it), or a cheaper path is found (a hardware encoder's template is
+already one line of `ffmpeg.h264`).

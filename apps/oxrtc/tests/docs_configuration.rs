@@ -89,7 +89,8 @@ fn literals() -> BTreeSet<String> {
             let tail = after[end + 1..].trim_start();
             if tail.starts_with("=>")
                 && !literal.is_empty()
-                && literal.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                && literal.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+                && literal.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             {
                 found.insert(literal.to_owned());
             }
@@ -226,6 +227,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("ffmpeg.max_processes", s(&ffmpeg.max_processes)),
         ("ffmpeg.max_memory_mib", s(&(address_space / MIB))),
         ("ffmpeg.native_audio", s(&ffmpeg.native_audio)),
+        ("ffmpeg.h265_to_h264", s(&oxrtc_ffmpeg::DEFAULT_H265_TO_H264)),
         ("hls.max_sessions", s(&hls.max_sessions)),
         ("hls.max_sessions_per_ip", s(&hls.max_sessions_per_ip)),
         ("hls.max_waiting", s(&hls.max_waiting)),

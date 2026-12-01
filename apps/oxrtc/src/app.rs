@@ -234,6 +234,11 @@ impl App {
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);
         hub.set_output_memory(output_memory.clone());
+        // An H.265 camera encoded in H.264 for a reader that cannot decode
+        // it, one FFmpeg per stream, unless the file turns it off (D57).
+        if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
+            hub.set_h264_transcode(oxrtc_ffmpeg::h264_transcode_source);
+        }
 
         let cancel = CancellationToken::new();
         let api_listener = TcpListener::bind(api_addr).await.map_err(bind_error("api.listen", api_addr))?;

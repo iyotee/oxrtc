@@ -242,6 +242,20 @@ ffmpeg:
     }
 }
 
+/// H265T: `ffmpeg.h265_to_h264`, a switch, not a template named so (D57).
+#[test]
+fn h265_to_h264_is_a_switch() {
+    let read = |text: &str| config::parse(text).map(|(cfg, _)| cfg.ffmpeg);
+    let off = read("ffmpeg:\n  h265_to_h264: false\n").unwrap();
+    assert_eq!(off.h265_to_h264, Some(false));
+    assert!(off.templates.is_empty(), "{:?}", off.templates);
+    assert_eq!(read("ffmpeg:\n  h265_to_h264: true\n").unwrap().h265_to_h264, Some(true));
+    assert_eq!(read("ffmpeg:\n  h265_to_h264:\n").unwrap().h265_to_h264, None);
+    assert_eq!(read("ffmpeg:\n  bin: ffmpeg\n").unwrap().h265_to_h264, None);
+    let error = read("ffmpeg:\n  h265_to_h264: often\n").unwrap_err();
+    assert!(matches!(error, ConfigError::Invalid(ref why) if why.contains("ffmpeg.h265_to_h264")), "{error}");
+}
+
 /// W5: `ffmpeg.native_audio`, a switch, not a template named so.
 #[test]
 fn native_audio_is_a_switch() {
