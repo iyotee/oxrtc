@@ -184,7 +184,10 @@ async fn pacing_of(seconds: u32, runs: usize, tolerance: f64) {
         // First frame to last: the sound's length less the last frame.
         let sound = played.seconds(16_000) - 0.02;
         let ratio = played.span() / sound;
-        eprintln!("pacing: run {run}: {sound:.3} s of sound, first frame to last {:.3} s, ratio {ratio:.4}", played.span());
+        eprintln!(
+            "pacing: run {run}: {sound:.3} s of sound, first frame to last {:.3} s, ratio {ratio:.4}",
+            played.span()
+        );
         assert!(
             (1.0 - tolerance..=1.0 + tolerance).contains(&ratio),
             "run {run}: {} s of sound in {} s ({ratio})",
@@ -216,7 +219,6 @@ async fn a_live_input_arrives_as_it_is_made() {
     let dir = tempfile::tempdir().unwrap();
     let input = PlayInput::classify(&server.url("/live"), Pacing::Live, &policy(dir.path())).unwrap();
     assert!(!input.realtime());
-    let start = Instant::now();
     let mut stream = player(&bin, false)
         .play(input, PlayLimits { max_duration: Duration::from_secs(8), ..limits() }, CancellationToken::new())
         .await

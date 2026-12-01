@@ -259,8 +259,7 @@ fn resolve(text: &str, policy: &InputPolicy) -> Result<PathBuf, InputError> {
             break;
         }
     }
-    let real =
-        found.ok_or(if dirs.is_empty() { InputError::OutsideMediaDirs } else { InputError::NotFound })?;
+    let real = found.ok_or(if dirs.is_empty() { InputError::OutsideMediaDirs } else { InputError::NotFound })?;
     if dirs.iter().any(|dir| real.starts_with(dir)) { Ok(real) } else { Err(InputError::OutsideMediaDirs) }
 }
 

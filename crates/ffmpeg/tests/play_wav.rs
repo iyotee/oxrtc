@@ -174,4 +174,3 @@ fn native_http() -> Arc<dyn oxrtc_ffmpeg::AudioHttp> {
     }
     Arc::new(Http(HttpFactory::new(HttpClientConfig::default()).bodies()))
 }
-
