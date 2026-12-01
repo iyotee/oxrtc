@@ -20,13 +20,32 @@ any process of the machine in by default):
 - HTTP Basic with `api.username` and `api.password`;
 - or `Authorization: Bearer <api.token>`.
 
-A missing or wrong credential is `401` with `WWW-Authenticate: Basic`. A
+A missing or wrong credential is `401` with `WWW-Authenticate: Basic` (`Bearer`
+when no `api.username` is set, and for a request a page's script or element
+sends, `Sec-Fetch-Mode` other than `navigate`, or one carrying a session
+cookie: no browser opens its own prompt over a page for it). A
 credential in the query string is not one (it would land in proxies' logs and
 browser history). With `api.allow_unauthenticated: true` and no credential
 configured, every request is taken, and the log says so at every start. The
 only routes read without the credential are an HLS or DASH session's own
 (`/api/hls/...`): they take the session's 128-bit id, which only an
 authenticated `stream.m3u8`, `stream.mpd` or `/api/ws` hands out.
+
+**The web interface's session** (D58). A browser has a third way:
+`POST /api/login` with the token, or the user name and password, typed once on
+`login.html`, answers a session cookie (`oxrtc_session`, `HttpOnly`,
+`SameSite=Strict`, `Path=/`, no `Max-Age`: it ends with the browser;
+`__Host-oxrtc_session` and `Secure` when a TLS proxy says
+`X-Forwarded-Proto: https` or `Forwarded: proto=https`), which every route
+takes in place of the credential, but only from a page of this server:
+`Sec-Fetch-Site: same-origin` (or `none`, what the operator typed), or,
+without fetch metadata, no `Origin` or one of exactly the request's `Host`,
+whatever `api.origin` says. A session ends 8 hours after its last use, 24
+hours after its login, at `POST /api/logout`, or when 64 newer ones push the
+least recently used out; the server's restart ends them all. A browser that
+navigates to a page of the interface without a credential is sent `303` to
+`login.html?next=<the page>`. `login.html`, `/ui/login.js`,
+`/ui/style.css` and `/ui/icon.svg` are read without a credential.
 
 **Pages of other sites.** A request that may change the server (any method
 but `GET`, `HEAD` and `OPTIONS`) and the `/api/ws` handshake are refused
@@ -79,7 +98,8 @@ Health and facts. `200` `application/json`:
   "uptime_seconds": 3600,
   "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
   "log": true,
-  "web_ui": true
+  "web_ui": true,
+  "session": false
 }
 ```
 
@@ -92,7 +112,8 @@ the host's reading it is sized from: the process's `limit` and what it could
 still take, `available`, in bytes, and their `source`: `cgroup v2 memory.max`,
 `cgroup v1 memory.limit_in_bytes`, `/proc/meminfo` or `physical memory`;
 `null` and `unknown` when the host could not be read),
-`uptime_seconds`, `allow`, `log` and `web_ui` are oxrtc only.
+`uptime_seconds`, `allow`, `log`, `web_ui` and `session` (whether this request
+was authenticated by the web interface's session cookie, D58) are oxrtc only.
 
 ### `GET /api/openapi.yaml`
 
@@ -132,6 +153,30 @@ ran. `501` where the binary takes no command.
 **`api.allow_exit`**. `?code=N`, 0 to 125 (`400 Code must be in the range
 [0, 125]` otherwise). `200 OK`, then the server stops as on a signal and the
 process ends with `N`.
+
+### `POST /api/login`
+
+The web interface's login (D58). Body `application/json`, at most 4 KiB:
+`{"token": "<api.token>"}` or `{"username": "<api.username>", "password":
+"<api.password>"}`, each at most 1024 bytes, compared in constant time.
+`204` with the session cookie (`Set-Cookie`, above); `401` wrong
+credential (`WWW-Authenticate: Bearer`, so that no browser prompts); `400`
+another body; `413` larger; `415` not `application/json` (a credential is
+never read from a URL or a form another site can post); `403` from a page of
+another origin (`Sec-Fetch-Site` other than `same-origin`, or an `Origin` not
+exactly the request's `Host`), whatever `api.origin` says; `429` with
+`Retry-After` once one address (an IPv6 /64 as one) failed 5 times in a
+minute, or every address 30 times in all, the right credential included
+until the minute ends. A success forgets the address's failures. No
+credential is needed (with `api.allow_unauthenticated` the answer is `204`
+and no cookie). The log says each refusal (at most once a second) and each
+login with the peer's address, never the credential or the session.
+
+### `POST /api/logout`
+
+Ends the session the request's cookie names, if any, and removes the cookie
+(`Max-Age=0`, under both names). `204`; `403` from a page of another origin,
+as the login. No credential is needed.
 
 ## Configuration
 
@@ -420,8 +465,9 @@ next segment exists.
 ## Web interface
 
 oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the
-API's credential (the browser asks for the Basic one; a bearer token cannot be
-given from a page), `GET` and `HEAD` only, with a Content-Security-Policy that
+API's credential (the browser's kept Basic credential, or the session of the
+login page where the token or the user name and password is typed once, D58),
+`GET` and `HEAD` only, with a Content-Security-Policy that
 allows this server's own scripts and nothing else, `X-Frame-Options:
 SAMEORIGIN`, `X-Content-Type-Options: nosniff` and an `ETag`. `api.web_ui:
 false` answers `404` for each.
@@ -435,8 +481,9 @@ false` answers `404` for each.
 | `/config.html` | the configuration file, read and, under `api.allow_config_write`, checked by oxrtc's parser and saved |
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
+| `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg` | the style sheet and icon |
-| `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js` | their scripts |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js` | their scripts |
 
 ## go2rtc's routes not served here
 

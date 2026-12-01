@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use subtle::ConstantTimeEq;
 
+use crate::ApiState;
 use crate::config::{ApiConfig, ConfigError};
 
 /// Longest `Authorization` header looked at.
@@ -70,32 +71,109 @@ impl Auth {
         let Some((scheme, credential)) = value.trim().split_once(' ') else { return false };
         let credential = credential.trim();
         if scheme.eq_ignore_ascii_case("basic") {
-            let Some((user, pass)) = basic else { return false };
             let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(credential) else { return false };
             let Some(colon) = decoded.iter().position(|&b| b == b':') else { return false };
             let (given_user, given_pass) = decoded.split_at(colon);
-            let given_pass = given_pass.get(1..).unwrap_or_default();
-            let ok = given_user.ct_eq(user.as_bytes()) & given_pass.ct_eq(pass.as_bytes());
-            bool::from(ok)
+            basic_matches(basic.as_ref(), given_user, given_pass.get(1..).unwrap_or_default())
         } else if scheme.eq_ignore_ascii_case("bearer") {
-            let Some(token) = bearer else { return false };
-            bool::from(credential.as_bytes().ct_eq(token.as_bytes()))
+            token_matches(bearer.as_deref(), credential.as_bytes())
         } else {
             false
         }
     }
+
+    /// Whether a login's credential (`POST /api/login`, D58) is this API's:
+    /// the token, or the user name and password, compared as the
+    /// `Authorization` header's are.
+    pub(crate) fn accepts_login(&self, login: &Login) -> bool {
+        let (basic, bearer) = match self {
+            Self::Unauthenticated => return true,
+            Self::Credentials { basic, bearer } => (basic, bearer),
+        };
+        match login {
+            Login::Token(token) => token_matches(bearer.as_deref(), token.as_bytes()),
+            Login::Password { username, password } => {
+                basic_matches(basic.as_ref(), username.as_bytes(), password.as_bytes())
+            }
+        }
+    }
+
+    /// Whether HTTP Basic is configured (its challenge is then the one a
+    /// `401` gives).
+    fn has_basic(&self) -> bool {
+        matches!(self, Self::Credentials { basic: Some(_), .. })
+    }
 }
 
-/// The middleware: `401` with `WWW-Authenticate: Basic` unless allowed.
-pub(crate) async fn require(State(auth): State<std::sync::Arc<Auth>>, request: Request, next: Next) -> Response {
-    if auth.allows(request.headers()) {
+/// A credential typed on the login page.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Login {
+    /// The API's token.
+    Token(String),
+    /// The API's user name and password.
+    Password {
+        /// `api.username`.
+        username: String,
+        /// `api.password`.
+        password: String,
+    },
+}
+
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Token(_) => f.write_str("Token(***)"),
+            Self::Password { username, .. } => write!(f, "Password({username:?}, ***)"),
+        }
+    }
+}
+
+/// The user name and password compared in constant time (both, always).
+fn basic_matches(basic: Option<&(String, String)>, user: &[u8], pass: &[u8]) -> bool {
+    let Some((expected_user, expected_pass)) = basic else { return false };
+    bool::from(user.ct_eq(expected_user.as_bytes()) & pass.ct_eq(expected_pass.as_bytes()))
+}
+
+/// The token compared in constant time.
+fn token_matches(bearer: Option<&str>, given: &[u8]) -> bool {
+    let Some(token) = bearer else { return false };
+    bool::from(given.ct_eq(token.as_bytes()))
+}
+
+/// The middleware: the request's `Authorization`, else the web
+/// interface's session cookie from a page of this server (D58); otherwise a
+/// page the browser navigates to is sent to the login page and anything
+/// else is `401`.
+pub(crate) async fn require(State(state): State<ApiState>, mut request: Request, next: Next) -> Response {
+    if state.auth.allows(request.headers()) {
+        return next.run(request).await;
+    }
+    let presented = !crate::session::presented(request.headers()).is_empty();
+    if presented && crate::login::session_of(&state, request.headers()) {
+        request.extensions_mut().insert(crate::login::BySession);
         return next.run(request).await;
     }
     tracing::debug!(path = crate::resource::loggable(request.uri().path()), "api: unauthorized request");
+    if let Some(login) = crate::login::login_page_for(&state, &request) {
+        return login;
+    }
     let mut response = (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"oxrtc\""));
+    // A page's own request (a script's, an image's: fetch metadata other
+    // than a navigation) or one whose session ended is not challenged with
+    // Basic: the browser would open its own credential prompt over the page,
+    // which sends the operator to the login page instead (D58).
+    let mode = request.headers().get("sec-fetch-mode").map(|v| v.as_bytes());
+    let prompts = matches!(mode, None | Some(b"navigate"));
+    let challenge = if state.auth.has_basic() && !presented && prompts { BASIC_CHALLENGE } else { BEARER_CHALLENGE };
+    response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
     response
 }
+
+/// The challenge of a `401` when HTTP Basic is configured.
+const BASIC_CHALLENGE: &str = "Basic realm=\"oxrtc\"";
+/// The challenge otherwise (a token alone, or a session that ended): no
+/// browser prompts for it.
+pub(crate) const BEARER_CHALLENGE: &str = "Bearer realm=\"oxrtc\"";
 
 #[cfg(test)]
 mod tests {
@@ -149,5 +227,26 @@ mod tests {
         assert!(!only_basic.allows(&headers("Bearer ")));
         assert!(!format!("{only_basic:?} {auth:?}").contains("s3cret"));
         assert!(!format!("{auth:?}").contains("tok\""));
+    }
+
+    #[test]
+    fn a_login_is_the_token_or_the_user_name_and_password() {
+        let both = Auth::from_config(&api(Some("admin"), Some("p:ss"), Some("tok"), false)).unwrap();
+        let password = |u: &str, p: &str| Login::Password { username: u.into(), password: p.into() };
+        assert!(both.accepts_login(&Login::Token("tok".into())));
+        assert!(both.accepts_login(&password("admin", "p:ss")));
+        for wrong in
+            [Login::Token("to".into()), Login::Token(String::new()), password("admin", "p:s"), password("", "")]
+        {
+            assert!(!both.accepts_login(&wrong), "{wrong:?}");
+        }
+        let token_only = Auth::from_config(&api(None, None, Some("tok"), false)).unwrap();
+        assert!(token_only.accepts_login(&Login::Token("tok".into())));
+        assert!(!token_only.accepts_login(&password("", "")), "no user name configured takes none");
+        assert!(!token_only.has_basic() && both.has_basic());
+        let basic_only = Auth::from_config(&api(Some("a"), Some("b"), None, false)).unwrap();
+        assert!(!basic_only.accepts_login(&Login::Token(String::new())), "no token configured takes none");
+        assert!(!format!("{:?}", Login::Token("s3cret".into())).contains("s3cret"));
+        assert!(!format!("{:?}", password("u", "s3cret")).contains("s3cret"));
     }
 }

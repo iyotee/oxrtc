@@ -37,11 +37,13 @@ mod info;
 mod linger;
 mod listener;
 mod log_ring;
+mod login;
 pub mod mjpeg;
 mod mp4;
 mod preload;
 mod resource;
 mod routes;
+mod session;
 mod slots;
 mod snapshot;
 mod streams;
@@ -68,6 +70,7 @@ pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use preload::PRELOAD_WAIT;
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
+pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
 pub use web::paths as web_ui_paths;
@@ -121,6 +124,10 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether the web interface's pages are served (`api.web_ui`, D50).
     web_ui: bool,
+    /// The web interface's login sessions (D58).
+    sessions: Arc<session::Sessions>,
+    /// The limit on failed logins (D58).
+    logins: Arc<session::Logins>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -135,6 +142,7 @@ impl std::fmt::Debug for ApiState {
             .field("ws_origin", &self.ws_origin)
             .field("ws_limits", &self.ws_limits)
             .field("mp4_limits", &self.mp4_limits)
+            .field("web_sessions", &self.sessions.len(std::time::Instant::now()))
             .finish()
     }
 }
@@ -168,7 +176,17 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             web_ui: true,
+            sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
+            logins: Arc::new(session::Logins::new(LoginLimits::default())),
         }
+    }
+
+    /// Other bounds for the web interface's logins than
+    /// [`LoginLimits::default`] (the sessions open until then are closed).
+    pub fn with_login_limits(mut self, limits: LoginLimits) -> Self {
+        self.sessions = Arc::new(session::Sessions::new(limits));
+        self.logins = Arc::new(session::Logins::new(limits));
+        self
     }
 
     /// Whether the web interface's pages are served (`api.web_ui`; on by

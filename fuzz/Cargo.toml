@@ -214,3 +214,10 @@ path = "fuzz_targets/web_headers.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "login_request"
+path = "fuzz_targets/login_request.rs"
+test = false
+doc = false
+bench = false

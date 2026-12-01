@@ -61,12 +61,27 @@
   /** A request to this server; throws `ApiError` on an answer that is not 2xx. */
   OX.api = async function (path, options) {
     const response = await fetch(path, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, options || {}));
+    if (response.status === 401) OX.toLogin();
     if (!response.ok) {
       let text = '';
       try { text = (await response.text()).trim(); } catch (_) { /* no body */ }
       throw new ApiError(response.status, text || response.status + ' ' + response.statusText);
     }
     return response;
+  };
+
+  /** The login page, back here once logged in (D58): the session ended. */
+  OX.toLogin = function () {
+    const page = (location.pathname.split('/').pop() || 'index.html') + location.search;
+    location.assign('login.html?next=' + encodeURIComponent(page));
+  };
+
+  /** Ends the login session and goes to the login page. */
+  OX.logout = async function () {
+    try {
+      await fetch('api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+    } catch (_) { /* the login page says whether it ended */ }
+    location.assign('login.html');
   };
 
   /** A request answered with JSON. */
@@ -221,6 +236,13 @@
     }
   }
 
+  /** *Log out* in the header when the page reads the API by a login session. */
+  function logoutButton(info) {
+    const header = OX.$('header.top');
+    if (!info.session || !header || OX.$('.logout', header)) return;
+    header.append(OX.el('button', { type: 'button', class: 'small logout', onclick: OX.logout }, 'Log out'));
+  }
+
   function footer(info) {
     const box = document.getElementById('server');
     if (!box) return;
@@ -242,6 +264,7 @@
       markCurrentPage();
       OX.server.get().then(info => {
         applyPermissions(info);
+        logoutButton(info);
         footer(info);
         resolve(info);
         setInterval(() => { if (document.visibilityState === 'visible') OX.server.refresh().then(footer, () => {}); }, 15000);

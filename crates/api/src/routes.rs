@@ -142,7 +142,6 @@ pub fn router(state: ApiState) -> Router {
     if *state.auth == crate::Auth::Unauthenticated {
         tracing::warn!("api: authentication is disabled by configuration; any local process controls the server");
     }
-    let auth = state.auth.clone();
     let quick = Router::new()
         .route("/api", get(crate::control::info))
         .route("/api/schemes", get(crate::control::schemes))
@@ -196,10 +195,21 @@ pub fn router(state: ApiState) -> Router {
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
     let web = if state.web_ui {
-        crate::web::router().layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+        crate::web::router(false).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
     } else {
         Router::new()
     };
+    // The login page and what it needs, read without a credential (D58).
+    let public = if state.web_ui { crate::web::router(true) } else { Router::new() };
+    // The login and the logout, outside authentication: they check the
+    // credential themselves (D58).
+    let login = Router::new()
+        .route("/api/login", post(crate::login::login))
+        .route("/api/logout", post(crate::login::logout))
+        .merge(public)
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+        .layer(DefaultBodyLimit::max(crate::login::MAX_LOGIN_BODY))
+        .layer(RequestBodyLimitLayer::new(crate::login::MAX_LOGIN_BODY));
     quick
         .merge(slow)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -208,8 +218,9 @@ pub fn router(state: ApiState) -> Router {
         .merge(web)
         .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
-        .layer(axum::middleware::from_fn_with_state(auth, crate::auth::require))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
+        .merge(login)
         // Outside authentication: a preflight carries no credential (D54).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         .with_state(state)

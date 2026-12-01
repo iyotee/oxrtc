@@ -165,6 +165,7 @@ paths:
                       exit: { type: boolean }
                   log: { type: boolean, description: "oxrtc only: whether /api/log answers" }
                   web_ui: { type: boolean, description: "oxrtc only: whether the web interface is served (api.web_ui)" }
+                  session: { type: boolean, description: "oxrtc only: whether this request was authenticated by the web interface's session cookie (D58)" }
         "401": { $ref: "#/components/responses/unauthorized" }
 
   /api/openapi.yaml:
@@ -215,6 +216,46 @@ paths:
         "200": { description: Answered; the exit follows. }
         "400": { description: "Code must be in the range [0, 125]" }
         "403": { $ref: "#/components/responses/forbidden" }
+
+  /api/login:
+    post:
+      tags: [Application]
+      summary: The web interface's login - the token, or the user name and password, for a session cookie (D58)
+      description: >-
+        Takes the credential once and answers an HttpOnly, SameSite=Strict session
+        cookie (Secure and __Host- behind a TLS proxy) which the routes take from a
+        page of this server. Only from a page of this server or a program; 429 after
+        5 failures of an address, or 30 of all, in a minute.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { type: object, required: [token], properties: { token: { type: string, maxLength: 1024 } } }
+                - type: object
+                  required: [username, password]
+                  properties:
+                    username: { type: string, maxLength: 1024 }
+                    password: { type: string, maxLength: 1024 }
+      responses:
+        "204": { description: Logged in; the session cookie is set. }
+        "400": { description: Not one of the two bodies. }
+        "401": { description: Wrong credential. }
+        "403": { description: From a page of another origin. }
+        "413": { description: Larger than 4 KiB. }
+        "415": { description: Not application/json. }
+        "429": { description: Too many failed logins; Retry-After says when to try again. }
+
+  /api/logout:
+    post:
+      tags: [Application]
+      summary: Ends the web interface's session the cookie names and removes the cookie (D58)
+      security: []
+      responses:
+        "204": { description: Logged out. }
+        "403": { description: From a page of another origin. }
 
   /api/config:
     get:

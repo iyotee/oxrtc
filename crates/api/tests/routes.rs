@@ -22,10 +22,11 @@ async fn version() {
     // server's own beside it and in its build metadata.
     let shown = reply.json();
     assert_eq!((&shown["version"], &shown["oxrtc_version"]), (&json!("1.9.15+oxrtc.1.2.3-test"), &json!("1.2.3-test")));
-    // And oxrtc's own (D45, D50), nothing else.
+    // And oxrtc's own (D45, D50, D58), nothing else.
     let mut keys: Vec<&str> = shown.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["allow", "log", "oxrtc_version", "uptime_seconds", "version", "web_ui"]);
+    assert_eq!(keys, ["allow", "log", "oxrtc_version", "session", "uptime_seconds", "version", "web_ui"]);
+    assert_eq!(shown["session"], json!(false), "Basic is no session");
 }
 
 #[tokio::test]

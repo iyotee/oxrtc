@@ -280,3 +280,46 @@ fn web_headers_seeds_pass() {
     }
     assert!(replayed >= 3, "only {replayed} seeds under {}", seeds.display());
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// Any bytes: a `Cookie` header, a line end, a login's body.
+    #[test]
+    fn login_request_random_bytes(data in prop::collection::vec(any::<u8>(), 0..300)) {
+        prop_assert_eq!(login_request(&data), Ok(()));
+    }
+
+    /// Cookie headers and login bodies as browsers and attackers write them.
+    #[test]
+    fn login_request_as_written(
+        pairs in prop::collection::vec(prop_oneof![
+            "oxrtc_session=[A-Za-z0-9_-]{0,50}",
+            "__Host-oxrtc_session=\"?[ -~]{0,20}",
+            "[a-z_]{1,10}=[ -:<-~]{0,20}",
+            "[ -~]{0,20}",
+        ], 0..8),
+        body in prop_oneof![
+            "\\{\"token\": \"[ -!#-~]{0,30}\"\\}",
+            "\\{\"username\": \"[a-z]{0,8}\", \"password\": \"[ -!#-~]{0,30}\"\\}",
+            "\\{\"token\": \"[a-z]{0,8}\", \"username\": \"a\"\\}",
+            "[ -~]{0,60}",
+        ],
+    ) {
+        let data = format!("{}\n{body}", pairs.join("; "));
+        prop_assert_eq!(login_request(data.as_bytes()), Ok(()));
+    }
+}
+
+/// The committed seeds of the `login_request` fuzz target pass.
+#[test]
+fn login_request_seeds_pass() {
+    let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/login_request");
+    let mut replayed = 0;
+    for entry in std::fs::read_dir(&seeds).unwrap() {
+        let data = std::fs::read(entry.unwrap().path()).unwrap();
+        assert_eq!(login_request(&data), Ok(()));
+        replayed += 1;
+    }
+    assert!(replayed >= 3, "only {replayed} seeds under {}", seeds.display());
+}

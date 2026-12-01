@@ -4284,6 +4284,11 @@ the browser's events.
   (`crates/api/tests/stream_mjpeg.rs` `the_transcode_is_listed_as_derived_and_the_own_sources_are_not`,
   which failed before; `review.mjs` `edit-after-mjpeg-keeps-the-transcode-out`).
 
+**Amended (D58, 2026-12-01).** "No session, no cookie, no login form of its own" is replaced: a
+server with `api.token` alone had no way into its pages, so `login.html` takes the token, or the
+user name and password, once and opens a session cookie the pages carry (D58); the browser's
+kept Basic credential still works.
+
 ## D51 - The operator's documents are pages of `docs/`, each held to the code by a test (2026-11-30)
 
 M5 F9. go2rtc 1.9.15 documents itself in its README and 80 `README.md`
@@ -4606,3 +4611,76 @@ keeps two threads and its 17 % of a core.
 **Changes if:** a browser decodes H.265 in WebRTC everywhere (then nothing
 starts it), or a cheaper path is found (a hardware encoder's template is
 already one line of `ffmpeg.h264`).
+
+## D58 - The web interface's login: the credential typed once on `login.html`, a session cookie the pages carry, taken from this server's pages only (2026-12-01)
+
+The owner's answer (4) of 2026-11-30: a server configured with `api.token` alone could not be used
+from a browser - the pages asked the browser's Basic prompt (D50), which has nothing to give for a
+token, and an `<img>`, a `<video>` or a WebSocket cannot carry `Authorization: Bearer`. Measured
+on the reference binaries (`weblogin-work/measure_refs.sh`, `refs.txt` of the WEBLOGIN report:
+loopback, a user name and password set, `local_auth` on for go2rtc):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (D58) |
+|---|---|---|---|
+| A page navigated to without a credential | `401`, `Basic realm="go2rtc"` (the browser's prompt) | the read page `401`, `Basic realm="mediamtx"` | `303` to `login.html?next=<the page>` |
+| A token | none (`Bearer` refused `401`) | a JWT (`authMethod: jwt`), in `Authorization` or the query (`?token=`, `?jwt=`); `Bearer user:pass` | `api.token`, typed on the login page or sent as `Bearer` |
+| A login route, a session | none (`POST /api/login` `401`) | none for the API (`POST /login` `401`); an HLS session cookie of its own (`cookieCheck`, `SameSite=None; Partitioned`) | `POST /api/login`, `POST /api/logout`, a session cookie |
+| 40 wrong credentials in a row, then the right one | 40 `401`, then `200`: no limit | 40 `401`, then `200`: no limit | 5 per address (an IPv6 /64 as one), 30 in all, a minute: `429` with `Retry-After`, the right credential included until it ends |
+| The comparison | `!=` (time depends on the bytes) | `subtle.ConstantTimeCompare` | constant time (`subtle`), as the `Authorization` header's |
+| A script's request whose credential ended | `Basic` challenge: the browser prompts over the page | the same | `Bearer` challenge: no prompt; the page goes to the login page |
+
+**Chosen, security first.** `login.html` (read without a credential, with its script, the style
+sheet and the icon; nothing else is) asks the token, or the user name and password, once, and
+`POST`s it as JSON to `/api/login`. The answer is a cookie naming a session of a bounded table
+(`crates/api/src/session.rs`, `login.rs`), and every route takes that cookie in place of the
+credential:
+
+- **The cookie.** `oxrtc_session=<256 random bits, base64url>; Path=/; HttpOnly; SameSite=Strict`,
+  no `Max-Age` (the browser forgets it when it closes: "kept for the browser session"); behind a TLS
+  proxy that says so (`X-Forwarded-Proto: https`, `Forwarded: proto=https`: oxrtc has no TLS
+  listener) `__Host-oxrtc_session` with `Secure`, a name no other host or plain-HTTP page can set.
+  `HttpOnly`: no script reads it, an injected one included. The page never stores the credential
+  (`localStorage` keeps only which form was used); the credential is never in a URL (`GET
+  /api/login` is `405`, a body that is not `application/json` `415`), never in the log (the
+  refusals and logins name the peer's address only), and the session id neither.
+- **Where it is taken.** Only from a request of a page of this server: `Sec-Fetch-Site:
+  same-origin` (or `none`, what the operator typed or bookmarked); without fetch metadata (an old
+  browser, a program) no `Origin` or one of exactly the request's `Host` - whatever `api.origin`
+  says. `SameSite=Strict` keeps another site's page from making the browser send it; this rule
+  also keeps out a page of another port of the same host (same site, so the browser sends it).
+  So D48's cross-site rule (a change from another origin's page `403`), D54-D56 (`api.origin:
+  "*"`: another origin reads with a credential of its own, never the operator's) hold as they
+  were, and a session is stronger than the Basic credential a browser keeps, which it sends to
+  any page's request. A link from another site (Home Assistant's dashboard) to a page arrives
+  without the cookie: the login page asks `GET /api` first and goes straight on when the session
+  is open.
+- **Its end.** 8 hours after its last use, 24 hours after its login whatever its use,
+  `POST /api/logout` (*Log out* in each page's header, shown where `GET /api` says `session:
+  true`), 64 sessions at most (the least recently used closed for a new one), the server's
+  restart. Bounded and constant-time: every entry is compared with `subtle` on each request, no
+  early exit.
+- **Guessing.** 5 failed logins per address group a minute, 30 in all a minute, then `429` with
+  `Retry-After` until the minute ends - the right credential refused too meanwhile, so a limited
+  guesser learns nothing; a success forgets its address's failures; the address groups remembered
+  are bounded by the failures of two windows. A warning at most once a second. Behind a reverse
+  proxy every browser is the proxy's address: the per-address limit is then the proxy's, the
+  limit in all unchanged (THREAT_MODEL).
+- **Challenges.** A page's own request (fetch metadata other than a navigation) or one carrying a
+  session cookie is challenged `Bearer realm="oxrtc"`, which no browser prompts for, and a token-
+  only server challenges `Bearer` always (there is no Basic to give): an ended session sends the
+  operator to the login page, not into a prompt over it. A program, or an API address typed in a
+  tab, is still challenged `Basic` where Basic is set.
+- **Nothing else changes.** Basic and `Bearer` are taken on every route as before, the login page
+  takes the user name and password too, a program never needs a cookie; `api.allow_unauthenticated`
+  answers a login `204` with no cookie and redirects nothing; `api.web_ui: false` serves no login
+  page (the routes stay, for a program's own page).
+
+**Better than both on every row**: neither has a way into its pages with a token, a login a browser
+keeps, a logout, or any limit on guessing (both answered 40 wrong credentials and the right one
+after them); MediaMTX takes a JWT in the URL, which lands in history and proxies' logs. **The
+cost**: a cookie is sent by the browser to every port of the host name (cookies have no port), so
+another HTTP service on the same host name receives it (it cannot reuse it from another origin's
+page: the rule above refuses it there; a service that is itself hostile could replay it with its
+own client, as it could replay a Basic credential sent to it by mistake); a dedicated host name
+(a reverse proxy's) avoids it. No key changes the bounds yet (`LoginLimits` in code, a test
+setting them); keys come when an operator asks.

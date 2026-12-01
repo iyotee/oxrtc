@@ -87,7 +87,7 @@ keys it does not know, still reads a file that carries them. Today:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `api.token` | none | bearer token, besides HTTP Basic (D7) |
+| `api.token` | none | bearer token, besides HTTP Basic (D7); in a browser, typed once on the login page for a session cookie (D58) |
 | `api.allow_unauthenticated` | `false` | explicit, logged opt-in to an open API (D7) |
 | `api.allow_stream_changes` | `true` | `PUT`, `PATCH`, `POST` and `DELETE /api/streams` answer; `false` refuses them `403` (M5 F7, D48). go2rtc has no such switch |
 | `api.allow_config_read` | `false` | `GET /api/config` answers the file as written, credentials included (D48) |
@@ -275,10 +275,11 @@ off), `/config.html` (the file, read when `api.allow_config_read` or
 /api/config?check` when `allow_config_write` does), `/log.html` (`GET` and
 `DELETE /api/log`), `/net.html[?src=]` (each stream's sources and viewers,
 drawn); their style sheet, scripts and icon under `/ui/`. Every file is behind
-the API's authentication (a browser asks for the Basic credential; a client
-that holds only the bearer token cannot give it from a page, so the interface
-wants `api.username` and `api.password`, or `api.allow_unauthenticated`) and
-the cross-site rule of `/api/ws`; every answer has a Content-Security-Policy
+the API's authentication (a browser's kept Basic credential, or the login
+page `/login.html`, where the token, or the user name and password, is typed
+once for a session cookie the pages carry, D58: go2rtc 1.9.15 and MediaMTX
+1.21.3 have only the browser's Basic prompt, so a token-only server's pages
+were out of reach) and the cross-site rule of `/api/ws`; every answer has a Content-Security-Policy
 (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:;
 media-src 'self' blob:; connect-src 'self' ws://<host> wss://<host>;
 object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors

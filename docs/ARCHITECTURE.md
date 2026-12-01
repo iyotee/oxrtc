@@ -832,6 +832,20 @@ preflight `204` itself (D54), except on `/api/config`, which it leaves
 untouched (D56); any
 other `api.origin` passes every request through untouched.
 
+`crates/api/src/auth.rs` takes the request's `Authorization` (Basic or the
+token) and, failing it, the web interface's session cookie (D58,
+`crates/api/src/login.rs` and `session.rs`): `POST /api/login` and
+`/api/logout` are merged outside the authentication with the login page's
+files; a login checks the credential in constant time, under `Logins`
+(failures per address group and in all, per window) and opens a session in
+`Sessions` (bounded, idle and lifetime ends, constant-time lookup); the
+cookie is taken only from a page of this server (`Sec-Fetch-Site`, or the
+`Origin` without it); a navigation to a page without a credential is sent
+`303` to `login.html`; a page's own request is challenged `Bearer` (no
+browser prompt). `ApiState::with_login_limits` sets the bounds
+(`LoginLimits`); the cookie and the login body are fuzzed together
+(`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
+
 ## The web interface (`crates/api/src/web.rs`, `crates/api/src/web/`, M5 F8)
 
 oxrtc's own pages, written for it (go2rtc's were read for what an operator
@@ -840,7 +854,9 @@ no framework, no build step, nothing fetched from another site, embedded in
 the binary by `include_bytes!` (`web.rs`'s `ASSETS`). `web::router` gives
 each file a `GET` route (`HEAD` with it) at go2rtc's page names and under
 `/ui/`, merged into the API's router under its authentication and its
-cross-site layer, unless `api.web_ui: false` (`ApiState::with_web_ui`).
+cross-site layer - but the login page, its script, the style sheet and the
+icon (`Asset::public`), merged outside it (D58) - unless `api.web_ui: false`
+(`ApiState::with_web_ui`).
 Every answer carries the Content-Security-Policy of `content_security_policy`
 (no inline script or style, no `eval`, the request's own host for `ws:` and
 `wss:` when it is a plain authority), `nosniff`, a same-origin frame rule
@@ -850,7 +866,8 @@ speak only to the API: what they show and do is what any client can (D50).
 | File | What |
 |---|---|
 | `web.rs` | the files, their routes, their headers (the policy and the tag of any `Host` and `If-None-Match` fuzzed: `fuzz/fuzz_targets/web_headers.rs`, `fuzzing::web_headers`) |
-| `web/common.js` | `OX`: an element builder that writes text, never HTML; `api` (`fetch` with the server's words on a refusal), the footer (`GET /api`: version, uptime, output memory, the file), `data-needs` (an element shown only where `GET /api`'s `allow` says the route answers, removed otherwise), the copy button (the clipboard API on a secure page, a selection otherwise), the polling that pauses while the page is hidden, the modal question (`<dialog>`) |
+| `web/login.html`, `login.js` | the login (D58): the token, or the user name and password, `POST`ed once as JSON to `/api/login`, never stored; straight on to `next` (a page name of this server only) when `GET /api` already answers; the wrong-credential and limit messages |
+| `web/common.js` | `OX`: an element builder that writes text, never HTML; `api` (`fetch` with the server's words on a refusal, the login page on a `401`), *Log out* in the header where `GET /api` says `session: true`, the footer (`GET /api`: version, uptime, output memory, the file), `data-needs` (an element shown only where `GET /api`'s `allow` says the route answers, removed otherwise), the copy button (the clipboard API on a secure page, a selection otherwise), the polling that pauses while the page is hidden, the modal question (`<dialog>`) |
 | `web/index.html`, `streams.js` | the streams (`GET /api/streams` each second): sources with their state, codecs and error, viewers, play (several at once, in the modes ticked), links, edit, delete; a row's cell written again only when what it shows changed (focus and open details kept) |
 | `web/stream.html`, `session.js`, `player.js` | the player (`player.js`: the players, go2rtc's query; `session.js`: one attempt in one mode and what the browser can play): what the browser has is read once (`RTCPeerConnection`, `MediaSource` or `ManagedMediaSource` and the codecs `isTypeSupported` takes, `canPlayType` of HLS), never its `User-Agent`; WebRTC (WHEP: `POST /api/webrtc`, the resource deleted at the end), MSE (`/api/ws`'s `mse`, the buffer held near its live edge and trimmed), HLS (`hls.js` over MSE, the browser's own where it has no MSE), MJPEG (`stream.mjpeg` in an `<img>`), tried in that order (or go2rtc's `mode`, the n-th the n-th `src`'s, `webrtc/tcp` with the answer's UDP candidates left out, `mp4` as MJPEG), each until its first picture (30 s at most), the next on failure, the same again after a pause that grows to 15 s when one stops; the mode shown and forced by hand; a `src` that names no stream of this server played only once the operator clicks for it (its `/api/ws` and `frame.jpeg` would set a stream from it: a link of another site must not) |
 | `web/hls.js` | `OXHls.Reader`: this server's fMP4 playlists read over MSE - the master's `CODECS`, the init segment, then each complete segment from the newest, the playlist read again at 0.4 of its target duration |

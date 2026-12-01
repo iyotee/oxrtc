@@ -8,6 +8,10 @@ use oxrtc_core::{Codec, MediaKind, MediaWant};
 use crate::ws::message::{self, Dialect, Incoming, Outgoing};
 use crate::ws::mse;
 
+#[path = "fuzzing_login.rs"]
+mod login_harness;
+pub use login_harness::login_request;
+
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
 /// no `a=` and no line end, an `mse` codec list makes a wish of known codecs

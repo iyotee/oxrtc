@@ -95,7 +95,12 @@ async fn a_page_the_browser_holds_is_answered_not_modified() {
 #[tokio::test]
 async fn every_page_asks_for_the_api_credential_and_a_browser_can_give_it() {
     let api = Api::new();
-    for path in paths() {
+    // The login page and what it needs, read before any credential (D58).
+    let public = ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg"];
+    for path in public {
+        assert_eq!(api.send(Method::GET, path, Vec::new(), None).await.status, StatusCode::OK, "{path}");
+    }
+    for path in paths().into_iter().filter(|p| !public.contains(p)) {
         for authorization in [None, Some(basic(USER, "wrong")), Some("Bearer nope".into())] {
             let reply = api.send(Method::GET, path, Vec::new(), authorization.as_deref()).await;
             assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path} with {authorization:?}");

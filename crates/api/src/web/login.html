@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="same-origin">
+<title>Sign in - oxrtc</title>
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/style.css">
+<script src="ui/login.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<span class="brand"><img src="ui/icon.svg" alt="" width="24" height="24">oxrtc</span>
+</header>
+<main id="main" tabindex="-1" class="login">
+<h1>Sign in</h1>
+<form id="login" class="stack card" method="post" action="api/login" novalidate>
+<fieldset class="modes">
+<legend>Sign in with</legend>
+<label class="inline"><input type="radio" name="with" value="token" checked>the API token</label>
+<label class="inline"><input type="radio" name="with" value="password">a user name and password</label>
+</fieldset>
+<div class="field" id="by-token">
+<label for="token">Token</label>
+<input type="password" id="token" name="token" autocomplete="current-password" spellcheck="false">
+<span class="hint">The value of <code>api.token</code> in the server's file.</span>
+</div>
+<div class="field" id="by-password" hidden>
+<label for="username">User name</label>
+<input type="text" id="username" name="username" autocomplete="username" spellcheck="false">
+<label for="password">Password</label>
+<input type="password" id="password" name="password" autocomplete="current-password">
+</div>
+<p id="error" class="notice bad" role="alert" hidden></p>
+<div><button type="submit" class="primary" id="submit">Sign in</button></div>
+<p class="hint">This browser keeps the session until it is closed, you log out, or it has not been used for 8 hours (24 hours at most). The page does not store what you type.</p>
+</form>
+</main>
+</body>
+</html>

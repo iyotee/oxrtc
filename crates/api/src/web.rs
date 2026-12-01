@@ -27,6 +27,8 @@ pub(crate) struct Asset {
     pub(crate) kind: &'static str,
     /// Its bytes.
     pub(crate) body: &'static [u8],
+    /// Served without a credential: the login page and what it needs (D58).
+    pub(crate) public: bool,
 }
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -36,7 +38,10 @@ const SVG: &str = "image/svg+xml";
 
 macro_rules! asset {
     ($path:literal, $file:literal, $kind:expr) => {
-        Asset { path: $path, kind: $kind, body: include_bytes!(concat!("web/", $file)) }
+        Asset { path: $path, kind: $kind, body: include_bytes!(concat!("web/", $file)), public: false }
+    };
+    (public $path:literal, $file:literal, $kind:expr) => {
+        Asset { path: $path, kind: $kind, body: include_bytes!(concat!("web/", $file)), public: true }
     };
 }
 
@@ -50,7 +55,9 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/config.html", "config.html", HTML),
     asset!("/log.html", "log.html", HTML),
     asset!("/net.html", "net.html", HTML),
-    asset!("/ui/style.css", "style.css", CSS),
+    asset!(public "/login.html", "login.html", HTML),
+    asset!(public "/ui/style.css", "style.css", CSS),
+    asset!(public "/ui/login.js", "login.js", JS),
     asset!("/ui/common.js", "common.js", JS),
     asset!("/ui/streams.js", "streams.js", JS),
     asset!("/ui/session.js", "session.js", JS),
@@ -61,7 +68,7 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/config.js", "config.js", JS),
     asset!("/ui/log.js", "log.js", JS),
     asset!("/ui/net.js", "net.js", JS),
-    asset!("/ui/icon.svg", "icon.svg", SVG),
+    asset!(public "/ui/icon.svg", "icon.svg", SVG),
 ];
 
 /// The paths of the interface (for the documents and the tests).
@@ -69,12 +76,20 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
     ASSETS.iter().map(|a| a.path)
 }
 
-/// The interface's routes: `GET` (and so `HEAD`) of each file.
-pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    ASSETS.iter().fold(Router::new(), |router, asset| {
+/// The interface's routes behind the credential (`public` false) or
+/// without it (`public` true: the login page, its script, the style sheet
+/// and the icon): `GET` (and so `HEAD`) of each file.
+pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool) -> Router<S> {
+    ASSETS.iter().filter(|asset| asset.public == public).fold(Router::new(), |router, asset| {
         let asset = *asset;
         router.route(asset.path, get(move |headers: HeaderMap| async move { serve(asset, &headers) }))
     })
+}
+
+/// Whether `path` is a page of the interface behind the credential (one a
+/// browser without it is sent to the login page from, D58).
+pub(crate) fn is_page(path: &str) -> bool {
+    ASSETS.iter().any(|asset| asset.path == path && asset.kind == HTML && !asset.public)
 }
 
 /// Longest `Host` written into the policy's WebSocket sources.
@@ -196,6 +211,25 @@ mod tests {
         assert!(not_modified(&with(header::IF_NONE_MATCH, "*"), &tag));
         assert!(!not_modified(&with(header::IF_NONE_MATCH, "\"x\""), &tag));
         assert!(!not_modified(&HeaderMap::new(), &tag));
+    }
+
+    #[test]
+    fn only_the_login_page_and_what_it_needs_are_public() {
+        let public: Vec<&str> = ASSETS.iter().filter(|a| a.public).map(|a| a.path).collect();
+        assert_eq!(public, ["/login.html", "/ui/style.css", "/ui/login.js", "/ui/icon.svg"]);
+        assert!(is_page("/") && is_page("/stream.html") && is_page("/config.html"));
+        assert!(!is_page("/login.html") && !is_page("/ui/common.js") && !is_page("/api") && !is_page("/nope.html"));
+        let login = std::str::from_utf8(ASSETS.iter().find(|a| a.path == "/login.html").unwrap().body).unwrap();
+        for part in login.split("src=\"").skip(1).chain(login.split("href=\"").skip(1)) {
+            let target = part.split('"').next().unwrap();
+            if target.starts_with('#') {
+                continue;
+            }
+            assert!(
+                public.contains(&format!("/{target}").as_str()),
+                "the login page needs {target}, which is not public"
+            );
+        }
     }
 
     #[test]

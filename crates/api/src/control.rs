@@ -68,7 +68,11 @@ pub fn reported_version(own: &str) -> String {
 /// `GET /api`: go2rtc's facts (`version`, `host`, `config_path`,
 /// `rtsp.listen`) and this server's own (`oxrtc_version`, and the output
 /// memory budget of the readers that write over HTTP or a WebSocket, D45).
-pub(crate) async fn info(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+pub(crate) async fn info(
+    State(state): State<ApiState>,
+    session: Option<axum::Extension<crate::login::BySession>>,
+    headers: HeaderMap,
+) -> Response {
     let mut out = serde_json::Map::new();
     let version = match state.facts.reported {
         crate::config::ReportedVersion::Go2rtc => reported_version(&state.version),
@@ -117,6 +121,9 @@ pub(crate) async fn info(State(state): State<ApiState>, headers: HeaderMap) -> R
     );
     out.insert("log".into(), state.logs.is_some().into());
     out.insert("web_ui".into(), state.web_ui.into());
+    // oxrtc only (D58): whether this request was the web interface's login
+    // session, which the pages then offer to end.
+    out.insert("session".into(), session.is_some().into());
     json(&out)
 }
 

@@ -27,9 +27,13 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
 
 ## Before exposing it
 
-1. **Set a long random `api.password`** (and `api.token` for programs). The
-   web interface needs `api.username` and `api.password`: a browser page
-   cannot send a bearer token.
+1. **Set a long random `api.password`** (and `api.token` for programs), or
+   `api.token` alone. The web interface's login page takes either, typed
+   once: the browser then holds an `HttpOnly`, `SameSite=Strict` session
+   cookie (`Secure` behind a TLS proxy that says `X-Forwarded-Proto: https`),
+   ended by *Log out*, by 8 hours unused or 24 hours after the login; 5
+   wrong logins from one address in a minute, or 30 from all, and every
+   login waits for the minute's end (D58).
 2. **Put TLS in front.** oxrtc has no TLS listener: on a network you do not
    trust, serve the API through a reverse proxy with HTTPS (below) and keep
    `api.listen` on loopback. Basic authentication over plain HTTP gives the
