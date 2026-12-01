@@ -43,7 +43,7 @@ class Classes(unittest.TestCase):
         lines = scoreboard.board(rows)
         self.assertIn("**Counted rows (D29), 1: 1 won, 0 tied, 0 tied behind, 0 lost, 0 without verdict**",
                       lines[2])
-        self.assertIn("Stress rows (B05, B06; D35, outside the count), 2: 1 won, 0 tied, 0 tied behind, 1 lost",
+        self.assertIn("Stress rows (B05, B06, X01; D35, outside the count), 2: 1 won, 0 tied, 0 tied behind, 1 lost",
                       lines[3])
         lost = [line for line in lines if line.startswith("| B05")]
         self.assertEqual(len(lost), 1)

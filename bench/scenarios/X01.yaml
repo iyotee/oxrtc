@@ -1,9 +1,52 @@
 id: X01
-title: Hostile clients - malformed RTSP, SDP floods, connection floods
-measures: [survival, bounded_memory]
-status: not-implemented
-reason: >
-  Needs a hostile client (malformed RTSP requests, oversized and repeated SDP
-  offers, connection floods) that the bench does not have yet. The server must
-  survive and stay bounded; the tree sampler already records RSS and handles,
-  so the missing piece is the attacker, not the measurement.
+title: Misbehaving clients - idle and slow connections, oversized requests, bursts of valid openings
+measures: [survival, bounded_memory, cpu, delivery]
+status: ready
+notes: >
+  Robustness under generic client misbehaviour, on this PC's loopback only, against the bench's own instance of each
+  server (never any other host: clients/hostile.py refuses a non-loopback address). One camera and a normal viewer on
+  127.0.0.1 - a headless Edge WHEP viewer and an RTSP reader over TCP - while an attacker speaks from 127.0.0.2 and up
+  (one address, or sixteen for the spread variants: a per-address limit then does not see one client). Phases one after the
+  other, each with a fresh viewer started a few seconds after the attack took hold; the main verdict of a phase is
+  that the normal viewer kept being served (a first picture, at least 0.8 of the baseline's pictures a second and never
+  standing still for 2.5 s), beside the server tree's memory, CPU, handles and threads before, during and after.
+  oxrtc runs at its default limits (options: default_limits), as a public deployment would; go2rtc and MediaMTX at theirs.
+  duration_s is the nominal length of a run (a smoke run's --duration scales every hold, burst and viewer window by
+  duration_s / this).
+duration_s: 1200
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25}
+family:
+  kind: hostile
+  calibrate: []
+  options: {default_limits: true}
+  viewer_s: 15
+  viewer_delay_s: 4
+  pause_s: 4
+  settle_s: 6
+  phases:
+    - {name: baseline, kind: baseline}
+    # 2000 connections that say nothing, from one address and from sixteen
+    - {name: idle_http, kind: hold, listener: http, count: 2000, sources: 1, hold_s: 30}
+    - {name: idle_http_spread, kind: hold, listener: http, count: 2000, sources: 16, hold_s: 30}
+    - {name: idle_rtsp, kind: hold, listener: rtsp, count: 2000, sources: 1, hold_s: 30}
+    - {name: idle_rtsp_spread, kind: hold, listener: rtsp, count: 2000, sources: 16, hold_s: 30}
+    - {name: idle_ice_tcp, kind: hold, listener: ice_tcp, count: 2000, sources: 1, hold_s: 30}
+    # how long a connection that says nothing is allowed to live: 20 on each listener, 100 s
+    - {name: idle_timeout, kind: hold, listeners: [http, rtsp], count: 20, sources: 1, hold_s: 100, viewer_s: 15}
+    # a request head sent a byte every 3 s and never finished
+    - {name: slow_http, kind: slow, listener: http, count: 200, sources: 1, interval_s: 3, hold_s: 40}
+    - {name: slow_rtsp, kind: slow, listener: rtsp, count: 200, sources: 1, interval_s: 3, hold_s: 40}
+    # 1 MiB requests, well formed and only too big, repeated
+    - {name: big_http_header, kind: oversize, what: http_header, bytes: 1048576, repeat: 10, gap_s: 1, auth: false, viewer_delay_s: 1}
+    - {name: big_rtsp_describe, kind: oversize, what: rtsp_describe, bytes: 1048576, repeat: 10, gap_s: 1, viewer_delay_s: 1}
+    - {name: big_rtsp_setup, kind: oversize, what: rtsp_setup, bytes: 1048576, repeat: 10, gap_s: 1, viewer_delay_s: 1}
+    - {name: big_whep_offer, kind: oversize, what: whep_offer, bytes: 1048576, repeat: 10, gap_s: 1, auth: true, viewer_delay_s: 1}
+    - {name: big_whep_offer_anon, kind: oversize, what: whep_offer, bytes: 1048576, repeat: 10, gap_s: 1, auth: false, viewer_delay_s: 1}
+    - {name: big_ws_message, kind: oversize, what: ws_message, bytes: 1048576, repeat: 10, gap_s: 1, auth: true, viewer_delay_s: 1}
+    # valid openings, 10 a second for 60 s, left unfinished (no ICE, no DELETE; an RTSP PLAY that never reads)
+    - {name: burst_whep, kind: burst_whep, rate: 10, seconds: 60, sources: 1, viewer_s: 20, viewer_delay_s: 10, settle_s: 12}
+    - {name: burst_whep_spread, kind: burst_whep, rate: 10, seconds: 60, sources: 16, viewer_s: 20, viewer_delay_s: 10, settle_s: 12}
+    - {name: burst_rtsp, kind: burst_rtsp, rate: 10, seconds: 60, sources: 1, viewer_s: 20, viewer_delay_s: 10, settle_s: 12}
+    - {name: burst_rtsp_spread, kind: burst_rtsp, rate: 10, seconds: 60, sources: 16, viewer_s: 20, viewer_delay_s: 10, settle_s: 12}

@@ -259,6 +259,15 @@ class Mediamtx(Server):
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whep"
 
+    hostile_unsupported = {
+        "ice_tcp": "MediaMTX's WebRTC ICE-TCP listener is off unless webrtcLocalTCPAddress is set (the bench leaves it off)",
+        "ws": "MediaMTX has no WebSocket route",
+    }
+
+    def hostile_listeners(self) -> dict[str, int | None]:
+        # the HTTP listener a viewer's WHEP offer goes to is the WebRTC one; the control API is another listener
+        return {"http": self.webrtc_http_port, "rtsp": self.rtsp_port, "ice_tcp": None}
+
     def version(self) -> str | None:
         from common import binary_version
 

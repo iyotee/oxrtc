@@ -204,8 +204,8 @@ async fn the_ids_are_the_servers_never_the_offers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_line_names_no_stream() {
     let (server, stream) = camera().await;
-    // A line the browser only sends on: this server takes nothing from a
-    // viewer, and refuses the line.
+    // A line the browser only sends on, to a stream with no speaker: refused,
+    // with the reason (tests/mic.rs); a stream that has one takes it.
     let lines = [(RtcKind::Video, RECV, None), (RtcKind::Audio, Direction::SendOnly, Some(("mic", "mictrack")))];
     let sdp = answer(&server, &stream, &offer(&lines, false)).await;
     let (_, tracks) = one_stream(&sdp);

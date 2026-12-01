@@ -52,6 +52,7 @@ pub mod spec;
 pub mod stream;
 pub mod subscription;
 pub mod talk;
+mod talk_convert;
 mod talk_handle;
 pub mod talk_line;
 mod talk_open;
