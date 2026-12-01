@@ -22,6 +22,7 @@
 //! the time one request may take to arrive.
 #![forbid(unsafe_code)]
 
+mod accept;
 mod auth;
 mod conn;
 mod framing;
@@ -47,6 +48,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals};
+use oxrtc_net::{ServerTls, TrustedProxies};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
@@ -96,6 +98,30 @@ pub struct RtspServerConfig {
     /// held for the pace of its pictures past it, a second kept back (`pace`,
     /// D36).
     pub transcode_timeout: Duration,
+    /// RTSPS (`rtsp.tls_listen`, D62): a second listener where every
+    /// connection speaks TLS first, MediaMTX's `rtspsAddress`; the same
+    /// readers, limits and authentication as the plain one.
+    pub tls: Option<TlsListener>,
+    /// How long a TLS handshake may take, from the connection's first byte.
+    pub tls_handshake_timeout: Duration,
+    /// The peers that write a PROXY protocol header before anything else
+    /// (`rtsp.trusted_proxies`, D62): the client it names is the one the
+    /// limits, the logs, the consumer listing and `rtsp.local_auth` see. A
+    /// peer that is listed and sends none is closed; one that is not listed
+    /// is never read for one. Counted in the total of connections alone, its
+    /// clients one by one under their own addresses.
+    pub trusted_proxies: TrustedProxies,
+    /// How long a trusted proxy has for its header.
+    pub proxy_header_timeout: Duration,
+}
+
+/// An RTSPS listener: where, and the certificate it serves.
+#[derive(Debug, Clone)]
+pub struct TlsListener {
+    /// Where to listen.
+    pub listen: SocketAddr,
+    /// The certificate chain and its key.
+    pub server: ServerTls,
 }
 
 impl Default for RtspServerConfig {
@@ -110,6 +136,10 @@ impl Default for RtspServerConfig {
             max_request_bytes: 64 * 1024,
             auth: None,
             transcode_timeout: Duration::from_secs(5),
+            tls: None,
+            tls_handshake_timeout: Duration::from_secs(10),
+            trusted_proxies: TrustedProxies::default(),
+            proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
         }
     }
 }
@@ -128,31 +158,50 @@ pub(crate) struct Shared {
 /// A bound RTSP server, ready to [`run`](Self::run).
 pub struct RtspServer {
     listener: TcpListener,
+    /// The RTSPS listener, with the acceptor of its certificate.
+    secure: Option<(TcpListener, oxrtc_net::TlsAcceptor)>,
     local_addr: SocketAddr,
+    tls_addr: Option<SocketAddr>,
     shared: Arc<Shared>,
 }
 
 impl std::fmt::Debug for RtspServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RtspServer").field("local_addr", &self.local_addr).finish_non_exhaustive()
+        f.debug_struct("RtspServer")
+            .field("local_addr", &self.local_addr)
+            .field("tls_addr", &self.tls_addr)
+            .finish_non_exhaustive()
     }
 }
 
 impl RtspServer {
-    /// Binds the listening socket. Port 0 picks a free port; see
-    /// [`local_addr`](Self::local_addr).
+    /// Binds the listening sockets (the RTSPS one too, when the configuration
+    /// has one). Port 0 picks a free port; see [`local_addr`](Self::local_addr).
     pub async fn bind(config: RtspServerConfig, hub: Arc<Hub>) -> std::io::Result<Self> {
         let listener = TcpListener::bind(config.listen).await?;
         let local_addr = listener.local_addr()?;
+        let secure = match &config.tls {
+            Some(tls) => {
+                let bound = TcpListener::bind(tls.listen).await?;
+                Some((bound, tls.server.acceptor()))
+            }
+            None => None,
+        };
+        let tls_addr = secure.as_ref().map(|(bound, _)| bound.local_addr()).transpose()?;
         let publishers = Publishers::new(local_addr, config.auth.is_some());
         let auth = config.auth.clone();
         let shared = Arc::new(Shared { hub, publishers, config, auth, bad_credentials: Refusals::new() });
-        Ok(Self { listener, local_addr, shared })
+        Ok(Self { listener, secure, local_addr, tls_addr, shared })
     }
 
     /// The address actually bound.
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// The address of the RTSPS listener, when there is one.
+    pub fn tls_addr(&self) -> Option<SocketAddr> {
+        self.tls_addr
     }
 
     /// The registry of publication tokens. Clonable, usable before and while
@@ -164,61 +213,22 @@ impl RtspServer {
     /// Accepts and serves connections until `cancel` fires, then closes them
     /// (waiting a short grace period for their tasks).
     pub async fn run(self, cancel: CancellationToken) -> std::io::Result<()> {
-        let limit = Arc::new(Semaphore::new(self.shared.config.max_connections.min(Semaphore::MAX_PERMITS)));
-        let per_ip = PerIpLimit::new(self.shared.config.max_connections_per_ip);
-        let full = Refusals::new();
+        let Self { listener, secure, shared, .. } = self;
+        let limits = Arc::new(accept::Limits {
+            total: Arc::new(Semaphore::new(shared.config.max_connections.min(Semaphore::MAX_PERMITS))),
+            per_ip: PerIpLimit::new(shared.config.max_connections_per_ip),
+            full: Refusals::new(),
+            failed: Refusals::new(),
+        });
         let tracker = TaskTracker::new();
-        loop {
-            let accepted = tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                accepted = self.listener.accept() => accepted,
-            };
-            let (socket, peer) = match accepted {
-                Ok(pair) => pair,
-                Err(error) => {
-                    // Per-connection failures (reset before accept, descriptor
-                    // pressure) must not stop the server.
-                    tracing::warn!(%error, "rtsp: accept failed");
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    continue;
-                }
-            };
-            let Ok(permit) = limit.clone().try_acquire_owned() else {
-                // Like the per-address refusals: one warning per interval
-                // with a count, so a connect flood cannot flood the log too.
-                if let Some(refused) = full.refused() {
-                    tracing::warn!(
-                        %peer,
-                        limit = self.shared.config.max_connections,
-                        refused,
-                        "rtsp: connection limit reached, closing"
-                    );
-                }
-                drop(socket);
-                continue;
-            };
-            let Some(address_permit) = per_ip.try_acquire(peer.ip()) else {
-                if let Some(refused) = per_ip.refused() {
-                    tracing::warn!(
-                        %peer,
-                        limit = per_ip.max_per_ip(),
-                        refused,
-                        "rtsp: per-address connection limit reached, closing"
-                    );
-                }
-                drop(socket);
-                continue;
-            };
-            let _ = socket.set_nodelay(true);
-            let shared = self.shared.clone();
-            let token = cancel.child_token();
-            tracker.spawn(async move {
-                conn::serve(socket, peer, shared, token).await;
-                drop(address_permit);
-                drop(permit);
-            });
-        }
+        let plain = accept::accept_loop(listener, None, shared.clone(), limits.clone(), cancel.clone(), &tracker);
+        let tls = async {
+            if let Some((listener, acceptor)) = secure {
+                accept::accept_loop(listener, Some(acceptor), shared.clone(), limits.clone(), cancel.clone(), &tracker)
+                    .await;
+            }
+        };
+        tokio::join!(plain, tls);
         tracker.close();
         let _ = tokio::time::timeout(SHUTDOWN_GRACE, tracker.wait()).await;
         Ok(())

@@ -12,12 +12,17 @@ oxrtc-core.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
+# TLS for the listener (`api.tls_listen`, D62), the proxies it trusts and the
+# client address behind one: the helper crate both sides use.
+oxrtc-net.workspace = true
 # `stream.mp4`'s body, a stream of fragments (`Body::from_stream`); already
 # in the graph through axum and the core.
 futures-util.workspace = true
 # `ws`: go2rtc's WebSocket API (`/api/ws`, F2). It brings tokio-tungstenite,
 # the WebSocket implementation axum's own upgrade is written over (D39).
 axum = { version = "0.8.4", default-features = false, features = ["http1", "tokio", "ws"] }
+# Calls the router behind `api.base_path` (already in the graph through axum).
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6.6", default-features = false, features = ["timeout", "limit"] }
 tokio = { version = "1.54", default-features = false, features = ["net", "rt", "sync", "time", "macros"] }
 bytes = "1.12"
@@ -40,11 +45,16 @@ thiserror = "2"
 fuzzing = []
 
 [dev-dependencies]
+oxrtc-net = { workspace = true, features = ["testing"] }
+# The client of the HTTPS tests (the same crates as oxrtc-net's).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # Its test reader of the box tree, to read back what `mse` sent.
 oxrtc-mp4 = { workspace = true, features = ["fuzzing"] }
 # Its test reader of transport streams, to read back HLS's MPEG-TS segments.
 oxrtc-mpegts = { workspace = true, features = ["fuzzing"] }
 proptest.workspace = true
+tempfile = "3"
 # The WebSocket client of the `/api/ws` tests (already in the graph through
 # axum's `ws`).
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
