@@ -1881,6 +1881,13 @@ against 569 (W4).
    (`chocolatey\bin`, Scoop's `shims`, a `<name>.shim` beside it). A bare
    `ffmpeg` (go2rtc's default, which `PATH` may resolve to a shim) keeps its
    hidden console and its host. openIVR writes the real binary's path.
+   **Amended (D60, 2026-12-01):** a bare name is looked up in FFmpeg's `PATH`
+   first (with `.exe` when it has none), where the process start looks
+   first since that variable is always set for FFmpeg; the first file found,
+   when it is not a launcher's, is started by its path with no console. A
+   console's host costs each start about 20 ms (a still of 720p H.264 in
+   90 ms against 67 by the path) besides its 7 MiB; found nowhere there, or a
+   launcher, the name keeps its hidden console as before.
 3. **The relay's transcodes do not guess the frame rate; a slow webcam's is
    announced** (D27's "changes if": the rate carried in the relay's SDP).
    An input that reads the relay starts with `-fpsprobesize 0`
@@ -4924,3 +4931,39 @@ server's stop), `snapshot_tests.rs`, and on the real path
 `apps/oxrtc/tests/mjpeg.rs` (go2rtc and FFmpeg as the camera: the next
 keyframe of an H.264 camera encoded 320x180, a webcam's next picture as it
 came).
+
+**Measured** (2026-12-01, release build of this change, openIVR
+`snapnext-work/snapnext.py`): FFmpeg 8.0.1 as the camera (testsrc2 1280x720
+at 25 a second, x264, the bench's frame code burnt into each picture,
+published with `-re` to a go2rtc of its own), read by go2rtc 1.9.15 and by
+oxrtc, each stream held running (`PUT /api/preload`); 16 requests of each
+kind one at a time at random points of the group, the kinds in turn (A B C,
+C B A); the picture's age read off its frame code against a reader of the
+camera that gives the emitter's clock (an upper bound of it, so every age is
+short by that reader's own delay, the same for every server: compare them,
+not their sign). Medians, with the range:
+
+| Group | go2rtc 1.9.15 | oxrtc (default) | oxrtc `start=next` |
+|---|---|---|---|
+| 1 s: answered in | 532 ms (113-1037) | 74 ms (61-98) | 414 ms (80-877) |
+| 1 s: the picture's age | -6 ms at the answer (-13 to 117) | 283 ms at the request (-35 to 954) | -3 ms at the answer (-12 to 39) |
+| 6.4 s: answered in | 2731 ms (146-6368) | 71 ms (57-88) | 1379 ms (143-4531) |
+| 6.4 s: the picture's age | -10 ms at the answer (-18 to 32) | 3572 ms at the request (49 to 5993) | -5 ms at the answer (-15 to 28) |
+
+go2rtc and `start=next` both wait for the camera's next keyframe (a wait
+uniform over the group: the medians differ by where the random requests
+fell) and answer a picture as new: the same age within a few milliseconds,
+oxrtc's worst case lower. go2rtc's own FFmpeg took a median of 64 ms a still
+(its debug log). The default answers in a fixed 71 to 74 ms with a picture as
+old as the group allows. Before this change's second step the stills cost
+oxrtc about 20 ms more: a bare `ffmpeg` (the default `ffmpeg.bin`) was
+started with a console of its own (D36: it might be a launcher), whose host
+costs each start that much - the default answered in 90 and 84 ms, and
+`start=next`'s picture was 10 to 13 ms older than go2rtc's (`run-gop25`,
+`run-gop160`; 67 ms by the absolute path, `run-gop25-abs`). A bare name
+is now looked up in FFmpeg's `PATH` first, as the process start looks it up,
+and the file found there, when no launcher, is started by its path with no
+console (D36 amended), for every FFmpeg: `console.rs`
+`a_bare_name_found_first_in_the_path_is_started_by_its_path_with_no_console`
+and `ffmpeg_runs_with_no_console_host_beside_it` (now also by the bare name;
+both failed before).

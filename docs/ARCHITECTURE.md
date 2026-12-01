@@ -1103,8 +1103,10 @@ with it.
 On Windows FFmpeg is started with no console (`DETACHED_PROCESS`,
 `crates/ffmpeg/src/console.rs`): `CREATE_NO_WINDOW` gave each one a console
 of its own, a `conhost.exe` of 7 MiB beside it (56 MiB for openIVR's six
-cameras, D36). A `bin` that is a bare name or a launcher's (Chocolatey's
-`chocolateyin`, Scoop's `shims`) keeps `CREATE_NO_WINDOW`: a launcher
+cameras, D36). A bare name (`ffmpeg`, the default) is looked up in FFmpeg's
+`PATH` first (`console::program`, D60) and the file found there started by
+its path. A launcher's (Chocolatey's `chocolatey\bin`, Scoop's `shims`), or a
+name found nowhere in that `PATH`, keeps `CREATE_NO_WINDOW`: a launcher
 detached opens a visible console for the FFmpeg it starts.
 
 x264 is given two threads (`-threads:v 2` before the output; `-threads:v:N 2` for the

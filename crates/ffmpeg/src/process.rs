@@ -47,25 +47,44 @@ impl Launch {
 /// A command for FFmpeg with `args`: stdin as given, stdout as given, stderr
 /// piped; through `oxrtc-exec` when confined.
 pub(crate) fn command(launch: &Launch, args: &[String], stdin: Stdio, stdout: Stdio) -> Command {
-    let env = kept_env(std::env::vars());
+    command_with(launch, args, stdin, stdout, std::env::vars())
+}
+
+/// [`command`] with the variables of `vars` in place of this process's.
+pub(crate) fn command_with(
+    launch: &Launch,
+    args: &[String],
+    stdin: Stdio,
+    stdout: Stdio,
+    vars: impl Iterator<Item = (String, String)>,
+) -> Command {
+    let env = kept_env(vars);
+    // No console window ever; and no console at all, so no `conhost.exe`
+    // beside each FFmpeg, unless the binary may be a launcher (`console`): a
+    // bare name is started by the path FFmpeg's `PATH` gives it.
+    #[cfg(windows)]
+    let (bin, flags) = {
+        let path = env.iter().find(|(key, _)| key.eq_ignore_ascii_case("PATH")).map(|(_, value)| value.as_str());
+        crate::console::program(&launch.bin, path)
+    };
+    #[cfg(not(windows))]
+    let bin = launch.bin.clone();
     let mut command = match &launch.confine {
         Some(confine) => {
-            let (wrapper, argv) = confine.wrap(&launch.bin, args, &env);
+            let (wrapper, argv) = confine.wrap(&bin, args, &env);
             let mut command = Command::new(wrapper);
             command.args(argv);
             command
         }
         None => {
-            let mut command = Command::new(&launch.bin);
+            let mut command = Command::new(&bin);
             command.args(args);
             command
         }
     };
     command.env_clear().envs(env).stdin(stdin).stdout(stdout).stderr(Stdio::piped()).kill_on_drop(true);
-    // No console window ever; and no console at all, so no `conhost.exe`
-    // beside each FFmpeg, unless the binary may be a launcher (`console`).
     #[cfg(windows)]
-    command.creation_flags(crate::console::creation_flags(&launch.bin));
+    command.creation_flags(flags);
     command
 }
 

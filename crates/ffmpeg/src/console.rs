@@ -13,10 +13,14 @@
 //! as their own child; detached, the launcher has no console to hand down and
 //! the system opens a new one, window included, for every run. So a binary is
 //! detached only when its path says it is FFmpeg itself: absolute, and not in
-//! a launcher's directory. A bare name, which the system resolves through
-//! `PATH` to whatever comes first, keeps its hidden console.
+//! a launcher's directory. A bare name (`ffmpeg`, the default) is looked up
+//! in FFmpeg's `PATH` first, where the process start looks first too
+//! ([`program`]): found there and not a launcher, that file is started,
+//! detached; anything else keeps its hidden console. The console's host costs
+//! each start about 20 ms besides its memory (D60: a still of 720p H.264 in
+//! 90 ms with it, 67 ms without, go2rtc's FFmpeg 68 ms).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `CREATE_NO_WINDOW`: a console of its own, with no window.
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -26,6 +30,33 @@ pub(crate) const DETACHED_PROCESS: u32 = 0x0000_0008;
 /// The process creation flags for `bin`.
 pub(crate) fn creation_flags(bin: &Path) -> u32 {
     if bin.is_absolute() && !is_launcher(bin) { DETACHED_PROCESS } else { CREATE_NO_WINDOW }
+}
+
+/// The program to start for `bin`, and its creation flags. A bare name is
+/// looked up in `path` (FFmpeg's `PATH`, which the process start searches
+/// first when it is set, as it always is here), with `.exe` when it has no
+/// extension: the first file found is started by its path, detached unless
+/// it is a launcher. Not found there (the system may still find it in its own
+/// directories), a launcher, or a path of any other form: `bin` itself, with
+/// the flags of [`creation_flags`].
+pub(crate) fn program(bin: &Path, path: Option<&str>) -> (PathBuf, u32) {
+    let bare = bin.is_relative() && bin.components().count() == 1;
+    let found = bare.then(|| found_in(bin, path?)).flatten();
+    match found {
+        Some(found) if !is_launcher(&found) => (found, DETACHED_PROCESS),
+        _ => (bin.to_owned(), creation_flags(bin)),
+    }
+}
+
+/// The first file named `bin` (with `.exe` when it has no extension) in the
+/// directories of `path`, absolute ones only.
+fn found_in(bin: &Path, path: &str) -> Option<PathBuf> {
+    let name = if bin.extension().is_some() { bin.to_owned() } else { bin.with_extension("exe") };
+    path.split(';')
+        .map(|dir| Path::new(dir.trim().trim_matches('"')))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(&name))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Whether `bin` is a launcher that starts the real program as its child:
@@ -82,7 +113,6 @@ mod tests {
     /// it. With `CREATE_NO_WINDOW` it had a `conhost.exe` child.
     #[tokio::test]
     async fn ffmpeg_runs_with_no_console_host_beside_it() {
-        use std::process::Stdio;
         let default = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
         let bin = std::path::PathBuf::from(std::env::var("OXRTC_FFMPEG").unwrap_or_else(|_| default.to_owned()));
         if !bin.is_file() {
@@ -90,6 +120,18 @@ mod tests {
             return;
         }
         let bin = std::path::absolute(&bin).unwrap();
+        // By its path, and by its bare name found in FFmpeg's PATH (D60: it
+        // had a console host then).
+        let dir = bin.parent().unwrap().display().to_string();
+        let name = PathBuf::from(bin.file_stem().unwrap());
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        for (bin, path) in [(bin.clone(), inherited), (name, dir)] {
+            no_console_host(bin, path).await;
+        }
+    }
+
+    async fn no_console_host(bin: PathBuf, path: String) {
+        use std::process::Stdio;
         let args: Vec<String> = [
             "-hide_banner",
             "-v",
@@ -109,16 +151,48 @@ mod tests {
         .to_vec();
         let config = crate::FfmpegConfig { bin: bin.clone(), ..crate::FfmpegConfig::default() };
         let launch = crate::process::Launch::new(&config);
-        let mut process =
-            crate::process::spawn(crate::process::command(&launch, &args, Stdio::null(), Stdio::null()), &bin)
-                .await
-                .unwrap();
+        let vars =
+            std::env::vars().filter(|(key, _)| !key.eq_ignore_ascii_case("PATH")).chain([("PATH".to_owned(), path)]);
+        let command = crate::process::command_with(&launch, &args, Stdio::null(), Stdio::null(), vars);
+        let mut process = crate::process::spawn(command, &bin).await.unwrap();
         let pid = process.child.id().unwrap();
         // The host, when there is one, is started with the process.
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         let children = children_of(pid);
         process.kill();
-        assert!(!children.iter().any(|name| name == "conhost.exe"), "FFmpeg has a console host: {children:?}");
+        assert!(!children.iter().any(|name| name == "conhost.exe"), "{}: a console host: {children:?}", bin.display());
+    }
+
+    #[test]
+    fn a_bare_name_found_first_in_the_path_is_started_by_its_path_with_no_console() {
+        let root = std::env::temp_dir().join(format!("oxrtc-console-path-{}", std::process::id()));
+        let (first, second, shims, empty) = (root.join("a"), root.join("b"), root.join("shims"), root.join("e"));
+        for dir in [&first, &second, &shims, &empty] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(second.join("ffmpeg.exe"), b"").unwrap();
+        std::fs::write(first.join("ffmpeg.exe"), b"").unwrap();
+        std::fs::write(shims.join("ffmpeg.exe"), b"").unwrap();
+        let path = |dirs: &[&Path]| dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(";");
+        let bare = Path::new("ffmpeg");
+        // The first directory that has it, quoted or not; an empty or relative entry skipped.
+        let quoted = format!(";relative;\"{}\";{}", empty.display(), path(&[&first, &second]));
+        assert_eq!(program(bare, Some(&quoted)), (first.join("ffmpeg.exe"), DETACHED_PROCESS));
+        assert_eq!(
+            program(Path::new("ffmpeg.exe"), Some(&path(&[&second]))),
+            (second.join("ffmpeg.exe"), DETACHED_PROCESS)
+        );
+        // A launcher first (Scoop's shims): as before, by its name, with a hidden console.
+        assert_eq!(program(bare, Some(&path(&[&shims, &first]))), (bare.to_owned(), CREATE_NO_WINDOW));
+        // Not in the PATH, or no PATH: the name, as before.
+        assert_eq!(program(bare, Some(&path(&[&empty]))), (bare.to_owned(), CREATE_NO_WINDOW));
+        assert_eq!(program(bare, None), (bare.to_owned(), CREATE_NO_WINDOW));
+        // A path of any other form is not looked up.
+        let relative = Path::new("tools/ffmpeg.exe");
+        assert_eq!(program(relative, Some(&path(&[&first]))), (relative.to_owned(), CREATE_NO_WINDOW));
+        let absolute = second.join("ffmpeg.exe");
+        assert_eq!(program(&absolute, Some(&path(&[&first]))), (absolute.clone(), DETACHED_PROCESS));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -1116,6 +1116,15 @@ stream's end after it closes the socket, so that the player starts again.
 The answer carries `Content-Type: image/jpeg`, its `Content-Length`, `Cache-Control` and
 `Pragma: no-cache`; go2rtc adds `Connection: close`.
 
+Freshness and time to answer (D60, measured 2026-12-01 on a 720p H.264 camera held running, 16
+requests of each kind at random points of the group): with 1 s groups go2rtc 1.9.15 answers in
+532 ms (median; 113 to 1037) a picture as new as the camera's, oxrtc in 74 ms (61 to 98) its
+cached keyframe, 283 ms old at the request (up to 954), and with `start=next` in 414 ms (80 to
+877) a picture as new as go2rtc's (within a few milliseconds, its worst case 39 ms against 117);
+with 6.4 s groups go2rtc 2731 ms (146 to 6368), oxrtc 71 ms (57 to 88) with a picture 3.6 s old
+(up to 6.0 s), `start=next` 1379 ms (143 to 4531) as new as go2rtc's. Both waits are the time
+to the camera's next keyframe; the defaults differ on purpose (D60).
+
 Measured against go2rtc 1.9.15 on the same sources (2026-11-24, release build, go2rtc as the
 camera: a 1280x720 test pattern at 25 a second as H.264, and as an MJPEG stream over RTSP; the
 second go2rtc configured as its README asks, `ffmpeg:h264#video=mjpeg` beside the camera; F5's
@@ -1273,7 +1282,7 @@ openIVR's side of the switch (listed in the ROADMAP too).
 | The media server runs in a console group of its own (`CREATE_NEW_PROCESS_GROUP`), so the CTRL_BREAK `run_all.py` sends to the backend's group does not end it before its consumers | `go2rtc_manager.py:87-103` | `ctrl_break.rs` `ctrl_break_to_another_group_does_not_reach_it`: a break to another group ends that group's process and leaves oxrtc serving, with its FFmpeg | new |
 | The child is put in a kill-on-close job object of the backend right after the spawn, and in a console group of its own: oxrtc's job for each FFmpeg is nested in that one | `process_guard.py:243`, `go2rtc_manager.py:85-102` | `killed.rs` `inside_its_parents_job_a_killed_oxrtc_still_takes_its_ffmpeg_along` (no `no job object` warning, FFmpeg gone) | new |
 | A killed oxrtc takes its FFmpeg along (go2rtc's outlive it) | `run_all.py:448` kills them by name | `killed.rs` `a_killed_oxrtc_takes_its_ffmpeg_along_within_a_second` | ok |
-| Each FFmpeg runs with no console and no `conhost.exe` beside it when `ffmpeg.bin` is the real binary's absolute path, as openIVR writes it (`DETACHED_PROCESS`; a bare name or a launcher keeps a hidden console: a detached launcher opens a visible one, D36); go2rtc's share its console | `go2rtc_manager.py` writes `ffmpeg.bin` | `console.rs` `ffmpeg_runs_with_no_console_host_beside_it` | new |
+| Each FFmpeg runs with no console and no `conhost.exe` beside it when `ffmpeg.bin` is the real binary's absolute path, as openIVR writes it, or a bare name whose first file in FFmpeg's `PATH` is it (`DETACHED_PROCESS`, D60; a launcher, or a name found nowhere in that `PATH`, keeps a hidden console: a detached launcher opens a visible one, D36); go2rtc's share its console | `go2rtc_manager.py` writes `ffmpeg.bin` | `console.rs` `ffmpeg_runs_with_no_console_host_beside_it` | new |
 | Exit by itself: logged, restarted on the shared back-off, every stream registered again from the new file, holds forgotten | `managed_server.py:360-420`, `go2rtc_manager.py:1169` | openIVR's `tests/integration/test_go2rtc_process.py` against oxrtc, 4 of 4 (2026-11-15) | ok |
 | Stale sweep: every process running exactly the binary's file is killed before a start and at a stop; `oxrtc-exec` is another file and never matched | `process_guard.py:50` | `oxrtc-exec` execs FFmpeg, so no stub outlives a stop | ok |
 
