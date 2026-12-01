@@ -221,7 +221,8 @@ fn a_relative_path_is_read_from_the_directories_and_never_out_of_them() {
     assert_eq!(classify("sub/../../x", &policy), Err(InputError::NotFound));
     let secret = other.path().join("secret.wav");
     assert_eq!(classify(secret.to_str().unwrap(), &policy), Err(InputError::OutsideMediaDirs));
-    assert_eq!(classify("/etc/passwd", &policy), Err(InputError::OutsideMediaDirs).or(Err(InputError::NotFound)));
+    // The file may or may not exist on this machine: either way it is not served.
+    assert!(matches!(classify("/etc/passwd", &policy), Err(InputError::OutsideMediaDirs | InputError::NotFound)));
     // The name of a directory beside the media directory that starts the same.
     let sibling = format!("{}-evil", dir.path().display());
     fs::create_dir_all(&sibling).unwrap();
@@ -267,7 +268,7 @@ fn the_names_that_look_like_options_or_protocols_reach_ffmpeg_as_a_path_or_not_a
         "[0:a].wav",
     ];
     if cfg!(unix) {
-        names.extend(["pipe:0.wav", "data:x.wav", "a|b.wav", "a\\b.wav", "x\"y.wav", "<x>.wav", "*.wav", "?.wav"]);
+        names.extend(["a|b.wav", "a\\b.wav", "x\"y.wav", "<x>.wav", "*.wav", "?.wav"]);
     }
     for name in names {
         fs::write(dir.path().join(name), b"RIFF").unwrap();
@@ -280,6 +281,15 @@ fn the_names_that_look_like_options_or_protocols_reach_ffmpeg_as_a_path_or_not_a
         // The same name, absolute.
         let again = classify(argument, &policy(dir.path())).unwrap();
         assert_eq!(again.argument(), argument);
+    }
+    // A file name that starts as a protocol (a file system on Unix allows it) is refused as that
+    // protocol, never handed to FFmpeg.
+    if cfg!(unix) {
+        for name in ["pipe:0.wav", "data:x.wav", "concat:a.wav", "file:b.wav"] {
+            fs::write(dir.path().join(name), b"RIFF").unwrap();
+            let result = classify(name, &policy(dir.path()));
+            assert!(matches!(result, Err(InputError::Scheme(_))), "{name}: {result:?}");
+        }
     }
     // A name that is not there is not found, whatever it looks like.
     for name in

@@ -50,7 +50,7 @@ async fn hostile_file_names_play_as_the_one_argument_they_are() {
         "x#y.wav",
     ];
     if cfg!(unix) {
-        names.extend(["pipe:0.wav", "data:x.wav", "concat:a.wav", "a|b.wav", "*.wav", "?.wav", "a\\b.wav"]);
+        names.extend(["a|b.wav", "*.wav", "?.wav", "a\\b.wav"]);
     }
     let player = player(&bin, false);
     for name in &names {
@@ -58,6 +58,14 @@ async fn hostile_file_names_play_as_the_one_argument_they_are() {
         let played = play_file(&player, dir.path(), name).await;
         assert!(played.error.is_none(), "{name}: {:?}", played.error);
         assert!((0.9..=1.1).contains(&played.seconds(16_000)), "{name}: {}", played.seconds(16_000));
+    }
+    // A file named as a protocol (Unix allows it) is refused before FFmpeg starts, as that protocol.
+    if cfg!(unix) {
+        for name in ["pipe:0.wav", "data:x.wav", "concat:a.wav"] {
+            std::fs::write(dir.path().join(name), &sound).unwrap();
+            let refused = PlayInput::classify(name, Pacing::Auto, &policy(dir.path()));
+            assert!(refused.is_err(), "{name}");
+        }
     }
     // A name of 4 KiB is refused before FFmpeg starts; one that is in the limit and is not a file is not found.
     let long = "a".repeat(4097);
