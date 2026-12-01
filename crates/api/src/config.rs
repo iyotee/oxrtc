@@ -18,8 +18,8 @@ mod origins;
 mod output_memory;
 mod permissions;
 mod preload;
-mod timeouts;
 mod talk;
+mod timeouts;
 mod yaml;
 
 pub use check::{validate, validate_file};
@@ -32,12 +32,12 @@ pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
+pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use timeouts::{
     ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
     MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, MIN_PKT_SIZE,
     MIN_SLOW_TIMEOUT_SECONDS,
 };
-pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;

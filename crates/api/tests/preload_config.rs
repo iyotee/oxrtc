@@ -52,11 +52,9 @@ fn api_with(items: &[(&str, &str)], stop: &CancellationToken, mutate: impl FnOnc
 #[tokio::test]
 async fn a_configured_preload_is_held_at_the_start_with_its_query() {
     let stop = CancellationToken::new();
-    let api = api_with(&[], &stop, |s| s);
+    let api = api_with(&[("cam", "audio=opus"), ("other", "")], &stop, |s| s);
     api.hub.upsert("cam", &["fake:rec"]).unwrap();
     api.hub.upsert("other", &["fake:rec"]).unwrap();
-    let state = ApiState::new(api.hub.clone(), "t", auth());
-    state.hold_preloads(vec![("cam".into(), "audio=opus".into()), ("other".into(), String::new())], &stop);
     assert!(eventually(Duration::from_secs(5), || held(&api, "cam") == 1 && held(&api, "other") == 1).await);
     assert_eq!(medias(&api, "cam").await, [["audio, sendonly, OPUS"]], "only what the query names");
     assert_eq!(medias(&api, "other").await[0].len(), 2, "no query: every track");
@@ -147,10 +145,9 @@ async fn a_put_and_a_delete_write_the_file_as_go2rtc_does_and_the_next_start_hol
         [("other".to_owned(), "video".to_owned()), ("cam".to_owned(), "audio=opus&video=".to_owned())]
     );
     let stop = CancellationToken::new();
-    let restarted = api_with(&[], &stop, |s| s);
+    let items: Vec<(&str, &str)> = config.preload.iter().map(|(n, q)| (n.as_str(), q.as_str())).collect();
+    let restarted = api_with(&items, &stop, |s| s);
     restarted.hub.upsert("cam", &["fake:rec"]).unwrap();
-    let state = ApiState::new(restarted.hub.clone(), "t", auth());
-    state.hold_preloads(config.preload, &stop);
     assert!(eventually(Duration::from_secs(8), || held(&restarted, "cam") == 1).await);
     assert_eq!(medias(&restarted, "cam").await[0].len(), 2, "video and audio, as written");
     stop.cancel();

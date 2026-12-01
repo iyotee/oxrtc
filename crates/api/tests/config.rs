@@ -127,7 +127,7 @@ api:
 srtp:
   listen: ':8443'
 webrtc:
-  filters: {candidates: [x]}
+  filters: {mystery: [x]}
   ice_servers: [{urls: [stun:x], password: leaked-value}]
 log:
   format: color
@@ -142,7 +142,8 @@ rtsp:
     assert_eq!(cfg.api.origin, oxrtc_api::OriginPolicy::Any);
     assert_eq!(cfg.log.level, "debug");
     let all = warnings.join("\n");
-    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.format", "rtsp.default_query"] {
+    for key in ["srtp", "webrtc.filters.mystery", "webrtc.ice_servers[0].password", "log.format", "rtsp.default_query"]
+    {
         assert!(all.contains(key), "{key} not warned: {all}");
     }
     assert!(!all.contains("api.origin"), "{all}");

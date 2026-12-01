@@ -566,8 +566,10 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   rotate; go2rtc is restarted with each new pair, oxrtc is given it with
   `PUT /api/webrtc/ice`, below): `stun:host[:port]`
   and `turn:host[:port][?transport=udp|tcp]` are used (port 3478 by default, the
-  name resolved at each allocation); `turns:` and `stuns:` (TLS to the server)
-  are logged at startup and not used (D13); a malformed URL is warned
+  name resolved at each allocation); `turns:` (TURN over TLS, one TCP connection, the
+  server's certificate checked against the system's roots, P7 R43) is used the
+  same way; `stuns:` is logged at startup and not used (a reflexive address
+  learned over TCP is not the UDP one a peer reaches); a malformed URL is warned
   about by its position, never printed. A `turn:` URL without a username and
   credential is not used. At most four TURN and four STUN servers (openIVR's
   entry takes two of the four: its UDP URL and its TCP one are two allocations

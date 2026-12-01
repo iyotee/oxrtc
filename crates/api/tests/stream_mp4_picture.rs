@@ -76,7 +76,7 @@ async fn rotate_turns_the_picture_in_the_init_segment_and_leaves_the_media() {
         assert_eq!(patched.len(), plain.len(), "{query}: the size does not change");
     }
     // The sound track is not turned: its tkhd is the second.
-    let turned = init(&router, "rotate=90").await;
+    let turned = init(&router, "rotate=90&mp4=flac").await;
     let second = turned.windows(4).enumerate().filter(|(_, w)| *w == b"tkhd").nth(1).unwrap().0 + 4 + 40;
     assert_eq!(u32::from_be_bytes(turned[second..second + 4].try_into().unwrap()), 0x0001_0000);
 }

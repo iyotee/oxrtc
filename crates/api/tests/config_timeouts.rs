@@ -145,21 +145,20 @@ fn the_deadlines_are_held_against_one_another_and_the_hls_wait() {
 
 #[tokio::test]
 async fn a_route_that_waits_for_a_source_is_cut_at_the_deadline_the_file_says() {
-    let timeouts = api_of(
-        "api:\n  request_timeout_seconds: 2\n  slow_request_timeout_seconds: 5\n  idle_timeout_seconds: 75\nhls:\n  max_wait_seconds: 4\n",
-    );
+    let timeouts = api_of("api:\n  request_timeout_seconds: 1\n");
     let api = Api::build(move |s: ApiState| s.with_timeouts(timeouts));
-    // A source whose tracks come after 100 s: a preload waits for them.
+    // A source whose tracks come after 100 s: the probe of `GET /api/streams`
+    // waits for them (2 s in these tests, 5 s in the server).
     let script =
         Script { tracks_after: Duration::from_secs(100), ..Script::tracks(vec![TrackInfo::video(Codec::H264)], 10) };
     api.factory.add("slow", script);
     api.hub.upsert("slow", &["fake:slow"]).unwrap();
     let started = Instant::now();
-    let reply = api.call(Method::PUT, "/api/preload?src=slow").await;
+    let reply = api.call(Method::GET, "/api/streams?src=slow&video=all&audio=all").await;
     assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT, "{}", reply.text());
     let took = started.elapsed();
     assert!(
-        took >= Duration::from_secs(4) && took < Duration::from_secs(9),
-        "{took:?}: cut at 5 s, not at the default 60 s"
+        took >= Duration::from_millis(900) && took < Duration::from_millis(1900),
+        "{took:?}: cut at 1 s, not at the default 10 s"
     );
 }
