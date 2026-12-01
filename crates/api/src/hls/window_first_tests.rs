@@ -76,6 +76,7 @@ fn with_sound_first_it_waits_for_a_sound_frame_and_holds_it() {
     window.set_form(true, true);
     picture(&mut window, 0, 160, None);
     assert!(window.segments().next().is_none(), "not listed before the sound");
+    assert_eq!(window.size(), 10 + 10, "the copy waiting for its sound counts too");
     picture(&mut window, 1, 160, None);
     sound(&mut window, ms(10));
     let first = window.segments().next().expect("listed with its sound");
@@ -104,6 +105,8 @@ fn with_sound_first_and_no_sound_it_is_given_up_at_the_next_segment() {
     }
     let numbers: Vec<u64> = window.segments().map(|s| s.msn).collect();
     assert_eq!(numbers, [1], "the camera's own first segment, as without it");
+    // The copy given up is no longer counted: 40 pictures of 10 bytes.
+    assert_eq!(window.size(), 40 * 10);
 }
 
 #[test]

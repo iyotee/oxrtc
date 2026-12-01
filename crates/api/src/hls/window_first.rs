@@ -95,6 +95,9 @@ impl Window {
         {
             part.bytes = Bytes::from(oxrtc_mpegts::rewound(&part.bytes));
         }
+        // Counted from now on, listed or waiting: the session's memory share
+        // (D45) holds the copy while it waits for a sound frame too.
+        self.size += segment.size;
         if self.sound_first {
             self.alone = Alone::Pending(segment);
         } else {
@@ -118,6 +121,7 @@ impl Window {
                 bytes.extend_from_slice(chunk);
                 part.other.push(at..bytes.len());
                 segment.size += chunk.len();
+                self.size += chunk.len();
             }
             part.bytes = bytes.freeze();
         }
@@ -129,7 +133,8 @@ impl Window {
     /// is complete: given up (that one is a player's first complete segment,
     /// as without it).
     pub(super) fn drop_pending_first(&mut self) {
-        if matches!(self.alone, Alone::Pending(_)) {
+        if let Alone::Pending(segment) = &self.alone {
+            self.size = self.size.saturating_sub(segment.size);
             self.alone = Alone::Spent;
         }
     }
@@ -141,7 +146,6 @@ impl Window {
 
     fn list_first(&mut self, segment: Segment) {
         self.first_alone = Some(segment.msn);
-        self.size += segment.size;
         // Not the longest segment's measure, nor the part target's: both are
         // read from the segments of the camera's own groups of pictures.
         self.done.push_back(segment);
