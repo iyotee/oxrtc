@@ -1,0 +1,23 @@
+id: J02
+title: frame.jpeg - twenty requests on a held camera
+measures: >
+  frame.jpeg asked 20 times from a page on a stream held open (the preload), one after the other, 800 ms plus a
+  spread of one group of pictures apart: the time to the whole body (mean, P95) and the picture's age when it
+  arrived, read from its frame code against the camera's clock (so speed is weighed against freshness), and the
+  answers that failed. oxrtc's `start=next` (D60) is a second variant, an information row. MediaMTX has no
+  snapshot route (not run). Run after SNAPNEXT (D60), so the rows measure its policy.
+status: ready
+duration_s: 40
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: snapshot
+  output: jpeg
+  requests: 20
+  gap_ms: 800
+  spread_ms: 1000
+  settle_s: 4
+  variants:
+    - {name: default, query: ""}
+    - {name: next, query: "&start=next", only: [oxrtc]}

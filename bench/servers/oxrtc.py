@@ -55,6 +55,7 @@ RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 
 
 class Oxrtc(Go2rtc):
+    serves_dash = True
     name = "oxrtc"
     binary_name = "oxrtc"
     tested = True
@@ -73,6 +74,14 @@ class Oxrtc(Go2rtc):
         # B05 holds 100 at once: the defaults (64 in all, 32 per address, D9)
         # would measure the cap, not the server. go2rtc has no such limit.
         config.setdefault("webrtc", {}).update(max_sessions=BENCH_MAX_SESSIONS, max_sessions_per_ip=BENCH_MAX_SESSIONS)
+        # Family scenarios (H03: a hundred HLS readers; O03: a thousand RTSP ones): the defaults'
+        # bounds (16 sessions an address, D9) would measure the cap, not the server.
+        hls = int(self.options.get("hls_sessions", 0))
+        if hls:
+            config["hls"] = {"max_sessions": hls, "max_sessions_per_ip": hls, "max_waiting": max(128, 2 * hls),
+                             "max_waiting_per_ip": max(128, 2 * hls)}
+        if self.options.get("rtsp_connections"):
+            config["rtsp"]["max_connections_per_ip"] = int(self.options["rtsp_connections"])
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):

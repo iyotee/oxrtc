@@ -1,0 +1,22 @@
+id: H02
+title: HLS cold first picture - twenty readers
+measures: >
+  hls.js in headless Edge starts on a camera nobody has read before in the run, twenty times, each on a camera
+  of its own (the group of pictures is a second long), `gap_ms` plus a spread of one group after the last reader
+  ended, held 1.5 s after its first picture: the first picture from the playlist request, mean, P95 and the
+  slowest of the twenty, and the readers that showed none. The first segment's policy of HLS1C (D47) is what
+  oxrtc's figure holds.
+status: ready
+duration_s: 25
+cameras:
+  count: 20
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: aac}
+family:
+  kind: hls_cold
+  readers: 20
+  calibrate: []
+  variant: fmp4
+  gap_ms: 1000
+  spread_ms: 1000
+  hold_ms: 1500
+  seconds: 25

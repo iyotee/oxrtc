@@ -39,6 +39,8 @@ class TreeSampler:
     #: CPU already used when a process was first seen in the FIRST sample (the server's start-up).
     _base: dict[tuple[int, float], float] = field(default_factory=dict, repr=False)
     _first_done: bool = field(default=False, repr=False)
+    #: time.monotonic() when sampling began (every sample's `t` counts from it), None before.
+    t0: float | None = field(default=None, repr=False)
 
     def start(self) -> "TreeSampler":
         psutil.cpu_percent(None)  # prime the machine-wide counter
@@ -141,7 +143,7 @@ class TreeSampler:
         return sample
 
     def _loop(self) -> None:
-        t0 = time.monotonic()
+        t0 = self.t0 = time.monotonic()
         previous = None
         while not self._stop.is_set() and len(self.samples) < self.max_samples:
             previous = self.sample_once(t0, previous)

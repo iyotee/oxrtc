@@ -56,7 +56,8 @@ python -m unittest discover -s bench/tests
 | `clients/whep_probe.mjs` | headless Edge viewers (one browser process per probe; a real scenario's group with `browsers: N` runs N probes at once, each with its own copy of the group's viewers, in tiles of `tile_px` at 16:9 on a 1920x1080 page): WHEP offer/answer, frame code read per presented frame (`requestVideoFrameCallback`), `getStats()` each second (picture and sound: jitter buffers, the sound's concealed, removed and inserted samples, each track's `estimatedPlayoutTimestamp`), first frame decomposed (answer, ICE, track, frame). `clients/browser.py` turns the readings of the run's second half into `lip_sync`: the sound and the picture held by the browser, what the browser adds to the picture's delay to wait for the sound (its target beyond what the network asks), and how far the sound is behind the picture (the picture's playout timestamp minus the sound's, by the server's own clocks); and `av_offset_ms`, the same lag that no server's dating can move: the probe hears the camera's beep through Web Audio (a `MediaStreamAudioSourceNode` on the received sound, onsets on the page's clock by `getOutputTimestamp`) and pairs each onset with the displayed frame whose code starts a second (the flash), within 400 ms. Its absolute value carries the measuring path's own latency (about 80 ms in headless Edge for every contender): compare it between contenders |
 | `clients/stream_probe.mjs`, `stream_check.py` | one headless Edge whose player sets `video.srcObject = event.streams[0]` at EVERY track event, against each server (`python bench/stream_check.py --servers go2rtc,oxrtc,mediamtx`): passes when both track events name one stream and the `<video>` has a picture; also records the answer's `msid` lines, how long the browser held each presented picture (from its last packet to its display: the wait for the sound included) the browser's audio and video jitter buffers every 100 ms for 3 s, then every second (roadmap W1), how far the sound is behind the picture for the viewer and when the browser started to hold the picture for the sound (W1b: a browser synchronises only once it has a sender report of each track and then moves the picture a little each second, so the default 12 s shows no hold: `--seconds 60` or more does). `--camera-audio none` is a camera with no microphone, `--player own` the player that adds every track to a stream of its own; the header extensions the browser offered and the answer kept are recorded too (`offerExtmap`, the answer's `a=extmap` lines). `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, for this probe and for `run.py` alike |
 | `clients/framecode.js` | the probe's decoder - the JavaScript twin of `framecode.py`, checked against it by the tests |
-| `clients/rtsp_reader.py` | ffprobe readers counting received packets (or frames) over TCP |
+| `clients/rtsp_reader.py` | ffprobe readers over TCP: the packets of the first video stream stamped with when they arrived, or the frames decoded (`frames: true`) |
+| `clients/arrivals.py` | the arrival stamps of a reader's packets and the window of wall clock its rate is read in (see "How the measurements work") |
 | `clients/preload.py` | holds a stream open: the server's preload API, or an RTSP reader where there is none |
 | `scenarios/*.yaml` | one declarative file per scenario ID (format in `scenario.py`) |
 | `sample.py` | process-tree CPU, RSS, private bytes, threads and handles every second; background load before each run |
@@ -114,6 +115,27 @@ python -m unittest discover -s bench/tests
   (its FFmpeg children included), per second, as % of one core and of the
   machine. A child that lives less than one sampling interval is missed.
 - **First frame** = from the WHEP POST to the first presented frame.
+- **An RTSP reader's rate** (`clients/arrivals.py`, D61) is the packets of its
+  first video stream that ARRIVED in a window of wall clock: ffprobe writes each
+  packet as it reads it, the reader follows the file and stamps every packet with
+  the monotonic time it saw it, and the window is the run's seconds, beginning 1 s
+  after the first packet (what ffprobe read ahead while probing is written in one
+  go and is no pace). `-count_packets` over `-read_intervals` counted a span of the
+  packets' OWN timestamps, which a server that steps them back (MediaMTX's
+  republished `camera_N_rec`, 0.79 s, 41-302 times a run) stretches over more wall
+  clock: RC5's recorders read 14.5 a second of cameras that make 14.3. The run
+  file keeps ffprobe's count (`count`), the window's (`count_window`),
+  `per_s` (the window's) and the old figure (`per_s_stream_time`);
+  `window_cut_short` says a read that ended before its window did.
+- **How a row is judged** (D61). The mean of each run, then mean ± 95 % interval
+  across runs; intervals that overlap, or sit less than a figure's resolution
+  apart (0.01 points for a row in percent: `scoreboard.RESOLUTION_PCT`), are "no
+  difference". L01's two lip-sync rows (the beep heard minus the flash seen, judged
+  by its size; the picture held for the sound, lower is better) have a direction
+  only in the default mode (lip sync on); in live mode (`webrtc.lip_sync: false`)
+  oxrtc does not synchronise by design (D30) and they are information, with their
+  figures published. B04 to B06 also show the viewers' latency, mean jitter buffer
+  and PLI count as information rows (D35: no verdict).
 - **Cycles** (L02, L03): each offer waits `spread_ms x frac(i x 0.618)` first
   (`clients/browser.py` `cycle_delays`), one GOP wide, the same sequence for
   every server. A cycle otherwise lasts first frame + hold + gap, so its length
@@ -131,7 +153,10 @@ python -m unittest discover -s bench/tests
   sits next to this one. Every other scenario keeps the plain layout (one copy
   stream, one substream, one transcode stream per camera). An adapter that
   cannot configure a layout is skipped for that scenario, and the skip is in
-  `session.json`.
+  `session.json`. MediaMTX configures it with its own means (`servers/mediamtx.py`:
+  the camera and its substream native on-demand sources, `camera_N_rec` and
+  `camera_N` FFmpeg `runOnDemand` lines as for an RTSP camera of the real layout,
+  the recorder's hold an RTSP reader): B07 has a MediaMTX column, in both modes.
 
 ## Real cameras (RC1-RC4)
 
@@ -145,6 +170,16 @@ no substream, his cameras have none). Nothing identifying is in the repository:
   memory; every text the run records goes through `real.scrub()`, which replaces
   each URL, address and credential by `<camera_N>`, and the run's JSON is checked
   for leaks before it is written.
+- **Every camera answers before the first run.** A real scenario's first run used
+  to pin the cameras that answered at that minute for the whole session, so a
+  camera off the network (the ESP32, camera_12) was "unreachable" in every row of
+  it. `run.py` now connects to every camera of the scenario before its first run,
+  looks again at the silent ones every 5 s for `--camera-wait` seconds (180; 0
+  looks once), and a camera still silent ends the session with an error naming it
+  (exit code 2, no run made). `--accept-silent-cameras` measures the cameras that
+  answer, knowingly, as before; a camera the owner disabled in openIVR is not
+  waited for (it is "absent"). Set `OXRTC_OPENIVR_CONFIG` when the repository does
+  not sit beside openIVR's.
 - **One contender at a time**, as for every scenario; a run holds one session per
   camera (the server's own), `real.RealCamera.reachable()` is a single TCP
   connect, and a pause follows each run so the cameras release their connection.
