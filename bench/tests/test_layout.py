@@ -47,7 +47,7 @@ class Streams(unittest.TestCase):
             server = cls(Path("unused"), cams, layout="openivr")
             self.assertEqual(len(server.streams(set())), 8, cls.name)
             self.assertIn("camera_2_rec", server.config({"copy"})["streams"])
-        self.assertNotIn("openivr", mediamtx.Mediamtx.layouts)
+        self.assertIn("openivr", mediamtx.Mediamtx.layouts)
         plain = go2rtc.Go2rtc(Path("unused"), cams)
         self.assertNotIn("camera_1_rec", plain.streams({"copy"}), "the other scenarios keep their layout")
 
@@ -71,6 +71,34 @@ class Streams(unittest.TestCase):
         self.assertIn(f' -vf "{go2rtc.LIVE_SCALE}" ', line, "the scale, quoted as one argument")
         self.assertIn(" -fps_mode:v passthrough ", line)
         self.assertNotIn("scale=1920:1080", line)
+
+    def test_mediamtx_has_openivrs_four_paths_per_camera(self):
+        # B07 round 2 skipped MediaMTX ("cannot express the layout"): it can, with its own means.
+        cams = [Camera(1, "rtsp://cam/1", "rtsp://cam/1s"), Camera(2, "rtsp://cam/2", "rtsp://cam/2s")]
+        server = mediamtx.Mediamtx(Path("unused"), cams, layout="openivr", transcode_kbps={1: 2000, 2: 2000})
+        paths = server.config({"copy"})["paths"]
+        self.assertEqual(sorted(paths), [f"camera_{n}{s}" for n in (1, 2) for s in ("", "_rec", "_src", "_sub")])
+        for n in (1, 2):
+            self.assertEqual(paths[f"camera_{n}_src"]["source"], f"rtsp://cam/{n}")
+            self.assertTrue(paths[f"camera_{n}_src"]["sourceOnDemand"])
+            self.assertEqual(paths[f"camera_{n}_sub"]["source"], f"rtsp://cam/{n}s")
+            rec = paths[f"camera_{n}_rec"]["runOnDemand"]
+            self.assertIn("-c:v copy", rec, "the recorder's stream is the camera's picture relayed")
+            self.assertIn("-c:a libopus", rec, "its sound to Opus")
+            self.assertIn(f"/camera_{n}_src", rec)
+            live = paths[f"camera_{n}"]["runOnDemand"]
+            self.assertIn("libx264", live)
+            self.assertIn(f' -vf "{go2rtc.LIVE_SCALE}" ', live, "H.264 at 1080p's pixel budget")
+            self.assertIn("-c:a libopus", live)
+            self.assertIn("-b:v 2000k", live, "the bench's equal bitrate")
+        self.assertEqual(mediamtx.Mediamtx(Path("unused"), cams, layout="openivr").stream(2, "copy"), "camera_2")
+
+    def test_the_other_layouts_of_mediamtx_have_no_substream_path_it_did_not_have(self):
+        cams = [Camera(1, "rtsp://cam/1", "rtsp://cam/1s")]
+        self.assertNotIn("camera_1_sub", mediamtx.Mediamtx(Path("unused"), cams, layout="real").real_paths())
+
+    def test_b07_names_mediamtx_among_its_contenders(self):
+        self.assertNotIn("MediaMTX cannot express", (Path(scenario.SCENARIOS) / "B07.yaml").read_text(encoding="utf-8"))
 
     def test_mediamtx_synthetic_transcode_sends_one_picture_per_picture(self):
         # B03, bench round 1: without it FFmpeg repeated pictures up to its guessed rate

@@ -4981,3 +4981,109 @@ with no group cached, both of oxrtc's starts take the source's first
 keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
+
+## D61 - How the bench reads and judges five rows it had wrong or left open (2026-12-01)
+
+Bench round 2 ended with rows lost, tied behind or without a verdict that
+came from the bench, not from oxrtc (P1 BENCHFIX; the report is openIVR's
+`docs/plans/handoff-2026-11-15/oxrtc-programme/P1-BENCHFIX.md`). The owner's
+bar (D28, D29): no row lost, none tied behind and none without a verdict
+because of oxrtc. Neither go2rtc nor MediaMTX has a bench; these are this
+repository's rules, and each says what it moved. Every figure below is read
+from round 2's run files (`real-2026-11-24-r2`, `synthetic-2026-11-24-r2` and
+the two live sessions) regenerated with the rules of this entry.
+
+**1. A packet reader's rate is the packets that arrived in a window of wall
+clock.** RC5's recorder rows (camera_1 and camera_2, both modes) were lost to
+MediaMTX (14.5 and 14.6 pictures a second against oxrtc's 14.3 and go2rtc's
+14.2 and 14.3, from cameras that make 14.3) because `rtsp_reader.py` counted
+`ffprobe -count_packets -read_intervals %+180`: a window of the packets' OWN
+timestamps. MediaMTX's republished `camera_N_rec` steps its timestamps back by
+about 0.79 s (41 to 302 "non monotonically increasing dts" a run, measured in
+M4 fix round 2, G2), which stretches 180 s of stream time over more wall clock
+and counts the packets of that extra time. ffprobe writes each packet as it
+reads it, so the reader follows its output and stamps every packet of the
+first video stream with its monotonic arrival time (`bench/clients/arrivals.py`);
+the window begins 1 s after the first packet (what ffprobe read ahead while
+probing is written in one go and did not arrive at the stream's pace) and lasts
+the reader's seconds; ffprobe is asked for 5 s more of stream time, so the end
+of the window is not cut by the timestamps. `per_s` is the window's count over
+its seconds; ffprobe's own `count` and the old figure (`per_s_stream_time`)
+stay in the run file, and `window_cut_short` says a read that ended early.
+Every packet reader of the bench reads this way (B01 to B07's RTSP readers
+too: their "RTSP reader packets" row is information). The sound's tracks and
+the codec still come from ffprobe's streams.
+
+**2. A camera RC1 lacks is read against RC5's recorder.** RC4's "share of the
+source rate" takes each camera's source rate from the best recorder of RC1;
+the ESP32 (camera_12) did not answer in RC1, so its row failed as "no source
+rate" for all three contenders. A camera RC1 has no rate for is read against
+RC5's recorders (the same cameras, the same session), and RC5's own rows
+against RC1's when RC5 lacks one. A camera no recorder read keeps "no source
+rate". Moved: RC4 camera_12's share of the source rate, from three failed cells
+to 96.98 / 98.78 / 101.94 %, no difference (oxrtc, MediaMTX, go2rtc).
+
+**3. L01's lip-sync rows have a direction in the default mode only.** The
+sound behind the picture by content (the beep heard minus the flash seen) is
+judged by its SIZE: go2rtc's sound is 255 ms AHEAD of its picture (-255.1 +/-
+75.3 ms), oxrtc's 104.7 +/- 24.2 behind, MediaMTX's 78.0 +/- 17.4; the row is
+a tie between oxrtc and MediaMTX (go2rtc worse), the cell still shows the
+signed mean. The picture held for the sound (the browser's target beyond the
+network's, 616.0 / 34.1 / 75.3 ms) is judged lower-is-better: **oxrtc better**.
+Both rows have a direction only while every oxrtc run of the session used the
+default mode (lip sync on): in live mode (`webrtc.lip_sync: false`) oxrtc does
+not synchronise the picture with the sound, by design (D30), so a direction
+there would add a lost row (195.0 against MediaMTX's 100.6 ms) for a choice
+that is the owner's. The live rows stay information and their figures are
+published (the picture held 0.0 against 84.7 ms, the offset -239.3 / 195.0 /
+100.6). A session whose oxrtc runs mixed modes judges neither. The constant of
+the measuring path (about 79 ms, D30 W1b) adds to every contender's reading,
+so the rule ranks the readings by size, not the true errors; the owner's rule
+for the row ("the lower absolute offset") is what is applied. Moved: the
+default session's av-offset row, information to tied; the picture held for the
+sound, information to won.
+
+**4. A percent row has a resolution of 0.01 points.** Two intervals less than
+0.01 points apart do not separate the contenders (`scoreboard.RESOLUTION_PCT`,
+used for every row whose unit begins with %, in both directions: it turns a
+narrow loss or win into a tie alike). Live L01's sound concealed read oxrtc
+0.0042 +/- 0.0042 against go2rtc 0 +/- 0 and MediaMTX 0 +/- 0, "tied behind"
+only because the low end of one interval was a rounding error above 0 and the
+other two had no width. Rows the floor changed over the four sessions of round
+2: that one, tied behind to tied; none in the other direction (no win became a
+tie, no loss became a tie).
+
+**5. B04 to B06 publish what their rows are bought with.** The viewers'
+glass-to-glass latency, the mean jitter buffer and the keyframe requests (PLI)
+per viewer are in the run files and now in the tables as information rows (no
+verdict, D35: the D29 count does not change): B04 556 / 413 / 409 ms, 120 / 9
+/ 12.4 ms, 81.7 / 107.5 / 103.5 PLI; B05 5991 / 394 / 2748 ms, 288 / 8.8 / 654
+ms, 159.6 / 231.0 / 133.8; B06 586 / 427 / 452 ms, 139.6 / 17.1 / 56.6 ms,
+102.7 / 124.9 / 115.4 (go2rtc / oxrtc / MediaMTX).
+
+**6. A counted real session does not start with fewer cameras than its
+scenario names.** The first run of a real scenario pinned the cameras that
+answered at that minute for the whole session (`pinned`, so that every
+contender is compared on one set): in round 2 camera_12 was silent in RC1 and
+RC2 and camera_4 and camera_12 in the live RC5, and their rows read
+"unreachable" for all three. `run.py` now looks at every camera of a real
+scenario (a TCP connect, no media session, as the preflight does) before that
+scenario's first run, looks again at the silent ones every 5 s for up to
+`--camera-wait` seconds (180 by default; 0 looks once), and when one is still
+silent stops the session with an error that names it (exit code 2,
+`session.json` says so, no run is made). `--accept-silent-cameras` restores
+the earlier behaviour for a session that wants it, knowingly. A camera that
+drops off the network during the session is still the existing
+`SetUnanswered` (that run is no repetition).
+
+**8. MediaMTX has a column in B07.** Round 2 skipped MediaMTX in B07 (34 rows
+across the two modes) with "cannot express the layout". It can: the four
+streams openIVR writes per camera are, for MediaMTX and with its own means
+(`bench/servers/mediamtx.py`, the recipe RC1 to RC5 already use for an RTSP
+camera), `camera_N_src` a native `source:` path on demand, `camera_N_sub` the
+substream the same way, `camera_N_rec` an FFmpeg `runOnDemand` that copies the
+video and encodes the sound to Opus, `camera_N` an FFmpeg `runOnDemand` that
+encodes H.264 at 1080p's pixel budget (openIVR's live template, at the bench's
+equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is an
+RTSP reader, since MediaMTX has no preload API (the reader costs it a real
+consumer, as the report has always said). Both modes of oxrtc run against it.

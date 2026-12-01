@@ -13,8 +13,11 @@ notes: >
   video= after a 500, as openIVR's hold_open()), the recorder reading
   camera_N_rec, the AI's frame grabber on camera_N_sub, and one viewer of
   camera_N whose offer carries an audio transceiver. openIVR's de-duplicated
-  sound source is left out (an openIVR service). MediaMTX cannot express the
-  layout and is skipped. Latency is read on the first viewer.
+  sound source is left out (an openIVR service). MediaMTX gets the same four
+  paths with its own means (servers/mediamtx.py: camera_N_src and camera_N_sub
+  native sources, camera_N_rec and camera_N FFmpeg runOnDemand lines, the
+  recorder's hold an RTSP reader since MediaMTX has no preload API). Latency is
+  read on the first viewer.
 duration_s: 120
 layout: openivr
 cameras:
