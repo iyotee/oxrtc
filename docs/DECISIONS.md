@@ -4831,4 +4831,7 @@ deletes the session (`200`), and is refused the configuration file; a page of
 an origin not listed, and every page against a server with the default, is
 refused all five; `stream.html` framed by a listed site plays WebRTC
 (1280x720, 1.6 s to the first picture), framed by a site not listed or by any
-site against the default it is blocked (`violates ... frame-ancestors`).
+site against the default it is blocked (`violates ... frame-ancestors`); a
+server with `api.token` alone, framed by a listed page of the same host, logs
+in inside the frame and plays, and framed by a listed page of another site its
+login page says the browser keeps no session there.
