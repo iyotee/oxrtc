@@ -24,6 +24,12 @@
     try { localStorage.setItem('oxrtc.login.with', which); } catch (_) { /* storage off */ }
   }
 
+  /** One form only: no choice to show. */
+  function hideChoice() {
+    const choice = document.querySelector('fieldset.modes');
+    if (choice) choice.hidden = true;
+  }
+
   function fail(message) {
     const box = $('error');
     box.textContent = message;
@@ -70,17 +76,25 @@
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
-    // A session already open (a link of another site, which the strict
-    // cookie does not follow): straight on.
+    // A session already open (a link of another site arrives without the
+    // strict cookie) or nothing to log in to: straight on. Which forms the
+    // server takes otherwise.
+    let methods = ['token', 'password'];
     try {
-      const response = await fetch('api', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch('api/login', { credentials: 'same-origin', cache: 'no-store' });
       if (response.ok) {
-        location.replace(next());
-        return;
+        const status = await response.json();
+        if (status.session || (Array.isArray(status.methods) && status.methods.length === 0)) {
+          location.replace(next());
+          return;
+        }
+        if (Array.isArray(status.methods)) methods = status.methods;
       }
-    } catch (_) { /* the form then */ }
+    } catch (_) { /* both forms then */ }
     let saved = 'token';
     try { saved = localStorage.getItem('oxrtc.login.with') || 'token'; } catch (_) { /* storage off */ }
+    if (!methods.includes(saved)) saved = methods[0] || 'token';
+    if (methods.length === 1) hideChoice();
     for (const radio of document.querySelectorAll('input[name="with"]')) {
       radio.checked = radio.value === saved;
       radio.addEventListener('change', () => show(mode()));

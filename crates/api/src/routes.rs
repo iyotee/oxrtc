@@ -204,7 +204,7 @@ pub fn router(state: ApiState) -> Router {
     // The login and the logout, outside authentication: they check the
     // credential themselves (D58).
     let login = Router::new()
-        .route("/api/login", post(crate::login::login))
+        .route("/api/login", get(crate::login::status).post(crate::login::login))
         .route("/api/logout", post(crate::login::logout))
         .merge(public)
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))

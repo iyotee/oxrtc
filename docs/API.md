@@ -33,9 +33,11 @@ authenticated `stream.m3u8`, `stream.mpd` or `/api/ws` hands out.
 
 **The web interface's session** (D58). A browser has a third way:
 `POST /api/login` with the token, or the user name and password, typed once on
-`login.html`, answers a session cookie (`oxrtc_session`, `HttpOnly`,
+`login.html`, answers a session cookie (`oxrtc_session_<port>`, the port the
+request's `Host` names, so that two servers of one host name keep a session
+each - `oxrtc_session` when it names none; `HttpOnly`,
 `SameSite=Strict`, `Path=/`, no `Max-Age`: it ends with the browser;
-`__Host-oxrtc_session` and `Secure` when a TLS proxy says
+`__Host-oxrtc_session[_<port>]` and `Secure` when a TLS proxy says
 `X-Forwarded-Proto: https` or `Forwarded: proto=https`), which every route
 takes in place of the credential, but only from a page of this server:
 `Sec-Fetch-Site: same-origin` (or `none`, what the operator typed), or,
@@ -171,6 +173,16 @@ until the minute ends. A success forgets the address's failures. No
 credential is needed (with `api.allow_unauthenticated` the answer is `204`
 and no cookie). The log says each refusal (at most once a second) and each
 login with the peer's address, never the credential or the session.
+
+### `GET /api/login`
+
+Whether the request's cookie names an open session (taken as every route
+takes it: from a page of this server) and which credentials a login takes:
+`200` `{"session": false, "methods": ["token", "password"]}` (`methods`
+empty with `api.allow_unauthenticated`), `Cache-Control: no-store`. No
+credential is needed and none is read (a `token` in the query is ignored);
+never `401`, so that the login page asks it without a refusal in the
+browser's console. The login page goes straight on when `session` is true.
 
 ### `POST /api/logout`
 

@@ -218,6 +218,20 @@ paths:
         "403": { $ref: "#/components/responses/forbidden" }
 
   /api/login:
+    get:
+      tags: [Application]
+      summary: Whether the request's cookie names an open web session and which credentials a login takes (D58); never 401
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session: { type: boolean }
+                  methods: { type: array, items: { type: string, enum: [token, password] } }
     post:
       tags: [Application]
       summary: The web interface's login - the token, or the user name and password, for a session cookie (D58)

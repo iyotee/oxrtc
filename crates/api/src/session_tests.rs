@@ -105,6 +105,27 @@ fn the_cookie_is_read_by_either_name_among_others_and_bounded() {
 }
 
 #[test]
+fn the_cookie_is_named_by_the_port_the_host_names() {
+    let host = |value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_str(value).unwrap());
+        headers
+    };
+    assert_eq!(cookie_name(&host("127.0.0.1:1984"), false), "oxrtc_session_1984");
+    assert_eq!(cookie_name(&host("[::1]:2984"), true), "__Host-oxrtc_session_2984");
+    for plain in ["cams.example", "[::1]", "a:b", "x:123456", "x:"] {
+        assert_eq!(cookie_name(&host(plain), false), "oxrtc_session", "{plain}");
+    }
+    assert_eq!(cookie_name(&HeaderMap::new(), true), "__Host-oxrtc_session");
+    let mut both = host("127.0.0.1:1984");
+    both.insert(
+        header::COOKIE,
+        HeaderValue::from_static("oxrtc_session=a; oxrtc_session_2984=b; oxrtc_session_1984=c"),
+    );
+    assert_eq!(presented(&both), vec!["c"], "only this port's");
+}
+
+#[test]
 fn an_address_is_refused_after_its_failures_until_the_window_ends() {
     let logins = Logins::new(limits());
     let start = Instant::now();

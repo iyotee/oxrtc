@@ -174,10 +174,34 @@ impl Sessions {
     }
 }
 
-/// The values of the session cookies a request carries (either name), at
-/// most [`MAX_PRESENTED`], from `Cookie` headers no longer than
-/// [`MAX_COOKIE_HEADER`].
+/// The port the request's `Host` names, when it names one (digits only).
+fn host_port(headers: &HeaderMap) -> Option<&str> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let after = match host.rfind(']') {
+        Some(end) => host.get(end + 1..)?,
+        None => host,
+    };
+    let (_, port) = after.rsplit_once(':')?;
+    (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())).then_some(port)
+}
+
+/// The session cookie's name for a request: [`SESSION_COOKIE`], or
+/// [`SECURE_SESSION_COOKIE`] behind a TLS proxy, followed by `_<port>` when
+/// its `Host` names a port - a cookie has no port, so two servers of one
+/// host name (two ports) keep a session each instead of overwriting one.
+pub(crate) fn cookie_name(headers: &HeaderMap, secure: bool) -> String {
+    let base = if secure { SECURE_SESSION_COOKIE } else { SESSION_COOKIE };
+    match host_port(headers) {
+        Some(port) => format!("{base}_{port}"),
+        None => base.to_owned(),
+    }
+}
+
+/// The values of this server's session cookies a request carries (either
+/// name, [`cookie_name`]), at most [`MAX_PRESENTED`], from `Cookie`
+/// headers no longer than [`MAX_COOKIE_HEADER`].
 pub(crate) fn presented(headers: &HeaderMap) -> Vec<&str> {
+    let names = [cookie_name(headers, false), cookie_name(headers, true)];
     // Bytes, not text: a cookie of another application of the host that is
     // not ASCII must not hide this one.
     headers
@@ -189,7 +213,7 @@ pub(crate) fn presented(headers: &HeaderMap) -> Vec<&str> {
             let at = pair.iter().position(|b| *b == b'=')?;
             let (name, value) = pair.split_at(at);
             let name = name.trim_ascii();
-            let named = name == SESSION_COOKIE.as_bytes() || name == SECURE_SESSION_COOKIE.as_bytes();
+            let named = names.iter().any(|n| n.as_bytes() == name);
             let value = value.get(1..)?.trim_ascii();
             let value = value.strip_prefix(b"\"").unwrap_or(value);
             let value = value.strip_suffix(b"\"").unwrap_or(value);

@@ -71,6 +71,7 @@ fn routed() -> BTreeSet<(String, String)> {
     ] {
         found.insert(("get".into(), path.into()));
     }
+    found.insert(("get".into(), "/api/login".into()));
     found.insert(("post".into(), "/api/login".into()));
     found.insert(("post".into(), "/api/logout".into()));
     found.insert(("patch".into(), "/api/webrtc/{id}".into()));

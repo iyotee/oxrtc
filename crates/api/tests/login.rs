@@ -137,7 +137,7 @@ async fn with_basic_a_program_and_a_typed_api_address_are_still_challenged_with_
     }
     let script = send(&api, Method::GET, "/api/streams", &[("sec-fetch-mode", "cors")], "", None).await;
     assert_eq!(script.header("www-authenticate"), "Bearer realm=\"oxrtc\"", "a page's script is not prompted");
-    let ended = send(&api, Method::GET, "/api", &[("cookie", "oxrtc_session=gone")], "", None).await;
+    let ended = send(&api, Method::GET, "/api", &[("cookie", "oxrtc_session_1984=gone")], "", None).await;
     assert_eq!(ended.header("www-authenticate"), "Bearer realm=\"oxrtc\"", "a session that ended is not prompted");
     // Basic and the token still pass, the pages too.
     let basic_header = basic(USER, PASS);
@@ -156,7 +156,9 @@ async fn the_token_typed_once_opens_a_session_every_page_and_route_takes() {
     let set = sent.cookies();
     assert_eq!(set.len(), 1);
     let attributes: Vec<&str> = set[0].split("; ").collect();
-    assert!(attributes[0].starts_with("oxrtc_session=") && attributes[0].len() == "oxrtc_session=".len() + 43);
+    assert!(
+        attributes[0].starts_with("oxrtc_session_1984=") && attributes[0].len() == "oxrtc_session_1984=".len() + 43
+    );
     for wanted in ["Path=/", "HttpOnly", "SameSite=Strict"] {
         assert!(attributes.contains(&wanted), "{wanted} not in {set:?}");
     }
@@ -250,8 +252,8 @@ async fn a_login_or_a_logout_comes_from_a_page_of_this_server_in_a_json_body() {
     assert_eq!(login(&api, &long).await.status, StatusCode::BAD_REQUEST);
     let huge = token_body(&"t".repeat(5000));
     assert_eq!(login(&api, &huge).await.status, StatusCode::PAYLOAD_TOO_LARGE);
-    let get = send(&api, Method::GET, "/api/login?token=x", &[PAGE], "", None).await;
-    assert_eq!(get.status, StatusCode::METHOD_NOT_ALLOWED, "never a credential in a URL");
+    let put = send(&api, Method::PUT, "/api/login?token=x", &[PAGE], "", None).await;
+    assert_eq!(put.status, StatusCode::METHOD_NOT_ALLOWED);
     let cookie = login(&api, &body).await.session();
     let sent =
         send(&api, Method::POST, "/api/logout", &[("cookie", &cookie), ("sec-fetch-site", "cross-site")], "", None)
@@ -321,8 +323,8 @@ async fn logout_ends_the_session_and_removes_the_cookie() {
     let sent = send(&api, Method::POST, "/api/logout", &[("cookie", &cookie), PAGE], "", None).await;
     assert_eq!(sent.status, StatusCode::NO_CONTENT);
     let set = sent.cookies();
-    assert!(set.iter().any(|c| c.starts_with("oxrtc_session=;") && c.contains("Max-Age=0")), "{set:?}");
-    assert!(set.iter().any(|c| c.starts_with("__Host-oxrtc_session=;") && c.contains("Secure")), "{set:?}");
+    assert!(set.iter().any(|c| c.starts_with("oxrtc_session_1984=;") && c.contains("Max-Age=0")), "{set:?}");
+    assert!(set.iter().any(|c| c.starts_with("__Host-oxrtc_session_1984=;") && c.contains("Secure")), "{set:?}");
     assert_eq!(with_cookie(&api, "/api", &cookie, &[PAGE]).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(with_cookie(&api, "/api", &other, &[PAGE]).await.status, StatusCode::OK, "another browser's session");
     let navigate = [("sec-fetch-mode", "navigate"), PAGE];
@@ -338,7 +340,7 @@ async fn behind_a_tls_proxy_the_cookie_is_secure_and_named_for_its_host_only() {
     for proxy in [("x-forwarded-proto", "https"), ("forwarded", "for=1.2.3.4;proto=https;host=cams.example")] {
         let sent = send(&api, Method::POST, "/api/login", &[PAGE, JSON, proxy], &token_body(TOKEN), None).await;
         let set = sent.cookies();
-        assert!(set[0].starts_with("__Host-oxrtc_session=") && set[0].ends_with("; Secure"), "{set:?}");
+        assert!(set[0].starts_with("__Host-oxrtc_session_1984=") && set[0].ends_with("; Secure"), "{set:?}");
         assert_eq!(with_cookie(&api, "/api", &sent.session(), &[PAGE]).await.status, StatusCode::OK);
     }
     let plain =
@@ -393,4 +395,57 @@ async fn without_the_web_interface_no_login_page_and_without_credentials_nothing
     assert_eq!(sent.status, StatusCode::NO_CONTENT);
     assert!(sent.cookies().is_empty());
     assert_eq!(send(&open, Method::GET, "/index.html", &navigate, "", None).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn get_login_says_whether_the_session_is_open_and_what_the_login_takes_never_401() {
+    let api = router(token_only(), |s| s);
+    let before = send(&api, Method::GET, "/api/login?token=tok-abcdef", &[PAGE], "", None).await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.header("cache-control"), "no-store");
+    let read: serde_json::Value = serde_json::from_str(&before.body).unwrap();
+    assert_eq!(
+        read,
+        serde_json::json!({ "session": false, "methods": ["token"] }),
+        "a token in a URL is no credential"
+    );
+    let cookie = login(&api, &token_body(TOKEN)).await.session();
+    let after = with_cookie(&api, "/api/login", &cookie, &[PAGE]).await;
+    let read: serde_json::Value = serde_json::from_str(&after.body).unwrap();
+    assert_eq!(read["session"], true);
+    let elsewhere = with_cookie(&api, "/api/login", &cookie, &[("sec-fetch-site", "same-site")]).await;
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&elsewhere.body).unwrap()["session"], false);
+    let both = router(auth(), |s| s);
+    let read: serde_json::Value =
+        serde_json::from_str(&send(&both, Method::GET, "/api/login", &[PAGE], "", None).await.body).unwrap();
+    assert_eq!(read["methods"], serde_json::json!(["token", "password"]));
+    let open = router(Auth::Unauthenticated, |s| s);
+    let read: serde_json::Value =
+        serde_json::from_str(&send(&open, Method::GET, "/api/login", &[PAGE], "", None).await.body).unwrap();
+    assert_eq!(read["methods"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn two_servers_of_one_host_name_keep_a_session_each() {
+    // A cookie has no port: each server names its own by its port.
+    let one = router(token_only(), |s| s);
+    let two = router(token_only(), |s| s);
+    let first = send(&one, Method::POST, "/api/login", &[PAGE, JSON], &token_body(TOKEN), None).await.session();
+    let second_reply = {
+        let mut request =
+            Request::builder().method(Method::POST).uri("/api/login").header(header::HOST, "127.0.0.1:2984");
+        for (name, value) in [PAGE, JSON] {
+            request = request.header(name, value);
+        }
+        let response = two.clone().oneshot(request.body(Body::from(token_body(TOKEN))).unwrap()).await.unwrap();
+        response.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned()
+    };
+    assert!(first.starts_with("oxrtc_session_1984="), "{first}");
+    assert!(second_reply.starts_with("oxrtc_session_2984="), "{second_reply}");
+    // The browser sends both to each; each reads its own.
+    let second = second_reply.split(';').next().unwrap().to_owned();
+    let both = format!("{first}; {second}");
+    assert_eq!(with_cookie(&one, "/api", &both, &[PAGE]).await.status, StatusCode::OK);
+    let cookie_of_two_only = with_cookie(&one, "/api", &second, &[PAGE]).await;
+    assert_eq!(cookie_of_two_only.status, StatusCode::UNAUTHORIZED, "another server's session is not this one's");
 }

@@ -24,7 +24,6 @@ use axum::response::{IntoResponse, Response};
 
 use crate::ApiState;
 use crate::auth::{Auth, Login};
-use crate::session::{SECURE_SESSION_COOKIE, SESSION_COOKIE};
 use crate::ws::OriginPolicy;
 
 /// Largest login body.
@@ -166,6 +165,7 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
         return too_many(&state, peer, wait);
     }
     let secure = over_https(request.headers());
+    let headers = request.headers().clone();
     let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_LOGIN_BODY).await else {
         return refused(StatusCode::PAYLOAD_TOO_LARGE, "a login is at most 4 KiB");
     };
@@ -193,9 +193,9 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a session");
     };
     tracing::info!(peer = %shown(peer), "api: web session opened");
-    let name = if secure { SECURE_SESSION_COOKIE } else { SESSION_COOKIE };
+    let name = crate::session::cookie_name(&headers, secure);
     let mut response = StatusCode::NO_CONTENT.into_response();
-    if let Some(value) = cookie(name, &id, secure) {
+    if let Some(value) = cookie(&name, &id, secure) {
         response.headers_mut().insert(header::SET_COOKIE, value);
     }
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -226,16 +226,36 @@ pub(crate) async fn logout(State(state): State<ApiState>, request: Request) -> R
         return refused(StatusCode::FORBIDDEN, "a logout comes from a page of this server");
     }
     let closed = crate::session::presented(headers).into_iter().filter(|value| state.sessions.close(value)).count();
+    let names_of = headers.clone();
     if closed > 0 {
         tracing::info!("api: web session closed");
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     let out = response.headers_mut();
-    for (name, secure) in [(SESSION_COOKIE, false), (SECURE_SESSION_COOKIE, true)] {
-        if let Some(value) = cookie(name, "", secure) {
+    for secure in [false, true] {
+        if let Some(value) = cookie(&crate::session::cookie_name(&names_of, secure), "", secure) {
             out.append(header::SET_COOKIE, value);
         }
     }
     out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// `GET /api/login`: whether the request's cookie names an open session
+/// (from a page of this server) and which credentials the login takes, so
+/// that the login page goes straight on or shows the right form without a
+/// `401` of its own. Never a credential, never refused.
+pub(crate) async fn status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let methods: Vec<&str> = match &*state.auth {
+        Auth::Unauthenticated => Vec::new(),
+        Auth::Credentials { basic, bearer } => {
+            [bearer.is_some().then_some("token"), basic.is_some().then_some("password")].into_iter().flatten().collect()
+        }
+    };
+    let mut response = crate::routes::json(&serde_json::json!({
+        "session": session_of(&state, &headers),
+        "methods": methods,
+    }));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }

@@ -4635,10 +4635,12 @@ sheet and the icon; nothing else is) asks the token, or the user name and passwo
 (`crates/api/src/session.rs`, `login.rs`), and every route takes that cookie in place of the
 credential:
 
-- **The cookie.** `oxrtc_session=<256 random bits, base64url>; Path=/; HttpOnly; SameSite=Strict`,
-  no `Max-Age` (the browser forgets it when it closes: "kept for the browser session"); behind a TLS
+- **The cookie.** `oxrtc_session_<port>=<256 random bits, base64url>; Path=/; HttpOnly;
+  SameSite=Strict` (the port the request's `Host` names: a cookie has no port, so two servers of
+  one host name would overwrite each other's session under one name; `oxrtc_session` when the
+  `Host` names none), no `Max-Age` (the browser forgets it when it closes: "kept for the browser session"); behind a TLS
   proxy that says so (`X-Forwarded-Proto: https`, `Forwarded: proto=https`: oxrtc has no TLS
-  listener) `__Host-oxrtc_session` with `Secure`, a name no other host or plain-HTTP page can set.
+  listener) `__Host-oxrtc_session[_<port>]` with `Secure`, a name no other host or plain-HTTP page can set.
   `HttpOnly`: no script reads it, an injected one included. The page never stores the credential
   (`localStorage` keeps only which form was used); the credential is never in a URL (`GET
   /api/login` is `405`, a body that is not `application/json` `415`), never in the log (the
@@ -4652,8 +4654,8 @@ credential:
   "*"`: another origin reads with a credential of its own, never the operator's) hold as they
   were, and a session is stronger than the Basic credential a browser keeps, which it sends to
   any page's request. A link from another site (Home Assistant's dashboard) to a page arrives
-  without the cookie: the login page asks `GET /api` first and goes straight on when the session
-  is open.
+  without the cookie: the login page asks `GET /api/login` first (never `401`: whether the session
+  is open, which credentials the login takes) and goes straight on when the session is open.
 - **Its end.** 8 hours after its last use, 24 hours after its login whatever its use,
   `POST /api/logout` (*Log out* in each page's header, shown where `GET /api` says `session:
   true`), 64 sessions at most (the least recently used closed for a new one), the server's

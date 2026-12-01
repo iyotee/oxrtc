@@ -836,7 +836,9 @@ other `api.origin` passes every request through untouched.
 token) and, failing it, the web interface's session cookie (D58,
 `crates/api/src/login.rs` and `session.rs`): `POST /api/login` and
 `/api/logout` are merged outside the authentication with the login page's
-files; a login checks the credential in constant time, under `Logins`
+files, and `GET /api/login` (whether the cookie names an open session, which
+credentials a login takes; never `401`); the cookie is named by the port the
+`Host` names (`session::cookie_name`); a login checks the credential in constant time, under `Logins`
 (failures per address group and in all, per window) and opens a session in
 `Sessions` (bounded, idle and lifetime ends, constant-time lookup); the
 cookie is taken only from a page of this server (`Sec-Fetch-Site`, or the

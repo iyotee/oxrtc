@@ -54,6 +54,7 @@ async fn every_route_of_the_router_is_described() {
         .collect();
     routes.extend(HLS.iter().map(|path| ("get".to_owned(), (*path).to_owned())));
     routes.push(("get".into(), "/api/openapi.yaml".into()));
+    routes.push(("get".into(), "/api/login".into()));
     routes.push(("post".into(), "/api/login".into()));
     routes.push(("post".into(), "/api/logout".into()));
     for (method, path) in routes {
