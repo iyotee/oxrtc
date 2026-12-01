@@ -1,0 +1,19 @@
+id: J01
+title: stream.mjpeg - one, five and ten readers
+measures: >
+  stream.mjpeg held by 1, 5 and 10 plain HTTP readers for 15 s each (one phase after the other): the server
+  tree's CPU split into the server and its FFmpeg, the first picture, the pictures a second a reader got; a
+  browser's <img src> shows the stream once besides (latency by frame code). The camera is H.264, so every server
+  that serves Motion JPEG makes the pictures with FFmpeg. MediaMTX has no Motion JPEG output (not run).
+status: ready
+duration_s: 15
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: mjpeg
+  output: mjpeg
+  readers: [1, 5, 10]
+  seconds: 15
+  pause_s: 6
+  img_seconds: 14

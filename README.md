@@ -98,8 +98,11 @@ viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 
 ### Running it
 
-- `oxrtc -config <file>` (go2rtc's flag; `--config`, `-config=<file>` too);
-  `oxrtc --version` prints `oxrtc version 0.3.0 linux/arm64`.
+- `oxrtc -c <file>` (go2rtc's flags: `-c`, `-config`, `--config`, `-c=<file>`; given more than
+  once the files, `{yaml: or json}` texts and `key.sub=value` pieces are merged in order).
+  With no `-c`, `oxrtc.yaml` and then `go2rtc.yaml` of the working directory are read;
+  `oxrtc --check <file>` says whether a file would start (exit 0 or 1) and starts nothing;
+  `oxrtc -v` (or `--version`) prints `oxrtc version 0.3.0 linux/arm64`.
 - FFmpeg is `ffmpeg.bin` of the file, else `$OXRTC_FFMPEG`, else `ffmpeg` from
   the `PATH`.
 - Logs go to standard output, one line an event, go2rtc's shape:

@@ -168,7 +168,7 @@ class Scenario(unittest.TestCase):
         base = {"id": "Z", "title": "t", "status": "ready", "measures": [], "duration_s": 10,
                 "cameras": {"count": 1}}
         for bad in ({"layout": "frigate"}, {"rtsp": [{"suffix": "_x"}]},
-                    {"preloads": [{"queries": "audio=opus"}]}, {"cameras": {"count": 1, "profile": {"audio": "aac"}}}):
+                    {"preloads": [{"queries": "audio=opus"}]}, {"cameras": {"count": 1, "profile": {"audio": "mp3"}}}):
             with self.assertRaises(scenario.ScenarioError, msg=bad):
                 scenario.validate({**base, **bad})
         self.assertEqual(scenario.layout(base), "plain")
@@ -303,6 +303,13 @@ class LogLevel(unittest.TestCase):
             self.assertEqual(oxrtc.Oxrtc(Path("unused"), cams).config({"copy"})["log"], {"level": "info"})
         with mock.patch.dict(os.environ, {oxrtc.LOG_LEVEL_ENV: "debug"}):
             self.assertEqual(oxrtc.Oxrtc(Path("unused"), cams).config({"copy"})["log"], {"level": "debug"})
+
+    def test_mediamtx_listens_for_nothing_the_bench_does_not_read(self):
+        # MediaMTX 1.21 binds MoQ on :8892 and :8893 by default: a lane's own MoQ server held 8892 on
+        # 2026-12-01 and B07's MediaMTX did not start ("listen tcp :8892: address in use").
+        config = mediamtx.Mediamtx(Path("unused"), [Camera(1, "rtsp://cam/main", "")]).config({"copy"})
+        for protocol in ("moq", "srt", "rtmp", "metrics", "pprof", "playback"):
+            self.assertIs(config[protocol], False, protocol)
 
 
 
