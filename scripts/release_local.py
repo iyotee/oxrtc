@@ -1,7 +1,7 @@
 """Build oxrtc's release assets: linux-amd64, linux-386, linux-arm64
 (Raspberry Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later with a 32-bit
 system), linux-armv6 (Raspberry Pi Zero and 1), windows-amd64, windows-386,
-windows-arm64, macos-arm64 and macos-amd64 archives, a CycloneDX SBOM per
+windows-arm64, macos-arm64, macos-amd64, freebsd-amd64 and freebsd-arm64 archives, a CycloneDX SBOM per
 binary, the third-party notices in each archive (R16), and SHA256SUMS.
 
 It runs on a developer's machine (GitHub Actions minutes are not required)
@@ -56,6 +56,8 @@ MACOS_FLOOR = "11.0"
 # What a Linux binary may ask of the system: glibc and its loader, nothing else
 # (no OpenSSL, no C++ runtime: aws-lc is linked in).
 ALLOWED_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libgcc_s.so.1"}
+# FreeBSD's: its libc, libm and threads library are part of the base system.
+FREEBSD_LIBRARIES = {"libc.so.7", "libm.so.5", "libthr.so.3", "libgcc_s.so.1", "libexecinfo.so.1", "libutil.so.9", "librt.so.1"}
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,15 @@ class Platform:
     @property
     def linux(self) -> bool:
         return "-linux-" in self.target
+
+    @property
+    def freebsd(self) -> bool:
+        return self.target.endswith("-unknown-freebsd")
+
+    @property
+    def glibc(self) -> bool:
+        """Linked against glibc: the floor is named to zig and read from the symbols."""
+        return self.target.endswith(("-linux-gnu", "-linux-gnueabihf"))
 
     def executable(self, binary: str) -> str:
         return f"{binary}.exe" if self.windows else binary
@@ -142,6 +153,9 @@ PLATFORMS = {
         Platform("windows-amd64", "x86_64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_AMD64),
         Platform("windows-386", "i686-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_I386),
         Platform("windows-arm64", "aarch64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_ARM64),
+        # FreeBSD 13 and later through zig, as the Linux ones: its libc's headers are zig's own.
+        Platform("freebsd-amd64", "x86_64-unknown-freebsd", ("oxrtc",), release_elf.EM_X86_64, "/libexec/ld-elf.so.1"),
+        Platform("freebsd-arm64", "aarch64-unknown-freebsd", ("oxrtc",), release_elf.EM_AARCH64, "/libexec/ld-elf.so.1"),
         Platform("macos-arm64", "aarch64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_ARM64),
         Platform("macos-amd64", "x86_64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_X86_64),
     )
@@ -283,7 +297,7 @@ def build(platform: Platform, builder: str) -> Path:
     packages = [arg for binary in platform.binaries for arg in ("-p", binary)]
     environment = build_environment(platform, dict(os.environ))
     if builder == "zigbuild":
-        target = f"{platform.target}.{GLIBC_FLOOR[0]}.{GLIBC_FLOOR[1]}"
+        target = f"{platform.target}.{GLIBC_FLOOR[0]}.{GLIBC_FLOOR[1]}" if platform.glibc else platform.target
         run(["cargo", "zigbuild", "--release", "--locked", *packages, "--target", target],
             env=cmake_environment(zig_environment(environment)))
     else:
@@ -342,11 +356,11 @@ def check_binary(platform: Platform, path: Path, host: str) -> str:
     misaligned = info.misaligned(platform.page)
     if misaligned:
         raise RuntimeError(f"{path}: segments not aligned to {platform.page}-byte pages (offset, address, align): {misaligned}")
-    extra = set(info.needed) - ALLOWED_LIBRARIES - {Path(platform.interpreter or "").name}
+    extra = set(info.needed) - (FREEBSD_LIBRARIES if platform.freebsd else ALLOWED_LIBRARIES) - {Path(platform.interpreter or "").name}
     if extra:
         raise RuntimeError(f"{path}: needs {sorted(extra)}")
     newest = info.max_glibc()
-    if newest is not None and newest > GLIBC_FLOOR:
+    if platform.glibc and newest is not None and newest > GLIBC_FLOOR:
         raise RuntimeError(f"{path}: needs glibc {newest}, above the floor {GLIBC_FLOOR}")
     if platform.arm_arch is not None:
         lowest, highest = platform.arm_arch
@@ -356,7 +370,7 @@ def check_binary(platform: Platform, path: Path, host: str) -> str:
                                + (f" to {highest}" if highest != lowest else "") + ": an object of another ARM level was linked in")
     shown = ".".join(map(str, newest)) if newest else "none"
     return (f"ELF machine {info.machine}, {info.interpreter}, segments aligned to {platform.page}, "
-            f"needs {' '.join(info.needed)}, glibc symbols up to {shown}"
+            f"needs {' '.join(info.needed)}" + (f", glibc symbols up to {shown}" if platform.glibc else "")
             + (f", ARM architecture {info.arm_cpu_arch()}" if platform.arm_arch is not None else ""))
 
 

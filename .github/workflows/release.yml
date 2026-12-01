@@ -1,7 +1,7 @@
 # A release per `v*` tag: the binary for linux-amd64, linux-386, linux-arm64
 # (Raspberry Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later, 32-bit system),
 # linux-armv6 (Raspberry Pi Zero and 1), windows-amd64, windows-386,
-# windows-arm64, macos-arm64 and macos-amd64, each archive with
+# windows-arm64, macos-arm64, macos-amd64, freebsd-amd64 and freebsd-arm64, each archive with
 # the third-party notices, a CycloneDX SBOM per binary of exactly what was
 # compiled for its target, and a SHA256SUMS file covering every asset; a
 # Sigstore bundle beside each archive and SHA256SUMS (keyless: this workflow's
@@ -93,6 +93,15 @@ jobs:
             os: windows-11-arm
             target: aarch64-pc-windows-msvc
             builder: cargo
+          # FreeBSD through zig too: zig carries the system's headers and library stubs.
+          - platform: freebsd-amd64
+            os: ubuntu-22.04
+            target: x86_64-unknown-freebsd
+            builder: zigbuild
+          - platform: freebsd-arm64
+            os: ubuntu-22.04
+            target: aarch64-unknown-freebsd
+            builder: zigbuild
           # Apple's linker and SDK build both Macs (the Intel one across, from
           # the arm64 runner), for macOS 11 and later.
           - platform: macos-arm64

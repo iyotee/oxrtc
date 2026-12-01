@@ -1,6 +1,7 @@
 # Packaging: containers, services, and what is signed
 
-oxrtc ships as archives (Linux on x86-64, 64-bit ARM, 32-bit ARM; Windows),
+oxrtc ships as archives (Linux on x86-64, x86, 64-bit ARM, 32-bit ARM; Windows on
+x86-64, x86 and ARM64; macOS on Apple silicon and Intel),
 as container images, and with a hardened systemd unit and a Windows service
 mode. Every release asset and image is signed with Sigstore, keylessly, and
 attested by GitHub; how to check one is in
@@ -15,7 +16,22 @@ the choices are [D64](DECISIONS.md).
 | `linux-arm64` | Raspberry Pi 3 (64-bit system), 4 and 5, ARM servers | pages of 4 to 64 KiB |
 | `linux-armv7` | Raspberry Pi 2 and later with a 32-bit system (Raspberry Pi OS 32-bit), other ARMv7 boards | needs NEON and VFPv3: every Pi 2 and later has them; an ARMv7 chip without NEON (the Tegra 2) does not run it |
 | `linux-armv6` | Raspberry Pi Zero and Pi 1 (ARM1176) | the libopus' NEON code is left out |
+| `linux-386` | 32-bit x86 systems (Debian i386, old PCs) | glibc 2.35 or newer; SSE2 |
 | `windows-amd64` | Windows 10 and later | the C runtime is linked in |
+| `windows-386` | 32-bit Windows 10 and 64-bit Windows | the C runtime is linked in |
+| `windows-arm64` | Windows 11 on ARM (Snapdragon X, a Mac in a virtual machine) | the C runtime is linked in |
+| `macos-arm64` | macOS 11 and later on Apple silicon | loads the system's libraries only; see below for the first run |
+| `macos-amd64` | macOS 11 and later on Intel | built across from Apple silicon, the same |
+
+The macOS binaries are not notarized (that needs an Apple developer account, a
+decision of the owner of the project): the linker signs them ad hoc, which is
+enough to run one built on the machine, and a browser's download carries a
+quarantine mark that Gatekeeper refuses until `xattr -d com.apple.quarantine
+oxrtc` (or a download with `curl`, which sets none) is run. `oxrtc-exec`, which
+confines FFmpeg with Linux's own mechanisms, is a Linux file only: on a Mac
+FFmpeg is started directly and stopped with oxrtc (a child that is killed when
+oxrtc stops cleanly; an oxrtc killed hard leaves it to the operator, as on
+BSD systems generally), on Windows it is held in a job object.
 
 All Linux archives carry `oxrtc`, `oxrtc-exec` and the unit file
 (`packaging/systemd/oxrtc.service`). The 32-bit ARM builds are checked at

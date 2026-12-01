@@ -1252,7 +1252,10 @@ token, closes the hub, and waits for the tasks with a deadline.
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it
 (see "Processes"). `scripts/release_local.py` builds them for linux-amd64,
-linux-arm64, linux-armv7, linux-armv6 and windows-amd64 and packs each
+linux-386, linux-arm64, linux-armv7, linux-armv6, windows-amd64, windows-386,
+windows-arm64, macos-arm64 and macos-amd64 (the ELF, PE and Mach-O headers of each
+binary are read for the machine, the libraries and the floor it claims: `release_elf.py`,
+`release_pe.py`, `release_macho.py`) and packs each
 platform's archive (the Linux ones with `packaging/systemd/oxrtc.service`) with the
 licences, the README, `THIRD_PARTY_NOTICES.txt` (cargo-about's report
 rendered by `scripts/release_notices.py`) and a CycloneDX SBOM per binary;

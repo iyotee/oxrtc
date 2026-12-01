@@ -98,6 +98,19 @@ The binary carries its C runtime (no Visual C++ Redistributable). When
 Windows asks, let `oxrtc.exe` through the firewall on private networks: a
 viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 
+### macOS (11 and later)
+
+```sh
+v=v0.3.1; arch=arm64            # the first release with a macOS archive; amd64 on an Intel Mac
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/oxrtc-$v-macos-$arch.tar.gz
+tar -xzf oxrtc-$v-macos-$arch.tar.gz && cd oxrtc-$v-macos-$arch
+brew install ffmpeg             # for transcodes and stills
+./oxrtc -config oxrtc.yaml
+```
+
+The binary is not notarized: a browser's download carries a quarantine mark
+Gatekeeper refuses until `xattr -d com.apple.quarantine oxrtc` ([docs/PACKAGING.md](docs/PACKAGING.md)).
+
 ### Running it
 
 - `oxrtc -c <file>` (go2rtc's flags: `-c`, `-config`, `--config`, `-c=<file>`; given more than
@@ -125,7 +138,7 @@ viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 
 ## Release archives
 
-A release is five archives, an SBOM per binary, one checksum file, and a
+A release is ten archives, an SBOM per binary, one checksum file, and a
 signature bundle beside each archive and the checksum file:
 
 | Asset | For |
@@ -134,7 +147,12 @@ signature bundle beside each archive and the checksum file:
 | `oxrtc-v<version>-linux-arm64.tar.gz` | Linux on 64-bit ARM (Raspberry Pi 3 to 5 with a 64-bit system): `oxrtc`, `oxrtc-exec` |
 | `oxrtc-v<version>-linux-armv7.tar.gz` | Linux on 32-bit ARM with NEON (Raspberry Pi 2 and later with Raspberry Pi OS 32-bit): `oxrtc`, `oxrtc-exec` |
 | `oxrtc-v<version>-linux-armv6.tar.gz` | Linux on ARMv6 (Raspberry Pi Zero and 1): `oxrtc`, `oxrtc-exec` |
+| `oxrtc-v<version>-linux-386.tar.gz` | Linux on 32-bit x86: `oxrtc`, `oxrtc-exec` |
 | `oxrtc-v<version>-windows-amd64.zip` | Windows 10 and later on x86-64: `oxrtc.exe` |
+| `oxrtc-v<version>-windows-386.zip` | 32-bit Windows: `oxrtc.exe` |
+| `oxrtc-v<version>-windows-arm64.zip` | Windows 11 on ARM: `oxrtc.exe` |
+| `oxrtc-v<version>-macos-arm64.tar.gz` | macOS 11 and later on Apple silicon: `oxrtc` |
+| `oxrtc-v<version>-macos-amd64.tar.gz` | macOS 11 and later on Intel: `oxrtc` |
 | `*.cdx.json` | a CycloneDX SBOM per binary (also in each archive's `sbom/`) |
 | `SHA256SUMS` | the SHA-256 of every asset |
 | `*.sigstore.json` | a Sigstore bundle: the signature of each archive and of `SHA256SUMS`, made keylessly by the release workflow |
