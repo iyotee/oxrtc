@@ -15,11 +15,13 @@ mod hls;
 mod origins;
 mod output_memory;
 mod permissions;
+mod talk;
 mod yaml;
 
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -87,6 +89,8 @@ pub struct Config {
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
     pub hls: HlsSection,
+    /// `talk:` (oxrtc only, D66).
+    pub talk: TalkSection,
     /// `log:`.
     pub log: LogSection,
 }
@@ -408,6 +412,7 @@ impl fmt::Debug for Config {
             .field("streams", &streams)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
+            .field("talk", &self.talk)
             .field("log", &self.log)
             .finish()
     }

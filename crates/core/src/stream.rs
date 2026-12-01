@@ -16,6 +16,7 @@ use crate::select::{self, Pick};
 use crate::slot::Slot;
 use crate::spec::SourceSpec;
 use crate::subscription::Subscription;
+use crate::talk_seat::TalkInfo;
 use crate::want::Want;
 
 /// Who a consumer is, for the stream's listing.
@@ -165,6 +166,7 @@ struct ConsumerEntry {
     id: u64,
     tag: ConsumerTag,
     stats: Arc<ConsumerStats>,
+    talk: Option<Arc<TalkInfo>>,
 }
 
 /// One source of a stream: run by its driver, or an alias read through the
@@ -288,9 +290,19 @@ impl Stream {
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
         let stats = Arc::new(ConsumerStats::default());
-        consumers.push(ConsumerEntry { id, tag, stats: stats.clone() });
+        consumers.push(ConsumerEntry { id, tag, stats: stats.clone(), talk: None });
         drop(consumers);
         Ok(Registration { stream: self.clone(), id, stats })
+    }
+
+    /// Lists a talk line as a consumer. It is not counted against
+    /// `max_consumers_per_stream` (a stream of 64 viewers can still be
+    /// talked to): talk has its own bound, `Limits::talk`.
+    pub(crate) fn register_talk(self: &Arc<Self>, tag: ConsumerTag, info: Arc<TalkInfo>) -> Registration {
+        let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
+        let stats = info.input_stats.clone();
+        self.consumers_lock().push(ConsumerEntry { id, tag, stats: stats.clone(), talk: Some(info) });
+        Registration { stream: self.clone(), id, stats }
     }
 
     /// Subscribes to the media `want` asks for. For each wanted kind, the first
@@ -357,6 +369,7 @@ impl Stream {
                 frames: c.stats.frames.load(Ordering::Relaxed),
                 bytes: c.stats.bytes.load(Ordering::Relaxed),
                 dropped: c.stats.dropped.load(Ordering::Relaxed),
+                talk: c.talk.as_ref().map(|t| t.snapshot()),
             })
             .collect();
         // A derived stream's source and readers are this stream's to show;
@@ -399,6 +412,7 @@ impl Stream {
                 last_error: Some(why),
                 last_frame_age: None,
                 reads,
+                talk: None,
             },
         }
     }
@@ -418,6 +432,7 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         last_error: slot.last_error(),
         last_frame_age: slot.channel.last_frame().map(|at| at.elapsed()),
         reads: None,
+        talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
     }
 }
 

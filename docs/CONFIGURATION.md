@@ -287,6 +287,34 @@ hls:
   idle_seconds: 10
 ```
 
+## `talk:` - two-way audio
+
+Sound sent to a camera's speaker (an RTSP backchannel; the vendor speakers and
+the sources of sound come with the next steps of F12, D66). go2rtc has no such
+section: its playback and microphone lines are not bounded (no duration, no
+queue bound, one per camera) and it reads a file that carries one unchanged.
+MediaMTX has no two-way audio.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `talk.max_lines` | count | `8` | 0 to 64 | lines open at once, every speaker together; one more is refused; `0` turns talk off |
+| `talk.queue_kib` | KiB | `64` | 1 to 4096 | what one line's queue holds, on each side of the converter; past it the line loses its oldest frames, which it counts, and its sender is never made to wait |
+| `talk.queue_ms` | milliseconds | `500` | 1 to 10000 | how long a frame may wait in a line: older sound is dropped, not played late |
+| `talk.max_live_seconds` | seconds | `1800` | 1 to 86400 | how long a line that someone speaks into (a microphone) lasts |
+| `talk.max_play_seconds` | seconds | `3600` | 1 to 86400 | how long a file, a live stream or a text played on a camera lasts |
+| `talk.idle_seconds` | seconds | `20` | 1 to 86400 | a line with no frame for this long closes its speaker's session; the next frame opens it again (a muted page keeps its line) |
+| `talk.open_timeout_seconds` | seconds | `10` | 1 to 60 | how long a probe of a camera's speaker or an open of its session may take before it is abandoned |
+| `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
+| `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
+| `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+
+```yaml
+talk:
+  max_lines: 4
+  idle_seconds: 30
+  takeover: refuse
+```
+
 ## `log:`
 
 | Key | Type | Default | Range | What it does |
