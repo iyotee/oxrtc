@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod check;
+mod edge;
 mod hls;
 mod layers;
 mod origins;
@@ -20,6 +21,7 @@ mod talk;
 mod yaml;
 
 pub use check::{validate, validate_file};
+pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
@@ -137,6 +139,16 @@ pub struct ApiConfig {
     /// `api.web_ui` (oxrtc only, D50, default `true`): whether the web
     /// interface's pages are served (go2rtc serves its own always).
     pub web_ui: bool,
+    /// `api.tls_listen`, `tls_cert`, `tls_key` (go2rtc's, D62): HTTPS.
+    pub tls: TlsSettings,
+    /// `api.unix_listen` (go2rtc's, D62): a Unix socket (not on Windows).
+    pub unix_listen: Option<String>,
+    /// `api.base_path` (go2rtc's, D62): every route and page under this
+    /// prefix, none outside it; empty for none.
+    pub base_path: String,
+    /// `api.trusted_proxies` (MediaMTX's `apiTrustedProxies`, D62): the
+    /// peers whose `X-Forwarded-For` names the client behind them.
+    pub trusted_proxies: oxrtc_net::TrustedProxies,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -186,6 +198,10 @@ impl Default for ApiConfig {
             permissions: Permissions::default(),
             reported_version: ReportedVersion::default(),
             web_ui: true,
+            tls: TlsSettings::default(),
+            unix_listen: None,
+            base_path: String::new(),
+            trusted_proxies: oxrtc_net::TrustedProxies::default(),
         }
     }
 }
@@ -214,6 +230,12 @@ pub struct RtspSection {
     /// `rtsp.queue_max_mib` / `rtsp.queue_max_seconds` (oxrtc only): the
     /// budget of an RTSP reader's queue (a recorder, D15).
     pub queue: QueueLimits,
+    /// `rtsp.tls_listen`, `tls_cert`, `tls_key` (MediaMTX's
+    /// `rtspsAddress`, D62): RTSPS.
+    pub tls: TlsSettings,
+    /// `rtsp.trusted_proxies` (MediaMTX's `rtspTrustedProxies`, D62): the
+    /// peers that write a PROXY protocol header naming the client first.
+    pub trusted_proxies: oxrtc_net::TrustedProxies,
 }
 
 impl Default for RtspSection {
@@ -225,6 +247,8 @@ impl Default for RtspSection {
             local_auth: true,
             max_connections_per_ip: None,
             queue: QueueLimits::default(),
+            tls: TlsSettings::default(),
+            trusted_proxies: oxrtc_net::TrustedProxies::default(),
         }
     }
 }
@@ -238,6 +262,8 @@ impl fmt::Debug for RtspSection {
             .field("local_auth", &self.local_auth)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("queue", &self.queue)
+            .field("tls", &self.tls)
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }
@@ -367,6 +393,10 @@ impl fmt::Debug for ApiConfig {
             .field("permissions", &self.permissions)
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
+            .field("tls", &self.tls)
+            .field("unix_listen", &self.unix_listen)
+            .field("base_path", &self.base_path)
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }

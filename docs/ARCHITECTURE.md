@@ -1095,6 +1095,20 @@ FFmpeg's from the start of every later run (`NativeDriver::not_native`: the
 server is opened once an attempt, not twice). `ffmpeg.native_audio: false`
 builds FFmpeg's driver for every source.
 
+**The audio player** (F12C1, D65). `AudioPlayer` (`crates/ffmpeg/src/play.rs`)
+plays one sound: `PlayInput::classify` (`play_input.rs`, with `play_url.rs` for
+the host of a URL) checks a text against the input policy before anything
+starts, `play_args` (`play_args.rs`) is the fixed command line, `play_process.rs`
+reads FFmpeg's standard output (or `play_native.rs` the WAV that oxrtc reads
+itself, `ffmpeg.native_audio`), and `play_loop.rs` cuts the PCM into frames of
+20 ms and hands them out on the clock (a file) or into a ring that keeps the
+newest 200 ms (a live input). `FfmpegFactory::audio_player` shares the sources'
+process cap. The API sees it only as the `AudioPlayback` and `PlaybackStream`
+traits of `crates/api/src/playback.rs` (as it sees `Snapshotter`); the binary's
+`Playback` (`backends.rs`) maps the player's errors onto them (`Invalid`,
+`Forbidden`, `NotFound`, `Busy`, `Failed`: the statuses F12C2's routes answer).
+The talk adapter and the speakers (F12A) take the frames from there.
+
 **Reading the relay with `rtsp.username` set (R28, D24).** The server asks every
 reader for the operator's credential (`crates/rtsp-server/src/auth.rs`:
 Digest or Basic, a nonce per connection, loopback included unless
@@ -1238,6 +1252,49 @@ and reads what the peer still sends, for at most `LINGER_TIMEOUT` (2 s) and
 `LINGER_BYTES` (256 KiB), until the peer closes or the server stops. The
 connection keeps its two slots (the total's and its address's) until the
 socket is closed: a lingering connection is still counted.
+
+## The edge: TLS, a Unix socket, a prefix, the proxies in front (D62)
+
+Where the servers listen beyond a plain port, and who a peer really is.
+
+- **`crates/net`** gains the server side of what it shares (still no protocol):
+  `server_tls.rs` loads a certificate chain and a key (PEM text or a path, as
+  go2rtc reads them; 256 KiB and 16 certificates at most) into a rustls
+  `ServerConfig` and says which of the two is at fault without quoting
+  either; `trusted.rs` is the list of trusted proxies (addresses and networks,
+  64 at most) and `client_address`, which reads `X-Forwarded-For` (then
+  `Forwarded`, then `X-Real-IP`) from the right, over at most 32 hops, up to
+  the first hop that is not itself listed, and not at all for a peer that is
+  not listed; `proxy_protocol.rs` reads (and, for the tests, writes) the PROXY
+  protocol, versions 1 and 2, taking exactly its bytes. `fuzzing.rs` has the
+  harnesses of the two fuzz targets (`proxy_header`, `forwarded_headers`),
+  `testing.rs` (feature `testing`, dev-dependencies only) a self-signed
+  certificate and a client that trusts it.
+- **`crates/api`**: the listener is generic over where connections come from
+  (`listener.rs`: a TCP port or a Unix socket) and over what they speak
+  (`tls_io.rs`: a TLS connection whose handshake is driven by its first read
+  or write, so a stalled client holds its own connection only and never the
+  accept loop, and is cut after `HANDSHAKE_TIMEOUT`, 10 s). `counted.rs`
+  is the connection's clocks (idle, request head, the two-step close) and what
+  the router is told of it (`PeerAddr`: the address it is counted under, the
+  socket's own, whether it is TLS). `edge.rs` is the public surface
+  (`serve_on`, `Binding`, `Edge`, `bind_unix`). A trusted proxy's connections
+  are counted in the total alone; `forwarded.rs` is the first layer of the
+  router and replaces the connection's address, for the request, by the client
+  the proxy names, so every limit, the consumer listing and the log read the
+  one address. `base_path.rs` mounts the router under the prefix (the prefix is
+  taken off before routing, so no route is written twice) and `config/edge.rs`
+  reads the keys.
+- **`crates/rtsp-server`**: `accept.rs` is the accept loop of both listeners
+  (plain and RTSPS). A peer that is not a trusted proxy takes its per-address
+  slot at accept; a trusted one is counted in the total, writes a PROXY
+  protocol header within 5 s, and takes the slot of the client it names; then
+  a TLS listener handshakes within 10 s; then the connection (`conn.rs`, now
+  generic over the stream) is the same for both.
+- **`apps/oxrtc`** loads both certificates before it binds anything (a bad
+  one stops the start naming its key), binds the listeners, and serves the API
+  once per listener it has (plain, HTTPS, Unix), all with the same router and
+  the same limits.
 
 ## Concurrency
 

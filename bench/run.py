@@ -56,15 +56,22 @@ def adapter(name: str):
     return importlib.import_module(f"servers.{name}").ADAPTER
 
 
-def schedule(names: list[str], reps: int, order: str) -> list[tuple[int, str]]:
-    """(repetition, contender) in run order: interleaved, never batched."""
+def schedule(names: list[str], reps: int, order: str, first: int = 1, last: int | None = None) -> list[tuple[int, str]]:
+    """(repetition, contender) in run order: interleaved, never batched. `first` and `last` (1-based, both
+    included) cut a slice of the repetitions, so a long session can be run in blocks that each hold the machine
+    for a bounded time while the order of every repetition stays what the whole session's would be."""
     runs = []
-    for rep in range(reps):
+    for rep in range(max(0, first - 1), min(reps, last if last is not None else reps)):
         seq = list(names)
         if order == "abba" and rep % 2 == 1:
             seq.reverse()
         runs += [(rep, name) for name in seq]
     return runs
+
+
+def broken(statuses: list[str], limit: int) -> bool:
+    """True when the last `limit` runs were all errors (limit 0: never): a set-up that does not work."""
+    return limit > 0 and len(statuses) >= limit and all(s == "error" for s in statuses[-limit:])
 
 
 def family_unsupported(data: dict, server_cls) -> str | None:
@@ -358,6 +365,12 @@ def arguments() -> argparse.ArgumentParser:
     # references (the owner, 2026-11-20; docs/BENCHMARKS.md "The rule").
     parser.add_argument("--reps", type=int, default=6)
     parser.add_argument("--order", choices=("abab", "abba"), default="abba")
+    parser.add_argument("--first-rep", type=int, default=1, metavar="N",
+                        help="run the repetitions from N (1-based) of --reps: a block of a long session")
+    parser.add_argument("--last-rep", type=int, metavar="N", help="... up to and including N")
+    parser.add_argument("--stop-after-errors", type=int, default=0, metavar="N",
+                        help="end the session after N runs in a row that are errors (a broken set-up should not hold "
+                             "the machine's lock for a whole block); 0 never stops")
     parser.add_argument("--duration", type=float, help="override every scenario's duration_s (smoke runs)")
     parser.add_argument("--session", help="session folder name under bench/results/")
     parser.add_argument("--camera-wait", type=float, default=180.0, metavar="SECONDS",
@@ -379,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     session_dir = RESULTS / session
     skipped = []
     stopped = None  # why the session ended before its end
+    statuses: list[str] = []
     names = []
     for name in ns.servers.split(","):
         cls = adapter(name)
@@ -422,13 +436,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"stop {sid}: {err}", flush=True)
                 break
         pinned = None  # a real scenario's cameras, as its first run measured them
-        for rep, name in schedule(able, ns.reps, ns.order):
+        for rep, name in schedule(able, ns.reps, ns.order, ns.first_rep, ns.last_rep):
             extra = {"pinned": pinned} if scenarios.layout(data) == "real" else {}
             run = run_class(data, adapter(name), rep, session_dir, ns.duration, **extra)
             print(f"run {run.run_id} ...", flush=True)
             with quiet_machine(f"{session}/{run.run_id}"):
                 record = run.execute()
             print(f"  {record['status']} {record.get('error', '')}".rstrip(), flush=True)
+            statuses.append(record["status"])
+            if broken(statuses, ns.stop_after_errors):
+                stopped = f"{ns.stop_after_errors} runs in a row were errors (the last: {run.run_id})"
+                skipped.append({"scenario": sid, "reason": stopped})
+                break
             if record.get("camera_set_changed"):
                 skipped.append({"scenario": sid, "reason": record.get("error", "camera set changed")})
                 print(f"stop {sid}: its cameras changed during the session", flush=True)
@@ -437,9 +456,25 @@ def main(argv: list[str] | None = None) -> int:
                 from real_run import measured_ids
 
                 pinned = measured_ids(record)
+        if stopped:
+            break
     session_dir.mkdir(parents=True, exist_ok=True)
-    (session_dir / "session.json").write_text(json.dumps({"skipped": skipped, "argv": sys.argv[1:]}, indent=2),
-                                              encoding="utf-8")
+    record_path = session_dir / "session.json"
+    blocks = []  # a session run in blocks (--first-rep/--last-rep) keeps every block's argv and skips
+    if record_path.is_file():
+        try:
+            before = json.loads(record_path.read_text(encoding="utf-8"))
+            blocks = before.get("blocks") or [{"skipped": before.get("skipped", []), "argv": before.get("argv", [])}]
+        except (OSError, ValueError):
+            blocks = []
+    blocks.append({"skipped": skipped, "argv": sys.argv[1:]})
+    merged = [s for b in blocks for s in b["skipped"]]
+    unique = []
+    for item in merged:
+        if item not in unique:
+            unique.append(item)
+    record_path.write_text(json.dumps({"skipped": unique, "argv": sys.argv[1:], "blocks": blocks}, indent=2),
+                           encoding="utf-8")
     print(f"results in {session_dir}")
     if stopped:
         print(f"error: the session stopped: {stopped}", file=sys.stderr)

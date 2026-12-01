@@ -12,9 +12,20 @@ use crate::listen;
 pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
     let redacted = |e: &dyn std::fmt::Display| oxrtc_core::spec::redact(&e.to_string());
     let (config, warnings) = oxrtc_api::config::validate_file(path).map_err(|e| redacted(&e))?;
-    listen::parse("api.listen", &config.api.listen)?;
+    // An empty `api.listen` is no plain port when HTTPS or a Unix socket serves the API (D62).
+    let served_otherwise = config.api.tls.listen.is_some() || config.api.unix_listen.is_some();
+    if !(config.api.listen.trim().is_empty() && served_otherwise) {
+        listen::parse("api.listen", &config.api.listen)?;
+    }
     listen::parse("rtsp.listen", &config.rtsp.listen)?;
     listen::parse("webrtc.listen", &config.webrtc.listen)?;
+    // The certificates are read as a start reads them: a bad one names its key.
+    if config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| e.to_string())?.is_some() {
+        listen::parse("api.tls_listen", config.api.tls.listen.as_deref().unwrap_or_default())?;
+    }
+    if config.rtsp.tls.server("rtsp", &[]).map_err(|e| e.to_string())?.is_some() {
+        listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
+    }
     Ok(warnings)
 }
 
@@ -44,6 +55,17 @@ mod tests {
             ("badrtsp", "api: {token: t}\nrtsp: {listen: ''}\n", "rtsp.listen"),
             ("badyaml", "api: [unclosed\n", "YAML"),
             ("badvalue", "api: {token: t, max_streams: hunter2}\n", "api.max_streams"),
+            ("nocert", "api: {token: t, tls_listen: '127.0.0.1:0'}\n", "api.tls_cert"),
+            (
+                "badcert",
+                "api: {token: t, tls_listen: '127.0.0.1:0', tls_cert: hunter2, tls_key: hunter2}\n",
+                "api.tls_cert",
+            ),
+            (
+                "badrtspkey",
+                "api: {token: t}\nrtsp: {tls_listen: ':0', tls_cert: hunter2, tls_key: hunter2}\n",
+                "rtsp.tls_cert",
+            ),
         ] {
             let path = temp(name, text);
             let error = check_file(&path).unwrap_err();
@@ -51,6 +73,16 @@ mod tests {
             assert!(!error.contains("hunter2"), "{name}: {error}");
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn https_alone_needs_no_plain_listen_address() {
+        let path = temp("httpsalone", "api: {token: t, listen: '', unix_listen: /tmp/oxrtc.sock}\n");
+        assert!(check_file(&path).is_ok());
+        std::fs::remove_file(path).unwrap();
+        let path = temp("nothing", "api: {token: t, listen: ''}\n");
+        assert!(check_file(&path).unwrap_err().contains("api.listen"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

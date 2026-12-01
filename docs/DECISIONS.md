@@ -4982,6 +4982,86 @@ keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
 
+## D62 - HTTPS, RTSPS, a Unix socket, a base path and trusted proxies are served by oxrtc itself (2026-12-01)
+
+SECURITY.md sent every user who left loopback to a reverse proxy for TLS, and
+behind that proxy every viewer was 127.0.0.1, so D9's per-address bounds
+collapsed onto one address (its "changes if", which this fulfils). go2rtc 1.9.15
+serves HTTPS (`api.tls_listen`, `tls_cert`, `tls_key`: a path or the PEM
+itself), a Unix socket (`unix_listen`) and a prefix (`base_path`); MediaMTX
+1.21.3 serves RTSPS (`rtspsAddress`, `serverKey`, `serverCert`) and lists its
+proxies (`apiTrustedProxies`, `rtspTrustedProxies`, the latter reading the
+PROXY protocol). oxrtc does each of them, and does them with its own bounds.
+
+**Read from go2rtc's source** (`internal/api/api.go`, `pkg/core/connection.go`):
+the HTTPS server is `http.Server` with `ReadHeaderTimeout` 5 s; a certificate
+or key that cannot be read is logged and the start goes on with no HTTPS; the
+Unix socket's path is unlinked whatever it is; `base_path` prefixes the
+registered routes; `X-Forwarded-For` is copied, from any caller, into the text
+of a consumer's remote address (`... forwarded <value>`), counted nowhere
+(go2rtc has no per-address bound). It serves no RTSPS and no PROXY protocol.
+
+**What oxrtc does.**
+
+- `api.tls_listen`, `api.tls_cert`, `api.tls_key` (go2rtc's names; PEM text or
+  a path as go2rtc reads them): a rustls `ServerConfig` (the TLS crate the
+  client side already uses; no new dependency in the release build) serves
+  the router unchanged, so the API, the pages, WHEP, `wss`, MP4, MJPEG, HLS
+  and DASH are all over TLS. HTTP/1.1 only (the API speaks nothing else);
+  TLS 1.2 and 1.3. Everything bounded as the plain listener: 256 connections,
+  128 an address, 75 s idle, 10 s for a request's head, and a handshake of at
+  most 10 s from the connection's first byte, made by the connection's own
+  first read so that a stalled client holds its own slots and nobody else's.
+  The login cookie is `Secure` on it with no proxy header. A certificate or a
+  key that cannot be taken, a key of another certificate, a chain over 16
+  certificates, a file over 256 KiB, or a TLS listener without both keys
+  **stops the start** with a message naming the key at fault
+  (`api.tls_key`, `api.tls_cert`, both for a mismatch) and quoting neither,
+  where go2rtc logs and runs with no HTTPS. An empty `api.listen` beside
+  `api.tls_listen` or `api.unix_listen` serves no plain port, as go2rtc does.
+- `rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key` (MediaMTX's
+  `rtspsAddress`, `serverCert`, `serverKey`; go2rtc has no RTSPS server): a
+  second listener on the same readers, authentication, queue budgets and
+  bounds (the two listeners share the total and the per-address bound).
+- `api.unix_listen` (go2rtc's): a Unix socket serving the same router (not on
+  Windows, where it is warned about). Unlike go2rtc's unlink of any path, only
+  a socket is replaced; a file or a directory is never removed. The
+  credentials apply as on TCP: oxrtc has no trusted socket. The peer has no
+  address: the total bounds it.
+- `api.base_path` (go2rtc's): every route and page under the prefix, none
+  outside it (`404`); the prefix alone is redirected to itself with a slash
+  (the pages' links are relative); the prefix is taken off the request before
+  routing, so the router is the same with or without one. The WHEP `Location`
+  carries it after the proxy's own `X-Forwarded-Prefix` (D52).
+- `api.trusted_proxies` and `rtsp.trusted_proxies` (MediaMTX's names; an
+  address or a network, 64 at most, empty by default). API: from a listed
+  peer the client is the right-most entry of `X-Forwarded-For` (then
+  `Forwarded`, then `X-Real-IP`) that is not itself listed, over at most 32
+  hops, and from any other peer the headers are never read. The client's
+  address then is the one every per-address bound (WebRTC, HLS, MP4,
+  WebSocket, failed logins), the consumer listing (`remote_addr`, port 0, the
+  port being unknown) and the log see. A trusted proxy's own connections are
+  counted in the total of the listener alone. RTSP: a listed peer writes the
+  PROXY protocol, version 1 or 2, within 5 s; the client it names takes the
+  per-address slot and is the address the log, the listing and
+  `rtsp.local_auth` see; a listed peer that sends none or a bad one is
+  closed, and a peer that is not listed is never read for one (the same
+  bytes are no RTSP request).
+
+**Not done**: TLS on the WebRTC listener's TCP port (ICE-TCP is DTLS-SRTP
+inside), RTMPS (the RTMP lane's), client certificates (mTLS), `turns:` (R43),
+a reload of a certificate without a restart (`POST /api/restart` reads the
+file again, certificate included), PROXY protocol on the API, `X-Forwarded-Proto`
+trust (the TLS listener knows it is TLS; behind a proxy the existing
+`X-Forwarded-Proto` reading for the login cookie is unchanged).
+
+**Proven by** `crates/api/tests/edge_tls.rs`, `edge_unix.rs`,
+`edge_base_path.rs`, `edge_proxies.rs`, `crates/rtsp-server/tests/rtsps.rs`,
+`crates/net` unit tests (`server_tls_tests.rs`, `trusted_tests.rs`,
+`proxy_protocol_tests.rs`, `fuzzing_tests.rs`), `apps/oxrtc/tests/edge.rs`
+(through the application's own start), and the fuzz targets `proxy_header`
+and `forwarded_headers`. The proof on the real path is below.
+
 ## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
 
 go2rtc 1.9.15 (`internal/app/app.go`, measured on the binary: `-h` prints its
@@ -5233,3 +5313,103 @@ virtual time, including the conformance suite on `FakeSpeaker`),
 `apps/oxrtc/tests/docs_configuration.rs` (every key documented with the
 core's own default). Not proven here, by design: a real speaker, which is
 F12A3's.
+
+## D65 - The audio player: what a request may play, and how FFmpeg is run to play it (2026-12-01)
+
+F12 (two-way audio) has a half that needs no speaker protocol: a sound is made
+on the server and played on a camera. go2rtc does it with `POST /api/ffmpeg`
+and `POST /api/streams?dst=&src=`; MediaMTX has nothing of the kind (no
+playback to a camera, no backchannel: its RTSP client sets up only the media
+that are not back channels, `internal/staticsources/rtsp/source.go`). This
+step (F12C1) is the player under those routes: `AudioPlayer::play(PlayInput,
+PlayLimits, CancellationToken) -> PlayStream` of 20 ms frames of PCM (S16LE,
+mono, the speaker's rate, 8 to 48 kHz) in `crates/ffmpeg/src/play*.rs`, and
+the trait `AudioPlayback` the API uses (`crates/api/src/playback.rs`),
+which the binary implements over it (`Playback` in
+`apps/oxrtc/src/backends.rs`). The routes, the configuration keys and the
+speaker are F12C2 and F12A.
+
+**What go2rtc 1.9.15 does** (`internal/ffmpeg/ffmpeg.go`, `api.go`; measured
+on the binary below). `file=`, `live=` and `text=` become
+`ffmpeg:<input>#audio=auto[#input=file]`; the input is pasted into a command
+line from a template (`-re -i {input}` for a file, `-fflags nobuffer -flags
+low_delay -i {input}` for http, rtmp, a stream that is not a file, with the
+`-hide_banner` of its global template). There is no policy on what the
+input names: every protocol and every path FFmpeg opens is opened, so
+anyone who reaches `/api/ffmpeg` or `/api/streams` reads any file of the
+host and any URL of its network, and a playlist or a concat script that the
+input names reads more (no `-protocol_whitelist`).
+
+**What oxrtc does.**
+
+1. *One checked input, one argument.* `PlayInput::classify` is the only way to
+   a `PlayInput`: a URL of `http`, `https`, `rtsp` or `rtsps`, or a
+   local file inside `talk.media_dirs` (F12C2's key: the policy is passed in,
+   empty by default so that a local path is refused naming the key, where go2rtc
+   reads any). Every other protocol is refused by name (`file:`, `concat:`,
+   `pipe:`, `data:`, `subfile`, `lavfi`, `udp:`, `tcp:`, `async:`,
+   `crypto:`...), a control character, more than 4096 bytes, an authority
+   with a space, a backslash or a quote too. A file is canonicalised (no
+   `..`, no link out of the directory, a regular file) and FFmpeg is given
+   its absolute path, so a name that looks like an option, a pattern or a
+   protocol (`-i.wav`, `%03d.wav`, `pipe:0.wav`) reaches it as the path
+   it is. `talk.allow_urls` and `talk.allow_private_urls` (loopback, private,
+   link-local, the cloud metadata address, shared and reserved ranges, in every
+   spelling the resolver reads: `2130706433`, `0x7f.1`, `0177.0.0.1`,
+   `[::ffff:7f00:1]`, a name of one label, `.local`, `.internal`) are
+   policy fields as well; the authority is read as FFmpeg's `av_url_split` reads
+   it (it ends at `/` or `?`, **not** at `#`, so `http://example.com#@127.0.0.1/`
+   reaches 127.0.0.1: the first draft of the check read it as example.com and is
+   a test now). A host that resolves to a private address through a public
+   name, and a redirect to one, are not seen: THREAT_MODEL.md says so.
+2. *A fixed command line.* `-hide_banner -nostdin -nostats -v error [-re |
+   -fflags nobuffer -flags low_delay -probesize 32768 -analyzeduration 500000]
+   [-stream_loop -1] [-rtsp_transport tcp] -protocol_whitelist <list> -i <input>
+   -vn -sn -dn -map 0:a:0 [-af volume=V] -ac 1 -ar N -t <max> -f s16le pipe:1`,
+   the whitelist `file` for a local file and `http,https,tcp,tls,crypto,rtp,udp,rtsp`
+   for a URL (a playlist read from one cannot name a local file, a playlist
+   of the other cannot name a URL: both shown on the real FFmpeg). The only
+   text from outside is the input; every other word is the player's own or a
+   number it wrote.
+3. *A clock.* A file, or a URL that is a file (`-re`, go2rtc's
+   `#input=file`), is handed out frame by frame on the clock, the first
+   frame at once, a stall not made up in a burst; the sound has no more than
+   a few frames in front of its reader (`FRAME` 20 ms, a queue of 8). A
+   live input (another stream of this server over `rtsp://`, no `-re`) is not
+   held to a clock at all: FFmpeg's start and its probe leave a backlog that a clock
+   would play late for good, so its frames go out as they are made into a ring
+   of `backlog` (200 ms), and a reader that is behind loses the oldest
+   (counted: `PlayStream::dropped`), never the newest and never the line.
+4. *Bounded.* One FFmpeg a sound counted in `ffmpeg.max_processes` (the
+   sources' cap: `FfmpegFactory::audio_player`; `Busy` when it is reached),
+   `-t` the duration (100 ms to 24 h) and a byte cap of that duration at the
+   output rate plus a second, a start timeout (20 s) and an idle timeout (10
+   s), stderr drained and redacted into the error, confined as the other
+   drivers (Landlock on Linux with the one file added to what it may read,
+   a job object on Windows), killed on cancel or drop (the loop stops reading
+   and `kill`s the process and what it started, waits one second at most).
+5. *No process for a WAV.* A WAV of 16-bit PCM, A-law or mu-law that oxrtc
+   reads itself (`ffmpeg.native_audio`, W5) is played with no FFmpeg: the
+   same frames on the same clock (a missing `ffmpeg.bin` is no obstacle).
+
+**Why the same or better than go2rtc.** The same inputs play (files, http and
+rtsp, a stream of this server), at the same rate, with the same flags where the
+flags are a go2rtc choice (`-re` and the low-delay pair); better: no read of a
+file or a network that the operator did not name, a bounded process count, an
+input that cannot become an option, a cancel that leaves no FFmpeg (also
+through Chocolatey's launcher, whose own death alone would leave the real one),
+a secret kept out of every error, and a live input that is not delayed by the
+probe.
+
+**Proof** is in the commit that brought this record and in ROADMAP's F12C1
+line: the real FFmpeg 8.0.1 plays MP3, M4A, Ogg Opus, FLAC and WAV (8, 44.1,
+48 kHz, mono and stereo) to their duration and tone, an HTTP file with and
+without Range, 30 s in 30 s (see ROADMAP for the five runs), a live HTTP input
+and the sound of another stream of this server, a cancel and a drop that leave
+no FFmpeg (also through Chocolatey's launcher), hostile names, playlists and
+concat scripts, a sound that does not end, a source that goes silent, the
+process cap; the fuzz target `play_input` and its proptest twin.
+
+Changes if: F12C2 finds a request shape this record's input check cannot
+express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
+another rate (they are asked for it).

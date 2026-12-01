@@ -81,6 +81,25 @@ class RunOrder(unittest.TestCase):
     def test_abba(self):
         self.assertEqual([n for _, n in schedule(["a", "b"], 4, "abba")], list("abbaabba"))
 
+    def test_a_block_of_repetitions_is_the_slice_of_the_whole_session(self):
+        whole = schedule(["a", "b", "c"], 6, "abba")
+        blocks = schedule(["a", "b", "c"], 6, "abba", 1, 2) + schedule(["a", "b", "c"], 6, "abba", 3, 4) \
+            + schedule(["a", "b", "c"], 6, "abba", 5)
+        self.assertEqual(blocks, whole)
+        self.assertEqual(schedule(["a", "b"], 6, "abba", 3, 4), [(2, "a"), (2, "b"), (3, "b"), (3, "a")])
+        self.assertEqual(schedule(["a", "b"], 2, "abba", 3), [])
+
+
+class BrokenSetUp(unittest.TestCase):
+    def test_a_session_ends_after_n_errors_in_a_row_and_never_with_the_limit_off(self):
+        from run import broken
+
+        self.assertFalse(broken(["error"] * 9, 0))
+        self.assertFalse(broken(["ok", "error", "error"], 3))
+        self.assertTrue(broken(["ok", "error", "error", "error"], 3))
+        self.assertFalse(broken(["error", "error", "ok", "error"], 2))
+        self.assertTrue(broken(["error", "error"], 2))
+
 
 class Faults(unittest.TestCase):
     """The fault thread never restarts a publisher outside the measured window."""
@@ -112,7 +131,7 @@ class Scenarios(unittest.TestCase):
     def test_every_benchmarks_id_has_a_valid_file(self):
         ids = {"B01", "B02", "B03", "B04", "B05", "B06", "B07", "L01", "L02", "L03",
                "R01", "R02", "R03", "S01", "X01", "RC1", "RC2", "RC3", "RC4", "RC5",
-               "H01", "H02", "H03", "M01", "M02", "J01", "J02", "O01", "O02", "O03"}
+               "H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03"}
         self.assertEqual(set(scenario.all_ids()), ids)
         for sid in ids:
             scenario.load(sid)

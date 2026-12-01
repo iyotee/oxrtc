@@ -42,6 +42,8 @@ thiserror = "2"
 sysinfo = { version = "0.30.13", default-features = false }
 
 [dev-dependencies]
+# A certificate and a TLS client for the HTTPS and RTSPS tests (D62).
+oxrtc-net = { workspace = true, features = ["testing"] }
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util"] }
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 base64 = "0.22"

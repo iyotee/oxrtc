@@ -38,9 +38,9 @@ use oxrtc_mp4::HevcEntry;
 use tokio::time::Instant;
 
 use crate::ApiState;
+use crate::counted::PeerAddr;
 use crate::fmp4::muxer::Out;
 use crate::fmp4::{Feed, Step, Wish};
-use crate::listener::PeerAddr;
 use crate::routes::{Fail, Query, Reply, text};
 use crate::slots::{Slot, Slots};
 use crate::unread::{Ignored, Route, mp4_not_done, whole};
@@ -189,8 +189,14 @@ pub fn disposition(filename: &str) -> HeaderValue {
 pub(crate) fn remote(extensions: &Extensions) -> Option<SocketAddr> {
     extensions
         .get::<ConnectInfo<PeerAddr>>()
-        .map(|c| c.0.0)
+        .and_then(|c| c.0.addr)
         .or_else(|| extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0))
+}
+
+/// Whether the request came over a TLS connection of this server
+/// (`api.tls_listen`).
+pub(crate) fn is_tls(extensions: &Extensions) -> bool {
+    extensions.get::<ConnectInfo<PeerAddr>>().is_some_and(|c| c.0.tls)
 }
 
 /// What both routes read from their request.

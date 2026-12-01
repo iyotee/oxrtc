@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tables  # noqa: E402
 from tables import CONTENDERS, HIGH, INFO, LOW, Row, run_error  # noqa: E402
 
-FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "J01", "J02", "O01", "O02", "O03")
+FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03")
 
 
 def _mean(values):
@@ -108,6 +108,19 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         add("H03", "segments each reader received", "segments", INFO, 1, getter(lambda f, r: f["segments_per_reader"]))
         add("H03", "bytes each reader received", "MiB", INFO, 2, getter(lambda f, r: f["mb_per_reader"]))
         add("H03", "first segment (mean of the readers)", "ms", INFO, 0, getter(lambda f, r: _mean(f["first_segment_ms"])))
+    if "M03" in syn:
+        for sound, title in (("flac", "A-law made FLAC"), ("opus", "Opus")):
+            def starts(f, sound=sound):
+                return [r.get("first_picture_ms") for r in f["readers"] if r.get("sound") == sound]
+
+            add("M03", f"MSE cold, H.264 with {title}: first picture (mean)", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: _mean(starts(f))))
+            add("M03", f"MSE cold, H.264 with {title}: first picture (P95)", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: _p95(starts(f))))
+            add("M03", f"MSE cold, H.264 with {title}: the slowest start", "ms", LOW, 0,
+                getter(lambda f, r, starts=starts: max(v for v in starts(f) if v is not None)))
+        add("M03", "MSE cold: readers without a picture (of 20)", "readers", LOW, 1,
+            getter(lambda f, r: sum(1 for x in f["readers"] if x.get("first_picture_ms") is None)))
     for sid in ("M01", "M02"):
         if sid not in syn:
             continue
