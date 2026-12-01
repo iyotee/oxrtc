@@ -2,8 +2,23 @@
 
 oxrtc reads one YAML file, named on the command line:
 
-    oxrtc -config oxrtc.yaml        # go2rtc's flag; --config, -config=FILE and --config=FILE work too
-    oxrtc --version                 # "oxrtc version 0.2.0 linux/arm64", go2rtc's line with this name
+    oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
+    oxrtc                           # no flag: oxrtc.yaml, else go2rtc.yaml, of the working directory
+    oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
+    oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
+    oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
+
+`-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
+starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
+keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
+key by key, anything else, lists included, replaced by the later one) and read
+as one document; the first file is the one `/api/config` and the streams routes
+read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+well) reads the file as a start would - a key that is wrong names itself and
+never its value, the API must have a credential or `allow_unauthenticated`,
+the three `listen` values must be addresses - and prints `configuration file is
+valid` (exit 0) or the first error on standard error (exit 1). A usage error,
+and no `-c` with neither default file present, exit 2.
 
 The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
 as far as its keys are listed here, and go2rtc, which ignores keys it does not

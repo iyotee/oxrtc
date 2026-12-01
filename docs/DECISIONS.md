@@ -4982,6 +4982,46 @@ keyframe, as go2rtc does. A camera that sends no keyframe after the request
 is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
 `the_next_keyframe_is_waited_for_at_most_its_bound`).
 
+## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
+
+go2rtc 1.9.15 (`internal/app/app.go`, measured on the binary: `-h` prints its
+three flags and exits 0, `-v` and `--version` print `go2rtc version 1.9.15
+(7c05066) windows/amd64`) takes `-c`/`--config` any number of times - a file, a
+text starting with `{` as YAML or JSON, or `key.sub=value` - `-d`/`--daemon` and
+`-v`/`--version`, and with no `-c` reads `go2rtc.yaml` of the working
+directory, running with defaults when it is not there. MediaMTX 1.21.3 takes
+one file or none (`mediamtx.yml` beside the binary or in the working
+directory, else its built-in defaults), and `--validate-conf <file>`, measured:
+it prints `configuration file: <path>` and `configuration file is valid` with
+exit 0, or `ERR: <the error>` with exit 1 and starts nothing. It has no daemon
+mode and has a self-upgrade (`--upgrade`), which needs signed releases and is
+out (P8).
+
+**Decision.** oxrtc takes every flag go2rtc takes, spelled as Go's `flag`
+package takes them (`-c`, `--c`, `-config`, `--config`, a space or `=`), and
+`-h`/`--help`. `-c` is read up to 16 times (everything is bounded): the
+pieces are merged in order as `PATCH /api/config` merges (D48), so that
+`-c oxrtc.yaml -c log.level=debug` is oxrtc.yaml with the log at debug, and a
+`key.sub=value` has 2 to 8 keys. An inline text and a value are never shown
+by a `Debug` of the configuration's pieces, nor an error (the error names the
+key). The first file is the one `GET /api` reports, `/api/config` reads and
+the writers (`PUT /api/streams`, D48) edit. With no `-c`, the working
+directory's `oxrtc.yaml` is read, else `go2rtc.yaml` (go2rtc's file, so that an
+installation moved from it needs no flag - the owner's openIVR names its file
+and is unchanged); with neither, oxrtc cannot start as go2rtc does (an API
+with no credential is refused, D7) and says so with exit 2. `--check <file>`
+(also `--validate-conf`) reads the file as a start would, the same parser and
+checks `POST /api/config?check` uses, plus the three listen addresses, and
+says `configuration file is valid` (exit 0) or the first error on standard
+error (exit 1), the key and never the value. `-d` follows go2rtc (it starts
+itself again and exits, printing `Running in daemon mode with PID: N`; on
+Windows its `Daemon mode is not supported on Windows`, exit 1) with one
+change: the new process carries a marker, so that a parent that is not
+process 1 (a user session's manager, a container's init) cannot loop - go2rtc's
+test on the parent's number alone would start itself again for ever there.
+Self-upgrade stays out, with no verdict row to lose: MediaMTX's needs a signing
+key oxrtc's releases do not have yet.
+
 ## D61 - How the bench reads and judges five rows it had wrong or left open (2026-12-01)
 
 Bench round 2 ended with rows lost, tied behind or without a verdict that

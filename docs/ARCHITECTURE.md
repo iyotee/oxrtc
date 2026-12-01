@@ -815,6 +815,15 @@ down, loads the file again and starts a new `App` in the same process (from
 the configuration that ran before when the file's cannot start: a port another
 program holds); an exit shuts it down and returns the code.
 
+The command line (`apps/oxrtc/src/cli.rs`, D63) is go2rtc's: `-c` any number
+of times (at most 16) makes a list of `config::Layer`s - a file, an inline
+YAML or JSON text, a `key.sub=value` - which `config::load_layers` merges as
+`PATCH /api/config` merges and reads as one document (`config/layers.rs`; one
+file is read as it is); `main.rs` looks for `oxrtc.yaml`, then `go2rtc.yaml`,
+when there is none and the first file is the one `Launch.config_path` names.
+`--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
+and the listen addresses); `-d` is `daemon.rs`.
+
 The viewer routes go2rtc resolves with `GetOrPatch` (`/api/ws`,
 `/api/frame.jpeg`, `/api/stream.mp4`) read their `src` through
 `streams::get_or_patch` (`Query::stream_or_patch`, `ws::conn::Context::stream`):
