@@ -304,6 +304,10 @@ pub struct WebRtcSection {
     /// that much sooner (D30); `0` dates both when they arrived; `None` is
     /// the server's default.
     pub sound_lag_ms: Option<u64>,
+    /// `webrtc.allow_microphone` (oxrtc only): `true` (the default) lets a
+    /// page's microphone line be answered when the stream has a speaker it can
+    /// reach; `false` refuses the line with a reason, whatever the speaker.
+    pub allow_microphone: bool,
 }
 
 impl Default for WebRtcSection {
@@ -318,6 +322,7 @@ impl Default for WebRtcSection {
             lip_sync: true,
             max_sound_late_ms: None,
             sound_lag_ms: None,
+            allow_microphone: true,
         }
     }
 }

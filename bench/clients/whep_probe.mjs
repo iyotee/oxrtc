@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const from = process.env.OXRTC_PLAYWRIGHT_FROM || join(here, '..', '..', '..', 'openIVR', 'frontend', 'package.json')
 const require = createRequire(from)
-const { chromium } = require('playwright')
+const { chromium, firefox } = require('playwright')
 
 const [jobPath, outPath] = process.argv.slice(2)
 const job = JSON.parse(readFileSync(jobPath, 'utf8'))
@@ -335,26 +335,39 @@ const pageMain = async job => {
   return true
 }
 
-const channel = job.channel === 'chromium' ? undefined : job.channel || 'msedge'
-const browser = await chromium.launch({
-  channel,
-  headless: true,
-  // The servers' APIs listen on 127.0.0.1 only and every answer offers a
-  // 127.0.0.1 candidate. Chromium does not gather loopback candidates by
-  // default and hides its host addresses behind mDNS names: these two
-  // switches let it offer real host candidates, loopback included.
-  args: [
-    '--autoplay-policy=no-user-gesture-required',
-    '--allow-loopback-in-peer-connection',
-    '--disable-features=WebRtcHideLocalIpsWithMdns',
-    '--use-fake-ui-for-media-stream',
-    '--use-fake-device-for-media-stream',
-  ],
-})
+const isFirefox = job.channel === 'firefox'
+const channel = isFirefox || job.channel === 'chromium' ? undefined : job.channel || 'msedge'
+// The servers' APIs listen on 127.0.0.1 only and every answer offers a
+// 127.0.0.1 candidate. Chromium does not gather loopback candidates by
+// default and hides its host addresses behind mDNS names: these two
+// switches let it offer real host candidates, loopback included. Firefox has
+// the same two as preferences (media.peerconnection.ice.loopback, and its
+// address obfuscation off) and plays media with no gesture by its own pref.
+const browser = isFirefox
+  ? await firefox.launch({
+    headless: true,
+    firefoxUserPrefs: {
+      'media.peerconnection.ice.loopback': true,
+      'media.peerconnection.ice.obfuscate_host_addresses': false,
+      'media.autoplay.default': 0,
+      'media.autoplay.blocking_policy': 0,
+    },
+  })
+  : await chromium.launch({
+    channel,
+    headless: true,
+    args: [
+      '--autoplay-policy=no-user-gesture-required',
+      '--allow-loopback-in-peer-connection',
+      '--disable-features=WebRtcHideLocalIpsWithMdns',
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+    ],
+  })
 let output = { error: null }
 try {
   const viewport = job.tileWidth ? { width: 1920, height: 1080 } : { width: 1280, height: 720 }
-  const context = await browser.newContext({ viewport, permissions: ['camera'] })
+  const context = await browser.newContext(isFirefox ? { viewport } : { viewport, permissions: ['camera'] })
   const page = await context.newPage()
   const consoleErrors = []
   page.on('console', m => {
@@ -373,7 +386,7 @@ try {
   const left = job.seconds * 1000 - (Date.now() - launchedAt)
   if (left > 0) await page.waitForTimeout(left)
   const data = await page.evaluate(() => (window.__benchStop ? window.__benchStop() : null))
-  output = { ...output, ...data, launchedAt, seconds: job.seconds, channel: channel || 'chromium',
+  output = { ...output, ...data, launchedAt, seconds: job.seconds, channel: isFirefox ? 'firefox' : channel || 'chromium',
     ua: await page.evaluate(() => navigator.userAgent), consoleErrors }
 } catch (e) {
   output.error = String(e).slice(0, 500)

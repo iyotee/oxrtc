@@ -72,6 +72,17 @@ class Server:
     def __post_init__(self) -> None:
         """Hook for subclasses (credentials); the dataclass __init__ calls it."""
 
+    #: Why X01 has no attack on a listener this server does not have (hostile_listeners says None).
+    hostile_unsupported: ClassVar[dict[str, str]] = {}
+
+    def hostile_listeners(self) -> dict[str, int | None]:
+        """The TCP listeners X01 aims at: `http` (the one a WHEP offer is POSTed to), `rtsp`, `ice_tcp` (None: none)."""
+        return {"http": self.api_port, "rtsp": self.rtsp_port, "ice_tcp": None}
+
+    def ws_path(self, stream: str) -> str | None:
+        """The WebSocket route a page plays `stream` through, or None when the server has no WebSocket."""
+        return None
+
     # -- facts -------------------------------------------------------------
     @classmethod
     def binary_path(cls) -> str | None:

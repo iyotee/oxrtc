@@ -48,7 +48,7 @@ STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family"}
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
-FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm"}
+FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile"}
 LAYOUTS = {"plain", "openivr", "real"}
 SUFFIXES = {"", "_rec", "_src"}
 AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}

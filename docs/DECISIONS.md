@@ -5471,6 +5471,96 @@ paths are checked rather than hoped away.
   the same bundle against another identity is refused; `sha256sum -c
   SHA256SUMS` over the 25 assets passes; `gh attestation verify` exits 0.
 
+## D68 - A page's microphone: the line is answered when it can reach a speaker, in one codec, and told why when it cannot (2026-12-01)
+
+F12B1: the browser's microphone as the WebRTC side of two-way audio (the
+reading side of D66's contract). go2rtc 1.9.15 is the whole reference.
+Measured on its binary (2026-12-01, headless Edge 158 with a fake capture
+device, `POST /api/webrtc?src=` with the offer go2rtc's own page makes: the
+microphone first, `addTransceiver(track, {direction: 'sendonly'})`, then a
+receiving video line and a receiving audio line; the stream a synthetic
+camera of H.264 and Opus, once with a second source that is a speaker
+(`exec:ffmpeg ... #backchannel=1#audio=alaw/8000`), once without):
+
+- *with a speaker*: the microphone's line is answered `a=recvonly` listing
+  **the speaker's codec alone** (`PCMA/8000`), though Edge listed Opus, G.722,
+  PCMU and PCMA; the viewer's audio line keeps Opus, PCMU and PCMA. go2rtc does
+  no transcoding: the browser must send what the camera takes (D66);
+- *with no speaker*: the line is **still answered** `a=recvonly`, with the
+  viewer's audio codecs (Opus, PCMU, PCMA), and what the page sends is dropped
+  without a word: the page cannot tell a microphone that reaches nothing from
+  one that works;
+- the answer's candidates are server-reflexive and host ones, go2rtc is not
+  ICE-lite, so a connection needs the browser's own candidates trickled
+  (headless Edge hides them behind mDNS): go2rtc's own page does that through
+  its WebSocket; the capture file of the speaker was therefore not written in
+  this measurement, and the delay from the microphone to the speaker is TW02's
+  (F12D3), not this entry's.
+
+MediaMTX 1.21.3 (the same page, `POST /cam/whep`, a path fed by FFmpeg): the
+microphone's line is answered `a=recvonly` listing Opus (the viewer's lines are
+`sendonly` with the stream id `mediamtx`), like go2rtc's with no speaker, and
+what the page sends is read by nothing: its WHEP reader only adds outbound
+tracks, the code that gathers inbound ones
+(`protocols/webrtc/peer_connection.go` `GatherInboundTracks`, whose `OnTrack`
+is set up in the publisher's offer) serves WHIP, which publishes. It has no
+two-way audio (D66), so every row of this gap is "feature absent" for it.
+
+**Decision.**
+
+1. *One microphone line, never part of the viewer's stream.* The first audio
+   line of an offer that only sends is the microphone; every other line that
+   only sends (a second microphone, a camera's picture) is refused (port 0,
+   out of the `BUNDLE` group, in the offer's text before str0m reads it:
+   str0m keeps one codec list for the session and cannot refuse a line by
+   choice). An audio line that sends and receives (a page that used
+   `addTrack`) is the viewer's own, and carries the microphone when no line
+   only sends. The answer's microphone line is `recvonly` and names no stream
+   (`without_msid`): the session's one `MediaStream` (W1, D30) holds the
+   viewer's lines alone.
+2. *The line is answered only when it can reach a speaker, and the page is
+   told why when it cannot.* The answer waits (5 s at most, beside the
+   viewer's own subscription, not after it) for `Stream::talk_formats`: a
+   stream with no speaker, a speaker that cannot be reached, a refused login,
+   a speaker that takes nothing the page sends and that the hub's adapter
+   cannot turn it into, `webrtc.allow_microphone: false`: the line is refused
+   with the reason (`MicOutcome::Refused`, the log at info once a session, and
+   the `talk` message of `/api/ws` in F12B2), where go2rtc answers it and
+   drops the sound. A page that sends a microphone to a camera with no speaker
+   now hears `unavailable: no speaker: ...`; with go2rtc it hears nothing. An
+   offer that is only a microphone (no line to receive) is answered whole when
+   it can talk and refused whole when it cannot (`streams: <reason>`).
+3. *The codec: the speaker's own G.711 passes through, anything else goes
+   through the adapter, and the answer lists that one codec.* In the
+   speaker's order of preference, the first format the page's line can send as
+   it is (PCMA or PCMU at 8 kHz, or Opus when the speaker takes Opus with the
+   same channels): no codec work at all, go2rtc's behaviour and its answer;
+   else, Opus first, the first codec `TalkAdapter::accepts` turns into the
+   speaker's first format it can, which a camera that takes only AAC or L16
+   gets from this server and not from go2rtc ("codecs not matched"). The
+   microphone's line in the answer lists that codec alone (`only_codec`), so
+   the browser sends it and not its default Opus. G.722 is read (and named in
+   a refusal) and not taken: the core has no G.722 input yet.
+4. *The speaker is opened at the first packet and let go within a second of
+   the session's end.* A page that opens a microphone and never speaks takes
+   no speaker; the line is the session's own task (`mic.rs`) and ends with
+   the session's token or the loss of the session's sender. Packets that
+   arrive while the speaker is opened wait in 25 slots (500 ms of 20 ms
+   packets), the newest beyond them dropped and counted.
+5. *Bounded* (THREAT_MODEL.md): a payload of at most 1200 bytes, at most
+   twice real time with a burst of a second (the sound's own duration: the
+   Opus table of contents, 8 bytes to the millisecond for G.711), an Opus
+   packet that states no duration within 120 ms is malformed, the line's clock
+   counts from the first packet and continues from the last packet's end when
+   the page's clock jumps by more than 10 s or steps back (a replaced track);
+   one microphone line a session.
+6. *The shared parts*: WHEP (`POST /api/webrtc`) and `/api/ws` answer through
+   `WebRtcServer::answer_resource` (D43), so both get it; the answer carries
+   `Answered::mic` (`Accepted` with the codec and a watch of the line's
+   state, or `Refused` with the reason) for the `talk` messages and the
+   listings of F12B2. The key `webrtc.allow_microphone` (default true)
+   switches it off for every page.
+
 ## D65 - The audio player: what a request may play, and how FFmpeg is run to play it (2026-12-01)
 
 F12 (two-way audio) has a half that needs no speaker protocol: a sound is made

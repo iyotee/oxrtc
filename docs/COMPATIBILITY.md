@@ -723,6 +723,33 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   session that connects more than 2 s after its offer resumes from the same
   cache rather than at the camera's next keyframe.
 
+### A page's microphone (M6 F12B1, D68)
+
+A page that sends its microphone (go2rtc's `video+audio+microphone` option, the
+WebRTC Camera card's `media: video,audio,microphone`) adds an audio line it only
+sends on beside the lines it receives. Over `POST /api/webrtc` and `/api/ws`
+alike (one function, D43):
+
+| What the offer has | go2rtc 1.9.15 (measured) | oxrtc |
+|---|---|---|
+| a microphone line, the stream has a speaker that takes G.711 | `a=recvonly`, the speaker's codec alone (`PCMA/8000`) | the same: `a=recvonly`, that codec alone, the sound passed through untouched |
+| a microphone line of Opus, a speaker that takes only another format | "codecs not matched" (the browser must send the speaker's own) | `a=recvonly` with Opus, turned into the speaker's format by the hub's adapter (F12A2); with no adapter, refused with the reason |
+| a microphone line, the stream has **no** speaker | `a=recvonly` with the viewer's codecs, the sound dropped silently | port 0 (refused) and the reason: `no speaker: ...` (the log, `MicOutcome::Refused`, the `talk` message in F12B2) |
+| a microphone line, `webrtc.allow_microphone: false` | not a go2rtc setting | port 0 and `microphones are switched off (webrtc.allow_microphone)` |
+| a second line that only sends, or a camera's picture | not measured | port 0, out of the `BUNDLE` group; the first microphone is taken |
+| a microphone alone, no line to receive | not measured | answered with the microphone alone when it can talk, refused whole (`streams: <reason>`) when it cannot |
+| an audio line that sends and receives | not measured | the viewer's own line; it carries the microphone when no line only sends |
+
+The microphone's line in the answer names no stream: the session's one
+`MediaStream` holds the viewer's picture and sound (W1). Offers read: Edge 158
+as go2rtc's page makes it (kept as `crates/webrtc/tests/data/edge-mic-offer.sdp`),
+and offers shaped as Firefox (Opus as 109, G.722, telephone-event) and Safari
+(ISAC, comfort noise) write them; only Edge's behaviour is proven on a real
+browser (F12B3 adds the page's own proof), Firefox and Safari by the offers
+alone. The sound reaches the speaker at the first packet (a page that only
+opens its microphone holds no speaker) and the speaker is let go within a
+second of the session's end.
+
 ## WebSocket API (`GET /api/ws?src=<stream>`, D39, D40)
 
 go2rtc's WebSocket API (its `internal/api/ws/README.md`), the signalling Home

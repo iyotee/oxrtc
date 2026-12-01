@@ -71,6 +71,7 @@ const sampler = () => {
   }
 }
 
+let realUa = null
 const period = (spec) => 4096 * spec.frame_ms
 const wrap = (d, p) => { let x = ((d % p) + p) % p; if (x > p / 2) x -= p; return x }
 const pct = (a, q) => a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(q * (a.length - 1)))]) : null
@@ -78,7 +79,10 @@ const pct = (a, q) => a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(
 async function play(browser, spec) {
   const server = await serve(spec, { lib, www: spec.kind === 'player' ? www : null, pages: { '/__probe__.html': PAGE } })
   const origin = 'http://127.0.0.1:' + server.address().port
-  const ctx = await browser.newContext()
+  // A headless Chromium names itself "HeadlessChrome/n", which go2rtc's Safari test (" Safari/" without " Chrome/")
+  // takes for Safari and answers stream.mp4 with a redirect to HLS, which Edge cannot play: the probe presents
+  // the UA of the same browser headed, as a person's browser sends it.
+  const ctx = await browser.newContext(realUa ? { userAgent: realUa } : {})
   const tab = await ctx.newPage()
   const out = { name: spec.name, kind: spec.kind, started_ms: Date.now() }
   try {
@@ -138,6 +142,7 @@ try {
   const type = job.channel === 'firefox' ? pw.firefox : pw.chromium
   browser = await type.launch(job.channel === 'firefox' ? { headless: true } : { channel: job.channel || 'msedge', headless: true })
   result.ua = await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua })()
+  if (result.ua.includes('HeadlessChrome/')) realUa = result.ua.replace('HeadlessChrome/', 'Chrome/')
   const waves = new Map()
   for (const p of job.plays) { if (!waves.has(p.wave ?? 0)) waves.set(p.wave ?? 0, []); waves.get(p.wave ?? 0).push(p) }
   for (const wave of [...waves.keys()].sort((a, b) => a - b)) {
