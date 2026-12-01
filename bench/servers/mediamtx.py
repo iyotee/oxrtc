@@ -35,6 +35,15 @@ equivalent of openIVR's streams through its own means, never go2rtc's:
   pixel count), sound to Opus (go2rtc's `ffmpeg:...#video=h264/live`).
 - there is no preload API: openIVR's hold of `camera_N_rec` is an RTSP reader.
 
+With `layout: openivr` (B07: ten synthetic H.265 cameras with A-law sound over RTSP, the
+streams openIVR's go2rtc_manager.py writes) MediaMTX gets the same four paths as
+for a real RTSP camera - `camera_N_src` native, `camera_N_rec` an FFmpeg copy of the
+video with the sound to Opus (`runOnDemand`), `camera_N` an FFmpeg H.264 transcode
+at 1080p's pixel budget with the sound to Opus (`runOnDemand`) - and `camera_N_sub`,
+the camera's substream, as a native `source:` path of its own (the AI's frame grabber
+reads it). Round 2 skipped MediaMTX in B07 ("cannot express the layout"); it can,
+with its own means, as RC1-RC5 already do.
+
 Every listener is pinned to a free 127.0.0.1 port (the WebRTC UDP port to a
 free port on every interface, as for go2rtc) and every protocol the bench does
 not use is off: MediaMTX's defaults (8554, 8000, 8189, 1935, 8888, 8890)
@@ -80,7 +89,7 @@ class Mediamtx(Server):
     tested = True
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
-    layouts = frozenset({"plain", "real"})
+    layouts = frozenset({"plain", "openivr", "real"})
 
     def _ffmpeg_publish(self, inputs: list[str], codec_args: list[str]) -> str:
         """An FFmpeg command line that reads `inputs` and publishes to its own MediaMTX path."""
@@ -90,7 +99,7 @@ class Mediamtx(Server):
         return " ".join(_quoted(arg) for arg in argv)
 
     def real_paths(self) -> dict[str, dict]:
-        """The paths of `layout: real`; see the module docstring."""
+        """The paths of `layout: real` and `layout: openivr`; see the module docstring."""
         # openIVR's live template (go2rtc's `#video=h264/live`): its encode and its
         # scale, which keeps the camera's own size up to 1080p's pixel count.
         live = shlex.split(self.live_template or LIVE_TEMPLATE)
@@ -103,6 +112,9 @@ class Mediamtx(Server):
             if url.startswith("rtsp"):
                 paths[src] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True,
                               "sourceOnDemandStartTimeout": START_TIMEOUT}
+                if self.layout == "openivr" and cam.sub_url:
+                    paths[f"{name}_sub"] = {"source": cam.sub_url.split("#", 1)[0], "rtspTransport": "tcp",
+                                            "sourceOnDemand": True, "sourceOnDemandStartTimeout": START_TIMEOUT}
             else:
                 # A short probe: a webcam sending one picture a second would otherwise
                 # make FFmpeg wait several pictures before it publishes the first.
@@ -143,7 +155,7 @@ class Mediamtx(Server):
         return paths
 
     def paths(self, wants: set[str]) -> dict[str, dict]:
-        if self.layout == "real":
+        if self.layout in ("real", "openivr"):
             return self.real_paths()
         ffmpeg = binary("ffmpeg") or "ffmpeg"
         paths: dict[str, dict] = {}

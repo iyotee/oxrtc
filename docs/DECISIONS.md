@@ -5075,3 +5075,15 @@ silent stops the session with an error that names it (exit code 2,
 the earlier behaviour for a session that wants it, knowingly. A camera that
 drops off the network during the session is still the existing
 `SetUnanswered` (that run is no repetition).
+
+**8. MediaMTX has a column in B07.** Round 2 skipped MediaMTX in B07 (34 rows
+across the two modes) with "cannot express the layout". It can: the four
+streams openIVR writes per camera are, for MediaMTX and with its own means
+(`bench/servers/mediamtx.py`, the recipe RC1 to RC5 already use for an RTSP
+camera), `camera_N_src` a native `source:` path on demand, `camera_N_sub` the
+substream the same way, `camera_N_rec` an FFmpeg `runOnDemand` that copies the
+video and encodes the sound to Opus, `camera_N` an FFmpeg `runOnDemand` that
+encodes H.264 at 1080p's pixel budget (openIVR's live template, at the bench's
+equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is an
+RTSP reader, since MediaMTX has no preload API (the reader costs it a real
+consumer, as the report has always said). Both modes of oxrtc run against it.
