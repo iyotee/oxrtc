@@ -17,6 +17,8 @@ oxrtc-core.workspace = true
 oxrtc-api = { path = "../../crates/api" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
 oxrtc-http-client = { path = "../../crates/http-client" }
+# A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
+oxrtc-mp4.workspace = true
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 oxrtc-webrtc = { path = "../../crates/webrtc" }

@@ -20,7 +20,7 @@ use str0m::media::MediaKind as RtcKind;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn fake_transcode(_stream: &str) -> String {
+fn fake_transcode(_stream: &str, _camera: Option<&TrackInfo>) -> String {
     "fake:transcode".to_owned()
 }
 

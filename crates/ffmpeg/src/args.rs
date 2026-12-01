@@ -181,7 +181,8 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
             return Err(invalid(format!("ffmpeg: #{key} is not supported")));
         }
     }
-    for key in ["video", "audio", "raw", "input", "width", "height", "timeout", "bitrate", "rotate", "query"] {
+    for key in ["video", "audio", "raw", "input", "width", "height", "timeout", "bitrate", "rotate", "query", "threads"]
+    {
         if query.all(key).iter().any(|v| v.is_empty()) {
             return Err(invalid(format!("ffmpeg: #{key} needs a value")));
         }
@@ -266,7 +267,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     }
     let output = if pipe { "output/mjpeg" } else { "output" };
     let output_args = split(templates.get(output).ok_or_else(|| invalid(format!("ffmpeg: no {output} template")))?)?;
-    let threads = crate::x264::threads_unless_said(&args, &output_args);
+    let count = query.first("threads").map(parse_threads).transpose()?;
+    let count = count.as_deref().unwrap_or(crate::x264::THREADS);
+    let threads = crate::x264::threads_unless_said_as(&args, &output_args, count);
     args.extend(threads);
     let output_start = args.len();
     args.extend(output_args);
@@ -436,6 +439,18 @@ fn parse_timeout(value: &str) -> Result<u32, SpecError> {
         .ok_or_else(|| invalid(format!("ffmpeg: #timeout must be 1 to {MAX_TIMEOUT_SECS} seconds")))
 }
 
+/// `#threads=N` (oxrtc only): x264's thread count when the templates say
+/// none, in place of D49's two.
+fn parse_threads(value: &str) -> Result<String, SpecError> {
+    let max = crate::x264::MAX_THREADS;
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=max).contains(n))
+        .map(|n| n.to_string())
+        .ok_or_else(|| invalid(format!("ffmpeg: #threads must be 1 to {max}")))
+}
+
 fn parse_dimension(value: &str) -> Result<String, SpecError> {
     value
         .parse::<i32>()
@@ -467,6 +482,9 @@ pub(crate) fn query_escape(text: &str) -> String {
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_picture_tests.rs"]
+mod picture_tests;
 #[cfg(test)]
 #[path = "args_tests.rs"]
 mod tests;

@@ -46,7 +46,7 @@ mod track;
 mod writer;
 
 pub use error::Mp4Error;
-pub use track::{codec_string, supported};
+pub use track::{codec_string, picture_size, supported};
 pub use writer::{Fragment, Fragmenting, HevcEntry, Options, Span, Writer};
 
 /// Most tracks in one writer.

@@ -115,7 +115,7 @@ async fn a_list_with_a_main10_entry_gets_the_main10_camera_s_h265() {
 /// What a page in a browser with no H.265 decoder lists (Firefox's MSE).
 const FIREFOX: &str = "avc1.640029,avc1.64002A,avc1.640033,mp4a.40.2,mp4a.40.5,flac,opus";
 
-fn transcode_of(_stream: &str) -> String {
+fn transcode_of(_stream: &str, _camera: Option<&oxrtc_core::TrackInfo>) -> String {
     "fake:transcode".to_owned()
 }
 

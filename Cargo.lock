@@ -1580,6 +1580,7 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-ffmpeg",
  "oxrtc-http-client",
+ "oxrtc-mp4",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-webrtc",

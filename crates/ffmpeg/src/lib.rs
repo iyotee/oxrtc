@@ -119,10 +119,20 @@ pub const DEFAULT_H265_TO_H264: bool = true;
 /// The source that encodes stream `stream`'s picture in H.264 for such a
 /// reader, through the `h264` template (an operator's `ffmpeg.h264`
 /// replaces go2rtc's, as for any source that names it); the core makes it a
-/// derived stream of `stream` (`oxrtc_core::h264_transcode`).
+/// derived stream of `stream` (`oxrtc_core::h264_transcode`). Given the
+/// camera's `picture` size, a picture larger than two 1920x1080 ones asks
+/// x264 one thread per 1920x1080 (`#threads=4` at 3840x2160), which keeps
+/// such a camera in real time where D49's two threads fall behind; a count
+/// in the operator's `ffmpeg.h264` still wins.
 #[must_use]
-pub fn h264_transcode_source(stream: &str) -> String {
-    format!("ffmpeg:{stream}#video=h264")
+pub fn h264_transcode_source(stream: &str, picture: Option<(u32, u32)>) -> String {
+    let threads = picture.map(|(width, height)| x264::threads_for_picture(width, height));
+    match threads {
+        Some(threads) if Some(threads) != x264::THREADS.parse().ok() => {
+            format!("ffmpeg:{stream}#video=h264#threads={threads}")
+        }
+        _ => format!("ffmpeg:{stream}#video=h264"),
+    }
 }
 
 /// How long an FFmpeg of these `templates` (the configuration's `ffmpeg:`

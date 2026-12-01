@@ -53,6 +53,18 @@ pub fn codec_string(track: &TrackInfo) -> Result<String, Mp4Error> {
     Track::new(track, 1, crate::HevcEntry::Hvc1).map(|t| t.codec)
 }
 
+/// The picture size a video track's SPS codes, its conformance window
+/// applied (`(3840, 2160)`): what sizes the encoder of a camera's H.264
+/// transcode (D57). `None` for a track of another codec, one whose SPS has
+/// not come, and an SPS that does not read.
+pub fn picture_size(track: &TrackInfo) -> Option<(u32, u32)> {
+    match (track.codec, &track.params) {
+        (Codec::H264, CodecParams::H264 { sps, .. }) => h264::parse_sps(sps).ok().map(|s| (s.width, s.height)),
+        (Codec::H265, CodecParams::H265 { sps, .. }) => h265::parse_sps(sps).ok().map(|s| (s.width, s.height)),
+        _ => None,
+    }
+}
+
 fn dimension(value: u32) -> Result<u16, Mp4Error> {
     u16::try_from(value).map_err(|_| Mp4Error::invalid("picture size", "over 65535 pixels"))
 }

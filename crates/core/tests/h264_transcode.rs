@@ -48,8 +48,14 @@ fn transcode_script() -> Script {
     Script { transcodes: true, ..Script::video(Codec::H264, Script::gop(50)) }
 }
 
-fn fake_transcode(_stream: &str) -> String {
-    "fake:transcode".to_owned()
+/// The transcode, made only knowing the camera's picture: given no H.265
+/// track with its parameter sets, a source no factory knows (and no
+/// transcode), so that every test below proves the camera reaches it.
+fn fake_transcode(_stream: &str, camera: Option<&TrackInfo>) -> String {
+    let known = camera.is_some_and(|t| {
+        t.codec == Codec::H265 && matches!(&t.params, CodecParams::H265 { sps, .. } if !sps.is_empty())
+    });
+    if known { "fake:transcode" } else { "fake:no_camera" }.to_owned()
 }
 
 /// The camera's stream (its hub held: a stream only holds it weakly), the
@@ -205,8 +211,9 @@ async fn a_stream_with_no_h265_picture_is_not_transcoded_for() {
 #[test]
 fn the_transcode_reads_the_stream_s_own_sound_then_its_picture() {
     assert_eq!(
-        h264_transcode::sources("camera_1", fake_transcode),
+        h264_transcode::sources("camera_1", fake_transcode, camera_script(MAIN_L4, false).tracks.first()),
         ["stream:camera_1?audio".to_owned(), "fake:transcode".to_owned()]
     );
+    assert_eq!(h264_transcode::sources("camera_1", fake_transcode, None)[1], "fake:no_camera");
     assert_eq!(DERIVED_KEY, "h264");
 }

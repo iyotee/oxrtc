@@ -120,3 +120,27 @@ fn a_frame_its_track_cannot_carry_is_refused() {
     let big = Bytes::from(vec![0; crate::MAX_SAMPLE_BYTES + 1]);
     assert_eq!(pcm.pack(&big), Err(Mp4Error::TooLarge(crate::MAX_SAMPLE_BYTES + 1)));
 }
+
+/// libx265's SPS of a 3840x2160 Main stream at level 5 (FFmpeg 8.0.1).
+const MAIN_2160P_SPS: &str = "420101016000000300900000030000030096a001e020021c596e92930bc05a020000030002000003003210";
+
+#[test]
+fn picture_size_reads_a_video_track_s_sps() {
+    assert_eq!(picture_size(&h264()), Some((640, 360)));
+    assert_eq!(picture_size(&h265()), Some((1920, 1080)));
+    let uhd = TrackInfo::video(Codec::H265).with_params(CodecParams::H265 {
+        vps: Bytes::from_static(&[0x40, 0x01]),
+        sps: hex(MAIN_2160P_SPS),
+        pps: Bytes::from_static(&[0x44, 0x01]),
+    });
+    assert_eq!(picture_size(&uhd), Some((3840, 2160)));
+    // No SPS yet, an SPS that does not read, a track of sound: nothing.
+    assert_eq!(picture_size(&TrackInfo::video(Codec::H265)), None);
+    let cut = TrackInfo::video(Codec::H265).with_params(CodecParams::H265 {
+        vps: Bytes::new(),
+        sps: hex(MAIN_2160P_SPS).slice(..12),
+        pps: Bytes::new(),
+    });
+    assert_eq!(picture_size(&cut), None);
+    assert_eq!(picture_size(&aac()), None);
+}

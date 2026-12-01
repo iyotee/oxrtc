@@ -258,9 +258,12 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   made on demand (`h264_transcode.rs`, D57): the derived stream `h264`, its
   sound the stream's own (`stream:<name>?audio`, an alias) and its picture
   the source the application gives the hub (`Hub::set_h264_transcode`:
-  `ffmpeg:<name>#video=h264`, `ffmpeg.h265_to_h264`), the camera held by a
-  subscription to its H.265 until the transcode has its tracks; none set,
-  such a reader gets what it got before.
+  `ffmpeg:<name>#video=h264`, `ffmpeg.h265_to_h264`), made knowing the
+  camera's H.265 track (the binary reads its picture size from the SPS,
+  `oxrtc_mp4::picture_size`, and asks x264 one thread per 1920x1080 of it
+  with `#threads=N`), the camera held by a subscription to its H.265 until
+  the transcode has its tracks; none set, such a reader gets what it got
+  before.
 - **JPEG pictures** (`jpeg.rs`, M5 F5, D46): what every Motion JPEG egress reads
   from a picture's markers (ITU-T T.81 annex B) - its size and whether it
   carries Huffman tables (`header`), the standard tables of annex K.3 written
@@ -1080,7 +1083,10 @@ two fifths of a transcode's CPU synchronising them (the owner's 1080p transcode:
 43 % less CPU and 35 to 60 MiB less memory with two, on Windows and Linux alike). An
 operator's `-threads` after the input, or `threads=`/`sliced-threads=` in `-x264-params`
 or `-x264opts`, wins; a `-threads` before `-i` is the decoder's and says nothing of
-x264's; no other encoder is touched.
+x264's; no other encoder is touched. A source's `#threads=N` (1 to 64) gives that count
+in place of two: the H.264 transcode of an H.265 camera (D57) says one per 1920x1080 of
+the camera's picture, since a 3840x2160 camera falls behind real time on two
+(`args_picture_tests.rs`).
 
 At startup oxrtc looks for `oxrtc-exec` beside its own executable and runs it
 once with `--check` (the same confinement, nothing run): `INF [ffmpeg]

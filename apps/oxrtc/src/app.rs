@@ -237,7 +237,7 @@ impl App {
         // An H.265 camera encoded in H.264 for a reader that cannot decode
         // it, one FFmpeg per stream, unless the file turns it off (D57).
         if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
-            hub.set_h264_transcode(oxrtc_ffmpeg::h264_transcode_source);
+            hub.set_h264_transcode(h264_transcode_source);
         }
 
         let cancel = CancellationToken::new();
@@ -360,6 +360,12 @@ impl App {
         }
         in_time
     }
+}
+
+/// The source of a stream's H.264 transcode (D57): go2rtc's `h264` template,
+/// x264 given threads by the camera's picture size, which its SPS says.
+pub fn h264_transcode_source(stream: &str, camera: Option<&oxrtc_core::TrackInfo>) -> String {
+    oxrtc_ffmpeg::h264_transcode_source(stream, camera.and_then(oxrtc_mp4::picture_size))
 }
 
 /// Waits, `limit` at most, until `held` has no holder but the caller's.

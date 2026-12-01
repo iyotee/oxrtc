@@ -15,6 +15,27 @@
 /// x264's threads when nothing says a count.
 pub(crate) const THREADS: &str = "2";
 
+/// The most threads [`threads_for_picture`] gives.
+pub(crate) const MAX_PICTURE_THREADS: u64 = 8;
+
+/// The most threads a source's `#threads=` may say.
+pub(crate) const MAX_THREADS: u64 = 64;
+
+/// x264's threads for a picture of `width` x `height` when its size is known
+/// (a camera's H.264 transcode made on demand, D57): one per 1920x1080 of
+/// picture, [`THREADS`] at least, [`MAX_PICTURE_THREADS`] at most. Two
+/// threads keep up with 1080p and the owner's 2304x1296 (D49), not with a
+/// 3840x2160 camera at 25 pictures a second: go2rtc's `h264` template coded
+/// such a camera's pictures (FFmpeg 8.0.1, this 16-thread PC, H265T review)
+/// at 24.8 a second at most with two threads, 37 with four, 46 with FFmpeg's
+/// default, the CPU of two and four within 3 % of each other (50.3 and 51.8 s
+/// for 500 pictures) and FFmpeg's default 25 % above them (62.8 s).
+pub(crate) fn threads_for_picture(width: u32, height: u32) -> u64 {
+    const FULL_HD: u64 = 1920 * 1080;
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    pixels.div_ceil(FULL_HD).clamp(THREADS.parse().unwrap_or(2), MAX_PICTURE_THREADS)
+}
+
 /// `-threads:<stream> 2` for each output stream the arguments code with
 /// x264, when neither their output side nor the output template say a thread
 /// count; nothing otherwise. The operator's own count always wins.
@@ -24,7 +45,15 @@ pub(crate) const THREADS: &str = "2";
 /// left x264 at its default; and only the streams x264 codes are given the
 /// count, so another encoder of the same run (`#video=h264#video=h265`) keeps
 /// FFmpeg's default.
+#[cfg(test)]
 pub(crate) fn threads_unless_said(args: &[String], output: &[String]) -> Vec<String> {
+    threads_unless_said_as(args, output, THREADS)
+}
+
+/// [`threads_unless_said`] with `count` threads rather than [`THREADS`]:
+/// the source's `#threads=`, which the core gives a camera's H.264
+/// transcode by its picture size ([`threads_for_picture`]).
+pub(crate) fn threads_unless_said_as(args: &[String], output: &[String], count: &str) -> Vec<String> {
     let output_side: Vec<&String> = args.iter().skip(output_side_start(args)).chain(output).collect();
     if names_threads(&output_side) {
         return Vec::new();
@@ -41,7 +70,7 @@ pub(crate) fn threads_unless_said(args: &[String], output: &[String]) -> Vec<Str
             threads.push(option);
         }
     }
-    threads.into_iter().flat_map(|option| [option, THREADS.to_owned()]).collect()
+    threads.into_iter().flat_map(|option| [option, count.to_owned()]).collect()
 }
 
 /// Where the output's options start: after the last input's URL.
@@ -159,6 +188,26 @@ mod tests {
         ] {
             assert!(threads_unless_said(&words(line), &[]).is_empty(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_known_picture_is_given_one_thread_per_full_hd_two_at_least() {
+        for ((width, height), threads) in [
+            ((640, 360), 2),
+            ((1280, 720), 2),
+            ((1920, 1080), 2),
+            ((2304, 1296), 2),
+            ((2560, 1440), 2),
+            ((2880, 1620), 3),
+            ((3840, 2160), 4),
+            ((4000, 3000), 6),
+            ((7680, 4320), 8),
+            ((u32::MAX, u32::MAX), 8),
+            ((0, 0), 2),
+        ] {
+            assert_eq!(threads_for_picture(width, height), threads, "{width}x{height}");
+        }
+        assert_eq!(THREADS.parse::<u64>().ok(), Some(2));
     }
 
     /// go2rtc's multi-codec mode: only the stream x264 codes gets the count.

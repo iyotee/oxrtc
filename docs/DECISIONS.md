@@ -4123,7 +4123,9 @@ was), and x264's time per frame with two is lower than the default on Linux - th
 - and 3 to 4 ms higher on Windows at 1080p on a busy machine, which the bench below does not see.
 Sized by the picture (one thread for 480p, three for 1080p) would be better still, but the FFmpeg
 driver does not know a source's size when it builds the command line: a follow-up, in ROADMAP's M4
-optimisation pass.
+optimisation pass. (Done 2026-12-01 for the one transcode whose size is known, D57's H.264
+transcode of an H.265 camera: one thread per 1920x1080 of picture, two at least, given by the
+source's `#threads=N`; a 3840x2160 camera falls behind real time on two.)
 
 **Measured on the real path** (B02: one H.265 camera of 1920x1080 at 25 pictures a second, a viewer in
 headless Edge through the H.264 transcode, `--reps 3 --order abba`, release build, session
@@ -4572,6 +4574,34 @@ MiB. Home Assistant's own WebRTC player now shows the picture over WebRTC in
 2.7, 3.2 and 3.4 s, with the Opus sound; the Advanced Camera Card's `ha`
 provider in 4.3 s (go2rtc: none in 15 s) and the WebRTC Camera card's
 `webrtc` mode in 4.5 s (go2rtc: `codecs not matched`).
+
+**Amended 2026-12-01 (the item's review): x264's threads sized by the
+camera's picture.** The transcode ran under D49's two threads, measured on
+1080p and the owner's 2304x1296 at 14 pictures a second; a 3840x2160 H.265
+camera at 25 (a synthetic one with a camera's noise, 45 Mbit/s once in
+H.264) fell behind in real time: go2rtc's `h264` template on two threads
+coded 24.2 of its 25 pictures a second read live (0.967 of real time over
+50 s, 2.6 s behind at the end, growing), 24.8 a second at most from a file,
+and headless Edge decoded 23.3 a second through oxrtc's transcode; on three
+threads, four and FFmpeg's default it kept real time (0.997-0.998), and from
+a file it coded 32, 37 and 46 a second, the CPU of two, three and four
+threads within 3 % of each other (50.3, 50.2 and 51.8 s for 500 pictures)
+and FFmpeg's default 25 % above (62.8 s). go2rtc 1.9.15 runs the line an
+operator writes (`ffmpeg:<camera>#video=h264`) with FFmpeg's default
+threads (in its README's layout, the camera and that line in one stream,
+Edge decoded 57 pictures a second of a 25 a second camera, 4 freezes in 45
+s); MediaMTX transcodes nothing. Now the core gives the application's
+source maker the camera's H.265 track, the binary reads its picture size
+from the SPS (`oxrtc_mp4::picture_size`, the MP4 writer's own SPS reader)
+and `oxrtc_ffmpeg::h264_transcode_source` asks x264 one thread per
+1920x1080 of picture, two at least (D49 unchanged up to 2560x1440), eight
+at most, through the source's `#threads=N` (oxrtc only, 1 to 64: the count
+x264 is given when the templates say none, in place of D49's two;
+`ffmpeg:<camera>#video=h264#threads=4` at 3840x2160); a count in the
+operator's `ffmpeg.h264` still wins. On the release build the same 4K
+camera is decoded at 25.0 pictures a second in Edge over 50 s (23.3
+before), the FFmpeg at 292 % of a core (286 % before), and a 720p camera
+keeps two threads and its 17 % of a core.
 
 **Changes if:** a browser decodes H.265 in WebRTC everywhere (then nothing
 starts it), or a cheaper path is found (a hardware encoder's template is

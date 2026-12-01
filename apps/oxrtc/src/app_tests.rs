@@ -136,3 +136,27 @@ fn the_ffmpeg_binary_is_the_configured_one_then_the_environment_then_the_path() 
     assert_eq!(ffmpeg_bin(None, Some(OsString::new())), PathBuf::from("ffmpeg"));
     assert_eq!(ffmpeg_bin(None, None), PathBuf::from("ffmpeg"));
 }
+
+/// The H.264 transcode of an H.265 camera is sized by the camera's picture,
+/// read from its SPS (libx265's, FFmpeg 8.0.1): four x264 threads for
+/// 3840x2160, D49's two for 1080p and for a camera whose SPS is not known.
+#[test]
+fn the_h264_transcode_is_sized_by_the_camera_s_picture() {
+    use oxrtc_core::{Codec, CodecParams, TrackInfo};
+    let hex = |s: &str| -> bytes::Bytes {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>().into()
+    };
+    let camera = |sps: &str| {
+        TrackInfo::video(Codec::H265).with_params(CodecParams::H265 {
+            vps: bytes::Bytes::from_static(&[0x40, 0x01]),
+            sps: hex(sps),
+            pps: bytes::Bytes::from_static(&[0x44, 0x01]),
+        })
+    };
+    let uhd = camera("420101016000000300900000030000030096a001e020021c596e92930bc05a020000030002000003003210");
+    let full_hd = camera("420101016000000300900000030000030078a003c08010e596566924caf0168080000003008000000c84");
+    assert_eq!(h264_transcode_source("cam", Some(&uhd)), "ffmpeg:cam#video=h264#threads=4");
+    assert_eq!(h264_transcode_source("cam", Some(&full_hd)), "ffmpeg:cam#video=h264");
+    assert_eq!(h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))), "ffmpeg:cam#video=h264");
+    assert_eq!(h264_transcode_source("cam", None), "ffmpeg:cam#video=h264");
+}

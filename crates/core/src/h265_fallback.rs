@@ -148,7 +148,8 @@ async fn passed_over(
         log("the stream's H.264");
         return Taken { passed_over: Some(camera), ..Taken::new(subscription, tracks) };
     }
-    match h264_transcode::subscribe(stream, &fallback, tag.clone()).await {
+    let track = h264_transcode::h265_track(&first.tracks).cloned();
+    match h264_transcode::subscribe(stream, &fallback, tag.clone(), track.as_ref()).await {
         Some((subscription, tracks)) => {
             log("its H.264 transcode");
             Taken { passed_over: Some(camera), transcoded: true, ..Taken::new(subscription, tracks) }
@@ -166,8 +167,8 @@ async fn unlisted(stream: &Arc<Stream>, want: &Want, tag: ConsumerTag) -> Option
     }
     stream.hub()?.h264_transcode()?;
     // Held until the transcode has its tracks: the camera stays up.
-    let (_camera_held, camera) = h264_transcode::h265_picture(stream, tag.clone()).await?;
-    let (subscription, tracks) = h264_transcode::subscribe(stream, want, tag.clone()).await?;
+    let (_camera_held, track, camera) = h264_transcode::h265_picture(stream, tag.clone()).await?;
+    let (subscription, tracks) = h264_transcode::subscribe(stream, want, tag.clone(), Some(&track)).await?;
     tracing::info!(
         stream = stream.name(),
         reader = %tag.kind,
