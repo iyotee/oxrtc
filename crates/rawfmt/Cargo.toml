@@ -1,0 +1,31 @@
+[package]
+name = "oxrtc-rawfmt"
+description = "Raw byte streams as sources for oxrtc: the format sniffer, the reader contract and the pump that turns any AsyncRead into tracks and frames (F14, RAWF1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`): the sniffer. Never enabled by a
+# build of the server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["io-util", "time", "macros"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["io-util", "time", "macros", "rt", "rt-multi-thread", "net", "process", "test-util"] }
+# The FFmpeg-encoded files of the real-path tests, run through the RTSP
+# server's helpers (crates/rtsp-server/tests/common/tools.rs), not written twice.
+tempfile = "3"
+
+[lints]
+workspace = true
