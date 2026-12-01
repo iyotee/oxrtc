@@ -6,3 +6,4 @@ target/
 *.pcap
 # cargo-cyclonedx writes them beside each manifest; scripts/release_local.py moves them out
 /apps/*/*.cdx.json
+/bench/clients/node_modules/

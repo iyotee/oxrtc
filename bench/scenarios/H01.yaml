@@ -1,0 +1,19 @@
+id: H01
+title: HLS in a player - latency, first picture, CPU
+measures: >
+  hls.js 1.7.4 (and dash.js 5.3.0 for oxrtc's DASH) in headless Edge plays each server's HLS from a camera nobody
+  else reads, 30 s a variant, the frame code of the picture shown read every 100 ms against the camera's clock
+  (the first 8 s left out): glass-to-glass latency (mean, P95), first picture, frames dropped, the server tree's
+  CPU and RSS over the play. Variants - fmp4: go2rtc's `&mp4`, oxrtc's Low-Latency fMP4, MediaMTX's Low-Latency
+  HLS (each server's own player format); ts: MPEG-TS (go2rtc, oxrtc); dash: oxrtc alone (an information row).
+  1280x720, 25 pictures a second, a keyframe a second, AAC sound.
+status: ready
+duration_s: 30
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: aac}
+family:
+  kind: hls
+  variants: [fmp4, ts, dash]
+  primary: fmp4
+  warmup_ms: 8000

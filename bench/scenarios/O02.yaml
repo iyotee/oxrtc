@@ -1,0 +1,17 @@
+id: O02
+title: memory with 0, 10 and 100 idle streams
+measures: >
+  The server started with 0, 10 and 100 configured streams (each the synthetic camera's main stream, no substream)
+  and read by nobody: its tree's resident memory over 10 s after a 6 s settle, the threads and handles as
+  information.
+status: ready
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: idle
+  calibrate: []
+  streams: [0, 10, 100]
+  settle_s: 6
+  seconds: 10

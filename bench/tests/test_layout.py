@@ -168,7 +168,7 @@ class Scenario(unittest.TestCase):
         base = {"id": "Z", "title": "t", "status": "ready", "measures": [], "duration_s": 10,
                 "cameras": {"count": 1}}
         for bad in ({"layout": "frigate"}, {"rtsp": [{"suffix": "_x"}]},
-                    {"preloads": [{"queries": "audio=opus"}]}, {"cameras": {"count": 1, "profile": {"audio": "aac"}}}):
+                    {"preloads": [{"queries": "audio=opus"}]}, {"cameras": {"count": 1, "profile": {"audio": "mp3"}}}):
             with self.assertRaises(scenario.ScenarioError, msg=bad):
                 scenario.validate({**base, **bad})
         self.assertEqual(scenario.layout(base), "plain")
