@@ -229,7 +229,9 @@ pub(crate) fn presented(headers: &HeaderMap) -> Vec<&str> {
 #[must_use]
 pub(crate) struct Attempt {
     group: IpAddr,
-    at: Instant,
+    /// The entry of its group it was counted in (`None`: the groups
+    /// remembered were full, it was counted in all only).
+    entry: Option<u64>,
     window_start: Instant,
 }
 
@@ -237,7 +239,18 @@ pub(crate) struct Attempt {
 struct Failures {
     window_start: Option<Instant>,
     count: u32,
-    by_address: HashMap<IpAddr, (Instant, u32)>,
+    by_address: HashMap<IpAddr, Remembered>,
+    /// The number of the next entry of `by_address`.
+    next_entry: u64,
+}
+
+/// The failures of one address group since `start`.
+struct Remembered {
+    start: Instant,
+    count: u32,
+    /// Which entry this is: an attempt counted in an entry that was
+    /// forgotten since gives nothing back from the one after it.
+    entry: u64,
 }
 
 /// The limit on failed logins.
@@ -268,7 +281,7 @@ pub(crate) fn address_group(peer: Option<IpAddr>) -> IpAddr {
 impl Logins {
     pub(crate) fn new(limits: LoginLimits) -> Self {
         Self {
-            failures: Mutex::new(Failures { window_start: None, count: 0, by_address: HashMap::new() }),
+            failures: Mutex::new(Failures { window_start: None, count: 0, by_address: HashMap::new(), next_entry: 0 }),
             limits,
             refusals: oxrtc_core::Refusals::new(),
         }
@@ -291,7 +304,7 @@ impl Logins {
             failures.window_start = Some(now);
             failures.count = 0;
         }
-        failures.by_address.retain(|_, (start, _)| now.saturating_duration_since(*start) < window);
+        failures.by_address.retain(|_, remembered| now.saturating_duration_since(remembered.start) < window);
     }
 
     /// Lets a login from `group` be checked now, counted as failed at once
@@ -307,23 +320,29 @@ impl Logins {
             let start = failures.window_start.unwrap_or(now);
             return Err(window.saturating_sub(now.saturating_duration_since(start)));
         }
-        if let Some((start, count)) = failures.by_address.get(&group)
-            && *count >= self.limits.max_failures_per_address
+        if let Some(remembered) = failures.by_address.get(&group)
+            && remembered.count >= self.limits.max_failures_per_address
         {
-            return Err(window.saturating_sub(now.saturating_duration_since(*start)));
+            return Err(window.saturating_sub(now.saturating_duration_since(remembered.start)));
         }
         failures.count = failures.count.saturating_add(1);
         let full = failures.by_address.len() >= self.max_addresses();
-        match failures.by_address.get_mut(&group) {
-            Some((_, count)) => *count = count.saturating_add(1),
+        let next_entry = failures.next_entry;
+        let entry = match failures.by_address.get_mut(&group) {
+            Some(remembered) => {
+                remembered.count = remembered.count.saturating_add(1);
+                Some(remembered.entry)
+            }
             None if !full => {
-                failures.by_address.insert(group, (now, 1));
+                failures.by_address.insert(group, Remembered { start: now, count: 1, entry: next_entry });
+                failures.next_entry = next_entry.wrapping_add(1);
+                Some(next_entry)
             }
             // Never reached while the window's count bounds the groups; the
             // count in all still holds.
-            None => {}
-        }
-        Ok(Attempt { group, at: now, window_start: failures.window_start.unwrap_or(now) })
+            None => None,
+        };
+        Ok(Attempt { group, entry, window_start: failures.window_start.unwrap_or(now) })
     }
 
     /// Gives back what [`Logins::begin`] counted for a login that was no
@@ -332,11 +351,11 @@ impl Logins {
         let mut failures = self.lock();
         Self::give_back(&mut failures, &attempt);
         let remembered = failures.by_address.get_mut(&attempt.group);
-        if let Some((start, count)) = remembered
-            && *start <= attempt.at
+        if let Some(remembered) = remembered
+            && Some(remembered.entry) == attempt.entry
         {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+            remembered.count = remembered.count.saturating_sub(1);
+            if remembered.count == 0 {
                 failures.by_address.remove(&attempt.group);
             }
         }
@@ -355,6 +374,8 @@ impl Logins {
         let mut failures = self.lock();
         Self::give_back(&mut failures, &attempt);
         failures.by_address.remove(&attempt.group);
+        // The other logins of the group still unanswered were counted in
+        // the entry forgotten: they give nothing back from a later one.
     }
 
     /// Address groups remembered now.

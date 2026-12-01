@@ -225,3 +225,64 @@ fn a_success_forgets_the_address_and_the_addresses_remembered_are_bounded() {
     let _ = small.begin(a, now + Duration::from_secs(61)).unwrap();
     assert_eq!(small.addresses(), 1);
 }
+
+proptest::proptest! {
+    /// Whatever the order of logins let in and answered within one window,
+    /// the guesses let in (failed, or not answered yet) never pass the
+    /// limit of their group since its last success, nor the limit in all.
+    #[test]
+    fn no_order_of_logins_lets_in_more_guesses_than_the_limits(
+        ops in proptest::collection::vec((0u8..4, 0u8..4, 0usize..64), 0..200),
+    ) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum State { Pending, Failed, Given }
+        let limits = LoginLimits { max_failures_per_address: 3, max_failures: 7, ..limits() };
+        let logins = Logins::new(limits);
+        let now = Instant::now();
+        let group = |g: u8| address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 9, 0, g))));
+        // (group, state, sequence number) of each login let in; the
+        // sequence number of each group's last success.
+        let mut let_in: Vec<(u8, State, usize)> = Vec::new();
+        let mut pending: Vec<(usize, Attempt)> = Vec::new();
+        let mut last_success = [0usize; 4];
+        for (seq, (g, action, pick)) in ops.into_iter().enumerate() {
+            let seq = seq + 1;
+            if action == 0 || pending.is_empty() {
+                if let Ok(attempt) = logins.begin(group(g), now) {
+                    pending.push((let_in.len(), attempt));
+                    let_in.push((g, State::Pending, seq));
+                }
+            } else {
+                let (index, attempt) = pending.swap_remove(pick % pending.len());
+                let Some(entry) = let_in.get_mut(index) else { continue };
+                match action {
+                    1 => entry.1 = State::Failed,
+                    2 => {
+                        entry.1 = State::Given;
+                        logins.refund(attempt);
+                    }
+                    _ => {
+                        entry.1 = State::Given;
+                        if let Some(last) = last_success.get_mut(usize::from(entry.0)) {
+                            *last = seq;
+                        }
+                        logins.succeeded(attempt);
+                    }
+                }
+            }
+            let guesses = |only: Option<u8>| {
+                let_in
+                    .iter()
+                    .filter(|(g, state, begun)| {
+                        *state != State::Given
+                            && only.is_none_or(|o| o == *g && *begun > last_success[usize::from(o)])
+                    })
+                    .count()
+            };
+            proptest::prop_assert!(guesses(None) <= 7);
+            for g in 0..4u8 {
+                proptest::prop_assert!(guesses(Some(g)) <= 3);
+            }
+        }
+    }
+}
