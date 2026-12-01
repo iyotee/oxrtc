@@ -79,6 +79,17 @@ components:
       in: query
       description: Audio codecs, go2rtc's notation (empty for any, all, aac, opus, pcma, pcmu, pcm).
       schema: { type: string }
+    start:
+      name: start
+      in: query
+      required: false
+      description: >-
+        oxrtc only (go2rtc ignores the key): where the reader starts. cache (the
+        default) is the stream's cached group of pictures, a picture at once;
+        next is the first keyframe after the request, as go2rtc starts every
+        reader (up to one group of pictures of waiting). frame.jpeg reads any
+        other value as the default; the other routes answer it 400.
+      schema: { type: string, enum: [cache, next] }
     id:
       name: id
       in: query
@@ -458,7 +469,10 @@ paths:
     get:
       tags: [WebRTC]
       summary: go2rtc's WebSocket API (webrtc, mse, hls, mjpeg messages)
-      parameters: [{ $ref: "#/components/parameters/viewer_src" }, { $ref: "#/components/parameters/viewer_name" }]
+      parameters:
+        - { $ref: "#/components/parameters/viewer_src" }
+        - { $ref: "#/components/parameters/viewer_name" }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "101": { description: Switched to the WebSocket protocol. }
         "403": { description: A page of another origin (api.origin). }
@@ -474,6 +488,7 @@ paths:
         - { name: height, in: query, schema: { type: integer } }
         - { name: rotate, in: query, schema: { type: integer, enum: [90, 180, 270, -90] } }
         - { name: cache, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { image/jpeg: {} } }
 
@@ -481,7 +496,10 @@ paths:
     get:
       tags: [Media]
       summary: One keyframe as fragmented MP4
-      parameters: [{ $ref: "#/components/parameters/src" }, { name: filename, in: query, schema: { type: string } }]
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: filename, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { video/mp4: {} } }
 
@@ -497,6 +515,7 @@ paths:
         - { $ref: "#/components/parameters/audio" }
         - { name: duration, in: query, schema: { type: integer } }
         - { name: filename, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
       responses:
         "200": { description: OK, content: { video/mp4: {} } }
 

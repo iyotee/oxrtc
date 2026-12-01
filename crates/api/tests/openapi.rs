@@ -84,3 +84,29 @@ async fn every_described_route_is_answered() {
     }
     assert!(seen >= 37, "{seen} operations");
 }
+
+/// oxrtc's `start` (D42, D60), described once and named by every route that
+/// reads it: `frame.jpeg`, `frame.mp4`, `stream.mp4` and `/api/ws`. Each
+/// is also shown to read it (a value it cannot read answered as the
+/// description says).
+#[tokio::test]
+async fn every_route_that_reads_start_describes_it() {
+    let api = Api::new();
+    let doc = description(&api).await;
+    let start = &doc["components"]["parameters"]["start"];
+    assert_eq!(start["name"], Value::from("start"));
+    assert_eq!(start["in"], Value::from("query"));
+    assert_eq!(start["schema"]["enum"], Value::Sequence(vec![Value::from("cache"), Value::from("next")]));
+    for path in ["/api/frame.jpeg", "/api/frame.mp4", "/api/stream.mp4", "/api/ws"] {
+        let Value::Sequence(parameters) = &doc["paths"][path]["get"]["parameters"] else { panic!("{path}") };
+        let named = parameters.iter().any(|p| p["$ref"] == "#/components/parameters/start");
+        assert!(named, "{path} does not describe start");
+    }
+    api.factory.add("cam1", Script::video(oxrtc_core::Codec::H264, 0));
+    api.hub.upsert("cam", &["fake:cam1"]).unwrap();
+    for path in ["/api/frame.mp4", "/api/stream.mp4"] {
+        let reply = api.call(Method::GET, &format!("{path}?src=cam&start=now")).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{path}: {}", reply.text());
+        assert!(reply.text().contains("start"), "{path}: {}", reply.text());
+    }
+}
