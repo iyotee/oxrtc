@@ -29,6 +29,7 @@ mod console;
 mod driver;
 mod limiter;
 mod native;
+mod orientation;
 mod process;
 mod relay;
 mod spawner;
@@ -47,6 +48,7 @@ use oxrtc_core::ProducerSink;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};
+pub use orientation::layouts as builtin_layouts;
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 

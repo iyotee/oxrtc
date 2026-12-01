@@ -181,12 +181,18 @@ async fn a_slow_stream_does_not_delay_another() {
 }
 
 #[tokio::test]
-async fn a_closed_stream_drops_its_held_preload() {
+async fn a_stream_whose_sources_change_keeps_its_held_preload_and_a_removed_one_drops_it() {
     let api = Api::new();
     put_stream(&api, "cam", "a", Script::video(Codec::H264, 1000)).await;
     assert_eq!(api.call(Method::PUT, "/api/preload?src=cam&video").await.status, StatusCode::OK);
-    api.factory.add("b", Script::video(Codec::H265, 1000));
+    api.factory.add("b", Script::video(Codec::H264, 1000));
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:b").await.status, StatusCode::OK);
+    // The preload is a consumer of the stream, and the stream is the same one: it holds on (D67).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let held = api.call(Method::GET, "/api/preload").await.json();
+    assert_eq!(held["cam"]["held"], true, "{held}");
+    assert_eq!(preload_consumers(&api, "cam"), 1);
+    assert_eq!(api.call(Method::DELETE, "/api/streams?src=cam").await.status, StatusCode::OK);
     let mut released = false;
     for _ in 0..100 {
         if api.call(Method::GET, "/api/preload").await.json() == json!({}) {
@@ -195,8 +201,7 @@ async fn a_closed_stream_drops_its_held_preload() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(released, "the replaced stream's preload is released");
-    assert_eq!(preload_consumers(&api, "cam"), 0, "the new stream is not preloaded");
+    assert!(released, "the removed stream's preload is released");
 }
 
 #[tokio::test]

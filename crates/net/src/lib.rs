@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod connect;
+mod pin;
 mod tls;
 
 pub use connect::connect;

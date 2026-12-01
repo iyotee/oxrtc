@@ -121,9 +121,14 @@ impl Hub {
 
     /// Creates or replaces a stream. Replacing a stream with the very same
     /// sources changes nothing (its consumers keep watching); replacing it
-    /// with different ones closes the old stream, and its consumers end
-    /// (those reading it through an alias move to the new one). A stream
-    /// whose aliases would lead back to it is refused ([`SpecError::Cycle`]).
+    /// with different ones changes its list of sources in place: the stream,
+    /// its consumers (WebRTC, RTSP, HTTP, those reading it through an alias)
+    /// and its derived streams stay, a source that is in both lists is kept
+    /// running as it is, and a consumer that read a source that is gone goes
+    /// on with the new ones from their next keyframe, on the same timeline
+    /// (go2rtc keeps its consumers too; MediaMTX reloads without ending its
+    /// readers). A stream whose aliases would lead back to it is refused
+    /// ([`SpecError::Cycle`]).
     pub fn upsert<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<Arc<Stream>, HubError> {
         validate_name(name)?;
         if sources.is_empty() {
@@ -138,39 +143,57 @@ impl Hub {
             .map(|(index, raw)| SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error }))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(existing) = self.get(name)
-            && existing.specs().eq(specs.iter())
+            && existing.specs().eq(specs.iter().cloned())
         {
             return Ok(existing);
         }
         let ctx = FactoryCtx { hub: self.me.clone(), stream: name.to_owned() };
-        let sources = specs
+        let built = specs
             .into_iter()
             .enumerate()
             .map(|(index, spec)| {
                 let driver = self.drivers.build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
-                Ok(match driver.alias() {
-                    Some(alias) => Source::Alias { spec, alias: alias.clone() },
-                    None => Source::Slot(Slot::new(spec, driver, &self.limits, self.epoch)),
-                })
+                Ok((spec, driver))
             })
             .collect::<Result<Vec<_>, HubError>>()?;
-        let stream = Stream::new(name.to_owned(), sources, self.limits.clone(), self.me.clone());
-        let previous = {
-            let mut streams = self.write();
-            if !streams.contains_key(name) && streams.len() >= self.limits.max_streams {
-                return Err(HubError::TooManyStreams);
-            }
-            // Under the write lock: two upserts that each close half of a
-            // cycle cannot both pass.
-            if let Some((index, path)) = cycle(&streams, &stream) {
-                return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
-            }
-            streams.insert(name.to_owned(), stream.clone())
-        };
-        if let Some(previous) = previous {
-            previous.close();
+        let mut streams = self.write();
+        let existing = streams.get(name).cloned();
+        if existing.is_none() && streams.len() >= self.limits.max_streams {
+            return Err(HubError::TooManyStreams);
         }
-        Ok(stream)
+        // A source the stream already runs is kept as it is (one connection
+        // to a camera, its cached group of pictures and its readers), each
+        // standing for one source of the new list at most.
+        let mut reusable = existing.as_ref().map(|stream| stream.sources().to_vec()).unwrap_or_default();
+        let sources: Vec<Source> = built
+            .into_iter()
+            .map(|(spec, driver)| match driver.alias() {
+                Some(alias) => Source::Alias { spec, alias: alias.clone() },
+                None => {
+                    let at = reusable.iter().position(|old| matches!(old, Source::Slot(slot) if slot.spec == spec));
+                    match at.map(|at| reusable.remove(at)) {
+                        Some(kept @ Source::Slot(_)) => kept,
+                        _ => Source::Slot(Slot::new(spec, driver, &self.limits, self.epoch)),
+                    }
+                }
+            })
+            .collect();
+        // Under the write lock: two upserts that each close half of a
+        // cycle cannot both pass.
+        if let Some((index, path)) = cycle(&streams, name, &sources) {
+            return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
+        }
+        let Some(existing) = existing else {
+            let stream = Stream::new(name.to_owned(), sources, self.limits.clone(), self.me.clone());
+            streams.insert(name.to_owned(), stream.clone());
+            return Ok(stream);
+        };
+        // Still under the write lock: another upsert of this name reads the
+        // list this one leaves, never one with a source already stopped.
+        let stopped = existing.replace_sources(sources);
+        drop(streams);
+        tracing::info!(stream = name, stopped, "stream's sources replaced in place; its consumers go on");
+        Ok(existing)
     }
 
     /// Removes a stream; its consumers end. Whether it existed.
@@ -222,27 +245,27 @@ impl Hub {
 /// narrower than any consumer's (every codec) is followed, so any loop
 /// resolution could enter is found. Each stream is entered once per wish per
 /// alias of `stream`, so the walk is bounded by the hub's streams.
-fn cycle(streams: &BTreeMap<String, Arc<Stream>>, stream: &Stream) -> Option<(usize, String)> {
-    let name = stream.name();
-    for (index, first) in stream.aliases() {
+fn cycle(streams: &BTreeMap<String, Arc<Stream>>, name: &str, sources: &[Source]) -> Option<(usize, String)> {
+    for (index, first) in crate::stream::aliases_of(sources) {
         for kind in MediaKind::ALL {
             let wish = MediaWant::Any.narrow(first.want().get(kind));
             if !wish.is_wanted() {
                 continue;
             }
-            let mut seen = HashSet::from([(first.target(), wish.clone())]);
-            let mut paths: Vec<(Vec<&str>, MediaWant)> = vec![(vec![first.target()], wish)];
+            let mut seen = HashSet::from([(first.target().to_owned(), wish.clone())]);
+            let mut paths: Vec<(Vec<String>, MediaWant)> = vec![(vec![first.target().to_owned()], wish)];
             while let Some((path, wish)) = paths.pop() {
-                let Some(&last) = path.last() else { continue };
+                let Some(last) = path.last() else { continue };
                 if last == name {
                     return Some((index, path.join(" -> ")));
                 }
-                let Some(next) = streams.get(last) else { continue };
-                for (_, alias) in next.aliases() {
+                let Some(next) = streams.get(last.as_str()) else { continue };
+                let next_aliases = next.aliases();
+                for (_, alias) in &next_aliases {
                     let narrowed = wish.narrow(alias.want().get(kind));
-                    if narrowed.is_wanted() && seen.insert((alias.target(), narrowed.clone())) {
+                    if narrowed.is_wanted() && seen.insert((alias.target().to_owned(), narrowed.clone())) {
                         let mut longer = path.clone();
-                        longer.push(alias.target());
+                        longer.push(alias.target().to_owned());
                         paths.push((longer, narrowed));
                     }
                 }

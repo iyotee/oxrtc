@@ -3922,8 +3922,8 @@ and Home Assistant's integration calls `PUT /api/streams` before each WebRTC off
 (`_update_stream_source`): off by default, both would break on the first camera; and because a
 source the API adds goes through the same parser and drivers as one in the file - no scheme runs a
 command (D6), none reads a file, an `ffmpeg:` source names templates of the file, never arguments
-(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera is refused,
-`400`). Off with `false`, the four answer `403` naming the key. The others are off until the file
+(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera was refused,
+`400`, until D67 built its layouts in). Off with `false`, the four answer `403` naming the key. The others are off until the file
 says `true`: `allow_config_read`, `allow_config_write`, `allow_restart`, `allow_exit` (below).
 
 **Every source is a producer, its URL alone until it connects.** go2rtc 1.9.15 lists an idle
@@ -3939,8 +3939,8 @@ is go2rtc's graph for its `net.html`, written from the snapshots with identifier
 answer and every label escaped.
 
 `PATCH` is go2rtc's: one source, created when absent, a stream's name making an alias; a stream
-whose sources change is a new stream here (its readers end, as with `PUT`), where go2rtc swaps the
-producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
+whose sources change was a new stream here (its readers ended, as with `PUT`; D67 keeps the stream and its
+readers), where go2rtc swaps the producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
 go2rtc's `400` and `404`, then `501`. `PUT` and `DELETE` are written into the file as go2rtc writes
 them, comments kept - **when `api.allow_config_write` holds**: the file is the operator's, and the
 API writes it only where the operator said it may (openIVR writes its own file at every start and
@@ -5087,3 +5087,76 @@ encodes H.264 at 1080p's pixel budget (openIVR's live template, at the bench's
 equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is an
 RTSP reader, since MediaMTX has no preload API (the reader costs it a real
 consumer, as the report has always said). Both modes of oxrtc run against it.
+
+## D67 - A stream's sources change in place, a source's own options (`#media`, `#header`, `#fingerprint`), and Home Assistant's mirrored camera (2026-12-01)
+
+Three things the pre-opening audit found go2rtc or MediaMTX doing and oxrtc not: a stream whose sources
+change ended its readers, three options of a source spec were not read, and Home Assistant's mirrored
+camera was refused. The owner's rule (2026-11-23): where either does a thing, oxrtc does it too or better.
+
+**1. The sources of a stream change in place.** `PUT` and `PATCH /api/streams` (the write of the
+configuration file only edits the text; the running server's change is the same `Hub::upsert`) built a
+new `Stream`, closed the old one and ended every reader: a viewer in a browser lost its picture and had
+to reconnect, an RTSP reader was cut, an NVR's recorder saw a hole. <<GO2RTC>> <<MEDIAMTX>>
+
+`Hub::upsert` now builds the new list of sources first (every driver, every parse, the alias cycle check
+- all under the hub's write lock, so that two upserts that each close half of a cycle cannot both pass),
+keeps the sources of the old list that the new one also holds (same spec: one connection to the camera, its
+cached group of pictures and its readers, as with an identical `PUT`, which is still a no-op), and swaps
+the list: `Stream::replace_sources` puts the new `Arc<Vec<Source>>` in place (a list is replaced as a
+whole, never edited, so a reader that took one keeps it) and stops the sources that left it. A slot stopped
+for good cancels its `retired` token; the readers of a route through it (`watch_upstream`) resolve their
+media again in the same stream, among the new sources, and read from the new source's next keyframe, not
+from the cached group (which is dated before the change). A source that is new inherits the timeline of the
+ones it replaces (`Timelines::inherit`: its first anchor is after the latest time they gave, so a source that
+had run ahead of the wall clock, as a transcode working through its cached group of pictures does, leaves no
+step back for a reader). The stream, its consumers, its derived streams (the Motion JPEG transcode of a
+stream) and its preload are the same objects before and after. A reader that cannot take the new codecs ends
+as it does when a camera reconnects with another codec (an RTSP reader's description and a WebRTC session's
+negotiated codec are fixed). `DELETE` still ends the readers. The write lock is held across the swap, so that
+another upsert of the name reads the list this one leaves, never one with a source already stopped; the swap
+itself stops sources (cancels a token and takes a slot's lock) and waits for nothing.
+
+**2. Source options.** Read once, in `crates/core/src/spec_options.rs`, from the fragments of the
+`SourceSpec` - a driver takes its option from it and never parses the text, so the API and the file are held
+to the same bounds - with a fuzz target (`source_options`), its proptest twins and a line each in the threat
+model:
+- `#media=video|audio|video,audio` on `rtsp(s)` (go2rtc's option): the tracks of the other kind are never set
+  up (the camera is not asked for them); a camera with none of the kind is a failing source naming it; on a
+  stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`.
+- `#header=Name: value` on `http(s)` (go2rtc's option, several allowed): at most 8, a name of at most 64
+  characters (an RFC 9110 token), a value of printable ASCII of at most 1024 bytes - CR, LF and every control
+  character never reach it (`spec.rs` refuses them for the whole spec) -, the names the client writes itself
+  refused (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Proxy-Connection`, `Keep-Alive`,
+  `Upgrade`, `TE`, `Trailer`, `Expect`). The value is a credential: `redact()` writes `#header=Name: ***` (and
+  hides a value that looks like a URL with user information, or a query secret, whole), `Debug` shows names
+  only, the value is marked sensitive for hyper, and a refusal never quotes it. Sent to the source's own origin
+  and dropped on a redirect to another, as the URL's credential is. A `User-Agent` or `Accept` of the source
+  replaces the default; an `Authorization` of the source is sent as written and the URL's credential is not
+  answered beside it.
+- `#fingerprint=sha256:<64 hex digits>` on `rtsps` and `https` (MediaMTX's `sourceFingerprint` takes the
+  digest without the prefix; both are read, with upper case and colons too, so `openssl x509 -fingerprint`'s
+  output pastes): a rustls verifier that takes the one certificate whose SHA-256 is that, in place of any check
+  of the chain and the name - and **checks the handshake's signatures**, which `#insecure` takes on faith: the
+  digest names a certificate anyone can read, so what proves the camera holds its key is the signature (a
+  1024-bit RSA key, which rustls refuses to verify, is not pinnable; it is read with no option, as before).
+  Refused beside `#verify` or `#insecure`, and on a plain scheme. A different certificate ends the connection
+  before any request is sent, and the error says the digest the server presented (public, and what the operator
+  needs to pin the new one). No new dependency: the digest is the TLS provider's own SHA-256.
+
+`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, are not done (SOURCES.md says
+so); a source that writes them is read over TCP with no backchannel.
+
+**3. Home Assistant's mirrored and turned camera (D6 narrowed).** Home Assistant 2026.11.3 sets a camera whose
+orientation the user changed as `ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` (and `-vf vflip`, `-vf
+transpose=2,vflip`, `-vf transpose=1,vflip`; read from its `go2rtc/__init__.py`, `_update_stream_source`);
+go2rtc runs the text after `#raw=` as FFmpeg arguments, which D6 forbids, so it was refused `400` and the
+camera could not be set. Now an allow-list of the exact strings Home Assistant writes (and the same filters
+written the other ways round, ten in all) maps to **fixed filter chains held in `crates/ffmpeg/src/orientation.rs`**:
+nothing of the source is ever passed to FFmpeg, any other text after `#raw=` is still a template's name that must
+exist, and an operator's template of the very same text wins. The chain joins the `-vf` of `#width`, `#height` and
+`#rotate` (go2rtc writes two `-vf`, of which FFmpeg keeps the last: Home Assistant writes the comment "cannot use any
+filter when using raw one" for that, and here it is not true). D6's rule stands: the source names data, never a
+program or an argument.
+
+<<PROOF>>
