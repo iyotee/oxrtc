@@ -90,6 +90,17 @@ class RunOrder(unittest.TestCase):
         self.assertEqual(schedule(["a", "b"], 2, "abba", 3), [])
 
 
+class BrokenSetUp(unittest.TestCase):
+    def test_a_session_ends_after_n_errors_in_a_row_and_never_with_the_limit_off(self):
+        from run import broken
+
+        self.assertFalse(broken(["error"] * 9, 0))
+        self.assertFalse(broken(["ok", "error", "error"], 3))
+        self.assertTrue(broken(["ok", "error", "error", "error"], 3))
+        self.assertFalse(broken(["error", "error", "ok", "error"], 2))
+        self.assertTrue(broken(["error", "error"], 2))
+
+
 class Faults(unittest.TestCase):
     """The fault thread never restarts a publisher outside the measured window."""
 
