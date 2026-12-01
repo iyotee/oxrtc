@@ -140,3 +140,39 @@ async fn the_servers_stop_ends_a_still_that_waits_at_once() {
     let answer = String::from_utf8_lossy(&answer);
     assert!(answer.is_empty() || answer.starts_with("HTTP/1.1 503"), "{answer}");
 }
+
+/// A client that goes while its still waits for the next keyframe gives its
+/// MP4 response's slot back at once (as `frame.mp4`'s head does): asking,
+/// leaving and asking again from one address never wears its slots out.
+#[tokio::test]
+async fn a_client_gone_while_its_still_waits_gives_its_slot_back_at_once() {
+    let snapshotter = FakeSnapshotter::slow(Duration::from_secs(3600));
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("cam1", Script::video(Codec::H264, 0));
+    let hub = hub(factory);
+    hub.upsert("cam", &["fake:cam1"]).unwrap();
+    let limits = Mp4Limits { max_responses_per_ip: 1, ..Mp4Limits::default() };
+    let state = ApiState::new(hub, "1.9.15", auth()).with_snapshots(snapshotter.clone()).with_mp4_limits(limits);
+    let server = common::ws::serve(state, ServeLimits::default()).await;
+    let request = format!(
+        "GET /api/frame.jpeg?src=cam&start=next HTTP/1.1\r\nHost: x\r\nAuthorization: {}\r\n\r\n",
+        basic(USER, PASS)
+    );
+    let ask = || async {
+        let mut stream = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream
+    };
+    let asked = || snapshotter.starts.lock().unwrap().len();
+    let first = ask().await;
+    assert!(eventually(Duration::from_secs(2), || asked() == 1).await);
+    // While it waits, the address has no slot left.
+    let mut second = ask().await;
+    let mut head = [0; 12];
+    tokio::time::timeout(Duration::from_secs(2), second.read_exact(&mut head)).await.unwrap().unwrap();
+    assert_eq!(&head, b"HTTP/1.1 503");
+    drop(first);
+    // Its slot given back: the next one waits for its keyframe, not refused.
+    let _third = ask().await;
+    assert!(eventually(Duration::from_millis(1000), || asked() == 2).await, "the slot of a client gone");
+}
