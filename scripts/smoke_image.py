@@ -2,8 +2,9 @@
 
     python3 scripts/smoke_image.py oxrtc-smoke:plain --platform linux/arm/v7 --variant plain
 
-A camera is made on this machine (FFmpeg as a one-client RTSP server, a test
-picture), the image is started with a configuration that reads it, and then:
+A camera is made on this machine (scripts/smoke_camera.py: a small RTSP server
+playing FFmpeg's H.264 test picture), the image is started with a configuration
+that reads it, and then:
 
   * `--version` runs (on 32-bit ARM, under qemu-user);
   * `GET /api` answers 200 with the API's credential, and 401 without it;
@@ -11,8 +12,8 @@ picture), the image is started with a configuration that reads it, and then:
   * the `ffmpeg` variant has an FFmpeg 6.1 or newer, the `plain` one none;
   * the process runs as an unprivileged user, from /config.
 
-It needs Docker and, for the camera, `ffmpeg` on the PATH. The standard
-library only; the container is removed afterwards, whatever happens.
+It needs Docker and, for the camera's picture, `ffmpeg` on the PATH. The
+standard library only; the container is removed afterwards, whatever happens.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import smoke_camera
 
 CONFIG_NAME = "oxrtc.yaml"
 # The ports the image documents; the container is reached on ports Docker picks.
@@ -147,18 +150,13 @@ def run(image: str, platform: str | None, variant: str) -> None:
         raise RuntimeError("the plain image holds an FFmpeg")
 
     password = secrets.token_urlsafe(18)
-    camera_port = free_port()
+    camera = smoke_camera.Camera(smoke_camera.make_stream())
+    camera_port = camera.start()
     with tempfile.TemporaryDirectory(prefix="oxrtc-smoke-") as directory:
         config = Path(directory) / CONFIG_NAME
         config.write_text(config_text(password, camera_port), encoding="utf-8", newline="\n")
         config.chmod(0o644)
         Path(directory).chmod(0o755)
-        camera = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15",
-             "-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-pix_fmt", "yuv420p", "-f", "rtsp",
-             "-rtsp_flags", "listen", f"rtsp://0.0.0.0:{camera_port}/cam"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        )
         container = None
         try:
             started = docker(
@@ -190,11 +188,7 @@ def run(image: str, platform: str | None, variant: str) -> None:
                 docker("rm", "-f", container, check=False)
                 tail = (logs.stdout + logs.stderr).strip().splitlines()[-15:]
                 print("\n".join(["--- the container's last lines ---", *tail]))
-            camera.terminate()
-            try:
-                camera.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                camera.kill()
+            camera.stop()
 
 
 def main(argv: list[str] | None = None) -> int:

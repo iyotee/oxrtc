@@ -168,7 +168,10 @@ cosign verify \
 ```
 
 The first command says the asset was made by that workflow, from that tag, in
-that repository. `SHA256SUMS` is signed too, and covers every other asset (the
+that repository. Every asset and image also has GitHub's own attestation, which
+the GitHub command line checks with no other tool (as MediaMTX's archives can
+be): `gh attestation verify $asset --repo iyotee/oxrtc`, and `gh attestation
+verify oci://ghcr.io/iyotee/oxrtc:0.3.1 --repo iyotee/oxrtc` for an image. `SHA256SUMS` is signed too, and covers every other asset (the
 SBOMs among them): `sha256sum -c --ignore-missing SHA256SUMS` after verifying
 its bundle checks them all. The archives are rebuilt byte for byte from the same
 commit by `scripts/release_local.py`, and name no path of the machine that

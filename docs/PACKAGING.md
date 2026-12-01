@@ -2,8 +2,9 @@
 
 oxrtc ships as archives (Linux on x86-64, 64-bit ARM, 32-bit ARM; Windows),
 as container images, and with a hardened systemd unit and a Windows service
-mode. Every release asset and image is signed with Sigstore, keylessly; how to
-check one is in [SECURITY.md](SECURITY.md#verifying-a-release). The reasons for
+mode. Every release asset and image is signed with Sigstore, keylessly, and
+attested by GitHub; how to check one is in
+[SECURITY.md](SECURITY.md#verifying-a-release). The reasons for
 the choices are [D64](DECISIONS.md).
 
 ## Platforms
@@ -29,6 +30,12 @@ linked into the ARMv6 build would stop a Pi Zero at its first instruction).
 |---|---|
 | `0.3.1`, `0.3`, `latest` | oxrtc and `oxrtc-exec` on a distroless base (glibc, certificate authorities, no shell): for cameras and sources that need no FFmpeg |
 | `0.3.1-ffmpeg`, `0.3-ffmpeg`, `ffmpeg` | the same on Debian 13 with its FFmpeg 7.1 (a line the CI tests): transcodes, stills, `ffmpeg:` sources, Motion JPEG from H.264 |
+
+There is no `linux/arm/v6` image (MediaMTX and go2rtc have one, as their Go
+binaries need no libc): no distribution ships a glibc built for ARMv6 with
+hardware floating point, Debian's armhf being ARMv7, and the ARMv7 one stops a
+Pi Zero at its first instruction. On a Pi Zero or Pi 1 use the `linux-armv6`
+archive with the unit below.
 
 A pre-release tag (`0.4.0-rc1`) is published under its own name only. The images
 are made from the release archives (the checksum of each is read from

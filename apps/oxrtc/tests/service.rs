@@ -22,7 +22,7 @@ fn a_service_command_with_no_verb_or_an_unknown_one_is_a_usage_error() {
     for args in [&["service"][..], &["service", "restart"], &["service", "install"], &["service", "stop", "-force"]] {
         let output = oxrtc(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {}", text(&output));
-        assert!(text(&output).contains("usage: oxrtc"), "{args:?}: {}", text(&output));
+        assert!(text(&output).contains("usage of oxrtc"), "{args:?}: {}", text(&output));
     }
 }
 
