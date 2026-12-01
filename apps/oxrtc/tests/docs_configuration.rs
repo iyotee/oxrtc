@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "log"] {
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -155,7 +155,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 7, "{sections:?}");
+    assert_eq!(sections.len(), 8, "{sections:?}");
 }
 
 #[test]
@@ -178,6 +178,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let api = ApiConfig::default();
     let rtsp = RtspSection::default();
     let webrtc = WebRtcSection::default();
+    let talk = oxrtc_core::talk::TalkLimits::default();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
@@ -235,6 +236,16 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.max_waiting_per_ip", s(&hls.max_waiting_per_ip)),
         ("hls.max_wait_seconds", s(&hls.max_wait.as_secs())),
         ("hls.idle_seconds", s(&hls.idle.as_secs())),
+        ("talk.max_lines", s(&talk.max_total)),
+        ("talk.queue_kib", s(&(talk.queue.max_bytes / 1024))),
+        ("talk.queue_ms", s(&talk.queue.max_age.as_millis())),
+        ("talk.max_live_seconds", s(&talk.max_duration_live.as_secs())),
+        ("talk.max_play_seconds", s(&talk.max_duration_play.as_secs())),
+        ("talk.idle_seconds", s(&talk.idle_timeout.as_secs())),
+        ("talk.open_timeout_seconds", s(&talk.open_timeout.as_secs())),
+        ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
+        ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
+        ("talk.takeover", s(&talk.takeover.as_str())),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
     ])
 }
