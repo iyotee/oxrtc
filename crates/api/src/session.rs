@@ -223,6 +223,16 @@ pub(crate) fn presented(headers: &HeaderMap) -> Vec<&str> {
         .collect()
 }
 
+/// A login let in by [`Logins::begin`], counted as failed until it is
+/// known not to be.
+#[derive(Debug)]
+#[must_use]
+pub(crate) struct Attempt {
+    group: IpAddr,
+    at: Instant,
+    window_start: Instant,
+}
+
 /// Failed logins in the current window: in all, and per address group.
 struct Failures {
     window_start: Option<Instant>,
@@ -284,9 +294,12 @@ impl Logins {
         failures.by_address.retain(|_, (start, _)| now.saturating_duration_since(*start) < window);
     }
 
-    /// `Ok` when a login from `group` may be checked now; otherwise how long
-    /// until it may.
-    pub(crate) fn check(&self, group: IpAddr, now: Instant) -> Result<(), Duration> {
+    /// Lets a login from `group` be checked now, counted as failed at once
+    /// (in all and for its group) until [`Logins::refund`] or
+    /// [`Logins::succeeded`] says otherwise; otherwise how long until it
+    /// may. Counted before its body is read, so that logins sent at once
+    /// are not all let in against the same count.
+    pub(crate) fn begin(&self, group: IpAddr, now: Instant) -> Result<Attempt, Duration> {
         let mut failures = self.lock();
         self.roll(&mut failures, now);
         let window = self.limits.window;
@@ -294,18 +307,11 @@ impl Logins {
             let start = failures.window_start.unwrap_or(now);
             return Err(window.saturating_sub(now.saturating_duration_since(start)));
         }
-        match failures.by_address.get(&group) {
-            Some((start, count)) if *count >= self.limits.max_failures_per_address => {
-                Err(window.saturating_sub(now.saturating_duration_since(*start)))
-            }
-            _ => Ok(()),
+        if let Some((start, count)) = failures.by_address.get(&group)
+            && *count >= self.limits.max_failures_per_address
+        {
+            return Err(window.saturating_sub(now.saturating_duration_since(*start)));
         }
-    }
-
-    /// Counts a failed login of `group`.
-    pub(crate) fn failed(&self, group: IpAddr, now: Instant) {
-        let mut failures = self.lock();
-        self.roll(&mut failures, now);
         failures.count = failures.count.saturating_add(1);
         let full = failures.by_address.len() >= self.max_addresses();
         match failures.by_address.get_mut(&group) {
@@ -317,11 +323,38 @@ impl Logins {
             // count in all still holds.
             None => {}
         }
+        Ok(Attempt { group, at: now, window_start: failures.window_start.unwrap_or(now) })
     }
 
-    /// Forgets the failures of `group`, which has just logged in.
-    pub(crate) fn succeeded(&self, group: IpAddr) {
-        self.lock().by_address.remove(&group);
+    /// Gives back what [`Logins::begin`] counted for a login that was no
+    /// guess (a body that is not a login).
+    pub(crate) fn refund(&self, attempt: Attempt) {
+        let mut failures = self.lock();
+        Self::give_back(&mut failures, &attempt);
+        let remembered = failures.by_address.get_mut(&attempt.group);
+        if let Some((start, count)) = remembered
+            && *start <= attempt.at
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                failures.by_address.remove(&attempt.group);
+            }
+        }
+    }
+
+    /// The count in all of the window the attempt was counted in.
+    fn give_back(failures: &mut Failures, attempt: &Attempt) {
+        if failures.window_start == Some(attempt.window_start) {
+            failures.count = failures.count.saturating_sub(1);
+        }
+    }
+
+    /// A login that succeeded: not a failure, and its group's failures are
+    /// forgotten.
+    pub(crate) fn succeeded(&self, attempt: Attempt) {
+        let mut failures = self.lock();
+        Self::give_back(&mut failures, &attempt);
+        failures.by_address.remove(&attempt.group);
     }
 
     /// Address groups remembered now.

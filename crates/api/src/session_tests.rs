@@ -131,13 +131,12 @@ fn an_address_is_refused_after_its_failures_until_the_window_ends() {
     let start = Instant::now();
     let a = address_group(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 7))));
     let b = address_group(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 8))));
-    assert_eq!(logins.check(a, start), Ok(()));
-    logins.failed(a, start);
-    logins.failed(a, start + Duration::from_secs(10));
-    let wait = logins.check(a, start + Duration::from_secs(20)).unwrap_err();
+    let _ = logins.begin(a, start).unwrap();
+    let _ = logins.begin(a, start + Duration::from_secs(10)).unwrap();
+    let wait = logins.begin(a, start + Duration::from_secs(20)).unwrap_err();
     assert_eq!(wait, Duration::from_secs(40));
-    assert_eq!(logins.check(b, start + Duration::from_secs(20)), Ok(()), "another address is not concerned");
-    assert_eq!(logins.check(a, start + Duration::from_secs(60)), Ok(()), "the window ended");
+    assert!(logins.begin(b, start + Duration::from_secs(20)).is_ok(), "another address is not concerned");
+    assert!(logins.begin(a, start + Duration::from_secs(60)).is_ok(), "the window ended");
 }
 
 #[test]
@@ -146,13 +145,13 @@ fn an_ipv6_prefix_is_one_address_and_an_unknown_peer_is_one_too() {
     let now = Instant::now();
     let one = address_group(Some(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, 1))));
     let two = address_group(Some(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 9, 9, 9, 9))));
-    logins.failed(one, now);
-    logins.failed(two, now);
-    assert!(logins.check(one, now).is_err());
+    let _ = logins.begin(one, now).unwrap();
+    let _ = logins.begin(two, now).unwrap();
+    assert!(logins.begin(one, now).is_err());
     let unknown = address_group(None);
-    logins.failed(unknown, now);
-    logins.failed(address_group(None), now);
-    assert!(logins.check(unknown, now).is_err());
+    let _ = logins.begin(unknown, now).unwrap();
+    let _ = logins.begin(address_group(None), now).unwrap();
+    assert!(logins.begin(unknown, now).is_err());
 }
 
 #[test]
@@ -161,12 +160,48 @@ fn every_login_is_refused_once_the_window_holds_its_failures_in_all() {
     let start = Instant::now();
     for i in 0..5u8 {
         let group = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, i))));
-        assert_eq!(logins.check(group, start), Ok(()));
-        logins.failed(group, start);
+        let _ = logins.begin(group, start).unwrap();
     }
     let fresh = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 99))));
-    assert_eq!(logins.check(fresh, start + Duration::from_secs(1)), Err(Duration::from_secs(59)));
-    assert_eq!(logins.check(fresh, start + Duration::from_secs(61)), Ok(()));
+    assert_eq!(logins.begin(fresh, start + Duration::from_secs(1)).unwrap_err(), Duration::from_secs(59));
+    assert!(logins.begin(fresh, start + Duration::from_secs(61)).is_ok());
+}
+
+#[test]
+fn a_login_is_counted_when_let_in_and_given_back_when_it_was_no_guess() {
+    let logins = Logins::new(limits());
+    let now = Instant::now();
+    let a = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 3, 0, 1))));
+    // Two let in at once, neither answered yet: a third is refused.
+    let first = logins.begin(a, now).unwrap();
+    let second = logins.begin(a, now).unwrap();
+    assert!(logins.begin(a, now).is_err(), "counted before it is answered");
+    // One was no login at all: its count is given back.
+    logins.refund(first);
+    let third = logins.begin(a, now).unwrap();
+    assert!(logins.begin(a, now).is_err());
+    // A success forgets the group's failures and is no failure in all.
+    logins.succeeded(third);
+    assert_eq!(logins.addresses(), 0);
+    let _ = second;
+    for i in 0..4u8 {
+        let _ = logins.begin(address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 4, 0, i)))), now).unwrap();
+    }
+    assert!(logins.begin(a, now).is_err(), "the window's five: the two counted for a, less its success, and four");
+}
+
+#[test]
+fn a_refund_of_a_window_that_ended_takes_nothing_from_the_next() {
+    let logins = Logins::new(limits());
+    let start = Instant::now();
+    let a = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 5, 0, 1))));
+    let b = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 5, 0, 2))));
+    let old = logins.begin(a, start).unwrap();
+    let later = start + Duration::from_secs(61);
+    let _ = logins.begin(b, later).unwrap();
+    let _ = logins.begin(b, later).unwrap();
+    logins.refund(old);
+    assert!(logins.begin(b, later).is_err(), "b's two failures of the new window are still counted");
 }
 
 #[test]
@@ -174,18 +209,19 @@ fn a_success_forgets_the_address_and_the_addresses_remembered_are_bounded() {
     let logins = Logins::new(LoginLimits { max_failures: 1000, max_failures_per_address: 3, ..limits() });
     let now = Instant::now();
     let a = address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 1, 1, 1))));
-    logins.failed(a, now);
-    logins.failed(a, now);
-    logins.succeeded(a);
-    logins.failed(a, now);
-    logins.failed(a, now);
-    assert_eq!(logins.check(a, now), Ok(()));
+    let _ = logins.begin(a, now).unwrap();
+    let _ = logins.begin(a, now).unwrap();
+    let right = logins.begin(a, now).unwrap();
+    logins.succeeded(right);
+    let _ = logins.begin(a, now).unwrap();
+    let _ = logins.begin(a, now).unwrap();
+    assert!(logins.begin(a, now).is_ok());
     let small = Logins::new(LoginLimits { max_failures: 3, ..limits() });
     for i in 0..50u8 {
-        small.failed(address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 2, 0, i)))), now);
+        let _ = small.begin(address_group(Some(IpAddr::V4(Ipv4Addr::new(10, 2, 0, i)))), now);
     }
     assert!(small.addresses() <= 6, "{}", small.addresses());
     // Once their window ended they are swept.
-    small.failed(a, now + Duration::from_secs(61));
+    let _ = small.begin(a, now + Duration::from_secs(61)).unwrap();
     assert_eq!(small.addresses(), 1);
 }

@@ -183,24 +183,30 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
     let peer = crate::mp4::remote(request.extensions()).map(|a| a.ip());
     let group = crate::session::address_group(peer);
     let now = Instant::now();
-    if let Err(wait) = state.logins.check(group, now) {
-        return too_many(&state, peer, wait);
-    }
+    let attempt = match state.logins.begin(group, now) {
+        Ok(attempt) => attempt,
+        Err(wait) => return too_many(&state, peer, wait),
+    };
     let secure = over_https(request.headers());
     let headers = request.headers().clone();
     let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_LOGIN_BODY).await else {
+        state.logins.refund(attempt);
         return refused(StatusCode::PAYLOAD_TOO_LARGE, "a login is at most 4 KiB");
     };
     let given = match parse_login(&body) {
         Ok(given) => given,
-        Err(shape) => return refused(StatusCode::BAD_REQUEST, shape),
+        Err(shape) => {
+            state.logins.refund(attempt);
+            return refused(StatusCode::BAD_REQUEST, shape);
+        }
     };
     if *state.auth == Auth::Unauthenticated {
+        state.logins.refund(attempt);
         // Nothing to log in to: the pages read the API without a credential.
         return StatusCode::NO_CONTENT.into_response();
     }
     if !state.auth.accepts_login(&given) {
-        state.logins.failed(group, now);
+        // `attempt` was counted as failed when it was let in.
         if let Some(refusals) = state.logins.refusals.refused() {
             tracing::warn!(peer = %shown(peer), refusals, "api: login refused: wrong credential");
         }
@@ -210,7 +216,7 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BEARER_CHALLENGE));
         return response;
     }
-    state.logins.succeeded(group);
+    state.logins.succeeded(attempt);
     let Some(id) = state.sessions.open(now) else {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a session");
     };

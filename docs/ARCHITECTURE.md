@@ -839,7 +839,9 @@ token) and, failing it, the web interface's session cookie (D58,
 files, and `GET /api/login` (whether the cookie names an open session, which
 credentials a login takes; never `401`); the cookie is named by the port the
 `Host` names (`session::cookie_name`); a login checks the credential in constant time, under `Logins`
-(failures per address group and in all, per window) and opens a session in
+(failures per address group and in all, per window; a login is counted as failed
+when it is let in, before its body is read, and given back once it succeeded or
+was no login, so that logins sent at once meet the count of the ones before them) and opens a session in
 `Sessions` (bounded, idle and lifetime ends, constant-time lookup); the
 cookie is taken only from a page of this server (`Sec-Fetch-Site`, or the
 `Origin` without it); a navigation to a page without a credential is sent

@@ -4625,7 +4625,7 @@ loopback, a user name and password set, `local_auth` on for go2rtc):
 | A page navigated to without a credential | `401`, `Basic realm="go2rtc"` (the browser's prompt) | the read page `401`, `Basic realm="mediamtx"` | `303` to `login.html?next=<the page>` (a token alone, or a session that ended); where Basic is set, the Basic prompt as before, its page going to the login page when the prompt is cancelled |
 | A token | none (`Bearer` refused `401`) | a JWT (`authMethod: jwt`), in `Authorization` or the query (`?token=`, `?jwt=`); `Bearer user:pass` | `api.token`, typed on the login page or sent as `Bearer` |
 | A login route, a session | none (`POST /api/login` `401`) | none for the API (`POST /login` `401`); an HLS session cookie of its own (`cookieCheck`, `SameSite=None; Partitioned`) | `POST /api/login`, `POST /api/logout`, a session cookie |
-| 40 wrong credentials in a row, then the right one | 40 `401`, then `200`: no limit | 40 `401`, then `200`: no limit | 5 per address (an IPv6 /64 as one), 30 in all, a minute: `429` with `Retry-After`, the right credential included until it ends |
+| 40 wrong credentials in a row, then the right one | 40 `401`, then `200`: no limit | 40 `401`, then `200`: no limit | at `POST /api/login`, 5 per address (an IPv6 /64 as one), 30 in all, a minute: `429` with `Retry-After`, the right credential included until it ends, logins sent at once included (WEBLOGIN review); an `Authorization` header on the other routes: no limit, as both |
 | The comparison | `!=` (time depends on the bytes) | `subtle.ConstantTimeCompare` | constant time (`subtle`), as the `Authorization` header's |
 | A script's request whose credential ended | `Basic` challenge: the browser prompts over the page | the same | `Bearer` challenge: no prompt; the page goes to the login page |
 
@@ -4664,9 +4664,20 @@ credential:
 - **Guessing.** 5 failed logins per address group a minute, 30 in all a minute, then `429` with
   `Retry-After` until the minute ends - the right credential refused too meanwhile, so a limited
   guesser learns nothing; a success forgets its address's failures; the address groups remembered
-  are bounded by the failures of two windows. A warning at most once a second. Behind a reverse
+  are bounded by the failures of two windows. A login is counted as failed when it is let in,
+  before its body is read, and given back when it succeeds or is no login (a body that is not one):
+  the WEBLOGIN review measured 40 wrong logins sent at once on 40 connections of one address all
+  answered `401` on the release build of af03248 (each checked against the count before any had
+  failed), now 5 `401` and 35 `429` (`weblogin-review-work/race.py`); a login cut before its
+  answer stays counted. A warning at most once a second. Behind a reverse
   proxy every browser is the proxy's address: the per-address limit is then the proxy's, the
-  limit in all unchanged (THREAT_MODEL).
+  limit in all unchanged (THREAT_MODEL). The limit is the login page's: the `Authorization`
+  header every route takes is not counted (as go2rtc and MediaMTX, measured above), so a guesser
+  who knows the API guesses there unlimited, and the limit protects a weak password no further
+  than the login form; limiting it too would let a process of the same address (loopback: any
+  local program) lock out a client that sends the right credential - the owner's question in the
+  WEBLOGIN review. The limit in all can be filled by six address groups failing five times each,
+  which refuses every login for the rest of the minute (a program's credential still passes).
 - **Challenges.** A page's own request (fetch metadata other than a navigation) or one carrying a
   session cookie is challenged `Bearer realm="oxrtc"`, which no browser prompts for, and a token-
   only server challenges `Bearer` always (there is no Basic to give): an ended session sends the
