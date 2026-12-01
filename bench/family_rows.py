@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tables  # noqa: E402
 from tables import CONTENDERS, HIGH, INFO, LOW, Row, run_error  # noqa: E402
 
-FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03")
+FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "X01")
 
 
 def _mean(values):
@@ -210,6 +210,10 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         add("O03", "RTP packets lost (gaps in the sequence numbers)", "packets", LOW, 0, getter(lambda f, r: f["lost"]))
         add("O03", "readers that received under 90 % of the median reader's packets", "readers", LOW, 0, getter(lambda f, r: f["short"]))
         add("O03", "first packet (mean of the readers)", "ms", INFO, 0, getter(lambda f, r: _mean(f["first_packet_ms"])))
+    if "X01" in syn:
+        import family_rows_x01
+
+        family_rows_x01.rows(syn, add)
     return rows
 
 

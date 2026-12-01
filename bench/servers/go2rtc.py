@@ -150,6 +150,13 @@ class Go2rtc(Server):
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
 
+    def hostile_listeners(self) -> dict[str, int | None]:
+        # `webrtc.listen` is one number for UDP and for ICE-TCP (go2rtc's README: "address of the WebRTC TCP and UDP listener")
+        return {**super().hostile_listeners(), "ice_tcp": self.webrtc_port}
+
+    def ws_path(self, stream: str) -> str | None:
+        return f"/api/ws?src={stream}"
+
     def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
         """go2rtc's outputs (and oxrtc's, which answers the same URLs, D1)."""
         if kind == "hls":
