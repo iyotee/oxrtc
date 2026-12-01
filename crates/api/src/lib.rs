@@ -45,6 +45,7 @@ mod login;
 pub mod mjpeg;
 mod mp4;
 pub mod origins;
+mod playback;
 mod preload;
 mod resource;
 mod routes;
@@ -77,6 +78,7 @@ pub use listener::{
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
+pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
@@ -96,6 +98,7 @@ pub struct ApiState {
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    playback: Option<Arc<dyn AudioPlayback>>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
@@ -155,6 +158,7 @@ impl std::fmt::Debug for ApiState {
             .field("auth", &self.auth)
             .field("webrtc", &self.answerer.is_some())
             .field("snapshots", &self.snapshotter.is_some())
+            .field("playback", &self.playback.is_some())
             .field("preloads", &self.preloads.len())
             .field("ws_origin", &self.ws_origin)
             .field("framing", &self.framing)
@@ -176,6 +180,7 @@ impl ApiState {
             auth: Arc::new(auth),
             answerer: None,
             snapshotter: None,
+            playback: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
@@ -317,6 +322,18 @@ impl ApiState {
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
         self
+    }
+
+    /// The player of sounds the playback routes use (F12C).
+    pub fn with_playback(mut self, playback: Arc<dyn AudioPlayback>) -> Self {
+        self.playback = Some(playback);
+        self
+    }
+
+    /// The player of sounds, when the binary gave one.
+    #[must_use]
+    pub fn playback(&self) -> Option<&Arc<dyn AudioPlayback>> {
+        self.playback.as_ref()
     }
 
     /// How long `PUT /api/preload` waits for tracks ([`PRELOAD_WAIT`] by

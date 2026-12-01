@@ -9,7 +9,7 @@ use std::time::Duration;
 use oxrtc_api::config::{Config, QueueLimits};
 use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
-use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, Stills};
+use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{ReadAuth, RtspServer, RtspServerConfig};
@@ -17,7 +17,7 @@ use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{Answerer, LateFactory, ServerTarget, Snapshots, WavBodies, ice_servers};
+use crate::backends::{Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -328,11 +328,13 @@ impl App {
             native_audio: config.ffmpeg.native_audio.unwrap_or(ffmpeg_defaults.native_audio),
             ..ffmpeg_defaults
         };
-        let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client)))
-            & ffmpeg_factory.set(Arc::new(
-                FfmpegFactory::new(ffmpeg.clone(), Arc::new(ServerTarget(rtsp.publishers())))
-                    .with_audio_http(Arc::new(WavBodies(bodies))),
-            ));
+        let factory = Arc::new(
+            FfmpegFactory::new(ffmpeg.clone(), Arc::new(ServerTarget(rtsp.publishers())))
+                .with_audio_http(Arc::new(WavBodies(bodies))),
+        );
+        // The sounds played on a speaker count in the same process cap (F12C1).
+        let playback = Playback { player: Arc::new(factory.audio_player()), policy: InputPolicy::default() };
+        let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);
         if !set {
             return Err(StartError::Config("source factories set twice".into()));
         }
@@ -344,6 +346,7 @@ impl App {
             .with_web_ui(config.api.web_ui)
             .with_webrtc(Arc::new(Answerer(webrtc.clone())))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
+            .with_playback(Arc::new(playback))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_base_path(&config.api.base_path)
