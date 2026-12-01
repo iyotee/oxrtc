@@ -93,6 +93,8 @@ pub struct Limits {
     pub declined_backoff_initial: Duration,
     /// See `declined_backoff_initial`.
     pub declined_backoff_max: Duration,
+    /// Two-way audio: lines, queues, durations, caches ([`crate::talk`]).
+    pub talk: crate::talk::TalkLimits,
 }
 
 impl Limits {
@@ -164,6 +166,7 @@ impl Default for Limits {
             auth_backoff_max: Duration::from_secs(600),
             declined_backoff_initial: Duration::from_secs(5),
             declined_backoff_max: Duration::from_secs(60),
+            talk: crate::talk::TalkLimits::default(),
         }
     }
 }

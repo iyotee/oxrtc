@@ -70,5 +70,116 @@ class Bounds(unittest.TestCase):
         self.assertTrue(all(r["segments"] == 0 for r in results))
 
 
+class StartingStream(unittest.TestCase):
+    def test_a_first_playlist_answered_404_while_the_stream_starts_is_asked_again(self):
+        import http.server
+        import threading
+
+        answers = iter([404, 503, 200])
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                code = next(answers, 200)
+                body = b"#EXTM3U\n#EXT-X-ENDLIST\n" if code == 200 else b""
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        results = hls_readers.run_readers(f"http://127.0.0.1:{server.server_address[1]}/x.m3u8", {}, 1, 3.0, 0.0)
+        self.assertEqual(results[0]["status"], "ok")
+        self.assertEqual(results[0]["retries"], 2)
+
+    def test_a_404_that_stays_is_an_error_after_the_bound(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        old = hls_readers.START_RETRY_S
+        hls_readers.START_RETRY_S = 0.6
+        self.addCleanup(setattr, hls_readers, "START_RETRY_S", old)
+        results = hls_readers.run_readers(f"http://127.0.0.1:{server.server_address[1]}/x.m3u8", {}, 1, 3.0, 0.0)
+        self.assertEqual(results[0]["status"], "error")
+        self.assertGreaterEqual(results[0]["retries"], 1)
+        self.assertIn("404", results[0]["errors"][0])
+
+
+class Cookies(unittest.TestCase):
+    """MediaMTX's HLS: a request without its cookie is redirected (cookieCheck) and, without the session
+    cookie it sets (Secure, over http too), refused 401. A reader that keeps cookies as a player does gets in."""
+
+    def serve(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                cookie = self.headers.get("Cookie", "")
+                if "cookieCheck=1" not in cookie:
+                    self.send_response(302)
+                    self.send_header("Location", self.path.split("?")[0] + "?cookieCheck=1")
+                    self.send_header("Set-Cookie", "cookieCheck=1; HttpOnly; Secure; SameSite=None")
+                    self.send_header("Content-Length", "0")
+                elif "hlsSession=s1" not in cookie and "second" in self.path:
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                else:
+                    body = b"#EXTM3U\n"
+                    self.send_response(200)
+                    self.send_header("Set-Cookie", "hlsSession=s1; HttpOnly; Secure; SameSite=None")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_a_reader_follows_the_cookie_check_and_sends_its_session_cookie_back(self):
+        base = self.serve()
+        reader = hls_readers.HlsReader(0, base + "/a/index.m3u8", {}, 1.0, 0.0)
+        self.assertEqual(reader.fetch(base + "/a/index.m3u8"), b"#EXTM3U\n")
+        self.assertEqual(reader.fetch(base + "/a/second.m3u8"), b"#EXTM3U\n")  # 401 without the session cookie
+
+    def test_two_readers_do_not_share_their_cookies(self):
+        base = self.serve()
+        one = hls_readers.HlsReader(0, base, {}, 1.0, 0.0)
+        two = hls_readers.HlsReader(1, base, {}, 1.0, 0.0)
+        one.fetch(base + "/a/index.m3u8")
+        with self.assertRaises(hls_readers.urllib.error.HTTPError):  # redirected, then no hlsSession cookie of its own
+            two.fetch(base + "/a/second.m3u8")
+
+    def test_a_client_without_cookies_is_refused(self):
+        base = self.serve()
+        with self.assertRaises(Exception):  # the redirect loops: no cookie is ever sent back
+            hls_readers.urllib.request.urlopen(base + "/a/second.m3u8", timeout=3)
+
+
 if __name__ == "__main__":
     unittest.main()

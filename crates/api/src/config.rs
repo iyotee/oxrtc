@@ -19,6 +19,7 @@ mod output_memory;
 mod permissions;
 mod preload;
 mod timeouts;
+mod talk;
 mod yaml;
 
 pub use check::{validate, validate_file};
@@ -36,6 +37,7 @@ pub use timeouts::{
     MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, MIN_PKT_SIZE,
     MIN_SLOW_TIMEOUT_SECONDS,
 };
+pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -106,6 +108,8 @@ pub struct Config {
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
     pub hls: HlsSection,
+    /// `talk:` (oxrtc only, D66).
+    pub talk: TalkSection,
     /// `log:`.
     pub log: LogSection,
 }
@@ -457,6 +461,7 @@ impl fmt::Debug for Config {
             .field("preload", &self.preload)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
+            .field("talk", &self.talk)
             .field("log", &self.log)
             .finish()
     }

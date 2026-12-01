@@ -33,6 +33,9 @@ pub struct Hub {
     /// reader that cannot decode the camera's H.265, once the application
     /// set it ([`crate::h264_transcode`]); never set, there is none.
     h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
+    /// The talk lines open and what turns an input into a speaker's format
+    /// ([`crate::talk`]).
+    pub(crate) talk: crate::talk_seat::TalkHub,
 }
 
 impl std::fmt::Debug for Hub {
@@ -60,6 +63,7 @@ impl Hub {
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
+            talk: crate::talk_seat::TalkHub::default(),
         })
     }
 

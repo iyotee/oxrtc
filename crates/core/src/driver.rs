@@ -145,6 +145,13 @@ pub trait SourceDriver: Send + Sync + 'static {
         None
     }
 
+    /// The source's speaker, when it has one (an RTSP camera with a
+    /// backchannel): reached on demand and never through a running source
+    /// ([`crate::talk`]).
+    fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
+        None
+    }
+
     /// Connects and publishes into `sink` until the source ends, fails, or
     /// `cancel` fires. Dropping the returned future must also stop it.
     fn run(

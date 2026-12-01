@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "log"] {
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -184,6 +184,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp = RtspSection::default();
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
+    let talk = oxrtc_core::talk::TalkLimits::default();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
@@ -258,6 +259,16 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.segment_ms", s(&hls.segment.as_millis())),
         ("hls.part_ms", s(&hls.part.as_millis())),
         ("hls.segment_count", s(&hls.segments)),
+        ("talk.max_lines", s(&talk.max_total)),
+        ("talk.queue_kib", s(&(talk.queue.max_bytes / 1024))),
+        ("talk.queue_ms", s(&talk.queue.max_age.as_millis())),
+        ("talk.max_live_seconds", s(&talk.max_duration_live.as_secs())),
+        ("talk.max_play_seconds", s(&talk.max_duration_play.as_secs())),
+        ("talk.idle_seconds", s(&talk.idle_timeout.as_secs())),
+        ("talk.open_timeout_seconds", s(&talk.open_timeout.as_secs())),
+        ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
+        ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
+        ("talk.takeover", s(&talk.takeover.as_str())),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
     ])
 }

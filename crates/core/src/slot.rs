@@ -42,6 +42,8 @@ pub(crate) struct Slot {
     pub(crate) spec: SourceSpec,
     driver: Arc<dyn SourceDriver>,
     pub(crate) channel: Arc<Channel>,
+    /// Who holds this source's speaker, and what it took when last probed.
+    pub(crate) talk: crate::talk_seat::TalkSeat,
     demand: Mutex<Demand>,
     state: watch::Sender<SourceState>,
     /// Failed attempts since the slot was built. A count, not the state: the
@@ -69,6 +71,7 @@ impl Slot {
             channel: Channel::new(limits, epoch, spec.to_string()),
             spec,
             driver,
+            talk: crate::talk_seat::TalkSeat::default(),
             demand: Mutex::new(Demand::default()),
             state,
             failures,
@@ -153,6 +156,11 @@ impl Slot {
     /// Whether its last attempt failed (it is waiting to retry, or gave up).
     pub(crate) fn has_failed(&self) -> bool {
         failed(&self.state.borrow())
+    }
+
+    /// The source's speaker, when its driver has one.
+    pub(crate) fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
+        self.driver.talker()
     }
 
     pub(crate) fn declared(&self) -> Option<Declared> {

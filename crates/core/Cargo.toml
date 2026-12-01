@@ -16,7 +16,13 @@ tracing.workspace = true
 thiserror.workspace = true
 fastrand.workspace = true
 
+[features]
+# The speaker fixtures and the conformance suite of crate::talk, for the protocol
+# crates' own tests.
+testing = []
+
 [dev-dependencies]
+oxrtc-core = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["sync", "time", "rt", "macros", "test-util"] }
 proptest.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

@@ -31,6 +31,7 @@ def drive(run, server, record) -> None:
         "readers": count, "served": len(served), "window": run.window(started, ended, skip),
         "segments_per_reader": sum(r["segments"] for r in results) / count,
         "mb_per_reader": sum(r["bytes"] for r in results) / count / 2**20,
+        "start_retries": sum(r.get("retries", 0) for r in results),
         "first_segment_ms": [r["first_segment_ms"] for r in results if r["first_segment_ms"] is not None],
         "errors": [e for r in results for e in r["errors"]][:10],
     })

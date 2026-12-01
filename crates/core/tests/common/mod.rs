@@ -96,6 +96,8 @@ pub struct Fake {
     pub down: AtomicBool,
     /// When each run that delivered published its first frame.
     pub first_frames: Mutex<Vec<tokio::time::Instant>>,
+    /// The source's speaker, when it has one.
+    pub talker: Mutex<Option<Arc<dyn oxrtc_core::Talker>>>,
 }
 
 impl Fake {
@@ -106,6 +108,7 @@ impl Fake {
             active: AtomicUsize::new(0),
             down: AtomicBool::new(false),
             first_frames: Mutex::new(Vec::new()),
+            talker: Mutex::new(None),
         })
     }
     pub fn set_down(&self, down: bool) {
@@ -154,6 +157,10 @@ impl SourceDriver for FakeDriver {
 
     fn transcodes(&self) -> bool {
         self.0.script.transcodes
+    }
+
+    fn talker(&self) -> Option<Arc<dyn oxrtc_core::Talker>> {
+        self.0.talker.lock().unwrap().clone()
     }
 
     fn run(
@@ -220,6 +227,14 @@ impl FakeFactory {
     pub fn add(&self, name: &str, script: Script) -> Arc<Fake> {
         let fake = Fake::new(script);
         self.fakes.lock().unwrap().insert(name.to_owned(), fake.clone());
+        fake
+    }
+
+    /// A source with a speaker: it publishes what `script` says and takes
+    /// sound at `talker`.
+    pub fn add_talker(&self, name: &str, script: Script, talker: Arc<dyn oxrtc_core::Talker>) -> Arc<Fake> {
+        let fake = self.add(name, script);
+        *fake.talker.lock().unwrap() = Some(talker);
         fake
     }
 }

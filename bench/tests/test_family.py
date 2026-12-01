@@ -114,10 +114,13 @@ class Outputs(unittest.TestCase):
     def test_oxrtc_raises_its_session_and_connection_limits_when_a_scenario_asks(self):
         plain = adapter(oxrtc.Oxrtc).config({"copy"})
         self.assertNotIn("hls", plain)
-        raised = adapter(oxrtc.Oxrtc, options={"hls_sessions": 128, "rtsp_connections": 1100}).config({"copy"})
+        raised = adapter(oxrtc.Oxrtc, options={"hls_sessions": 128, "rtsp_connections": 1100,
+                                                  "max_consumers": 1100}).config({"copy"})
         self.assertEqual(raised["hls"]["max_sessions"], 128)
         self.assertEqual(raised["hls"]["max_sessions_per_ip"], 128)
         self.assertEqual(raised["rtsp"]["max_connections_per_ip"], 1100)
+        self.assertEqual(raised["api"]["max_consumers_per_stream"], 1100)
+        self.assertNotIn("max_consumers_per_stream", plain["api"])
 
     def test_a_server_that_has_no_output_is_skipped_for_the_scenario_that_needs_it(self):
         mtx = runner.adapter("mediamtx")

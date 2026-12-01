@@ -365,6 +365,16 @@ impl Walker {
         Ok(hls)
     }
 
+    fn talk(&mut self, value: &Value) -> Result<super::TalkSection, ConfigError> {
+        let mut talk = super::TalkSection::default();
+        for (key, value) in self.entries(mapping(value, "talk")?, "talk") {
+            if !super::talk::key(&mut talk, key, value, &format!("talk.{key}"))? {
+                self.warn_unknown("talk.", key);
+            }
+        }
+        Ok(talk)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -394,6 +404,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "preload" => config.preload = super::preload::parse(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
+            "talk" => config.talk = walker.talk(value)?,
             "log" => config.log = walker.log(value)?,
             other => walker.warn_unknown("", other),
         }
