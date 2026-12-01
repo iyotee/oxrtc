@@ -5060,3 +5060,18 @@ verdict, D35: the D29 count does not change): B04 556 / 413 / 409 ms, 120 / 9
 / 12.4 ms, 81.7 / 107.5 / 103.5 PLI; B05 5991 / 394 / 2748 ms, 288 / 8.8 / 654
 ms, 159.6 / 231.0 / 133.8; B06 586 / 427 / 452 ms, 139.6 / 17.1 / 56.6 ms,
 102.7 / 124.9 / 115.4 (go2rtc / oxrtc / MediaMTX).
+
+**6. A counted real session does not start with fewer cameras than its
+scenario names.** The first run of a real scenario pinned the cameras that
+answered at that minute for the whole session (`pinned`, so that every
+contender is compared on one set): in round 2 camera_12 was silent in RC1 and
+RC2 and camera_4 and camera_12 in the live RC5, and their rows read
+"unreachable" for all three. `run.py` now looks at every camera of a real
+scenario (a TCP connect, no media session, as the preflight does) before that
+scenario's first run, looks again at the silent ones every 5 s for up to
+`--camera-wait` seconds (180 by default; 0 looks once), and when one is still
+silent stops the session with an error that names it (exit code 2,
+`session.json` says so, no run is made). `--accept-silent-cameras` restores
+the earlier behaviour for a session that wants it, knowingly. A camera that
+drops off the network during the session is still the existing
+`SetUnanswered` (that run is no repetition).

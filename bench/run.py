@@ -34,6 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bitrate  # noqa: E402
+import real  # noqa: E402
 import scenario as scenarios  # noqa: E402
 from cams import media  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
@@ -351,6 +352,13 @@ def arguments() -> argparse.ArgumentParser:
     parser.add_argument("--order", choices=("abab", "abba"), default="abba")
     parser.add_argument("--duration", type=float, help="override every scenario's duration_s (smoke runs)")
     parser.add_argument("--session", help="session folder name under bench/results/")
+    parser.add_argument("--camera-wait", type=float, default=180.0, metavar="SECONDS",
+                        help="real scenarios: how long to wait, before the first run of each, for a camera that "
+                             "does not answer (0 looks once); a camera still silent then stops the session with an "
+                             "error naming it")
+    parser.add_argument("--accept-silent-cameras", action="store_true",
+                        help="real scenarios: measure the cameras that answer when others stay silent, as the "
+                             "session did before this check (the silent ones are rows of 'unreachable')")
     return parser
 
 
@@ -362,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     session = ns.session or datetime.now(UTC).strftime("session_%Y%m%dT%H%M%SZ")
     session_dir = RESULTS / session
     skipped = []
+    stopped = None  # why the session ended before its end
     names = []
     for name in ns.servers.split(","):
         cls = adapter(name)
@@ -388,6 +397,16 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(set(names) - set(able)):
             skipped.append({"scenario": sid, "server": name, "reason": f"no {scenarios.layout(data)} layout"})
             print(f"skip {sid} on {name}: the adapter cannot configure the {scenarios.layout(data)} layout")
+        if run_class is not Run and able and not ns.accept_silent_cameras:
+            from real_run import check_cameras
+
+            try:
+                check_cameras(data, ns.camera_wait)
+            except real.CamerasDown as err:
+                stopped = f"{sid}: {err}"
+                skipped.append({"scenario": sid, "reason": str(err)})
+                print(f"stop {sid}: {err}", flush=True)
+                break
         pinned = None  # a real scenario's cameras, as its first run measured them
         for rep, name in schedule(able, ns.reps, ns.order):
             extra = {"pinned": pinned} if run_class is not Run else {}
@@ -408,6 +427,9 @@ def main(argv: list[str] | None = None) -> int:
     (session_dir / "session.json").write_text(json.dumps({"skipped": skipped, "argv": sys.argv[1:]}, indent=2),
                                               encoding="utf-8")
     print(f"results in {session_dir}")
+    if stopped:
+        print(f"error: the session stopped: {stopped}", file=sys.stderr)
+        return 2
     return 0
 
 
