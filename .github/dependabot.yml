@@ -1,0 +1,19 @@
+# Updates are proposed as pull requests and read before they are merged: the
+# bases of the container images (pinned by digest in the Dockerfile), the
+# actions of the workflows (pinned by commit) and the pinned tools. Cargo's own
+# dependencies are held by `cargo deny` and `cargo audit` (ci.yml) and updated
+# by hand with their licences read.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(docker)"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"

@@ -270,10 +270,15 @@ impl LogHandle {
 /// Installs the logger at `info` (until [`LogHandle::set_level`]). Fails if
 /// a logger is already installed.
 pub fn init() -> Result<LogHandle, String> {
+    init_to(Box::new(std::io::stdout()))
+}
+
+/// [`init`], with the lines written to `sink` (a file: the Windows service).
+pub fn init_to(sink: Box<dyn std::io::Write + Send>) -> Result<LogHandle, String> {
     let (filter, reload) = reload::Layer::new(targets(LevelFilter::INFO));
-    // Never on stdout directly: a slow reader of the pipe would block the
+    // Never on the sink directly: a slow reader of a pipe would block the
     // runtime's workers (log_writer.rs).
-    let (writer, flush) = crate::log_writer::spawn(Box::new(std::io::stdout()), crate::log_writer::QUEUE_LINES)
+    let (writer, flush) = crate::log_writer::spawn(sink, crate::log_writer::QUEUE_LINES)
         .map_err(|e| format!("cannot start the log writer: {e}"))?;
     let format = tracing_subscriber::fmt::layer().event_format(Go2rtcFormat).with_writer(writer);
     let memory = std::sync::Arc::new(oxrtc_api::LogRing::default());

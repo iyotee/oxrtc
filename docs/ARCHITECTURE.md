@@ -828,10 +828,12 @@ within 1 MiB, each event go2rtc's JSON line), which the binary fills with a
 second tracing layer beside the stdout one (`apps/oxrtc/src/log_memory.rs`),
 and `/api/restart` and `/api/exit`, which hand a `Command` to the binary once
 their answer's body has been written (a body that sends it when it is
-dropped). `apps/oxrtc/src/main.rs` loops on it: a restart shuts the `App`
-down, loads the file again and starts a new `App` in the same process (from
-the configuration that ran before when the file's cannot start: a port another
-program holds); an exit shuts it down and returns the code.
+dropped). `apps/oxrtc/src/supervisor.rs` loops on it (`serve`: what stops it is the
+caller's, one cancellation token, set by Ctrl+C or SIGTERM in `main.rs` and by
+the service control manager's Stop in `service.rs`): a restart shuts the
+`App` down, loads the file again and starts a new `App` in the same process
+(from the configuration that ran before when the file's cannot start: a port
+another program holds); an exit shuts it down and returns the code.
 
 The command line (`apps/oxrtc/src/cli.rs`, D63) is go2rtc's: `-c` any number
 of times (at most 16) makes a list of `config::Layer`s - a file, an inline
@@ -1325,7 +1327,11 @@ token, closes the hub, and waits for the tasks with a deadline.
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it
 (see "Processes"). `scripts/release_local.py` builds them for linux-amd64,
-linux-arm64 and windows-amd64 and packs each platform's archive with the
+linux-386, linux-arm64, linux-armv7, linux-armv6, windows-amd64, windows-386,
+windows-arm64, macos-arm64 and macos-amd64 (the ELF, PE and Mach-O headers of each
+binary are read for the machine, the libraries and the floor it claims: `release_elf.py`,
+`release_pe.py`, `release_macho.py`) and packs each
+platform's archive (the Linux ones with `packaging/systemd/oxrtc.service`) with the
 licences, the README, `THIRD_PARTY_NOTICES.txt` (cargo-about's report
 rendered by `scripts/release_notices.py`) and a CycloneDX SBOM per binary;
 `release.yml` runs it per platform (D17), and is what publishes a release, on
@@ -1339,4 +1345,26 @@ cannot run there: glibc 2.35 is the floor, every loadable segment is aligned
 to 64 KiB on arm64 (the Raspberry Pi 5's kernel uses 16 KiB pages), and no library outside glibc is
 needed - aws-lc, the only C code (R15), is linked in. The Windows binary links
 the C runtime in (`+crt-static`) and its PE imports are read the same way
-(`scripts/release_pe.py`): Windows' own DLLs only, no `VCRUNTIME140.dll`.
+(`scripts/release_pe.py`): Windows' own DLLs only, no `VCRUNTIME140.dll`. The 32-bit
+ARM builds (D64) go through zig as linker and C compiler, and their ELF
+attributes are read for the ARM level the archive claims
+(`Tag_CPU_arch`). No build writes a path of its machine: rustc and the C
+compilers map the checkout, cargo's and rustup's directories away
+(`release_local.py`'s `build_environment`), and `scripts/release_paths.py` reads
+every binary and archive for the builder's own paths and fails the build on
+one.
+
+### Packaging and services
+
+`Dockerfile` makes the container images from the release archives alone (the
+archive's checksum is read from `SHA256SUMS` first): a distroless `plain`
+target and a Debian `ffmpeg` one, run as user 65532 from `/config`;
+`release.yml` builds each for amd64, arm64 and arm/v7, runs each on its
+architecture (`scripts/smoke_image.py`) before it pushes it to
+`ghcr.io/<owner>/oxrtc`, and signs and attests assets and images. The process
+a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
+`serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
+`oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
+a log in a file (`log_file.rs`: 10 MiB, one predecessor) since a service has no
+console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
+to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.

@@ -177,11 +177,11 @@ it; reopened on the first request).
 | Item | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | One static binary | yes | yes | done (`oxrtc`, plus `oxrtc-exec` on Linux) | - |
-| Targets | Windows (amd64, 386, arm64), Linux (amd64, 386, arm64, arm, armv6, mipsel), macOS (amd64, arm64), FreeBSD | Linux (amd64, armv6, armv7, arm64), Windows, macOS | windows-amd64, linux-amd64, linux-arm64 | M9 |
-| Docker images, several architectures, FFmpeg inside | yes | yes (with and without FFmpeg, Raspberry Pi) | a Dockerfile in openIVR only | M9 |
+| Targets | Windows (amd64, 386, arm64), Linux (amd64, 386, arm64, arm, armv6, mipsel), macOS (amd64, arm64), FreeBSD | Linux (amd64, armv6, armv7, arm64), Windows, macOS | windows-amd64, windows-386, windows-arm64, linux-amd64, linux-386, linux-arm64, linux-armv7 (Raspberry Pi 2 and later, 32-bit system), linux-armv6 (Pi Zero and 1), macos-arm64, macos-amd64 (macOS 11 and later; not notarized); not FreeBSD and mipsel (F34) | F34 (FreeBSD, mipsel left) |
+| Docker images, several architectures, FFmpeg inside | yes | yes (with and without FFmpeg, Raspberry Pi) | `ghcr.io/iyotee/oxrtc`: plain (distroless) and `-ffmpeg` (Debian 13, FFmpeg 7.1), linux/amd64, arm64, arm/v7, built from the release archives, run on every architecture before they are pushed, signed (D64) | done (F32) |
 | Home Assistant add-on repository | yes | no | no | M9 |
-| Run at boot: systemd unit, Windows service | documented | documented | no | M9 |
-| Signed releases, SBOM, third-party notices | no | no | SBOM and notices done; signing no | M9 |
+| Run at boot: systemd unit, Windows service | documented | documented | a hardened unit in the Linux archives (`DynamicUser`, read-only system, system call filter, the configuration as a credential) and `oxrtc service install\|uninstall\|start\|stop` on Windows (boot, restart on failure, `LocalService`, a rotated log file): both installed and run (D64) | done (F35) |
+| Signed releases, SBOM, third-party notices | no | no | SBOM and notices; every archive, `SHA256SUMS` and image signed keylessly with Sigstore (no key to keep), `cosign verify-blob` in SECURITY.md; no builder's path in a binary, checked on every build (D64) | done (F35) |
 | Distribution packages (Alpine, AUR, Nix, Homebrew, Scoop...) | community | community, OpenWrt | no | after 1.0 |
 
 ## Security posture (kept, whatever is added)
