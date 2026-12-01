@@ -9,7 +9,6 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
-import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -52,45 +51,6 @@ class Linux386(unittest.TestCase):
         self.assertEqual(release.builder_for(platform, WINDOWS_HOST, "auto"), "zigbuild")
         self.assertEqual(platform.binaries, ("oxrtc", "oxrtc-exec"))
         self.assertTrue(platform.linux)
-
-
-class FreeBSD(unittest.TestCase):
-    LIBRARIES = ["libc.so.7", "libm.so.5", "libthr.so.3", "libgcc_s.so.1"]
-
-    def test_a_binary_of_its_loader_and_the_base_system_s_libraries_passes(self):
-        line = check("freebsd-amd64", make_elf(62, "/libexec/ld-elf.so.1", self.LIBRARIES, {}))
-        self.assertIn("/libexec/ld-elf.so.1", line)
-        self.assertIn("libthr.so.3", line)
-        self.assertNotIn("glibc", line)
-
-    def test_a_library_that_is_not_the_base_systems_or_a_linux_loader_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, "libssl"):
-            check("freebsd-amd64", make_elf(62, "/libexec/ld-elf.so.1", self.LIBRARIES + ["libssl.so.111"], {}))
-        with self.assertRaisesRegex(RuntimeError, "interpreter"):
-            check("freebsd-amd64", make_elf(62, "/lib64/ld-linux-x86-64.so.2", self.LIBRARIES, {}))
-
-    def test_it_is_cross_built_with_zig_for_the_bare_target_and_has_no_unit(self):
-        platform = release.PLATFORMS["freebsd-amd64"]
-        self.assertEqual(release.builder_for(platform, WINDOWS_HOST, "auto"), "zigbuild")
-        self.assertTrue(platform.freebsd and not platform.linux and not platform.glibc)
-        self.assertEqual(platform.binaries, ("oxrtc",))
-        self.assertTrue(release.PLATFORMS["linux-386"].glibc)
-
-    def test_the_arm64_one_is_read_for_its_own_machine(self):
-        line = check("freebsd-arm64", make_elf(183, "/libexec/ld-elf.so.1", self.LIBRARIES, {}))
-        self.assertIn("ELF machine 183", line)
-        with self.assertRaisesRegex(RuntimeError, "machine 62"):
-            check("freebsd-arm64", make_elf(62, "/libexec/ld-elf.so.1", self.LIBRARIES, {}))
-
-    def test_zig_is_given_no_glibc_version_for_it(self):
-        calls = []
-        with unittest.mock.patch.object(release, "run", side_effect=lambda command, **kw: calls.append(command)), \
-                unittest.mock.patch.object(release, "zig_environment", side_effect=lambda e: e), \
-                unittest.mock.patch.object(release, "cmake_environment", side_effect=lambda e: e):
-            release.build(release.PLATFORMS["freebsd-amd64"], "zigbuild")
-            release.build(release.PLATFORMS["linux-386"], "zigbuild")
-        self.assertEqual(calls[0][calls[0].index("--target") + 1], "x86_64-unknown-freebsd")
-        self.assertEqual(calls[1][calls[1].index("--target") + 1], "i686-unknown-linux-gnu.2.35")
 
 
 class Windows(unittest.TestCase):

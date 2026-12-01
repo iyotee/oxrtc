@@ -113,7 +113,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(matrix, {"linux-amd64": "cargo", "linux-arm64": "cargo", "linux-armv7": "zigbuild",
                                   "linux-armv6": "zigbuild", "linux-386": "zigbuild", "windows-amd64": "cargo",
                                   "windows-386": "cargo", "windows-arm64": "cargo", "macos-arm64": "cargo",
-                                  "macos-amd64": "cargo", "freebsd-amd64": "zigbuild", "freebsd-arm64": "zigbuild"})
+                                  "macos-amd64": "cargo"})
 
     def test_the_zig_and_zigbuild_versions_are_release_local_s(self):
         documented = release.__doc__ or ""
