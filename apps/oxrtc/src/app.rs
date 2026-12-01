@@ -36,20 +36,29 @@ pub enum StartError {
     /// local...).
     #[error("cannot listen on {addr} ({what}): {source}")]
     Bind {
-        /// `api.listen`, `rtsp.listen` or `webrtc.listen`.
+        /// `api.listen`, `rtsp.listen` or `webrtc.listen` (`api.tls_listen`,
+        /// `rtsp.tls_listen`).
         what: &'static str,
         /// The address.
         addr: SocketAddr,
         /// What the system said.
         source: std::io::Error,
     },
+    /// The Unix socket `api.unix_listen` names could not be bound.
+    #[error("cannot listen on the Unix socket api.unix_listen: {0}")]
+    BindUnix(std::io::Error),
 }
 
 /// The addresses actually bound (port 0 resolved).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Addresses {
-    /// The HTTP API (TCP).
+    /// The HTTP API (TCP): `api.listen`; when that is empty (HTTPS or a Unix
+    /// socket alone), the HTTPS one's, else an unspecified address, port 0.
     pub api: SocketAddr,
+    /// The HTTPS API (`api.tls_listen`), when there is one.
+    pub api_tls: Option<SocketAddr>,
+    /// The RTSPS server (`rtsp.tls_listen`), when there is one.
+    pub rtsp_tls: Option<SocketAddr>,
     /// The RTSP server (TCP).
     pub rtsp: SocketAddr,
     /// WebRTC media (UDP).
@@ -115,6 +124,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
     let defaults = RtspServerConfig::default();
     RtspServerConfig {
         listen,
+        trusted_proxies: config.rtsp.trusted_proxies.clone(),
         max_connections_per_ip: config.rtsp.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         // Both halves or none: the configuration refused anything else.
         auth: match (&config.rtsp.username, &config.rtsp.password) {
@@ -218,7 +228,26 @@ impl App {
             // D7: an open API is an explicit opt-in, and a logged one.
             tracing::warn!("api: no credentials (api.allow_unauthenticated: true): every caller controls the server");
         }
-        let api_addr = listen::parse("api.listen", &config.api.listen).map_err(StartError::Config)?;
+        // The certificates first: a bad key stops the start, naming the key.
+        let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
+        let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
+        // An empty `api.listen` (go2rtc's way to serve HTTPS or a Unix socket
+        // alone) is taken when something else serves the API.
+        let api_addr = if config.api.listen.trim().is_empty()
+            && (config.api.tls.listen.is_some() || config.api.unix_listen.is_some())
+        {
+            None
+        } else {
+            Some(listen::parse("api.listen", &config.api.listen).map_err(StartError::Config)?)
+        };
+        let api_tls_addr = match (&api_tls, &config.api.tls.listen) {
+            (Some(_), Some(listen)) => Some(listen::parse("api.tls_listen", listen).map_err(StartError::Config)?),
+            _ => None,
+        };
+        let rtsp_tls_addr = match (&rtsp_tls, &config.rtsp.tls.listen) {
+            (Some(_), Some(listen)) => Some(listen::parse("rtsp.tls_listen", listen).map_err(StartError::Config)?),
+            _ => None,
+        };
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
@@ -242,16 +271,45 @@ impl App {
         }
 
         let cancel = CancellationToken::new();
-        let api_listener = TcpListener::bind(api_addr).await.map_err(bind_error("api.listen", api_addr))?;
-        let rtsp = RtspServer::bind(rtsp_config(config, rtsp_addr), hub.clone())
-            .await
-            .map_err(bind_error("rtsp.listen", rtsp_addr))?;
+        let api_listener = match api_addr {
+            Some(addr) => Some(TcpListener::bind(addr).await.map_err(bind_error("api.listen", addr))?),
+            None => None,
+        };
+        let api_tls_listener = match api_tls_addr {
+            Some(addr) => Some(TcpListener::bind(addr).await.map_err(bind_error("api.tls_listen", addr))?),
+            None => None,
+        };
+        #[cfg(unix)]
+        let api_unix = match &config.api.unix_listen {
+            Some(path) => Some(oxrtc_api::bind_unix(Path::new(path)).map_err(StartError::BindUnix)?),
+            None => None,
+        };
+        #[cfg(not(unix))]
+        if config.api.unix_listen.is_some() {
+            tracing::warn!("api.unix_listen: Unix sockets are not served on this platform, ignored");
+        }
+        let mut rtsp_settings = rtsp_config(config, rtsp_addr);
+        if let (Some(server), Some(listen)) = (rtsp_tls, rtsp_tls_addr) {
+            rtsp_settings.tls = Some(oxrtc_rtsp_server::TlsListener { listen, server });
+        }
+        let rtsp = RtspServer::bind(rtsp_settings, hub.clone()).await.map_err(bind_error("rtsp.listen", rtsp_addr))?;
         let webrtc = WebRtcServer::bind(webrtc_config(config, webrtc_addr), cancel.clone())
             .await
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
+        let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
+        let api_tls_bound = match &api_tls_listener {
+            Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
+            None => None,
+        };
+        let api_bound = match &api_listener {
+            Some(listener) => listener.local_addr().map_err(bind_error("api.listen", unspecified))?,
+            None => api_tls_bound.unwrap_or(unspecified),
+        };
         let addrs = Addresses {
-            api: api_listener.local_addr().map_err(bind_error("api.listen", api_addr))?,
+            api: api_bound,
+            api_tls: api_tls_bound,
+            rtsp_tls: rtsp.tls_addr(),
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
         };
@@ -291,6 +349,8 @@ impl App {
             .with_playback(Arc::new(playback))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
+            .with_base_path(&config.api.base_path)
+            .with_trusted_proxies(config.api.trusted_proxies.clone())
             .with_hls_limits(config.hls.limits());
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
@@ -315,15 +375,35 @@ impl App {
             }
         });
         let router = oxrtc_api::router(api.clone());
-        let token = cancel.child_token();
         let limits = serve_limits(config);
-        tasks.spawn(async move {
-            if let Err(error) = oxrtc_api::serve_with_limits(api_listener, router, token, limits).await {
-                tracing::error!("api: server stopped: {error}");
-            }
-        });
-        tracing::info!(addr = %addrs.api, "api: listen");
+        let edge = |tls| oxrtc_api::Edge { tls, trusted_proxies: config.api.trusted_proxies.clone() };
+        let serve =
+            |what: &'static str, binding: oxrtc_api::Binding, edge: oxrtc_api::Edge, guard: Option<Box<dyn Send>>| {
+                let (router, token) = (router.clone(), cancel.child_token());
+                tasks.spawn(async move {
+                    if let Err(error) = oxrtc_api::serve_on(binding, router, token, limits, edge).await {
+                        tracing::error!("{what}: server stopped: {error}");
+                    }
+                    drop(guard);
+                });
+            };
+        if let Some(listener) = api_listener {
+            serve("api", oxrtc_api::Binding::Tcp(listener), edge(None), None);
+            tracing::info!(addr = %addrs.api, "api: listen");
+        }
+        if let Some(listener) = api_tls_listener {
+            serve("api (https)", oxrtc_api::Binding::Tcp(listener), edge(api_tls), None);
+            tracing::info!(addr = ?addrs.api_tls, "api: https listen");
+        }
+        #[cfg(unix)]
+        if let Some((listener, guard)) = api_unix {
+            serve("api (unix)", oxrtc_api::Binding::Unix(listener), edge(None), Some(Box::new(guard)));
+            tracing::info!(path = ?config.api.unix_listen, "api: unix listen");
+        }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
+        if let Some(addr) = addrs.rtsp_tls {
+            tracing::info!(%addr, "rtsp: rtsps listen");
+        }
         // The WebRTC server logs its own "webrtc listening" line.
 
         Ok(Self { hub, api, webrtc, cancel, tasks, addrs })

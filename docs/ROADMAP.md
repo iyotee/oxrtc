@@ -155,7 +155,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
 - [ ] F23 Web hooks on every event (an HTTP call), and command hooks behind the `exec` allow-list
 - [ ] F24 Always-available streams (a placeholder while the source is away); renditions of one stream
 - [ ] F25 Forwarding a stream to another server (RTSP, RTMP, SRT, WHIP); a stream of another oxrtc as a read replica
-- [ ] F26 TLS on every listener (HTTPS, RTSPS, RTMPS), a Unix socket, a base path, CORS
+- [x] F26 TLS on every listener (HTTPS, RTSPS; RTMPS follows F10's RTMP server), a Unix socket, a base path, CORS. Done 2026-12-01 (EDGE lane, D62; report: openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/P6-EDGE.md`): HTTPS (`api.tls_listen`, `tls_cert`, `tls_key`), RTSPS (`rtsp.tls_listen` and its two keys), `api.unix_listen`, `api.base_path`, `api.trusted_proxies` (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) and `rtsp.trusted_proxies` (PROXY protocol 1 and 2); CORS was D54-D59. Not done: RTMPS (with the RTMP item), mTLS, certificate reload without a restart.
 - [ ] Bench: recording cost, start-up time, memory per stream, a thousand readers; no lost row
 
 ## M8 - Cameras and ecosystems
