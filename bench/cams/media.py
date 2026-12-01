@@ -36,7 +36,14 @@ FRAMES = framecode.MODULO
 #: Bumped whenever build_argv() changes what a file contains: cached files are keyed by it.
 MEDIA_FORMAT = 2
 #: G.711 A-law sample rate of each `Profile.audio` value that has a track.
-AUDIO_RATES = {"pcma": 8000, "pcma16": 16000}
+AUDIO_RATES = {"pcma": 8000, "pcma16": 16000, "aac": 16000, "opus": 48000}
+#: FFmpeg's encoder arguments of each `Profile.audio` (the same beep, a different codec: M01's cases).
+AUDIO_ENCODERS = {
+    "pcma": ["-c:a", "pcm_alaw", "-ar", "8000", "-ac", "1"],
+    "pcma16": ["-c:a", "pcm_alaw", "-ar", "16000", "-ac", "1"],
+    "aac": ["-c:a", "aac", "-ar", "16000", "-ac", "1", "-b:a", "48k"],
+    "opus": ["-c:a", "libopus", "-ar", "48000", "-ac", "1", "-b:a", "32k", "-frame_duration", "20"],
+}
 
 
 @dataclass(frozen=True)
@@ -50,7 +57,8 @@ class Profile:
     sub_height: int = 288
     bitrate: str = "4M"
     sub_bitrate: str = "300k"
-    audio: str = "pcma"  # pcma (PCMA/8000) | pcma16 (PCMA/16000, the owner's cameras) | none
+    # pcma (PCMA/8000) | pcma16 (PCMA/16000, the owner's cameras) | aac (16 kHz mono) | opus (48 kHz) | none
+    audio: str = "pcma"
     encoder: str = "cpu"  # cpu (libx264/libx265) | nvenc
 
     @property
@@ -116,7 +124,7 @@ def build_argv(profile: Profile, ffmpeg: str, out: Path) -> list[str]:
     argv += _video_codec_args(profile, 0, profile.bitrate)
     argv += _video_codec_args(profile, 1, profile.sub_bitrate)
     if rate:
-        argv += ["-c:a", "pcm_alaw", "-ar", str(rate), "-ac", "1"]
+        argv += AUDIO_ENCODERS[profile.audio]
     argv += [str(out)]
     return argv
 

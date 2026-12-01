@@ -15,6 +15,12 @@ wins, overlapping intervals are no difference):
 - **without verdict**: an information row (no better side), fewer than two
   contenders with a value, a single run, or oxrtc with no value.
 
+A row in percent has a resolution (`RESOLUTION_PCT`, 0.01 points): two intervals
+less than that apart do not separate the contenders, whoever is nearer, so a
+figure that is 0.0042 with an interval of 0.0042 against two of exactly 0 and a
+width of 0 is a tie, and a win by 0.004 points is one too (D61). The verdicts
+`bench/tables.py` writes carry it; this module only says what it is.
+
 The stress rows (B05, B06: 100 and 50 viewers in one browser) are counted
 apart and never in the D29 count (the owner, 2026-11-19: two to five viewers
 at most, each in a browser of its own; D29 as amended, D35). The lines of the
@@ -42,6 +48,14 @@ CLASSES = ("won", "tied", "tied behind", "lost", "without verdict")
 #: The CSV column naming the oxrtc mode of a row's runs (absent from older files).
 MODE = "oxrtc mode"
 NOT_RECORDED = "not recorded"
+#: The finest difference a row in percent can tell, in points of that percent (D61): a figure read
+#: from some thousand samples is no finer, and an interval of width 0 is no proof of a difference.
+RESOLUTION_PCT = 0.01
+
+
+def resolution(unit: str) -> float:
+    """The gap, in the row's own unit, under which two contenders are not told apart (0 when none is set)."""
+    return RESOLUTION_PCT if unit.strip().startswith("%") else 0.0
 
 
 def tied_names(verdict: str) -> list[str] | None:
