@@ -73,7 +73,7 @@ fn a_part_target_is_still_read_from_the_camera_s_own_frames() {
 fn with_sound_first_it_waits_for_a_sound_frame_and_holds_it() {
     let mut window = Window::new(Settings::hls());
     window.new_init(true, None);
-    window.set_sound_first(true);
+    window.set_form(true, true);
     picture(&mut window, 0, 160, None);
     assert!(window.segments().next().is_none(), "not listed before the sound");
     picture(&mut window, 1, 160, None);
@@ -98,7 +98,7 @@ fn with_sound_first_it_waits_for_a_sound_frame_and_holds_it() {
 fn with_sound_first_and_no_sound_it_is_given_up_at_the_next_segment() {
     let mut window = Window::new(Settings::hls());
     window.new_init(true, None);
-    window.set_sound_first(true);
+    window.set_form(true, true);
     for n in 0..40 {
         picture(&mut window, n, 25, None);
     }
@@ -139,4 +139,43 @@ fn a_stream_with_no_video_or_a_first_frame_that_is_no_keyframe_has_none() {
     late.push(vec![Bytes::from_static(b"p")], true, false, ms(0), None, SystemTime::UNIX_EPOCH);
     late.push(vec![Bytes::from_static(b"k")], true, true, ms(40), None, SystemTime::UNIX_EPOCH);
     assert!(late.segments().next().is_none(), "armed once, at the first segment");
+}
+
+#[test]
+fn mpeg_ts_with_sound_starts_hls_js_in_a_group_of_its_own_or_at_a_keyframe_part_with_sound() {
+    // The keyframe's part without sound (FFmpeg's camera sends its sound five
+    // frames a packet): hls.js must start in a complete segment of the
+    // camera's own - after the first keyframe alone it loads no part until
+    // the next segment completes.
+    let mut window = Window::new(Settings::hls());
+    window.new_init(true, None);
+    window.set_form(true, true);
+    picture(&mut window, 0, 25, None);
+    sound(&mut window, ms(10));
+    for n in 1..4 {
+        picture(&mut window, n, 25, None);
+    }
+    assert!(window.only_first_alone());
+    assert!(window.open().unwrap().parts.first().is_some_and(|p| p.other.is_empty()));
+    assert!(!window.first_playlist_ready(true, true), "not at the first keyframe alone");
+    for n in 4..28 {
+        picture(&mut window, n, 25, None);
+    }
+    assert!(!window.only_first_alone());
+    assert!(window.first_playlist_ready(true, true), "once a group of its own is complete");
+    // The keyframe's part with sound: at the hold back, as without it.
+    let mut window = Window::new(Settings::hls());
+    window.new_init(true, None);
+    window.set_form(true, true);
+    picture(&mut window, 0, 25, None);
+    sound(&mut window, ms(10));
+    sound(&mut window, ms(30));
+    for n in 1..4 {
+        picture(&mut window, n, 25, None);
+    }
+    assert!(!window.first_playlist_ready(true, true), "the hold back not reached");
+    for n in 4..8 {
+        picture(&mut window, n, 25, None);
+    }
+    assert!(window.first_playlist_ready(true, true), "started at the keyframe's part, which holds sound");
 }

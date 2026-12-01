@@ -185,8 +185,10 @@ without verdict.**
   MediaMTX's 110.6 +/- 5.5 and go2rtc's 605.1 (won).
 - **HLS**, hls.js 1.7.4 (measured apart, six runs each A B B A; not yet a
   scenario of the bench): 271 +/- 13 ms behind the camera against go2rtc's
-  fMP4 497 +/- 7 and MediaMTX's Low-Latency 675 +/- 50; but the first HLS
-  picture comes later than both (oxrtc waits for a complete segment).
+  fMP4 497 +/- 7 and MediaMTX's Low-Latency 675 +/- 50; the first HLS
+  picture on a camera nobody reads comes with go2rtc's within the spread and
+  before MediaMTX's (the first keyframe is a segment of its own), about 0.2 s
+  after go2rtc's once the camera's keyframe is there.
 - **Lost**: two cameras' recorder rate under MediaMTX,
   the browser's frames dropped on the owner's cameras (their keyframes arrive
   late), and the memory of B03 and B07 (ten cameras each; their CPU rows are

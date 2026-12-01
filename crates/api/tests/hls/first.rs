@@ -38,7 +38,18 @@ async fn a_long_gop_camera_s_first_keyframe_is_listed_at_once_and_starts_the_nex
         let alone = get(&router, &format!("/api/hls/segment.{ext}?id={id}&n=0"), false).await;
         let again = get(&router, &format!("/api/hls/segment.{ext}?id={id}&n=1&p=0"), false).await;
         assert_eq!((alone.status, again.status), (StatusCode::OK, StatusCode::OK), "{form}");
-        assert!(!alone.body.is_empty() && again.body.starts_with(&alone.body), "{form}: the same keyframe first");
+        if ext == "m4s" {
+            assert!(!alone.body.is_empty() && again.body.starts_with(&alone.body), "{form}: the same keyframe first");
+        } else {
+            // The same packets but their continuity counters, moved back so
+            // that the two read in turn run on (FFmpeg: "Packet corrupt").
+            assert_eq!(alone.body.len(), again.body.len().min(alone.body.len()), "{form}");
+            let differ = alone.body.iter().zip(&again.body).enumerate().filter(|(_, (a, b))| a != b);
+            assert!(differ.clone().all(|(i, _)| i % 188 == 3), "{form}: only the counters differ");
+            assert!(differ.count() > 0, "{form}: the counters were moved back");
+            let both = [alone.body.clone(), again.body.clone()].concat();
+            assert!(oxrtc_mpegts::reader::read(&both).is_ok(), "{form}: one stream with its counters running on");
+        }
     }
 }
 
@@ -50,7 +61,9 @@ async fn an_mpeg_ts_first_keyframe_alone_holds_a_sound_frame() {
     let (router, _hub) = setup(HlsLimits::default());
     let (id, _) = open(&router, "src=live_sound").await;
     let first = get(&router, &format!("/api/hls/playlist.m3u8?id={id}"), false).await;
-    assert_eq!(segments(&first.text(), "ts"), [0], "{}", first.text());
+    // (Answered once a group of the camera's own is complete when the open
+    // segment's first part holds no sound: `Window::first_playlist_ready`.)
+    assert_eq!(segments(&first.text(), "ts").first(), Some(&0), "{}", first.text());
     let alone = get(&router, &format!("/api/hls/segment.ts?id={id}&n=0"), false).await;
     let read = oxrtc_mpegts::reader::read(&alone.body).unwrap();
     let video: Vec<_> = read.pes.iter().filter(|p| p.pid == 0x100).collect();
@@ -62,6 +75,9 @@ async fn an_mpeg_ts_first_keyframe_alone_holds_a_sound_frame() {
     let first_video = read.pes.iter().find(|p| p.pid == 0x100).unwrap();
     assert!(first_video.random_access, "segment 1 starts at the same keyframe");
     assert!(read.pes.iter().filter(|p| p.pid == 0x101).all(|p| p.pts != sound[0].pts), "the sound frame once");
+    // Read in turn, the two segments are one stream: the counters run on.
+    let whole = get(&router, &format!("/api/hls/segment.ts?id={id}&n=1"), false).await;
+    assert!(oxrtc_mpegts::reader::read(&[alone.body.clone(), whole.body].concat()).is_ok());
 }
 
 /// DASH addresses a segment by its start: its sessions have no first segment

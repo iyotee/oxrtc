@@ -28,12 +28,17 @@ pub(crate) enum Alone {
 }
 
 impl Window {
-    /// Whether the first segment of its own waits for a frame of another
-    /// track: MPEG-TS with sound, whose first segment hls.js builds its
-    /// buffers from (a TS segment names no track it holds no frame of), so
-    /// that a picture alone left the sound with no buffer.
-    pub(crate) fn set_sound_first(&mut self, on: bool) {
-        self.sound_first = on;
+    /// What the segments are: MPEG-TS (`ts`), whose first segment of its
+    /// own has its packets' continuity counters moved back so that the
+    /// segment after it, which starts with the same packets, runs on from
+    /// them (FFmpeg read the same counters twice as lost packets, "Packet
+    /// corrupt"); with sound (`sound`), whose first segment of its own waits
+    /// for a frame of it: hls.js builds its buffers from the first segment it
+    /// reads and a TS segment names no track it holds no frame of, so that a
+    /// picture alone left the sound with no buffer.
+    pub(crate) fn set_form(&mut self, ts: bool, sound: bool) {
+        self.ts = ts;
+        self.sound_first = ts && sound;
     }
 
     /// The first segment's keyframe (`chunks`, `size` bytes, at `span.0`
@@ -85,6 +90,11 @@ impl Window {
             size,
         };
         segment_of(&mut segment, part, start + own);
+        if self.ts
+            && let Some(part) = segment.parts.first_mut()
+        {
+            part.bytes = Bytes::from(oxrtc_mpegts::rewound(&part.bytes));
+        }
         if self.sound_first {
             self.alone = Alone::Pending(segment);
         } else {
@@ -124,7 +134,13 @@ impl Window {
         }
     }
 
+    /// Whether the newest complete segment is the first keyframe alone.
+    pub(crate) fn only_first_alone(&self) -> bool {
+        self.first_alone.is_some() && self.last_segment() == self.first_alone
+    }
+
     fn list_first(&mut self, segment: Segment) {
+        self.first_alone = Some(segment.msn);
         self.size += segment.size;
         // Not the longest segment's measure, nor the part target's: both are
         // read from the segments of the camera's own groups of pictures.

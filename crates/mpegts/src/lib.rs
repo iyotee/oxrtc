@@ -27,6 +27,7 @@
 //! cannot carry is refused with a [`TsError`], never truncated.
 #![forbid(unsafe_code)]
 
+mod continuity;
 mod crc;
 mod error;
 mod es;
@@ -35,6 +36,7 @@ mod pes;
 mod psi;
 mod writer;
 
+pub use continuity::rewound;
 pub use error::TsError;
 pub use writer::{Writer, supported};
 

@@ -137,6 +137,11 @@ pub(crate) struct Window {
     /// with sound: hls.js makes no buffer for a track a TS segment holds no
     /// frame of).
     sound_first: bool,
+    /// That segment's number, once listed.
+    first_alone: Option<u64>,
+    /// Whether the segments are MPEG-TS (that segment's copied packets
+    /// then have their continuity counters moved back).
+    ts: bool,
     longest: Duration,
     size: usize,
 }
@@ -159,6 +164,8 @@ impl Window {
             sealed: None,
             alone: if settings.first_alone { Alone::Armed } else { Alone::Spent },
             sound_first: false,
+            ts: false,
+            first_alone: None,
             longest: Duration::ZERO,
             size: 0,
         }

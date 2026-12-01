@@ -3807,6 +3807,59 @@ before: the first playlist answered 6.4 s after the first picture), `an_mpeg_ts_
 decodes both forms of a camera with AAC sound with `-xerror` and no line; every segment of 13 s read one after
 the other holds its pictures 40 ms apart, the first keyframe twice).
 
+MPEG-TS: segment 0's copied packets have their continuity counters moved back (`oxrtc_mpegts::rewound`), so that
+segment 1, which starts with the same packets, runs on from them: FFmpeg 8.0.1 read the same counters twice as
+lost packets ("Packet corrupt (stream = 0, dts = 63000)", one line under `-v warning`, in each TS run of the
+measurement below; none after). MPEG-TS with sound whose keyframe part holds no sound (FFmpeg's RTP sends its
+sound five frames a packet, so on the real path no keyframe part holds any: the F6P review) still starts hls.js
+in a complete segment, but one of the camera's own groups, never the first keyframe alone
+(`Window::first_playlist_ready`, `only_first_alone`): after a complete segment hls.js 1.7.4 loads parts only
+once its buffer reaches the first listed part's end plus the open segment's parts (`shouldLoadParts`), which
+the first keyframe alone (0.04 s) never does, so it held that one picture until the next segment completed
+(measured on the build before: a run 2.2 s behind with 1 s groups). That case keeps the owner's accepted start
+of (2) and gains nothing from (c); a keyframe part with sound starts at it, at the hold back.
+
+**Measured** (`hls1c-work/proof.py`, `play.mjs`, `analyze.py` of the HLS1C report: bench's synthetic camera
+through its go2rtc camera server, 1280x720 H.264 at 25 pictures a second; every run reads a stream name never
+read before, so oxrtc's and go2rtc's sources are cold - a camera nobody reads - and MediaMTX's muxer new (its
+default: the source always read); hls.js 1.7.4 with `lowLatencyMode` in headless Edge, twelve runs a player in
+rounds A B B A three times, ms from the start, the master playlist included; "after its keyframe" is the first
+picture's age over the emission of the keyframe it follows, the wait for the camera's keyframe taken out;
+`oxrtc0` is main before the change, 1ac8f40). Keyframe a second: oxrtc fMP4 823 +/- 295 (after its keyframe
+328 +/- 46), MPEG-TS 897 +/- 213 (314 +/- 10), before 1880 +/- 242 and 1800 +/- 367; go2rtc 1.9.15 fMP4 720 +/-
+305 (91 +/- 22; its MPEG-TS refused by hls.js, `fragParsingError`, 12 runs of 12); MediaMTX 1.21.3
+Low-Latency 1509 +/- 267 (1084 +/- 8), `mpegts` 1670 +/- 306. Keyframe every 6.4 s: oxrtc fMP4 3959 +/- 1768
+(316 +/- 14), MPEG-TS 2982 +/- 1319 (315 +/- 16), before 9427 +/- 1007 and 9708 +/- 1843; go2rtc fMP4 3636 +/-
+2095 over the 10 runs that showed a picture (101 +/- 34), none in 2 (`fragLoadError`: its `init.mp4` and
+segments wait 3 s for media); MediaMTX 10140 +/- 1942 (6418 +/- 736) and 9462 +/- 2239. Latency after 8 s:
+oxrtc 339 +/- 74 and 320 +/- 11 (1 s groups), 324 and 319 (6.4 s), against go2rtc's 499 +/- 10 (3 to 11 pictures
+dropped a run) and 553 +/- 65. No picture shown twice or going back in the first 3 s of any hls.js run (hls.js
+starts in segment 1 and never loads segment 0). With AAC sound (four runs each, A B B A): every run had both
+buffers; fMP4 841 +/- 437 and 2613 +/- 1441 (1 s and 6.4 s groups) against go2rtc's 888 +/- 271 and 3922 +/-
+1867; MPEG-TS 1589 +/- 320 and 8847 +/- 1932, as before (8816 +/- 2185 with 6.4 s groups): the case above. FFmpeg
+8.0.1 (`-xerror -t 8`, one run each form, cold) exits 0 on every form at both GOPs, where oxrtc before failed
+on MPEG-TS at 6.4 s (its first playlist empty after its 10 s wait) and go2rtc's fMP4 failed once (`init.mp4` not
+there in 3 s); its decoder gives the first picture twice on MPEG-TS (`showinfo`: two at 0.000) and its output
+drops the second; VLC 3.0.23 (re-encoding what it plays, 1 s groups) has it twice too: a step of 0 (fMP4) or one back (MPEG-TS) between its first two pictures, none after. FFmpeg's first frame is not
+earlier: 3.1 and 3.2 s (1 s groups; go2rtc 2.3 and 1.7, MediaMTX 2.2 and 2.3) and 12.8 s (6.4 s groups; go2rtc
+4.5 and 3.1, MediaMTX 12.8 and 12.8): its probing reads more than one picture, so it waits for segment 1, the
+camera's second keyframe (traced: the first playlist, `init.mp4` and segment 0 read at the first keyframe, the
+playlist then reloaded every 0.55 s).
+
+**Not reached, an owner's question.** hls.js's first picture is the same as go2rtc's within the spread at
+both GOPs and ahead of MediaMTX's by 0.7 to 6 s, but about 0.22 s later than go2rtc's after the camera's
+keyframe: a Low-Latency start needs the open segment to hold `PART-HOLD-BACK` of parts (RFC 8216bis: twice the
+part target at least), where go2rtc answers a segment with whatever it holds the moment its keyframe comes.
+Within "never a segment without a keyframe": (i) a part target of whole pictures (80 ms at 25 a second, the
+parts oxrtc already cuts) and `PART-HOLD-BACK` 0.16 s - about 80 ms earlier and 40 ms less latency, a player
+then exactly two parts behind; (ii) parts of one picture - about 160 ms earlier, 25 part requests a second a
+player; neither reaches go2rtc's 0.1 s. FFmpeg's first frame on a cold camera with long groups waits for the
+second keyframe on oxrtc and MediaMTX alike: only a segment not starting at a keyframe, or segments repeating
+more than one picture (which a recorder copying the stream reads as timestamps going back), would change it.
+MPEG-TS with sound would gain from (c) only if the keyframe's part held sound: holding that part open until a
+sound frame comes (a part longer than `PART-TARGET`) or copying the first sound frames into it (FFmpeg reads
+them twice).
+
 ## D48 - The rest of go2rtc's API: go2rtc's version on `GET /api`, oxrtc's beside it; what changes the server is off until the file allows it (2026-11-24)
 
 M5 F7: the routes Home Assistant's go2rtc integration (`go2rtc-client` 0.4.0), the WebRTC

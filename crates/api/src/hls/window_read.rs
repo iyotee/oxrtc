@@ -48,8 +48,9 @@ impl Window {
     /// FFmpeg's five, every keyframe's part on the real path), at once, before
     /// the parts reach `PART-HOLD-BACK`, so that hls.js starts in the complete
     /// segment and reads its parts, the sound among them, at once (F6P review:
-    /// three runs of three without a sound buffer before, none after). A first
-    /// request that comes once the parts are past it waits for the next
+    /// three runs of three without a sound buffer before, none after) - a
+    /// complete segment of the camera's own, not the first keyframe alone. A
+    /// first request that comes once the parts are past it waits for the next
     /// segment, within the first playlist's bound.
     pub(crate) fn first_playlist_ready(&self, low_latency: bool, sound_first: bool) -> bool {
         if self.last_segment().is_none() {
@@ -64,7 +65,13 @@ impl Window {
         }
         match self.open.as_ref().and_then(|open| open.parts.first()) {
             None => false,
-            Some(first) if first.other.is_empty() => !held,
+            // Started in a complete segment: one of the camera's own groups,
+            // not the first keyframe alone (`window_first.rs`), after which
+            // hls.js loads no part until the next segment is complete (its
+            // `shouldLoadParts`: the buffer's end before the first part's
+            // end and the open segment's parts) - one picture held a group
+            // long (HLS1C, measured).
+            Some(first) if first.other.is_empty() => !held && !self.only_first_alone(),
             Some(_) => held,
         }
     }
