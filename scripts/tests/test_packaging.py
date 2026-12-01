@@ -111,7 +111,9 @@ class Workflow(unittest.TestCase):
     def test_the_32_bit_arm_builds_go_through_zig_and_the_others_do_not(self):
         matrix = dict(re.findall(r"- platform: (\S+)\n\s+os: \S+\n\s+target: \S+\n\s+builder: (\S+)", RELEASE))
         self.assertEqual(matrix, {"linux-amd64": "cargo", "linux-arm64": "cargo", "linux-armv7": "zigbuild",
-                                  "linux-armv6": "zigbuild", "windows-amd64": "cargo"})
+                                  "linux-armv6": "zigbuild", "linux-386": "zigbuild", "windows-amd64": "cargo",
+                                  "windows-386": "cargo", "windows-arm64": "cargo", "macos-arm64": "cargo",
+                                  "macos-amd64": "cargo"})
 
     def test_the_zig_and_zigbuild_versions_are_release_local_s(self):
         documented = release.__doc__ or ""

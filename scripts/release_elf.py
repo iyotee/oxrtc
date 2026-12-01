@@ -16,6 +16,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+EM_386 = 3
 EM_X86_64 = 62
 EM_AARCH64 = 183
 EM_ARM = 40

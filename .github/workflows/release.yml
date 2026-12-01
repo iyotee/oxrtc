@@ -1,6 +1,7 @@
-# A release per `v*` tag: the binary for linux-amd64, linux-arm64 (Raspberry
-# Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later, 32-bit system),
-# linux-armv6 (Raspberry Pi Zero and 1) and windows-amd64, each archive with
+# A release per `v*` tag: the binary for linux-amd64, linux-386, linux-arm64
+# (Raspberry Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later, 32-bit system),
+# linux-armv6 (Raspberry Pi Zero and 1), windows-amd64, windows-386,
+# windows-arm64, macos-arm64 and macos-amd64, each archive with
 # the third-party notices, a CycloneDX SBOM per binary of exactly what was
 # compiled for its target, and a SHA256SUMS file covering every asset; a
 # Sigstore bundle beside each archive and SHA256SUMS (keyless: this workflow's
@@ -75,9 +76,32 @@ jobs:
             os: ubuntu-22.04
             target: arm-unknown-linux-gnueabihf
             builder: zigbuild
+          # 32-bit x86 Linux through zig as well (a glibc-2.35 floor, as the others).
+          - platform: linux-386
+            os: ubuntu-22.04
+            target: i686-unknown-linux-gnu
+            builder: zigbuild
           - platform: windows-amd64
             os: windows-2025
             target: x86_64-pc-windows-msvc
+            builder: cargo
+          - platform: windows-386
+            os: windows-2025
+            target: i686-pc-windows-msvc
+            builder: cargo
+          - platform: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            builder: cargo
+          # Apple's linker and SDK build both Macs (the Intel one across, from
+          # the arm64 runner), for macOS 11 and later.
+          - platform: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            builder: cargo
+          - platform: macos-amd64
+            os: macos-15
+            target: x86_64-apple-darwin
             builder: cargo
     runs-on: ${{ matrix.os }}
     steps:

@@ -1,6 +1,7 @@
-"""Build oxrtc's release assets: linux-amd64, linux-arm64 (Raspberry Pi 4 and
-5), linux-armv7 (Raspberry Pi 2 and later with a 32-bit system), linux-armv6
-(Raspberry Pi Zero and 1) and windows-amd64 archives, a CycloneDX SBOM per
+"""Build oxrtc's release assets: linux-amd64, linux-386, linux-arm64
+(Raspberry Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later with a 32-bit
+system), linux-armv6 (Raspberry Pi Zero and 1), windows-amd64, windows-386,
+windows-arm64, macos-arm64 and macos-amd64 archives, a CycloneDX SBOM per
 binary, the third-party notices in each archive (R16), and SHA256SUMS.
 
 It runs on a developer's machine (GitHub Actions minutes are not required)
@@ -38,6 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import release_elf  # noqa: E402
+import release_macho  # noqa: E402
 import release_notices  # noqa: E402
 import release_package  # noqa: E402
 import release_paths  # noqa: E402
@@ -48,6 +50,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Raspberry Pi OS Bookworm (2.36) and newer too. zigbuild links against it;
 # release.yml builds on ubuntu-22.04 for the same floor.
 GLIBC_FLOOR = (2, 35)
+# The oldest macOS the macOS binaries run on (Apple silicon's first, 2020):
+# exported as MACOSX_DEPLOYMENT_TARGET to rustc and to the C compiler alike.
+MACOS_FLOOR = "11.0"
 # What a Linux binary may ask of the system: glibc and its loader, nothing else
 # (no OpenSSL, no C++ runtime: aws-lc is linked in).
 ALLOWED_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libgcc_s.so.1"}
@@ -65,6 +70,9 @@ class Platform:
     # segment must be aligned to it. 64 KiB on 64-bit ARM: the Raspberry Pi
     # 5's kernel uses 16 KiB pages, some ARM servers' 64 KiB.
     page: int = 4096
+    # Windows: the PE machine the image must say; macOS: the Mach-O CPU type.
+    pe_machine: int | None = None
+    macho_cpu: int | None = None
     # 32-bit ARM: the architecture the ELF attributes must say (Tag_CPU_arch:
     # 10 is ARMv7, at most 9 is ARMv6 with its extensions), and the C compiler's
     # flags that make the C code (libopus) that architecture. ARMv7 here is
@@ -76,6 +84,14 @@ class Platform:
     @property
     def windows(self) -> bool:
         return self.target.endswith("-windows-msvc")
+
+    @property
+    def macos(self) -> bool:
+        return self.target.endswith("-apple-darwin")
+
+    @property
+    def linux(self) -> bool:
+        return "-linux-" in self.target
 
     def executable(self, binary: str) -> str:
         return f"{binary}.exe" if self.windows else binary
@@ -116,7 +132,18 @@ PLATFORMS = {
             "/lib/ld-linux-armhf.so.3",
             arm_arch=(release_elf.ARM_V6, release_elf.ARM_V6K),
         ),
-        Platform("windows-amd64", "x86_64-pc-windows-msvc", ("oxrtc",)),
+        Platform(
+            "linux-386",
+            "i686-unknown-linux-gnu",
+            ("oxrtc", "oxrtc-exec"),
+            release_elf.EM_386,
+            "/lib/ld-linux.so.2",
+        ),
+        Platform("windows-amd64", "x86_64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_AMD64),
+        Platform("windows-386", "i686-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_I386),
+        Platform("windows-arm64", "aarch64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_ARM64),
+        Platform("macos-arm64", "aarch64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_ARM64),
+        Platform("macos-amd64", "x86_64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_X86_64),
     )
 }
 
@@ -143,14 +170,22 @@ def host_target() -> str:
 
 
 def builder_for(platform: Platform, host: str, choice: str) -> str:
-    """`cargo` for the host's own target, `zigbuild` to cross-compile Linux."""
+    """`cargo` for the host's own target and for another architecture of the host's
+    own system (MSVC and Apple's toolchains build for all of theirs), `zigbuild`
+    to cross-compile Linux."""
     if choice != "auto":
         return choice
     if platform.target == host:
         return "cargo"
-    if not platform.windows:
-        return "zigbuild"
-    raise RuntimeError(f"{platform.name} builds on Windows only (MSVC); this host is {host}")
+    if platform.windows:
+        if host.endswith("-windows-msvc"):
+            return "cargo"
+        raise RuntimeError(f"{platform.name} builds on Windows only (MSVC); this host is {host}")
+    if platform.macos:
+        if host.endswith("-apple-darwin"):
+            return "cargo"
+        raise RuntimeError(f"{platform.name} builds on macOS only (Apple's linker and SDK); this host is {host}")
+    return "zigbuild"
 
 
 def zig_environment(environ: dict[str, str]) -> dict[str, str]:
@@ -235,8 +270,10 @@ def build_environment(platform: Platform, environ: dict[str, str]) -> dict[str, 
         flags = [f"-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
         cflags = " ".join(filter(None, (environ.get(variable_for("CFLAGS_", platform.target)), platform.cflags, *flags)))
     variable = variable_for("CARGO_TARGET_", platform.target) + "_RUSTFLAGS"
+    floor = {"MACOSX_DEPLOYMENT_TARGET": MACOS_FLOOR} if platform.macos else {}
     return {
         **environ,
+        **floor,
         variable: " ".join(filter(None, (environ.get(variable), *rustflags))),
         variable_for("CFLAGS_", platform.target): cflags,
     }
@@ -255,15 +292,21 @@ def build(platform: Platform, builder: str) -> Path:
     return Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target").resolve() / platform.target / "release"
 
 
-def check_windows(path: Path, host: str, target: str) -> str:
+def check_windows(path: Path, host: str, platform: Platform) -> str:
     info = release_pe.read(path)
-    if info.machine != release_pe.IMAGE_FILE_MACHINE_AMD64:
-        raise RuntimeError(f"{path}: PE machine {info.machine:#x}, expected {release_pe.IMAGE_FILE_MACHINE_AMD64:#x}")
+    if info.machine != platform.pe_machine:
+        raise RuntimeError(f"{path}: PE machine {info.machine:#x}, expected {platform.pe_machine:#x}")
     runtime = info.c_runtime()
     if runtime:
         raise RuntimeError(f"{path}: needs the C runtime from the system ({', '.join(runtime)}): build with +crt-static")
     checked = f"PE machine {info.machine:#x}, imports {' '.join(sorted(info.imports, key=str.lower))}"
-    if host != target:
+    return runs_or_not(path, host, platform, checked)
+
+
+def runs_or_not(path: Path, host: str, platform: Platform, checked: str) -> str:
+    """`--version` of a binary the host can run (its own target, and a 32-bit
+    Windows binary on 64-bit Windows), the headers read otherwise."""
+    if host != platform.target and not (platform.target == "i686-pc-windows-msvc" and host == "x86_64-pc-windows-msvc"):
         return f"{checked}, not run (another host)"
     printed = output([str(path), "--version"])
     if not printed.startswith("oxrtc "):
@@ -271,10 +314,26 @@ def check_windows(path: Path, host: str, target: str) -> str:
     return f"{checked}, runs: {printed}"
 
 
+def check_macos(path: Path, host: str, platform: Platform) -> str:
+    info = release_macho.read(path)
+    if info.cpu != platform.macho_cpu:
+        raise RuntimeError(f"{path}: Mach-O CPU {info.cpu:#x}, expected {platform.macho_cpu:#x}")
+    foreign = info.foreign_libraries()
+    if foreign:
+        raise RuntimeError(f"{path}: loads libraries that are not the system's: {foreign}")
+    floor = tuple(int(part) for part in MACOS_FLOOR.split("."))
+    if info.minimum_os is None or info.minimum_os > floor:
+        raise RuntimeError(f"{path}: needs macOS {info.minimum_os}, the floor is {MACOS_FLOOR}")
+    checked = f"Mach-O CPU {info.cpu:#x}, macOS {info.minimum_os[0]}.{info.minimum_os[1]} and later, loads {' '.join(sorted(info.libraries))}"
+    return runs_or_not(path, host, platform, checked)
+
+
 def check_binary(platform: Platform, path: Path, host: str) -> str:
     """What the binary was checked for, in one line; raises on a mismatch."""
     if platform.windows:
-        return check_windows(path, host, platform.target)
+        return check_windows(path, host, platform)
+    if platform.macos:
+        return check_macos(path, host, platform)
     info = release_elf.read(path)
     if info.machine != platform.elf_machine:
         raise RuntimeError(f"{path}: ELF machine {info.machine}, expected {platform.elf_machine}")
@@ -364,7 +423,7 @@ def assemble(platform: Platform, version: str, binaries: Path, out: Path, epoch:
                    for binary in platform.binaries]
         entries += [release_package.Entry(name, data=committed(name)) for name in ("LICENSE-MIT", "LICENSE-APACHE", "README.md")]
         entries.append(release_package.Entry("THIRD_PARTY_NOTICES.txt", notice_file))
-        if not platform.windows:
+        if platform.linux:
             # The hardened unit (docs/PACKAGING.md), as committed.
             entries.append(release_package.Entry("packaging/systemd/oxrtc.service", data=committed("packaging/systemd/oxrtc.service")))
         written = []
