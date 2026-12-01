@@ -40,15 +40,34 @@ class Parse(unittest.TestCase):
         self.assertEqual(release_pe.parse(make_pe(0x8664, [])).imports, [])
 
 
+class Machines(unittest.TestCase):
+    def test_a_32_bit_image_is_read_with_its_shorter_optional_header(self):
+        info = release_pe.parse(make_pe(release_pe.IMAGE_FILE_MACHINE_I386, ["kernel32.dll", "ws2_32.dll"], ["iphlpapi.dll"], pe32=True))
+        self.assertEqual(info.machine, 0x14C)
+        self.assertEqual(info.imports, ["kernel32.dll", "ws2_32.dll", "iphlpapi.dll"])
+
+    def test_an_arm64_image_is_read_as_pe32_plus(self):
+        info = release_pe.parse(make_pe(release_pe.IMAGE_FILE_MACHINE_ARM64, ["kernel32.dll"]))
+        self.assertEqual(info.machine, 0xAA64)
+
+    def test_every_truncation_of_a_32_bit_image_is_a_pe_error_never_a_crash(self):
+        data = make_pe(0x14C, ["kernel32.dll"], ["iphlpapi.dll"], pe32=True)
+        for length in range(len(data)):
+            try:
+                release_pe.parse(data[:length])
+            except release_pe.PeError:
+                pass
+
+
 class Malformed(unittest.TestCase):
-    def test_not_mz_not_pe_and_not_pe32_plus_are_refused(self):
+    def test_not_mz_not_pe_and_neither_pe32_nor_pe32_plus_are_refused(self):
         data = make_pe(0x8664, ["kernel32.dll"])
         no_signature = bytearray(data)
         no_signature[0x40:0x44] = b"XX\0\0"
-        pe32 = bytearray(data)
-        pe32[0x40 + 24] = 0x0B
-        pe32[0x40 + 25] = 0x01
-        for bad in (b"", b"\x7fELF" + data[4:], bytes(no_signature), bytes(pe32)):
+        rom = bytearray(data)  # 0x107: a ROM image
+        rom[0x40 + 24] = 0x07
+        rom[0x40 + 25] = 0x01
+        for bad in (b"", b"\x7fELF" + data[4:], bytes(no_signature), bytes(rom)):
             with self.assertRaises(release_pe.PeError):
                 release_pe.parse(bad)
 

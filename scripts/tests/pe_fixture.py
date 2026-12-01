@@ -1,5 +1,6 @@
-"""A minimal PE32+ image with the parts release_pe.py reads: the machine, an
-import directory and a delay-import directory in one section."""
+"""A minimal PE32+ image (PE32 with pe32=True) with the parts release_pe.py
+reads: the machine, an import directory and a delay-import directory in one
+section."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ _RAW = 0x200
 _VIRTUAL = 0x1000
 
 
-def make_pe(machine: int, imports: list[str], delayed: list[str] | None = None) -> bytes:
+def make_pe(machine: int, imports: list[str], delayed: list[str] | None = None, pe32: bool = False) -> bytes:
     delayed = delayed or []
     imports_at = 0
     delayed_at = imports_at + 20 * (len(imports) + 1)
@@ -32,9 +33,9 @@ def make_pe(machine: int, imports: list[str], delayed: list[str] | None = None) 
         directories[1] = (_VIRTUAL + imports_at, 20 * (len(imports) + 1))
     if delayed:
         directories[13] = (_VIRTUAL + delayed_at, 32 * (len(delayed) + 1))
-    optional = bytearray(112)
-    struct.pack_into("<H", optional, 0, 0x20B)
-    struct.pack_into("<I", optional, 108, len(directories))
+    optional = bytearray(96 if pe32 else 112)
+    struct.pack_into("<H", optional, 0, 0x10B if pe32 else 0x20B)
+    struct.pack_into("<I", optional, 92 if pe32 else 108, len(directories))
     optional += b"".join(struct.pack("<II", *entry) for entry in directories)
 
     pe = 0x40

@@ -183,6 +183,20 @@ class Rows(unittest.TestCase):
         self.assertEqual(self.values(rows[("H02", "cold first picture (the slowest reader)")], "go2rtc"), [300.0])
         self.assertEqual(self.values(rows[("H02", "readers without a picture")], "go2rtc"), [1.0])
 
+    def test_m03_splits_the_cold_starts_by_the_sound_of_their_camera(self):
+        readers = [{"first_picture_ms": v, "sound": s} for v, s in ((100, "flac"), (300, "flac"), (500, "opus"), (None, "opus"))]
+        rows = self.rows({"M03": {"oxrtc": [record("M03", "oxrtc", {"readers": readers})]}})
+        self.assertEqual(self.values(rows[("M03", "MSE cold, H.264 with A-law made FLAC: first picture (mean)")], "oxrtc"), [200.0])
+        self.assertEqual(self.values(rows[("M03", "MSE cold, H.264 with Opus: first picture (mean)")], "oxrtc"), [500.0])
+        self.assertEqual(self.values(rows[("M03", "MSE cold: readers without a picture (of 20)")], "oxrtc"), [1.0])
+
+    def test_m03_runs_go2rtcs_player_on_twenty_cameras_that_alternate_their_sound_and_mediamtx_has_none(self):
+        data = scenario.load("M03")
+        self.assertEqual(len(scenario.profiles(data)), 20)
+        self.assertEqual([p.audio for p in scenario.profiles(data)[:3]], ["pcma16", "opus", "pcma16"])
+        self.assertIsNotNone(runner.family_unsupported(data, runner.adapter("mediamtx")))
+        self.assertIsNone(runner.family_unsupported(data, runner.adapter("go2rtc")))
+
     def test_j02_weighs_time_against_the_age_of_the_picture(self):
         shots = [{"status": 200, "bytes": 9, "time_ms": t, "age_ms": a} for t, a in ((50, 400), (70, 600))]
         shots.append({"status": 503, "bytes": 0, "time_ms": 5, "age_ms": None})
@@ -191,6 +205,22 @@ class Rows(unittest.TestCase):
         self.assertEqual(self.values(rows[("J02", "frame.jpeg: the picture's age when it arrived (mean)")], "oxrtc"), [500.0])
         self.assertEqual(self.values(rows[("J02", "frame.jpeg: requests not answered with a picture (of 20)")], "oxrtc"), [1.0])
         self.assertIsNone(rows[("J02", "frame.jpeg?start=next (oxrtc only): time to the picture (mean)")].lower)
+
+    def test_j02_judges_oxrtcs_start_next_against_go2rtcs_default_and_go2rtc_has_no_such_variant(self):
+        def shots(t, a):
+            return [{"status": 200, "bytes": 9, "time_ms": t, "age_ms": a}]
+
+        syn = {"J02": {"go2rtc": [record("J02", "go2rtc", {"variants": {"default": shots(620, 110)}})],
+                       "oxrtc": [record("J02", "oxrtc", {"variants": {"default": shots(100, 600), "next": shots(660, 150)}})]}}
+        rows = self.rows(syn)
+        same = rows[("J02", "frame.jpeg of the next keyframe (oxrtc: start=next; go2rtc: its default): time to the picture (mean)")]
+        self.assertEqual(self.values(same, "go2rtc"), [620.0])
+        self.assertEqual(self.values(same, "oxrtc"), [660.0])
+        age = rows[("J02", "frame.jpeg of the next keyframe (oxrtc: start=next; go2rtc: its default): the picture's age when it arrived (mean)")]
+        self.assertEqual(self.values(age, "go2rtc"), [110.0])
+        self.assertEqual(self.values(age, "oxrtc"), [150.0])
+        info = rows[("J02", "frame.jpeg?start=next (oxrtc only): time to the picture (mean)")]
+        self.assertTrue(info.per_run["go2rtc"][0][1].startswith("unsupported"))
 
     def test_o03_counts_the_readers_a_server_refused_as_readers_that_did_not_play(self):
         fam = {"played": 256, "packets": 5, "lost": 0, "short": 0, "first_packet_ms": [3.0],

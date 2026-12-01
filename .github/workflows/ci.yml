@@ -177,6 +177,27 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts/tests -v
 
+  # A release build, as release_local.py builds it (the builder's paths mapped
+  # away), is read for the runner's own paths: its home, its workspace, cargo's
+  # directory. What release.yml checks of the archives it publishes, here on
+  # every push, so that a change of the build or of a dependency that writes a
+  # path shows before a tag does.
+  release-paths:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install && rustup target add x86_64-unknown-linux-gnu && rustup show active-toolchain
+      - name: Build as a release is built
+        run: |
+          python3 scripts/release_local.py --platform linux-amd64 --print-env | tee -a "$GITHUB_ENV"
+          # The environment file takes effect in the next step.
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p oxrtc -p oxrtc-exec
+      - name: No path of this runner in the binaries
+        run: python3 scripts/release_paths.py target/x86_64-unknown-linux-gnu/release/oxrtc target/x86_64-unknown-linux-gnu/release/oxrtc-exec
+
   supply-chain:
     runs-on: ubuntu-24.04
     steps:

@@ -5313,3 +5313,350 @@ virtual time, including the conformance suite on `FakeSpeaker`),
 `apps/oxrtc/tests/docs_configuration.rs` (every key documented with the
 core's own default). Not proven here, by design: a real speaker, which is
 F12A3's.
+
+## D64 - Packaging: images made from the release archives, a hardened unit and a Windows service, 32-bit ARM through zig, signatures with no key, no path of the builder in a binary (2026-12-01)
+
+The audit's packaging rows (PARITY.md "Packaging and distribution", F32, F34,
+F35): go2rtc and MediaMTX ship container images for several architectures
+and run on a Raspberry Pi with a 32-bit system; oxrtc shipped three
+archives, no image, no service and archives with only a checksum.
+
+**What the two do** (read in their sources, 1.9.15 and 1.21.3, and in their
+workflows):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc 0.3.0 |
+|---|---|---|---|
+| Linux archives | amd64, 386, arm64, arm, armv6, mipsel | amd64, armv6, armv7, arm64 | amd64, arm64 |
+| Images | one Alpine image with FFmpeg, tini, bash, curl, python: linux/amd64, 386, arm/v6, arm/v7, arm64; hardware variants (VAAPI, Rockchip) | four: scratch (the Go binary), Alpine with FFmpeg, and two for the Raspberry Pi camera: linux/amd64, arm/v6, arm/v7, arm64 (not the Pi ones for amd64) | none |
+| User in the image | root | root | - |
+| Health check | none | none | - |
+| Service | documented (a unit to write) | documented: a systemd unit to write; Windows through a tool of another maker | none |
+| Signing | none | GitHub attestations of the archives and `checksums.sha256` (`gh attestation verify`); the images not | none |
+| The builder's paths in the binary | `go build -trimpath` (its release workflow) | `go build` with no `-trimpath` (`scripts/binaries.mk`), no check | the builder's home directory and user name in 212 places of the 0.3 Windows binary (the registry paths of cargo's sources; measured), no check |
+
+**Decision.**
+
+1. **Images are made from the release archives, never from the sources.** The
+   Dockerfile unpacks the archive of the image's architecture from `dist/`
+   after reading its checksum from `SHA256SUMS`, so an image holds the very
+   binary the release holds, whichever machine built the image. Two targets,
+   `plain` (distroless `cc-debian13`: glibc and the certificate authorities
+   the TLS clients need, no shell, no package manager; oxrtc's binary needs
+   nothing else) and `ffmpeg` (Debian 13, its FFmpeg 7.1: a line the CI tests
+   already, D5/R13). Both run as user 65532 (the two others run as root), from
+   `/config`, and are pinned by digest. For `linux/amd64`, `arm64` and
+   `arm/v7`, pushed to `ghcr.io/iyotee/oxrtc` by the release workflow only
+   after every image has run on every architecture (`scripts/smoke_image.py`,
+   under qemu-user for the two ARM ones): `--version`, `GET /api` 200 with the
+   credential and 401 without, an `RTSP DESCRIBE` of a camera read through it,
+   FFmpeg present or absent as the tag says. **No `linux/arm/v6` image**: no
+   distribution's glibc is built for ARMv6 with hardware floating point
+   (Debian's armhf is ARMv7), and a copy of a glibc of ARMv7 would stop a Pi
+   Zero at the first instruction; MediaMTX and go2rtc ship Go binaries with
+   no libc, which is why theirs run. The armv6 *archive* is shipped and is
+   the way on a Pi Zero or a Pi 1 (with the unit). No `HEALTHCHECK`: the API
+   asks a credential on every request and the plain image has no tool to
+   run one; the orchestrator's probe is `GET /api` with it.
+
+2. **A hardened systemd unit in every Linux archive**, and the Windows service
+   inside the binary. The unit is a `DynamicUser` (nothing to create), reads
+   the configuration as a credential (the file stays root's, mode 600),
+   writes only `/var/lib/oxrtc`, and sets every sandbox option a gateway can
+   live with (`systemd-analyze security` below); what a webcam or the
+   configuration writer need is a drop-in, written in PACKAGING.md. The Windows
+   side is `oxrtc service install|uninstall|start|stop|run`, the control
+   manager's own API through the `windows-service` crate (MIT OR Apache-2.0,
+   one dependency whose own are in the graph already; the `unsafe` stays
+   inside it, the workspace forbids its own): no `sc.exe`, no shell, no
+   second program as NSSM is for the other two. LocalService by default (no
+   privilege; `-account` chooses), started at boot (delayed), restarted after
+   a failure (5 s, 5 s, 30 s), the configuration checked at install, a log
+   file rotated at 10 MiB. The console program and the service run the
+   same `supervisor::serve`.
+
+3. **32-bit ARM through zig**, as the Linux archives are built from a
+   Windows machine already (D17): `armv7-unknown-linux-gnueabihf` (NEON and
+   VFPv3 on, which every Raspberry Pi 2 and later has) and
+   `arm-unknown-linux-gnueabihf` (ARMv6 with VFP, the Pi Zero and 1; libopus'
+   NEON code left out), the glibc floor the others have (2.35, zig's
+   `.2.35`). aws-lc-sys compiles through zig's C compiler (the proof below
+   says it builds): **R15 stands**, the crypto provider is not changed. Each
+   binary's ELF attributes are read for the ARM level the archive claims
+   (`Tag_CPU_arch`: a single ARMv7 object linked into the ARMv6 build would
+   stop a Pi Zero at its first instruction).
+
+4. **Signed with Sigstore, with no key, and attested as MediaMTX does.**
+   Every archive and `SHA256SUMS` (which covers the SBOMs) gets a bundle
+   (`cosign sign-blob --bundle`) made with the release workflow's GitHub
+   OIDC identity and recorded in the public transparency log; the images are
+   signed by digest (`cosign sign`). No key exists to leak, to rotate or to
+   lose, and the verification (`cosign verify-blob`, with the workflow's
+   identity and GitHub's issuer; `docs/SECURITY.md`) needs nothing of GitHub
+   but the bundle. Beside them every asset and image has GitHub's own
+   attestation (`actions/attest`; `gh attestation verify`), which is what
+   MediaMTX gives its archives and its images do not have. The choice of
+   Sigstore over a minisign key, which would have been smaller, is the
+   keyless property: a key kept as a repository secret is the thing an attack
+   on the repository takes, and a lost one leaves every release unverifiable.
+   **The owner may still prefer a key**: the bundles are one step of
+   `release.yml` and would be replaced by one `minisign -S` there.
+
+5. **No path of the builder in a binary.** `--remap-path-prefix` for rustc
+   and `-ffile-prefix-map` (`/d1trimfile` for MSVC's compiler) for the C code
+   (aws-lc, libopus) map the checkout, cargo's and rustup's directories to
+   `/oxrtc`, `/cargo`, `/rustup`; `scripts/release_paths.py` looks for the builder's
+   home, workspace, cargo and target directories in every binary
+   `release_local.py` builds and in every archive `release.yml` is about to
+   publish, and fails on one; CI's `release-paths` job does the same on a
+   release build of every push. go2rtc builds with `-trimpath`; neither
+   project checks the result.
+
+6. **Every archive go2rtc or MediaMTX ships for a desktop or a Pi, bar two.**
+   go2rtc 1.9.15's `build.yml` builds windows amd64, 386 and arm64, linux amd64,
+   i386, arm64, arm (v7), armv6 and mipsel, macOS amd64 and arm64, FreeBSD
+   amd64 and arm64; MediaMTX 1.21.3's `binaries.mk` linux amd64, armv6, armv7
+   and arm64, windows amd64, macOS amd64 and arm64. oxrtc now ships ten:
+   `linux-amd64`, `linux-386`, `linux-arm64`, `linux-armv7`, `linux-armv6`
+   (zig), `windows-amd64`, `windows-386`, `windows-arm64` (MSVC, the C
+   runtime linked in) and `macos-arm64`, `macos-amd64` (Apple's linker, floor
+   macOS 11, exported as `MACOSX_DEPLOYMENT_TARGET`); each binary's own headers
+   are read at build time (ELF, PE32 and PE32+, a thin Mach-O: the machine,
+   the libraries, which on a Mac must be the system's, the floor) by
+   `release_elf.py`, `release_pe.py` and `release_macho.py`. **Not shipped:
+   FreeBSD** (the dry run built both targets through zig and failed at link:
+   `sysinfo`, which reads the host's memory where there is no `/proc`, calls
+   libkvm and libprocstat, which zig's FreeBSD stubs do not hold; it needs a
+   FreeBSD sysroot, and no FreeBSD runs here to prove a binary) and **mipsel**
+   (a tier 3 Rust target: no standard library to link without nightly's
+   `-Zbuild-std`). Both are listed for the owner in the report. The macOS
+   archives are **not notarized** (an Apple developer account is his
+   decision): the linker's ad-hoc signature runs a binary built or fetched with
+   `curl`, and a browser's download asks for `xattr -d com.apple.quarantine`.
+
+**Why the same or better.** Every platform and image of the two that a
+Raspberry Pi owner meets exists here but the ARMv6 image, whose reason is
+named; the images run as no root, never from a moving base, and are tested
+on every architecture before they exist; the service needs no second
+program; releases are signed in two ways verifiable offline and online where
+the two others sign nothing or only the archives; and the builder's
+paths are checked rather than hoped away.
+
+**Proof**, as it is made (each line says what ran and where):
+
+- `scripts/tests` (150 tests): the platforms and their ELF levels, the path
+  remapping of both compilers, `release_paths.py` on binaries and archives that
+  carry a path and that do not, the unit's options against PACKAGING.md, the
+  smoke test's parsers, the workflows' lists.
+- `apps/oxrtc` unit tests (argument handling of `service`, the rotated log),
+  `tests/service.rs` (what is refused before the manager is asked, what its
+  refusals are said as, with no administrator), `cargo deny check` clean with
+  `windows-service` added.
+
+- GitHub Actions dry run 46744182356 (`release.yml` by `workflow_dispatch` on the
+  branch `pkg-dry-run`, commit 1eb7f5d): the ten archives build (zig for the
+  Linux 32-bit ones, aws-lc-sys and libopus through it: **R15 stands**), every
+  binary passes its header checks, the paths check passes, `checksums` and
+  `publish` (signatures and attestations) pass, and the six smoke jobs pass:
+  each image, on each of `linux/amd64`, `arm64` and `arm/v7` (the last two under
+  qemu-user), prints `oxrtc version 0.3.0 linux/<arch>`, answers `GET /api` 200
+  with the credential and 401 without, answers an RTSP `DESCRIBE` of a camera it
+  reads from the host with a video track, runs as 65532, and has an FFmpeg
+  (`-ffmpeg`) or none (plain). The two earlier dry runs found and fixed: libopus'
+  NEON code in the ARMv6 build (c109329), FFmpeg's one-client RTSP listen mode
+  as the test camera (e739ce7), an apt mirror that stalled the smoke jobs
+  (the camera picture is committed now).
+- `cosign verify-blob` of a downloaded archive and of `SHA256SUMS` of that run
+  (bundles beside them) with the workflow's identity
+  (`.../release.yml@refs/heads/pkg-dry-run`) and GitHub's issuer: `Verified OK`;
+  the same bundle against another identity is refused; `sha256sum -c
+  SHA256SUMS` over the 25 assets passes; `gh attestation verify` exits 0.
+
+## D68 - A page's microphone: the line is answered when it can reach a speaker, in one codec, and told why when it cannot (2026-12-01)
+
+F12B1: the browser's microphone as the WebRTC side of two-way audio (the
+reading side of D66's contract). go2rtc 1.9.15 is the whole reference.
+Measured on its binary (2026-12-01, headless Edge 158 with a fake capture
+device, `POST /api/webrtc?src=` with the offer go2rtc's own page makes: the
+microphone first, `addTransceiver(track, {direction: 'sendonly'})`, then a
+receiving video line and a receiving audio line; the stream a synthetic
+camera of H.264 and Opus, once with a second source that is a speaker
+(`exec:ffmpeg ... #backchannel=1#audio=alaw/8000`), once without):
+
+- *with a speaker*: the microphone's line is answered `a=recvonly` listing
+  **the speaker's codec alone** (`PCMA/8000`), though Edge listed Opus, G.722,
+  PCMU and PCMA; the viewer's audio line keeps Opus, PCMU and PCMA. go2rtc does
+  no transcoding: the browser must send what the camera takes (D66);
+- *with no speaker*: the line is **still answered** `a=recvonly`, with the
+  viewer's audio codecs (Opus, PCMU, PCMA), and what the page sends is dropped
+  without a word: the page cannot tell a microphone that reaches nothing from
+  one that works;
+- the answer's candidates are server-reflexive and host ones, go2rtc is not
+  ICE-lite, so a connection needs the browser's own candidates trickled
+  (headless Edge hides them behind mDNS): go2rtc's own page does that through
+  its WebSocket; the capture file of the speaker was therefore not written in
+  this measurement, and the delay from the microphone to the speaker is TW02's
+  (F12D3), not this entry's.
+
+MediaMTX 1.21.3 (the same page, `POST /cam/whep`, a path fed by FFmpeg): the
+microphone's line is answered `a=recvonly` listing Opus (the viewer's lines are
+`sendonly` with the stream id `mediamtx`), like go2rtc's with no speaker, and
+what the page sends is read by nothing: its WHEP reader only adds outbound
+tracks, the code that gathers inbound ones
+(`protocols/webrtc/peer_connection.go` `GatherInboundTracks`, whose `OnTrack`
+is set up in the publisher's offer) serves WHIP, which publishes. It has no
+two-way audio (D66), so every row of this gap is "feature absent" for it.
+
+**Decision.**
+
+1. *One microphone line, never part of the viewer's stream.* The first audio
+   line of an offer that only sends is the microphone; every other line that
+   only sends (a second microphone, a camera's picture) is refused (port 0,
+   out of the `BUNDLE` group, in the offer's text before str0m reads it:
+   str0m keeps one codec list for the session and cannot refuse a line by
+   choice). An audio line that sends and receives (a page that used
+   `addTrack`) is the viewer's own, and carries the microphone when no line
+   only sends. The answer's microphone line is `recvonly` and names no stream
+   (`without_msid`): the session's one `MediaStream` (W1, D30) holds the
+   viewer's lines alone.
+2. *The line is answered only when it can reach a speaker, and the page is
+   told why when it cannot.* The answer waits (5 s at most, beside the
+   viewer's own subscription, not after it) for `Stream::talk_formats`: a
+   stream with no speaker, a speaker that cannot be reached, a refused login,
+   a speaker that takes nothing the page sends and that the hub's adapter
+   cannot turn it into, `webrtc.allow_microphone: false`: the line is refused
+   with the reason (`MicOutcome::Refused`, the log at info once a session, and
+   the `talk` message of `/api/ws` in F12B2), where go2rtc answers it and
+   drops the sound. A page that sends a microphone to a camera with no speaker
+   now hears `unavailable: no speaker: ...`; with go2rtc it hears nothing. An
+   offer that is only a microphone (no line to receive) is answered whole when
+   it can talk and refused whole when it cannot (`streams: <reason>`).
+3. *The codec: the speaker's own G.711 passes through, anything else goes
+   through the adapter, and the answer lists that one codec.* In the
+   speaker's order of preference, the first format the page's line can send as
+   it is (PCMA or PCMU at 8 kHz, or Opus when the speaker takes Opus with the
+   same channels): no codec work at all, go2rtc's behaviour and its answer;
+   else, Opus first, the first codec `TalkAdapter::accepts` turns into the
+   speaker's first format it can, which a camera that takes only AAC or L16
+   gets from this server and not from go2rtc ("codecs not matched"). The
+   microphone's line in the answer lists that codec alone (`only_codec`), so
+   the browser sends it and not its default Opus. G.722 is read (and named in
+   a refusal) and not taken: the core has no G.722 input yet.
+4. *The speaker is opened at the first packet and let go within a second of
+   the session's end.* A page that opens a microphone and never speaks takes
+   no speaker; the line is the session's own task (`mic.rs`) and ends with
+   the session's token or the loss of the session's sender. Packets that
+   arrive while the speaker is opened wait in 25 slots (500 ms of 20 ms
+   packets), the newest beyond them dropped and counted.
+5. *Bounded* (THREAT_MODEL.md): a payload of at most 1200 bytes, at most
+   twice real time with a burst of a second (the sound's own duration: the
+   Opus table of contents, 8 bytes to the millisecond for G.711), an Opus
+   packet that states no duration within 120 ms is malformed, the line's clock
+   counts from the first packet and continues from the last packet's end when
+   the page's clock jumps by more than 10 s or steps back (a replaced track);
+   one microphone line a session.
+6. *The shared parts*: WHEP (`POST /api/webrtc`) and `/api/ws` answer through
+   `WebRtcServer::answer_resource` (D43), so both get it; the answer carries
+   `Answered::mic` (`Accepted` with the codec and a watch of the line's
+   state, or `Refused` with the reason) for the `talk` messages and the
+   listings of F12B2. The key `webrtc.allow_microphone` (default true)
+   switches it off for every page.
+
+## D65 - The audio player: what a request may play, and how FFmpeg is run to play it (2026-12-01)
+
+F12 (two-way audio) has a half that needs no speaker protocol: a sound is made
+on the server and played on a camera. go2rtc does it with `POST /api/ffmpeg`
+and `POST /api/streams?dst=&src=`; MediaMTX has nothing of the kind (no
+playback to a camera, no backchannel: its RTSP client sets up only the media
+that are not back channels, `internal/staticsources/rtsp/source.go`). This
+step (F12C1) is the player under those routes: `AudioPlayer::play(PlayInput,
+PlayLimits, CancellationToken) -> PlayStream` of 20 ms frames of PCM (S16LE,
+mono, the speaker's rate, 8 to 48 kHz) in `crates/ffmpeg/src/play*.rs`, and
+the trait `AudioPlayback` the API uses (`crates/api/src/playback.rs`),
+which the binary implements over it (`Playback` in
+`apps/oxrtc/src/backends.rs`). The routes, the configuration keys and the
+speaker are F12C2 and F12A.
+
+**What go2rtc 1.9.15 does** (`internal/ffmpeg/ffmpeg.go`, `api.go`; measured
+on the binary below). `file=`, `live=` and `text=` become
+`ffmpeg:<input>#audio=auto[#input=file]`; the input is pasted into a command
+line from a template (`-re -i {input}` for a file, `-fflags nobuffer -flags
+low_delay -i {input}` for http, rtmp, a stream that is not a file, with the
+`-hide_banner` of its global template). There is no policy on what the
+input names: every protocol and every path FFmpeg opens is opened, so
+anyone who reaches `/api/ffmpeg` or `/api/streams` reads any file of the
+host and any URL of its network, and a playlist or a concat script that the
+input names reads more (no `-protocol_whitelist`).
+
+**What oxrtc does.**
+
+1. *One checked input, one argument.* `PlayInput::classify` is the only way to
+   a `PlayInput`: a URL of `http`, `https`, `rtsp` or `rtsps`, or a
+   local file inside `talk.media_dirs` (F12C2's key: the policy is passed in,
+   empty by default so that a local path is refused naming the key, where go2rtc
+   reads any). Every other protocol is refused by name (`file:`, `concat:`,
+   `pipe:`, `data:`, `subfile`, `lavfi`, `udp:`, `tcp:`, `async:`,
+   `crypto:`...), a control character, more than 4096 bytes, an authority
+   with a space, a backslash or a quote too. A file is canonicalised (no
+   `..`, no link out of the directory, a regular file) and FFmpeg is given
+   its absolute path, so a name that looks like an option, a pattern or a
+   protocol (`-i.wav`, `%03d.wav`, `pipe:0.wav`) reaches it as the path
+   it is. `talk.allow_urls` and `talk.allow_private_urls` (loopback, private,
+   link-local, the cloud metadata address, shared and reserved ranges, in every
+   spelling the resolver reads: `2130706433`, `0x7f.1`, `0177.0.0.1`,
+   `[::ffff:7f00:1]`, a name of one label, `.local`, `.internal`) are
+   policy fields as well; the authority is read as FFmpeg's `av_url_split` reads
+   it (it ends at `/` or `?`, **not** at `#`, so `http://example.com#@127.0.0.1/`
+   reaches 127.0.0.1: the first draft of the check read it as example.com and is
+   a test now). A host that resolves to a private address through a public
+   name, and a redirect to one, are not seen: THREAT_MODEL.md says so.
+2. *A fixed command line.* `-hide_banner -nostdin -nostats -v error [-re |
+   -fflags nobuffer -flags low_delay -probesize 32768 -analyzeduration 500000]
+   [-stream_loop -1] [-rtsp_transport tcp] -protocol_whitelist <list> -i <input>
+   -vn -sn -dn -map 0:a:0 [-af volume=V] -ac 1 -ar N -t <max> -f s16le pipe:1`,
+   the whitelist `file` for a local file and `http,https,tcp,tls,crypto,rtp,udp,rtsp`
+   for a URL (a playlist read from one cannot name a local file, a playlist
+   of the other cannot name a URL: both shown on the real FFmpeg). The only
+   text from outside is the input; every other word is the player's own or a
+   number it wrote.
+3. *A clock.* A file, or a URL that is a file (`-re`, go2rtc's
+   `#input=file`), is handed out frame by frame on the clock, the first
+   frame at once, a stall not made up in a burst; the sound has no more than
+   a few frames in front of its reader (`FRAME` 20 ms, a queue of 8). A
+   live input (another stream of this server over `rtsp://`, no `-re`) is not
+   held to a clock at all: FFmpeg's start and its probe leave a backlog that a clock
+   would play late for good, so its frames go out as they are made into a ring
+   of `backlog` (200 ms), and a reader that is behind loses the oldest
+   (counted: `PlayStream::dropped`), never the newest and never the line.
+4. *Bounded.* One FFmpeg a sound counted in `ffmpeg.max_processes` (the
+   sources' cap: `FfmpegFactory::audio_player`; `Busy` when it is reached),
+   `-t` the duration (100 ms to 24 h) and a byte cap of that duration at the
+   output rate plus a second, a start timeout (20 s) and an idle timeout (10
+   s), stderr drained and redacted into the error, confined as the other
+   drivers (Landlock on Linux with the one file added to what it may read,
+   a job object on Windows), killed on cancel or drop (the loop stops reading
+   and `kill`s the process and what it started, waits one second at most).
+5. *No process for a WAV.* A WAV of 16-bit PCM, A-law or mu-law that oxrtc
+   reads itself (`ffmpeg.native_audio`, W5) is played with no FFmpeg: the
+   same frames on the same clock (a missing `ffmpeg.bin` is no obstacle).
+
+**Why the same or better than go2rtc.** The same inputs play (files, http and
+rtsp, a stream of this server), at the same rate, with the same flags where the
+flags are a go2rtc choice (`-re` and the low-delay pair); better: no read of a
+file or a network that the operator did not name, a bounded process count, an
+input that cannot become an option, a cancel that leaves no FFmpeg (also
+through Chocolatey's launcher, whose own death alone would leave the real one),
+a secret kept out of every error, and a live input that is not delayed by the
+probe.
+
+**Proof** is in the commit that brought this record and in ROADMAP's F12C1
+line: the real FFmpeg 8.0.1 plays MP3, M4A, Ogg Opus, FLAC and WAV (8, 44.1,
+48 kHz, mono and stereo) to their duration and tone, an HTTP file with and
+without Range, 30 s in 30 s (see ROADMAP for the five runs), a live HTTP input
+and the sound of another stream of this server, a cancel and a drop that leave
+no FFmpeg (also through Chocolatey's launcher), hostile names, playlists and
+concat scripts, a sound that does not end, a source that goes silent, the
+process cap; the fuzz target `play_input` and its proptest twin.
+
+Changes if: F12C2 finds a request shape this record's input check cannot
+express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
+another rate (they are asked for it).
