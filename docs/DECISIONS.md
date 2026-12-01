@@ -4967,3 +4967,17 @@ console (D36 amended), for every FFmpeg: `console.rs`
 `a_bare_name_found_first_in_the_path_is_started_by_its_path_with_no_console`
 and `ffmpeg_runs_with_no_console_host_beside_it` (now also by the bare name;
 both failed before).
+
+**Measured again by its review** (2026-12-01, release build of 296f5b3,
+openIVR `snapnext-review-work/`): the held camera reproduces the figures above
+(1 s groups: go2rtc 498 ms with a picture 43 ms old at the answer, the
+default 74 ms, `start=next` 620 ms with a picture 25 ms old, every one taken
+after the request; 6.4 s groups: go2rtc 3887 ms, the default 82 ms,
+`start=next` 4321 ms, both pictures as new as the camera's). A cold stream
+(`cold.py`: each request reads a stream nobody read before, so each starts
+its source; 1 s groups, 8 a kind): go2rtc 645 ms, the default 510 ms,
+`start=next` 618 ms, every picture a keyframe 1 to 6 ms old at the answer -
+with no group cached, both of oxrtc's starts take the source's first
+keyframe, as go2rtc does. A camera that sends no keyframe after the request
+is answered `no keyframe within 30s` after 30 s (`crates/ffmpeg/tests/stills.rs`
+`the_next_keyframe_is_waited_for_at_most_its_bound`).
