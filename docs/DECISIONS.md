@@ -4551,6 +4551,28 @@ cap) leaves the viewer what it had: the sound alone.
 API never changes): `false` keeps the behaviour before, go2rtc's. Its cost
 is one x264 encoder per watched H.265 camera.
 
+**What the others do (measured 2026-12-01, headless Edge 158, the same
+H.265 Main 720p25 camera with AAC served by go2rtc 1.9.15, each server's own
+page).** go2rtc 1.9.15: no picture; to such an offer it answers the video
+`inactive` (CLIENTS) and with an AAC sound sends nothing at all (its page
+closed the connection); in Home Assistant 2026.11.3, whose camera adds
+`ffmpeg:<camera>#audio=opus`, the Opus sound alone, the frontend falling
+back to its own HLS (first picture 11.3 and 11.4 s from the page's load).
+MediaMTX 1.21.3: every offer `400`, "codecs not supported by client" (it
+skips the AAC track and has no picture the offer takes). Neither transcodes.
+
+**Measured (release build of `69f0b00`, H265T report).** oxrtc's own player
+in WebRTC mode: 1280x720 H.264 decoded at 24.8-25.0 pictures a second, no
+loss, no freeze; first picture 2.7 s from the page's load with the camera and
+the transcode cold (median of 7 runs, 1.5 to 4.2 s; the same page on an H.264
+camera of the same clip set, no transcode: 2.2 s), 2.4 s for a viewer
+joining a running transcode; the encoder 15.2 % of a core with one viewer,
+17.9 % with two (one process), 56-57 MiB; oxrtc itself 1.6-1.9 % and 20-25
+MiB. Home Assistant's own WebRTC player now shows the picture over WebRTC in
+2.7, 3.2 and 3.4 s, with the Opus sound; the Advanced Camera Card's `ha`
+provider in 4.3 s (go2rtc: none in 15 s) and the WebRTC Camera card's
+`webrtc` mode in 4.5 s (go2rtc: `codecs not matched`).
+
 **Changes if:** a browser decodes H.265 in WebRTC everywhere (then nothing
 starts it), or a cheaper path is found (a hardware encoder's template is
 already one line of `ffmpeg.h264`).

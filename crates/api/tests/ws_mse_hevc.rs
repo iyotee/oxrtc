@@ -3,7 +3,8 @@
 //! `hvc1`/`hev1` entry of its codec list takes the camera's profile, tier and
 //! level; otherwise the stream's H.264 transcode, which never starts for a
 //! reader that takes the camera. openIVR's layout (the camera, then its
-//! transcode), fake sources over real TCP.
+//! transcode), fake sources over real TCP; and a list with no H.265 (Firefox's)
+//! of a camera with no H.264 source gets the transcode made on demand (D57).
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 mod common;
@@ -109,4 +110,30 @@ async fn a_list_with_a_main10_entry_gets_the_main10_camera_s_h265() {
     let mut client = open_ok(server.addr, "?src=level62").await;
     let (mime, codec) = played(&mut client, "avc1.640029,hvc1.1.6").await;
     assert_eq!(codec, Codec::H265, "{mime}");
+}
+
+/// What a page in a browser with no H.265 decoder lists (Firefox's MSE).
+const FIREFOX: &str = "avc1.640029,avc1.64002A,avc1.640033,mp4a.40.2,mp4a.40.5,flac,opus";
+
+fn transcode_of(_stream: &str) -> String {
+    "fake:transcode".to_owned()
+}
+
+#[tokio::test]
+async fn a_list_without_h265_gets_the_camera_s_transcode_made_on_demand() {
+    // A camera alone, no H.264 source of the stream's own: its transcode
+    // is made for the reader (D57), and it is the hub's `fake:transcode`.
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("main", Script::tracks(vec![h265(H265_SPS)], 10_000));
+    factory.add("transcode", Script::tracks(vec![h264()], 10_000));
+    let hub = hub(factory);
+    hub.set_h264_transcode(transcode_of);
+    hub.upsert("alone", &["fake:main"]).unwrap();
+    let server = serve(ApiState::new(hub.clone(), "1.9.15", auth()), ServeLimits::default()).await;
+    let mut client = open_ok(server.addr, "?src=alone").await;
+    let (mime, codec) = played(&mut client, FIREFOX).await;
+    assert_eq!(codec, Codec::H264, "{mime}");
+    let listing = hub.get("alone").unwrap().snapshot();
+    let urls: Vec<&str> = listing.sources.iter().map(|s| s.url.as_str()).collect();
+    assert_eq!(urls, vec!["fake:main", "fake:transcode"], "{listing:?}");
 }

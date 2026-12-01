@@ -593,6 +593,24 @@ go2rtc's user agent), and a stream with no sound declines the source (a
 - The offer's codecs choose the source: a browser offering H.265 gets the
   camera's own stream; one offering only H.264 gets the transcode. Audio: Opus
   (PCMA/PCMU when offered and the source has them).
+- An H.265 camera to a browser that offers no H.265 (Edge 158 on this PC,
+  Firefox, Chrome without a GPU decoder; Home Assistant's own player in them)
+  gets the camera's H.264 transcode made on demand when the stream has no
+  H.264 source of its own (D57, `ffmpeg.h265_to_h264`, on by default): one
+  FFmpeg (go2rtc's `h264` template) per camera, shared by every such viewer,
+  stopped after `api.transcode_idle_grace_ms` once the last has gone, its
+  sound the camera's own as without it. Measured in headless Edge 158 on a
+  720p25 H.265 Main camera with AAC (H265T report): 1280x720 H.264 decoded at
+  25 pictures a second with no loss and no freeze; first picture from the
+  page's load 2.7 s cold (median of 7 runs, 1.5 to 4.2 s; the same page on an
+  H.264 camera of the same clip set 2.2 s), 2.4 s for a viewer joining a
+  running transcode; the encoder 15 % of a core and 56 MiB for one viewer, 18 %
+  and 57 MiB for two (one process). go2rtc 1.9.15 answers such an offer with
+  the picture `inactive` (the sound alone, or nothing when the camera's sound
+  is AAC: its page closes the connection); MediaMTX 1.21.3 refuses it `400`
+  (`codecs not supported by client`, the AAC track skipped). With the key
+  `false`, oxrtc answers as before: the sound alone, or `400 streams: codecs
+  not matched: video:H265 => video:H264` when there is none.
 - An offer that shares no codec with the stream is refused `400` (on
   `/api/ws`, `{"type":"error","value":"webrtc/offer: ..."}`) with go2rtc's
   words, which name the stream's codecs, then the offer's: `streams: codecs
@@ -616,9 +634,11 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   transcoder starts for it. Otherwise (a level above the offer's, a Main 10
   camera to a Main-only offer, the High tier) it gets the stream's next
   source without H.265, openIVR's H.264 transcode; a stream with no such
-  source still sends the camera's H.265, answered on the offer's first H.265
-  payload type (whatever the camera's profile: a Main 10 camera to a
-  Main-only offer got an answer with no video at all until the W7 review).
+  source gets its H.264 transcode made on demand (D57); with
+  `ffmpeg.h265_to_h264: false` it still sends the camera's H.265, answered
+  on the offer's first H.265 payload type (whatever the camera's profile: a
+  Main 10 camera to a Main-only offer got an answer with no video at all
+  until the W7 review).
   The answer names the camera's own
   profile, tier and level on the offer's payload type of that profile
   (`a=fmtp:49 profile-id=1;tier-flag=0;level-id=150` for the owner's XM
@@ -814,7 +834,10 @@ H.265 entry's profile, tier and level (ISO/IEC 14496-15 annex E,
 H.265 goes to the reader, by WebRTC's rule (D44): the camera's H.265 when an
 entry takes its profile, tier and level, else the stream's next source
 without H.265 (openIVR's H.264 transcode, which does not start for a reader
-that takes the camera); with no such source, the camera's H.265 anyway. An
+that takes the camera); with no such source, the stream's H.264 transcode
+made on demand (D57), which a list with no H.265 at all (Firefox's) gets too
+of a camera whose only picture is H.265; with `ffmpeg.h265_to_h264: false`,
+the camera's H.265 anyway, and the picture-less answer before. An
 entry that is no annex E string, or the family alone, names no limit; an
 entry without a level, no level ceiling. With go2rtc's player (whose list is
 fixed) a Main 10 camera, or one above level 5.1, gets the transcode; go2rtc
@@ -917,14 +940,14 @@ scripts and every number.
 |---|---|---|---|
 | Home Assistant's `go2rtc` integration (core 2026.11.3, `go2rtc-client` 0.4.0) | `go2rtc: url, username, password`: version check, schemes, preload list; each camera set as `[source, ffmpeg:<camera>#audio=opus#query=log_level=debug]` | loaded, both cameras set | the same |
 | Its WebRTC player (the frontend's `ha-web-rtc-player`, a `picture-entity` card with `camera_view: live`) | `cam1` | plays: 1280x720, 24-25 pictures a second decoded, no loss, A-law answered | the same |
-| | `cam2` (H.265; Edge offers no H.265 over WebRTC) | sound only (Opus); the frontend shows Home Assistant's own HLS (its `stream` component), which plays | the same (go2rtc answers the picture `inactive`) |
+| | `cam2` (H.265; Edge offers no H.265 over WebRTC) | since D57 (2026-12-01): **plays over WebRTC**, the camera's H.264 transcode made for the viewer (1280x720, 25 pictures a second, Opus sound; first picture 2.7, 3.2 and 3.4 s from the page's load); before: sound only, the frontend falling back to Home Assistant's own HLS | sound only (the picture `inactive`); the frontend shows Home Assistant's own HLS, first picture 11.3 and 11.4 s |
 | Its snapshot (`/api/camera_proxy`, a generic camera reads `frame.jpeg`) | ten in a row | `200`, median 81 ms (the first, cold, 1.1 s): the stream's latest keyframe, from its cached group of pictures, so as old as the camera's keyframe interval at most (2 s here) | `200`, median 2244 ms: it waits for the next keyframe, a picture newer by up to that interval |
 | WebRTC Camera card (AlexxIT/WebRTC v3.6.1: its integration's `url` the server, the card's `/api/webrtc/ws` proxied by Home Assistant to `/api/ws?src=<camera's URL>&name=<entity>`) | default modes (`webrtc,mse,hls,mjpeg`) | `cam1` WebRTC with sound (its samples decoded), `cam2` MSE (H.265 in Edge) | the same |
-| | `mode: webrtc`, `mode: mse` | plays, plays | plays, plays |
+| | `mode: webrtc`, `mode: mse` | plays, plays (`cam2` in `webrtc` mode: the H.264 transcode made for Edge since D57, 1280x720 with sound, first picture 4.5 s) | plays, plays (`cam2` in `webrtc` mode: `webrtc/offer: streams: codecs not matched: video:H265, audio:AAC => ...`, 2026-12-01) |
 | | `mode: mjpeg` | plays (the stream's derived Motion JPEG, D46) | `mjpeg: streams: codecs not matched` |
 | | `mode: hls` in Edge | no picture: the card hands the playlist to the browser's own HLS, which Edge has not | the same |
 | | HLS through Home Assistant's `/api/webrtc/hls/` (Safari's path; read by a script) | every address `200` (D53; its Low-Latency parts were `404` there before) | `200` (no parts) |
-| Advanced Camera Card v8.2.0 | `live_provider: ha` | as Home Assistant's player above (`cam1` WebRTC with sound, `cam2` HLS) | the same |
+| Advanced Camera Card v8.2.0 | `live_provider: ha` | as Home Assistant's player above (`cam1` WebRTC with sound; `cam2` WebRTC with sound through the transcode since D57, first picture 4.3 s, HLS before) | `cam1` the same; `cam2` no picture within 15 s (2026-12-01) |
 | | `live_provider: webrtc-card` | plays (WebRTC, sound) | plays |
 | | `live_provider: image` (a snapshot each second) | shows the camera | shows nothing: each snapshot outlasts the card's 1 s refresh, every request aborted |
 | | `live_provider: go2rtc`, `go2rtc.url` the server (`api.origin: "*"`, no credential, as go2rtc's defaults) | WebRTC and MSE play, its `/api/streams?src=&video=all&audio=all` read (D54: it was blocked by CORS) | the same |
