@@ -139,6 +139,14 @@ class Server(unittest.TestCase):
         head, _ = request(self.connect(), f"SETUP {self.url()}/trackID=0 RTSP/1.0\r\nCSeq: 1\r\nTransport: RTP/AVP;unicast;client_port=5000-5001\r\n\r\n")
         self.assertTrue(head.startswith("RTSP/1.0 461"), head)
 
+    def test_the_committed_picture_is_a_stream_the_camera_takes(self):
+        served = camera.Camera(camera.sample())
+        self.assertEqual(len(served.pictures), 30)
+        self.assertEqual(sum(1 for picture in served.pictures if any(unit[0] & 0x1F == 5 for unit in picture)), 2)
+        self.assertIn("profile-level-id=42", served.description)
+        packets = camera.packetize(served.pictures[0], 0, 0, 1)
+        self.assertEqual(reassemble(packets), served.pictures[0])
+
     def test_ffmpeg_makes_a_stream_the_camera_takes(self):
         ffmpeg = shutil.which("ffmpeg")
         if ffmpeg is None:

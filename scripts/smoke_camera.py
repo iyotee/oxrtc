@@ -8,7 +8,10 @@ FFmpeg's test picture, packetized as RFC 6184 describes, to as many readers as
 come, one after the other or together. Interleaved TCP only, no authentication:
 it is a test double on a machine that exists for one run.
 
-The standard library only; FFmpeg makes the bitstream once (`make_stream`).
+The standard library only. The picture is `smoke_camera.h264` beside this file,
+two seconds of FFmpeg's test picture made once by `make_stream` (regenerate with
+`python scripts/smoke_camera.py`): a runner needs no FFmpeg, and an apt mirror
+that stalls cannot stall the test.
 """
 
 from __future__ import annotations
@@ -22,7 +25,10 @@ import subprocess
 import threading
 import time
 
+from pathlib import Path
+
 START_CODE = b"\x00\x00\x01"
+SAMPLE = Path(__file__).resolve().parent / "smoke_camera.h264"
 PAYLOAD_TYPE = 96
 CLOCK = 90000
 FRAME_RATE = 15
@@ -39,6 +45,11 @@ def make_stream(ffmpeg: str = "ffmpeg", seconds: int = 4, size: str = "320x240")
         "-f", "h264", "pipe:1",
     ]
     return subprocess.run(command, check=True, capture_output=True, timeout=120).stdout
+
+
+def sample() -> bytes:
+    """The committed bitstream."""
+    return SAMPLE.read_bytes()
 
 
 def split_annexb(data: bytes) -> list[bytes]:
@@ -237,3 +248,8 @@ class Camera:
                     gone.wait(delay)
         except OSError:
             gone.set()
+
+
+if __name__ == "__main__":
+    SAMPLE.write_bytes(make_stream(seconds=2))
+    print(f"wrote {SAMPLE} ({SAMPLE.stat().st_size} bytes)")

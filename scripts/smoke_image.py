@@ -3,7 +3,7 @@
     python3 scripts/smoke_image.py oxrtc-smoke:plain --platform linux/arm/v7 --variant plain
 
 A camera is made on this machine (scripts/smoke_camera.py: a small RTSP server
-playing FFmpeg's H.264 test picture), the image is started with a configuration
+playing a short H.264 test picture it carries), the image is started with a configuration
 that reads it, and then:
 
   * `--version` runs (on 32-bit ARM, under qemu-user);
@@ -12,8 +12,8 @@ that reads it, and then:
   * the `ffmpeg` variant has an FFmpeg 6.1 or newer, the `plain` one none;
   * the process runs as an unprivileged user, from /config.
 
-It needs Docker and, for the camera's picture, `ffmpeg` on the PATH. The
-standard library only; the container is removed afterwards, whatever happens.
+It needs Docker. The standard library only; the container is removed
+afterwards, whatever happens.
 """
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ def run(image: str, platform: str | None, variant: str) -> None:
         raise RuntimeError("the plain image holds an FFmpeg")
 
     password = secrets.token_urlsafe(18)
-    camera = smoke_camera.Camera(smoke_camera.make_stream())
+    camera = smoke_camera.Camera(smoke_camera.sample())
     camera_port = camera.start()
     with tempfile.TemporaryDirectory(prefix="oxrtc-smoke-") as directory:
         config = Path(directory) / CONFIG_NAME
@@ -197,10 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", help="docker's --platform, e.g. linux/arm/v7")
     parser.add_argument("--variant", choices=("plain", "ffmpeg"), required=True)
     args = parser.parse_args(argv)
-    for tool in ("docker", "ffmpeg"):
-        if shutil.which(tool) is None:
-            print(f"{tool} is not on the PATH", file=sys.stderr)
-            return 2
+    if shutil.which("docker") is None:
+        print("docker is not on the PATH", file=sys.stderr)
+        return 2
     try:
         run(args.image, args.platform, args.variant)
     except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
