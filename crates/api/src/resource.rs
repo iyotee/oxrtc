@@ -41,6 +41,12 @@ pub(crate) fn forwarded_prefix(headers: &HeaderMap) -> String {
     if segments_fine && prefix.len() <= MAX_PREFIX_BYTES { prefix.to_owned() } else { String::new() }
 }
 
+/// The path under which this API is reached from outside: what a proxy says
+/// it serves it under (`X-Forwarded-Prefix`), then `api.base_path`.
+pub(crate) fn public_prefix(state: &ApiState, headers: &HeaderMap) -> String {
+    format!("{}{}", forwarded_prefix(headers), state.base_path)
+}
+
 /// The path of the resource of session `id`, as `Location` gives it, under
 /// the proxy's `prefix` (empty without one).
 pub(crate) fn location(prefix: &str, id: &str) -> String {

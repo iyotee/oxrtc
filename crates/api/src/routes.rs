@@ -213,7 +213,7 @@ pub fn router(state: ApiState) -> Router {
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
         .layer(DefaultBodyLimit::max(crate::login::MAX_LOGIN_BODY))
         .layer(RequestBodyLimitLayer::new(crate::login::MAX_LOGIN_BODY));
-    quick
+    let routed = quick
         .merge(slow)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
@@ -226,7 +226,12 @@ pub fn router(state: ApiState) -> Router {
         .merge(login)
         // Outside authentication: a preflight carries no credential (D54).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
-        .with_state(state)
+        // The first thing a request meets: counted under the client a trusted
+        // proxy names, not the proxy (D62).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client));
+    let base_path = state.base_path.clone();
+    let routed = routed.with_state(state);
+    if base_path.is_empty() { routed } else { crate::base_path::mount(routed, &base_path) }
 }
 
 async fn list_preloads(State(state): State<ApiState>) -> Response {
@@ -351,7 +356,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
     // A header that is not text is left out, as one that is absent.
     let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let form = OfferForm::of(request.headers());
-    let prefix = crate::resource::forwarded_prefix(request.headers());
+    let prefix = crate::resource::public_prefix(&state, request.headers());
     let body = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
         .await
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;

@@ -48,7 +48,7 @@ fn scalar(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
 }
 
 /// A non-empty string, or `None` for an empty or blank value.
-fn optional(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
+pub(super) fn optional(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
     Ok(scalar(value, path)?.filter(|s| !s.is_empty()))
 }
 
@@ -129,7 +129,7 @@ fn queue_key(queue: &mut QueueLimits, key: &str, value: &Value, path: &str) -> R
 }
 
 /// A string or a list of strings (flow or block style).
-fn string_list(value: &Value, path: &str) -> Result<Vec<String>, ConfigError> {
+pub(super) fn string_list(value: &Value, path: &str) -> Result<Vec<String>, ConfigError> {
     match value {
         Value::Sequence(items) => {
             items.iter().enumerate().filter_map(|(i, item)| scalar(item, &format!("{path}[{i}]")).transpose()).collect()
@@ -186,6 +186,13 @@ impl Walker {
                 "max_connections_per_ip" => api.max_connections_per_ip = count(value, &path)?,
                 "origin" => api.origin = super::origins::origin(value, &path)?,
                 "frame_ancestors" => api.frame_ancestors = super::origins::frame_ancestors(value, &path)?,
+                // HTTPS, a Unix socket, a prefix and the proxies in front (D62).
+                "tls_listen" => api.tls.listen = optional(value, &path)?,
+                "tls_cert" => api.tls.cert = optional(value, &path)?,
+                "tls_key" => api.tls.key = optional(value, &path)?,
+                "unix_listen" => api.unix_listen = optional(value, &path)?,
+                "base_path" => api.base_path = super::edge::base_path(value, &path)?,
+                "trusted_proxies" => api.trusted_proxies = super::edge::trusted_proxies(value, &path)?,
                 // The streams' limits (D16).
                 "max_streams" => api.streams.max_streams = count(value, &path)?,
                 "max_consumers_per_stream" => api.streams.max_consumers_per_stream = count(value, &path)?,
@@ -224,6 +231,7 @@ impl Walker {
                 other => self.warn_unknown("api.", other),
             }
         }
+        api.tls.warnings("api", &mut self.warnings);
         Ok(api)
     }
 
@@ -234,6 +242,12 @@ impl Walker {
                 "listen" => rtsp.listen = scalar(value, "rtsp.listen")?.unwrap_or(rtsp.listen),
                 "max_connections_per_ip" => {
                     rtsp.max_connections_per_ip = count(value, "rtsp.max_connections_per_ip")?;
+                }
+                "tls_listen" => rtsp.tls.listen = optional(value, "rtsp.tls_listen")?,
+                "tls_cert" => rtsp.tls.cert = optional(value, "rtsp.tls_cert")?,
+                "tls_key" => rtsp.tls.key = optional(value, "rtsp.tls_key")?,
+                "trusted_proxies" => {
+                    rtsp.trusted_proxies = super::edge::trusted_proxies(value, "rtsp.trusted_proxies")?
                 }
                 "username" => rtsp.username = optional(value, "rtsp.username")?,
                 "password" => rtsp.password = optional(value, "rtsp.password")?,
@@ -249,6 +263,7 @@ impl Walker {
                 other => self.warn_unknown("rtsp.", other),
             }
         }
+        rtsp.tls.warnings("rtsp", &mut self.warnings);
         rtsp_credential(&rtsp)?;
         Ok(rtsp)
     }
