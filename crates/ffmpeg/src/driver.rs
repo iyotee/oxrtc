@@ -70,6 +70,18 @@ impl FfmpegFactory {
         }
     }
 
+    /// The audio player (`play.rs`) of this factory: it starts its FFmpeg
+    /// through the same launch and counts it in the same process cap as
+    /// the sources', and reads WAV inputs with the same HTTP client.
+    #[must_use]
+    pub fn audio_player(&self) -> crate::AudioPlayer {
+        let player = crate::AudioPlayer::with_launch(self.launch.clone(), self.limiter.clone(), self.native_audio);
+        match &self.http {
+            Some(http) => player.with_audio_http(http.clone()),
+            None => player,
+        }
+    }
+
     /// The same, reading the WAV inputs of native sound transcodes with
     /// `http` (the webcams' client, which the binary hands over).
     #[must_use]

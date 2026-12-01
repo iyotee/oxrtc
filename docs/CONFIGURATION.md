@@ -95,7 +95,13 @@ log:
 | `api.local_auth` | true/false | `true` | | go2rtc's switch to authenticate loopback callers too. oxrtc always does: `true` is accepted, `false` is warned about and not followed |
 | `api.origin` | string or list | none | empty, `*`, an origin `scheme://host[:port]`, a list of origins (32 at most, 300 bytes each), or any other text | which web pages may open `/api/ws`, change the server (any method but `GET`, `HEAD`, `OPTIONS`) and read the API: empty, a page of the request's own `Host` (any port when the `Host` names none, as behind a reverse proxy); `*`, any page, the credential then being the only guard, and every answer carries `Access-Control-Allow-Origin: *` so that such a page can read the API (a CORS preflight answered `204` without a credential, D54; a WHEP answer's `Location`, `Accept-Patch` and `ETag` exposed and `If-Match` allowed, D55); an origin or a list of them (`[http://nvr.lan:8123, "https://*.example.org"]`, as MediaMTX's `apiAllowOrigins`, D59), the server's own pages and the pages of those origins, each given what `*` gives every page with its own origin echoed in `Access-Control-Allow-Origin`, every answer saying `Vary: Origin`, a page of another origin nothing (`*.` before a host names it and every name under it; a host of `*` alone is any host on that scheme and port, and a `*` within a name of the host (`http://192.168.1.*:8123`, `http://cam*.lan`) any characters of that name only, where MediaMTX's `*` also crosses dots; a host name may hold `_` (a container's name); a port left out is the scheme's default; no path, user or query, checked when the file is read; `*` in the list is `*`); any other text, a page of exactly the request's `Host` (go2rtc's). Never on `/api/config`, whose file no page of another origin reads (D56), and never the web interface's session (D58). A program that sends no `Origin` (openIVR, Home Assistant, curl) is never refused for it. The API cannot change it (`/api/config`). go2rtc's key and rule, extended to every change and to a list (see [SECURITY.md](SECURITY.md)) |
 | `api.frame_ancestors` | origin or list | none | an origin `scheme://host[:port]` whose host a policy can name (letters, digits and `-`; `*.` before it or `*` alone; no IPv6 address, no `_`, no other `*`: a browser ignores such a source), a list of them (32 at most, 300 bytes each), or `*` | the sites whose pages may frame the web interface's pages (`<iframe>`: a Home Assistant Webpage card, a dashboard on another port): none, this server's own pages only (`frame-ancestors 'self'`); listed, the Content-Security-Policy's `frame-ancestors` names them besides (`*.` before a host: it and every name under it); `*`, any site, as go2rtc and MediaMTX let any site frame theirs. `X-Frame-Options: SAMEORIGIN` stays for a browser that reads only it (D59). The session cookie of the login page is `SameSite=Strict`: a frame of another site (another domain; another port of the same host is the same site) gets no session, and the login page says so - such a frame plays with a Basic credential the browser holds or a server without one. The API cannot change it (`/api/config`) |
-| `api.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | API connections one address keeps open; more are closed when accepted. The API holds 256 connections at once in all |
+| `api.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | API connections one address keeps open; more are closed when accepted. The API holds 256 connections at once in all. Behind `api.trusted_proxies` a proxy's own connections are counted in the total alone: the clients behind it are held to the routes' per-address bounds, each under its own address (D62) |
+| `api.tls_listen` | address | none | an address | HTTPS (go2rtc's key): the same API, web interface, WHEP, `/api/ws` (`wss`), MP4, MJPEG, HLS and DASH served over TLS on this address, beside `api.listen` (an empty `api.listen` with this or `api.unix_listen` set serves no plain port). Needs `api.tls_cert` and `api.tls_key`; HTTP/1.1 only; a handshake that takes more than 10 s is cut; the connection bounds are the plain listener's. A web login's cookie is `Secure` on it (D62) |
+| `api.tls_cert` | PEM or path | none | with `api.tls_listen` | the certificate chain, as go2rtc reads it: the PEM text itself, or the path of a file holding it. A bad one stops the start and the message names the key; neither the certificate nor the key is ever logged |
+| `api.tls_key` | PEM or path | none | with `api.tls_listen` | the private key (PKCS#8, PKCS#1 or SEC1), PEM text or a path; it must be the certificate's, or the start is refused naming both keys |
+| `api.unix_listen` | path | none | a path | a Unix socket the same API is served on (go2rtc's key; on Windows warned about and not served). A socket left by a server that did not stop cleanly is replaced; anything else at the path is never removed; the socket is removed at a clean stop. The peer has no address: only the total of connections bounds it, and the credentials still apply (D62) |
+| `api.base_path` | path | none | `/`, then segments of letters, digits and `- . _ ~`; 128 bytes at most; a trailing `/` is dropped | every route and page under this prefix (go2rtc's key): `/rtc` serves `/rtc/api/streams`, `/rtc/`, `/rtc/api/webrtc`; a path outside it is `404`; the prefix alone is redirected to itself with a slash. A WHEP answer's `Location` carries it after the proxy's own `X-Forwarded-Prefix` (D62) |
+| `api.trusted_proxies` | address or list | none | an address or a network (`192.168.1.5`, `10.0.0.0/8`, `fd00::/8`); 64 at most | MediaMTX's `apiTrustedProxies`: the peers whose `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) names the client behind them. The client is the right-most hop of the chain that is not itself a trusted proxy; the limits (WebRTC, HLS, MP4 and WebSocket slots, failed logins), the consumer listing and the logs then count it, not the proxy. From any other peer the headers are never read: a client cannot pose as another by writing one |
 | `api.max_streams` | count | `512` | 1 and up | streams at once, from the file and the API together; one more is refused |
 | `api.max_consumers_per_stream` | count | `64` | 1 and up | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`) |
 | `api.max_frame_mib` | MiB | `8` | 1 to 4096 | the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there |
@@ -119,6 +125,10 @@ api:
   token: "another long random string, for scripts"
   origin: ""                     # pages of this server only; a list adds others: [http://ha.lan:8123]
   frame_ancestors: []            # sites that may frame the pages: none but this server
+  tls_listen: ":8443"            # HTTPS too, with the two keys below (PEM text or a path)
+  tls_cert: "/etc/oxrtc/server.crt"
+  tls_key: "/etc/oxrtc/server.key"
+  trusted_proxies: ["10.0.0.0/8"]  # a proxy in front: its X-Forwarded-For names the client
   allow_stream_changes: true     # openIVR and Home Assistant need it
   allow_config_read: true        # the web interface's configuration page
   allow_restart: true
@@ -135,6 +145,10 @@ api:
 | `rtsp.password` | string | none | with `rtsp.username`; at most 256 bytes | its password |
 | `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | RTSP connections one address holds; the server holds 256 in all |
+| `rtsp.tls_listen` | address | none | an address | RTSPS (MediaMTX's `rtspsAddress`): a second RTSP listener where each connection speaks TLS first, the same readers, publishers, authentication and bounds as `rtsp.listen` (they share the totals and the per-address bound). Needs `rtsp.tls_cert` and `rtsp.tls_key`; a handshake that takes more than 10 s is cut (D62) |
+| `rtsp.tls_cert` | PEM or path | none | with `rtsp.tls_listen` | its certificate chain, PEM text or a path |
+| `rtsp.tls_key` | PEM or path | none | with `rtsp.tls_listen` | its private key, PEM text or a path |
+| `rtsp.trusted_proxies` | address or list | none | an address or a network; 64 at most | MediaMTX's `rtspTrustedProxies`: the peers that write a PROXY protocol header (version 1 or 2) before anything else on a connection. The client it names is the one the per-address bound, the logs, the consumer listing and `rtsp.local_auth` see. A listed peer that sends none (or a bad one, or none within 5 s) is closed; a peer not listed is never read for one, the same bytes being no RTSP request (D62) |
 | `rtsp.queue_max_mib` | MiB | `32` | 1 to 4096 | what one RTSP reader's queue holds (a recorder's: it loses nothing while it pauses within this) |
 | `rtsp.queue_max_seconds` | seconds | `10` | 1 to 3600 | how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so |
 
@@ -148,6 +162,9 @@ rtsp:
   username: "recorder"
   password: "another long random password"
   local_auth: true
+  tls_listen: ":8322"            # RTSPS as well, with the two keys below
+  tls_cert: "/etc/oxrtc/server.crt"
+  tls_key: "/etc/oxrtc/server.key"
   queue_max_seconds: 20
 ```
 
@@ -347,9 +364,7 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 
 | go2rtc key | Here |
 |---|---|
-| `api.base_path`, `api.static_dir` | the web interface is served at `/`, from the binary; behind a reverse proxy, strip the prefix there ([SECURITY.md](SECURITY.md)) |
-| `api.tls_listen`, `api.tls_cert`, `api.tls_key` | no TLS listener: put a reverse proxy with TLS in front (nginx, Caddy) |
-| `api.unix_listen` | no Unix socket |
+| `api.static_dir` | the web interface is served from the binary; a directory of files is never read |
 | `api.allow_paths` | the `api.allow_*` switches instead, each route that changes the server off until the file allows it |
 | `rtsp.default_query` | a reader with no query gets every track; give the query in the URL (`?video&audio`) |
 | `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |

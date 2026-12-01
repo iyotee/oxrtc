@@ -23,14 +23,18 @@ use oxrtc_core::{Hub, Refusals};
 
 mod auth;
 mod backend;
+mod base_path;
 pub mod config;
 mod config_file;
 mod config_patch;
 mod control;
 mod cors;
+mod counted;
 mod cross_site;
 mod dot;
+mod edge;
 mod fmp4;
+mod forwarded;
 mod hls;
 mod ice;
 mod info;
@@ -41,6 +45,7 @@ mod login;
 pub mod mjpeg;
 mod mp4;
 pub mod origins;
+mod playback;
 mod preload;
 mod resource;
 mod routes;
@@ -48,6 +53,7 @@ mod session;
 mod slots;
 mod snapshot;
 mod streams;
+mod tls_io;
 mod unread;
 mod web;
 pub mod ws;
@@ -60,15 +66,19 @@ pub mod fuzzing;
 pub use auth::Auth;
 pub use backend::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
+pub use edge::{ALPN, Binding, Edge, serve_on};
+#[cfg(unix)]
+pub use edge::{UnixGuard, bind_unix};
 pub use hls::HlsLimits;
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
 pub use listener::{
-    HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE, ServeLimits, serve,
-    serve_with_limits,
+    HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE,
+    ServeLimits, serve, serve_with_limits,
 };
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
+pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
@@ -88,6 +98,7 @@ pub struct ApiState {
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    playback: Option<Arc<dyn AudioPlayback>>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
@@ -132,6 +143,11 @@ pub struct ApiState {
     sessions: Arc<session::Sessions>,
     /// The limit on failed logins (D58).
     logins: Arc<session::Logins>,
+    /// The prefix every route is served under (`api.base_path`, D62); empty
+    /// for none.
+    base_path: Arc<str>,
+    /// The peers whose `X-Forwarded-For` is believed (`api.trusted_proxies`, D62).
+    trusted_proxies: Arc<oxrtc_net::TrustedProxies>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -142,6 +158,7 @@ impl std::fmt::Debug for ApiState {
             .field("auth", &self.auth)
             .field("webrtc", &self.answerer.is_some())
             .field("snapshots", &self.snapshotter.is_some())
+            .field("playback", &self.playback.is_some())
             .field("preloads", &self.preloads.len())
             .field("ws_origin", &self.ws_origin)
             .field("framing", &self.framing)
@@ -163,6 +180,7 @@ impl ApiState {
             auth: Arc::new(auth),
             answerer: None,
             snapshotter: None,
+            playback: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
@@ -184,7 +202,25 @@ impl ApiState {
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
+            base_path: Arc::from(""),
+            trusted_proxies: Arc::default(),
         }
+    }
+
+    /// Serves every route under `base_path` (`api.base_path`: `/rtc`, as
+    /// [`config::normalize_base_path`] reads it; an invalid prefix is none),
+    /// and none outside it.
+    pub fn with_base_path(mut self, base_path: &str) -> Self {
+        self.base_path = config::normalize_base_path(base_path).unwrap_or_default().into();
+        self
+    }
+
+    /// The peers whose `X-Forwarded-For` names the client behind them
+    /// (`api.trusted_proxies`): the request is then counted, limited and
+    /// listed under that client's address, not the proxy's.
+    pub fn with_trusted_proxies(mut self, proxies: oxrtc_net::TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(proxies);
+        self
     }
 
     /// Other bounds for the web interface's logins than
@@ -286,6 +322,18 @@ impl ApiState {
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
         self
+    }
+
+    /// The player of sounds the playback routes use (F12C).
+    pub fn with_playback(mut self, playback: Arc<dyn AudioPlayback>) -> Self {
+        self.playback = Some(playback);
+        self
+    }
+
+    /// The player of sounds, when the binary gave one.
+    #[must_use]
+    pub fn playback(&self) -> Option<&Arc<dyn AudioPlayback>> {
+        self.playback.as_ref()
     }
 
     /// How long `PUT /api/preload` waits for tracks ([`PRELOAD_WAIT`] by

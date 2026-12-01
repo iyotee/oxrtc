@@ -18,8 +18,7 @@
 use std::time::Duration;
 
 use oxrtc_core::{CancellationToken, PerIpPermit};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::OwnedSemaphorePermit;
 
 /// How long a connection the API is done with is still read before its socket
@@ -35,17 +34,22 @@ pub const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 pub const LINGER_BYTES: usize = 4 * crate::routes::MAX_BODY_BYTES;
 
 /// A connection's socket with the slots it holds: the listener's total and
-/// its peer address's.
-pub(crate) struct Held {
-    pub(crate) stream: TcpStream,
-    pub(crate) address: PerIpPermit,
+/// its peer address's (none for a peer that has none: a Unix socket's, or a
+/// proxy the listener trusts, which only the total counts).
+pub(crate) struct Held<S> {
+    pub(crate) stream: S,
+    pub(crate) address: Option<PerIpPermit>,
     pub(crate) permit: OwnedSemaphorePermit,
 }
 
 /// Ends `held` in two steps, on a task of its own: at most `wait`, at most
 /// [`LINGER_BYTES`], and at once when `cancel` fires (a stopping server waits
 /// for no peer).
-pub(crate) fn close(held: Held, wait: Duration, cancel: CancellationToken) {
+pub(crate) fn close<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    held: Held<S>,
+    wait: Duration,
+    cancel: CancellationToken,
+) {
     // Dropped outside a runtime (the runtime itself is going): closed at once.
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     runtime.spawn(async move {
@@ -60,7 +64,7 @@ pub(crate) fn close(held: Held, wait: Duration, cancel: CancellationToken) {
 
 /// Ends the server's side, then reads and drops what the peer sends until it
 /// closes, fails or has sent [`LINGER_BYTES`].
-async fn drain(stream: &mut TcpStream) {
+async fn drain<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) {
     if stream.shutdown().await.is_err() {
         return;
     }
