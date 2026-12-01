@@ -84,6 +84,15 @@ class Outputs(unittest.TestCase):
         for kind in ("mse", "mp4", "mjpeg", "jpeg"):
             self.assertIsNotNone(g.output_path(kind, "camera_1"), kind)
 
+    def test_go2rtc_reads_motion_jpeg_through_a_stream_that_transcodes_and_oxrtc_from_the_camera_itself(self):
+        g, o = adapter(go2rtc.Go2rtc, outputs=True), adapter(oxrtc.Oxrtc, outputs=True)
+        self.assertEqual(g.output_path("mjpeg", "camera_1"), "/api/stream.mjpeg?src=camera_1_mjpeg")
+        self.assertEqual(g.config({"copy"})["streams"]["camera_1_mjpeg"], ["ffmpeg:camera_1#video=mjpeg"])
+        self.assertEqual(o.output_path("mjpeg", "camera_1"), "/api/stream.mjpeg?src=camera_1")
+        self.assertNotIn("camera_1_mjpeg", o.config({"copy"})["streams"])
+        # only a scenario that asks for outputs gets the extra stream
+        self.assertNotIn("camera_1_mjpeg", adapter(go2rtc.Go2rtc).config({"copy"})["streams"])
+
     def test_mediamtx_serves_low_latency_hls_on_its_own_listener_and_nothing_else(self):
         m = adapter(mediamtx.Mediamtx, outputs=True)
         self.assertEqual(m.output_path("hls", "camera_1"), "/camera_1/index.m3u8")
@@ -114,10 +123,13 @@ class Outputs(unittest.TestCase):
     def test_oxrtc_raises_its_session_and_connection_limits_when_a_scenario_asks(self):
         plain = adapter(oxrtc.Oxrtc).config({"copy"})
         self.assertNotIn("hls", plain)
-        raised = adapter(oxrtc.Oxrtc, options={"hls_sessions": 128, "rtsp_connections": 1100}).config({"copy"})
+        raised = adapter(oxrtc.Oxrtc, options={"hls_sessions": 128, "rtsp_connections": 1100,
+                                                  "max_consumers": 1100}).config({"copy"})
         self.assertEqual(raised["hls"]["max_sessions"], 128)
         self.assertEqual(raised["hls"]["max_sessions_per_ip"], 128)
         self.assertEqual(raised["rtsp"]["max_connections_per_ip"], 1100)
+        self.assertEqual(raised["api"]["max_consumers_per_stream"], 1100)
+        self.assertNotIn("max_consumers_per_stream", plain["api"])
 
     def test_a_server_that_has_no_output_is_skipped_for_the_scenario_that_needs_it(self):
         mtx = runner.adapter("mediamtx")

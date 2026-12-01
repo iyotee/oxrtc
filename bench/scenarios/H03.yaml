@@ -17,4 +17,4 @@ family:
   skip_s: 8
   calibrate: []
   variant: fmp4
-  options: {hls_sessions: 128}
+  options: {hls_sessions: 128, max_consumers: 256}

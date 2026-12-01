@@ -56,6 +56,7 @@ RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 
 class Oxrtc(Go2rtc):
     serves_dash = True
+    mjpeg_needs_source = False
     name = "oxrtc"
     binary_name = "oxrtc"
     tested = True
@@ -80,6 +81,9 @@ class Oxrtc(Go2rtc):
         if hls:
             config["hls"] = {"max_sessions": hls, "max_sessions_per_ip": hls, "max_waiting": max(128, 2 * hls),
                              "max_waiting_per_ip": max(128, 2 * hls)}
+        if self.options.get("max_consumers"):
+            # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
+            config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
         if self.options.get("rtsp_connections"):
             config["rtsp"]["max_connections_per_ip"] = int(self.options["rtsp_connections"])
         if os.environ.get(LIP_SYNC_ENV) == "0":

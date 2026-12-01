@@ -16,4 +16,4 @@ family:
   seconds: 30
   calibrate: []
   sub: true
-  options: {rtsp_connections: 1100}
+  options: {rtsp_connections: 1100, max_consumers: 1100}
