@@ -195,6 +195,7 @@ fn hub_limits(config: &Config) -> Limits {
             .map_or(defaults.transcode_idle_grace, Duration::from_millis),
         live_queue: queue_budget(config.webrtc.queue, defaults.live_queue),
         recorder_queue: queue_budget(config.rtsp.queue, defaults.recorder_queue),
+        talk: config.talk.limits(),
         ..defaults
     }
 }

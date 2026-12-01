@@ -1,0 +1,20 @@
+id: H03
+title: HLS - a hundred readers of one stream
+measures: >
+  A hundred plain HLS readers (playlists and segments, a reload twice a second, no browser), started over two
+  seconds and reading 30 s: the server tree's CPU and RSS from the 8th second, the readers served, the segments and
+  megabytes each received. oxrtc runs with its HLS session limits raised to a hundred and twenty-eight (the default's
+  16 an address is the cap, not the server).
+status: ready
+duration_s: 30
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: aac}
+family:
+  kind: hls_readers
+  readers: 100
+  seconds: 30
+  skip_s: 8
+  calibrate: []
+  variant: fmp4
+  options: {hls_sessions: 128, max_consumers: 256}

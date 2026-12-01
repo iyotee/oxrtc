@@ -104,7 +104,8 @@ class Go2rtc(Server):
         for cam in self.cameras:
             copy = self.stream(cam.index)
             streams[copy] = [f"{cam.main_url}#timeout=15"]
-            streams[self.stream(cam.index, sub=True)] = [f"{cam.sub_url}#timeout=15"]
+            if cam.sub_url:
+                streams[self.stream(cam.index, sub=True)] = [f"{cam.sub_url}#timeout=15"]
             for want in sorted(wants - {"copy"}):
                 rate = bitrate.fragment(self.kbps(cam.index))
                 streams[self.stream(cam.index, want)] = [f"ffmpeg:{copy}#video={want}{rate}"]
@@ -144,6 +145,17 @@ class Go2rtc(Server):
 
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
+
+    def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
+        """go2rtc's outputs (and oxrtc's, which answers the same URLs, D1)."""
+        if kind == "hls":
+            return {"fmp4": f"/api/stream.m3u8?src={stream}&mp4", "ts": f"/api/stream.m3u8?src={stream}",
+                    "dash": f"/api/stream.mpd?src={stream}" if self.serves_dash else None}[variant or "fmp4"]
+        return {"mse": f"/stream.html?src={stream}&mode=mse", "mp4": f"/api/stream.mp4?src={stream}",
+                "mjpeg": f"/api/stream.mjpeg?src={stream}", "jpeg": f"/api/frame.jpeg?src={stream}"}.get(kind)
+
+    #: oxrtc serves DASH; go2rtc does not (nor does MediaMTX).
+    serves_dash = False
 
     def supports_preload_api(self) -> bool:
         return True

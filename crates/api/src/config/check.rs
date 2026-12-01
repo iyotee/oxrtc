@@ -1,0 +1,51 @@
+//! What `oxrtc --check <file>` and `POST /api/config?check` ask of a text:
+//! that it parses and that it still authenticates the API (D63).
+
+use std::path::Path;
+
+use super::{Config, ConfigError, layers, parse};
+
+/// Parses `text` and checks that the API it configures has a credential (or
+/// the explicit opt-in to none). Returns the configuration and one warning per
+/// unknown key.
+pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
+    let (config, warnings) = parse(text)?;
+    crate::Auth::from_config(&config.api)?;
+    Ok((config, warnings))
+}
+
+/// [`validate`] for the file at `path`.
+pub fn validate_file(path: &Path) -> Result<(Config, Vec<String>), ConfigError> {
+    validate(&layers::read_text(path)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_with_a_credential_is_valid_and_its_unknown_keys_are_warnings() {
+        let (config, warnings) = validate("api: {token: t}\nnonsense: 1\n").unwrap();
+        assert_eq!(config.api.token.as_deref(), Some("t"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn an_api_with_no_credential_is_not_valid() {
+        assert!(matches!(validate("log: {level: debug}\n"), Err(ConfigError::NoAuth)));
+        assert!(validate("api: {allow_unauthenticated: true}\n").is_ok());
+    }
+
+    #[test]
+    fn a_bad_value_names_its_key_and_not_its_value() {
+        let error =
+            validate("api: {token: t, max_streams: hunter2}\n").err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("api.max_streams"), "{error}");
+        assert!(!error.contains("hunter2"), "{error}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_an_io_error() {
+        assert!(matches!(validate_file(Path::new("no/such/file.yaml")), Err(ConfigError::Io { .. })));
+    }
+}

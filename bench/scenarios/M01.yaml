@@ -1,0 +1,28 @@
+id: M01
+title: MSE through go2rtc's player - four sources
+measures: >
+  go2rtc's own player page (stream.html?mode=mse over /api/ws) in headless Edge, on four cameras: H.264 with A-law
+  16 kHz (the sound made FLAC), H.264 with Opus, H.265 (hvc1, no sound), H.264 with AAC. Per case, a cold viewer on
+  a stream nobody reads (first picture, latency over its last 6 s, pictures dropped, sound decoded) and a second
+  viewer joining 7 s later (its first picture), the server tree's CPU while one and while two viewers play.
+  MediaMTX has no MSE output (not run).
+status: ready
+duration_s: 14
+cameras:
+  count: 4
+  profiles:
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h265, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: aac}
+family:
+  kind: mse
+  calibrate: [1, 2, 3, 4]
+  seconds: 14
+  join_after_ms: 7000
+  warmup_ms: 8000
+  cases:
+    - {name: h264_alaw_flac, camera: 1, sound: true}
+    - {name: h264_opus, camera: 2, sound: true}
+    - {name: h265, camera: 3, sound: false}
+    - {name: h264_aac, camera: 4, sound: true}

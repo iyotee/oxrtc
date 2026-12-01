@@ -1,0 +1,148 @@
+use super::*;
+
+fn run(args: &[&str]) -> Result<Command, CliError> {
+    parse(args.iter().map(|a| (*a).to_owned()))
+}
+
+fn file(path: &str) -> Layer {
+    Layer::File(PathBuf::from(path))
+}
+
+fn only(layers: Vec<Layer>) -> Result<Command, CliError> {
+    Ok(Command::Run { layers, daemon: false })
+}
+
+#[test]
+fn every_spelling_of_the_config_flag() {
+    for args in [
+        &["-config", "a.yaml"][..],
+        &["--config", "a.yaml"],
+        &["-config=a.yaml"],
+        &["--config=a.yaml"],
+        &["-c", "a.yaml"],
+        &["--c", "a.yaml"],
+        &["-c=a.yaml"],
+        &["--c=a.yaml"],
+    ] {
+        assert_eq!(run(args), only(vec![file("a.yaml")]), "{args:?}");
+    }
+    assert_eq!(run(&["-config", "C:/with space/go2rtc.yaml"]), only(vec![file("C:/with space/go2rtc.yaml")]));
+}
+
+#[test]
+fn config_is_given_any_number_of_times_in_order() {
+    assert_eq!(
+        run(&["-c", "a.yaml", "-c", "{log: {level: debug}}", "--config", "log.level=trace"]),
+        only(vec![
+            file("a.yaml"),
+            Layer::Inline("{log: {level: debug}}".into()),
+            Layer::Set { path: vec!["log".into(), "level".into()], value: "trace".into() },
+        ])
+    );
+}
+
+#[test]
+fn the_number_of_config_arguments_is_bounded() {
+    let mut args: Vec<&str> = Vec::new();
+    for _ in 0..MAX_LAYERS {
+        args.extend(["-c", "a.yaml"]);
+    }
+    assert!(matches!(run(&args), Ok(Command::Run { .. })));
+    args.extend(["-c", "a.yaml"]);
+    assert_eq!(run(&args), Err(CliError::TooMany));
+}
+
+#[test]
+fn version_wins_whatever_comes_after() {
+    for flag in ["--version", "-version", "-v", "--v"] {
+        assert_eq!(run(&[flag]), Ok(Command::Version), "{flag}");
+        assert_eq!(run(&[flag, "junk"]), Ok(Command::Version), "{flag}");
+    }
+    assert_eq!(run(&["-c", "a.yaml", "-v"]), Ok(Command::Version));
+}
+
+#[test]
+fn help_is_asked_with_h_or_help() {
+    for flag in ["-h", "--help", "-help"] {
+        assert_eq!(run(&[flag]), Ok(Command::Help), "{flag}");
+    }
+}
+
+#[test]
+fn the_daemon_flag_is_d_or_daemon() {
+    for flag in ["-d", "--daemon", "-daemon"] {
+        assert_eq!(
+            run(&[flag, "-c", "a.yaml"]),
+            Ok(Command::Run { layers: vec![file("a.yaml")], daemon: true }),
+            "{flag}"
+        );
+    }
+    assert_eq!(run(&["-d"]), Ok(Command::Run { layers: vec![], daemon: true }));
+}
+
+#[test]
+fn no_flag_is_a_run_that_looks_for_its_default_file() {
+    assert_eq!(run(&[]), only(vec![]));
+}
+
+#[test]
+fn check_takes_a_file_in_every_spelling_and_nothing_else() {
+    for args in [
+        &["--check", "a.yaml"][..],
+        &["-check", "a.yaml"],
+        &["--check=a.yaml"],
+        &["--validate-conf", "a.yaml"],
+        &["--validate-conf=a.yaml"],
+    ] {
+        assert_eq!(run(args), Ok(Command::Check("a.yaml".into())), "{args:?}");
+    }
+    assert_eq!(run(&["--check"]), Err(CliError::MissingValue("--check".into())));
+    assert_eq!(run(&["--check="]), Err(CliError::MissingValue("--check=".into())));
+    assert_eq!(run(&["--check", "a", "--check", "b"]), Err(CliError::CheckAlone));
+    assert_eq!(run(&["--check", "a", "-c", "b"]), Err(CliError::CheckAlone));
+    assert_eq!(run(&["-c", "b", "--check", "a"]), Err(CliError::CheckAlone));
+}
+
+#[test]
+fn the_version_line_reads_like_go2rtcs() {
+    let line = version_line("0.1.0");
+    let words: Vec<&str> = line.split(' ').collect();
+    assert_eq!(words.get(..3), Some(&["oxrtc", "version", "0.1.0"][..]), "{line}");
+    let platform = words.get(3).copied().unwrap_or_default();
+    assert!(
+        ["windows/amd64", "linux/amd64", "linux/arm64"].contains(&platform)
+            || cfg!(not(any(windows, target_os = "linux"))),
+        "{line}"
+    );
+    assert_eq!(words.len(), 4, "{line}");
+}
+
+#[test]
+fn usage_errors() {
+    assert_eq!(run(&["-config"]), Err(CliError::MissingValue("-config".into())));
+    assert_eq!(run(&["-c"]), Err(CliError::MissingValue("-c".into())));
+    assert_eq!(run(&["--config="]), Err(CliError::MissingValue("--config=".into())));
+    assert_eq!(run(&["a.yaml"]), Err(CliError::Unknown("a.yaml".into())));
+    assert_eq!(run(&["-bogus"]), Err(CliError::Unknown("-bogus".into())));
+    assert_eq!(run(&["---config", "a"]), Err(CliError::Unknown("---config".into())));
+    assert_eq!(run(&["-version=1"]), Err(CliError::Unknown("-version=1".into())));
+    assert_eq!(run(&["-d=1"]), Err(CliError::Unknown("-d=1".into())));
+    assert_eq!(run(&["-c", "log..level=1"]), Err(CliError::BadSet));
+}
+
+#[test]
+fn a_run_with_no_c_finds_oxrtc_yaml_then_go2rtc_yaml() {
+    let dir = std::env::temp_dir().join(format!("oxrtc-cli-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(default_layer(&dir), None);
+    // A directory of that name is not a file.
+    std::fs::create_dir(dir.join("oxrtc.yaml")).unwrap();
+    assert_eq!(default_layer(&dir), None);
+    std::fs::write(dir.join("go2rtc.yaml"), "x: 1\n").unwrap();
+    assert_eq!(default_layer(&dir), Some(Layer::File(dir.join("go2rtc.yaml"))));
+    std::fs::remove_dir(dir.join("oxrtc.yaml")).unwrap();
+    std::fs::write(dir.join("oxrtc.yaml"), "x: 1\n").unwrap();
+    assert_eq!(default_layer(&dir), Some(Layer::File(dir.join("oxrtc.yaml"))), "oxrtc.yaml first");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

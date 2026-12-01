@@ -1,10 +1,25 @@
-//! The command line: go2rtc's `-config <path>` (Go's flag package also takes
-//! `--config`, and `=` in place of the space), and `--version`.
+//! The command line, as go2rtc's (`-c`/`--config` given any number of times,
+//! `-d`/`--daemon`, `-v`/`--version`, Go's flag package also taking `-` or
+//! `--` and `=` in place of the space) and MediaMTX's `--validate-conf`
+//! (here `--check`, D63).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// One line of help, printed with every usage error.
-pub const USAGE: &str = "usage: oxrtc -config <path> | --version";
+use oxrtc_api::config::{Layer, MAX_LAYERS};
+
+/// The help text, printed by `--help` and with every usage error.
+pub const USAGE: &str = "usage of oxrtc:
+
+  -c, --config   Path to config file or config string as YAML or JSON, support multiple;
+                 a key.sub=value sets one key (log.level=debug).
+                 With no -c: oxrtc.yaml, else go2rtc.yaml, in the working directory
+  -d, --daemon   Run in background (not on Windows)
+  -v, --version  Print version and exit
+      --check    Check a configuration file and exit: 0 when it is valid, 1 when it is not
+  -h, --help     Print this text and exit";
+
+/// The files looked for in the working directory when no `-c` is given, in order.
+pub const DEFAULT_FILES: [&str; 2] = ["oxrtc.yaml", "go2rtc.yaml"];
 
 /// What `--version` prints: go2rtc's line (`go2rtc version 1.9.15
 /// windows/amd64`) with this program's name, so that a tool reading the
@@ -23,27 +38,42 @@ pub fn version_line(version: &str) -> String {
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Run with this configuration file.
-    Run(PathBuf),
+    /// Run with these configuration pieces (none: the default file).
+    Run {
+        /// The `-c` arguments, in order; empty when none was given.
+        layers: Vec<Layer>,
+        /// `-d`.
+        daemon: bool,
+    },
     /// Print the version and exit.
     Version,
+    /// Print the help and exit.
+    Help,
+    /// Check this file and exit.
+    Check(PathBuf),
 }
 
 /// Why the command line is unusable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CliError {
-    /// No `-config` was given.
-    #[error("no configuration file given")]
+    /// Nothing named a configuration and no default file is in the working directory.
+    #[error("no configuration file: give one with -c, or put oxrtc.yaml or go2rtc.yaml in the working directory")]
     NoConfig,
-    /// `-config` came last, without its value.
-    #[error("{0} needs a path")]
+    /// A flag came last, without its value.
+    #[error("{0} needs a value")]
     MissingValue(String),
     /// An argument this program does not know.
     #[error("unknown argument {0:?}")]
     Unknown(String),
-    /// `-config` given twice.
-    #[error("the configuration file is given twice")]
-    Twice,
+    /// `--check` given twice, or with a `-c`.
+    #[error("--check takes one file and no -c")]
+    CheckAlone,
+    /// More `-c` than a configuration is made of.
+    #[error("at most {MAX_LAYERS} -c are read")]
+    TooMany,
+    /// A `-c` that is a `key.sub=value` with an empty key or too many keys.
+    #[error("-c: a key.sub=value has 2 to {max} keys, none empty", max = oxrtc_api::config::MAX_SET_DEPTH)]
+    BadSet,
 }
 
 /// The name of a flag without its one or two leading dashes, or `None` for
@@ -54,10 +84,12 @@ fn flag_name(arg: &str) -> Option<&str> {
 }
 
 /// Parses the arguments that follow the program name. It stops at the first
-/// error, and a second `-config` is one, so it reads at most three arguments.
+/// error and reads at most [`MAX_LAYERS`] `-c`.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliError> {
     let mut args = args.into_iter();
-    let mut config: Option<PathBuf> = None;
+    let mut layers: Vec<Layer> = Vec::new();
+    let mut daemon = false;
+    let mut check: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         let Some(name) = flag_name(&arg) else { return Err(CliError::Unknown(arg)) };
         let (name, inline) = match name.split_once('=') {
@@ -65,8 +97,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
             None => (name, None),
         };
         match name {
-            "version" if inline.is_none() => return Ok(Command::Version),
-            "config" => {
+            "version" | "v" if inline.is_none() => return Ok(Command::Version),
+            "help" | "h" if inline.is_none() => return Ok(Command::Help),
+            "daemon" | "d" if inline.is_none() => daemon = true,
+            "config" | "c" | "check" | "validate-conf" => {
                 let value = match inline {
                     Some(value) => value,
                     None => args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?,
@@ -74,65 +108,33 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
                 if value.is_empty() {
                     return Err(CliError::MissingValue(arg));
                 }
-                if config.replace(PathBuf::from(value)).is_some() {
-                    return Err(CliError::Twice);
+                if matches!(name, "check" | "validate-conf") {
+                    if check.replace(PathBuf::from(value)).is_some() {
+                        return Err(CliError::CheckAlone);
+                    }
+                } else {
+                    if layers.len() >= MAX_LAYERS {
+                        return Err(CliError::TooMany);
+                    }
+                    layers.push(Layer::of_argument(&value).map_err(|_| CliError::BadSet)?);
                 }
             }
             _ => return Err(CliError::Unknown(arg)),
         }
     }
-    config.map(Command::Run).ok_or(CliError::NoConfig)
+    match check {
+        Some(_) if !layers.is_empty() => Err(CliError::CheckAlone),
+        Some(path) => Ok(Command::Check(path)),
+        None => Ok(Command::Run { layers, daemon }),
+    }
+}
+
+/// The file a run with no `-c` reads: the first of [`DEFAULT_FILES`] that
+/// is a file in `dir`.
+pub fn default_layer(dir: &Path) -> Option<Layer> {
+    DEFAULT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).map(Layer::File)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(args: &[&str]) -> Result<Command, CliError> {
-        parse(args.iter().map(|a| (*a).to_owned()))
-    }
-
-    #[test]
-    fn every_spelling_of_the_config_flag() {
-        for args in [&["-config", "a.yaml"][..], &["--config", "a.yaml"], &["-config=a.yaml"], &["--config=a.yaml"]] {
-            assert_eq!(run(args), Ok(Command::Run(PathBuf::from("a.yaml"))), "{args:?}");
-        }
-        assert_eq!(
-            run(&["-config", "C:/with space/go2rtc.yaml"]),
-            Ok(Command::Run("C:/with space/go2rtc.yaml".into()))
-        );
-    }
-
-    #[test]
-    fn version_wins_whatever_comes_after() {
-        assert_eq!(run(&["--version"]), Ok(Command::Version));
-        assert_eq!(run(&["-version"]), Ok(Command::Version));
-        assert_eq!(run(&["--version", "junk"]), Ok(Command::Version));
-    }
-
-    #[test]
-    fn the_version_line_reads_like_go2rtcs() {
-        let line = version_line("0.1.0");
-        let words: Vec<&str> = line.split(' ').collect();
-        assert_eq!(words.get(..3), Some(&["oxrtc", "version", "0.1.0"][..]), "{line}");
-        let platform = words.get(3).copied().unwrap_or_default();
-        assert!(
-            ["windows/amd64", "linux/amd64", "linux/arm64"].contains(&platform)
-                || cfg!(not(any(windows, target_os = "linux"))),
-            "{line}"
-        );
-        assert_eq!(words.len(), 4, "{line}");
-    }
-
-    #[test]
-    fn usage_errors() {
-        assert_eq!(run(&[]), Err(CliError::NoConfig));
-        assert_eq!(run(&["-config"]), Err(CliError::MissingValue("-config".into())));
-        assert_eq!(run(&["--config="]), Err(CliError::MissingValue("--config=".into())));
-        assert_eq!(run(&["a.yaml"]), Err(CliError::Unknown("a.yaml".into())));
-        assert_eq!(run(&["-daemon"]), Err(CliError::Unknown("-daemon".into())));
-        assert_eq!(run(&["---config", "a"]), Err(CliError::Unknown("---config".into())));
-        assert_eq!(run(&["-version=1"]), Err(CliError::Unknown("-version=1".into())));
-        assert_eq!(run(&["-config", "a", "-config", "b"]), Err(CliError::Twice));
-    }
-}
+#[path = "cli_tests.rs"]
+mod tests;

@@ -48,11 +48,14 @@ class Interval:
     def high(self) -> float | None:
         return None if self.half_width is None else self.mean + self.half_width
 
-    def overlaps(self, other: "Interval") -> bool:
-        """True when the two intervals overlap (or either has none): "no difference"."""
+    def overlaps(self, other: "Interval", margin: float = 0.0) -> bool:
+        """True when the two intervals overlap (or either has none): "no difference".
+
+        `margin`: a gap narrower than this does not separate them (a figure's
+        resolution: two intervals of no width, 0.0042 and 0, are not apart)."""
         if self.half_width is None or other.half_width is None:
             return True
-        return self.low <= other.high and other.low <= self.high  # type: ignore[operator]
+        return self.low <= other.high + margin and other.low <= self.high + margin  # type: ignore[operator]
 
 
 def mean_ci(values: Sequence[float]) -> Interval | None:

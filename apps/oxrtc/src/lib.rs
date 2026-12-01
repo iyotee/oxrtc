@@ -8,9 +8,11 @@
 
 pub mod app;
 pub mod backends;
+pub mod check;
 pub mod cli;
 pub mod clock;
 pub mod confine;
+pub mod daemon;
 pub mod listen;
 pub mod log_memory;
 pub mod log_writer;

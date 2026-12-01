@@ -8,7 +8,10 @@ described, and anything not here is out of scope until a consumer needs it.
 
 ## Process
 
-- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config` too).
+- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config`, `-c` too; D63). With no flag the
+  working directory's `oxrtc.yaml`, else `go2rtc.yaml`, is read; `-c` may be given several times
+  (files, `{...}` texts, `key.sub=value`) and is merged in order; `-v` is `--version`; `--check <file>`
+  checks a file (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux).
 - Exit codes: 0 after a signal, 1 when it cannot start, 2 for a usage error,
   and `N` after `POST /api/exit?code=N` (M5 F7).
 - `-version` (or `--version`) prints go2rtc's line with this program's name,
@@ -1271,7 +1274,7 @@ openIVR's side of the switch (listed in the ROADMAP too).
 
 | Behaviour | openIVR | oxrtc | Status |
 |---|---|---|---|
-| Spawned as `<bin> -config <path>`, the file written first, at every start | `go2rtc_manager.py:735` | `cli.rs` `run` tests (`-config`, `--config`, `=`, a path with a space) | ok |
+| Spawned as `<bin> -config <path>`, the file written first, at every start | `go2rtc_manager.py:735` | `cli_tests.rs` (`-config`, `--config`, `-c`, `=`, a path with a space), `apps/oxrtc/tests/cli_run.rs` | ok |
 | `-version` prints a line whose word after `version` is the version | `install.py:1627` (`version (\S+)`) | `cli::version_line`; `apps/oxrtc/tests/start.rs` `dash_version_prints_the_version_after_the_word_version` | new |
 | Ready when `GET /api` answers 200 to the Basic credential, polled every 0.5 s, 10 s without progress | `managed_server.py:160-230`, `go2rtc_manager.py:116` | `routes.rs:132`; `e2e.rs` `wait_healthy` | ok |
 | The listener on the API port is the child's own pid (a launcher stub would fail the start); on Linux `setpriv` execs oxrtc, same pid | `managed_server.py` `_listener_is_ours`, `process_guard.py:84` | one process, no launcher | ok |

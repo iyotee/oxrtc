@@ -22,6 +22,8 @@ import os
 import re
 import socket
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -44,6 +46,17 @@ CAMERA_STALL_SECONDS = 15
 
 class RealCameraError(RuntimeError):
     pass
+
+
+class CamerasDown(RealCameraError):
+    """A camera of a real scenario still does not answer after the time it was given."""
+
+    def __init__(self, names: list[str], waited_s: float):
+        self.names = names
+        super().__init__(f"{', '.join(names)} did not answer a TCP connect in {waited_s:g} s: a counted session "
+                         "compares the contenders on every camera of the scenario, so it does not start with "
+                         "fewer (switch the camera on and start again, or pass --accept-silent-cameras to "
+                         "measure the cameras that answer, knowingly)")
 
 
 def config_dir() -> Path:
@@ -115,6 +128,36 @@ class RealCamera:
                 return True
         except OSError:
             return False
+
+
+#: How long a real session waits for its silent cameras before its first run, and how often it looks again.
+CAMERA_WAIT_S = 180.0
+CAMERA_EVERY_S = 5.0
+
+
+def wait_for_cameras(cams: list[RealCamera], wait_s: float = CAMERA_WAIT_S, every_s: float = CAMERA_EVERY_S,
+                     probe: Callable[[RealCamera], bool] | None = None,
+                     sleep: Callable[[float], None] = time.sleep,
+                     clock: Callable[[], float] = time.monotonic) -> list[str]:
+    """The names of the cameras that still do not answer after `wait_s` seconds (none: all answer).
+
+    Every camera is looked at once; only the silent ones again, every `every_s`, until `wait_s` has
+    passed. A camera that is off the network for a minute (the ESP32 does this) is waited for; one
+    that stays off is named, and the caller stops. `wait_s` of 0 looks once."""
+    probe = probe or (lambda cam: cam.reachable())
+    began = clock()
+    silent = [c for c in cams if not probe(c)]
+    while silent and clock() - began < wait_s:
+        sleep(max(0.0, min(every_s, wait_s - (clock() - began))))
+        silent = [c for c in silent if not probe(c)]
+    return [c.name for c in silent]
+
+
+def require_cameras(cams: list[RealCamera], wait_s: float = CAMERA_WAIT_S, **kwargs) -> None:
+    """Return when every camera answers within `wait_s`; raise `CamerasDown` naming those that do not."""
+    silent = wait_for_cameras(cams, wait_s, **kwargs)
+    if silent:
+        raise CamerasDown(silent, wait_s)
 
 
 def load_camera_list() -> list[dict]:

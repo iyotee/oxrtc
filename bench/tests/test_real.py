@@ -390,6 +390,7 @@ class OneCameraSetPerSession(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(real_run, "RealRun", Fake), \
+                mock.patch.object(real_run, "check_cameras"), \
                 mock.patch.object(run, "adapter", return_value=Adapter), \
                 mock.patch.object(run, "RESULTS", Path(tmp)), \
                 mock.patch.object(run, "quiet_machine", mock.MagicMock()):
