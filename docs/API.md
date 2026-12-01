@@ -66,7 +66,8 @@ without a credential (D54). A WHEP answer's `Location`, `Accept-Patch`
 and `ETag` are exposed to such a page and `If-Match` is allowed, so that it
 trickles and ends its session as MediaMTX's reader does (D55). With
 `api.origin` a list of origins (`[http://nvr.lan:8123]`, as MediaMTX's
-`apiAllowOrigins`, D59), a page of a listed origin gets the same - its own
+`apiAllowOrigins` and its wildcards, `*` staying within one name of the
+host, D59), a page of a listed origin gets the same - its own
 origin echoed in `Access-Control-Allow-Origin`, its preflight answered `204`,
 its changes and its `/api/ws` let in - and a page of another origin nothing;
 every answer then says `Vary: Origin`. `/api/config` is the exception: no

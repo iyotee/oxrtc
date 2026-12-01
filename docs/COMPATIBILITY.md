@@ -831,7 +831,14 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
   echoed (`Access-Control-Allow-Origin: http://nvr.lan:8123`), every answer
   saying `Vary: Origin`; a page of another origin gets nothing; `*.` before a
   host names it and every name under it, a port left out is the scheme's
-  default, as MediaMTX 1.21.3 reads its list (measured: its list echoes the
+  default, as MediaMTX 1.21.3 reads its list; a host of `*` alone (`http://*:8123`)
+  is any host, and a `*` within a name (`http://192.168.1.*:8123`,
+  `http://cam*.lan`) stands for any characters of that name, where MediaMTX's
+  also crosses dots (measured: its `192.168.1.*` echoes
+  `http://192.168.1.evil.com:8123`, its `cam*.lan` `http://cam.evil.lan`; oxrtc
+  refuses both); a host name with `_` (`http://home_assistant:8123`, a
+  container's name, which Edge 158 sends as it is) is taken, as MediaMTX takes
+  it (measured: its list echoes the
   listed origin with `Vary: Origin` and gives no header to another; it lets a
   listed page `POST`, but has no go2rtc API or WebSocket to open). go2rtc
   1.9.15 drops a list with a load warning (`cannot unmarshal !!seq into
@@ -848,6 +855,12 @@ before the answer` or `webrtc/candidate: the candidate is too long` (over
 
       api:
         frame_ancestors: [http://ha.lan:8123]   # "*": any site, as go2rtc and MediaMTX allow always
+
+  A site is named as a Content-Security-Policy names it: `*.` before a host or
+  `*` alone, no `_`, no IPv6 address. Headless Edge 158 ignores a
+  `frame-ancestors` source of `http://cam*.lan` or `http://home_assistant:<port>`
+  and blocks the frame (measured, ORIGINS review), so such an entry is refused
+  when the file is read rather than failing in the browser.
 
   go2rtc 1.9.15 and MediaMTX 1.21.3 send neither `frame-ancestors` nor
   `X-Frame-Options`: any site frames their pages, and an operator cannot

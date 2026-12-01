@@ -4778,7 +4778,9 @@ no CORS header. Its pages send neither header either.
    no path, user, query or fragment; a port left out is the scheme's default,
    written or not (`https://ha.example` is `https://ha.example:443`); `*.`
    before the host names the host and every name under it, as MediaMTX reads
-   it, and nowhere else. Each is checked when the file is read: 32 origins a
+   it; a host of `*` alone is any host, and a `*` within a name of the host
+   stands for any characters of that name only (amended by the ORIGINS
+   review, below); a host name may hold `_`. Each is checked when the file is read: 32 origins a
    key at most, 300 bytes each; a refusal names the key and the entry's place,
    never the value. A page's `Origin` is matched by the same reader (`null`,
    a path, a user or a wildcard match nothing).
@@ -4790,8 +4792,9 @@ no CORS header. Its pages send neither header either.
    MediaMTX allow always. `X-Frame-Options: SAMEORIGIN` is kept: a browser that
    reads `frame-ancestors` follows it and leaves that header aside (CSP level
    2, measured in headless Edge 158), one that reads only the header refuses
-   every other site - the safe side. An IPv6 address is refused there: a
-   policy's host cannot name one.
+   every other site - the safe side. An IPv6 address, a host name with `_`
+   and a `*` other than `*.` before the host or `*` alone are refused there: a
+   policy's host cannot name them (amended by the ORIGINS review, below).
 4. Neither key changes what is never shared: the configuration file gets no
    CORS header and its preflight goes to the route whatever the list (D56);
    the web interface's session cookie is taken from a page of this server only
@@ -4835,3 +4838,36 @@ site against the default it is blocked (`violates ... frame-ancestors`); a
 server with `api.token` alone, framed by a listed page of the same host, logs
 in inside the frame and plays, and framed by a listed page of another site its
 login page says the browser keeps no session there.
+
+**Amended (ORIGINS review, 2026-12-01).** The list first took `*` only as
+`*.` before the host and host names of letters, digits and `-`, so a
+MediaMTX list such as `apiAllowOrigins: ['http://192.168.1.*:8123']` or
+`['http://*:8123']`, or a Home Assistant container reached as
+`http://home_assistant:8123`, was refused when the file was read. Measured on
+MediaMTX 1.21.3 (`origins-review-work/mediamtx-wild.yml`, curl): with
+`['http://192.168.1.*:8123', 'http://*:9123', 'http://home_assistant:8123',
+'http://cam*.lan']` it echoes `http://192.168.1.5:8123`,
+`http://10.0.0.1:9123`, `http://anything.example:9123`,
+`http://home_assistant:8123` and `http://cam1.lan` with `Vary: Origin` - and
+also `http://192.168.1.evil.com:8123` and `http://cam.evil.lan`, its `*`
+being a regular expression's `.*` that crosses dots; it refuses
+`http://192.168.1.5:8124` and `https://10.0.0.1:9123`. Headless Edge 158
+sends `Origin: http://home_assistant:<port>` as it is
+(`origins-review-work/underscore.mjs`). Now a host of `*` alone is any host
+(on the entry's scheme and port), a `*` within a name stands for any
+characters of that name only (`192.168.1.*` takes `192.168.1.5`, not
+`192.168.1.evil.com`; `cam*.lan` takes `cam1.lan`, not `cam.evil.lan`), `*.`
+and such names combine (`https://*.cam*.example`), and a host name may hold
+`_`: every list MediaMTX reads, oxrtc reads, matching no page MediaMTX would
+not and none across a dot that the operator did not write. For
+`api.frame_ancestors` the same headless Edge lets a page frame under a
+`frame-ancestors` source of `http://*:<port>` or `http://*.lan:<port>`, and
+ignores one of `http://cam*.lan:<port>` or `http://home_assistant:<port>` (the
+frame blocked): `*` alone is taken there, and a host with `_` or another `*`
+is refused when the file is read instead of failing in the browser. Proven
+by `origins_tests.rs` (`mediamtx_s_wildcards_and_host_names_with_an_underscore_are_read_name_by_name`,
+`a_frame_list_refuses_a_host_a_policy_cannot_name`; both failed before),
+`tests/origins.rs` (the listed underscore and wildcard origins echoed over
+HTTP, `192.168.1.evil.example` refused; failed before), the fuzz harness's
+new property (a `*` within a name never matches across a dot) with its
+proptest strategies and a seed.

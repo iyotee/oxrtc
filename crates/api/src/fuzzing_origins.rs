@@ -12,7 +12,8 @@ use crate::origins::{Framing, Origin, OriginPolicy};
 /// `'self'`'s, no `;` or `,`); a page let in by the list is echoed with its
 /// own bytes, is let in by the policy too, and names an origin with nothing
 /// after it; a page that writes exactly an entry the list holds (no wildcard)
-/// is let in.
+/// is let in; a `*` within a name of an entry's host never matches across
+/// a dot (MediaMTX's does): without `*.`, a page it takes has as many names.
 pub fn origins(data: &[u8]) -> Result<(), String> {
     let (list, page) = match data.iter().position(|b| *b == 0) {
         Some(at) => (data.get(..at).unwrap_or_default(), data.get(at + 1..).unwrap_or_default()),
@@ -31,6 +32,22 @@ pub fn origins(data: &[u8]) -> Result<(), String> {
             return Err(format!("{entry:?} written {written:?} does not read back the same"));
         }
         parsed.push((origin, written));
+    }
+    if let Some(page) = std::str::from_utf8(page).ok().and_then(|text| Origin::parse(text).ok())
+        && !page.to_string().contains('*')
+    {
+        for (origin, written) in &parsed {
+            let names =
+                |text: &str| text.split_once("://").map(|(_, a)| a.split(':').next().unwrap_or(a).split('.').count());
+            let whole_host = written.split_once("://").is_some_and(|(_, a)| a == "*" || a.starts_with("*:"));
+            if origin.takes(&page)
+                && !written.contains("://*.")
+                && !whole_host
+                && names(written) != names(&page.to_string())
+            {
+                return Err(format!("{written:?} took {page} across a dot"));
+            }
+        }
     }
     if let Ok(framing) = Framing::from_list(entries.iter().copied()) {
         let directive = framing.directive();
@@ -113,12 +130,15 @@ mod tests {
         fn origins_as_written(
             entries in prop::collection::vec(prop_oneof![
                 "(http|https|HTTP)://(\\*\\.)?[a-z0-9-]{1,8}(\\.[a-z]{1,4}){0,2}(:[0-9]{1,5})?",
+                "https?://(\\*\\.)?[a-z0-9_*-]{1,6}(\\.[a-z0-9*]{1,4}){0,3}(:[0-9]{1,5})?",
+                "https?://\\*(:[0-9]{1,5})?",
                 "https?://\\[[0-9a-f:]{2,12}\\](:[0-9]{1,5})?",
                 "\\*",
                 "[ -~]{0,30}",
             ], 0..6),
             page in prop_oneof![
                 "(http|https)://[a-z0-9-]{1,8}(\\.[a-z]{1,4}){0,2}(:[0-9]{1,5})?",
+                "https?://[a-z0-9_-]{1,6}(\\.[a-z0-9]{1,4}){0,4}(:[0-9]{1,5})?",
                 "(http|https)://[a-z0-9-]{1,8}\\.[a-z]{1,4}(/|@|\\?|#)[ -~]{0,8}",
                 "null",
                 "[ -~]{0,30}",

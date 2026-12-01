@@ -8,7 +8,13 @@
 //! host names it and every name under it, as MediaMTX 1.21.3 reads its
 //! `apiAllowOrigins` (measured: `https://*.example.org` echoes
 //! `https://example.org` and `https://a.b.example.org`, not
-//! `https://a.example.org:8443` nor `https://xexample.org`). Every origin
+//! `https://a.example.org:8443` nor `https://xexample.org`). A host of
+//! `*` alone is any host; a `*` within a name of the host stands for any
+//! characters of that name only (`http://192.168.1.*:8123`,
+//! `http://cam*.lan`), where MediaMTX's stands for any characters, dots
+//! included, so that its `192.168.1.*` also takes `192.168.1.evil.com`
+//! (measured, ORIGINS review). A host name may hold `_` (a container's
+//! name), which a browser sends in `Origin` and MediaMTX takes. Every origin
 //! is checked when the file is read; a key lists [`MAX_ORIGINS`] at most,
 //! each [`MAX_ORIGIN_BYTES`] long at most.
 
@@ -24,14 +30,18 @@ pub const MAX_ORIGIN_BYTES: usize = 300;
 
 /// What a key's entry must be.
 pub(crate) const EXPECTED: &str =
-    "an origin scheme://host[:port] (no path, user, query or fragment; *. only before the host)";
+    "an origin scheme://host[:port] (no path, user, query or fragment; * only in the host)";
+
+/// What a frame list's host must be besides.
+const NAMEABLE: &str = "a host a policy can name: letters, digits and '-', *. only before it or * alone for any host,                         no IPv6 address";
 
 /// One origin of the configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     /// Lower case.
     scheme: String,
-    /// Lower case, without the `*.`; an IPv6 address within its brackets.
+    /// Lower case, without the `*.`; an IPv6 address within its brackets;
+    /// `*` (any host), or names holding `*`, in an entry of the file.
     host: String,
     /// The port written, if any.
     port: Option<u16>,
@@ -40,7 +50,7 @@ pub struct Origin {
 }
 
 impl Origin {
-    /// An origin of the configuration (`*.` allowed before the host).
+    /// An origin of the configuration (`*` allowed in the host).
     pub fn parse(text: &str) -> Result<Self, &'static str> {
         read(text, true)
     }
@@ -61,16 +71,36 @@ impl Origin {
         self.port.or_else(|| default_port(&self.scheme))
     }
 
-    /// Whether the page origin `page` is this one.
-    fn takes(&self, page: &Origin) -> bool {
+    /// Whether a policy's source can name it (`frame-ancestors`): letters,
+    /// digits and `-` in its names, `*.` before them or `*` alone (headless
+    /// Edge 158 ignores a source of `http://cam*.lan` or
+    /// `http://home_assistant`, measured), no IPv6 address.
+    fn nameable(&self) -> bool {
+        (self.host == "*" && !self.subdomains)
+            || (!self.is_ipv6() && self.host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')))
+    }
+
+    /// Whether the page origin `page` is this one: the same scheme and port,
+    /// and the host name by name from the last one, `*` within a name
+    /// matching within it; `*.` lets more names stand before.
+    pub(crate) fn takes(&self, page: &Origin) -> bool {
         if self.scheme != page.scheme || self.effective_port() != page.effective_port() {
             return false;
         }
-        if page.host == self.host {
+        if self.host == "*" || page.host == self.host {
             return true;
         }
-        self.subdomains
-            && page.host.strip_suffix(self.host.as_str()).is_some_and(|under| under.len() > 1 && under.ends_with('.'))
+        if self.is_ipv6() || page.is_ipv6() {
+            return false;
+        }
+        let (wanted, given) = (self.host.split('.').count(), page.host.split('.').count());
+        if given < wanted || (given > wanted && !self.subdomains) {
+            return false;
+        }
+        self.host
+            .rsplit('.')
+            .zip(page.host.rsplit('.'))
+            .all(|(pattern, name)| glob(pattern.as_bytes(), name.as_bytes()))
     }
 
     /// Itself without the wildcard, when it has one.
@@ -98,6 +128,35 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
+/// Whether `name` is `pattern`, each `*` of which stands for any bytes
+/// (none included). Linear in their lengths but for the backtracking to the
+/// last `*`; both are one name of a host, 63 bytes at most.
+fn glob(pattern: &[u8], name: &[u8]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, n));
+                p += 1;
+            }
+            Some(c) if Some(c) == name.get(n) => {
+                p += 1;
+                n += 1;
+            }
+            _ => match star {
+                Some((at, from)) => {
+                    p = at + 1;
+                    n = from + 1;
+                    star = Some((at, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern.get(p..).is_some_and(|rest| rest.iter().all(|b| *b == b'*'))
+}
+
 fn read(text: &str, wildcard: bool) -> Result<Origin, &'static str> {
     if text.len() > MAX_ORIGIN_BYTES {
         return Err("an origin of at most 300 bytes");
@@ -115,7 +174,7 @@ fn read(text: &str, wildcard: bool) -> Result<Origin, &'static str> {
         Some(_) => return Err(EXPECTED),
         None => (false, host),
     };
-    if !valid_host(host) {
+    if !valid_host(host, wildcard) || (subdomains && host.starts_with('[')) {
         return Err(EXPECTED);
     }
     Ok(Origin { scheme: scheme.to_ascii_lowercase(), host: host.to_ascii_lowercase(), port, subdomains })
@@ -145,16 +204,19 @@ fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
     Some((host, port))
 }
 
-/// A DNS name (letters, digits and `-` in labels of 1 to 63), an IPv4
-/// address, or an IPv6 address in brackets.
-fn valid_host(host: &str) -> bool {
+/// A host name (letters, digits, `-` and `_` in names of 1 to 63), an
+/// IPv4 address, or an IPv6 address in brackets; with `wildcard`, `*` in its
+/// names too.
+fn valid_host(host: &str, wildcard: bool) -> bool {
     if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         return inner.contains(':') && inner.bytes().all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'));
     }
     !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|label| {
-            !label.is_empty() && label.len() <= 63 && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            !label.is_empty()
+                && label.len() <= 63
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || (wildcard && b == b'*'))
         })
 }
 
@@ -282,14 +344,15 @@ pub enum Framing {
 
 impl Framing {
     /// A list of `api.frame_ancestors` (`*` among them: any site; none: the
-    /// default). A Content-Security-Policy cannot name an IPv6 address.
+    /// default). A Content-Security-Policy cannot name an IPv6 address, a
+    /// host name with `_`, nor a `*` but before the host or as the host.
     pub fn from_list<'a>(entries: impl IntoIterator<Item = &'a str>) -> Result<Self, (usize, &'static str)> {
         Ok(match origins(entries)? {
             None => Self::Any,
             Some(listed) if listed.is_empty() => Self::SelfOnly,
             Some(listed) => {
-                if let Some(at) = listed.iter().position(Origin::is_ipv6) {
-                    return Err((at, "a host name or an IPv4 address (a policy cannot name an IPv6 address)"));
+                if let Some(at) = listed.iter().position(|origin| !origin.nameable()) {
+                    return Err((at, NAMEABLE));
                 }
                 Self::Listed(listed)
             }

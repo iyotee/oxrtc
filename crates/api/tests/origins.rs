@@ -23,7 +23,13 @@ fn allow_all() -> Permissions {
 }
 
 fn listing() -> OriginPolicy {
-    OriginPolicy::from_list(["http://nvr.lan:8123", "https://*.example.org"]).unwrap()
+    OriginPolicy::from_list([
+        "http://nvr.lan:8123",
+        "https://*.example.org",
+        "http://home_assistant:8123",
+        "http://192.168.1.*:8124",
+    ])
+    .unwrap()
 }
 
 fn listed_api() -> Api {
@@ -64,7 +70,13 @@ async fn preflight(api: &Api, uri: &str, origin: &[u8], method: &[u8]) -> Reply 
 #[tokio::test]
 async fn a_listed_origin_reads_the_api_with_its_origin_echoed_and_others_read_nothing() {
     let api = listed_api();
-    for origin in [LISTED, b"https://example.org", b"https://cam.example.org"] {
+    for origin in [
+        LISTED,
+        b"https://example.org",
+        b"https://cam.example.org",
+        b"http://home_assistant:8123",
+        b"http://192.168.1.20:8124",
+    ] {
         let reply = get(&api, "/api/streams", origin, true).await;
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(header(&reply, header::ACCESS_CONTROL_ALLOW_ORIGIN).map(str::as_bytes), Some(origin));
@@ -80,7 +92,14 @@ async fn a_listed_origin_reads_the_api_with_its_origin_echoed_and_others_read_no
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
     assert_eq!(header(&refused, header::ACCESS_CONTROL_ALLOW_ORIGIN).map(str::as_bytes), Some(LISTED));
     // Another origin: nothing but Vary, as MediaMTX answers it.
-    for origin in [OTHER, b"http://nvr.lan:8124", b"https://nvr.lan:8123", b"null", b"https://xexample.org"] {
+    for origin in [
+        OTHER,
+        b"http://nvr.lan:8124",
+        b"https://nvr.lan:8123",
+        b"null",
+        b"https://xexample.org",
+        b"http://192.168.1.evil.example:8124",
+    ] {
         let reply = get(&api, "/api/streams", origin, true).await;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(!reply.headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN), "{:?}", reply.headers);
@@ -204,6 +223,13 @@ fn api_origin_and_frame_ancestors_take_an_origin_or_a_list_checked_when_read() {
     assert_eq!(listed("api:\n  origin: [http://a, '*']\n").unwrap().0, OriginPolicy::Any);
     assert_eq!(listed("api:\n  origin: same\n").unwrap().0, OriginPolicy::SameHostAndPort);
     assert!(matches!(listed("api:\n  origin: http://a:1\n").unwrap().0, OriginPolicy::Listed(_)));
+    // MediaMTX's wildcards and a host name with an underscore (ORIGINS review).
+    let wild = "api:\n  origin: ['http://192.168.1.*:8123', 'http://*:9123', 'http://home_assistant:8123']\n";
+    assert!(matches!(listed(wild).unwrap().0, OriginPolicy::Listed(l) if l.len() == 3));
+    assert_eq!(
+        listed("api:\n  frame_ancestors: 'http://*:8123'\n").unwrap().1,
+        Framing::from_list(["http://*:8123"]).unwrap()
+    );
     assert_eq!(listed("api:\n  origin: []\n").unwrap().0, OriginPolicy::SameHost);
     assert_eq!(listed("api:\n  frame_ancestors: ''\n").unwrap().1, Framing::SelfOnly);
     assert_eq!(listed("api:\n  frame_ancestors: '*'\n").unwrap().1, Framing::Any);
@@ -216,6 +242,8 @@ fn api_origin_and_frame_ancestors_take_an_origin_or_a_list_checked_when_read() {
         ("api:\n  origin: {a: b}\n", "api.origin"),
         ("api:\n  frame_ancestors: ['http://secret.lan:0']\n", "api.frame_ancestors[0]"),
         ("api:\n  frame_ancestors: ['http://[::1]:8123']\n", "api.frame_ancestors[0]"),
+        ("api:\n  frame_ancestors: [http://a, 'http://secret_lan:8123']\n", "api.frame_ancestors[1]"),
+        ("api:\n  frame_ancestors: ['http://secret*.lan']\n", "api.frame_ancestors[0]"),
         ("api:\n  frame_ancestors: [http://a, '']\n", "api.frame_ancestors[1]"),
         ("api:\n  frame_ancestors: 12\n", "api.frame_ancestors"),
     ] {
