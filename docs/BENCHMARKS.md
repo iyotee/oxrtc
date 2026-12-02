@@ -109,6 +109,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | L01 | 1 H.264 | 1 browser | glass-to-glass latency, from the frame code; since W1b also the sound the browser holds, how long it holds the picture for the sound, and how far the sound is behind the picture, twice: by the servers' dates (the two tracks' `estimatedPlayoutTimestamp`) and as the viewer meets them (each beep heard, through Web Audio, minus its flash seen; a constant of the measuring path, about 80 ms, is in every contender's figure alike, so it is compared between contenders, not read as an absolute). All three servers name one stream, so the browser synchronises the picture with the sound for each of them (go2rtc, MediaMTX, oxrtc by default); `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, which the browser does not synchronise (D30). oxrtc dates its sound `webrtc.sound_lag_ms` (20 ms) after its picture since W1c, which the second figure shows and the first cannot (it is built from those dates: add the lag to it); `OXRTC_BENCH_SOUND_LAG_MS=<ms>` runs oxrtc with another value, for a comparison (`0`: dated when it arrived), never for an acceptance run |
 | L02 | 1, held by a preload | 1 new viewer, ×20 | time to first frame, warm |
 | L03 | 1, cold | 1 new viewer, ×20 | time to first frame, cold |
+| W8 | 1 H.264, groups of 160 pictures (6.4 s), every keyframe held 600 ms by `bench/cams/stall_proxy.py` | 4 viewers in one browser | the XM cameras' stall without opening them (D70): frames presented and dropped and freezes per viewer, and the latency a viewer pays for it |
 | R01 | 1 | 1 | camera killed for 10 s, 60 s, 30 min: time from its return to its first NEW picture in the browser (the frame code read on every viewer: a frozen keyframe a server replays on the frozen browser's keyframe request is not a recovery, `run.recovery_ms`, since 2026-11-18) |
 | R02 | 10 | 10 | all cameras drop together: reconnection storm |
 | R03 | 1 | 1 slow WebRTC viewer (netem 2 % loss, 300 ms) | the other viewers unaffected |
@@ -212,6 +213,22 @@ go2rtc 1.9.15, oxrtc 0.2.0 (release build of `7ccd91f`, pinned for the round; th
 - Run again whole, the earlier runs kept aside in `_contaminated-*/` or `_partial-*/` and not counted: B04, B05, B06, B07, L01, L03 and R01 (a lane's F6P probes ran beside some runs before the lock was made exclusive on 2026-11-25), then B04, B05, B06, R02 and the live RC5 again on 2026-11-30 (two bench chains had alternated on the lock and a waiter took it after its time limit: the start and end times of every run file found kept runs measured beside another bench run), RC3 (the owner's reboot), the live L01, B07 and R01 (two unexpected stops of the PC, 2026-11-25 and 2026-11-29). The final check over 583 run files finds no counted run beside another.
 
 Scoreboard (`bench/scoreboard.py`), the D29 count: **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict** (round 1: 352, 106, 185, 4, 16, 41); stress rows (B05, B06) 26: 12, 7, 1, 2, 4; the live-mode sessions apart, 90 rows: 36, 31, 2, 6, 15. L01 with lip sync on is won on both rows (70.5 +/- 10.3 ms against MediaMTX's 110.6 +/- 5.5, P95 90.6 against 131.1; go2rtc 605.1). The lost rows: RC4's two fast webcams' FFmpeg CPU (go2rtc's encoder sent 24 and 26 kbit/s of the 1800 and 4000 imposed, oxrtc's 3719 and 7052: not at equal bitrate in fact), RC5's recorder rate of camera_1 and camera_2 (MediaMTX's recorder reads 14.5 and 14.6 pictures a second of cameras that make 14.3), RC5's frames dropped by the browser (the XM cameras' late keyframes), and B03's and B07's memory (tree RSS mean and FFmpeg RSS while every transcode runs; their CPU rows are won). Tied behind: RC4 camera_12's FFmpeg CPU, B04's frames presented and frames dropped. The list with the three values is in [PARITY.md](PARITY.md), "The bench", and the tables in openIVR's `results_bench/RESULTS.md` (round 1 moved to `results_bench/history/2026-11-23/`). Not run: S01 (24 h soak, 18 days at six repetitions), R03 (needs Linux), X01 (not implemented).
+
+### P1 BENCHFIX (2026-12-01): the rows the bench itself had wrong
+
+Five rules and three harness changes (D61; bench/README.md says how each is read):
+a packet reader's rate is the packets that arrived in a window of wall clock (RC5's
+recorder rows, lost to MediaMTX because its republished stream steps its dates back,
+are ties); RC4's share of the source rate falls back to RC5's recorder for a camera
+RC1 lacks; L01's lip-sync rows have a direction in the default mode only, the live ones
+stay information; percent rows have a 0.01-point resolution floor, applied both ways;
+B04 to B06 show the viewers' latency, mean jitter buffer and PLI as information rows;
+a counted real session stops, naming the camera, when one of its cameras does not
+answer (`--accept-silent-cameras` is the knowing exception, written into the session);
+B07 gives MediaMTX openIVR's layout (`camera_N_src` native, `camera_N_rec` an FFmpeg copy
+with Opus on demand, `camera_N` an FFmpeg H.264 1080p with Opus, the substream), so its
+column is no longer "cannot express the layout". The session folders of this lane are
+`p1-*-2026-12-01`; the figures are in the lane's report and in ROADMAP.md.
 
 ## The rule (D29, 2026-11-17)
 

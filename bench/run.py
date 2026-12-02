@@ -38,6 +38,7 @@ import real  # noqa: E402
 import scenario as scenarios  # noqa: E402
 from cams import media  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
+from cams.stall_proxy import StallProxy  # noqa: E402
 from clients.browser import BrowserProbe, Viewer, analyze_viewer  # noqa: E402
 from clients.preload import Preload  # noqa: E402
 from clients.rtsp_reader import RtspReader, reader_label  # noqa: E402
@@ -101,6 +102,7 @@ class Run:
         self.profile = scenarios.profile(data)
         self.count = data["cameras"]["count"]
         self.publishers: dict[int, Publisher] = {}
+        self._stall: StallProxy | None = None
         self.events: list[dict] = []
         self._e0: dict[str, float | None] = {}
         #: Set when the run ends: the fault thread must not restart a publisher after it.
@@ -135,7 +137,12 @@ class Run:
                 pub.wait_ready()
             record["calibration"] = self._calibrate(cam_server)
             self._e0 = {cam: c.get("E0_ms") for cam, c in record["calibration"].items()}
-            cameras = [Camera(i, *(cam_server.url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
+            url = cam_server.url
+            if stall_ms := scenarios.keyframe_stall_ms(self.data):
+                stall = StallProxy(cam_server.rtsp_port, stall_ms).start()
+                self._stall = stall
+                url = stall.url  # every contender reads the cameras through the stall (W8)
+            cameras = [Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
@@ -212,6 +219,9 @@ class Run:
             with self._lock:
                 for pub in self.publishers.values():
                     pub.stop()
+            if self._stall is not None:
+                record["stall"] = {"keyframe_ms": scenarios.keyframe_stall_ms(self.data), "keyframes": self._stall.keyframes}
+                self._stall.stop()
             cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
         self.json_path.parent.mkdir(parents=True, exist_ok=True)

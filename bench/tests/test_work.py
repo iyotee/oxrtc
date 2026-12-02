@@ -23,6 +23,8 @@ class Mode(unittest.TestCase):
         self.assertEqual(work.oxrtc_mode({"server_config": live}), work.LIVE)
         lag = config + "  sound_lag_ms: 0\n"
         self.assertEqual(work.oxrtc_mode({"server_config": lag}), f"{work.LIP_SYNC}, sound_lag_ms 0")
+        hold = config + "  stall_hold_ms: 0\n"
+        self.assertEqual(work.oxrtc_mode({"server_config": hold}), f"{work.LIP_SYNC}, stall_hold_ms 0", "W8's without side")
 
     def test_a_slim_run_carries_its_mode_and_an_unknown_one_says_so(self):
         self.assertEqual(work.oxrtc_mode({"oxrtc_mode": work.LIVE}), work.LIVE)

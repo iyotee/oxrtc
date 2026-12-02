@@ -252,8 +252,10 @@ or tied behind, oxrtc the lowest mean on each. Not changed, with the cause measu
 **RC5's recorder rate** - the reader counts packets within 180 s of the stream's dates, and MediaMTX's
 recorder stream (the bench's FFmpeg copy republisher) dates pictures back by about 0.8 s (41 to 302 non-monotonic
 dates per run and camera, none under go2rtc and oxrtc): 2571-2573 packets in its run with the fewest, as oxrtc's
-2571-2591, and 2597-2668 with 135-302; a reader counted on the wall clock is the fix, still to make. RC4 and RC5
-were not measured again (the owner's NVR holds the XM cameras, and stopping it was refused to this round).
+2571-2591, and 2597-2668 with 135-302; a reader counted on the wall clock is the fix, made by P1 BENCHFIX (D61: the packets that arrived in a window of wall
+clock; RC5 in live mode read again on 0.3.0, 6 repetitions A B B A: camera_1 14.26 / 14.29 / 14.31 and camera_2 14.28 /
+14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). RC4 and the default-mode RC5 are measured again by the same
+session (see ROADMAP.md, P1 BENCHFIX, for what is finished).
 
 The full bench of 2026-11-23 (round 1; openIVR `results_bench/history/2026-11-23/`,
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
