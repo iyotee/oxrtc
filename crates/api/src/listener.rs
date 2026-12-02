@@ -57,7 +57,7 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// byte: a handshake is a few round trips, and a peer that starts one and
 /// stalls holds its connection slot (and the memory of the handshake) for no
 /// more than this.
-pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Once cancelled, [`serve`] lets requests in flight finish for this long at
 /// most: a preload waits up to 30 s and a WebRTC answer up to 60 s, while the

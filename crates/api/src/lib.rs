@@ -56,6 +56,7 @@ mod slots;
 mod snapshot;
 mod streams;
 mod tls_io;
+mod tls_sniff;
 mod unread;
 mod web;
 pub mod ws;

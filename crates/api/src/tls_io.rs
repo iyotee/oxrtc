@@ -19,10 +19,23 @@ use tokio::time::Sleep;
 
 use crate::counted::{Counted, Progress, Tracked};
 use crate::listener::Bounded;
+use crate::tls_sniff::{PLAIN_HTTP_ANSWER, Rewind, SNIFF_BYTES, Verdict, classify};
 
-type Inner = Counted<TcpStream>;
+type Raw = Counted<TcpStream>;
+/// The connection the handshake reads: the bytes the sniff took, then the rest.
+type Inner = Rewind<Raw>;
 
 enum State {
+    /// The first bytes, which tell TLS from a plain HTTP request.
+    Sniff {
+        raw: Option<Raw>,
+        seen: Vec<u8>,
+    },
+    /// A plain HTTP request on the HTTPS port: the `400` that says so, then the end.
+    Refuse {
+        raw: Raw,
+        written: usize,
+    },
     /// The client's hello and the rest of the handshake.
     Handshake(Box<Accept<Inner>>),
     Ready(Box<ServerStream<Inner>>),
@@ -33,6 +46,7 @@ enum State {
 /// A TLS connection, or the handshake of one.
 pub(crate) struct TlsIo {
     state: State,
+    acceptor: TlsAcceptor,
     deadline: Pin<Box<Sleep>>,
     progress: Arc<Progress>,
     /// Handshakes failed, warned about once per interval.
@@ -42,7 +56,7 @@ pub(crate) struct TlsIo {
 
 impl TlsIo {
     fn new(
-        inner: Inner,
+        inner: Raw,
         acceptor: &TlsAcceptor,
         handshake: Duration,
         failures: Arc<Refusals>,
@@ -50,7 +64,8 @@ impl TlsIo {
     ) -> Self {
         let progress = inner.progress();
         Self {
-            state: State::Handshake(Box::new(acceptor.accept(inner))),
+            state: State::Sniff { raw: Some(inner), seen: Vec::with_capacity(SNIFF_BYTES) },
+            acceptor: acceptor.clone(),
             deadline: Box::pin(tokio::time::sleep(handshake)),
             progress,
             failures,
@@ -69,13 +84,88 @@ impl TlsIo {
         }
     }
 
-    /// Drives the handshake until it is done.
+    /// The connection has run out of time: the handshake is cut.
+    fn too_slow(&mut self, cx: &mut Context<'_>) -> Option<io::Error> {
+        if self.deadline.as_mut().poll(cx).is_ready() {
+            let error = io::Error::new(io::ErrorKind::TimedOut, "TLS handshake too slow");
+            self.failed(&error);
+            return Some(error);
+        }
+        None
+    }
+
+    /// Drives the sniff, the handshake and the refusal until the connection is
+    /// ready or has failed.
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         loop {
             match &mut self.state {
                 State::Ready(_) => return Poll::Ready(Ok(())),
                 State::Failed => {
                     return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "TLS handshake failed")));
+                }
+                State::Sniff { raw, seen } => {
+                    let Some(socket) = raw.as_mut() else {
+                        self.state = State::Failed;
+                        continue;
+                    };
+                    let mut chunk = [0u8; SNIFF_BYTES];
+                    let mut buf = ReadBuf::new(&mut chunk);
+                    match Pin::new(socket).poll_read(cx, &mut buf) {
+                        Poll::Ready(Ok(())) if buf.filled().is_empty() => {
+                            let error = io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the handshake");
+                            self.failed(&error);
+                            return Poll::Ready(Err(error));
+                        }
+                        Poll::Ready(Ok(())) => {
+                            seen.extend_from_slice(buf.filled());
+                            match classify(seen) {
+                                Verdict::More => {}
+                                verdict => {
+                                    let (Some(socket), prefix) = (raw.take(), std::mem::take(seen)) else {
+                                        self.state = State::Failed;
+                                        continue;
+                                    };
+                                    self.state = if verdict == Verdict::Http {
+                                        State::Refuse { raw: socket, written: 0 }
+                                    } else {
+                                        State::Handshake(Box::new(self.acceptor.accept(Rewind::new(prefix, socket))))
+                                    };
+                                }
+                            }
+                        }
+                        Poll::Ready(Err(error)) => {
+                            self.failed(&error);
+                            return Poll::Ready(Err(error));
+                        }
+                        Poll::Pending => {
+                            return match self.too_slow(cx) {
+                                Some(error) => Poll::Ready(Err(error)),
+                                None => Poll::Pending,
+                            };
+                        }
+                    }
+                }
+                State::Refuse { raw, written } => {
+                    let rest = PLAIN_HTTP_ANSWER.get(*written..).unwrap_or_default();
+                    if rest.is_empty() {
+                        let error =
+                            io::Error::new(io::ErrorKind::InvalidData, "a plain HTTP request on the HTTPS port");
+                        self.failed(&error);
+                        return Poll::Ready(Err(error));
+                    }
+                    match Pin::new(raw).poll_write(cx, rest) {
+                        Poll::Ready(Ok(n)) => *written += n,
+                        Poll::Ready(Err(error)) => {
+                            self.failed(&error);
+                            return Poll::Ready(Err(error));
+                        }
+                        Poll::Pending => {
+                            return match self.too_slow(cx) {
+                                Some(error) => Poll::Ready(Err(error)),
+                                None => Poll::Pending,
+                            };
+                        }
+                    }
                 }
                 State::Handshake(accept) => match Pin::new(&mut **accept).poll(cx) {
                     Poll::Ready(Ok(stream)) => self.state = State::Ready(Box::new(stream)),
@@ -84,12 +174,10 @@ impl TlsIo {
                         return Poll::Ready(Err(error));
                     }
                     Poll::Pending => {
-                        if self.deadline.as_mut().poll(cx).is_ready() {
-                            let error = io::Error::new(io::ErrorKind::TimedOut, "TLS handshake too slow");
-                            self.failed(&error);
-                            return Poll::Ready(Err(error));
-                        }
-                        return Poll::Pending;
+                        return match self.too_slow(cx) {
+                            Some(error) => Poll::Ready(Err(error)),
+                            None => Poll::Pending,
+                        };
                     }
                 },
             }
@@ -137,7 +225,7 @@ impl AsyncWrite for TlsIo {
         let this = self.get_mut();
         match this.state {
             // A handshake never done has nothing to close.
-            State::Handshake(_) | State::Failed => Poll::Ready(Ok(())),
+            State::Sniff { .. } | State::Refuse { .. } | State::Handshake(_) | State::Failed => Poll::Ready(Ok(())),
             State::Ready(_) => this.ready_stream()?.poll_shutdown(cx),
         }
     }
