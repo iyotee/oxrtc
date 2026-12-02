@@ -93,9 +93,9 @@ fn sender_report(channel: u8, ssrc: u32, rtp_timestamp: u32) -> Vec<u8> {
 
 /// Audio on channel 2 and video sender reports on channel 1, every 50 ms,
 /// for 10 s or until the client goes away.
-async fn talk_without_pictures<S: AsyncWrite + Unpin>(socket: &mut S) {
+async fn talk_without_pictures<S: AsyncWrite + Unpin>(socket: &mut S, audio_channel: u8) {
     for i in 0..200u16 {
-        let mut out = rtp(2, 8, 0x0a0a_0a0a, 500 + i, u32::from(i) * 400, true, &[0xd5; 400]);
+        let mut out = rtp(audio_channel, 8, 0x0a0a_0a0a, 500 + i, u32::from(i) * 400, true, &[0xd5; 400]);
         out.extend(sender_report(1, 0x1234_5678, u32::from(i) * 4500));
         if socket.write_all(&out).await.is_err() {
             return;
@@ -209,6 +209,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
+    // The interleaved channel the client asked for the sound on: 2 when the
+    // picture was set up first, 0 when it was the only one (`#media=audio`).
+    let mut audio_channel = 2u8;
     loop {
         let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
             match socket.read(&mut chunk).await {
@@ -220,6 +223,15 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let request = String::from_utf8_lossy(&buf[..end]).into_owned();
         buf.drain(..end + 4);
         log.lock().unwrap().push(request.clone());
+        if request.starts_with("SETUP ")
+            && request.contains("/cam/trackID=0 ")
+            && let Some(channel) = header(&request, "Transport")
+                .and_then(|t| t.split("interleaved=").nth(1))
+                .and_then(|t| t.split(['-', ';']).next())
+                .and_then(|n| n.trim().parse::<u8>().ok())
+        {
+            audio_channel = channel;
+        }
         let cseq = header(&request, "CSeq").unwrap_or("0").to_owned();
         let method = request.split(' ').next().unwrap_or_default().to_owned();
         let refused = method == "DESCRIBE"
@@ -255,7 +267,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             return;
         }
         if script == Script::PlayThenAudioOnly && method == "PLAY" {
-            talk_without_pictures(&mut socket).await;
+            talk_without_pictures(&mut socket, audio_channel).await;
             return;
         }
         if script == Script::PlayThenEndlessAccessUnit && method == "PLAY" {

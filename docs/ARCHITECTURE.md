@@ -74,7 +74,17 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different
-  source list closes the old stream and its subscriptions end with `Closed`.
+  source list **replaces the list in place** (D67): the `Stream` (its
+  consumers, its derived streams) is the same object, the new list is built
+  first and swapped under the hub's write lock (`Stream::replace_sources`,
+  the list is an `Arc<Vec<Source>>` a reader takes whole, never edited), a
+  source of the old list that the new one also holds (same spec) is kept
+  running with its channel and cached group of pictures, the others are shut
+  down (`Slot::shutdown` cancels the slot's `retired` token, which the
+  readers of its routes watch: they resolve their media again among the new
+  sources and resume at the next keyframe), and a new slot inherits the
+  timeline of the ones it replaces. Only `remove` closes a stream and ends its
+  subscriptions with `Closed`.
 - **Stream**: an ordered list of **slots**, one per source. A consumer's `Want`
   (video and/or audio, codec lists) is resolved per kind: the first slot that
   offers an accepted codec wins. An egress that reads which codecs its client
@@ -109,9 +119,13 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
   and the consumer reads the upstream source's own channel, GOP cache and
   timeline: no copy, one backoff, one idle grace. The name is looked up at
   each selection (a stream named before it exists is read once it does). A
-  subscription watches the streams its routes were resolved through: one
-  replaced, those routes are resolved again in the subscribed stream and
-  reach its successor (frames resume on a keyframe); one removed, or nothing
+  subscription watches the streams its routes were resolved through, and
+  the sources of those routes: a source stopped for good (it left its
+  stream's list when `Hub::upsert` replaced the sources in place, D67) or a
+  stream removed, and those routes are resolved again in the subscribed
+  stream and reach what is there now (frames resume on a keyframe; a
+  swapped-in source's clock goes on after what the source it replaces had
+  reached, `Timelines::inherit`); one removed, or nothing
   serving there any more, the subscription ends with `Closed` when it reads
   nothing else, and otherwise goes on with its other media and asks for the
   lost ones again every `backoff_max` (a camera's picture is not ended with
@@ -289,7 +303,7 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
   JPEG source), the same one for every caller so that its readers share one
   source; an ordinary slot run on demand (started by its first reader, stopped
   after its idle grace by the last), out of the hub's list, closed with its
-  stream (a replaced stream ends its derived readers), its source and readers
+  stream (a removed stream ends its derived readers; a stream whose sources are replaced keeps its derived streams and their readers, D67), its source and readers
   shown in the stream's listing; four keys a stream at most. A derived
   stream may read the sound of its stream through an alias beside its own
   source (`Hub::derived_with`, the H.264 transcode), which the listing does

@@ -4,7 +4,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
-use oxrtc_core::{SourceSpec, SpecError};
+use http::{HeaderName, HeaderValue};
+use oxrtc_core::{Fingerprint, SourceSpec, SpecError};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
@@ -43,6 +44,12 @@ pub(crate) struct Target {
     pub(crate) interval: Duration,
     /// `#insecure`: an `https` camera's certificate is not checked.
     pub(crate) insecure: bool,
+    /// `#fingerprint=`: the one certificate an `https` camera may present
+    /// (D67), in place of any check of the chain.
+    pub(crate) pin: Option<Fingerprint>,
+    /// `#header=`: sent with every request to the source's own origin (D67).
+    /// The values are marked sensitive: no log or debug form shows them.
+    pub(crate) headers: Vec<(HeaderName, HeaderValue)>,
 }
 
 impl fmt::Debug for Target {
@@ -53,6 +60,8 @@ impl fmt::Debug for Target {
             .field("stall_timeout", &self.stall_timeout)
             .field("interval", &self.interval)
             .field("insecure", &self.insecure)
+            .field("pin", &self.pin)
+            .field("headers", &self.headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>())
             .finish()
     }
 }
@@ -100,7 +109,43 @@ pub(crate) fn parse(spec: &SourceSpec, default_stall: Duration) -> Result<Target
     };
     // Bare `#insecure`, as go2rtc's flags are written; `=0` and `=false` turn it off.
     let insecure = spec.flag("insecure");
-    Ok(Target { url, creds, stall_timeout: spec.timeout(default_stall)?, interval: interval(spec)?, insecure })
+    let pin = spec.fingerprint()?;
+    if pin.is_some() {
+        if url.scheme() != "https" {
+            return Err(invalid("#fingerprint is for https:// sources"));
+        }
+        if insecure {
+            return Err(invalid("#fingerprint pins the certificate: it is not written with #insecure"));
+        }
+    }
+    let headers = headers(spec)?;
+    Ok(Target {
+        url,
+        creds,
+        stall_timeout: spec.timeout(default_stall)?,
+        interval: interval(spec)?,
+        insecure,
+        pin,
+        headers,
+    })
+}
+
+/// The `#header=Name: value` options as an HTTP client takes them. The
+/// spec's own reading has refused a CR or LF, an odd name, a reserved name and
+/// a value that is not printable ASCII; what is left to refuse here is what
+/// the HTTP types themselves do not take. Nothing quotes a value.
+fn headers(spec: &SourceSpec) -> Result<Vec<(HeaderName, HeaderValue)>, SpecError> {
+    spec.headers()?
+        .into_iter()
+        .map(|header| {
+            let name = HeaderName::from_bytes(header.name.as_bytes())
+                .map_err(|_| invalid("a #header name is not a header name"))?;
+            let mut value =
+                HeaderValue::from_str(&header.value).map_err(|_| invalid("a #header value is not a header value"))?;
+            value.set_sensitive(true);
+            Ok((name, value))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -152,6 +197,51 @@ mod tests {
             ("", false),
         ] {
             assert_eq!(target(&format!("https://cam/x{raw}")).unwrap().insecure, insecure, "{raw}");
+        }
+    }
+
+    const DIGEST: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    #[test]
+    fn headers_are_read_in_order_and_never_shown() {
+        let t = target("http://cam/x#header=Authorization: Bearer s3cr3t#header=X-Api-Key:k2#timeout=5").unwrap();
+        let names: Vec<&str> = t.headers.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["authorization", "x-api-key"]);
+        assert_eq!(t.headers[0].1.as_bytes(), b"Bearer s3cr3t");
+        assert!(t.headers.iter().all(|(_, value)| value.is_sensitive()));
+        let shown = format!("{t:?}");
+        assert!(!shown.contains("s3cr3t") && !shown.contains("k2"), "{shown}");
+        assert!(target("http://cam/x").unwrap().headers.is_empty());
+    }
+
+    #[test]
+    fn a_header_that_cannot_be_sent_is_refused_without_quoting_it() {
+        for bad in [
+            "http://cam/x#header=Host: other",
+            "http://cam/x#header=NoColon",
+            "http://cam/x#header=Bad Name: v",
+            "http://cam/x#header=X: caf\u{e9}",
+        ] {
+            let Err(SpecError::Invalid(why)) = target(bad) else { panic!("{bad} accepted") };
+            assert!(!why.contains("caf") && !why.contains("other"), "{why}");
+        }
+        let many: String = (0..9).map(|i| format!("#header=X-{i}: v")).collect();
+        assert!(matches!(target(&format!("http://cam/x{many}")), Err(SpecError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_fingerprint_pins_an_https_certificate_and_nothing_else_is_said_beside_it() {
+        let t = target(&format!("https://cam/x#fingerprint=sha256:{DIGEST}")).unwrap();
+        assert_eq!(t.pin, Fingerprint::parse(DIGEST).ok());
+        assert!(!t.insecure);
+        assert_eq!(target("https://cam/x").unwrap().pin, None);
+        for bad in [
+            format!("https://cam/x#fingerprint=sha256:{DIGEST}#insecure"),
+            format!("http://cam/x#fingerprint=sha256:{DIGEST}"),
+            "https://cam/x#fingerprint=sha256:abcd".to_owned(),
+            "https://cam/x#fingerprint".to_owned(),
+        ] {
+            assert!(matches!(target(&bad), Err(SpecError::Invalid(_))), "{bad}");
         }
     }
 

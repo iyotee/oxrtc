@@ -140,7 +140,7 @@ fn kept_secrets(state: &ApiState, streams: [Option<&str>; 2], sources: Vec<Strin
         return sources;
     }
     let held: Vec<Arc<Stream>> = streams.into_iter().flatten().filter_map(|name| state.hub.get(name)).collect();
-    let mut existing: Vec<&oxrtc_core::SourceSpec> = held.iter().flat_map(|s| s.specs()).collect();
+    let mut existing: Vec<oxrtc_core::SourceSpec> = held.iter().flat_map(|s| s.specs()).collect();
     sources
         .into_iter()
         .map(|source| {
@@ -247,7 +247,7 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
         None => src.to_owned(),
     };
     if let (Some(stream), Ok(spec)) = (state.hub.get(&name), oxrtc_core::SourceSpec::parse(&source))
-        && stream.specs().any(|s| *s == spec)
+        && stream.specs().any(|s| s == spec)
     {
         return Some(stream);
     }

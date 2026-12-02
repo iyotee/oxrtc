@@ -83,6 +83,30 @@ async fn an_error_before_the_answer_leaves_the_socket_for_the_next_mode() {
 }
 
 #[tokio::test]
+async fn the_socket_goes_on_when_the_stream_s_sources_are_replaced() {
+    let (state, hub) = setup();
+    let server = serve(state, ServeLimits::default()).await;
+    let mut client = open_ok(server.addr, "?src=few").await;
+    client.send(json!({"type": "mjpeg"})).await;
+    assert_eq!(client.json().await, json!({"type": "mjpeg"}));
+    for _ in 0..3 {
+        client.binary().await;
+    }
+    // Its five pictures are all it had: other sources, and the player goes on (D67).
+    let stream = hub.get("few").unwrap();
+    hub.upsert("few", &["fake:webcam"]).unwrap();
+    assert!(Arc::ptr_eq(&stream, &hub.get("few").unwrap()));
+    let mut pictures = 0;
+    while pictures < 30 {
+        match client.item(Duration::from_secs(5)).await {
+            Item::Binary(_) => pictures += 1,
+            Item::Json(value) => panic!("told {value}"),
+            Item::Over(over) => panic!("the socket ended: {over:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_socket_closes_when_its_stream_ends_after_the_answer() {
     let (state, hub) = setup();
     let server = serve(state, ServeLimits::default()).await;
@@ -92,8 +116,8 @@ async fn the_socket_closes_when_its_stream_ends_after_the_answer() {
     for _ in 0..5 {
         client.binary().await;
     }
-    // The stream is replaced: its readers end, and the player is told.
-    hub.upsert("few", &["fake:webcam"]).unwrap();
+    // The stream is removed: its readers end, and the player is told.
+    assert!(hub.remove("few"));
     let mut told = None;
     loop {
         match client.item(Duration::from_secs(5)).await {
