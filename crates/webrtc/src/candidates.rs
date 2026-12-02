@@ -27,15 +27,22 @@ pub(crate) struct LocalCandidates {
 }
 
 impl LocalCandidates {
+    /// `udp_port` is the shared socket's: a host address at it is an interface
+    /// of this machine, whose TCP candidate is at `tcp_port`; a host address at
+    /// another port is one the configuration named with its own (`webrtc.candidates`:
+    /// a port a container or a router forwards), advertised for TCP at that same
+    /// port as go2rtc does for both transports.
     pub(crate) fn gather(
         host: Vec<SocketAddr>,
+        udp_port: u16,
         tcp_port: Option<u16>,
         mapped: &[SocketAddr],
         relayed: Vec<SocketAddr>,
     ) -> Self {
         let mut tcp: Vec<SocketAddr> = Vec::new();
         if let Some(port) = tcp_port {
-            for addr in host.iter().map(|h| SocketAddr::new(h.ip(), port)) {
+            let at = |h: &SocketAddr| if h.port() == udp_port { SocketAddr::new(h.ip(), port) } else { *h };
+            for addr in host.iter().map(at) {
                 if !tcp.contains(&addr) {
                     tcp.push(addr);
                 }
@@ -203,13 +210,26 @@ mod tests {
     fn local_candidates_add_tcp_reflexive_and_relayed() {
         let host = vec![addr("192.168.1.5:8555"), addr("127.0.0.1:8555")];
         let mapped = [addr("198.51.100.9:40001"), addr("192.168.1.5:8555")];
-        let local = LocalCandidates::gather(host.clone(), Some(8555), &mapped, vec![addr("203.0.113.7:50000")]);
+        let local = LocalCandidates::gather(host.clone(), 8555, Some(8555), &mapped, vec![addr("203.0.113.7:50000")]);
         assert_eq!(local.tcp, host, "every host address at the TCP port");
         // A mapping equal to a host candidate adds nothing (no NAT in between).
         assert_eq!(local.reflexive, vec![(addr("198.51.100.9:40001"), addr("192.168.1.5:8555"))]);
         assert!(!local.host_only());
-        let plain = LocalCandidates::gather(host, None, &[], Vec::new());
+        let plain = LocalCandidates::gather(host, 8555, None, &[], Vec::new());
         assert!(plain.host_only() && plain.tcp.is_empty());
+    }
+
+    #[test]
+    fn a_configured_address_with_its_own_port_is_advertised_for_tcp_at_that_port() {
+        // A container publishing 8555 on 46974 of its host: the browser must be
+        // told 172.26.0.9:46974 for UDP and for TCP, not the container's port.
+        let host = vec![addr("172.17.0.2:8555"), addr("127.0.0.1:8555"), addr("172.26.0.9:46974")];
+        let local = LocalCandidates::gather(host, 8555, Some(8555), &[], Vec::new());
+        assert_eq!(local.tcp, vec![addr("172.17.0.2:8555"), addr("127.0.0.1:8555"), addr("172.26.0.9:46974")]);
+        // The TCP listener on another port than the UDP socket: interfaces follow it, a named port stays.
+        let host = vec![addr("172.17.0.2:8555"), addr("172.26.0.9:46974")];
+        let local = LocalCandidates::gather(host, 8555, Some(9000), &[], Vec::new());
+        assert_eq!(local.tcp, vec![addr("172.17.0.2:9000"), addr("172.26.0.9:46974")]);
     }
 
     #[test]

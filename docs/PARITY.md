@@ -43,7 +43,12 @@ it; reopened on the first request).
 | Source | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | RTSP over TCP, Digest/Basic | yes | yes | done | - |
-| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes | done (`#verify`, `#insecure`); `rtspx` alias | M6 |
+| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes (`sourceFingerprint` pins a certificate) | done (`#verify`, `#insecure`, `#fingerprint=sha256:` as MediaMTX's pin, D67); `rtspx` alias | M6 |
+| RTSP source options: `#media=video\|audio`, `#timeout` | yes | no (`rtspTransport`, `rtspAnyPort`, no track choice) | done (`#media`, D67; `#timeout`) | - |
+| RTSP options `#backchannel=0`, `#transport=` | yes | `rtspTransport` | not done: ignored (F12, F13) | M6 |
+| HTTP source options: `#header=Name: value`, `https` certificate pin | `#header` (several); no pin | no | done (`#header` up to 8, redacted, dropped across origins; `#fingerprint`, D67) | - |
+| A stream's sources changed while it plays (`PUT`/`PATCH` `/api/streams`, a reloaded file) | consumers kept (measured, D67) | readers kept where it can (hot reload) | done: same stream, readers kept, a source in both lists keeps running (D67) | - |
+| Home Assistant's mirrored/turned camera (`#raw=-vf hflip` and the three others it writes) | runs the text as FFmpeg arguments | - | done: built-in filter chains, no free argument (D67, D6 narrowed) | - |
 | RTSP over UDP, UDP multicast | no (TCP only) | yes | no | M6 |
 | RTSP tunnelled (WebSocket, HTTP) | WebSocket | WebSocket, HTTP | no | M6 |
 | RTSP backchannel (two-way audio, ONVIF Profile T) | yes | no | no | M6 |
@@ -137,7 +142,7 @@ it; reopened on the first request).
 | `/api/config` (GET, POST, PATCH), `/api/restart`, `/api/exit`, `/api/log` | yes | - | yes, each off until the file allows it (`api.allow_*`); restart in process, on Windows too, back on the configuration that ran when the file's cannot start (go2rtc goes on without the listener it cannot bind); exit answered first; refused to a page of another site (go2rtc and MediaMTX take its form: measured) (F7, F7 review, D48) | M5 |
 | A viewer's `src` that is a source (go2rtc's `GetOrPatch`: `/api/ws`, `frame.jpeg`, `stream.mp4`) | yes | no | yes, under `api.allow_stream_changes`; an `rtsp://` link to an own stream only on the own RTSP port, a named stream already reading the source left as it is (F7 review, D48) | M5 |
 | `/api/ws` (WebRTC, MSE, HLS, MJPEG over one WebSocket) | yes | - | yes: WebRTC (F2, D39), MSE (F3, D40), MJPEG (F5, D46), HLS (F6, D47), `mp4`'s keyframes as files (M5 D2, D42 as amended): go2rtc's player in `mode=mp4` (its one unbound call bound) showed oxrtc's first picture as soon as go2rtc 1.9.15's (615 +/- 190 ms against 662 +/- 203, four passes A B B A, D2 review) | M5 |
-| `/api/stream.mp4`, `.m3u8`, `.mjpeg`, `.ts`, `.flv`, `.aac`, `.y4m`, `/api/frame.mp4` | yes | - | partial: `stream.mp4`, `frame.mp4` (F4, D42), `stream.mjpeg` (F5, D46) | M5, M6 |
+| `/api/stream.mp4`, `.m3u8`, `.mjpeg`, `.ts`, `.flv`, `.aac`, `.y4m`, `/api/frame.mp4` | yes | - | partial: `stream.mp4`, `frame.mp4` (F4, D42), `stream.mjpeg` (F5, D46), `stream.aac` (F14 TSOUT1, D76: go2rtc's `audio/aac` ADTS of the AAC track as it came; a stream with none `404` naming what it carries where go2rtc answers `500`; the response bounds shared with `stream.mp4`) | M5, M6 (`stream.ts`, `stream.y4m`, `stream.flv` to come) |
 | `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit` | yes | - | no | M6, M8 |
 | A control API of its own: configuration, paths, sessions listed and kicked, per protocol | - | yes (v3) | partial: `/api/streams` shows sources and consumers | M7 (native API v1, R7) |
 | OpenAPI description | yes | yes | yes, oxrtc's own at `GET /api/openapi.yaml`, held to the router by a test (F7) | M5 |
@@ -180,7 +185,7 @@ it; reopened on the first request).
 | Targets | Windows (amd64, 386, arm64), Linux (amd64, 386, arm64, arm, armv6, mipsel), macOS (amd64, arm64), FreeBSD | Linux (amd64, armv6, armv7, arm64), Windows, macOS | windows-amd64, windows-386, windows-arm64, linux-amd64, linux-386, linux-arm64, linux-armv7 (Raspberry Pi 2 and later, 32-bit system), linux-armv6 (Pi Zero and 1), macos-arm64, macos-amd64 (macOS 11 and later; not notarized); not FreeBSD and mipsel (F34) | F34 (FreeBSD, mipsel left) |
 | Docker images, several architectures, FFmpeg inside | yes | yes (with and without FFmpeg, Raspberry Pi) | `ghcr.io/iyotee/oxrtc`: plain (distroless) and `-ffmpeg` (Debian 13, FFmpeg 7.1), linux/amd64, arm64, arm/v7, built from the release archives, run on every architecture before they are pushed, signed (D64) | done (F32) |
 | Home Assistant add-on repository | yes | no | no | M9 |
-| Run at boot: systemd unit, Windows service | documented | documented | a hardened unit in the Linux archives (`DynamicUser`, read-only system, system call filter, the configuration as a credential) and `oxrtc service install\|uninstall\|start\|stop` on Windows (boot, restart on failure, `LocalService`, a rotated log file): both installed and run (D64) | done (F35) |
+| Run at boot: systemd unit, Windows service | documented | documented | a hardened unit in the Linux archives (`DynamicUser`, read-only system, system call filter, the configuration as a credential) and `oxrtc service install\|uninstall\|start\|stop` on Windows (boot, restart on failure, `LocalService`, a rotated log file): the unit run under systemd and read by systemd-analyze security (1.5 OK), the Windows service built and tested, its install-run-remove cycle waiting for an administrator prompt (D64) | done (F35) |
 | Signed releases, SBOM, third-party notices | no | no | SBOM and notices; every archive, `SHA256SUMS` and image signed keylessly with Sigstore (no key to keep), `cosign verify-blob` in SECURITY.md; no builder's path in a binary, checked on every build (D64) | done (F35) |
 | Distribution packages (Alpine, AUR, Nix, Homebrew, Scoop...) | community | community, OpenWrt | no | after 1.0 |
 

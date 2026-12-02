@@ -3922,8 +3922,8 @@ and Home Assistant's integration calls `PUT /api/streams` before each WebRTC off
 (`_update_stream_source`): off by default, both would break on the first camera; and because a
 source the API adds goes through the same parser and drivers as one in the file - no scheme runs a
 command (D6), none reads a file, an `ffmpeg:` source names templates of the file, never arguments
-(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera is refused,
-`400`). Off with `false`, the four answer `403` naming the key. The others are off until the file
+(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera was refused,
+`400`, until D67 built its layouts in). Off with `false`, the four answer `403` naming the key. The others are off until the file
 says `true`: `allow_config_read`, `allow_config_write`, `allow_restart`, `allow_exit` (below).
 
 **Every source is a producer, its URL alone until it connects.** go2rtc 1.9.15 lists an idle
@@ -3939,8 +3939,8 @@ is go2rtc's graph for its `net.html`, written from the snapshots with identifier
 answer and every label escaped.
 
 `PATCH` is go2rtc's: one source, created when absent, a stream's name making an alias; a stream
-whose sources change is a new stream here (its readers end, as with `PUT`), where go2rtc swaps the
-producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
+whose sources change was a new stream here (its readers ended, as with `PUT`; D67 keeps the stream and its
+readers), where go2rtc swaps the producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
 go2rtc's `400` and `404`, then `501`. `PUT` and `DELETE` are written into the file as go2rtc writes
 them, comments kept - **when `api.allow_config_write` holds**: the file is the operator's, and the
 API writes it only where the operator said it may (openIVR writes its own file at every start and
@@ -5208,6 +5208,79 @@ equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is a
 RTSP reader, since MediaMTX has no preload API (the reader costs it a real
 consumer, as the report has always said). Both modes of oxrtc run against it.
 
+## D67 - A stream's sources change in place, a source's own options (`#media`, `#header`, `#fingerprint`), and Home Assistant's mirrored camera (2026-12-01)
+
+Three things the pre-opening audit found go2rtc or MediaMTX doing and oxrtc not: a stream whose sources
+change ended its readers, three options of a source spec were not read, and Home Assistant's mirrored
+camera was refused. The owner's rule (2026-11-23): where either does a thing, oxrtc does it too or better.
+
+**1. The sources of a stream change in place.** `PUT` and `PATCH /api/streams` (the write of the
+configuration file only edits the text; the running server's change is the same `Hub::upsert`) built a
+new `Stream`, closed the old one and ended every reader: a viewer in a browser lost its picture and had
+to reconnect, an RTSP reader was cut, an NVR's recorder saw a hole. <<GO2RTC>> <<MEDIAMTX>>
+
+`Hub::upsert` now builds the new list of sources first (every driver, every parse, the alias cycle check
+- all under the hub's write lock, so that two upserts that each close half of a cycle cannot both pass),
+keeps the sources of the old list that the new one also holds (same spec: one connection to the camera, its
+cached group of pictures and its readers, as with an identical `PUT`, which is still a no-op), and swaps
+the list: `Stream::replace_sources` puts the new `Arc<Vec<Source>>` in place (a list is replaced as a
+whole, never edited, so a reader that took one keeps it) and stops the sources that left it. A slot stopped
+for good cancels its `retired` token; the readers of a route through it (`watch_upstream`) resolve their
+media again in the same stream, among the new sources, and read from the new source's next keyframe, not
+from the cached group (which is dated before the change). A source that is new inherits the timeline of the
+ones it replaces (`Timelines::inherit`: its first anchor is after the latest time they gave, so a source that
+had run ahead of the wall clock, as a transcode working through its cached group of pictures does, leaves no
+step back for a reader). The stream, its consumers, its derived streams (the Motion JPEG transcode of a
+stream) and its preload are the same objects before and after. A reader that cannot take the new codecs ends
+as it does when a camera reconnects with another codec (an RTSP reader's description and a WebRTC session's
+negotiated codec are fixed). `DELETE` still ends the readers. The write lock is held across the swap, so that
+another upsert of the name reads the list this one leaves, never one with a source already stopped; the swap
+itself stops sources (cancels a token and takes a slot's lock) and waits for nothing.
+
+**2. Source options.** Read once, in `crates/core/src/spec_options.rs`, from the fragments of the
+`SourceSpec` - a driver takes its option from it and never parses the text, so the API and the file are held
+to the same bounds - with a fuzz target (`source_options`), its proptest twins and a line each in the threat
+model:
+- `#media=video|audio|video,audio` on `rtsp(s)` (go2rtc's option): the tracks of the other kind are never set
+  up (the camera is not asked for them); a camera with none of the kind is a failing source naming it; on a
+  stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`.
+- `#header=Name: value` on `http(s)` (go2rtc's option, several allowed): at most 8, a name of at most 64
+  characters (an RFC 9110 token), a value of printable ASCII of at most 1024 bytes - CR, LF and every control
+  character never reach it (`spec.rs` refuses them for the whole spec) -, the names the client writes itself
+  refused (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Proxy-Connection`, `Keep-Alive`,
+  `Upgrade`, `TE`, `Trailer`, `Expect`). The value is a credential: `redact()` writes `#header=Name: ***` (and
+  hides a value that looks like a URL with user information, or a query secret, whole), `Debug` shows names
+  only, the value is marked sensitive for hyper, and a refusal never quotes it. Sent to the source's own origin
+  and dropped on a redirect to another, as the URL's credential is. A `User-Agent` or `Accept` of the source
+  replaces the default; an `Authorization` of the source is sent as written and the URL's credential is not
+  answered beside it.
+- `#fingerprint=sha256:<64 hex digits>` on `rtsps` and `https` (MediaMTX's `sourceFingerprint` takes the
+  digest without the prefix; both are read, with upper case and colons too, so `openssl x509 -fingerprint`'s
+  output pastes): a rustls verifier that takes the one certificate whose SHA-256 is that, in place of any check
+  of the chain and the name - and **checks the handshake's signatures**, which `#insecure` takes on faith: the
+  digest names a certificate anyone can read, so what proves the camera holds its key is the signature (a
+  1024-bit RSA key, which rustls refuses to verify, is not pinnable; it is read with no option, as before).
+  Refused beside `#verify` or `#insecure`, and on a plain scheme. A different certificate ends the connection
+  before any request is sent, and the error says the digest the server presented (public, and what the operator
+  needs to pin the new one). No new dependency: the digest is the TLS provider's own SHA-256.
+
+`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, are not done (SOURCES.md says
+so); a source that writes them is read over TCP with no backchannel.
+
+**3. Home Assistant's mirrored and turned camera (D6 narrowed).** Home Assistant 2026.11.3 sets a camera whose
+orientation the user changed as `ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` (and `-vf vflip`, `-vf
+transpose=2,vflip`, `-vf transpose=1,vflip`; read from its `go2rtc/__init__.py`, `_update_stream_source`);
+go2rtc runs the text after `#raw=` as FFmpeg arguments, which D6 forbids, so it was refused `400` and the
+camera could not be set. Now an allow-list of the exact strings Home Assistant writes (and the same filters
+written the other ways round, ten in all) maps to **fixed filter chains held in `crates/ffmpeg/src/orientation.rs`**:
+nothing of the source is ever passed to FFmpeg, any other text after `#raw=` is still a template's name that must
+exist, and an operator's template of the very same text wins. The chain joins the `-vf` of `#width`, `#height` and
+`#rotate` (go2rtc writes two `-vf`, of which FFmpeg keeps the last: Home Assistant writes the comment "cannot use any
+filter when using raw one" for that, and here it is not true). D6's rule stands: the source names data, never a
+program or an argument.
+
+<<PROOF>>
+
 ## D66 - Two-way audio: a talker is a session of its own, one line per source, the newest wins, the sound is adapted in process (2026-12-01)
 
 F12 (the browser's microphone to a camera, a file, a live stream or a text
@@ -5660,3 +5733,76 @@ process cap; the fuzz target `play_input` and its proptest twin.
 Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
+
+## D76 - `stream.aac`: the stream's AAC as it came, as ADTS; a stream with no AAC is a 404 that says what it carries, and no AAC is made for it (2026-12-02)
+
+F14 (TSOUT1), the first of the raw byte outputs that `stream.ts` and its
+kin follow. go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `apiStreamAAC`,
+`pkg/aac/consumer.go`) adds a consumer that takes the stream's AAC (the one
+codec its media lists), writes each access unit behind an ADTS header and
+answers `200 audio/aac` with no length; it reads no query beyond `src` (no
+`duration`, no `filename`, no filters), and a stream with no AAC track is
+`500` with an empty body (measured on 1.9.15, a camera of H.264 alone:
+`HTTP/1.1 500 Internal Server Error`, body empty). MediaMTX 1.21.3 serves no
+raw AAC over HTTP (its HTTP outputs are HLS, WebRTC and its API; no route
+writes ADTS or `audio/aac`, read in its sources).
+
+**Decision.**
+
+1. *The route.* `GET /api/stream.aac?src=` is `200 audio/aac`, chunked,
+   each access unit of the stream's AAC track behind a 7-byte ADTS header
+   built by `oxrtc_core::aac::Adts` (the one the MPEG-TS writer uses: the
+   writer's own code moved there, no second one), from the track's
+   AudioSpecificConfig (MPEG-4, the profile and rate the config says, no
+   CRC). Nothing is decoded or encoded: the sound is the camera's own and
+   costs no CPU. As go2rtc's it takes the AAC track alone and ignores
+   `audio=` and `video=`; better, it reads `duration`, `filename`,
+   `queue` and `start` as `stream.mp4` does (a sound has no keyframe, so
+   `start` changes nothing).
+2. *What it shares.* `crates/api/src/rawout.rs` holds what the raw byte
+   routes have in common, and `stream.mp4` now runs through it too: the
+   request read to a consumer, the response's slot (the one bound of 64 in
+   all and 16 per address that MP4 and MJPEG responses share; `503` beyond,
+   the slot freed the moment the client goes), and `RawBody`, a chunked body
+   pulled only as fast as the client reads, with no buffer of its own,
+   ended by `duration` (the media's, then the wall clock a second later),
+   75 s with nothing to write, the server's stop, the client's going, or its
+   producer's word. `stream.ts` and the raw routes to come write a
+   `Producer` and nothing else.
+3. *No AAC, no body.* The head waits for the track list, so a stream with no
+   AAC answers before any byte: `404` with what it carries (`the stream has
+   no AAC track (it carries h264, pcma); stream.aac writes AAC as it is`),
+   where go2rtc's is a `500` with nothing said; `500` for an AAC config
+   ADTS cannot name (an explicit sampling rate, a program config element:
+   the reason says so), never an empty `200`.
+4. *No derived AAC.* G.711 and Opus are not turned into AAC by this route.
+   go2rtc does not either (it answers `500` for them); an operator who wants
+   AAC from such a camera gives the source `#audio=aac` (an FFmpeg-derived
+   stream, F16), and the stream then has the track this route writes. A
+   process started by a request to transcode what a source sends would be
+   the per-request work D57 and D46 keep away from the routes.
+
+**Why the same or better.** Same: the codec, the content type, the header
+fields, one endless body; the same ADTS profile, rate and channels as
+go2rtc's of the same camera (checked frame by frame). Better: the length and
+name of the download, a stop on `duration`, the shared bounds and the
+slow-reader rule of every output, a reason in place of an empty `500`; measured on a running
+camera stream (a fresh connection, a 16 kHz mono AAC from FFmpeg over RTSP,
+`apps/oxrtc/tests/stream_aac.rs`): the head and the first bytes of the body
+in 4 ms against go2rtc 1.9.15's 188 ms, 14476 bytes in the first 3 s against
+11838.
+
+**Proof.** `crates/api/tests/stream_aac.rs` (fake source: the header and
+the frames, ten readers and the one that leaves, the query, `duration`,
+`filename`, the `404` for G.711, Opus and video alone, the `500` for the
+configs ADTS cannot name, the shared bound, a silent source, a slow reader,
+the stop, a client gone, authentication); `apps/oxrtc/tests/stream_aac.rs`
+on the real path (FFmpeg 8.0.1 as the camera over RTSP and as the client
+with `-xerror`: 5 s decoded with no error and every frame, header and
+payload, one the camera sent, ten readers, go2rtc 1.9.15 as the peer);
+headless Edge plays it in an `<audio>` element (`edge_plays_stream_aac`, by hand: `currentTime` runs at the wall clock's pace, no error; its first sound comes 7.8 s after the request, Chrome's demuxer reading a good part of a 4 KB/s ADTS stream before it starts, against 8.3 s for go2rtc 1.9.15's of the same camera, a higher bitrate starting sooner); the query
+reader is fuzzed with `mp4_query`.
+
+Changes if: a user needs AAC from a G.711 camera without writing
+`#audio=aac` (F16 then makes it a default for this route), or a player is
+found that wants a CRC or a `Content-Length`.

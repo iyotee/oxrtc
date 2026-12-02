@@ -206,8 +206,14 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     }
 
     let mut codecs: Vec<String> = Vec::new();
+    // The built-in layouts (Home Assistant's mirrored camera) join the video
+    // filter chain below; a template of the operator's of the same text wins.
+    let mut layouts: Vec<&str> = Vec::new();
     for raw in query.all("raw") {
-        codecs.push(named(templates, raw)?.to_owned());
+        match (templates.get(raw), crate::orientation::layout(raw)) {
+            (None, Some(chain)) => layouts.push(chain),
+            _ => codecs.push(named(templates, raw)?.to_owned()),
+        }
     }
     let mut filters: Vec<String> = Vec::new();
     let (width, height) = (query.first("width"), query.first("height"));
@@ -223,6 +229,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
             _ => {}
         }
     }
+    filters.extend(layouts.iter().map(|chain| (*chain).to_owned()));
     for video in &videos {
         codecs.push(codec_args(templates, MediaKind::Video, video)?);
     }
@@ -482,6 +489,9 @@ pub(crate) fn query_escape(text: &str) -> String {
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_layout_tests.rs"]
+mod layout_tests;
 #[cfg(test)]
 #[path = "args_picture_tests.rs"]
 mod picture_tests;

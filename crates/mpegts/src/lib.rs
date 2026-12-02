@@ -27,17 +27,27 @@
 //! cannot carry is refused with a [`TsError`], never truncated.
 #![forbid(unsafe_code)]
 
+mod assemble;
 mod continuity;
 mod crc;
+mod demux;
 mod error;
 mod es;
+mod events;
+mod header;
 mod packet;
 mod pes;
+mod program;
 mod psi;
+mod section;
+mod sink;
 mod writer;
 
 pub use continuity::rewound;
+pub use demux::Demuxer;
 pub use error::TsError;
+pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
+pub use program::{ProgramInfo, StreamInfo, StreamKind};
 pub use writer::{Writer, supported};
 
 /// A transport packet's size.
@@ -69,6 +79,11 @@ pub const TIME_OFFSET: u64 = 63_000;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod reader;
+
+/// Streams made by hand, for the demuxer's tests and fuzz harness.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod testgen;
 
 /// The harnesses of the fuzz targets (`fuzz/`) and their property tests.
 #[cfg(any(test, feature = "fuzzing"))]

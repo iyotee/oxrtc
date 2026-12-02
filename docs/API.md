@@ -271,13 +271,20 @@ source, password included, and `from=<stream>` names the stream a rename
 starts from: an editor sends back what it was shown and keeps the password it
 never saw.
 
+**A stream that exists keeps its readers when its sources change** (D67, as go2rtc
+and MediaMTX): a WebRTC viewer, an RTSP, HLS, MSE or MP4 reader, a reader through
+an alias goes on with the new sources from their next keyframe, on the same clock,
+with no new session; a source named in both lists is not restarted. Only `DELETE`
+ends them. `GET /api/streams` shows the new list at once.
+
 ### `PATCH /api/streams`
 
 **`api.allow_stream_changes`.** go2rtc's update of one source:
 `?name=<name>&src=<source>` creates the stream or replaces its sources by that
 one; a `src` naming a stream of this server, or linking to one over this
 server's RTSP port, makes `name` an alias of it. `400` without `name` or
-`src`, or for a source no driver takes. Not written into the file, as go2rtc's.
+`src`, or for a source no driver takes. Not written into the file, as go2rtc's. The
+stream's readers stay (see `PUT`).
 
 ### `POST /api/streams`
 
@@ -410,7 +417,7 @@ One keyframe as a fragmented MP4 with its `Content-Length` (Safari wants
 it): `200 video/mp4; codecs="..."`. `filename=F` adds
 `Content-Disposition: attachment`. **oxrtc only**: `start=next` takes a
 picture after the request rather than the cached keyframe. `500 no keyframe
-within 30s`; `503` past 64 MP4 and MJPEG responses or 16 from one address.
+within 30s`; `503` past 64 MP4, MJPEG and AAC responses or 16 from one address.
 
 ### `GET /api/stream.mp4`
 
@@ -423,6 +430,23 @@ file after `S` seconds of media; `filename=F` makes it a download;
 `start=next` (oxrtc only) starts at the next keyframe. A `src` that is a
 source sets a stream as `/api/ws` does. `500` when no source opens or no
 codec matches; `503` past the response bounds.
+
+### `GET /api/stream.aac`
+
+The stream's AAC as one endless ADTS file over a chunked body, for an
+`<audio src>` (Chrome, Edge and Safari play ADTS), VLC, ffplay or FFmpeg:
+`200 audio/aac`, each access unit behind its 7-byte header as the AAC
+track's config says it (MPEG-4, AAC-LC or HE-AAC's core, no CRC), nothing
+decoded or encoded. As go2rtc's, which reads no filter: `audio=` and `video=`
+are ignored. `duration=S` ends the response after `S` seconds of media;
+`filename=F` makes it a download; `queue=` as for any reader; `start=`
+(oxrtc only) is read and changes nothing, a sound having no keyframe to wait
+for. A stream with no AAC track is `404`, its reason saying what it carries
+(`the stream has no AAC track (it carries h264, pcma)`; go2rtc answers
+`500 codecs not matched`): G.711 and Opus are not turned into AAC (D76), put
+`#audio=aac` on an `ffmpeg:` source to have a stream that is. `500` for an
+AAC config ADTS cannot name (an explicit sampling rate, a program config
+element); `503` past the response bounds, which `stream.mp4` shares.
 
 ### `GET /api/stream.mjpeg`
 
@@ -526,7 +550,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | go2rtc route | Here |
 |---|---|
 | `POST /api/streams?dst=` (to a camera, to RTMP) | `501` (M6: two-way audio and pushing) |
-| `/api/stream.ts`, `.aac`, `.flv`, `.y4m`, `.ascii` | `404` (M6) |
+| `/api/stream.ts`, `.flv`, `.y4m`, `.ascii` | `404` (M6; `stream.ts` and `stream.y4m` are F14's, in progress) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
 | go2rtc's `video-rtc.js`, `video-stream.js`, `webrtc.html`, `hls.html` | not served: oxrtc's own player is `/stream.html` |
