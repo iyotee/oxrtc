@@ -12,6 +12,8 @@ mod connect;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+mod listeners;
+mod multicast;
 pub mod proxy_protocol;
 mod server_tls;
 /// A certificate and a client for tests (the `testing` feature).
@@ -19,8 +21,14 @@ mod server_tls;
 pub mod testing;
 mod tls;
 mod trusted;
+mod udp;
+mod udp_stats;
 
 pub use connect::connect;
+pub use listeners::{DEFAULT_MAX_LISTENERS, ListenerRegistry, ListenerSlot, MAX_LISTENERS};
+pub use multicast::{
+    HostInterface, Interface, MAX_INTERFACE_NAME, host_interfaces, route_source, select_v4, select_v6,
+};
 pub use server_tls::{
     Accept, MAX_CHAIN, MAX_PEM_BYTES, ServerStream, ServerTls, ServerTlsError, TlsAcceptor, pem_text,
 };
@@ -28,3 +36,8 @@ pub use tls::{Tls, TlsStream};
 pub use trusted::{
     Cidr, Forwarding, MAX_HOPS, MAX_TRUSTED_PROXIES, TrustedError, TrustedProxies, client_address, hop_address,
 };
+pub use udp::{
+    DATAGRAM_BUFFER, DEFAULT_UDP_READ_BUFFER_KIB, Datagram, MAX_UDP_READ_BUFFER_KIB, Reuse, UdpError, UdpListener,
+    UdpSpec, rcvbuf_is_short,
+};
+pub use udp_stats::{UdpCounters, UdpStats};

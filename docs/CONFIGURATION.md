@@ -348,6 +348,33 @@ talk:
   takeover: refuse
 ```
 
+## `sources:` - sockets of the sources that listen
+
+Sources that wait for a sender to push at a port (the raw UDP and RTP sources
+of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
+listens for nothing but its own servers) and reads a file that carries one
+unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
+system's) and no bound on how many listening sources a path list holds.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `sources.udp_read_buffer_kib` | KiB | `4096` | 0 to 262144 | the receive buffer asked for each UDP listener: 4 MiB holds about 1.6 s of a 20 Mbit/s stream while the server is busy elsewhere. `0` leaves the operating system's (MediaMTX's default, 208 KiB on Linux, 64 KiB on Windows). The size the system granted is read back and a warning names both when it is smaller (Linux caps it at `net.core.rmem_max`: raise that, or the buffer stays at twice its value) |
+| `sources.max_listeners` | count | `64` | 1 to 1024 | listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does. A listener holds its port whether or not a sender sends, so an unbounded list of them would bind every port of the host |
+
+A UDP listener never sends, so it cannot be used to amplify; it has no
+authentication (UDP has none to give), so it binds only the address the
+source's URL names (`0.0.0.0` is a deliberate choice, said in the log), holds
+the port exclusively (`SO_REUSEADDR` is on only for a multicast group, where
+sharing is the point), and takes a single sender when the URL names one
+(`?source=`; a filter on the address, which a host on the same network can
+forge).
+
+```yaml
+sources:
+  udp_read_buffer_kib: 16384   # an encoder that bursts
+  max_listeners: 16
+```
+
 ## `log:`
 
 | Key | Type | Default | Range | What it does |
