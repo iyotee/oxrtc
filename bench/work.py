@@ -32,7 +32,9 @@ def oxrtc_mode(run: dict) -> str:
         text = json.dumps(text)
     mode = LIVE if re.search(r"\blip_sync\W+false", text) else LIP_SYNC
     lag = re.search(r"\bsound_lag_ms\W+(\d+)", text)
-    return f"{mode}, sound_lag_ms {lag.group(1)}" if lag else mode
+    mode = f"{mode}, sound_lag_ms {lag.group(1)}" if lag else mode
+    hold = re.search(r"\bstall_hold_ms\W+(\d+)", text)
+    return f"{mode}, stall_hold_ms {hold.group(1)}" if hold else mode
 
 
 # -- what was delivered -------------------------------------------------------------

@@ -31,6 +31,12 @@ LIP_SYNC_ENV = "OXRTC_BENCH_LIP_SYNC"
 # sweep that chose the default); an acceptance run leaves it unset.
 SOUND_LAG_ENV = "OXRTC_BENCH_SOUND_LAG_MS"
 
+# `OXRTC_BENCH_STALL_HOLD_MS=<ms>` runs oxrtc with that `webrtc.stall_hold_ms`
+# (W8, D70): the most a picture is held for a source's late keyframes, 0 to 500;
+# `0` never holds one (the "without" side of W8's measure). An experiment;
+# an acceptance run leaves it unset (500).
+STALL_HOLD_ENV = "OXRTC_BENCH_STALL_HOLD_MS"
+
 # `OXRTC_BENCH_LOG_LEVEL=debug` runs oxrtc with that `log.level`, to draw a
 # run's timeline from its log (W2: when a source was found silent, each retry
 # and its error). A diagnosis only: an acceptance run leaves it unset (info, as
@@ -92,6 +98,8 @@ class Oxrtc(Go2rtc):
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
             config["webrtc"]["sound_lag_ms"] = int(os.environ[SOUND_LAG_ENV])
+        if os.environ.get(STALL_HOLD_ENV):
+            config["webrtc"]["stall_hold_ms"] = int(os.environ[STALL_HOLD_ENV])
         if os.environ.get(TRANSCODE_GRACE_ENV):
             config["api"]["transcode_idle_grace_ms"] = int(os.environ[TRANSCODE_GRACE_ENV])
         if os.environ.get(LOG_LEVEL_ENV):

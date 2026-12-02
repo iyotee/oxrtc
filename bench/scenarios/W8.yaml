@@ -1,0 +1,23 @@
+id: W8
+title: A camera whose keyframes come late - one H.264 camera, four viewers in one browser
+measures: [latency, delivery, freezes, cpu, rss]
+status: ready
+notes: >
+  W8 (D70): the owner's XM cameras send a keyframe 0.4 to 0.9 s after the
+  picture before it, every 6.4 s, and the pictures behind it in one burst; each
+  stall is a freeze in oxrtc's viewers where go2rtc's and MediaMTX's browsers
+  hold it in their jitter buffer. This scenario makes the camera do it without
+  opening the owner's cameras: every contender reads the synthetic camera
+  through cams/stall_proxy.py, which holds each keyframe 600 ms and releases
+  it with the pictures behind it. A group of 160 pictures at 25 a second is
+  6.4 s, the XM cameras' own. Frames presented, dropped and freezes per
+  viewer, and the latency a viewer pays for the stall (the mean and P95 of the
+  glass-to-glass figure, which L01's regular camera shows without a stall).
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 160}
+stall:
+  keyframe_ms: 600
+webrtc:
+  - {cameras: all, per_camera: 4, want: copy, decode_first: 1}

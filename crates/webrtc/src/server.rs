@@ -327,7 +327,7 @@ impl WebRtcServer {
             accepted.as_ref().map(|a| a.codec.codec),
             local.host_only(),
         );
-        let config = crate::negotiate::with_playout(config, shared.config.playout);
+        let config = crate::negotiate::with_playout(config);
         let (mut rtc, answer) = negotiate(config, &local, offer)?;
         let outputs = outputs(&mut rtc, &mids);
         if viewer && !tracks.iter().any(|t| choose(&outputs, t).is_some()) {
