@@ -68,7 +68,7 @@ pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceE
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use frame::Frame;
 pub use hub::Hub;
-pub use info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
+pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot};
 pub use limits::Limits;
 pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
 pub use per_ip::{PerIpLimit, PerIpPermit};

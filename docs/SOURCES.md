@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `rtsp`, `rtsps`, `stream`. A source with any other scheme is refused
+`https`, `rtsp`, `rtsps`, `rtspx`, `stream`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -21,7 +21,7 @@ media path of each scheme is proven by the tests the table names.
 | Scheme | What | Proven by |
 |---|---|---|
 | `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
-| `rtsps://` | RTSP inside TLS | `crates/rtsp-client/tests/rtsps.rs` |
+| `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
 | `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
@@ -32,17 +32,20 @@ A source's options follow it as `#key=value` fragments, go2rtc's notation
 `/`); it is never shown back: the API, the log and the web interface write
 `rtsp://***@host/...`.
 
-## `rtsp://` and `rtsps://`
+## `rtsp://`, `rtsps://` and `rtspx://`
 
 | Fragment | Default | What it does |
 |---|---|---|
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: a ceiling, since a camera that has shown its cadence is restarted after four times its longest gap between two frames (at least 10 s) |
 | `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
 | `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
+| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp`, `multicast`, `auto` (MediaMTX's `automatic`) and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. Any other value is refused naming the choices |
+| `#media=` | all | `video`, `audio` or `video,audio`: only these kinds are set up (go2rtc's filter on what the camera describes), so `#media=video` on a camera with sound opens no audio stream and the camera sends none |
+| `#backchannel=` | `0` | `0` (or `false`) is accepted and changes nothing: go2rtc files carry it for doorbells (Dahua, Amcrest) that choke on the request for their speaker, and oxrtc never makes it. `1` is refused naming the step that brings the camera's speaker (F12) |
 
 RTSP is read over TCP, Digest or Basic, the camera's name resolved to every
 address it has and each tried in turn. An `rtsps` URL without a port dials
-322. A camera that answers with a status other than 401 or 404 (an XM
+322 (IANA's, D20) and an `rtspx` one 554, go2rtc's. A camera that answers with a status other than 401 or 404 (an XM
 camera's `461`, a `503`) is retried on the backoff, never twice a second.
 
 ```yaml
@@ -51,7 +54,15 @@ streams:
   hall_sub: "rtsp://admin:secret@192.168.1.100:554/Streaming/Channels/102"
   porch: "rtsps://admin:secret@192.168.1.101:322/stream1"
   porch_checked: "rtsps://admin:secret@camera.example.net:322/stream1#verify"
+  porch_x: "rtspx://admin:secret@192.168.1.102:8322/stream1"
+  doorbell: "rtsp://admin:secret@192.168.1.103/ch0#backchannel=0#transport=tcp#media=video"
 ```
+
+What a source says of itself: `GET /api/streams` lists, for a source that is
+connected, go2rtc's `protocol` (`rtsp+tcp`) and `remote_addr` (the camera's
+address and port) on its producer, and `transport`, `rtp_packets`, `rtp_lost`
+and `jitter_ms` on its `sources` entry ([API.md](API.md)); none of them can
+carry a credential.
 
 ## `http://` and `https://` - webcams
 
@@ -167,7 +178,7 @@ streams:
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and
-multicast, `rtspx://`, RTSP over WebSocket or HTTP, a camera's backchannel
+multicast, RTSP over WebSocket or HTTP, a camera's backchannel
 (two-way audio), RTMP, SRT, HLS and WebRTC (WHEP) as inputs, ONVIF, FFmpeg's
 files, devices and hardware encoders, a test pattern, HomeKit, the vendor
 and cloud protocols (Tapo, DVR-IP, Nest, Ring...), and the raw HTTP and TCP

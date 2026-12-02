@@ -259,6 +259,7 @@ impl Walker {
                         _ => return Err(invalid("rtsp.local_auth", "true or false")),
                     }
                 }
+                "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
@@ -266,6 +267,17 @@ impl Walker {
         rtsp.tls.warnings("rtsp", &mut self.warnings);
         rtsp_credential(&rtsp)?;
         Ok(rtsp)
+    }
+
+    /// `rtsp.client:`, a map of its own (F13C1).
+    fn rtsp_client(&mut self, value: &Value) -> Result<super::RtspClientSection, ConfigError> {
+        let mut client = super::RtspClientSection::default();
+        for (key, value) in self.entries(mapping(value, "rtsp.client")?, "rtsp.client") {
+            if !super::rtsp_client::key(&mut client, key, value, &format!("rtsp.client.{key}"))? {
+                self.warn_unknown("rtsp.client.", key);
+            }
+        }
+        Ok(client)
     }
 
     fn webrtc(&mut self, value: &Value) -> Result<WebRtcSection, ConfigError> {

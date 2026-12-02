@@ -413,6 +413,7 @@ impl Stream {
                 last_frame_age: None,
                 reads,
                 talk: None,
+                detail: None,
             },
         }
     }
@@ -433,6 +434,7 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         last_frame_age: slot.channel.last_frame().map(|at| at.elapsed()),
         reads: None,
         talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
+        detail: slot.detail(),
     }
 }
 

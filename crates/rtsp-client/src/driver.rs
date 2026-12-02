@@ -2,13 +2,14 @@
 //! the core until the camera fails, stalls, or the run is cancelled.
 
 use std::future::Future;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
 use oxrtc_core::{
-    BoxFuture, CancellationToken, Codec, Frame, MediaKind, ProducerSink, PublishError, Refusals, SourceDriver,
-    SourceError, TrackInfo,
+    BoxFuture, CancellationToken, Codec, Frame, MediaKind, ProducerSink, PublishError, Refusals, SourceDetail,
+    SourceDriver, SourceError, TrackInfo,
 };
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
@@ -19,6 +20,7 @@ use retina::client::{
 use tracing::{debug, warn};
 
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
+use crate::options::MediaFilter;
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
@@ -53,11 +55,28 @@ pub(crate) struct RtspDriver {
     said_unverified: AtomicBool,
     /// What this camera has shown of its TEARDOWN: how long to wait for it.
     stale_wait: StaleWait,
+    /// The camera's address while a session plays (`SourceDriver::detail`).
+    peer: Mutex<Option<SocketAddr>>,
+    /// RTP packets received, and the ones its sequence numbers say were lost,
+    /// on the current session.
+    packets: AtomicU64,
+    lost: AtomicU64,
+}
+
+/// Clears what a session said of itself when it ends, however it ends.
+struct Said<'a>(&'a RtspDriver);
+
+impl Drop for Said<'_> {
+    fn drop(&mut self) {
+        *self.0.peer.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
-        let connector = target.tls.then(|| Arc::new(TlsConnector::new(tls, target.verify, target.stall_timeout)));
+        let connector = target
+            .tls
+            .then(|| Arc::new(TlsConnector::new(tls, target.verify, target.stall_timeout, target.tls_port)));
         Self {
             target,
             label,
@@ -66,7 +85,18 @@ impl RtspDriver {
             connector,
             said_unverified: AtomicBool::new(false),
             stale_wait: StaleWait::default(),
+            peer: Mutex::new(None),
+            packets: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
         }
+    }
+
+    /// A session is playing with the camera at `peer`: counted from zero.
+    fn begin(&self, peer: Option<SocketAddr>) -> Said<'_> {
+        self.packets.store(0, Ordering::Relaxed);
+        self.lost.store(0, Ordering::Relaxed);
+        *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = peer;
+        Said(self)
     }
 
     fn session_options(&self) -> SessionOptions {
@@ -105,7 +135,11 @@ impl RtspDriver {
         if self.connector.is_some() && !self.target.verify && !self.said_unverified.swap(true, Ordering::Relaxed) {
             // Once per source, not per reconnection: a camera with a
             // certificate of its own would fill the log.
-            warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
+            if self.target.scheme == "rtspx" {
+                warn!(source = %self.label, "rtspx: the certificate is never checked");
+            } else {
+                warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
+            }
         }
         let stale = self.group.stale_sessions();
         let mut shortened = false;
@@ -134,9 +168,13 @@ impl RtspDriver {
     async fn handshake(&self, max_frame: usize) -> Result<(Session<Playing>, Vec<Lane>), SourceError> {
         let mut session =
             self.step("DESCRIBE", Session::describe(self.target.url.clone(), self.session_options())).await?;
-        let chosen = choose_streams(session.streams());
+        let chosen = choose_streams(session.streams(), self.target.media);
         if chosen.is_empty() {
-            return Err(SourceError::Protocol("no video or audio stream in a codec oxrtc carries".into()));
+            return Err(SourceError::Protocol(if self.target.media.narrows() {
+                "no stream of the kinds #media asks for in a codec oxrtc carries".into()
+            } else {
+                "no video or audio stream in a codec oxrtc carries".into()
+            }));
         }
         let mut set_up: Vec<Lane> = Vec::with_capacity(chosen.len());
         for (index, codec) in chosen {
@@ -167,6 +205,7 @@ impl RtspDriver {
 
     async fn session(&self, sink: &ProducerSink) -> Result<(), SourceError> {
         let (mut playing, mut lanes) = self.connect(sink.max_frame_bytes()).await?;
+        let _said = self.begin(playing.peer_addr());
         let mut tracks = tracks_of(playing.streams(), &lanes);
         sink.set_tracks(tracks.clone()).map_err(refused)?;
         debug!(source = %self.label, ?tracks, "RTSP session playing");
@@ -189,7 +228,11 @@ impl RtspDriver {
                     debug!(source = %self.label, error = %e, "RTSP session failed");
                     return Err(classify_error(&e));
                 }
-                Some(Ok(PacketItem::Rtp(packet))) => packet,
+                Some(Ok(PacketItem::Rtp(packet))) => {
+                    self.packets.fetch_add(1, Ordering::Relaxed);
+                    self.lost.fetch_add(u64::from(packet.loss()), Ordering::Relaxed);
+                    packet
+                }
                 // Sender reports are retina's to read, for its own timestamps.
                 Some(Ok(_)) => continue,
             };
@@ -239,13 +282,14 @@ fn refused(e: PublishError) -> SourceError {
 }
 
 /// The streams to set up, in SETUP order: the first video stream oxrtc
-/// can carry, then the first such audio stream. Video goes first because
-/// reference cameras mis-route interleaved channels when audio is set up first.
-pub(crate) fn choose_streams(streams: &[Stream]) -> Vec<(usize, Codec)> {
+/// can carry, then the first such audio stream, of the kinds `#media` takes.
+/// Video goes first because reference cameras mis-route interleaved channels
+/// when audio is set up first.
+pub(crate) fn choose_streams(streams: &[Stream], media: MediaFilter) -> Vec<(usize, Codec)> {
     let first = |kind: MediaKind| {
         streams.iter().enumerate().find_map(|(i, s)| stream_codec(s).filter(|c| c.kind() == kind).map(|c| (i, c)))
     };
-    MediaKind::ALL.into_iter().filter_map(first).collect()
+    MediaKind::ALL.into_iter().filter(|kind| media.takes(*kind)).filter_map(first).collect()
 }
 
 /// The core's track list: the set-up streams in SETUP order, with the codec
@@ -260,6 +304,21 @@ fn tracks_of(streams: &[Stream], lanes: &[Lane]) -> Vec<TrackInfo> {
 impl SourceDriver for RtspDriver {
     fn stall_timeout(&self) -> Option<std::time::Duration> {
         Some(self.target.stall_timeout)
+    }
+
+    fn detail(&self) -> Option<SourceDetail> {
+        let peer = (*self.peer.lock().unwrap_or_else(PoisonError::into_inner))?;
+        let transport = self.target.transport.name();
+        Some(SourceDetail {
+            peer: Some(peer.to_string()),
+            // go2rtc's word for it: the protocol, then how its media is carried.
+            protocol: Some(format!("rtsp+{transport}")),
+            transport: Some(transport.to_owned()),
+            packets: self.packets.load(Ordering::Relaxed),
+            lost: self.lost.load(Ordering::Relaxed),
+            // Measured from C2, over UDP.
+            jitter_ms: 0,
+        })
     }
 
     /// A refused attempt is one TCP connection, or one DESCRIBE answered.

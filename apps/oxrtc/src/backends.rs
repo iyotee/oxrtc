@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_late_factory_refuses_until_set_then_delegates() {
-        let late = LateFactory::new(&["rtsp", "rtsps"]);
+        let late = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
         let mut drivers = Drivers::new();
         drivers.register(late.clone());
         let hub = Hub::new(drivers, Limits::default());
@@ -440,6 +440,6 @@ mod tests {
         assert!(late.set(Arc::new(real.clone())));
         assert!(!late.set(Arc::new(real)), "set once");
         assert!(hub.upsert("cam", &["rtsp://127.0.0.1:9/x"]).is_ok());
-        assert_eq!(late.schemes(), ["rtsp", "rtsps"]);
+        assert_eq!(late.schemes(), ["rtsp", "rtsps", "rtspx"]);
     }
 }

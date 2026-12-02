@@ -158,6 +158,11 @@ impl Slot {
         failed(&self.state.borrow())
     }
 
+    /// What its driver says of its connection, bounded.
+    pub(crate) fn detail(&self) -> Option<crate::info::SourceDetail> {
+        self.driver.detail().map(crate::info::SourceDetail::bounded)
+    }
+
     /// The source's speaker, when its driver has one.
     pub(crate) fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
         self.driver.talker()

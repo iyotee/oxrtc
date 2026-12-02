@@ -29,6 +29,11 @@
 
 mod codec;
 mod driver;
+/// Harness of the fuzz target `source_spec` (`fuzz/`) and its property tests.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing;
+mod options;
 mod stale;
 mod target;
 mod tls;
@@ -41,12 +46,13 @@ use oxrtc_core::{FactoryCtx, SourceDriver, SourceFactory, SourceSpec, SpecError}
 use oxrtc_net::Tls;
 
 pub use driver::MAX_RTSP_MESSAGE_BYTES;
+pub use options::ClientTransport;
 pub use oxrtc_core::spec::MAX_TIMEOUT_SECS;
 pub use stale::{MAX_STALE_WAIT, SILENT_STALE_WAIT};
 pub use target::{DEFAULT_RTSP_PORT, DEFAULT_RTSPS_PORT};
 
 use crate::driver::RtspDriver;
-use crate::target::Target;
+use crate::target::{Defaults, Target};
 
 /// The `log` target retina writes under.
 pub const RETINA_LOG_TARGET: &str = "retina";
@@ -66,6 +72,9 @@ pub struct RtspClientConfig {
     /// operating system's, for a source that says `#verify`: a private
     /// authority.
     pub extra_roots: Vec<Vec<u8>>,
+    /// How a source with no `#transport=` is read (the file's
+    /// `rtsp.client.transport`): `tcp`, go2rtc's, and what the owner's cameras need.
+    pub transport: ClientTransport,
 }
 
 impl Default for RtspClientConfig {
@@ -75,6 +84,7 @@ impl Default for RtspClientConfig {
             default_stall_timeout: Duration::from_secs(15),
             user_agent: concat!("oxrtc/", env!("CARGO_PKG_VERSION")).to_owned(),
             extra_roots: Vec::new(),
+            transport: ClientTransport::Tcp,
         }
     }
 }
@@ -114,11 +124,13 @@ fn is_header_value(value: &str) -> bool {
 
 impl SourceFactory for RtspFactory {
     fn schemes(&self) -> &[&'static str] {
-        &["rtsp", "rtsps"]
+        &["rtsp", "rtsps", "rtspx"]
     }
 
     fn build(&self, spec: &SourceSpec, ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
-        match target::parse(spec, &self.config.loopback_ports, self.config.default_stall_timeout)? {
+        let defaults =
+            Defaults { stall_timeout: self.config.default_stall_timeout, transport: self.config.transport };
+        match target::parse(spec, &self.config.loopback_ports, defaults)? {
             Target::Loopback { name, query } => LocalDriver::build(ctx.stream_name(), &name, &query),
             Target::Camera(camera) => {
                 Ok(Arc::new(RtspDriver::new(camera, spec.redacted(), self.config.user_agent.clone(), self.tls.clone())))

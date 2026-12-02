@@ -44,6 +44,46 @@ impl SourceState {
     }
 }
 
+/// Longest text of a [`SourceDetail`] kept, in characters.
+pub const MAX_DETAIL_TEXT: usize = 64;
+
+/// What a source says of its own connection, polled when the stream is
+/// listed: the core knows no protocol, so these are words and counters any
+/// driver may fill in, and a driver that has nothing to say reports none.
+/// Nothing in it may carry a credential (a peer is an address, a protocol and
+/// a transport are fixed names).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceDetail {
+    /// The peer's address as connected (`192.168.1.10:554`).
+    pub peer: Option<String>,
+    /// The protocol and how it is carried, in go2rtc's words (`rtsp+tcp`).
+    pub protocol: Option<String>,
+    /// How the media is carried alone (`tcp`, `udp`).
+    pub transport: Option<String>,
+    /// Media packets received on the current connection.
+    pub packets: u64,
+    /// Media packets the peer sent that never arrived, by their sequence
+    /// numbers, on the current connection.
+    pub lost: u64,
+    /// The interarrival jitter, in milliseconds, when the transport measures it
+    /// (zero otherwise).
+    pub jitter_ms: u64,
+}
+
+impl SourceDetail {
+    /// The same detail with its texts cut to [`MAX_DETAIL_TEXT`] characters
+    /// and any control character replaced by a space: what the hub keeps of
+    /// what a driver reports.
+    pub fn bounded(mut self) -> Self {
+        for text in [&mut self.peer, &mut self.protocol, &mut self.transport] {
+            if let Some(value) = text.as_mut() {
+                *value = value.chars().take(MAX_DETAIL_TEXT).map(|c| if c.is_control() { ' ' } else { c }).collect();
+            }
+        }
+        self
+    }
+}
+
 /// One stream.
 #[derive(Debug, Clone)]
 pub struct StreamSnapshot {
@@ -86,6 +126,10 @@ pub struct SourceSnapshot {
     /// For a source that has a speaker ([`crate::SourceDriver::talker`]),
     /// what it takes and whether a line is open to it.
     pub talk: Option<TalkSourceSnapshot>,
+    /// What the source says of its connection while it runs
+    /// ([`crate::SourceDriver::detail`]); none when it is not connected or
+    /// has nothing to say.
+    pub detail: Option<SourceDetail>,
 }
 
 /// One consumer of a stream.

@@ -11,12 +11,22 @@ use percent_encoding::percent_decode_str;
 use retina::client::Credentials;
 use url::Url;
 
+use crate::options::{self, ClientTransport, MediaFilter, Transport};
+
 /// Port used when an `rtsp://` URL names none (RFC 2326).
 pub const DEFAULT_RTSP_PORT: u16 = 554;
 
 /// Port used when an `rtsps://` URL names none (IANA's `rtsps`, which is also
 /// the one openIVR's TLS policy probes).
 pub const DEFAULT_RTSPS_PORT: u16 = 322;
+
+/// What a source that names nothing gets: the file's `rtsp.client` keys and
+/// the factory's stall timeout.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Defaults {
+    pub(crate) stall_timeout: Duration,
+    pub(crate) transport: ClientTransport,
+}
 
 /// Where a source points.
 pub(crate) enum Target {
@@ -39,10 +49,19 @@ pub(crate) struct CameraTarget {
     pub(crate) creds: Option<Credentials>,
     /// No frame for this long ends the run with `Stalled`.
     pub(crate) stall_timeout: Duration,
-    /// `rtsps://`: RTSP over TLS.
+    /// `rtsps://` and `rtspx://`: RTSP over TLS.
     pub(crate) tls: bool,
     /// `#verify`: an `rtsps` camera's certificate is checked (D20).
     pub(crate) verify: bool,
+    /// The port a TLS URL that names none dials: 322 for `rtsps` (D20), 554
+    /// for `rtspx`, as go2rtc's.
+    pub(crate) tls_port: u16,
+    /// The scheme the source was written with (a warning names it).
+    pub(crate) scheme: &'static str,
+    /// How the media reaches us (`#transport`, else the file's default).
+    pub(crate) transport: Transport,
+    /// The kinds of media set up (`#media`).
+    pub(crate) media: MediaFilter,
 }
 
 impl fmt::Debug for CameraTarget {
@@ -55,6 +74,10 @@ impl fmt::Debug for CameraTarget {
             .field("stall_timeout", &self.stall_timeout)
             .field("tls", &self.tls)
             .field("verify", &self.verify)
+            .field("tls_port", &self.tls_port)
+            .field("scheme", &self.scheme)
+            .field("transport", &self.transport)
+            .field("media", &self.media)
             .finish()
     }
 }
@@ -79,25 +102,31 @@ fn decode(part: &str, what: &str) -> Result<String, SpecError> {
 /// Whether the certificate of an `rtsps` camera is checked: only with
 /// `#verify` (D20). `#insecure`, the flag go2rtc's and this server's `https`
 /// sources use for "check nothing", is what an `rtsps` source already does, so
-/// it is accepted and changes nothing; both at once say two things.
-fn verification(spec: &SourceSpec, tls: bool) -> Result<bool, SpecError> {
+/// it is accepted and changes nothing; both at once say two things. An
+/// `rtspx` source never checks it, as go2rtc's, so `#verify` has no meaning there.
+fn verification(spec: &SourceSpec, scheme: &str) -> Result<bool, SpecError> {
     let (verify, insecure) = (spec.flag("verify"), spec.flag("insecure"));
     if verify && insecure {
         return Err(invalid("#verify and #insecure contradict each other"));
     }
-    if verify && !tls {
+    if verify && scheme == "rtspx" {
+        return Err(invalid("#verify is for rtsps:// sources: rtspx:// never checks the certificate"));
+    }
+    if verify && scheme != "rtsps" {
         return Err(invalid("#verify is for rtsps:// sources"));
     }
     Ok(verify)
 }
 
-/// Classifies `spec` (scheme `rtsp` or `rtsps`).
-pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], default_stall: Duration) -> Result<Target, SpecError> {
+/// Classifies `spec` (scheme `rtsp`, `rtsps` or `rtspx`).
+pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Defaults) -> Result<Target, SpecError> {
     // The url crate's messages never quote the input, so they cannot leak a password.
     let mut url = Url::parse(spec.base()).map_err(|e| invalid(format!("not a URL: {e}")))?;
-    let tls = match url.scheme() {
-        "rtsp" => false,
-        "rtsps" => true,
+    let (tls, scheme, tls_port) = match url.scheme() {
+        "rtsp" => (false, "rtsp", DEFAULT_RTSP_PORT),
+        "rtsps" => (true, "rtsps", DEFAULT_RTSPS_PORT),
+        // go2rtc's: TLS that is never verified, on 554 when no port is named.
+        "rtspx" => (true, "rtspx", DEFAULT_RTSP_PORT),
         other => return Err(invalid(format!("scheme {other:?} is not RTSP"))),
     };
     let host = url.host_str().filter(|h| !h.is_empty()).ok_or_else(|| invalid("the URL has no host"))?;
@@ -107,8 +136,11 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], default_stall: Du
         let query = url.query().unwrap_or_default().to_owned();
         return Ok(Target::Loopback { name, query });
     }
-    let stall_timeout = spec.timeout(default_stall)?;
-    let verify = verification(spec, tls)?;
+    let stall_timeout = spec.timeout(defaults.stall_timeout)?;
+    let verify = verification(spec, scheme)?;
+    let transport = options::transport(spec, defaults.transport)?;
+    let media = options::media(spec)?;
+    options::backchannel(spec)?;
     let creds = if url.username().is_empty() && url.password().is_none() {
         None
     } else {
@@ -124,7 +156,12 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], default_stall: Du
         url.set_password(None).map_err(|()| invalid("cannot remove the password from the URL"))?;
         Some(Credentials { username, password })
     };
-    Ok(Target::Camera(CameraTarget { url, creds, stall_timeout, tls, verify }))
+    if scheme == "rtspx" {
+        // go2rtc asks for TLS under the name rtsps once connected: the request
+        // line, and a camera's own check of it, say rtsps.
+        url.set_scheme("rtsps").map_err(|()| invalid("cannot name the TLS scheme in the URL"))?;
+    }
+    Ok(Target::Camera(CameraTarget { url, creds, stall_timeout, tls, verify, tls_port, scheme, transport, media }))
 }
 
 #[cfg(test)]
@@ -135,7 +172,7 @@ mod tests {
     const DEFAULT: Duration = Duration::from_secs(15);
 
     fn target(raw: &str) -> Result<Target, SpecError> {
-        parse(&SourceSpec::parse(raw).unwrap(), PORTS, DEFAULT)
+        parse(&SourceSpec::parse(raw).unwrap(), PORTS, Defaults { stall_timeout: DEFAULT, transport: ClientTransport::Tcp })
     }
 
     fn camera(raw: &str) -> CameraTarget {
@@ -274,6 +311,38 @@ mod tests {
         for bad in ["rtsps://cam/x#verify#insecure", "rtsp://cam/x#verify"] {
             assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad}");
         }
+    }
+
+    #[test]
+    fn rtspx_is_tls_that_is_never_checked_and_dials_554_as_go2rtc_does() {
+        let c = camera("rtspx://admin:pw@cam/live?x=1#timeout=5");
+        assert!(c.tls && !c.verify, "{c:?}");
+        assert_eq!((c.tls_port, c.scheme), (554, "rtspx"));
+        // Once connected go2rtc names the scheme rtsps: so does the request line.
+        assert_eq!(c.url.as_str(), "rtsps://cam/live?x=1");
+        let secure = camera("rtsps://cam/live");
+        assert_eq!((secure.tls_port, secure.scheme), (322, "rtsps"));
+        assert_eq!(camera("rtsp://cam/live").scheme, "rtsp");
+        assert_eq!(camera("rtspx://cam:8322/live").url.port(), Some(8322));
+        assert!(camera("rtspx://cam/x#insecure").tls);
+        for bad in ["rtspx://cam/x#verify", "rtspx://cam/x#verify=1#insecure"] {
+            assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad}");
+        }
+        // Not our own relay, whatever the host and port.
+        assert!(matches!(target("rtspx://127.0.0.1:8554/cam"), Ok(Target::Camera(_))));
+    }
+
+    #[test]
+    fn the_options_that_say_how_it_is_read_are_parsed_with_the_url() {
+        let c = camera("rtsp://cam/x#transport=tcp#media=video#backchannel=0");
+        assert_eq!(c.transport.name(), "tcp");
+        assert!(c.media.narrows());
+        assert!(!camera("rtsp://cam/x").media.narrows());
+        assert!(matches!(target("rtsp://cam/x#transport=udp"), Err(SpecError::Unsupported(_))));
+        assert!(matches!(target("rtsp://cam/x#backchannel=1"), Err(SpecError::Unsupported(_))));
+        assert!(matches!(target("rtsp://cam/x#media=text"), Err(SpecError::Invalid(_))));
+        // A loopback relay takes none of it: the stream it names has its own.
+        assert!(matches!(target("rtsp://127.0.0.1:8554/cam#transport=udp"), Ok(Target::Loopback { .. })));
     }
 
     #[test]

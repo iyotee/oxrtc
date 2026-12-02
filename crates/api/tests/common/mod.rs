@@ -58,6 +58,8 @@ pub struct Script {
     /// camera that stalled (its frames lost on the network), the frames
     /// after it that much later.
     pub stall: Option<(usize, Duration)>,
+    /// What the source says of its connection (peer, protocol, counters).
+    pub detail: Option<oxrtc_core::SourceDetail>,
 }
 
 impl Script {
@@ -74,6 +76,7 @@ impl Script {
             retrack: None,
             keyframe_every: 10,
             stall: None,
+            detail: None,
         }
     }
 
@@ -92,6 +95,10 @@ struct FakeDriver(Script);
 impl SourceDriver for FakeDriver {
     fn declared(&self) -> Option<Declared> {
         self.0.declared.clone()
+    }
+
+    fn detail(&self) -> Option<oxrtc_core::SourceDetail> {
+        self.0.detail.clone()
     }
 
     fn run(

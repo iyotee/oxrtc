@@ -22,8 +22,6 @@ use tokio::net::TcpStream;
 use tokio::time::Instant;
 use url::{Host, Url};
 
-use crate::target::DEFAULT_RTSPS_PORT;
-
 /// The share of a source's stall timeout the connection (TCP and TLS together)
 /// may take: the rest is left to the session's own bound, so that a camera
 /// that stops answering in the middle of the handshake is reported as that,
@@ -37,11 +35,13 @@ pub(crate) struct TlsConnector {
     verify: bool,
     /// Bound on connecting and handshaking.
     budget: Duration,
+    /// The port a URL that names none dials: `rtsps`'s 322 (D20), `rtspx`'s 554.
+    default_port: u16,
 }
 
 impl TlsConnector {
-    pub(crate) fn new(tls: Arc<Tls>, verify: bool, stall_timeout: Duration) -> Self {
-        Self { tls, verify, budget: stall_timeout * CONNECT_SHARE_PERCENT / 100 }
+    pub(crate) fn new(tls: Arc<Tls>, verify: bool, stall_timeout: Duration, default_port: u16) -> Self {
+        Self { tls, verify, budget: stall_timeout * CONNECT_SHARE_PERCENT / 100, default_port }
     }
 
     async fn open(&self, url: &Url) -> Result<ConnectedStream, String> {
@@ -50,7 +50,7 @@ impl TlsConnector {
             Host::Ipv4(addr) => addr.to_string(),
             Host::Ipv6(addr) => addr.to_string(),
         };
-        let port = port_of(url);
+        let port = port_of(url, self.default_port);
         let started = Instant::now();
         let tcp = oxrtc_net::connect(&host, port, self.budget).await?;
         // RTSP is small requests and answers: do not wait to merge them.
@@ -104,9 +104,9 @@ impl AsyncWrite for Secured {
     }
 }
 
-/// The port the URL names, else RTSPS's own.
-fn port_of(url: &Url) -> u16 {
-    url.port().unwrap_or(DEFAULT_RTSPS_PORT)
+/// The port the URL names, else the scheme's own.
+fn port_of(url: &Url, default: u16) -> u16 {
+    url.port().unwrap_or(default)
 }
 
 #[cfg(test)]
@@ -114,9 +114,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_rtsps_url_with_no_port_is_on_322() {
-        assert_eq!(port_of(&Url::parse("rtsps://cam/live").unwrap()), 322);
-        assert_eq!(port_of(&Url::parse("rtsps://cam:8322/live").unwrap()), 8322);
-        assert_eq!(port_of(&Url::parse("rtsps://[::1]/live").unwrap()), 322);
+    fn a_tls_url_with_no_port_is_on_its_schemes_own() {
+        use crate::target::{DEFAULT_RTSP_PORT, DEFAULT_RTSPS_PORT};
+        let port = |raw: &str, default| port_of(&Url::parse(raw).unwrap(), default);
+        assert_eq!(port("rtsps://cam/live", DEFAULT_RTSPS_PORT), 322);
+        assert_eq!(port("rtsps://cam:8322/live", DEFAULT_RTSPS_PORT), 8322);
+        assert_eq!(port("rtsps://[::1]/live", DEFAULT_RTSPS_PORT), 322);
+        // rtspx, which go2rtc dials on 554.
+        assert_eq!(port("rtsps://cam/live", DEFAULT_RTSP_PORT), 554);
+        assert_eq!(port("rtsps://cam:8322/live", DEFAULT_RTSP_PORT), 8322);
     }
 }

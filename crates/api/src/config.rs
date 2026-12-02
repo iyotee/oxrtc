@@ -17,6 +17,7 @@ mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
+mod rtsp_client;
 mod talk;
 mod yaml;
 
@@ -26,6 +27,7 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 
 /// Largest configuration file accepted.
@@ -236,6 +238,9 @@ pub struct RtspSection {
     /// `rtsp.trusted_proxies` (MediaMTX's `rtspTrustedProxies`, D62): the
     /// peers that write a PROXY protocol header naming the client first.
     pub trusted_proxies: oxrtc_net::TrustedProxies,
+    /// `rtsp.client:` (oxrtc only, F13C1): what a camera source does when
+    /// its URL says nothing.
+    pub client: RtspClientSection,
 }
 
 impl Default for RtspSection {
@@ -249,6 +254,7 @@ impl Default for RtspSection {
             queue: QueueLimits::default(),
             tls: TlsSettings::default(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
+            client: RtspClientSection::default(),
         }
     }
 }
@@ -264,6 +270,7 @@ impl fmt::Debug for RtspSection {
             .field("queue", &self.queue)
             .field("tls", &self.tls)
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("client", &self.client)
             .finish()
     }
 }

@@ -43,7 +43,9 @@ it; reopened on the first request).
 | Source | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | RTSP over TCP, Digest/Basic | yes | yes | done | - |
-| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes | done (`#verify`, `#insecure`); `rtspx` alias | M6 |
+| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes | done (`#verify`, `#insecure`, `rtspx://` since F13C1, D74) | M6 |
+| RTSP client options: `#transport`, `#media`, `#backchannel=0`, a file default `rtsp.client.transport` | `transport`, `media`, `backchannel` fragments | `rtspTransport` per path | done as options (F13C1, D74): `tcp`, `#media`, `#backchannel=0` play, the other transports are refused naming the step that brings them (F13C2-C4, F13T2) | F13 |
+| What a source says of itself: protocol, peer address, transport, packet and loss counters in `/api/streams` | `protocol`, `remote_addr` on a producer | the API's `/v3/rtspconns` and `/v3/rtspsessions` (a server's, not a source's) | done (F13C1, D74): `protocol`, `remote_addr`, and oxrtc's `transport`, `rtp_packets`, `rtp_lost`, `jitter_ms` | F13 |
 | RTSP over UDP, UDP multicast | no (TCP only) | yes | no | M6 |
 | RTSP tunnelled (WebSocket, HTTP) | WebSocket | WebSocket, HTTP | no | M6 |
 | RTSP backchannel (two-way audio, ONVIF Profile T) | yes | no | no | M6 |

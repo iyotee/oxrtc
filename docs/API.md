@@ -140,7 +140,7 @@ go2rtc publishes its own on its web site; its server answers `404` here.
 ### `GET /api/schemes`
 
 The schemes a source may have here, sorted: `200`
-`["ffmpeg", "http", "https", "rtsp", "rtsps", "stream"]`. Home Assistant
+`["ffmpeg", "http", "https", "rtsp", "rtsps", "rtspx", "stream"]`. Home Assistant
 hands a camera over only when its source's scheme is listed.
 
 ### `GET /api/log`
@@ -245,14 +245,17 @@ first opened for those media and answered once its tracks are known (5 s at
 most), `500 streams: <reason>` when no source gives them.
 
 `StreamInfo` is go2rtc's, every source a `producer` (its redacted `url`
-alone until it connects, then `format_name`, `medias`, `receivers`,
-`bytes_recv`), every reader a `consumer` (`format_name`: `webrtc/whep`,
+alone until it connects, then `format_name`, `protocol` and
+`remote_addr` (a source that says them, as go2rtc's: `rtsp+tcp`,
+`192.168.1.10:554`), `medias`, `receivers`, `bytes_recv`), every reader a `consumer` (`format_name`: `webrtc/whep`,
 `mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
 `probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
 and `dropped`, and a `sources` list with **every** source, running or not,
 its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
-`bytes`, `rejected`, `demand`; a source the server runs for the stream (its
+`bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
+`rtp_packets`, `rtp_lost` (by sequence numbers) and `jitter_ms` (0 until the
+UDP transport measures it), none of which carries a credential; a source the server runs for the stream (its
 Motion JPEG transcode) is marked `derived: true`. go2rtc shows a source that
 keeps failing as nothing at all.
 

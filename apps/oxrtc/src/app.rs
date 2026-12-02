@@ -11,7 +11,7 @@ use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
 use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
-use oxrtc_rtsp_client::{RtspClientConfig, RtspFactory};
+use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{ReadAuth, RtspServer, RtspServerConfig};
 use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
@@ -253,7 +253,7 @@ impl App {
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
-        let rtsp_factory = LateFactory::new(&["rtsp", "rtsps"]);
+        let rtsp_factory = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
         let ffmpeg_factory = LateFactory::new(&["ffmpeg"]);
         let mut drivers = Drivers::new();
         drivers.register(rtsp_factory.clone());
@@ -317,7 +317,11 @@ impl App {
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
-        let rtsp_client = RtspClientConfig { loopback_ports: vec![addrs.rtsp.port()], ..RtspClientConfig::default() };
+        let rtsp_client = RtspClientConfig {
+            loopback_ports: vec![addrs.rtsp.port()],
+            transport: ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default(),
+            ..RtspClientConfig::default()
+        };
         let ffmpeg_defaults = FfmpegConfig::default();
         let bin = ffmpeg_bin(config.ffmpeg.bin.as_deref(), ffmpeg_env);
         let confine = crate::confine::ffmpeg(&bin, config.ffmpeg.max_memory_mib).await;

@@ -30,6 +30,20 @@ struct SourceInfo {
     /// An alias's stream: the fields above are then the source it reads there.
     #[serde(skip_serializing_if = "Option::is_none")]
     reads: Option<String>,
+    /// How the media is carried (`tcp`, `udp`), once the source is connected
+    /// and says (oxrtc only; `protocol` of the producer has go2rtc's words).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<String>,
+    /// Media packets received on the current connection, the ones lost by
+    /// their sequence numbers, and the interarrival jitter in milliseconds
+    /// (oxrtc only; written with `transport`, the jitter 0 where the transport
+    /// does not measure it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_packets: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_lost: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jitter_ms: Option<u64>,
     /// A source this server runs for the stream, not one of its own: the
     /// Motion JPEG transcode of a stream with no JPEG (D46). A client that
     /// sets the stream again from its listing (the web interface's editor)
@@ -48,6 +62,13 @@ struct Producer {
     /// The scheme of the source (oxrtc's; go2rtc names the protocol it read).
     #[serde(skip_serializing_if = "Option::is_none")]
     format_name: Option<String>,
+    /// The protocol and how it is carried, go2rtc's own words (`rtsp+tcp`),
+    /// from what the source says of its connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<String>,
+    /// The peer's address as connected, go2rtc's `remote_addr`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_addr: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     medias: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -183,6 +204,8 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
                 return Producer {
                     url: s.url.clone(),
                     format_name: None,
+                    protocol: None,
+                    remote_addr: None,
                     medias: Vec::new(),
                     receivers: Vec::new(),
                     bytes_recv: None,
@@ -191,6 +214,8 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             Producer {
                 url: s.url.clone(),
                 format_name: s.url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()),
+                protocol: s.detail.as_ref().and_then(|d| d.protocol.clone()),
+                remote_addr: s.detail.as_ref().and_then(|d| d.peer.clone()),
                 medias: s.tracks.iter().map(producer_media).collect(),
                 receivers: s
                     .tracks
@@ -238,6 +263,10 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rejected: s.rejected,
             demand: s.demand,
             reads: s.reads.clone(),
+            transport: s.detail.as_ref().and_then(|d| d.transport.clone()),
+            rtp_packets: s.detail.as_ref().map(|d| d.packets),
+            rtp_lost: s.detail.as_ref().map(|d| d.lost),
+            jitter_ms: s.detail.as_ref().map(|d| d.jitter_ms),
             derived: index >= own,
         })
         .collect();

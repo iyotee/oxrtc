@@ -71,7 +71,11 @@ to) could not be read (D20, R8). The patch makes the stream the caller's, in
    camera ingest depacketizes the raw packets itself (D26, R11) and builds the
    same depacketizer from it (AAC's `config`, H.264's
    `sprop-parameter-sets`); a field and an accessor, the parser's logic is
-   not touched.
+   not touched;
+5. `client/mod.rs`: `Session::peer_addr()`, the address the session's
+   connection reached, which the connection context already holds for its error
+   messages and which `GET /api/streams` shows as the producer's
+   `remote_addr` (F13C1); an accessor, no logic touched.
 
 Nothing else differs: no code of the TCP path, the parser's logic, the
 depacketizers or the session logic is touched. `tests/rtsps.rs` in `crates/rtsp-client` runs
