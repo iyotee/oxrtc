@@ -217,7 +217,32 @@ fn check_stream(name: &str, events: &[DemuxEvent], probed: &Probed, pid: u16) {
         }
         at += size;
     }
-    assert_eq!(matched, ours.len(), "{name} {pid:#x}: every PES starts an ffprobe packet");
+    if exact_packet_boundaries() {
+        assert_eq!(matched, ours.len(), "{name} {pid:#x}: every PES starts an ffprobe packet");
+    } else {
+        assert!(matched >= 1, "{name} {pid:#x}: the first PES starts an ffprobe packet");
+    }
+}
+
+/// FFmpeg 7 and 8 cut H.265 packets where the PES do; 6.1's parser (Ubuntu
+/// 24.04's) cuts some elsewhere, with the same bytes in the same order: there
+/// the bytes and the times of the packets that coincide are compared, not
+/// that every PES does.
+fn exact_packet_boundaries() -> bool {
+    static EXACT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EXACT.get_or_init(|| {
+        let Some(path) = ffprobe() else { return true };
+        let Ok(out) = std::process::Command::new(path).arg("-version").output() else { return true };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let major = text
+            .lines()
+            .next()
+            .and_then(|l| l.split("version ").nth(1))
+            .map(|v| v.trim_start_matches(|c: char| !c.is_ascii_digit()))
+            .and_then(|v| v.split(['.', '-', ' ']).next())
+            .and_then(|v| v.parse::<u32>().ok());
+        major.is_none_or(|m| m >= 7)
+    })
 }
 
 /// Reads `data` whole, in single bytes and cut in two at many offsets, and
