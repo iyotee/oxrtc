@@ -1309,8 +1309,16 @@ Where the servers listen beyond a plain port, and who a peer really is.
   (plain and RTSPS). A peer that is not a trusted proxy takes its per-address
   slot at accept; a trusted one is counted in the total, writes a PROXY
   protocol header within 5 s, and takes the slot of the client it names; then
-  a TLS listener handshakes within 10 s; then the connection (`conn.rs`, now
-  generic over the stream) is the same for both.
+  a TLS listener handshakes within 10 s; then the connection (`conn.rs`,
+  generic over the stream: `serve` takes any `AsyncRead + AsyncWrite` and a
+  `PeerInfo` of `peer.rs` - the client's address, the address it reached,
+  what carried it (TCP, TLS, later a WebSocket or an HTTP tunnel) and whether
+  that is encrypted - so a wrapper of the socket touches no session) is the
+  same for both. `transport.rs` reads a `SETUP`'s `Transport` header whole into
+  typed offers (its own parser, D78), takes the first offer in the client's
+  order that `rtsp.transports` lists and the server runs, and writes the
+  answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
+  refuse a track set up twice and channels that overlap.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

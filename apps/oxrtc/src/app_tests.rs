@@ -26,6 +26,14 @@ webrtc:
 }
 
 #[test]
+fn the_rtsp_transports_reach_the_rtsp_server() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    assert_eq!(rtsp_config(&Config::default(), addr).transports, vec![LowerTransport::Tcp]);
+    let (configured, _) = oxrtc_api::config::parse("rtsp:\n  transports: [tcp]\n").unwrap();
+    assert_eq!(rtsp_config(&configured, addr).transports, vec![LowerTransport::Tcp]);
+}
+
+#[test]
 fn lip_sync_and_the_sound_bound_reach_the_webrtc_server() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let unset = webrtc_config(&Config::default(), addr).playout;

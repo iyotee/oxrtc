@@ -211,6 +211,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.password", None),
         ("rtsp.local_auth", s(&rtsp.local_auth)),
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
+        ("rtsp.transports", s(&rtsp.transports)),
         ("rtsp.queue_max_mib", s(&(limits.recorder_queue.max_bytes / MIB))),
         ("rtsp.queue_max_seconds", s(&limits.recorder_queue.max_age.as_secs())),
         ("webrtc.listen", s(&config::DEFAULT_WEBRTC_LISTEN)),

@@ -9,17 +9,18 @@ use rtsp_types::headers::{SESSION, TRANSPORT};
 use tokio::time::Instant;
 
 use crate::Shared;
-use crate::conn::{Reply, Req, interleaved, is_loopback, target};
+use crate::conn::{Reply, Req, is_loopback, target};
 use crate::publish::{Claim, PUBLISH_PREFIX};
 use crate::sdp::{Announced, parse_announce};
+use crate::transport::{self, LowerTransport, Role};
 use crate::wire::reply;
 use oxrtc_depacketize::{Depacketized, TrackDepacketizer};
 
 struct Track {
     announced: Announced,
     depacketizer: TrackDepacketizer,
-    /// Interleaved RTP channel, once set up.
-    channel: Option<u8>,
+    /// Interleaved RTP and RTCP channels, once set up.
+    channels: Option<(u8, u8)>,
 }
 
 /// A publishing session.
@@ -62,7 +63,7 @@ impl Recorder {
                 let depacketizer =
                     TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, limits.max_frame_bytes)
                         .ok()?;
-                Some(Track { announced, depacketizer, channel: None })
+                Some(Track { announced, depacketizer, channels: None })
             })
             .collect();
         if tracks.is_empty() {
@@ -98,29 +99,39 @@ impl Recorder {
                 .as_deref()
                 .is_some_and(|c| !c.is_empty() && (uri == c || uri.ends_with(&format!("/{c}"))))
         });
-        by_control.or_else(|| self.tracks.iter().position(|t| t.channel.is_none()))
+        by_control.or_else(|| self.tracks.iter().position(|t| t.channels.is_none()))
     }
 
-    pub(crate) fn setup(&mut self, request: &Req, session: &str) -> Reply {
+    pub(crate) fn setup(&mut self, request: &Req, session: &str, allowed: &[LowerTransport]) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
         if self.recording {
             return fail(StatusCode::MethodNotValidInThisState);
         }
-        let Some(transport) = interleaved(request) else { return fail(StatusCode::UnsupportedTransport) };
+        let offers = match transport::offers(request) {
+            Ok(Some(offers)) => offers,
+            Ok(None) => return fail(StatusCode::UnsupportedTransport),
+            Err(bad) => {
+                tracing::debug!(why = bad.why(), "rtsp: publisher SETUP refused");
+                return fail(StatusCode::BadRequest);
+            }
+        };
+        let Some(offer) = transport::choose(&offers, allowed, Role::Publisher) else {
+            return fail(StatusCode::UnsupportedTransport);
+        };
         let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
         let Some(index) = self.find(&uri) else { return fail(StatusCode::NotFound) };
-        let channels = transport.channels.unwrap_or_else(|| {
-            let rtp = u8::try_from(self.published.len() * 2).unwrap_or(0);
-            (rtp, rtp.wrapping_add(1))
-        });
-        if self.tracks.iter().enumerate().any(|(i, t)| i != index && t.channel == Some(channels.0)) {
+        // A track is set up once.
+        if self.tracks.get(index).is_some_and(|t| t.channels.is_some()) {
             return fail(StatusCode::BadRequest);
         }
+        let taken: Vec<(u8, u8)> = self.tracks.iter().filter_map(|t| t.channels).collect();
+        let Some(channels) = transport::assign_channels(offer.channels, &taken) else {
+            return fail(StatusCode::BadRequest);
+        };
         let Some(track) = self.tracks.get_mut(index) else { return fail(StatusCode::NotFound) };
-        if track.channel.replace(channels.0).is_none() {
-            self.published.push(index);
-        }
-        let header = format!("RTP/AVP/TCP;unicast;interleaved={}-{};mode=record", channels.0, channels.1);
+        track.channels = Some(channels);
+        self.published.push(index);
+        let header = transport::tcp_answer(channels, None, Role::Publisher);
         reply(request, StatusCode::Ok).header(TRANSPORT, header).header(SESSION, session).build(Vec::new())
     }
 
@@ -149,8 +160,10 @@ impl Recorder {
         if !self.recording {
             return;
         }
-        let Some(position) =
-            self.published.iter().position(|&i| self.tracks.get(i).and_then(|t| t.channel) == Some(channel))
+        let Some(position) = self
+            .published
+            .iter()
+            .position(|&i| self.tracks.get(i).and_then(|t| t.channels).map(|c| c.0) == Some(channel))
         else {
             return;
         };

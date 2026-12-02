@@ -5660,3 +5660,88 @@ process cap; the fuzz target `play_input` and its proptest twin.
 Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
+
+
+## D78 - An RTSP session's transport is read whole and chosen from `rtsp.transports`; the connection is generic over its stream (2026-12-02)
+
+The RTSP server answered `461` to anything but TCP and found the TCP offer with
+`rtsp-types`' reader, which takes the first TCP offer and looks at nothing else.
+F13 (RTSP in full) adds UDP, multicast, tunnels and SRTP on this server in
+steps; each of them needs the same two things first: a connection that does not
+know what carries it, and a Transport header read and answered by the server
+itself. This is F13S1.
+
+**Measured on 2026-12-02** (a raw client against each binary, FFmpeg 8.0.1
+publishing into MediaMTX over TCP, go2rtc serving `ffmpeg:virtual`):
+
+| SETUP offer | go2rtc 1.9.15 | MediaMTX 1.21.3, `rtspTransports: [tcp]` | MediaMTX `[udp, multicast, tcp]` | oxrtc |
+|---|---|---|---|---|
+| UDP, then TCP `interleaved=4-5` | `461` (only the first offer is read) | `200`, TCP 4-5 | `200`, UDP | `200`, TCP 4-5 |
+| UDP alone, multicast alone | `461` | `461` | `200` (UDP, group 224.1.0.x) | `461` |
+| TCP, then UDP | `200` | `200` | `200` TCP | `200` |
+| nine offers, a TCP one last | `461` | `200` (no limit) | `200`, UDP | `400` (eight at most) |
+| `interleaved=0-256`, `3-3` | `200`, answered `0-1` | `400` | `400` | `400` |
+| `interleaved=255` | `200`, `0-1` | `200`, answered `255-256` (no such channel) | same | `400` |
+| `destination=`, `source=`, `ttl=`, `ssrc=` in a TCP offer | not echoed (and the numbers asked for are ignored: always `0-1`) | not echoed | not echoed | not echoed |
+| `mode=record` from a reader | `200` | `400` | `400` | `461` |
+| a track set up twice | `200` | `400` | `400` | `400` |
+| a second track on channels of the first | (one track) | the connection ends | the connection ends | `400`, the connection goes on |
+| SRTP (`RTP/SAVP/TCP`) | `461` | `461` | `461` | `461` (until F13T6) |
+
+go2rtc always answers `interleaved=0-1` and so cannot serve two tracks to a
+client that names its own channels, and has no `ssrc`. gortsplib (MediaMTX)
+takes the first offer in the client's order that `rtspTransports` lists. A client that lists UDP first and TCP second (RFC 2326 allows a list) needs the
+second to be read: oxrtc and MediaMTX answer it, go2rtc does not (FFmpeg offers
+one transport at a time and asks again after a \`461\`, so it works with all three).
+
+**What oxrtc does.**
+
+1. `conn::serve` is generic over any `AsyncRead + AsyncWrite + Unpin + Send` and
+   takes a `PeerInfo` (`peer.rs`): the client's address, the address it reached,
+   what carried it (`Via`: TCP, TLS; a WebSocket and an HTTP tunnel are added by
+   F13T3) and whether that is encrypted. RTSPS (D62) already was a second
+   caller; the PROXY protocol (F13S8) and the tunnels wrap the socket without
+   a session knowing. The limits stay at accept (D9).
+2. `transport.rs` reads the whole `Transport` header (RFC 2326 12.39) with its own
+   parser into typed offers - lower transport, profile (`AVP`, `SAVP`, other),
+   `interleaved`, `client_port`, `server_port`, `destination`, `source`, `ttl`,
+   `ssrc`, `mode` - and takes the first offer in the client's order that
+   `rtsp.transports` lists, that the server runs, whose profile is plain `AVP` and
+   whose mode is the session's (a reader does not `RECORD`, a publisher does not
+   `PLAY`); `461` when none is. Not `rtsp-types`' reader: it indexes and asserts
+   on a lone quote in `mode=` and `dest_addr=`, which stopped the connection's
+   task (found by the new fuzz harness before any commit; `400` now).
+3. The answer is written from numbers the server chose (the channels, the SSRC,
+   `mode`). Nothing the client wrote is echoed, so there is no header injection
+   and a `destination=` can never aim a stream at a third host.
+4. Bounds: 512 bytes and 8 offers (`400`), a control byte (`400`), `interleaved`
+   that is no pair of channels (the same twice, backwards, over 255, a lone 255)
+   and ports that are no pair (zero, backwards, a lone 65535) are `400`; a track
+   set up twice and channels that overlap another track's are `400` (the
+   connection goes on, where MediaMTX ends it); a track that names no channels
+   is given the lowest free pair.
+5. `rtsp.transports` (MediaMTX's `rtspTransports`; go2rtc has no such key), a list
+   of `tcp`, `udp`, `multicast`; default `[tcp]` while the owner's question Q1 of
+   the plan (MediaMTX serves all three by default) is open. `udp` and
+   `multicast` are refused at the start naming the step that makes them run
+   (F13S2, F13S4), so that a file never runs with a transport silently missing.
+
+**Why the same or better than both.** The same offers are taken in the same
+order as MediaMTX's, and all of go2rtc's (TCP, interleaved) still are; better
+than go2rtc: the channels the client names are the ones answered, an SSRC is
+given, the list is read whole; better than MediaMTX: no channel 256, a second
+track on a taken channel is a `400` that does not end the connection, a header
+that cannot be an attack (bounded, nothing echoed, a quote that cannot stop a task).
+
+**Proof.** `tests/transport.rs` (nine tests, each bound at its edge: 8 and 9
+offers, 512 and 513 bytes, 254-255, 0-256, 255, 3-3, 5-4, ports, a track twice,
+overlapping channels, hostile values echoed nowhere), a publisher's side in
+`tests/publish.rs`, FFmpeg 8.0.1 with `-rtsp_transport udp` (refused `461`) and
+with its default order (UDP refused, TCP read), go2rtc 1.9.15 and MediaMTX 1.21.3
+(`rtspTransport: tcp` and `automatic`, UDP first) as RTSP clients of this
+server (`tests/transport_clients.rs`), the fuzz harness `transport_header` with
+its target and proptest twins, and the unchanged `protocol.rs`, `ffmpeg.rs`,
+`auth.rs`, `publish.rs`, `openivr_readers.rs`.
+
+Changes if: the owner answers Q1 with MediaMTX's default (all three, always); a
+client is found that offers more than 8 transports.

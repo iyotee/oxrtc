@@ -14,12 +14,13 @@ use rtsp_types::headers::{CONTENT_BASE, CONTENT_TYPE, RANGE, RTP_INFO, SESSION, 
 use tokio::time::Instant;
 
 use crate::Shared;
-use crate::conn::{Reply, Req, interleaved, target};
+use crate::conn::{Reply, Req, target};
 use crate::outbox::Outbox;
 use crate::pace::{pace_wait, pace_within, reads_for_a_transcode};
 use crate::packetize::{Packetizer, payload_type};
 use crate::publish::PUBLISH_PREFIX;
 use crate::sdp::describe;
+use crate::transport::{self, LowerTransport, Role};
 use crate::wire::reply;
 
 /// Longest wait for a stream's tracks on `DESCRIBE`.
@@ -211,12 +212,19 @@ impl Reader {
         self.sub.recv().await
     }
 
-    pub(crate) fn setup(&mut self, request: &Req, session: &str) -> Reply {
+    pub(crate) fn setup(&mut self, request: &Req, session: &str, allowed: &[LowerTransport]) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
-        let Some(transport) = interleaved(request) else { return fail(StatusCode::UnsupportedTransport) };
-        if transport.record {
+        let offers = match transport::offers(request) {
+            Ok(Some(offers)) => offers,
+            Ok(None) => return fail(StatusCode::UnsupportedTransport),
+            Err(bad) => {
+                tracing::debug!(why = bad.why(), "rtsp: SETUP refused");
+                return fail(StatusCode::BadRequest);
+            }
+        };
+        let Some(offer) = transport::choose(&offers, allowed, Role::Reader) else {
             return fail(StatusCode::UnsupportedTransport);
-        }
+        };
         let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
         let index = match track_of(&uri) {
             Some(index) => index,
@@ -229,24 +237,18 @@ impl Reader {
         let Some(track) = self.egress.tracks.get(index) else {
             return fail(StatusCode::NotFound);
         };
-        let channels = transport.channels.unwrap_or_else(|| {
-            let rtp = u8::try_from(index * 2).unwrap_or(0);
-            (rtp, rtp.wrapping_add(1))
-        });
-        // Two tracks on one channel could not be told apart by the client.
-        let taken = self.egress.packetizers.iter().enumerate().any(|(i, p)| {
-            i != index && p.as_ref().is_some_and(|p| [p.channel(), p.rtcp_channel()].contains(&channels.0))
-        });
-        if taken {
+        // A track is set up once.
+        if self.egress.packetizers.get(index).is_some_and(Option::is_some) {
             return fail(StatusCode::BadRequest);
         }
+        // Two tracks on one channel could not be told apart by the client.
+        let taken: Vec<(u8, u8)> =
+            self.egress.packetizers.iter().flatten().map(|p| (p.channel(), p.rtcp_channel())).collect();
+        let Some(channels) = transport::assign_channels(offer.channels, &taken) else {
+            return fail(StatusCode::BadRequest);
+        };
         let packetizer = Packetizer::new(track, payload_type(index, track), channels.0).with_rtcp_channel(channels.1);
-        let header = format!(
-            "RTP/AVP/TCP;unicast;interleaved={}-{};ssrc={:08X};mode=play",
-            channels.0,
-            channels.1,
-            packetizer.ssrc()
-        );
+        let header = transport::tcp_answer(channels, Some(packetizer.ssrc()), Role::Reader);
         if let Some(slot) = self.egress.packetizers.get_mut(index) {
             *slot = Some(packetizer);
         }

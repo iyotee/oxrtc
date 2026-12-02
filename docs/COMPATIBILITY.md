@@ -344,6 +344,22 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is optional.
+- The `Transport` header of a `SETUP` is read whole (D78): every offer of the
+  list (`RTP/AVP/TCP`, `RTP/AVP;unicast`, `RTP/AVP;multicast`; `interleaved`,
+  `client_port`, `server_port`, `destination`, `source`, `ttl`, `ssrc`, `mode`;
+  `AVP` and `SAVP`), and the first offer in the client's order that
+  `rtsp.transports` lists and the server runs is the one answered, as MediaMTX's
+  gortsplib does; `461` when none is, so FFmpeg's `-rtsp_transport udp` and the
+  default order (UDP first, then TCP) both end on TCP. Only the numbers the
+  server chose are written back (`interleaved`, `ssrc`, `mode`): a
+  `destination=` is never followed (it would let a client aim the stream at a
+  third host) and no text of the offer is echoed. A header over 512 bytes or 8
+  offers, an `interleaved` that is no pair of channels (the same twice, backwards,
+  over 255, a lone 255), a zero or lone-65535 port, a `SETUP` of a track twice
+  and channels that overlap another track's are `400`. SRTP (`SAVP`) and
+  `AVPF` offers are not answered yet (`461`). A lone quote in `mode=` or
+  `dest_addr=` is a `400`: the `rtsp-types` reader the server used before indexes
+  and asserts on it, which ended the connection's task.
 - Path: `/<stream name>`; query: the consumer's want - `?video`, `?audio`,
   `?video=copy`, `?audio=opus`, `?video=h264&audio=opus`. A query naming one
   media excludes the other. Tracks are described video first.

@@ -145,6 +145,7 @@ api:
 | `rtsp.password` | string | none | with `rtsp.username`; at most 256 bytes | its password |
 | `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to 256 | RTSP connections one address holds; the server holds 256 in all |
+| `rtsp.transports` | list | `[tcp]` | `tcp`; `udp` and `multicast` are refused at start | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP). Only `tcp` runs today: a file naming `udp` (roadmap F13S2) or `multicast` (F13S4) is refused at start, naming the key and the step, so that it never runs with a transport silently missing. go2rtc answers `461` to everything but TCP |
 | `rtsp.tls_listen` | address | none | an address | RTSPS (MediaMTX's `rtspsAddress`): a second RTSP listener where each connection speaks TLS first, the same readers, publishers, authentication and bounds as `rtsp.listen` (they share the totals and the per-address bound). Needs `rtsp.tls_cert` and `rtsp.tls_key`; a handshake that takes more than 10 s is cut (D62) |
 | `rtsp.tls_cert` | PEM or path | none | with `rtsp.tls_listen` | its certificate chain, PEM text or a path |
 | `rtsp.tls_key` | PEM or path | none | with `rtsp.tls_listen` | its private key, PEM text or a path |
@@ -162,6 +163,7 @@ rtsp:
   username: "recorder"
   password: "another long random password"
   local_auth: true
+  transports: [tcp]              # the only one that runs today (UDP and multicast are refused)
   tls_listen: ":8322"            # RTSPS as well, with the two keys below
   tls_cert: "/etc/oxrtc/server.crt"
   tls_key: "/etc/oxrtc/server.key"
