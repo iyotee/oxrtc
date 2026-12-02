@@ -264,6 +264,19 @@ class LipSync(unittest.TestCase):
                 self.assertEqual(oxrtc.Oxrtc(Path("unused"), cams).config({"copy"})["webrtc"]["sound_lag_ms"], value)
 
 
+class StallHold(unittest.TestCase):
+    def test_the_stall_hold_is_left_to_oxrtc_unless_the_run_sets_it(self):
+        import os
+        from unittest import mock
+
+        cams = [Camera(1, "rtsp://cam/main", "rtsp://cam/sub")]
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(oxrtc.STALL_HOLD_ENV, None)
+            self.assertNotIn("stall_hold_ms", oxrtc.Oxrtc(Path("unused"), cams).config({"copy"})["webrtc"])
+        with mock.patch.dict(os.environ, {oxrtc.STALL_HOLD_ENV: "0"}):
+            self.assertEqual(oxrtc.Oxrtc(Path("unused"), cams).config({"copy"})["webrtc"]["stall_hold_ms"], 0)
+
+
 class NativeAudio(unittest.TestCase):
     def test_native_audio_is_left_to_oxrtc_unless_the_run_turns_it_off(self):
         import os

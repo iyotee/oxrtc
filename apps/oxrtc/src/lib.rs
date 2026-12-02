@@ -10,13 +10,18 @@ pub mod app;
 pub mod backends;
 pub mod check;
 pub mod cli;
+pub mod cli_service;
 pub mod clock;
 pub mod confine;
 pub mod daemon;
 pub mod listen;
+pub mod log_file;
 pub mod log_memory;
 pub mod log_writer;
 pub mod logging;
 mod memory;
+#[cfg(windows)]
+pub mod service;
+pub mod supervisor;
 
 pub use app::{Addresses, App, Launch, SHUTDOWN_DEADLINE, StartError, VERSION};

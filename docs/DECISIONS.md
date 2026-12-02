@@ -3922,8 +3922,8 @@ and Home Assistant's integration calls `PUT /api/streams` before each WebRTC off
 (`_update_stream_source`): off by default, both would break on the first camera; and because a
 source the API adds goes through the same parser and drivers as one in the file - no scheme runs a
 command (D6), none reads a file, an `ffmpeg:` source names templates of the file, never arguments
-(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera is refused,
-`400`). Off with `false`, the four answer `403` naming the key. The others are off until the file
+(`#raw` is a template name: Home Assistant's `#raw=-vf hflip` for a mirrored camera was refused,
+`400`, until D67 built its layouts in). Off with `false`, the four answer `403` naming the key. The others are off until the file
 says `true`: `allow_config_read`, `allow_config_write`, `allow_restart`, `allow_exit` (below).
 
 **Every source is a producer, its URL alone until it connects.** go2rtc 1.9.15 lists an idle
@@ -3939,8 +3939,8 @@ is go2rtc's graph for its `net.html`, written from the snapshots with identifier
 answer and every label escaped.
 
 `PATCH` is go2rtc's: one source, created when absent, a stream's name making an alias; a stream
-whose sources change is a new stream here (its readers end, as with `PUT`), where go2rtc swaps the
-producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
+whose sources change was a new stream here (its readers ended, as with `PUT`; D67 keeps the stream and its
+readers), where go2rtc swaps the producer under its consumers. `POST` (play into a stream, push to a URL) belongs to F12 and F10:
 go2rtc's `400` and `404`, then `501`. `PUT` and `DELETE` are written into the file as go2rtc writes
 them, comments kept - **when `api.allow_config_write` holds**: the file is the operator's, and the
 API writes it only where the operator said it may (openIVR writes its own file at every start and
@@ -5208,6 +5208,79 @@ equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is a
 RTSP reader, since MediaMTX has no preload API (the reader costs it a real
 consumer, as the report has always said). Both modes of oxrtc run against it.
 
+## D67 - A stream's sources change in place, a source's own options (`#media`, `#header`, `#fingerprint`), and Home Assistant's mirrored camera (2026-12-01)
+
+Three things the pre-opening audit found go2rtc or MediaMTX doing and oxrtc not: a stream whose sources
+change ended its readers, three options of a source spec were not read, and Home Assistant's mirrored
+camera was refused. The owner's rule (2026-11-23): where either does a thing, oxrtc does it too or better.
+
+**1. The sources of a stream change in place.** `PUT` and `PATCH /api/streams` (the write of the
+configuration file only edits the text; the running server's change is the same `Hub::upsert`) built a
+new `Stream`, closed the old one and ended every reader: a viewer in a browser lost its picture and had
+to reconnect, an RTSP reader was cut, an NVR's recorder saw a hole. <<GO2RTC>> <<MEDIAMTX>>
+
+`Hub::upsert` now builds the new list of sources first (every driver, every parse, the alias cycle check
+- all under the hub's write lock, so that two upserts that each close half of a cycle cannot both pass),
+keeps the sources of the old list that the new one also holds (same spec: one connection to the camera, its
+cached group of pictures and its readers, as with an identical `PUT`, which is still a no-op), and swaps
+the list: `Stream::replace_sources` puts the new `Arc<Vec<Source>>` in place (a list is replaced as a
+whole, never edited, so a reader that took one keeps it) and stops the sources that left it. A slot stopped
+for good cancels its `retired` token; the readers of a route through it (`watch_upstream`) resolve their
+media again in the same stream, among the new sources, and read from the new source's next keyframe, not
+from the cached group (which is dated before the change). A source that is new inherits the timeline of the
+ones it replaces (`Timelines::inherit`: its first anchor is after the latest time they gave, so a source that
+had run ahead of the wall clock, as a transcode working through its cached group of pictures does, leaves no
+step back for a reader). The stream, its consumers, its derived streams (the Motion JPEG transcode of a
+stream) and its preload are the same objects before and after. A reader that cannot take the new codecs ends
+as it does when a camera reconnects with another codec (an RTSP reader's description and a WebRTC session's
+negotiated codec are fixed). `DELETE` still ends the readers. The write lock is held across the swap, so that
+another upsert of the name reads the list this one leaves, never one with a source already stopped; the swap
+itself stops sources (cancels a token and takes a slot's lock) and waits for nothing.
+
+**2. Source options.** Read once, in `crates/core/src/spec_options.rs`, from the fragments of the
+`SourceSpec` - a driver takes its option from it and never parses the text, so the API and the file are held
+to the same bounds - with a fuzz target (`source_options`), its proptest twins and a line each in the threat
+model:
+- `#media=video|audio|video,audio` on `rtsp(s)` (go2rtc's option): the tracks of the other kind are never set
+  up (the camera is not asked for them); a camera with none of the kind is a failing source naming it; on a
+  stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`.
+- `#header=Name: value` on `http(s)` (go2rtc's option, several allowed): at most 8, a name of at most 64
+  characters (an RFC 9110 token), a value of printable ASCII of at most 1024 bytes - CR, LF and every control
+  character never reach it (`spec.rs` refuses them for the whole spec) -, the names the client writes itself
+  refused (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Proxy-Connection`, `Keep-Alive`,
+  `Upgrade`, `TE`, `Trailer`, `Expect`). The value is a credential: `redact()` writes `#header=Name: ***` (and
+  hides a value that looks like a URL with user information, or a query secret, whole), `Debug` shows names
+  only, the value is marked sensitive for hyper, and a refusal never quotes it. Sent to the source's own origin
+  and dropped on a redirect to another, as the URL's credential is. A `User-Agent` or `Accept` of the source
+  replaces the default; an `Authorization` of the source is sent as written and the URL's credential is not
+  answered beside it.
+- `#fingerprint=sha256:<64 hex digits>` on `rtsps` and `https` (MediaMTX's `sourceFingerprint` takes the
+  digest without the prefix; both are read, with upper case and colons too, so `openssl x509 -fingerprint`'s
+  output pastes): a rustls verifier that takes the one certificate whose SHA-256 is that, in place of any check
+  of the chain and the name - and **checks the handshake's signatures**, which `#insecure` takes on faith: the
+  digest names a certificate anyone can read, so what proves the camera holds its key is the signature (a
+  1024-bit RSA key, which rustls refuses to verify, is not pinnable; it is read with no option, as before).
+  Refused beside `#verify` or `#insecure`, and on a plain scheme. A different certificate ends the connection
+  before any request is sent, and the error says the digest the server presented (public, and what the operator
+  needs to pin the new one). No new dependency: the digest is the TLS provider's own SHA-256.
+
+`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, are not done (SOURCES.md says
+so); a source that writes them is read over TCP with no backchannel.
+
+**3. Home Assistant's mirrored and turned camera (D6 narrowed).** Home Assistant 2026.11.3 sets a camera whose
+orientation the user changed as `ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` (and `-vf vflip`, `-vf
+transpose=2,vflip`, `-vf transpose=1,vflip`; read from its `go2rtc/__init__.py`, `_update_stream_source`);
+go2rtc runs the text after `#raw=` as FFmpeg arguments, which D6 forbids, so it was refused `400` and the
+camera could not be set. Now an allow-list of the exact strings Home Assistant writes (and the same filters
+written the other ways round, ten in all) maps to **fixed filter chains held in `crates/ffmpeg/src/orientation.rs`**:
+nothing of the source is ever passed to FFmpeg, any other text after `#raw=` is still a template's name that must
+exist, and an operator's template of the very same text wins. The chain joins the `-vf` of `#width`, `#height` and
+`#rotate` (go2rtc writes two `-vf`, of which FFmpeg keeps the last: Home Assistant writes the comment "cannot use any
+filter when using raw one" for that, and here it is not true). D6's rule stands: the source names data, never a
+program or an argument.
+
+<<PROOF>>
+
 ## D66 - Two-way audio: a talker is a session of its own, one line per source, the newest wins, the sound is adapted in process (2026-12-01)
 
 F12 (the browser's microphone to a camera, a file, a live stream or a text
@@ -5313,6 +5386,163 @@ virtual time, including the conformance suite on `FakeSpeaker`),
 `apps/oxrtc/tests/docs_configuration.rs` (every key documented with the
 core's own default). Not proven here, by design: a real speaker, which is
 F12A3's.
+
+## D64 - Packaging: images made from the release archives, a hardened unit and a Windows service, 32-bit ARM through zig, signatures with no key, no path of the builder in a binary (2026-12-01)
+
+The audit's packaging rows (PARITY.md "Packaging and distribution", F32, F34,
+F35): go2rtc and MediaMTX ship container images for several architectures
+and run on a Raspberry Pi with a 32-bit system; oxrtc shipped three
+archives, no image, no service and archives with only a checksum.
+
+**What the two do** (read in their sources, 1.9.15 and 1.21.3, and in their
+workflows):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc 0.3.0 |
+|---|---|---|---|
+| Linux archives | amd64, 386, arm64, arm, armv6, mipsel | amd64, armv6, armv7, arm64 | amd64, arm64 |
+| Images | one Alpine image with FFmpeg, tini, bash, curl, python: linux/amd64, 386, arm/v6, arm/v7, arm64; hardware variants (VAAPI, Rockchip) | four: scratch (the Go binary), Alpine with FFmpeg, and two for the Raspberry Pi camera: linux/amd64, arm/v6, arm/v7, arm64 (not the Pi ones for amd64) | none |
+| User in the image | root | root | - |
+| Health check | none | none | - |
+| Service | documented (a unit to write) | documented: a systemd unit to write; Windows through a tool of another maker | none |
+| Signing | none | GitHub attestations of the archives and `checksums.sha256` (`gh attestation verify`); the images not | none |
+| The builder's paths in the binary | `go build -trimpath` (its release workflow) | `go build` with no `-trimpath` (`scripts/binaries.mk`), no check | the builder's home directory and user name in 212 places of the 0.3 Windows binary (the registry paths of cargo's sources; measured), no check |
+
+**Decision.**
+
+1. **Images are made from the release archives, never from the sources.** The
+   Dockerfile unpacks the archive of the image's architecture from `dist/`
+   after reading its checksum from `SHA256SUMS`, so an image holds the very
+   binary the release holds, whichever machine built the image. Two targets,
+   `plain` (distroless `cc-debian13`: glibc and the certificate authorities
+   the TLS clients need, no shell, no package manager; oxrtc's binary needs
+   nothing else) and `ffmpeg` (Debian 13, its FFmpeg 7.1: a line the CI tests
+   already, D5/R13). Both run as user 65532 (the two others run as root), from
+   `/config`, and are pinned by digest. For `linux/amd64`, `arm64` and
+   `arm/v7`, pushed to `ghcr.io/iyotee/oxrtc` by the release workflow only
+   after every image has run on every architecture (`scripts/smoke_image.py`,
+   under qemu-user for the two ARM ones): `--version`, `GET /api` 200 with the
+   credential and 401 without, an `RTSP DESCRIBE` of a camera read through it,
+   FFmpeg present or absent as the tag says. **No `linux/arm/v6` image**: no
+   distribution's glibc is built for ARMv6 with hardware floating point
+   (Debian's armhf is ARMv7), and a copy of a glibc of ARMv7 would stop a Pi
+   Zero at the first instruction; MediaMTX and go2rtc ship Go binaries with
+   no libc, which is why theirs run. The armv6 *archive* is shipped and is
+   the way on a Pi Zero or a Pi 1 (with the unit). No `HEALTHCHECK`: the API
+   asks a credential on every request and the plain image has no tool to
+   run one; the orchestrator's probe is `GET /api` with it.
+
+2. **A hardened systemd unit in every Linux archive**, and the Windows service
+   inside the binary. The unit is a `DynamicUser` (nothing to create), reads
+   the configuration as a credential (the file stays root's, mode 600),
+   writes only `/var/lib/oxrtc`, and sets every sandbox option a gateway can
+   live with (`systemd-analyze security` below); what a webcam or the
+   configuration writer need is a drop-in, written in PACKAGING.md. The Windows
+   side is `oxrtc service install|uninstall|start|stop|run`, the control
+   manager's own API through the `windows-service` crate (MIT OR Apache-2.0,
+   one dependency whose own are in the graph already; the `unsafe` stays
+   inside it, the workspace forbids its own): no `sc.exe`, no shell, no
+   second program as NSSM is for the other two. LocalService by default (no
+   privilege; `-account` chooses), started at boot (delayed), restarted after
+   a failure (5 s, 5 s, 30 s), the configuration checked at install, a log
+   file rotated at 10 MiB. The console program and the service run the
+   same `supervisor::serve`.
+
+3. **32-bit ARM through zig**, as the Linux archives are built from a
+   Windows machine already (D17): `armv7-unknown-linux-gnueabihf` (NEON and
+   VFPv3 on, which every Raspberry Pi 2 and later has) and
+   `arm-unknown-linux-gnueabihf` (ARMv6 with VFP, the Pi Zero and 1; libopus'
+   NEON code left out), the glibc floor the others have (2.35, zig's
+   `.2.35`). aws-lc-sys compiles through zig's C compiler (the proof below
+   says it builds): **R15 stands**, the crypto provider is not changed. Each
+   binary's ELF attributes are read for the ARM level the archive claims
+   (`Tag_CPU_arch`: a single ARMv7 object linked into the ARMv6 build would
+   stop a Pi Zero at its first instruction).
+
+4. **Signed with Sigstore, with no key, and attested as MediaMTX does.**
+   Every archive and `SHA256SUMS` (which covers the SBOMs) gets a bundle
+   (`cosign sign-blob --bundle`) made with the release workflow's GitHub
+   OIDC identity and recorded in the public transparency log; the images are
+   signed by digest (`cosign sign`). No key exists to leak, to rotate or to
+   lose, and the verification (`cosign verify-blob`, with the workflow's
+   identity and GitHub's issuer; `docs/SECURITY.md`) needs nothing of GitHub
+   but the bundle. Beside them every asset and image has GitHub's own
+   attestation (`actions/attest`; `gh attestation verify`), which is what
+   MediaMTX gives its archives and its images do not have. The choice of
+   Sigstore over a minisign key, which would have been smaller, is the
+   keyless property: a key kept as a repository secret is the thing an attack
+   on the repository takes, and a lost one leaves every release unverifiable.
+   **The owner may still prefer a key**: the bundles are one step of
+   `release.yml` and would be replaced by one `minisign -S` there.
+
+5. **No path of the builder in a binary.** `--remap-path-prefix` for rustc
+   and `-ffile-prefix-map` (`/d1trimfile` for MSVC's compiler) for the C code
+   (aws-lc, libopus) map the checkout, cargo's and rustup's directories to
+   `/oxrtc`, `/cargo`, `/rustup`; `scripts/release_paths.py` looks for the builder's
+   home, workspace, cargo and target directories in every binary
+   `release_local.py` builds and in every archive `release.yml` is about to
+   publish, and fails on one; CI's `release-paths` job does the same on a
+   release build of every push. go2rtc builds with `-trimpath`; neither
+   project checks the result.
+
+6. **Every archive go2rtc or MediaMTX ships for a desktop or a Pi, bar two.**
+   go2rtc 1.9.15's `build.yml` builds windows amd64, 386 and arm64, linux amd64,
+   i386, arm64, arm (v7), armv6 and mipsel, macOS amd64 and arm64, FreeBSD
+   amd64 and arm64; MediaMTX 1.21.3's `binaries.mk` linux amd64, armv6, armv7
+   and arm64, windows amd64, macOS amd64 and arm64. oxrtc now ships ten:
+   `linux-amd64`, `linux-386`, `linux-arm64`, `linux-armv7`, `linux-armv6`
+   (zig), `windows-amd64`, `windows-386`, `windows-arm64` (MSVC, the C
+   runtime linked in) and `macos-arm64`, `macos-amd64` (Apple's linker, floor
+   macOS 11, exported as `MACOSX_DEPLOYMENT_TARGET`); each binary's own headers
+   are read at build time (ELF, PE32 and PE32+, a thin Mach-O: the machine,
+   the libraries, which on a Mac must be the system's, the floor) by
+   `release_elf.py`, `release_pe.py` and `release_macho.py`. **Not shipped:
+   FreeBSD** (the dry run built both targets through zig and failed at link:
+   `sysinfo`, which reads the host's memory where there is no `/proc`, calls
+   libkvm and libprocstat, which zig's FreeBSD stubs do not hold; it needs a
+   FreeBSD sysroot, and no FreeBSD runs here to prove a binary) and **mipsel**
+   (a tier 3 Rust target: no standard library to link without nightly's
+   `-Zbuild-std`). Both are listed for the owner in the report. The macOS
+   archives are **not notarized** (an Apple developer account is his
+   decision): the linker's ad-hoc signature runs a binary built or fetched with
+   `curl`, and a browser's download asks for `xattr -d com.apple.quarantine`.
+
+**Why the same or better.** Every platform and image of the two that a
+Raspberry Pi owner meets exists here but the ARMv6 image, whose reason is
+named; the images run as no root, never from a moving base, and are tested
+on every architecture before they exist; the service needs no second
+program; releases are signed in two ways verifiable offline and online where
+the two others sign nothing or only the archives; and the builder's
+paths are checked rather than hoped away.
+
+**Proof**, as it is made (each line says what ran and where):
+
+- `scripts/tests` (150 tests): the platforms and their ELF levels, the path
+  remapping of both compilers, `release_paths.py` on binaries and archives that
+  carry a path and that do not, the unit's options against PACKAGING.md, the
+  smoke test's parsers, the workflows' lists.
+- `apps/oxrtc` unit tests (argument handling of `service`, the rotated log),
+  `tests/service.rs` (what is refused before the manager is asked, what its
+  refusals are said as, with no administrator), `cargo deny check` clean with
+  `windows-service` added.
+
+- GitHub Actions dry run 46744182356 (`release.yml` by `workflow_dispatch` on the
+  branch `pkg-dry-run`, commit 1eb7f5d): the ten archives build (zig for the
+  Linux 32-bit ones, aws-lc-sys and libopus through it: **R15 stands**), every
+  binary passes its header checks, the paths check passes, `checksums` and
+  `publish` (signatures and attestations) pass, and the six smoke jobs pass:
+  each image, on each of `linux/amd64`, `arm64` and `arm/v7` (the last two under
+  qemu-user), prints `oxrtc version 0.3.0 linux/<arch>`, answers `GET /api` 200
+  with the credential and 401 without, answers an RTSP `DESCRIBE` of a camera it
+  reads from the host with a video track, runs as 65532, and has an FFmpeg
+  (`-ffmpeg`) or none (plain). The two earlier dry runs found and fixed: libopus'
+  NEON code in the ARMv6 build (c109329), FFmpeg's one-client RTSP listen mode
+  as the test camera (e739ce7), an apt mirror that stalled the smoke jobs
+  (the camera picture is committed now).
+- `cosign verify-blob` of a downloaded archive and of `SHA256SUMS` of that run
+  (bundles beside them) with the workflow's identity
+  (`.../release.yml@refs/heads/pkg-dry-run`) and GitHub's issuer: `Verified OK`;
+  the same bundle against another identity is refused; `sha256sum -c
+  SHA256SUMS` over the 25 assets passes; `gh attestation verify` exits 0.
 
 ## D68 - A page's microphone: the line is answered when it can reach a speaker, in one codec, and told why when it cannot (2026-12-01)
 
@@ -5503,3 +5733,76 @@ process cap; the fuzz target `play_input` and its proptest twin.
 Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
+
+## D76 - `stream.aac`: the stream's AAC as it came, as ADTS; a stream with no AAC is a 404 that says what it carries, and no AAC is made for it (2026-12-02)
+
+F14 (TSOUT1), the first of the raw byte outputs that `stream.ts` and its
+kin follow. go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `apiStreamAAC`,
+`pkg/aac/consumer.go`) adds a consumer that takes the stream's AAC (the one
+codec its media lists), writes each access unit behind an ADTS header and
+answers `200 audio/aac` with no length; it reads no query beyond `src` (no
+`duration`, no `filename`, no filters), and a stream with no AAC track is
+`500` with an empty body (measured on 1.9.15, a camera of H.264 alone:
+`HTTP/1.1 500 Internal Server Error`, body empty). MediaMTX 1.21.3 serves no
+raw AAC over HTTP (its HTTP outputs are HLS, WebRTC and its API; no route
+writes ADTS or `audio/aac`, read in its sources).
+
+**Decision.**
+
+1. *The route.* `GET /api/stream.aac?src=` is `200 audio/aac`, chunked,
+   each access unit of the stream's AAC track behind a 7-byte ADTS header
+   built by `oxrtc_core::aac::Adts` (the one the MPEG-TS writer uses: the
+   writer's own code moved there, no second one), from the track's
+   AudioSpecificConfig (MPEG-4, the profile and rate the config says, no
+   CRC). Nothing is decoded or encoded: the sound is the camera's own and
+   costs no CPU. As go2rtc's it takes the AAC track alone and ignores
+   `audio=` and `video=`; better, it reads `duration`, `filename`,
+   `queue` and `start` as `stream.mp4` does (a sound has no keyframe, so
+   `start` changes nothing).
+2. *What it shares.* `crates/api/src/rawout.rs` holds what the raw byte
+   routes have in common, and `stream.mp4` now runs through it too: the
+   request read to a consumer, the response's slot (the one bound of 64 in
+   all and 16 per address that MP4 and MJPEG responses share; `503` beyond,
+   the slot freed the moment the client goes), and `RawBody`, a chunked body
+   pulled only as fast as the client reads, with no buffer of its own,
+   ended by `duration` (the media's, then the wall clock a second later),
+   75 s with nothing to write, the server's stop, the client's going, or its
+   producer's word. `stream.ts` and the raw routes to come write a
+   `Producer` and nothing else.
+3. *No AAC, no body.* The head waits for the track list, so a stream with no
+   AAC answers before any byte: `404` with what it carries (`the stream has
+   no AAC track (it carries h264, pcma); stream.aac writes AAC as it is`),
+   where go2rtc's is a `500` with nothing said; `500` for an AAC config
+   ADTS cannot name (an explicit sampling rate, a program config element:
+   the reason says so), never an empty `200`.
+4. *No derived AAC.* G.711 and Opus are not turned into AAC by this route.
+   go2rtc does not either (it answers `500` for them); an operator who wants
+   AAC from such a camera gives the source `#audio=aac` (an FFmpeg-derived
+   stream, F16), and the stream then has the track this route writes. A
+   process started by a request to transcode what a source sends would be
+   the per-request work D57 and D46 keep away from the routes.
+
+**Why the same or better.** Same: the codec, the content type, the header
+fields, one endless body; the same ADTS profile, rate and channels as
+go2rtc's of the same camera (checked frame by frame). Better: the length and
+name of the download, a stop on `duration`, the shared bounds and the
+slow-reader rule of every output, a reason in place of an empty `500`; measured on a running
+camera stream (a fresh connection, a 16 kHz mono AAC from FFmpeg over RTSP,
+`apps/oxrtc/tests/stream_aac.rs`): the head and the first bytes of the body
+in 4 ms against go2rtc 1.9.15's 188 ms, 14476 bytes in the first 3 s against
+11838.
+
+**Proof.** `crates/api/tests/stream_aac.rs` (fake source: the header and
+the frames, ten readers and the one that leaves, the query, `duration`,
+`filename`, the `404` for G.711, Opus and video alone, the `500` for the
+configs ADTS cannot name, the shared bound, a silent source, a slow reader,
+the stop, a client gone, authentication); `apps/oxrtc/tests/stream_aac.rs`
+on the real path (FFmpeg 8.0.1 as the camera over RTSP and as the client
+with `-xerror`: 5 s decoded with no error and every frame, header and
+payload, one the camera sent, ten readers, go2rtc 1.9.15 as the peer);
+headless Edge plays it in an `<audio>` element (`edge_plays_stream_aac`, by hand: `currentTime` runs at the wall clock's pace, no error; its first sound comes 7.8 s after the request, Chrome's demuxer reading a good part of a 4 KB/s ADTS stream before it starts, against 8.3 s for go2rtc 1.9.15's of the same camera, a higher bitrate starting sooner); the query
+reader is fuzzed with `mp4_query`.
+
+Changes if: a user needs AAC from a G.711 camera without writing
+`#audio=aac` (F16 then makes it a default for this route), or a player is
+found that wants a CRC or a `Content-Length`.

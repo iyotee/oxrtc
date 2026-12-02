@@ -12,6 +12,7 @@ mod connect;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+mod pin;
 pub mod proxy_protocol;
 mod server_tls;
 /// A certificate and a client for tests (the `testing` feature).

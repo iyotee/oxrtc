@@ -61,6 +61,10 @@ pub(crate) struct Slot {
     /// that is said once, not once per viewer.
     declined_said: Mutex<Option<String>>,
     limits: Limits,
+    /// Cancelled when the slot is stopped for good ([`Slot::shutdown`]): the
+    /// stream was removed, or its sources were replaced and this one is not
+    /// among them. A reader holding the slot resolves its media again.
+    retired: CancellationToken,
 }
 
 impl Slot {
@@ -79,6 +83,7 @@ impl Slot {
             last_declined: AtomicBool::new(false),
             declined_said: Mutex::new(None),
             limits: limits.clone(),
+            retired: CancellationToken::new(),
         })
     }
 
@@ -132,6 +137,16 @@ impl Slot {
     /// Its count of failed attempts, as it grows.
     pub(crate) fn watch_failures(&self) -> watch::Receiver<u64> {
         self.failures.subscribe()
+    }
+
+    /// Whether the slot was stopped for good.
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.is_cancelled()
+    }
+
+    /// Resolves when the slot is stopped for good.
+    pub(crate) fn retired_token(&self) -> CancellationToken {
+        self.retired.clone()
     }
 
     /// Whether the source reads this server ([`SourceDriver::local`]).
@@ -234,6 +249,7 @@ impl Slot {
 
     /// Stops the source for good: the stream was removed or replaced.
     pub(crate) fn shutdown(&self) {
+        self.retired.cancel();
         let mut demand = self.lock();
         demand.closed = true;
         if let Some((cancel, _)) = demand.running.take() {

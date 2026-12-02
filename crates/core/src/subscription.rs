@@ -75,6 +75,12 @@ pub struct Subscription {
     upstream: Option<BoxFuture<'static, ()>>,
     /// The media of the routes that closed with it, being resolved again.
     lost: Want,
+    /// The lost media are read again from the cached group of pictures of
+    /// their new source (a stream read through an alias that was removed and
+    /// made again), not from its next keyframe, which is how a source that
+    /// was swapped out of a stream is followed: the cached group is dated
+    /// before the swap, and the readers' clock must go on forward.
+    resume_cached: bool,
     reselection: Option<Reselection>,
     registration: Registration,
     /// Who reads, for its queue budget and the log.
@@ -118,6 +124,7 @@ impl Subscription {
             next_check: Instant::now() + FAILURE_CHECK,
             upstream: None,
             lost: Want::default(),
+            resume_cached: true,
             reselection: None,
             registration,
             tag,
@@ -245,7 +252,8 @@ impl Subscription {
                     match picks {
                         Ok(picks) => {
                             self.lost = Want::default();
-                            self.add_routes(picks, true);
+                            let cached = std::mem::replace(&mut self.resume_cached, true);
+                            self.add_routes(picks, cached);
                         }
                         // Removed, or nothing in its successor serves, and
                         // nothing else is read: the consumer is told, as for
@@ -274,15 +282,19 @@ impl Subscription {
         }
     }
 
-    /// Drops the routes resolved through a stream that closed (replaced or
-    /// removed), and resolves their media again in this stream: an alias then
-    /// reads the stream now under that name.
+    /// Drops the routes whose source was stopped (it left the stream's
+    /// sources when they were replaced, [`crate::Hub::upsert`]) or resolved
+    /// through a stream that was removed, and resolves their media again in
+    /// this stream: they go on with the sources it has now, from their next
+    /// keyframe; an alias reads the stream now under that name.
     fn reroute(&mut self) {
         let lost = &mut self.lost;
+        let mut swapped = false;
         self.routes.retain(|route| {
             if !route.upstream_closed() {
                 return true;
             }
+            swapped |= route.swapped();
             for (kind, wish) in &route.kinds {
                 match kind {
                     MediaKind::Video => lost.video = wish.clone(),
@@ -295,7 +307,10 @@ impl Subscription {
         if self.lost.is_empty() {
             return;
         }
-        tracing::debug!(stream = self.stream.name(), "a stream read through an alias was replaced; reading it again");
+        if swapped {
+            self.resume_cached = false;
+        }
+        tracing::debug!(stream = self.stream.name(), swapped, "a source this consumer read is gone; reading again");
         self.reselect(Duration::ZERO);
     }
 

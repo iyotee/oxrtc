@@ -50,6 +50,7 @@ mod select;
 pub mod silent;
 mod slot;
 pub mod spec;
+pub mod spec_options;
 pub mod stream;
 pub mod subscription;
 pub mod talk;
@@ -78,6 +79,7 @@ pub use refusals::Refusals;
 pub use select::{MAX_ALIAS_DEPTH, MAX_ALIAS_VISITS, MAX_CANDIDATES};
 pub use silent::{SilentEntry, SilentLedger};
 pub use spec::SourceSpec;
+pub use spec_options::{Fingerprint, MediaFilter, SourceHeader};
 pub use stream::{ConsumerTag, Preload, START_QUERY_KEY, Start, Stream};
 pub use subscription::{Event, Subscription};
 pub use talk::{

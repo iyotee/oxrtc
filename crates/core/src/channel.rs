@@ -143,7 +143,7 @@ impl Channel {
             if inner.has_consumers() {
                 timelines.restart();
             } else {
-                timelines = Timelines::default();
+                timelines = timelines.forgotten();
             }
             let consumers = std::mem::take(&mut inner.consumers);
             let mut cadence = std::mem::take(&mut inner.cadence);
@@ -153,6 +153,17 @@ impl Channel {
             *inner = Inner { timelines, consumers, cadence, picture_rate, ..Inner::default() };
         }
         self.tracks_tx.send_replace(None);
+    }
+
+    /// The latest time given on each track so far.
+    pub(crate) fn timeline_highs(&self) -> crate::timeline::Highs {
+        self.lock().timelines.highs()
+    }
+
+    /// This channel's source takes the place of one that had reached `highs`
+    /// ([`Timelines::inherit`]).
+    pub(crate) fn inherit_timeline(&self, highs: &[(MediaKind, u32, i64)]) {
+        self.lock().timelines.inherit(highs);
     }
 
     pub(crate) fn set_tracks(&self, tracks: Vec<TrackInfo>) -> Result<(), PublishError> {

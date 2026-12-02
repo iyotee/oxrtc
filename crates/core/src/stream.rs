@@ -1,7 +1,7 @@
 //! A named stream: an ordered list of sources and the consumers reading them.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -11,6 +11,7 @@ use crate::hub::Hub;
 use crate::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
 use crate::limits::Limits;
 use crate::local::Alias;
+use crate::media::MediaKind;
 use crate::queue::ConsumerClass;
 use crate::select::{self, Pick};
 use crate::slot::Slot;
@@ -226,6 +227,7 @@ fn evict_for(consumers: &mut Vec<ConsumerEntry>, tag: &ConsumerTag) -> bool {
 
 /// One source of a stream: run by its driver, or an alias read through the
 /// stream it names ([`crate::local`]).
+#[derive(Clone)]
 pub(crate) enum Source {
     Slot(Arc<Slot>),
     Alias { spec: SourceSpec, alias: Alias },
@@ -243,7 +245,9 @@ impl Source {
 /// A named stream.
 pub struct Stream {
     name: String,
-    sources: Vec<Source>,
+    /// The current list: replaced as a whole by [`Stream::replace_sources`],
+    /// never edited, so a reader keeps the list it took.
+    sources: RwLock<Arc<Vec<Source>>>,
     hub: Weak<Hub>,
     consumers: Mutex<Vec<ConsumerEntry>>,
     next_consumer: AtomicU64,
@@ -255,7 +259,7 @@ pub struct Stream {
 
 impl std::fmt::Debug for Stream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Stream").field("name", &self.name).field("sources", &self.sources.len()).finish()
+        f.debug_struct("Stream").field("name", &self.name).field("sources", &self.sources().len()).finish()
     }
 }
 
@@ -285,7 +289,7 @@ impl Stream {
     pub(crate) fn new(name: String, sources: Vec<Source>, limits: Limits, hub: Weak<Hub>) -> Arc<Self> {
         Arc::new(Self {
             name,
-            sources,
+            sources: RwLock::new(Arc::new(sources)),
             hub,
             consumers: Mutex::new(Vec::new()),
             next_consumer: AtomicU64::new(1),
@@ -300,13 +304,61 @@ impl Stream {
         &self.name
     }
 
-    /// Its sources, in order.
-    pub fn specs(&self) -> impl Iterator<Item = &SourceSpec> {
-        self.sources.iter().map(Source::spec)
+    /// Its sources, in order, as they are now.
+    pub fn specs(&self) -> impl Iterator<Item = SourceSpec> + use<> {
+        self.sources().iter().map(|source| source.spec().clone()).collect::<Vec<_>>().into_iter()
     }
 
-    pub(crate) fn sources(&self) -> &[Source] {
-        &self.sources
+    /// The list of sources as it is now: a later [`Self::replace_sources`]
+    /// leaves the one returned as it was.
+    pub(crate) fn sources(&self) -> Arc<Vec<Source>> {
+        self.sources.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Puts `next` in the place of the stream's sources, in place: the
+    /// stream, its readers and its derived streams stay. A source of the old
+    /// list that `next` does not hold is stopped for good ([`Slot::shutdown`]),
+    /// which is what makes each reader that was reading it resolve its media
+    /// again against `next` and go on from the new source's next keyframe
+    /// (`crate::route`, `crate::subscription`). Returns how many sources were
+    /// stopped.
+    pub(crate) fn replace_sources(&self, next: Vec<Source>) -> usize {
+        let next = Arc::new(next);
+        let previous =
+            std::mem::replace(&mut *self.sources.write().unwrap_or_else(PoisonError::into_inner), next.clone());
+        // A source that is new takes its readers' clock on from where the
+        // sources it replaces had brought it: their dates go on, never back.
+        let mut highs: Vec<(MediaKind, u32, i64)> = Vec::new();
+        for source in previous.iter() {
+            if let Source::Slot(slot) = source {
+                for (kind, rate, high) in slot.channel.timeline_highs() {
+                    match highs.iter_mut().find(|(k, ..)| *k == kind) {
+                        // The later wins, whatever the clock rate: compared as times.
+                        Some(held)
+                            if i128::from(held.2) * i128::from(rate) >= i128::from(high) * i128::from(held.1) => {}
+                        Some(held) => *held = (kind, rate, high),
+                        None => highs.push((kind, rate, high)),
+                    }
+                }
+            }
+        }
+        for source in next.iter() {
+            if let Source::Slot(slot) = source
+                && !previous.iter().any(|old| matches!(old, Source::Slot(s) if Arc::ptr_eq(s, slot)))
+            {
+                slot.channel.inherit_timeline(&highs);
+            }
+        }
+        let mut stopped = 0;
+        for source in previous.iter() {
+            if let Source::Slot(slot) = source
+                && !next.iter().any(|kept| matches!(kept, Source::Slot(s) if Arc::ptr_eq(s, slot)))
+            {
+                slot.shutdown();
+                stopped += 1;
+            }
+        }
+        stopped
     }
 
     pub(crate) fn hub(&self) -> Option<Arc<Hub>> {
@@ -314,21 +366,18 @@ impl Stream {
     }
 
     /// Its aliases, with each one's position.
-    pub(crate) fn aliases(&self) -> impl Iterator<Item = (usize, &Alias)> {
-        self.sources.iter().enumerate().filter_map(|(index, source)| match source {
-            Source::Alias { alias, .. } => Some((index, alias)),
-            Source::Slot(_) => None,
-        })
+    pub(crate) fn aliases(&self) -> Vec<(usize, Alias)> {
+        aliases_of(&self.sources())
     }
 
-    /// Whether the stream was removed or replaced.
+    /// Whether the stream was removed (replacing its sources keeps it).
     pub fn is_closed(&self) -> bool {
         self.closed.is_cancelled()
     }
 
     pub(crate) fn close(&self) {
         self.closed.cancel();
-        for source in &self.sources {
+        for source in self.sources().iter() {
             if let Source::Slot(slot) = source {
                 slot.shutdown();
             }
@@ -415,7 +464,7 @@ impl Stream {
     /// stream it names (its state and counters), with the tracks it passes.
     pub fn snapshot(&self) -> StreamSnapshot {
         let mut sources: Vec<SourceSnapshot> = self
-            .sources
+            .sources()
             .iter()
             .map(|source| match source {
                 Source::Slot(slot) => slot_snapshot(&slot.spec, slot),
@@ -481,6 +530,18 @@ impl Stream {
             },
         }
     }
+}
+
+/// The aliases among `sources`, with each one's position.
+pub(crate) fn aliases_of(sources: &[Source]) -> Vec<(usize, Alias)> {
+    sources
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| match source {
+            Source::Alias { alias, .. } => Some((index, alias.clone())),
+            Source::Slot(_) => None,
+        })
+        .collect()
 }
 
 fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {

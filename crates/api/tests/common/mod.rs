@@ -44,6 +44,8 @@ pub struct Script {
     /// When not zero, each video frame is one NAL unit of this many bytes
     /// (a camera's picture), not [`KEY`] and [`DELTA`].
     pub video_bytes: usize,
+    /// When not zero, each audio frame is this many bytes (of 0xd5), not 160.
+    pub audio_bytes: usize,
     /// Published again just before the first frame: a camera whose
     /// parameter sets in band are not those of its description (the RTSP
     /// client publishes its track list again when it finds them).
@@ -70,6 +72,7 @@ impl Script {
             interval: Duration::from_millis(20),
             fails_with: None,
             video_bytes: 0,
+            audio_bytes: 0,
             in_band: None,
             retrack: None,
             keyframe_every: 10,
@@ -136,6 +139,7 @@ impl SourceDriver for FakeDriver {
                     MediaKind::Video if script.video_bytes > 0 => picture(script.video_bytes, key, n as u64),
                     MediaKind::Video if key => Bytes::from_static(KEY),
                     MediaKind::Video => Bytes::from_static(DELTA),
+                    MediaKind::Audio if script.audio_bytes > 0 => Bytes::from(vec![0xd5; script.audio_bytes]),
                     MediaKind::Audio => Bytes::from_static(&[0xd5; 160]),
                 };
                 sink.publish(Frame::new(track as u8, n as i64 * 3600 + stalled, key, data))
@@ -451,6 +455,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/webrtc/ice"),
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
+    ("GET", "/api/stream.aac?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
     ("GET", "/api/ws?src=x"),

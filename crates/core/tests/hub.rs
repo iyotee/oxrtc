@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use common::{After, FakeFactory, Script, hub_with, limits};
 use oxrtc_core::{
-    Codec, ConsumerTag, Event, HubError, Limits, MediaKind, QueueBudget, SourceState, SpecError, SubEnd,
-    SubscribeError, TrackInfo, Want,
+    Codec, ConsumerTag, Event, HubError, Limits, MediaKind, QueueBudget, SourceState, SpecError, SubscribeError,
+    TrackInfo, Want,
 };
 
 fn tag() -> ConsumerTag {
@@ -309,24 +309,93 @@ async fn a_slow_consumer_loses_frames_and_resumes_on_a_keyframe() {
     assert!(stream.snapshot().consumers[0].dropped > 0);
 }
 
+/// The pictures a viewer reads, with their dates, until `n` came.
+async fn dated(sub: &mut oxrtc_core::Subscription, n: usize) -> Vec<(bool, i64)> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        match tokio::time::timeout(Duration::from_secs(30), sub.recv()).await.expect("timeout").expect("ended") {
+            Event::Frame { frame, .. } => out.push((frame.keyframe, frame.pts)),
+            Event::Tracks(_) | Event::Discontinuity => {}
+        }
+    }
+    out
+}
+
 #[tokio::test(start_paused = true)]
-async fn upsert_with_the_same_sources_keeps_viewers_and_a_change_ends_them() {
+async fn upsert_with_the_same_sources_keeps_viewers_and_a_change_keeps_them_too() {
     let factory = Arc::new(FakeFactory::default());
-    factory.add("cam", Script::video(Codec::H264, Script::gop(5)));
-    factory.add("other", Script::video(Codec::H264, Script::gop(5)));
+    let cam = factory.add("cam", Script::video(Codec::H264, Script::gop(5)));
+    let other = factory.add("other", Script::video(Codec::H264, Script::gop(5)));
     let hub = hub_with(factory, limits());
     let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
     let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
     let same = hub.upsert("cam", &["fake:cam"]).unwrap();
     assert!(Arc::ptr_eq(&stream, &same));
-    frames(&mut sub, 2).await;
+    let before = dated(&mut sub, 6).await;
+    assert_eq!(other.runs(), 0);
+
+    // Other sources: the same stream, and the viewer goes on with the new one.
+    let changed = hub.upsert("cam", &["fake:other"]).unwrap();
+    assert!(Arc::ptr_eq(&stream, &changed), "the stream is changed in place");
+    assert!(!stream.is_closed());
+    let after = dated(&mut sub, 40).await;
+    assert!(other.runs() >= 1, "the new source runs for the viewer");
+    assert_eq!(cam.active(), 0, "the old source is stopped");
+    assert_eq!(stream.snapshot().sources.len(), 1);
+    assert_eq!(stream.snapshot().sources[0].url, "fake:other");
+    assert!(after.iter().any(|(key, _)| *key), "a keyframe of the new source came");
+    // One timeline: the dates never step back across the change.
+    let all: Vec<i64> = before.iter().chain(&after).map(|(_, pts)| *pts).collect();
+    assert!(all.windows(2).all(|w| w[1] >= w[0]), "dates went back: {all:?}");
+    // And the viewer is still registered once.
+    assert_eq!(stream.snapshot().consumers.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_in_both_lists_is_kept_running_as_it_is() {
+    let factory = Arc::new(FakeFactory::default());
+    let long = || Script::video(Codec::H264, Script::gop(5).repeat(100));
+    let cam = factory.add("cam", long());
+    let other = factory.add("other", long());
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
+    dated(&mut sub, 3).await;
+    hub.upsert("cam", &["fake:cam", "fake:other"]).unwrap();
+    dated(&mut sub, 20).await;
+    assert_eq!(cam.runs(), 1, "the camera was not reconnected");
+    assert_eq!(other.runs(), 0, "a second source is not opened for a reader the first serves");
+    assert_eq!(stream.snapshot().sources.len(), 2);
+    // Dropping the first one moves the viewer to the second.
     hub.upsert("cam", &["fake:other"]).unwrap();
-    loop {
-        if let Err(end) = sub.recv().await {
-            assert_eq!(end, SubEnd::Closed);
-            break;
+    dated(&mut sub, 20).await;
+    assert_eq!(cam.active(), 0);
+    assert!(other.runs() >= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_quick_changes_leave_one_source_and_one_viewer() {
+    let factory = Arc::new(FakeFactory::default());
+    let fakes: Vec<_> =
+        (0..4).map(|n| factory.add(&format!("s{n}"), Script::video(Codec::H264, Script::gop(5)))).collect();
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("cam", &["fake:s0"]).unwrap();
+    let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
+    dated(&mut sub, 3).await;
+    for round in 0..200 {
+        hub.upsert("cam", &[format!("fake:s{}", round % 4)]).unwrap();
+        if round % 20 == 0 {
+            dated(&mut sub, 2).await;
         }
     }
+    dated(&mut sub, 10).await;
+    assert_eq!(stream.snapshot().sources.len(), 1);
+    assert_eq!(stream.snapshot().consumers.len(), 1);
+    assert_eq!(fakes.iter().map(|f| f.active()).sum::<usize>(), 1, "only the last source runs");
+    assert_eq!(hub.streams().len(), 1);
+    drop(sub);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(fakes.iter().map(|f| f.active()).sum::<usize>(), 0, "nothing left running once the viewer is gone");
 }
 
 #[tokio::test(start_paused = true)]

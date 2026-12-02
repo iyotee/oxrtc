@@ -1,0 +1,81 @@
+# oxrtc as a systemd service, hardened: no user to create (DynamicUser), nothing
+# writable but its own state directory, no privilege to gain, no device, no
+# kernel interface. The configuration stays root's file (it holds the cameras'
+# and the API's passwords) and reaches the service as a credential.
+#
+#   sudo install -d -m 755 /etc/oxrtc
+#   sudo install -m 600 oxrtc.yaml /etc/oxrtc/oxrtc.yaml
+#   sudo install -m 755 oxrtc oxrtc-exec /usr/local/bin/
+#   sudo install -m 644 oxrtc.service /etc/systemd/system/
+#   sudo systemctl enable --now oxrtc
+#
+# packaging/systemd/README.md (docs/PACKAGING.md) says what to change for a
+# webcam (a /dev/video device) and for `api.allow_config_write`.
+[Unit]
+Description=oxrtc media gateway
+Documentation=https://github.com/iyotee/oxrtc
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/oxrtc -config ${CREDENTIALS_DIRECTORY}/oxrtc.yaml
+# A signal-driven stop is exit code 0; a configuration that cannot start is 1,
+# which a restart would only repeat: it is not restarted.
+Restart=on-failure
+RestartPreventExitStatus=1 2
+RestartSec=2
+TimeoutStopSec=8
+KillMode=mixed
+
+# The user: made for the run, gone with it. `oxrtc-exec` kills FFmpeg with
+# oxrtc, and KillMode=mixed ends what is left.
+DynamicUser=yes
+# The file as the service started: a restart of the unit reads it again.
+LoadCredential=oxrtc.yaml:/etc/oxrtc/oxrtc.yaml
+# Where the service may write: /var/lib/oxrtc, owned by its user. Point -config
+# there (and set api.allow_config_write) to let the API rewrite the file.
+StateDirectory=oxrtc
+ReadWritePaths=/var/lib/oxrtc
+WorkingDirectory=/var/lib/oxrtc
+
+# The file system: read-only but the above, no home directories, a private /tmp.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+
+# What the process may become and reach.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+UMask=0077
+
+# The kernel: nothing to tune, load or read.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# The network: IP and Unix sockets, and the netlink that lists the interfaces
+# (a WebRTC candidate per address). No other family.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# A gateway with a few hundred connections and an FFmpeg per transcode.
+LimitNOFILE=8192
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

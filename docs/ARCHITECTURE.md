@@ -56,8 +56,9 @@ recording (F6, F19) are to be written with it ("Fragmented MP4" below).
 
 `crates/mpegts` (`oxrtc-mpegts`, M5 F6) is a fifth: an MPEG transport stream
 writer with no I/O, on the core alone (its `TrackInfo` and `Frame` in, 188-byte
-packets out), for HLS's MPEG-TS segments and later `stream.ts` (F14, which
-adds the sources and makes its reader public). The `AudioSpecificConfig` both
+packets out), for HLS's MPEG-TS segments and later `stream.ts` (F14), and, since TSDMX1,
+a public incremental demuxer (bytes in, programs, streams and PES out) that SRT,
+HLS as a source and every MPEG-TS reader share. The `AudioSpecificConfig` both
 writers read is parsed once, in the core (`crates/core/src/aac.rs`: the MP4
 writer's `esds` and codec string, the TS writer's ADTS headers).
 
@@ -65,7 +66,17 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different
-  source list closes the old stream and its subscriptions end with `Closed`.
+  source list **replaces the list in place** (D67): the `Stream` (its
+  consumers, its derived streams) is the same object, the new list is built
+  first and swapped under the hub's write lock (`Stream::replace_sources`,
+  the list is an `Arc<Vec<Source>>` a reader takes whole, never edited), a
+  source of the old list that the new one also holds (same spec) is kept
+  running with its channel and cached group of pictures, the others are shut
+  down (`Slot::shutdown` cancels the slot's `retired` token, which the
+  readers of its routes watch: they resolve their media again among the new
+  sources and resume at the next keyframe), and a new slot inherits the
+  timeline of the ones it replaces. Only `remove` closes a stream and ends its
+  subscriptions with `Closed`.
 - **Stream**: an ordered list of **slots**, one per source. A consumer's `Want`
   (video and/or audio, codec lists) is resolved per kind: the first slot that
   offers an accepted codec wins. An egress that reads which codecs its client
@@ -100,9 +111,13 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   and the consumer reads the upstream source's own channel, GOP cache and
   timeline: no copy, one backoff, one idle grace. The name is looked up at
   each selection (a stream named before it exists is read once it does). A
-  subscription watches the streams its routes were resolved through: one
-  replaced, those routes are resolved again in the subscribed stream and
-  reach its successor (frames resume on a keyframe); one removed, or nothing
+  subscription watches the streams its routes were resolved through, and
+  the sources of those routes: a source stopped for good (it left its
+  stream's list when `Hub::upsert` replaced the sources in place, D67) or a
+  stream removed, and those routes are resolved again in the subscribed
+  stream and reach what is there now (frames resume on a keyframe; a
+  swapped-in source's clock goes on after what the source it replaces had
+  reached, `Timelines::inherit`); one removed, or nothing
   serving there any more, the subscription ends with `Closed` when it reads
   nothing else, and otherwise goes on with its other media and asks for the
   lost ones again every `backoff_max` (a camera's picture is not ended with
@@ -280,7 +295,7 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   JPEG source), the same one for every caller so that its readers share one
   source; an ordinary slot run on demand (started by its first reader, stopped
   after its idle grace by the last), out of the hub's list, closed with its
-  stream (a replaced stream ends its derived readers), its source and readers
+  stream (a removed stream ends its derived readers; a stream whose sources are replaced keeps its derived streams and their readers, D67), its source and readers
   shown in the stream's listing; four keys a stream at most. A derived
   stream may read the sound of its stream through an alias beside its own
   source (`Hub::derived_with`, the H.264 transcode), which the listing does
@@ -725,8 +740,10 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `fmp4/container.rs` | what a muxer writes into, behind its one track choice: `Mp4` (`oxrtc-mp4`, one fragment per frame), `HlsMp4` (HLS's and DASH's: `Mp4`, each sample's end told to the window) and `Ts` (`oxrtc-mpegts`, one PES per frame, the program's tables when a segment asks), each saying which tracks it takes (`supported`), built once the tracks' configuration is there, giving its MIME type and codec strings, and whether a stalled source's gaps are closed in it (`CLOSES_GAPS_OVER`: HLS's two, over 1 s) |
 | `fmp4/gaps.rs` | `Steps` (a track's step between frames, the shortest of the last eight, in the source's times) and `Gaps`: a gap of the whole source (no frame of any track) over the container's bound and three of its track's steps closed to one step, every track by the same shift, the shift told for the wall clock, opened again when a late track brings a frame from inside it; one track's gap while another goes on kept (F6P and its review, D47) |
 | `fmp4/muxer.rs` | (`MuxerOf<C>`, generic over the container) the events as an fMP4 reader takes them: the first video and audio track the wish takes, the MIME type once, `Init` per new track list of the same codecs, one fragment per frame from a keyframe (at the start, after a loss, after a refused picture), times moved so the reader's media starts at zero, the latest frame's time (what `duration` reads) |
-| `mp4.rs` | the two routes: the query to a `Wish` as go2rtc reads it (`stream_wish`: `mp4`, `mp4=flac`, `mp4=all`, the `video`/`audio` filters, the default), `duration`, `filename` to `Content-Disposition`, the head (the feed until its first fragment, with the MIME type and init segment it is written under: tracks that come again before it, a camera's parameter sets in band other than its description's, replace both) then a body that ends on `duration` (media, then wall clock), a new init segment, 75 s of silence, the server's stop or its client's going; `frame.mp4`'s init segment and first fragment with their length; `Mp4Limits`; fuzzed (`fuzzing.rs`, target `mp4_query`) |
-| `slots.rs` | `Slots`: long-lived answers counted in all and per address (`/api/ws`'s sockets, MP4 responses, `stream.mjpeg`'s beside them under the same bound), refusals logged once per interval |
+| `mp4.rs` | the two routes: the query to a `Wish` as go2rtc reads it (`stream_wish`: `mp4`, `mp4=flac`, `mp4=all`, the `video`/`audio` filters, the default), `duration`, `filename` to `Content-Disposition`, the head (the feed until its first fragment, with the MIME type and init segment it is written under: tracks that come again before it, a camera's parameter sets in band other than its description's, replace both) then a `RawBody` (`rawout.rs`) over its `Fragments` producer, ended by a new init segment as well as the rules below; `frame.mp4`'s init segment and first fragment with their length; `Mp4Limits`; fuzzed (`fuzzing.rs`, target `mp4_query`) |
+| `rawout.rs` | what the raw byte routes share (F14 TSOUT1): `asked` (the request to a consumer: stream, tag with class, start, address and `User-Agent`, `filename`, the server's stop), `slot` (one of the responses' bound, refusals named by kind), `filtered` (the `video` and `audio` filters narrowed to what a writer takes, a default when the query names neither: `stream.mp4`'s and the ones to come), and `RawBody<P: Producer>`: a chunked body the client pulls as fast as it reads, ended by `duration` (the media's own time, then the wall clock a second later), 75 s of silence, the server's stop, its client's going or its producer's word; no buffer beyond the piece written |
+| `aac.rs` | `GET /api/stream.aac` (go2rtc's `audio/aac`): the head waits for the AAC track (`404` naming what the stream carries when it has none, `500` for a config ADTS cannot name), then the `Adtses` producer writes each access unit behind `oxrtc_core::aac::Adts`'s header, the one the MPEG-TS writer uses; fuzzed with `rawout`'s query reader (target `mp4_query`) |
+| `slots.rs` | `Slots`: long-lived answers counted in all and per address (`/api/ws`'s sockets, MP4 responses, `stream.mjpeg`'s and `stream.aac`'s beside them under the same bound), refusals logged once per interval |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
 feed and the response's slot: hyper drops it when a write to the client
@@ -828,10 +845,12 @@ within 1 MiB, each event go2rtc's JSON line), which the binary fills with a
 second tracing layer beside the stdout one (`apps/oxrtc/src/log_memory.rs`),
 and `/api/restart` and `/api/exit`, which hand a `Command` to the binary once
 their answer's body has been written (a body that sends it when it is
-dropped). `apps/oxrtc/src/main.rs` loops on it: a restart shuts the `App`
-down, loads the file again and starts a new `App` in the same process (from
-the configuration that ran before when the file's cannot start: a port another
-program holds); an exit shuts it down and returns the code.
+dropped). `apps/oxrtc/src/supervisor.rs` loops on it (`serve`: what stops it is the
+caller's, one cancellation token, set by Ctrl+C or SIGTERM in `main.rs` and by
+the service control manager's Stop in `service.rs`): a restart shuts the
+`App` down, loads the file again and starts a new `App` in the same process
+(from the configuration that ran before when the file's cannot start: a port
+another program holds); an exit shuts it down and returns the code.
 
 The command line (`apps/oxrtc/src/cli.rs`, D63) is go2rtc's: `-c` any number
 of times (at most 16) makes a list of `config::Layer`s - a file, an inline
@@ -994,7 +1013,12 @@ the bytes of its frames; times wrap at 33 bits, as every reader expects.
 | `packet.rs` | a PES cut into packets (the PCR and `random_access_indicator` in the first one's adaptation field, the last filled by stuffing), a table in one packet with its pointer field |
 | `psi.rs`, `crc.rs` | the PAT and the PMT (an `Opus` registration and its extension descriptor for Opus), their CRC-32/MPEG-2 |
 | `continuity.rs` | `rewound`: a copy of packets whose continuity counters, each PID's moved back by its packets with a payload, end just before the original's begin, so that the copy then the original read as one run (HLS's first keyframe alone, D47: FFmpeg read the same counters twice as lost packets) |
-| `reader.rs`, `fuzzing.rs` | tests and fuzz targets only, for now: a reader of whole packets (sync, counters, the tables with their CRC, each PES with its times, PCR and random access), and the harnesses of `mpegts_reader` and `mpegts_writer`; F14 makes the reader the one of MPEG-TS sources |
+| `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC, each PES with its times, PCR and random access); the demuxer below is the one of sources |
+| `fuzzing.rs`, `fuzzing/demux.rs` | the harnesses of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` |
+| `demux.rs`, `demux/sync.rs`, `demux/tables.rs` | `Demuxer`: `push`, `finish`, `select`, `programs`, `counters`; the alignment (strides 188, 192, 204), the packet loop, the PAT and PMT |
+| `header.rs`, `section.rs`, `assemble.rs`, `sink.rs` | a packet's header and adaptation field; sections put back together from PSI packets with their CRC; a PES put back together from a PID's payloads (times with marker bits, declared and open length); the per-PID state (continuity, bytes held, counters, the PES waiting for the alignment to be confirmed) |
+| `program.rs`, `events.rs` | `ProgramInfo`, `StreamInfo`, `StreamKind` (stream types, registration and DVB descriptors); `DemuxEvent`, `PesPacket`, `Limits`, `Counters`, `Selection`, `Refusal` |
+| `testgen.rs` | streams made by hand (tables of any version, PES with and without a length, strides), for the demuxer's tests and fuzz harness |
 
 | Track | Stream type | Elementary stream |
 |---|---|---|
@@ -1013,6 +1037,57 @@ tests, two fuzz targets with their proptest twins) and against FFmpeg 8.0.1
 `crates/mp4/tests/common`: ffprobe reads `h264`+`aac`, `hevc`+`opus`, AAC
 alone, one packet per frame at its time with its keyframe flag; ffmpeg decodes
 with `-xerror` and says nothing).
+
+### The demuxer (TSDMX1, D75): the contract of every MPEG-TS reader
+
+`Demuxer::push(&[u8], &mut Vec<DemuxEvent>)` takes the bytes of one stream in
+any pieces (one byte, a datagram, 64 KiB) and appends what they complete; the
+events are the same, in the same order, whatever the pieces
+(`any_chunking_gives_the_same_events`, and a read of each FFmpeg stream whole,
+byte by byte and cut in two at every offset that matters). `finish` closes the
+PES still open (one of no declared length is whole when the stream ends) and
+makes the next `push` a new stream (the tables are kept). It does no I/O and
+never blocks: SRT (F15), HLS as a source, `tcp://`, UDP and HTTP MPEG-TS
+readers feed it what they read and act on the events.
+
+| Event | When |
+|---|---|
+| `Streams(ProgramInfo)` | the followed program's PMT is first read, its contents or version change, or the followed program changes (`select`, or the PAT naming it): its number, PMT PID, version, clock PID and each stream (PID, `stream_type`, `StreamKind`, registration descriptor, ISO 639 language and audio type, `component_tag`, every descriptor's raw bytes) |
+| `Pes(PesPacket)` | a PES of a followed stream, whole: PID, `stream_id`, PTS and DTS as 33 raw bits (no wrap undone, no offset applied), the PCR of its first packet (27 MHz), `random_access_indicator`, and the elementary stream's bytes after the PES header |
+| `Pcr { pid, value }` | a program clock reference on the followed program's clock PID (27 MHz) |
+| `Discontinuity { pid, announced }` | packets of a followed stream are missing (`announced: false`: the continuity counters or the alignment show it, and the PES in progress on it was dropped) or the sender's `discontinuity_indicator` says the clock jumps (`announced: true`): a consumer needs a keyframe before it decodes on |
+| `Refused { program, reason }` | the followed program cannot be read (`Refusal::Scrambled`: 32 scrambled packets in a row on a followed stream, `Limits::max_scrambled_run`); nothing of it is given until another program is selected or its PMT changes |
+
+What it reads: packets of 188, 192 (M2TS: a four-byte `TP_extra_header` before
+each) and 204 bytes (Reed-Solomon parity after each), told apart by the sync
+byte (five in a row at one stride before it is believed; after a loss the three
+at the stride it had are enough, five at another); a lost alignment drops every
+PES in progress, is counted and told as a `Discontinuity` on each followed
+stream; transport errors dropped; null packets skipped; the PAT with several
+programs (program 0, the network, is never one) and every PMT, over several
+packets, CRC checked, `current_next` honoured, versions followed (`select`:
+`Selection::First` or `Number(n)`, `programs()` lists them all); a PES put
+back together from the packet with the start flag: closed at the next start when
+it declared no length, as soon as its declared length is reached otherwise
+(given once the next packet shows the alignment held, so that a byte lost in
+its last packet never gives a PES made with another's bytes), pieces before the
+first start dropped; a duplicated packet (the standard's one repeat) dropped, any
+other break in a continuity counter a `Discontinuity`.
+
+Bounds (`Limits`, each a counter in `Counters` and a test that hits it):
+a PES 32 MiB, 32 streams followed per program, 64 programs listed, a section
+4096 bytes, 64 MiB held in all (the PES and sections in progress, the PES
+waiting to be confirmed and the bytes not yet decided on, checked after every
+`push`), 32 scrambled packets in a row. `Counters` says what was seen and
+dropped (packets, skipped bytes, sync losses, transport errors, null packets,
+duplicates, discontinuities, CRC errors, bad and oversize sections, orphan
+packets, bad PES, truncated PES, oversize PES, lost PES, ...). Proof:
+`demux_tests.rs` (streams by hand: each rule and each bound),
+`tests/demux_ffmpeg.rs` (FFmpeg 8.0.1 streams: H.264 with B-frames and AAC,
+HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
+`pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
+and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
+and its proptest twin.
 
 ## The documents and their tests (M5 F9)
 
@@ -1341,7 +1416,11 @@ token, closes the hub, and waits for the tasks with a deadline.
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it
 (see "Processes"). `scripts/release_local.py` builds them for linux-amd64,
-linux-arm64 and windows-amd64 and packs each platform's archive with the
+linux-386, linux-arm64, linux-armv7, linux-armv6, windows-amd64, windows-386,
+windows-arm64, macos-arm64 and macos-amd64 (the ELF, PE and Mach-O headers of each
+binary are read for the machine, the libraries and the floor it claims: `release_elf.py`,
+`release_pe.py`, `release_macho.py`) and packs each
+platform's archive (the Linux ones with `packaging/systemd/oxrtc.service`) with the
 licences, the README, `THIRD_PARTY_NOTICES.txt` (cargo-about's report
 rendered by `scripts/release_notices.py`) and a CycloneDX SBOM per binary;
 `release.yml` runs it per platform (D17), and is what publishes a release, on
@@ -1355,4 +1434,26 @@ cannot run there: glibc 2.35 is the floor, every loadable segment is aligned
 to 64 KiB on arm64 (the Raspberry Pi 5's kernel uses 16 KiB pages), and no library outside glibc is
 needed - aws-lc, the only C code (R15), is linked in. The Windows binary links
 the C runtime in (`+crt-static`) and its PE imports are read the same way
-(`scripts/release_pe.py`): Windows' own DLLs only, no `VCRUNTIME140.dll`.
+(`scripts/release_pe.py`): Windows' own DLLs only, no `VCRUNTIME140.dll`. The 32-bit
+ARM builds (D64) go through zig as linker and C compiler, and their ELF
+attributes are read for the ARM level the archive claims
+(`Tag_CPU_arch`). No build writes a path of its machine: rustc and the C
+compilers map the checkout, cargo's and rustup's directories away
+(`release_local.py`'s `build_environment`), and `scripts/release_paths.py` reads
+every binary and archive for the builder's own paths and fails the build on
+one.
+
+### Packaging and services
+
+`Dockerfile` makes the container images from the release archives alone (the
+archive's checksum is read from `SHA256SUMS` first): a distroless `plain`
+target and a Debian `ffmpeg` one, run as user 65532 from `/config`;
+`release.yml` builds each for amd64, arm64 and arm/v7, runs each on its
+architecture (`scripts/smoke_image.py`) before it pushes it to
+`ghcr.io/<owner>/oxrtc`, and signs and attests assets and images. The process
+a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
+`serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
+`oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
+a log in a file (`log_file.rs`: 10 MiB, one predecessor) since a service has no
+console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
+to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
