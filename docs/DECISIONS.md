@@ -5069,7 +5069,48 @@ trust (the TLS listener knows it is TLS; behind a proxy the existing
 `crates/net` unit tests (`server_tls_tests.rs`, `trusted_tests.rs`,
 `proxy_protocol_tests.rs`, `fuzzing_tests.rs`), `apps/oxrtc/tests/edge.rs`
 (through the application's own start), and the fuzz targets `proxy_header`
-and `forwarded_headers`. The proof on the real path is below.
+and `forwarded_headers`.
+
+**The real path** (2026-12-02; the release build of this commit, go2rtc 1.9.15 and
+MediaMTX 1.21.3 on the same camera, one test certificate with a CA of its own,
+headless Edge 158, curl 8.17 with the CA given, FFmpeg 8.0.1, VLC 3.0.23, nginx
+1.26.3 in Debian 13 on WSL2; the scripts are the lane's own and are not in the
+repository):
+
+| Request | oxrtc | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|---|
+| `curl --cacert` on the API over https | 200 | 200 | 200 |
+| the same without the CA | refused (curl 60) | refused (60) | refused (60) |
+| `GET /api/stream.mp4` over https | 200, bytes flow | 200, bytes flow | HLS playlist over https: 302 to its segment |
+| plain http sent to the https port | `400`, Go's words | `400`, the same words | `400`, the same words |
+| a connection that sends nothing, closed after | 5.0 s (https), 5.0 s (rtsps) | 5.0 s (https); no RTSPS | 10.0 s (https); never on rtsps (open at 16 s) |
+| a key that is not the certificate's, a missing key file, a file that is no certificate | the start refuses and names `api.tls_key`, `api.tls_cert` or both; `--check` says the same | logs the error and keeps running with no HTTPS | not measured |
+| WHEP offered from a page of the https origin (Edge) | 201, connected, 640x360, 75 pictures in 3 s, `Location` read, `DELETE` 200 | 201, connected, 75 pictures in 3 s, no `Location` | 201, connected, 75 pictures in 3 s |
+| the player's WebRTC, MSE (`wss://`) and HLS pages over https | all play | WebRTC and MSE play; HLS: "could not parse" in Edge (no native HLS) | no such pages |
+| `rtsps://`: `ffprobe`, `ffmpeg` (25 pictures, verified against the CA) | read; refused when the CA is not given | no RTSPS server | read; refused when the CA is not given |
+| `rtsps://` in VLC 3.0.23 | "unable to open the MRL" | - | the same message: VLC's Windows build has no RTSPS access |
+| `api.base_path: /rtc` | `/rtc/api/streams` 200, `/api/streams` 404, `/rtc` 308 to `/rtc/`, the player and MP4 under it | the same, `/rtc` 307 | no such key |
+
+Behind **nginx** (a real one, Debian 13 on WSL2, `proxy_set_header X-Forwarded-For
+$proxy_add_x_forwarded_for` for HTTP, a stream server with `proxy_protocol on`
+for RTSP; a transparent TCP relay on Windows between nginx and oxrtc, because
+oxrtc.exe has no inbound firewall rule for the WSL network, with
+`api.trusted_proxies` and `rtsp.trusted_proxies` naming the relay's address):
+three client addresses reach oxrtc through it (127.0.0.1 and 172.26.115.49 from
+inside WSL, 172.26.112.1 from Windows). Six wrong logins from each answer
+`401` five times then `429`, each address on its own count, and the right token
+from the first address is still `429` in its minute. MP4 readers from the three
+addresses and Edge's WHEP session are listed with `remote_addr` 127.0.0.1,
+172.26.115.49 and 172.26.112.1 (not the relay's address). `ffprobe` reads the
+camera through nginx's RTSP proxy; with `rtsp.max_connections_per_ip: 2` the
+third connection of one client address is closed while another address's still
+answers. With stand-in proxies on loopback (clients 127.0.0.2 to 127.0.0.5): a
+forged `X-Forwarded-For` from a peer that is not listed counts under the peer
+(six forged names, the sixth `429`); a client writing its own left-most hops
+behind the listed proxy counts under the address the proxy saw (the same);
+without `trusted_proxies` the clients behind one proxy share one count (five
+from A, then B is `429`: D9's collapse); a PROXY header from an unlisted peer is
+answered `400`, a listed peer that writes none is closed.
 
 ## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
 
