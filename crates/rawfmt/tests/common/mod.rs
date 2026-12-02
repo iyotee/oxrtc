@@ -173,7 +173,16 @@ impl RawReader for Stub {
 
 /// A registry whose H.264 reader is [`Stub`] (built by `make`).
 pub fn registry(make: impl Fn() -> Stub + Send + Sync + 'static) -> Arc<Registry> {
+    registry_for(&["h264"], make)
+}
+
+/// The same with the stub as the reader of every family named.
+pub fn registry_for(families: &[&'static str], make: impl Fn() -> Stub + Send + Sync + 'static) -> Arc<Registry> {
+    let make = Arc::new(make);
     let mut registry = Registry::empty();
-    registry.register("h264", Arc::new(move |_: &Format, _| Ok(Box::new(make()) as Box<dyn RawReader>)));
+    for family in families {
+        let make = make.clone();
+        registry.register(family, Arc::new(move |_: &Format, _| Ok(Box::new(make()) as Box<dyn RawReader>)));
+    }
     Arc::new(registry)
 }

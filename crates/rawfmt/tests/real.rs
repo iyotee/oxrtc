@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Factory, Stub, new_hub, registry, subscribe};
+use common::{Factory, Stub, new_hub, registry_for, subscribe};
 use oxrtc_core::SourceError;
 use oxrtc_rawfmt::{Format, Pump, PumpSpec, Sniff, identify, sniff, sniff_at_end};
 use tools::{ffmpeg, run};
@@ -142,10 +142,12 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
         .kill_on_drop(true)
         .spawn()
         .unwrap();
+    let waiting = tokio::time::Instant::now();
     let socket = loop {
         match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
             Ok(socket) => break socket,
-            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(_) if waiting.elapsed() < Duration::from_secs(20) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(error) => panic!("FFmpeg never listened on {port}: {error}"),
         }
     };
     let collected = Arc::new(Mutex::new(Vec::new()));
@@ -157,7 +159,7 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
             stub
         }
     };
-    let pump = Pump::new(registry(make));
+    let pump = Pump::new(registry_for(&["h264", "h265", "hevc", "mpegts", "adts", "wav", "y4m", "flv", "mjpeg", "mpjpeg"], make));
     let factory = Arc::new(Factory::default());
     let spec = PumpSpec { stall: Duration::from_secs(20), ..PumpSpec::default() };
     let outcome = factory.add("cam", pump.clone(), spec, Box::new(socket));
@@ -176,18 +178,19 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
     (data, stats, result)
 }
 
+/// Every format FFmpeg writes, over a socket it serves itself: the format told, every byte
+/// counted once and handed to the reader from the first, the stream's end seen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pump_on_a_real_tcp_socket_served_by_ffmpeg_reads_the_whole_stream_once() {
+async fn a_pump_on_a_real_tcp_socket_served_by_ffmpeg_reads_every_format_whole_and_once() {
     if ffmpeg().is_none() {
         return;
     }
-    let x264 = ["-c:v", "libx264", "-g", "25", "-bf", "0", "-pix_fmt", "yuv420p"];
-    let args = [VIDEO, &x264, &["-f", "h264"]].concat();
-    let (data, stats, result) = pump_from_ffmpeg(&args, Format::H264).await;
-    assert_eq!(result, Err(SourceError::Ended));
-    assert!(data.len() > 2_000, "{} bytes", data.len());
-    assert_eq!(stats.bytes as usize, data.len(), "every byte counted once, none lost");
-    assert!(data.starts_with(&[0, 0, 0, 1]), "the reader got the stream from its first byte");
-    assert!(matches!(sniff(&data), Sniff::Is(Format::H264, 0)));
-    assert!(stats.frames >= 1);
+    for (name, args, want) in recipes() {
+        let (data, stats, result) = pump_from_ffmpeg(&args, want).await;
+        assert_eq!(result, Err(SourceError::Ended), "{name}");
+        assert!(data.len() > 1_000, "{name}: {} bytes", data.len());
+        assert_eq!(stats.bytes as usize, data.len(), "{name}: every byte counted once, none lost");
+        assert!(matches!(sniff(&data[..data.len().min(65_536)]), Sniff::Is(format, 0) if format == want), "{name}");
+        assert!(stats.frames >= 1, "{name}");
+    }
 }
