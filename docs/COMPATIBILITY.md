@@ -266,8 +266,9 @@ as the plain listener.
   `http/1.1` is served `http/1.1`). The API, the web interface, WHEP,
   `/api/ws` (`wss://`), MP4, MJPEG, HLS and DASH are all on it, and the login
   cookie is `Secure` with no proxy header. A client that does not trust the
-  certificate is refused by the client; plain HTTP on the TLS port gets no
-  answer (the connection is closed); a handshake not finished 10 s after the
+  certificate is refused by the client; plain HTTP on the TLS port is answered `400`
+  `Client sent an HTTP request to an HTTPS server.` (Go servers' words) and
+  closed; a handshake not finished 5 s after the
   connection's first byte is closed. `api.listen: ""` with `api.tls_listen` or
   `api.unix_listen` serves no plain port, as in go2rtc.
 - **RTSPS** (`rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key`, MediaMTX's

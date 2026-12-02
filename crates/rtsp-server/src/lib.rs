@@ -137,7 +137,7 @@ impl Default for RtspServerConfig {
             auth: None,
             transcode_timeout: Duration::from_secs(5),
             tls: None,
-            tls_handshake_timeout: Duration::from_secs(10),
+            tls_handshake_timeout: Duration::from_secs(5),
             trusted_proxies: TrustedProxies::default(),
             proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
         }

@@ -5,7 +5,7 @@
 //! Transport Stream", 6.1).
 
 use bytes::Bytes;
-use oxrtc_core::aac::AudioConfig;
+use oxrtc_core::aac::{Adts, AudioConfig};
 use oxrtc_core::frame::{NalUnits, h264_nal_type, h265_nal_type, validate_avcc};
 use oxrtc_core::{Codec, CodecParams, TrackInfo};
 
@@ -16,8 +16,6 @@ const START_CODE: [u8; 4] = [0, 0, 0, 1];
 const H264_AUD: [u8; 2] = [0x09, 0xF0];
 /// H.265's access unit delimiter (type 35, layer 0, temporal id 1), any picture type.
 const H265_AUD: [u8; 3] = [0x46, 0x01, 0x50];
-/// Largest access unit an ADTS header's 13-bit length can count.
-const MAX_ADTS_FRAME: usize = 0x1FFF - 7;
 
 /// How a track's frames are written.
 #[derive(Debug, Clone)]
@@ -26,9 +24,9 @@ pub(crate) enum Es {
     H264 { sets: Vec<Bytes> },
     /// H.265, likewise.
     H265 { sets: Vec<Bytes> },
-    /// AAC: the six bytes of the ADTS header every frame shares (its length
-    /// apart).
-    Aac { profile: u8, rate_index: u8, channels: u8 },
+    /// AAC: the ADTS header every frame shares (its length apart), written
+    /// by the core, as `stream.aac`'s is.
+    Aac(Adts),
     /// Opus.
     Opus,
 }
@@ -49,16 +47,7 @@ impl Es {
             (Codec::Aac, CodecParams::Aac { config }) => {
                 let parsed =
                     AudioConfig::parse(config).map_err(|_| TsError::Unsupported("an unreadable AAC config"))?;
-                let profile = match parsed.core_object_type {
-                    1..=4 => parsed.core_object_type - 1,
-                    _ => return Err(TsError::Unsupported("an AAC object type ADTS cannot name")),
-                };
-                let rate_index = parsed.core_rate_index.ok_or(TsError::Unsupported("an AAC rate ADTS cannot name"))?;
-                let channels = match parsed.channel_configuration {
-                    1..=7 => parsed.channel_configuration,
-                    _ => return Err(TsError::Unsupported("an AAC channel layout ADTS cannot name")),
-                };
-                Ok(Self::Aac { profile, rate_index, channels })
+                Adts::of(&parsed).map(Self::Aac).map_err(|e| TsError::Unsupported(e.reason()))
             }
             (Codec::Aac, _) => Err(TsError::Unsupported("AAC with no AudioSpecificConfig")),
             (Codec::Opus, _) if track.clock_rate != 48_000 => {
@@ -78,7 +67,7 @@ impl Es {
         match self {
             Self::H264 { .. } => (0x1B, Vec::new()),
             Self::H265 { .. } => (0x24, Vec::new()),
-            Self::Aac { .. } => (0x0F, Vec::new()),
+            Self::Aac(_) => (0x0F, Vec::new()),
             // registration_descriptor 'Opus', then the DVB extension
             // descriptor of Opus (tag 0x80) with its channel configuration.
             Self::Opus => (0x06, vec![0x05, 4, b'O', b'p', b'u', b's', 0x7F, 2, 0x80, channels.min(2) as u8]),
@@ -98,26 +87,13 @@ impl Es {
         match self {
             Self::H264 { sets } => annex_b(data, keyframe, sets, &H264_AUD, h264_nal_type, 9, &[7]),
             Self::H265 { sets } => annex_b(data, keyframe, sets, &H265_AUD, h265_nal_type, 35, &[32, 33]),
-            Self::Aac { profile, rate_index, channels } => {
+            Self::Aac(adts) => {
                 if data.is_empty() {
                     return Err(TsError::BadFrame("an empty AAC access unit"));
                 }
-                if data.len() > MAX_ADTS_FRAME {
-                    return Err(TsError::TooLarge(data.len()));
-                }
-                let length = data.len() + 7;
-                let mut out = Vec::with_capacity(length);
-                out.extend_from_slice(&[
-                    0xFF,
-                    // MPEG-4, layer 0, no CRC.
-                    0xF1,
-                    (profile << 6) | (rate_index << 2) | (channels >> 2),
-                    ((channels & 3) << 6) | ((length >> 11) & 0x03) as u8,
-                    ((length >> 3) & 0xFF) as u8,
-                    // The length's last three bits, a buffer fullness of 0x7FF (variable).
-                    (((length & 7) as u8) << 5) | 0x1F,
-                    0xFC,
-                ]);
+                let header = adts.header(data.len()).ok_or(TsError::TooLarge(data.len()))?;
+                let mut out = Vec::with_capacity(Adts::LEN + data.len());
+                out.extend_from_slice(&header);
                 out.extend_from_slice(data);
                 Ok(out)
             }
