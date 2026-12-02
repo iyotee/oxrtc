@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::{ACCEPT, AUTHORIZATION, HOST, LOCATION, USER_AGENT, WWW_AUTHENTICATE};
-use http::{HeaderValue, Request, Response, StatusCode};
+use http::{HeaderName, HeaderValue, Request, Response, StatusCode};
 use http_auth::{PasswordClient, PasswordParams};
 use http_body_util::Empty;
 use hyper::body::Incoming;
@@ -84,6 +84,11 @@ pub(crate) struct Fetcher {
     tls: Arc<Tls>,
     /// `#insecure`: no check of the certificate.
     insecure: bool,
+    /// `#fingerprint`: the digest of the one certificate taken (D67).
+    pin: Option<[u8; 32]>,
+    /// `#header`: sent to the source's origin and to no other, as the
+    /// credentials are (a redirect to another origin drops them).
+    headers: Vec<(HeaderName, HeaderValue)>,
 }
 
 fn unreachable(why: impl std::fmt::Display) -> SourceError {
@@ -99,7 +104,15 @@ impl Fetcher {
         tls: Arc<Tls>,
         insecure: bool,
     ) -> Self {
-        Self { url, creds, auth: None, conn: None, user_agent, timeout, tls, insecure }
+        Self { url, creds, auth: None, conn: None, user_agent, timeout, tls, insecure, pin: None, headers: Vec::new() }
+    }
+
+    /// The source's own options: the headers it sends and the certificate it
+    /// pins (D67).
+    pub(crate) fn with_options(mut self, headers: Vec<(HeaderName, HeaderValue)>, pin: Option<[u8; 32]>) -> Self {
+        self.headers = headers;
+        self.pin = pin;
+        self
     }
 
     /// Connects, bounded by the timeout. TLS, when the origin is `https`.
@@ -110,7 +123,11 @@ impl Fetcher {
         if !origin.tls {
             return Self::handshake(origin, tcp).await;
         }
-        let secured = self.tls.handshake(&origin.host, !self.insecure, tcp, self.timeout).await.map_err(unreachable)?;
+        let secured = match self.pin {
+            Some(pin) => self.tls.handshake_pinned(&origin.host, pin, tcp, self.timeout).await,
+            None => self.tls.handshake(&origin.host, !self.insecure, tcp, self.timeout).await,
+        }
+        .map_err(unreachable)?;
         Self::handshake(origin, CloseIsEof(secured)).await
     }
 
@@ -147,7 +164,18 @@ impl Fetcher {
             .header(HOST, host)
             .header(USER_AGENT, self.user_agent.clone())
             .header(ACCEPT, "*/*");
-        if let (Some(client), Some(creds)) = (&mut self.auth, &self.creds) {
+        if let Some(map) = request.headers_mut() {
+            for (name, value) in &self.headers {
+                // The source's own User-Agent and Accept replace the defaults.
+                if name == USER_AGENT || name == ACCEPT {
+                    map.insert(name.clone(), value.clone());
+                } else {
+                    map.append(name.clone(), value.clone());
+                }
+            }
+        }
+        let own_authorization = self.headers.iter().any(|(name, _)| name == AUTHORIZATION);
+        if let (Some(client), Some(creds), false) = (&mut self.auth, &self.creds, own_authorization) {
             let params = PasswordParams {
                 username: &creds.username,
                 password: &creds.password,
@@ -245,6 +273,7 @@ impl Fetcher {
         }
         let _ = (next.set_username(""), next.set_password(None));
         if Origin::of(&next)? != Origin::of(&self.url)? {
+            self.headers.clear();
             self.creds = None;
             self.auth = None;
             self.conn = None;

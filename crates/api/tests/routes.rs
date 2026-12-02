@@ -166,7 +166,7 @@ async fn too_many_query_parameters() {
 }
 
 #[tokio::test]
-async fn identical_put_keeps_a_live_subscription() {
+async fn identical_put_keeps_a_live_subscription_and_so_does_another_source() {
     let api = Api::new();
     api.factory.add("cam1", Script::video(Codec::H264, 1000));
     api.factory.add("cam2", Script::video(Codec::H264, 1000));
@@ -184,8 +184,17 @@ async fn identical_put_keeps_a_live_subscription() {
         assert!(matches!(sub.recv().await.unwrap(), Event::Frame { .. }), "the viewer keeps receiving");
     }
 
+    // Other sources: the same stream, and the viewer goes on (D67).
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:cam2").await.status, StatusCode::OK);
-    assert!(stream.is_closed());
+    assert!(!stream.is_closed());
+    assert!(std::sync::Arc::ptr_eq(&stream, &api.hub.get("cam").unwrap()));
+    for _ in 0..10 {
+        let event = tokio::time::timeout(Duration::from_secs(5), sub.recv()).await.expect("no frame").expect("ended");
+        assert!(matches!(event, Event::Frame { .. } | Event::Tracks(_) | Event::Discontinuity));
+    }
+    assert_eq!(stream.snapshot().sources[0].url, "fake:cam2");
+    // Only a removal ends it.
+    assert_eq!(api.call(Method::DELETE, "/api/streams?src=cam").await.status, StatusCode::OK);
     let ended = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if sub.recv().await.is_err() {
@@ -194,7 +203,7 @@ async fn identical_put_keeps_a_live_subscription() {
         }
     })
     .await;
-    assert!(ended.is_ok(), "different sources end the old subscription");
+    assert!(ended.is_ok(), "a removed stream ends its subscription");
 }
 
 #[tokio::test]
