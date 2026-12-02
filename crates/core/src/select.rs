@@ -103,7 +103,7 @@ impl Walk {
     /// Appends the candidates of `stream`, reached through the aliases that
     /// named the streams of `via`.
     fn expand(&mut self, stream: &Stream, via: &mut Vec<Arc<Stream>>, wish: &MediaWant) {
-        for source in stream.sources() {
+        for source in stream.sources().iter() {
             if self.out.len() >= MAX_CANDIDATES {
                 tracing::warn!(
                     stream = stream.name(),

@@ -56,6 +56,22 @@ fn the_sound_lag_reaches_the_webrtc_server() {
     assert_eq!(Duration::from_millis(oxrtc_api::config::MAX_SOUND_LAG_MS), oxrtc_webrtc::MAX_SOUND_LAG);
 }
 
+/// `webrtc.stall_hold_ms` (D70, W8): absent, the owner's half second; `0`
+/// never holds a picture for a late keyframe; and the file takes no more than
+/// the WebRTC server gives.
+#[test]
+fn the_stall_hold_reaches_the_webrtc_server() {
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let parsed = |text: &str| webrtc_config(&oxrtc_api::config::parse(text).unwrap().0, addr).playout;
+    let unset = webrtc_config(&Config::default(), addr).playout.stall_hold_max;
+    assert_eq!(unset, Duration::from_millis(500), "the owner's answer of 2026-12-01");
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms: 0\n").stall_hold_max, Duration::ZERO, "0: never held");
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms: 300\n").stall_hold_max, Duration::from_millis(300));
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms:\n").stall_hold_max, unset, "empty: the default");
+    assert_eq!(Duration::from_millis(oxrtc_api::config::MAX_STALL_HOLD_MS), oxrtc_webrtc::MAX_STALL_HOLD);
+}
+
 #[test]
 fn the_stream_limits_and_queue_budgets_reach_the_hub() {
     let (configured, warnings) = oxrtc_api::config::parse(
