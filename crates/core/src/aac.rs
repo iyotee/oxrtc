@@ -1,7 +1,8 @@
 //! AAC's `AudioSpecificConfig` (ISO/IEC 14496-3, 1.6.2.1): the fields every
 //! writer of AAC reads from it, in one parser - the fragmented MP4 writer
-//! (`esds`, the codec string, a frame's duration) and the MPEG-TS writer
-//! (each frame's ADTS header, ISO/IEC 14496-3, 1.A.2).
+//! (`esds`, the codec string, a frame's duration), the MPEG-TS writer and
+//! `GET /api/stream.aac` (each frame's ADTS header, ISO/IEC 14496-3, 1.A.2:
+//! [`Adts`], the one place that writes it).
 
 use crate::bits::{BitReader, Exhausted};
 
@@ -102,6 +103,83 @@ impl AudioConfig {
     }
 }
 
+/// Why a config has no ADTS header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AdtsError {
+    /// An object type other than 1 to 4 (ADTS's profile is two bits).
+    #[error("an AAC object type ADTS cannot name")]
+    ObjectType,
+    /// An explicit sampling rate: ADTS names its rates by index.
+    #[error("an AAC rate ADTS cannot name")]
+    Rate,
+    /// A channel layout the program config element describes, or one past 7.
+    #[error("an AAC channel layout ADTS cannot name")]
+    Channels,
+}
+
+impl AdtsError {
+    /// The reason as a static string, for errors that carry one.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::ObjectType => "an AAC object type ADTS cannot name",
+            Self::Rate => "an AAC rate ADTS cannot name",
+            Self::Channels => "an AAC channel layout ADTS cannot name",
+        }
+    }
+}
+
+/// The six bytes of the ADTS header (ISO/IEC 14496-3, 1.A.2.2.1) every frame
+/// of one stream shares, its length apart: MPEG-4, layer 0, no CRC, a buffer
+/// fullness of 0x7FF (variable), one raw data block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Adts {
+    /// The profile: the core's object type less one.
+    profile: u8,
+    rate_index: u8,
+    channels: u8,
+}
+
+impl Adts {
+    /// The header's size.
+    pub const LEN: usize = 7;
+    /// Largest access unit its 13-bit frame length can count.
+    pub const MAX_PAYLOAD: usize = 0x1FFF - Self::LEN;
+
+    /// The header `config` asks for, or why ADTS cannot say it.
+    pub fn of(config: &AudioConfig) -> Result<Self, AdtsError> {
+        let profile = match config.core_object_type {
+            kind @ 1..=4 => kind - 1,
+            _ => return Err(AdtsError::ObjectType),
+        };
+        let rate_index = config.core_rate_index.ok_or(AdtsError::Rate)?;
+        let channels = match config.channel_configuration {
+            channels @ 1..=7 => channels,
+            _ => return Err(AdtsError::Channels),
+        };
+        Ok(Self { profile, rate_index, channels })
+    }
+
+    /// The header of an access unit of `payload` bytes; `None` when it is
+    /// empty or past [`Adts::MAX_PAYLOAD`].
+    pub fn header(&self, payload: usize) -> Option<[u8; Self::LEN]> {
+        if payload == 0 || payload > Self::MAX_PAYLOAD {
+            return None;
+        }
+        let length = payload + Self::LEN;
+        Some([
+            0xFF,
+            // MPEG-4, layer 0, no CRC.
+            0xF1,
+            (self.profile << 6) | (self.rate_index << 2) | (self.channels >> 2),
+            ((self.channels & 3) << 6) | ((length >> 11) & 0x03) as u8,
+            ((length >> 3) & 0xFF) as u8,
+            // The length's last three bits, a buffer fullness of 0x7FF.
+            (((length & 7) as u8) << 5) | 0x1F,
+            0xFC,
+        ])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +200,26 @@ mod tests {
         assert_eq!((explicit.core_rate, explicit.core_rate_index), (48_000, None));
         // 960-sample frames.
         assert_eq!(AudioConfig::parse(&[0x11, 0x94]).unwrap().frame_length, 960);
+    }
+
+    #[test]
+    fn adts_header_of_lc_48k_stereo() {
+        let adts = Adts::of(&AudioConfig::parse(&[0x11, 0x90]).unwrap()).unwrap();
+        // Profile 1 (AAC-LC), index 3, two channels, 100 + 7 bytes.
+        assert_eq!(adts.header(100), Some([0xFF, 0xF1, 0x4C, 0x80, 0x0D, 0x7F, 0xFC]));
+        assert_eq!(adts.header(0), None);
+        assert_eq!(adts.header(Adts::MAX_PAYLOAD).map(|h| h[3] & 3), Some(3));
+        assert_eq!(adts.header(Adts::MAX_PAYLOAD + 1), None);
+    }
+
+    #[test]
+    fn adts_refuses_what_it_cannot_name() {
+        let parse = |bytes: &[u8]| Adts::of(&AudioConfig::parse(bytes).unwrap());
+        assert_eq!(parse(&[0x17, 0x80, 0x5d, 0xc0, 0x10]), Err(AdtsError::Rate));
+        // Channel configuration 0: a program config element.
+        assert_eq!(parse(&[0x11, 0x80]), Err(AdtsError::Channels));
+        // HE-AAC over an object type 17 core: not a profile of ADTS.
+        assert_eq!(parse(&[0x2B, 0x11, 0xC4]), Err(AdtsError::ObjectType));
     }
 
     #[test]
