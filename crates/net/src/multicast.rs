@@ -36,7 +36,7 @@ pub enum Interface {
 }
 
 impl Interface {
-    /// Reads the value of `?interface=`: empty is [`Interface::Default`],
+    /// Reads the value of `?interface=`: empty or `default` is [`Interface::Default`],
     /// `all` is [`Interface::All`], an address is [`Interface::Addr`], any
     /// other text a name.
     pub fn parse(text: &str) -> Result<Self, UdpError> {
@@ -45,6 +45,9 @@ impl Interface {
         }
         if text.eq_ignore_ascii_case("all") {
             return Ok(Self::All);
+        }
+        if text.eq_ignore_ascii_case("default") {
+            return Ok(Self::Default);
         }
         if let Ok(ip) = IpAddr::from_str(text) {
             return Ok(Self::Addr(ip));

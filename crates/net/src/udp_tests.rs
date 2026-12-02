@@ -305,6 +305,7 @@ fn an_ipv6_group_is_joined_by_interface_index() {
 fn the_interface_text_of_a_url_is_read() {
     assert_eq!(Interface::parse("").unwrap(), Interface::Default);
     assert_eq!(Interface::parse("ALL").unwrap(), Interface::All);
+    assert_eq!(Interface::parse("Default").unwrap(), Interface::Default);
     assert_eq!(Interface::parse("10.0.0.1").unwrap(), Interface::Addr("10.0.0.1".parse().unwrap()));
     assert_eq!(Interface::parse("fe80::1").unwrap(), Interface::Addr("fe80::1".parse().unwrap()));
     assert_eq!(Interface::parse("Ethernet 2").unwrap(), Interface::Name("Ethernet 2".into()));
@@ -316,7 +317,7 @@ proptest! {
     #[test]
     fn any_interface_text_is_read_or_refused_and_writes_back_the_same(text in ".{0,300}") {
         if let Ok(interface) = Interface::parse(&text) {
-            prop_assert_eq!(Interface::parse(&interface.to_string()).unwrap(), if text.is_empty() { Interface::Default } else { interface.clone() });
+            prop_assert_eq!(Interface::parse(&interface.to_string()).unwrap(), interface);
         }
     }
 }

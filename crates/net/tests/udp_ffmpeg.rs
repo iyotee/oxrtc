@@ -70,7 +70,7 @@ async fn probe(ffprobe: &PathBuf, bytes: &[u8]) -> String {
             "-show_entries",
             "stream=codec_name",
             "-of",
-            "csv=p=0",
+            "default=noprint_wrappers=1:nokey=1",
             "-f",
             "mpegts",
             "-i",
@@ -89,7 +89,12 @@ async fn probe(ffprobe: &PathBuf, bytes: &[u8]) -> String {
     });
     let output = child.wait_with_output().await.unwrap();
     let _ = feed.await;
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn check_transport_stream(datagrams: &[Vec<u8>]) {

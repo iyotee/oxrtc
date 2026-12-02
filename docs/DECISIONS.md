@@ -5660,3 +5660,78 @@ process cap; the fuzz target `play_input` and its proptest twin.
 Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
+
+## D71 - The UDP and multicast socket layer: a listener never sends, holds its port exclusively, is counted and bounded (2026-12-02)
+
+Raw sources that wait for a sender (`udp://`, `rtp://`, an encoder pushing MPEG-TS
+at a port: F14), RTSP over UDP and multicast (F13), SRT (F15) and forwarding
+(F25) all need the same thing under them: a datagram socket with a sender
+filter, group membership and a receive buffer that holds a burst. One layer,
+`crates/net` (`udp.rs`, `multicast.rs`, `listeners.rs`, `udp_stats.rs`), so
+that no protocol crate writes a second one.
+
+**Read from the references' sources, and measured on the binaries.**
+MediaMTX 1.21.3 (`internal/protocols/udp/listener.go`, `params.go`): `?source=<ip>`
+drops any other sender (uncounted), `?interface=<name>|all` picks the interface of
+an IPv4 group, the default being the interface of the address a UDP dial to the
+group leaves from, a zero-length datagram is skipped, the read buffer is the
+system's unless `udpReadBufferSize` is set (default 0: 64 KiB on Windows,
+208 KiB on Linux), a unicast listener is Go's `net.ListenPacket`, an IPv6
+group is not joined (the branch is `To4() != nil && IsMulticast()`), a
+source-specific membership does not exist, and nothing bounds how many
+listening sources a path list holds. go2rtc 1.9.15 has no UDP listening
+source at all (its `udp`-using packages are its own RTSP client, SRTP and
+WebRTC; a camera pushed over UDP goes through `ffmpeg:udp://...`).
+
+**What oxrtc does.**
+
+1. *The same.* `source` (a filter on the sender's address), `interface` (a
+   name, `all`, or empty for the route's interface: a UDP socket connected to
+   the group sends nothing and says which address the route picked), zero-length
+   datagrams skipped.
+2. *Better, in the socket.* IPv6 groups (joined by interface index); a
+   source-specific membership (`IP_ADD_SOURCE_MEMBERSHIP`) when an IPv4 group
+   is given a source, so the kernel never delivers the others; an interface by
+   address on every system, by name (and Windows' friendly name or adapter id)
+   through `if-addrs`; the receive buffer asked for before the bind
+   (`sources.udp_read_buffer_kib`, 4096 by default where MediaMTX leaves 64 KiB
+   on Windows), read back, and a warning that names both sizes when the system
+   granted less (Linux caps it at `net.core.rmem_max`); a datagram buffer of
+   65536 bytes so that Windows never answers `WSAEMSGSIZE` for a 65507-byte
+   datagram; counters (`datagrams`, `bytes`, `filtered`, `oversized`, `empty`,
+   `errors`) readable while it runs, where MediaMTX drops silently.
+3. *Better, for safety.* The port is held exclusively unless it is a
+   multicast group's (`SO_REUSEADDR` is on for a group only: several listeners
+   share one, and on Windows `SO_REUSEADDR` on a unicast port lets another
+   process take over the port of a running listener); the listener never sends
+   (no reply, no amplification); an unspecified address (`0.0.0.0`, `::`) is
+   the operator's deliberate choice and the log says "every interface"; a
+   bind refused names the port and the system's reason (in use, a range Windows
+   reserves: os error 10013, an address that is not the host's) and never the
+   source's URL, which may carry a credential; `sources.max_listeners` (64,
+   1 to 1024) is a counted registry, a slot taken before the bind and given
+   back when the socket is dropped, so a stream list cannot bind every port.
+4. *A choice.* The text `default` for `interface` means the route's interface
+   (as empty), so an interface cannot be called `default`.
+
+**Why the same or better than both.** Everything MediaMTX does on a UDP source
+oxrtc does, and adds what it lacks (IPv6 groups, source-specific membership,
+counted drops, a bounded count, a read-back buffer, an exclusive port); go2rtc
+has no native UDP source, so any camera of this kind is better served.
+
+**Proof** is in `crates/net/src/udp_tests.rs` (real sockets on `127.0.0.1:0`
+and `::1`: a unicast datagram with its sender, two senders with and without the
+filter, an IPv4-mapped source, the longest datagram, empty ones, a double bind
+named by port, the port free at once after a drop, the slot limit, the buffer
+read back, a 20 Mbit/s burst against 8 KiB and the default buffer with the loss
+counted; a multicast group 239.255.x.y on this PC's real interface by address,
+by the route and by `all`, two listeners sharing a group, a source-specific
+membership taking the named sender and not another, an IPv6 group where the
+host has an interface with an index) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
+8.0.1 writing MPEG-TS to `udp://`, over loopback and a multicast group, read
+back by ffprobe; with a stranger's `source` nothing arrives and every datagram
+is counted filtered).
+
+Changes if: SRT (F15) needs a connected socket, or forwarding (F25) needs to
+send from the same socket (the listener does not send today, which is the
+guarantee).
