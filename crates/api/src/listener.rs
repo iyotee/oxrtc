@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use oxrtc_core::{CancellationToken, PerIpLimit, Refusals};
+use oxrtc_core::{CancellationToken, PerIpLimit, Refusals, SilentLedger};
 use oxrtc_net::TrustedProxies;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -31,6 +31,20 @@ pub const MAX_CONNECTIONS_PER_IP: usize = 128;
 /// than the slowest request deadline, so that a waiting request is never cut;
 /// short enough that idle or trickling clients cannot hold every slot.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// A connection must send its first byte within this long of being accepted: a
+/// client that connects and says nothing (a flood of them, X01) holds a slot
+/// and a socket for nothing, and go2rtc lets such a connection go after about
+/// five seconds. After its first byte the connection has [`IDLE_TIMEOUT`] and
+/// each request its [`HEAD_TIMEOUT`].
+pub const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How old a silent connection is before a listener that is full lets it go
+/// for a client waiting to be accepted ([`oxrtc_core::SilentLedger`]).
+pub const SILENT_MIN_AGE: Duration = Duration::from_secs(1);
+
+/// How often a listener that is full asks to let the oldest silent connection go.
+const EVICT_EVERY: Duration = Duration::from_millis(250);
 
 /// A request's head (request line and headers) must arrive within this long
 /// of its first byte. The idle timeout restarts at every byte, so without it
@@ -59,6 +73,12 @@ pub struct ServeLimits {
     pub max_connections_per_ip: usize,
     /// A connection idle for this long is closed.
     pub idle_timeout: Duration,
+    /// A connection that has sent nothing for this long is closed
+    /// ([`FIRST_BYTE_TIMEOUT`]).
+    pub first_byte_timeout: Duration,
+    /// How old a silent connection is before a full listener lets it go for a
+    /// newcomer ([`SILENT_MIN_AGE`]).
+    pub silent_min_age: Duration,
     /// A request whose head takes longer than this to arrive closes its
     /// connection.
     pub head_timeout: Duration,
@@ -80,6 +100,8 @@ impl Default for ServeLimits {
             max_connections: MAX_CONNECTIONS,
             max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
             idle_timeout: IDLE_TIMEOUT,
+            first_byte_timeout: FIRST_BYTE_TIMEOUT,
+            silent_min_age: SILENT_MIN_AGE,
             head_timeout: HEAD_TIMEOUT,
             shutdown_grace: SHUTDOWN_GRACE,
             linger: LINGER_TIMEOUT,
@@ -131,8 +153,10 @@ impl Source for tokio::net::UnixListener {
     }
 }
 
-/// A listener that accepts only while it holds a free permit, and keeps a
-/// connection only if its peer address is under its own bound (a trusted
+/// A listener that hands a connection on only once it holds a free permit
+/// (one connection at most waits for it, the others wait in the kernel's
+/// queue; a full listener lets its oldest silent connection go meanwhile), and
+/// keeps a connection only if its peer address is under its own bound (a trusted
 /// proxy's is counted in the total alone: every client behind it has this
 /// address, and the routes' own per-address bounds count them by theirs).
 pub(crate) struct Bounded<L: Source> {
@@ -146,6 +170,9 @@ pub(crate) struct Bounded<L: Source> {
     /// The peers the per-address bound does not count.
     exempt: TrustedProxies,
     limits: ServeLimits,
+    /// The connections that have sent nothing yet: a full listener lets the
+    /// oldest go for a client that is waiting.
+    silent: SilentLedger,
     /// Fires when the server stops: no closed connection lingers past it.
     cancel: CancellationToken,
 }
@@ -159,6 +186,7 @@ impl<L: Source> Bounded<L> {
             full: Refusals::new(),
             per_ip: PerIpLimit::new(limits.max_connections_per_ip),
             exempt,
+            silent: SilentLedger::new(limits.silent_min_age),
             limits,
             cancel,
         }
@@ -170,51 +198,74 @@ impl<L: Source> axum::serve::Listener for Bounded<L> {
     type Addr = Option<SocketAddr>;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let permit = match self.permits.clone().try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                // Nothing is refused: further clients wait in the accept
-                // queue. Said like the refusals, so that a saturated API is
-                // seen in the log without one line per connection.
-                if let Some(reached) = self.full.refused() {
-                    tracing::warn!(limit = self.max, reached, "api: connection limit reached, new connections wait");
-                }
-                let Ok(permit) = self.permits.clone().acquire_owned().await else {
-                    // The semaphore is never closed.
-                    return std::future::pending().await;
-                };
-                permit
-            }
-        };
         loop {
-            match self.inner.accept().await {
-                Ok((stream, addr)) => {
-                    let address = match addr {
-                        Some(addr) if !self.exempt.contains(addr.ip()) => {
-                            let Some(address) = self.per_ip.try_acquire(addr.ip()) else {
-                                if let Some(refused) = self.per_ip.refused() {
-                                    tracing::warn!(
-                                        peer = %addr,
-                                        limit = self.per_ip.max_per_ip(),
-                                        refused,
-                                        "api: per-address connection limit reached, closing"
-                                    );
-                                }
-                                drop(stream);
-                                continue;
-                            };
-                            Some(address)
-                        }
-                        _ => None,
-                    };
-                    let held = Held { stream, address, permit };
-                    return (Counted::new(held, &self.limits, self.cancel.clone()), addr);
-                }
+            let (stream, addr) = match self.inner.accept().await {
+                Ok(accepted) => accepted,
                 Err(error) => {
                     tracing::warn!("api: accept failed: {error}");
                     tokio::time::sleep(ACCEPT_RETRY).await;
+                    continue;
                 }
-            }
+            };
+            let address = match addr {
+                Some(addr) if !self.exempt.contains(addr.ip()) => {
+                    let Some(address) = self.per_ip.try_acquire(addr.ip()) else {
+                        if let Some(refused) = self.per_ip.refused() {
+                            tracing::warn!(
+                                peer = %addr,
+                                limit = self.per_ip.max_per_ip(),
+                                refused,
+                                "api: per-address connection limit reached, closing"
+                            );
+                        }
+                        drop(stream);
+                        continue;
+                    };
+                    Some(address)
+                }
+                _ => None,
+            };
+            let permit = match self.permits.clone().try_acquire_owned() {
+                Ok(permit) => permit,
+                Err(_) => {
+                    // Nothing is refused: a client over the total waits here, and the ones
+                    // behind it in the accept queue. Said like the refusals, so that a
+                    // saturated API is seen in the log without one line per connection.
+                    if let Some(reached) = self.full.refused() {
+                        tracing::warn!(
+                            limit = self.max,
+                            reached,
+                            "api: connection limit reached, new connections wait"
+                        );
+                    }
+                    // A client is waiting, so the oldest connection that has said nothing (and is
+                    // a second old) is let go for it, and again every EVICT_EVERY while it waits:
+                    // a flood of silent connections does not lock the clients that speak out of
+                    // the listener (X01).
+                    let permits = self.permits.clone();
+                    let acquire = permits.acquire_owned();
+                    tokio::pin!(acquire);
+                    self.silent.evict_oldest();
+                    loop {
+                        tokio::select! {
+                            biased;
+                            permit = &mut acquire => {
+                                let Ok(permit) = permit else {
+                                    // The semaphore is never closed.
+                                    return std::future::pending().await;
+                                };
+                                break permit;
+                            }
+                            () = tokio::time::sleep(EVICT_EVERY) => {
+                                self.silent.evict_oldest();
+                            }
+                        }
+                    }
+                }
+            };
+            let held = Held { stream, address, permit };
+            let silent = self.silent.enter();
+            return (Counted::new(held, &self.limits, self.cancel.clone(), silent), addr);
         }
     }
 

@@ -48,6 +48,69 @@ async fn reservations_count_against_the_limit_and_are_released() {
     assert!(server.shared.reserve(None).is_ok());
 }
 
+/// X01: sixty-four offers from sixteen addresses, none of whose peers ever sent a packet, held every place of
+/// the server for the 30 s of the idle timeout, and the viewer that came next was refused.
+#[tokio::test]
+async fn a_full_server_gives_the_place_of_a_session_nobody_heard_from_to_a_new_offer() {
+    let config = WebRtcConfig { listen: "127.0.0.1:0".parse().unwrap(), max_sessions: 2, ..WebRtcConfig::default() };
+    let server = WebRtcServer::bind(config, CancellationToken::new()).await.unwrap();
+    let shared = &server.shared;
+    let (older, newer) = (session(1), session(2));
+    shared.register(shared.reserve(None).unwrap(), older.clone());
+    shared.register(shared.reserve(None).unwrap(), newer.clone());
+    assert!(matches!(shared.reserve(None), Err(WhepError::TooManySessions)), "both are too young to go");
+    let ago = |seconds| Instant::now().checked_sub(std::time::Duration::from_secs(seconds)).unwrap();
+    older.peer().last_rx = ago(9);
+    newer.peer().last_rx = ago(5);
+    let reservation = shared.reserve(None).expect("the oldest unheard session did not give its place");
+    assert!(older.cancel.is_cancelled() && !newer.cancel.is_cancelled(), "the oldest went, the other stayed");
+    assert_eq!(server.session_count(), 1);
+    // the next offer finds the server full again (a session and a reservation): the other old one goes
+    let second = shared.reserve(None).expect("the other unheard session did not give its place");
+    assert!(newer.cancel.is_cancelled());
+    assert_eq!(server.session_count(), 0);
+    // nothing is left to give: a third offer is refused
+    assert!(matches!(shared.reserve(None), Err(WhepError::TooManySessions)));
+    drop((reservation, second));
+}
+
+#[tokio::test]
+async fn a_session_that_was_heard_from_is_never_given_away() {
+    let config = WebRtcConfig { listen: "127.0.0.1:0".parse().unwrap(), max_sessions: 2, ..WebRtcConfig::default() };
+    let server = WebRtcServer::bind(config, CancellationToken::new()).await.unwrap();
+    let shared = &server.shared;
+    let (a, b) = (session(1), session(2));
+    shared.register(shared.reserve(None).unwrap(), a.clone());
+    shared.register(shared.reserve(None).unwrap(), b.clone());
+    for s in [&a, &b] {
+        let mut peer = s.peer();
+        peer.last_rx = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
+        peer.heard = true;
+    }
+    assert!(matches!(shared.reserve(None), Err(WhepError::TooManySessions)));
+    assert!(!a.cancel.is_cancelled() && !b.cancel.is_cancelled());
+    assert_eq!(server.session_count(), 2);
+}
+
+#[tokio::test]
+async fn an_address_that_holds_its_whole_share_is_refused_whatever_it_could_give_away() {
+    let config = WebRtcConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        max_sessions: 8,
+        max_sessions_per_ip: 1,
+        ..WebRtcConfig::default()
+    };
+    let server = WebRtcServer::bind(config, CancellationToken::new()).await.unwrap();
+    let shared = &server.shared;
+    let lan = |port| Some(SocketAddr::from(([192, 168, 1, 30], port)));
+    let held = session(1);
+    shared.register(shared.reserve(lan(1)).unwrap(), held.clone());
+    held.peer().last_rx = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap();
+    // not full: the per-address bound is the one that refuses, and nothing is given away for it
+    assert!(matches!(shared.reserve(lan(2)), Err(WhepError::TooManySessions)));
+    assert!(!held.cancel.is_cancelled());
+}
+
 #[tokio::test]
 async fn each_address_has_its_own_share_of_the_sessions() {
     let config = WebRtcConfig {
