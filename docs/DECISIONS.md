@@ -5733,3 +5733,76 @@ process cap; the fuzz target `play_input` and its proptest twin.
 Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
+
+## D76 - `stream.aac`: the stream's AAC as it came, as ADTS; a stream with no AAC is a 404 that says what it carries, and no AAC is made for it (2026-12-02)
+
+F14 (TSOUT1), the first of the raw byte outputs that `stream.ts` and its
+kin follow. go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `apiStreamAAC`,
+`pkg/aac/consumer.go`) adds a consumer that takes the stream's AAC (the one
+codec its media lists), writes each access unit behind an ADTS header and
+answers `200 audio/aac` with no length; it reads no query beyond `src` (no
+`duration`, no `filename`, no filters), and a stream with no AAC track is
+`500` with an empty body (measured on 1.9.15, a camera of H.264 alone:
+`HTTP/1.1 500 Internal Server Error`, body empty). MediaMTX 1.21.3 serves no
+raw AAC over HTTP (its HTTP outputs are HLS, WebRTC and its API; no route
+writes ADTS or `audio/aac`, read in its sources).
+
+**Decision.**
+
+1. *The route.* `GET /api/stream.aac?src=` is `200 audio/aac`, chunked,
+   each access unit of the stream's AAC track behind a 7-byte ADTS header
+   built by `oxrtc_core::aac::Adts` (the one the MPEG-TS writer uses: the
+   writer's own code moved there, no second one), from the track's
+   AudioSpecificConfig (MPEG-4, the profile and rate the config says, no
+   CRC). Nothing is decoded or encoded: the sound is the camera's own and
+   costs no CPU. As go2rtc's it takes the AAC track alone and ignores
+   `audio=` and `video=`; better, it reads `duration`, `filename`,
+   `queue` and `start` as `stream.mp4` does (a sound has no keyframe, so
+   `start` changes nothing).
+2. *What it shares.* `crates/api/src/rawout.rs` holds what the raw byte
+   routes have in common, and `stream.mp4` now runs through it too: the
+   request read to a consumer, the response's slot (the one bound of 64 in
+   all and 16 per address that MP4 and MJPEG responses share; `503` beyond,
+   the slot freed the moment the client goes), and `RawBody`, a chunked body
+   pulled only as fast as the client reads, with no buffer of its own,
+   ended by `duration` (the media's, then the wall clock a second later),
+   75 s with nothing to write, the server's stop, the client's going, or its
+   producer's word. `stream.ts` and the raw routes to come write a
+   `Producer` and nothing else.
+3. *No AAC, no body.* The head waits for the track list, so a stream with no
+   AAC answers before any byte: `404` with what it carries (`the stream has
+   no AAC track (it carries h264, pcma); stream.aac writes AAC as it is`),
+   where go2rtc's is a `500` with nothing said; `500` for an AAC config
+   ADTS cannot name (an explicit sampling rate, a program config element:
+   the reason says so), never an empty `200`.
+4. *No derived AAC.* G.711 and Opus are not turned into AAC by this route.
+   go2rtc does not either (it answers `500` for them); an operator who wants
+   AAC from such a camera gives the source `#audio=aac` (an FFmpeg-derived
+   stream, F16), and the stream then has the track this route writes. A
+   process started by a request to transcode what a source sends would be
+   the per-request work D57 and D46 keep away from the routes.
+
+**Why the same or better.** Same: the codec, the content type, the header
+fields, one endless body; the same ADTS profile, rate and channels as
+go2rtc's of the same camera (checked frame by frame). Better: the length and
+name of the download, a stop on `duration`, the shared bounds and the
+slow-reader rule of every output, a reason in place of an empty `500`; measured on a running
+camera stream (a fresh connection, a 16 kHz mono AAC from FFmpeg over RTSP,
+`apps/oxrtc/tests/stream_aac.rs`): the head and the first bytes of the body
+in 4 ms against go2rtc 1.9.15's 188 ms, 14476 bytes in the first 3 s against
+11838.
+
+**Proof.** `crates/api/tests/stream_aac.rs` (fake source: the header and
+the frames, ten readers and the one that leaves, the query, `duration`,
+`filename`, the `404` for G.711, Opus and video alone, the `500` for the
+configs ADTS cannot name, the shared bound, a silent source, a slow reader,
+the stop, a client gone, authentication); `apps/oxrtc/tests/stream_aac.rs`
+on the real path (FFmpeg 8.0.1 as the camera over RTSP and as the client
+with `-xerror`: 5 s decoded with no error and every frame, header and
+payload, one the camera sent, ten readers, go2rtc 1.9.15 as the peer);
+headless Edge plays it in an `<audio>` element (`edge_plays_stream_aac`, by hand: `currentTime` runs at the wall clock's pace, no error; its first sound comes 7.8 s after the request, Chrome's demuxer reading a good part of a 4 KB/s ADTS stream before it starts, against 8.3 s for go2rtc 1.9.15's of the same camera, a higher bitrate starting sooner); the query
+reader is fuzzed with `mp4_query`.
+
+Changes if: a user needs AAC from a G.711 camera without writing
+`#audio=aac` (F16 then makes it a default for this route), or a player is
+found that wants a CRC or a `Content-Length`.

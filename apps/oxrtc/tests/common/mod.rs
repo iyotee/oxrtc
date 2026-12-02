@@ -156,6 +156,8 @@ pub struct FakeCamera {
     publisher: Option<Child>,
     dir: PathBuf,
     pub rtsp_port: u16,
+    /// go2rtc's own API, which tests read for what it answers as a peer.
+    pub api_port: u16,
 }
 
 pub const CAMERA_USER: &str = "user";
@@ -189,7 +191,7 @@ impl FakeCamera {
             .kill_on_drop(true)
             .spawn()
             .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.go2rtc.display()));
-        let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp };
+        let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp, api_port: api };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while TcpStream::connect(("127.0.0.1", rtsp)).await.is_err() {
             // Its own words in the failure: a port taken in between, a
