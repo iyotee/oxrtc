@@ -175,7 +175,7 @@ rtsp:
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
 | `webrtc.listen` | address | `:8555` | an address | the UDP port every WebRTC session shares, and a TCP listener on the same port for ICE over TCP (a TCP port that cannot be bound is warned about, and only TCP is lost) |
-| `webrtc.candidates` | list of strings | none | `"ip"` or `"ip:port"` | addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`"203.0.113.5:8555"`). A name or go2rtc's `stun:` form is warned about and left out |
+| `webrtc.candidates` | list of strings | none | `"ip"` or `"ip:port"` | addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`"203.0.113.5:8555"`); an address with its own port is advertised at it for UDP and for ICE-TCP both, as go2rtc does, so a container started with `-p 46974:8555/tcp -p 46974:8555/udp` names `"<host ip>:46974"` and a viewer behind a firewall that lets TCP through only still connects. A name or go2rtc's `stun:` form is warned about and left out |
 | `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs |
 | `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]` | the server's URLs (port 3478 by default). `turns:` and `stuns:` (TLS) are said at start and not used |
 | `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |

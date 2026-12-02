@@ -40,7 +40,10 @@ async fn a_connected_source_lists_its_protocol_peer_and_counters() {
     assert_eq!((&producer["protocol"], &producer["remote_addr"]), (&json!("rtsp+tcp"), &json!("192.168.1.10:554")));
     let source = &info["sources"][0];
     assert_eq!(source["transport"], "tcp");
-    assert_eq!((&source["rtp_packets"], &source["rtp_lost"], &source["jitter_ms"]), (&json!(1234), &json!(5), &json!(0)));
+    assert_eq!(
+        (&source["rtp_packets"], &source["rtp_lost"], &source["jitter_ms"]),
+        (&json!(1234), &json!(5), &json!(0))
+    );
     // A source that says nothing has none of these, as go2rtc's other producers.
     let plain = &info["producers"][1];
     assert!(plain.get("protocol").is_none() && plain.get("remote_addr").is_none(), "{plain}");

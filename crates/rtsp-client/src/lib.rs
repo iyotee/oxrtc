@@ -134,13 +134,15 @@ impl SourceFactory for RtspFactory {
     }
 
     fn build(&self, spec: &SourceSpec, ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
-        let defaults =
-            Defaults { stall_timeout: self.config.default_stall_timeout, transport: self.config.transport };
+        let defaults = Defaults { stall_timeout: self.config.default_stall_timeout, transport: self.config.transport };
         match target::parse(spec, &self.config.loopback_ports, defaults)? {
             Target::Loopback { name, query } => LocalDriver::build(ctx.stream_name(), &name, &query),
-            Target::Camera(camera) => {
-                Ok(Arc::new(RtspDriver::new(*camera, spec.redacted(), self.config.user_agent.clone(), self.tls.clone())))
-            }
+            Target::Camera(camera) => Ok(Arc::new(RtspDriver::new(
+                *camera,
+                spec.redacted(),
+                self.config.user_agent.clone(),
+                self.tls.clone(),
+            ))),
         }
     }
 }

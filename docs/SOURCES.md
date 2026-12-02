@@ -40,8 +40,9 @@ A source's options follow it as `#key=value` fragments, go2rtc's notation
 | `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
 | `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
 | `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp`, `multicast`, `auto` (MediaMTX's `automatic`) and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. Any other value is refused naming the choices |
-| `#media=` | all | `video`, `audio` or `video,audio`: only these kinds are set up (go2rtc's filter on what the camera describes), so `#media=video` on a camera with sound opens no audio stream and the camera sends none |
 | `#backchannel=` | `0` | `0` (or `false`) is accepted and changes nothing: go2rtc files carry it for doorbells (Dahua, Amcrest) that choke on the request for their speaker, and oxrtc never makes it. `1` is refused naming the step that brings the camera's speaker (F12) |
+| `#fingerprint=sha256:<hex>` | none | `rtsps` only (D67): the one certificate the camera may present, named by the SHA-256 digest of its DER (what `openssl x509 -noout -fingerprint -sha256` prints, with or without `sha256:`, upper or lower case, with or without the colons). The chain and the name are not looked at, so a camera's self-signed certificate is pinned, and the handshake's signatures are checked (the pin names a certificate anyone can read; a camera whose key rustls will not verify, a 1024-bit RSA one, is still read with no option at all). Another certificate ends the connection before a request is sent, and `sources[].error` says the digest it sent. Refused beside `#verify` or `#insecure`, and on `rtsp`. MediaMTX's `sourceFingerprint` is the same pin; go2rtc has none |
+| `#media=video\|audio\|video,audio` | `video,audio` | the tracks of the camera this source takes (D67, go2rtc's option): `#media=audio` sets up the camera's sound and never asks for its picture, `#media=video` the reverse. A camera with none of the kind named is a source that fails with the reason (`no audio stream in a codec oxrtc carries (#media=audio)`). On a stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`; written beside a query it is refused |
 
 RTSP is read over TCP, Digest or Basic, the camera's name resolved to every
 address it has and each tried in turn. An `rtsps` URL without a port dials
@@ -79,6 +80,8 @@ redirects.
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600, as for RTSP |
 | `#interval=MS` | 100 | the time between two requests of a camera that serves one picture per request, 10 to 60000 ms (go2rtc asks again the moment it has the picture) |
 | `#insecure` | off | does not check an `https` camera's certificate (go2rtc 1.9.15 checks none: a camera that works there with a certificate of its own needs it here) |
+| `#fingerprint=sha256:<hex>` | none | `https` only (D67): pins the camera's certificate by its SHA-256 digest, as for `rtsps` (above), in place of `#insecure`: a camera with a certificate of its own is read, and nobody else's is. Refused beside `#insecure` |
+| `#header=Name: value` | none | a header sent with every request to the source's own origin (D67, go2rtc's option): an API token, a gateway's key, a `User-Agent` or `Accept` of its own (they replace the defaults); written several times, at most 8, a name of at most 64 characters and a value of printable ASCII of at most 1024 bytes (a CR, LF or any control character is refused with the whole spec; `#` ends the option, so a value cannot hold one). The names the client writes itself (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Expect`, `Keep-Alive`, `Proxy-Connection`) are refused. An `Authorization` of its own is sent as it is, and the URL's credential is not answered beside it. A redirect to another origin drops the headers, as it drops the credentials. The value is a credential: `rtsp://`-style, the API, the log and the web interface write `#header=Authorization: ***` |
 
 ```yaml
 streams:
@@ -131,7 +134,7 @@ starts it, and FFmpeg starts only for the viewer who needs it.
 | `#width=W`, `#height=H` | scale, 1 to 16384, or `-1` for the side that keeps the shape |
 | `#rotate=90`, `180`, `270`, `-90` | turn the picture clockwise |
 | `#bitrate=B` | the video rate, `2000k`, `4M` or bits a second (`-b:v`, `-maxrate`, `-bufsize`) |
-| `#raw=<template>` | add a template's arguments to the output options |
+| `#raw=<template>` | add a template's arguments to the output options. Home Assistant's own mirrored and turned camera layouts are built in (D67, D6 narrowed): `#raw=-vf hflip`, `-vf vflip`, `-vf transpose=2,vflip` and `-vf transpose=1,vflip` are exactly what its go2rtc integration writes, with `-vf transpose=1`, `-vf transpose=2`, `-vf hflip,vflip`, `-vf vflip,hflip`, `-vf transpose=1,hflip` and `-vf transpose=2,hflip`; each stands for a fixed filter chain of oxrtc's, joined with the chain `#width`, `#height` and `#rotate` make (go2rtc runs two `-vf` and FFmpeg keeps the last), and any other text is still a template's name that must exist (an operator's template of that very text wins) |
 | `#input=<template>` | read the input with a template of the file instead of `rtsp` or `http` |
 | `#timeout=N` | the input's socket timeout and the source's stall timeout, 1 to 3600 s (the `timeout` template's 5 otherwise) |
 | `#query=<key=value>` | add to the query of a stream read by name (`#query=queue=recorder`) |
@@ -155,6 +158,22 @@ streams:
   shed: "ffmpeg:rtsp://user:pass@192.168.1.104/stream1#video=copy#audio=aac#input=low_delay#timeout=10"
   attic: "ffmpeg:http://192.168.1.53/mjpg/video.mjpg#video=h264"
 ```
+
+## Changing a stream's sources
+
+`PUT` and `PATCH /api/streams` (and a configuration written by the API) on a stream that
+exists change its list of sources **in place** (D67): the stream, its readers (WebRTC, RTSP,
+HLS, MSE, MP4, the web interface's, those reading it through an alias or a derived Motion
+JPEG stream) stay. A source that is in both lists is kept running as it is, with its
+connection and its cached group of pictures, and a source that is not in the new one is
+stopped. A reader that was reading a stopped source resolves its media again among the new
+sources and goes on from the new source's next keyframe, on the same clock (the hub's
+timeline is wall-clock anchored, and the reader's dates never step back across the change);
+a reader that cannot take the new sources' codecs ends, as it does when a camera reconnects with another one
+(an RTSP reader's description and a WebRTC session's negotiated codec are fixed: H.264 to H.264 goes on, H.264 to H.265 ends them). go2rtc keeps
+its consumers on a changed stream; MediaMTX reloads a changed path without
+disconnecting the readers it can keep. A stream that is removed (`DELETE`) still ends its
+readers.
 
 ## Several sources, one stream
 

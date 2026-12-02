@@ -33,12 +33,7 @@ impl Default for RtspClientSection {
 }
 
 /// Reads `rtsp.client.<key>`; whether it is one of its keys.
-pub(super) fn key(
-    section: &mut RtspClientSection,
-    key: &str,
-    value: &Value,
-    path: &str,
-) -> Result<bool, ConfigError> {
+pub(super) fn key(section: &mut RtspClientSection, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
     match key {
         "transport" => {
             let text = match value {
@@ -74,9 +69,14 @@ mod tests {
 
     #[test]
     fn each_transport_is_read_and_automatic_is_auto() {
-        for (given, kept) in
-            [("tcp", "tcp"), ("udp", "udp"), ("multicast", "multicast"), ("auto", "auto"), ("automatic", "auto"), ("UDP", "udp")]
-        {
+        for (given, kept) in [
+            ("tcp", "tcp"),
+            ("udp", "udp"),
+            ("multicast", "multicast"),
+            ("auto", "auto"),
+            ("automatic", "auto"),
+            ("UDP", "udp"),
+        ] {
             let (config, said) = parse(&format!("rtsp:\n  client:\n    transport: {given}\n")).unwrap();
             assert_eq!(config.rtsp.client.transport, kept, "{given}");
             assert!(said.is_empty(), "{said:?}");

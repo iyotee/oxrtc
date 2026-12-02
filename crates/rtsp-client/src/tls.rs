@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use oxrtc_core::Fingerprint;
 use oxrtc_net::{Tls, TlsStream};
 use retina::client::{ConnectedStream, Connector};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -33,6 +34,8 @@ pub(crate) struct TlsConnector {
     tls: Arc<Tls>,
     /// Whether the camera's certificate is checked (`#verify`, D20).
     verify: bool,
+    /// The one certificate the camera may present (`#fingerprint`, D67).
+    pin: Option<Fingerprint>,
     /// Bound on connecting and handshaking.
     budget: Duration,
     /// The port a URL that names none dials: `rtsps`'s 322 (D20), `rtspx`'s 554.
@@ -40,8 +43,14 @@ pub(crate) struct TlsConnector {
 }
 
 impl TlsConnector {
-    pub(crate) fn new(tls: Arc<Tls>, verify: bool, stall_timeout: Duration, default_port: u16) -> Self {
-        Self { tls, verify, budget: stall_timeout * CONNECT_SHARE_PERCENT / 100, default_port }
+    pub(crate) fn new(
+        tls: Arc<Tls>,
+        verify: bool,
+        pin: Option<Fingerprint>,
+        stall_timeout: Duration,
+        default_port: u16,
+    ) -> Self {
+        Self { tls, verify, pin, budget: stall_timeout * CONNECT_SHARE_PERCENT / 100, default_port }
     }
 
     async fn open(&self, url: &Url) -> Result<ConnectedStream, String> {
@@ -58,7 +67,10 @@ impl TlsConnector {
         let (local_addr, peer_addr) =
             tcp.local_addr().and_then(|l| tcp.peer_addr().map(|p| (l, p))).map_err(|e| e.to_string())?;
         let left = self.budget.saturating_sub(started.elapsed());
-        let secured = self.tls.handshake(&host, self.verify, tcp, left).await?;
+        let secured = match &self.pin {
+            Some(pin) => self.tls.handshake_pinned(&host, *pin.as_bytes(), tcp, left).await?,
+            None => self.tls.handshake(&host, self.verify, tcp, left).await?,
+        };
         Ok(ConnectedStream { stream: Box::new(Secured(secured)), local_addr, peer_addr })
     }
 }

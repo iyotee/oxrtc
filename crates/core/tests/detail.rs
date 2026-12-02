@@ -25,7 +25,11 @@ impl SourceDriver for Reporting {
         Some(detail)
     }
 
-    fn run(self: Arc<Self>, sink: ProducerSink, _cancel: CancellationToken) -> BoxFuture<'static, Result<(), SourceError>> {
+    fn run(
+        self: Arc<Self>,
+        sink: ProducerSink,
+        _cancel: CancellationToken,
+    ) -> BoxFuture<'static, Result<(), SourceError>> {
         Box::pin(async move {
             sink.set_tracks(vec![TrackInfo::video(Codec::H264)]).unwrap();
             let key = bytes::Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]);
@@ -100,7 +104,8 @@ async fn what_a_driver_reports_is_cut_and_stripped_of_control_characters() {
 
 #[tokio::test(start_paused = true)]
 async fn an_alias_shows_the_detail_of_the_source_it_reads() {
-    let said = Arc::new(Mutex::new(Some(SourceDetail { peer: Some("10.0.0.1:554".into()), ..SourceDetail::default() })));
+    let said =
+        Arc::new(Mutex::new(Some(SourceDetail { peer: Some("10.0.0.1:554".into()), ..SourceDetail::default() })));
     let hub = hub(&said);
     hub.upsert("cam", &["report:x"]).unwrap();
     let alias = hub.upsert("copy", &["stream:cam"]).unwrap();

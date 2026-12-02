@@ -1,6 +1,6 @@
 //! The options of a camera source that say how it is read, decided without
-//! any I/O: `#transport`, `#media` and `#backchannel` (go2rtc's spellings,
-//! and the names of MediaMTX's `rtspTransport`).
+//! any I/O: `#transport` and `#backchannel` (go2rtc's spellings, and the names of
+//! MediaMTX's `rtspTransport`); `#media` is the core's `MediaFilter`.
 //!
 //! An option that is well formed but not done yet is refused as
 //! [`SpecError::Unsupported`] with the step that brings it, so a file that
@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use oxrtc_core::{MediaKind, SourceSpec, SpecError, spec::redact};
+use oxrtc_core::{SourceSpec, SpecError, spec::redact};
 use url::Url;
 
 /// How a camera's RTP reaches this client (`#transport=`, and the file's
@@ -134,50 +134,6 @@ pub(crate) fn transport(spec: &SourceSpec, default: ClientTransport) -> Result<T
     }
 }
 
-/// Which kinds of media a source sets up (`#media=video`, `audio`,
-/// `video,audio`): go2rtc's filter on what the camera describes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MediaFilter {
-    video: bool,
-    audio: bool,
-}
-
-impl Default for MediaFilter {
-    fn default() -> Self {
-        Self { video: true, audio: true }
-    }
-}
-
-impl MediaFilter {
-    /// Whether media of `kind` is set up.
-    pub(crate) fn takes(self, kind: MediaKind) -> bool {
-        match kind {
-            MediaKind::Video => self.video,
-            MediaKind::Audio => self.audio,
-        }
-    }
-
-    /// Whether this is not everything (said in a refusal: the filter may be
-    /// why nothing is left).
-    pub(crate) fn narrows(self) -> bool {
-        !(self.video && self.audio)
-    }
-}
-
-/// The `#media=` of a source.
-pub(crate) fn media(spec: &SourceSpec) -> Result<MediaFilter, SpecError> {
-    let Some(value) = spec.fragment("media") else { return Ok(MediaFilter::default()) };
-    let mut filter = MediaFilter { video: false, audio: false };
-    for part in value.split(',') {
-        match part.trim().to_ascii_lowercase().as_str() {
-            "video" => filter.video = true,
-            "audio" => filter.audio = true,
-            _ => return Err(invalid("#media must be video, audio or video,audio")),
-        }
-    }
-    Ok(filter)
-}
-
 /// `#backchannel`: go2rtc asks the camera for its speaker with `=1` (and,
 /// with no `#` option at all, by default). Here a speaker is F12's, so `0`
 /// (what go2rtc files carry for cameras that choke on it) is accepted and
@@ -232,7 +188,8 @@ mod tests {
 
     #[test]
     fn a_websocket_address_must_be_one() {
-        for bad in ["rtsp://c/x#transport=ws://", "rtsp://c/x#transport=wss://[zz]/", "rtsp://c/x#transport=ws://:80/"] {
+        for bad in ["rtsp://c/x#transport=ws://", "rtsp://c/x#transport=wss://[zz]/", "rtsp://c/x#transport=ws://:80/"]
+        {
             assert!(matches!(transport(&spec(bad), ClientTransport::Tcp), Err(SpecError::Invalid(_))), "{bad}");
         }
     }
@@ -242,23 +199,6 @@ mod tests {
         let url = Url::parse("ws://user:hunter2@host/p?token=abc").unwrap();
         let shown = format!("{:?}", Transport::WebSocket(url));
         assert!(!shown.contains("hunter2") && !shown.contains("abc"), "{shown}");
-    }
-
-    #[test]
-    fn the_media_filter_takes_kinds() {
-        let filter = |raw: &str| media(&spec(raw)).unwrap();
-        let all = filter("rtsp://c/x");
-        assert!(all.takes(MediaKind::Video) && all.takes(MediaKind::Audio) && !all.narrows());
-        let video = filter("rtsp://c/x#media=video");
-        assert!(video.takes(MediaKind::Video) && !video.takes(MediaKind::Audio) && video.narrows());
-        let audio = filter("rtsp://c/x#media=audio");
-        assert!(!audio.takes(MediaKind::Video) && audio.takes(MediaKind::Audio));
-        for both in ["rtsp://c/x#media=video,audio", "rtsp://c/x#media=Audio, VIDEO"] {
-            assert!(!filter(both).narrows(), "{both}");
-        }
-        for bad in ["rtsp://c/x#media=", "rtsp://c/x#media=text", "rtsp://c/x#media=video,", "rtsp://c/x#media=all"] {
-            assert!(matches!(media(&spec(bad)), Err(SpecError::Invalid(_))), "{bad}");
-        }
     }
 
     #[test]

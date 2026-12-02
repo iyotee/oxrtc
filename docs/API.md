@@ -274,13 +274,20 @@ source, password included, and `from=<stream>` names the stream a rename
 starts from: an editor sends back what it was shown and keeps the password it
 never saw.
 
+**A stream that exists keeps its readers when its sources change** (D67, as go2rtc
+and MediaMTX): a WebRTC viewer, an RTSP, HLS, MSE or MP4 reader, a reader through
+an alias goes on with the new sources from their next keyframe, on the same clock,
+with no new session; a source named in both lists is not restarted. Only `DELETE`
+ends them. `GET /api/streams` shows the new list at once.
+
 ### `PATCH /api/streams`
 
 **`api.allow_stream_changes`.** go2rtc's update of one source:
 `?name=<name>&src=<source>` creates the stream or replaces its sources by that
 one; a `src` naming a stream of this server, or linking to one over this
 server's RTSP port, makes `name` an alias of it. `400` without `name` or
-`src`, or for a source no driver takes. Not written into the file, as go2rtc's.
+`src`, or for a source no driver takes. Not written into the file, as go2rtc's. The
+stream's readers stay (see `PUT`).
 
 ### `POST /api/streams`
 

@@ -225,6 +225,7 @@ async fn rtspx_plays_a_self_signed_camera_and_says_rtsps_on_the_wire() {
     let detail = detail.expect("a playing source says where it is connected");
     assert_eq!(detail.peer, Some(format!("127.0.0.1:{}", camera.port)));
     assert_eq!(detail.transport.as_deref(), Some("tcp"));
+    assert!(!format!("{detail:?}").contains("hunter2"), "{detail:?}");
     let requests = camera.requests();
     let describe = requests.iter().find(|r| r.starts_with("DESCRIBE ")).expect("a DESCRIBE");
     assert!(describe.starts_with(&format!("DESCRIBE rtsps://127.0.0.1:{}/cam ", camera.port)), "{describe}");

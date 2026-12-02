@@ -34,7 +34,8 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
     for scheme in SCHEMES {
         let raw = format!("{scheme}://user:{SECRET}@camera.example:554/live#{text}");
         let Ok(spec) = SourceSpec::parse(&raw) else { continue };
-        for transport in [ClientTransport::Tcp, ClientTransport::Udp, ClientTransport::Multicast, ClientTransport::Auto] {
+        for transport in [ClientTransport::Tcp, ClientTransport::Udp, ClientTransport::Multicast, ClientTransport::Auto]
+        {
             match target::parse(&spec, &[8554], defaults(transport)) {
                 Ok(Target::Camera(camera)) => {
                     if format!("{camera:?}").contains(SECRET) {

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
 use oxrtc_core::{
-    BoxFuture, CancellationToken, Codec, Frame, MediaKind, ProducerSink, PublishError, Refusals, SourceDetail,
-    SourceDriver, SourceError, TrackInfo,
+    BoxFuture, CancellationToken, Codec, Frame, MediaFilter, MediaKind, ProducerSink, PublishError, Refusals,
+    SourceDetail, SourceDriver, SourceError, TrackInfo,
 };
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
@@ -20,7 +20,6 @@ use retina::client::{
 use tracing::{debug, warn};
 
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
-use crate::options::MediaFilter;
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
@@ -74,9 +73,9 @@ impl Drop for Said<'_> {
 
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
-        let connector = target
-            .tls
-            .then(|| Arc::new(TlsConnector::new(tls, target.verify, target.stall_timeout, target.tls_port)));
+        let connector = target.tls.then(|| {
+            Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout, target.tls_port))
+        });
         Self {
             target,
             label,
@@ -132,7 +131,11 @@ impl RtspDriver {
     }
 
     async fn connect(&self, max_frame: usize) -> Result<(Session<Playing>, Vec<Lane>), SourceError> {
-        if self.connector.is_some() && !self.target.verify && !self.said_unverified.swap(true, Ordering::Relaxed) {
+        if self.connector.is_some()
+            && !self.target.verify
+            && self.target.pin.is_none()
+            && !self.said_unverified.swap(true, Ordering::Relaxed)
+        {
             // Once per source, not per reconnection: a camera with a
             // certificate of its own would fill the log.
             if self.target.scheme == "rtspx" {
@@ -170,10 +173,10 @@ impl RtspDriver {
             self.step("DESCRIBE", Session::describe(self.target.url.clone(), self.session_options())).await?;
         let chosen = choose_streams(session.streams(), self.target.media);
         if chosen.is_empty() {
-            return Err(SourceError::Protocol(if self.target.media.narrows() {
-                "no stream of the kinds #media asks for in a codec oxrtc carries".into()
-            } else {
-                "no video or audio stream in a codec oxrtc carries".into()
+            return Err(SourceError::Protocol(match (self.target.media.video, self.target.media.audio) {
+                (true, true) => "no video or audio stream in a codec oxrtc carries".into(),
+                (true, false) => "no video stream in a codec oxrtc carries (#media=video)".into(),
+                _ => "no audio stream in a codec oxrtc carries (#media=audio)".into(),
             }));
         }
         let mut set_up: Vec<Lane> = Vec::with_capacity(chosen.len());
@@ -282,14 +285,15 @@ fn refused(e: PublishError) -> SourceError {
 }
 
 /// The streams to set up, in SETUP order: the first video stream oxrtc
-/// can carry, then the first such audio stream, of the kinds `#media` takes.
-/// Video goes first because reference cameras mis-route interleaved channels
-/// when audio is set up first.
+/// can carry, then the first such audio stream. Video goes first because
+/// reference cameras mis-route interleaved channels when audio is set up first.
+/// A kind the source's `#media=` leaves out is not set up at all: the camera
+/// is never asked for it (D67).
 pub(crate) fn choose_streams(streams: &[Stream], media: MediaFilter) -> Vec<(usize, Codec)> {
     let first = |kind: MediaKind| {
         streams.iter().enumerate().find_map(|(i, s)| stream_codec(s).filter(|c| c.kind() == kind).map(|c| (i, c)))
     };
-    MediaKind::ALL.into_iter().filter(|kind| media.takes(*kind)).filter_map(first).collect()
+    MediaKind::ALL.into_iter().filter(|kind| media.allows(*kind)).filter_map(first).collect()
 }
 
 /// The core's track list: the set-up streams in SETUP order, with the codec
