@@ -146,7 +146,9 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
     let socket = loop {
         match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
             Ok(socket) => break socket,
-            Err(_) if waiting.elapsed() < Duration::from_secs(20) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(_) if waiting.elapsed() < Duration::from_secs(20) => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
             Err(error) => panic!("FFmpeg never listened on {port}: {error}"),
         }
     };
@@ -159,7 +161,10 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
             stub
         }
     };
-    let pump = Pump::new(registry_for(&["h264", "h265", "hevc", "mpegts", "adts", "wav", "y4m", "flv", "mjpeg", "mpjpeg"], make));
+    let pump = Pump::new(registry_for(
+        &["h264", "h265", "hevc", "mpegts", "adts", "wav", "y4m", "flv", "mjpeg", "mpjpeg"],
+        make,
+    ));
     let factory = Arc::new(Factory::default());
     let spec = PumpSpec { stall: Duration::from_secs(20), ..PumpSpec::default() };
     let outcome = factory.add("cam", pump.clone(), spec, Box::new(socket));
