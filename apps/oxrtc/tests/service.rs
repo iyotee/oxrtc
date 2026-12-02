@@ -6,7 +6,6 @@
 //! administrator's prompt), as the owner's PC proof of D64 runs it.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use std::path::Path;
 use std::process::{Command, Output};
 
 fn oxrtc(args: &[&str]) -> Output {
@@ -36,6 +35,8 @@ fn off_windows_a_service_says_where_the_unit_is() {
 
 #[cfg(windows)]
 mod windows {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
