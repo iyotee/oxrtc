@@ -519,6 +519,19 @@ paths:
       responses:
         "200": { description: OK, content: { video/mp4: {} } }
 
+  /api/stream.aac:
+    get:
+      tags: [Media]
+      summary: The stream's AAC as ADTS (audio/aac), 404 when it has none
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: duration, in: query, schema: { type: integer } }
+        - { name: filename, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
+      responses:
+        "200": { description: OK, content: { audio/aac: {} } }
+        "404": { description: The stream does not exist or has no AAC track (the reason says what it carries) }
+
   /api/stream.mjpeg:
     get:
       tags: [Media]
