@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Factory, Stub, hub, registry, subscribe};
+use common::{Factory, Stub, new_hub, registry, subscribe};
 use oxrtc_core::SourceError;
 use oxrtc_rawfmt::{Format, Pump, PumpSpec, Sniff, identify, sniff, sniff_at_end};
 use tools::{ffmpeg, run};
@@ -30,7 +30,8 @@ fn recipes() -> Vec<(&'static str, Vec<&'static str>, Format)> {
         ("h264.h264", [VIDEO, &x264, &["-f", "h264"]].concat(), Format::H264),
         (
             "hevc.hevc",
-            [VIDEO, &["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-f", "hevc"]].concat(),
+            [VIDEO, &["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-f", "hevc"]]
+                .concat(),
             Format::H265,
         ),
         ("mpegts.ts", [&both[..], &x264, &["-c:a", "aac", "-f", "mpegts"]].concat(), Format::MpegTs { stride: 188 }),
@@ -160,7 +161,7 @@ async fn pump_from_ffmpeg(args: &[&str], want: Format) -> (Vec<u8>, oxrtc_rawfmt
     let factory = Arc::new(Factory::default());
     let spec = PumpSpec { stall: Duration::from_secs(20), ..PumpSpec::default() };
     let outcome = factory.add("cam", pump.clone(), spec, Box::new(socket));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "cam").await;
     let result = loop {
         if let Some(result) = outcome.lock().unwrap().clone() {

@@ -22,7 +22,7 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tokio = { workspace = true, features = ["io-util", "time", "macros", "rt", "rt-multi-thread", "net", "process", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "time", "macros", "rt", "rt-multi-thread", "net", "process", "test-util", "fs"] }
 # The FFmpeg-encoded files of the real-path tests, run through the RTSP
 # server's helpers (crates/rtsp-server/tests/common/tools.rs), not written twice.
 tempfile = "3"

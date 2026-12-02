@@ -125,7 +125,10 @@ pub fn junk_then_mjpeg() -> Vec<u8> {
 /// Everything a camera gateway might be pointed at by mistake.
 pub fn false_positives() -> Vec<(&'static str, Vec<u8>)> {
     vec![
-        ("http 404", b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\nnot found".to_vec()),
+        (
+            "http 404",
+            b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\nnot found".to_vec(),
+        ),
         ("http request", b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec()),
         ("garbage", b"GARBAGE GARBAGE GARBAGE GARBAGE GARBAGE".to_vec()),
         ("json", br#"{"error":"unauthorized","code":401}"#.to_vec()),

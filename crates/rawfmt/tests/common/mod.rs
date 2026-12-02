@@ -28,7 +28,11 @@ pub struct PumpDriver {
 }
 
 impl SourceDriver for PumpDriver {
-    fn run(self: Arc<Self>, sink: ProducerSink, cancel: CancellationToken) -> BoxFuture<'static, Result<(), SourceError>> {
+    fn run(
+        self: Arc<Self>,
+        sink: ProducerSink,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'static, Result<(), SourceError>> {
         Box::pin(async move {
             let Some(input) = self.input.lock().unwrap().take() else { return std::future::pending().await };
             let result = self.pump.run(input, self.spec.clone(), &sink, cancel).await;
@@ -66,7 +70,7 @@ impl SourceFactory for Factory {
     }
 }
 
-pub fn hub(factory: Arc<Factory>) -> Arc<Hub> {
+pub fn new_hub(factory: Arc<Factory>) -> Arc<Hub> {
     let mut drivers = Drivers::new();
     drivers.register(factory);
     let limits = Limits {
@@ -80,8 +84,13 @@ pub fn hub(factory: Arc<Factory>) -> Arc<Hub> {
 }
 
 pub async fn subscribe(hub: &Arc<Hub>, name: &str) -> Subscription {
+    try_subscribe(hub, name).await.expect("the source gave tracks")
+}
+
+/// The same, for a test whose source may end in an error before it has any.
+pub async fn try_subscribe(hub: &Arc<Hub>, name: &str) -> Option<Subscription> {
     let stream = hub.upsert(name, &[format!("raw:{name}")]).unwrap();
-    stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.unwrap()
+    stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.ok()
 }
 
 /// The next frame (and the tracks before it), with the time it came at.
@@ -94,8 +103,8 @@ pub async fn next_frame(sub: &mut Subscription) -> (Arc<Frame>, tokio::time::Ins
     }
 }
 
-/// A reader that makes one H.264 frame of every push, dated 40 ms on from
-/// the last, and counts what it was given.
+/// A reader that makes one H.264 frame of every 100 bytes it is given (one
+/// at least), each 40 ms on from the last, and counts what it was given.
 pub struct Stub {
     pub seen: Arc<Mutex<Vec<usize>>>,
     pub dating: Dating,
@@ -136,13 +145,17 @@ impl RawReader for Stub {
             self.announced = true;
             out.push(Unit::Tracks(vec![TrackInfo::video(Codec::H264)]));
         }
-        out.push(Unit::Frame(Frame::new(
-            0,
-            self.frames * self.step,
-            self.frames == 0,
-            Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]),
-        )));
-        self.frames += 1;
+        // One frame per 100 bytes (at least one a push), so that a test's count
+        // does not depend on how the reads happened to be cut.
+        for _ in 0..(data.len() / 100).max(1) {
+            out.push(Unit::Frame(Frame::new(
+                0,
+                self.frames * self.step,
+                self.frames == 0,
+                Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]),
+            )));
+            self.frames += 1;
+        }
         if self.fail_at == Some(pushes) {
             return Err(RawError::Protocol("the stub gave up".into()));
         }

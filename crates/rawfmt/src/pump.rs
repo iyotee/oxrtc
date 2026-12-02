@@ -88,9 +88,10 @@ fn hex(bytes: &[u8]) -> String {
 fn not_recognised(head: &[u8]) -> SourceError {
     tracing::debug!(first_bytes = %hex(head), read = head.len(), "stream of no known format");
     match identify(head) {
-        Some(known) if known.media => {
-            SourceError::Unsupported(format!("the stream is {}, which this build does not read as a source", known.what))
-        }
+        Some(known) if known.media => SourceError::Unsupported(format!(
+            "the stream is {}, which this build does not read as a source",
+            known.what
+        )),
         Some(known) => SourceError::Protocol(format!("the source answered with {}, not media", known.what)),
         None => SourceError::Protocol(format!("no supported format in the first {} bytes of the stream", head.len())),
     }

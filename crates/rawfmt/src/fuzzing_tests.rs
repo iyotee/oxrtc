@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
+use crate::fuzzing::sniff_bytes;
 use crate::samples;
 
 /// Cases per property: 1000 in `cargo test`, more with

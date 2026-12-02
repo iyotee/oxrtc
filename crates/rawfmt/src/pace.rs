@@ -96,7 +96,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_stream_that_keeps_to_the_wall_clock_never_jumps() {
         let mut clock = Clock::default();
-        let t0 = Instant::now();
         for i in 0..2_000 {
             tokio::time::advance(Duration::from_millis(40)).await;
             assert!(!clock.place(Instant::now(), i * 40 * MS).jumped);

@@ -118,11 +118,17 @@ impl Format {
         if let Some(kind) = kind {
             let rate = match parts.next() {
                 None => DEFAULT_PCM_RATE,
-                Some(r) => r.parse::<u32>().ok().filter(|r| (1000..=192_000).contains(r)).ok_or_else(|| HintError::Pcm(lower.clone()))?,
+                Some(r) => r
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|r| (1000..=192_000).contains(r))
+                    .ok_or_else(|| HintError::Pcm(lower.clone()))?,
             };
             let channels = match parts.next() {
                 None => 1,
-                Some(c) => c.parse::<u8>().ok().filter(|c| (1..=8).contains(c)).ok_or_else(|| HintError::Pcm(lower.clone()))?,
+                Some(c) => {
+                    c.parse::<u8>().ok().filter(|c| (1..=8).contains(c)).ok_or_else(|| HintError::Pcm(lower.clone()))?
+                }
             };
             if parts.next().is_some() {
                 return Err(HintError::Pcm(lower));

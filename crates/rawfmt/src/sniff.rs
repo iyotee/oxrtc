@@ -44,6 +44,10 @@ pub(crate) enum Rule {
     No,
     /// The rule needs the input to be this long to answer.
     Need(usize),
+    /// The input starts like this rule's format and is not it: a verdict of
+    /// "none" at once, no later rule is waited for (a RIFF that is not a WAVE,
+    /// a stream with a sync byte that does not repeat).
+    Refuse,
 }
 
 type Rules = [fn(&[u8], bool) -> Rule; 10];
@@ -67,12 +71,18 @@ fn run(data: &[u8], end: bool) -> Sniff {
     if data.is_empty() {
         return if end { Sniff::Not } else { Sniff::NeedMore(1) };
     }
+    // What a server answers with, and the media of other formats, are named by
+    // their signature: the verdict is none at once.
+    if identify(data).is_some() {
+        return Sniff::Not;
+    }
     for rule in RULES {
         match rule(data, end) {
             Rule::Yes(format, skip) => return Sniff::Is(format, skip.min(data.len())),
             Rule::Need(wanted) if !end && data.len() < MAX_SNIFF => {
                 return Sniff::NeedMore(wanted.clamp(data.len() + 1, MAX_SNIFF));
             }
+            Rule::Refuse => return Sniff::Not,
             Rule::Need(_) | Rule::No => {}
         }
     }
@@ -100,7 +110,7 @@ fn riff(data: &[u8], _: bool) -> Rule {
     }
     match data.get(8..12) {
         Some(b"WAVE") => Rule::Yes(Format::Wav, 0),
-        Some(_) => Rule::No,
+        Some(_) => Rule::Refuse,
         None => Rule::Need(12),
     }
 }
@@ -111,19 +121,24 @@ fn y4m(data: &[u8], _: bool) -> Rule {
     }
     match data.get(9) {
         Some(b' ' | b'\n') => Rule::Yes(Format::Y4m, 0),
-        Some(_) => Rule::No,
+        Some(_) => Rule::Refuse,
         None => Rule::Need(10),
     }
 }
 
 /// `FLV`, version 1, the reserved flag bits clear, a header of 9 bytes.
 fn flv(data: &[u8], _: bool) -> Rule {
-    if let Err(rule) = literal(data, b"FLV\x01") {
+    if let Err(rule) = literal(data, b"FLV") {
         return rule;
+    }
+    match data.get(3) {
+        Some(1) => {}
+        Some(_) => return Rule::Refuse,
+        None => return Rule::Need(4),
     }
     match data.get(4..9) {
         Some([flags, 0, 0, 0, 9]) if flags & 0xfa == 0 => Rule::Yes(Format::Flv, 0),
-        Some(_) => Rule::No,
+        Some(_) => Rule::Refuse,
         None => Rule::Need(9),
     }
 }
@@ -142,17 +157,18 @@ fn ff(data: &[u8], end: bool) -> Rule {
         None => Rule::Need(2),
         Some(0xd8) => match data.get(2..4) {
             Some([0xff, marker]) if first_marker(*marker) => Rule::Yes(Format::Mjpeg, 0),
-            Some(_) => Rule::No,
+            Some(_) => Rule::Refuse,
             None => Rule::Need(4),
         },
         Some(b) if b & 0xf6 == 0xf0 => adts(data, end),
-        Some(_) => Rule::No,
+        Some(_) => Rule::Refuse,
     }
 }
 
-/// A byte of a multipart boundary (RFC 2046).
+/// A byte of a multipart boundary (RFC 2046, less the space, which a boundary
+/// of a camera never holds and a line of prose does).
 fn boundary_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"'()+_,-./:=? ".contains(&b)
+    b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b)
 }
 
 /// `--boundary` and a line end, then a header line of the part (`Content-`).
@@ -163,24 +179,26 @@ fn multipart(data: &[u8], _: bool) -> Rule {
     let rest = data.get(2..).unwrap_or_default();
     let Some(line) = rest.iter().position(|b| *b == b'\r' || *b == b'\n') else {
         let bad = rest.iter().any(|b| !boundary_byte(*b));
-        return if bad || rest.len() > 70 { Rule::No } else { Rule::Need(data.len() + 1) };
+        return if bad || rest.len() > 70 { Rule::Refuse } else { Rule::Need(data.len() + 1) };
     };
     let boundary = rest.get(..line).unwrap_or_default();
-    if boundary.is_empty() || boundary.len() > 70 || !boundary.iter().all(|b| boundary_byte(*b)) {
-        return Rule::No;
+    // A rule of dashes ("---", a Markdown line) is not a boundary.
+    let named = boundary.iter().any(u8::is_ascii_alphanumeric);
+    if !named || boundary.len() > 70 || !boundary.iter().all(|b| boundary_byte(*b)) {
+        return Rule::Refuse;
     }
     let after = rest.get(line..).unwrap_or_default();
     let body = match after {
         [b'\r', b'\n', body @ ..] => body,
         [b'\n', body @ ..] => body,
         [b'\r'] => return Rule::Need(data.len() + 1),
-        _ => return Rule::No,
+        _ => return Rule::Refuse,
     };
     const PART_HEADER: &[u8] = b"content-";
     let wanted = body.len().min(PART_HEADER.len());
     let shown = body.get(..wanted).unwrap_or_default();
     if !shown.eq_ignore_ascii_case(PART_HEADER.get(..wanted).unwrap_or_default()) {
-        return Rule::No;
+        return Rule::Refuse;
     }
     if wanted < PART_HEADER.len() { Rule::Need(data.len() + 1) } else { Rule::Yes(Format::MultipartJpeg, 0) }
 }
@@ -189,7 +207,8 @@ fn multipart(data: &[u8], _: bool) -> Rule {
 /// each packet, its sync byte at 4) or a trailer after it (sync at 0).
 const STRIDES: [usize; 3] = [188, 192, 204];
 
-/// The sync byte repeated on three strides in a row, from `phase`.
+/// The sync byte repeated on four strides in a row (the first and three
+/// after it), from `phase`.
 fn syncs(data: &[u8], phase: usize, strides: &[usize], end: bool) -> Rule {
     let mut alive = Vec::new();
     for &stride in strides {
@@ -219,11 +238,12 @@ fn syncs(data: &[u8], phase: usize, strides: &[usize], end: bool) -> Rule {
         if let Some(&(stride, _)) = alive.iter().find(|(s, seen)| whole(*s, *seen)) {
             return Rule::Yes(Format::MpegTs { stride: stride as u16 }, 0);
         }
-        return Rule::No;
+        return Rule::Refuse;
     }
-    match alive.iter().map(|(stride, _)| phase + 3 * stride + 1).min() {
+    // The next sync byte nobody has seen yet, on the strides still possible.
+    match alive.iter().map(|(stride, seen)| phase + seen * stride + 1).min() {
         Some(wanted) => Rule::Need(wanted),
-        None => Rule::No,
+        None => Rule::Refuse,
     }
 }
 
@@ -231,10 +251,11 @@ fn ts(data: &[u8], end: bool) -> Rule {
     if data.first() != Some(&0x47) {
         return Rule::No;
     }
-    if identify(data).is_some() {
-        return Rule::No;
+    match syncs(data, 0, &STRIDES, end) {
+        // A byte 4 that is a sync byte too may be M2TS's, which is judged next.
+        Rule::Refuse if data.get(4) == Some(&0x47) => Rule::No,
+        rule => rule,
     }
-    syncs(data, 0, &STRIDES, end)
 }
 
 /// M2TS: four bytes of time stamp, then the packet.
@@ -243,9 +264,6 @@ fn m2ts(data: &[u8], end: bool) -> Rule {
         None => return Rule::Need(5),
         Some(0x47) => {}
         Some(_) => return Rule::No,
-    }
-    if identify(data).is_some() {
-        return Rule::No;
     }
     syncs(data, 4, &[192], end)
 }

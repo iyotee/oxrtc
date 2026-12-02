@@ -71,12 +71,12 @@ pub(crate) fn adts(data: &[u8], end: bool) -> Rule {
             return Rule::Yes(Format::Adts, 0);
         }
         match header(data, at) {
-            Parse::Bad => return Rule::No,
-            Parse::Short if end => return Rule::No,
+            Parse::Bad => return Rule::Refuse,
+            Parse::Short if end => return Rule::Refuse,
             Parse::Short => return Rule::Need(at + 7),
             Parse::Ok(h) => {
                 if first.is_some_and(|f| f != h.shared) {
-                    return Rule::No;
+                    return Rule::Refuse;
                 }
                 first = Some(h.shared);
                 at += h.frame;

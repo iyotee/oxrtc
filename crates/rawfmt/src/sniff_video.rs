@@ -2,7 +2,6 @@
 //! behind junk.
 
 use crate::format::Format;
-use crate::identify::identify;
 use crate::sniff::{MAX_SNIFF, Rule, first_marker};
 
 /// How far into the stream an Annex B verdict looks for its NAL units, and a
@@ -69,10 +68,10 @@ fn pick(headers: &[[u8; 2]]) -> Option<Format> {
 pub(crate) fn annexb(data: &[u8], end: bool) -> Rule {
     let zeros = data.iter().take(MAX_ZEROS + 1).take_while(|b| **b == 0).count();
     if zeros > MAX_ZEROS {
-        return Rule::No;
+        return Rule::Refuse;
     }
     match data.get(zeros) {
-        None if end => return Rule::No,
+        None if end => return Rule::Refuse,
         None => return Rule::Need(zeros + 1),
         Some(1) if zeros >= 2 => {}
         Some(_) => return Rule::No,
@@ -85,10 +84,20 @@ pub(crate) fn annexb(data: &[u8], end: bool) -> Rule {
     while headers.len() < HEADERS {
         match region.get(from..from + 2) {
             Some(&[a, b]) => headers.push([a, b]),
+            // A last byte alone: an H.264 header is that byte (a second that no H.265 header has
+            // stands in), where H.265's needs both.
+            _ if end && let Some(&a) = region.get(from) => {
+                headers.push([a, 0xff]);
+                complete = false;
+                break;
+            }
             _ => {
                 complete = false;
                 break;
             }
+        }
+        if headers.len() == HEADERS {
+            break;
         }
         let rest = region.get(from..).unwrap_or_default();
         match rest.windows(3).position(|w| w == [0, 0, 1]) {
@@ -105,7 +114,7 @@ pub(crate) fn annexb(data: &[u8], end: bool) -> Rule {
     }
     match pick(&headers) {
         Some(format) => Rule::Yes(format, 0),
-        None => Rule::No,
+        None => Rule::Refuse,
     }
 }
 
@@ -120,7 +129,7 @@ fn soi_at(data: &[u8], from: usize) -> Option<usize> {
 /// start of image within the first 4096 bytes whose first marker segment ends
 /// where the next marker begins. go2rtc takes the first FF D8 FF DB it finds.
 pub(crate) fn junk_jpeg(data: &[u8], end: bool) -> Rule {
-    if data.first() == Some(&0xff) || identify(data).is_some() {
+    if data.first() == Some(&0xff) {
         return Rule::No;
     }
     let region = data.get(..data.len().min(WINDOW + 3)).unwrap_or_default();

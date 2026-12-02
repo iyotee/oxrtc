@@ -7,14 +7,18 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Factory, Input, Stub, hub, next_frame, registry, subscribe};
+use common::{Factory, Input, Stub, new_hub, next_frame, registry, subscribe, try_subscribe};
 use oxrtc_core::SourceError;
 use oxrtc_rawfmt::{Dating, Format, Pump, PumpSpec, Registry};
 use tokio::io::{AsyncWriteExt, duplex};
 
 fn h264() -> Vec<u8> {
-    [&[0u8, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f][..], &[0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80], &[0, 0, 0, 1, 0x65, 0x88, 0x84, 0x12]]
-        .concat()
+    [
+        &[0u8, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f][..],
+        &[0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80],
+        &[0, 0, 0, 1, 0x65, 0x88, 0x84, 0x12],
+    ]
+    .concat()
 }
 
 /// A writer end that sends `chunks` and then keeps the stream open (or ends it).
@@ -25,6 +29,8 @@ fn serve(chunks: Vec<Vec<u8>>, end: bool) -> Input {
             if tx.write_all(&chunk).await.is_err() {
                 return;
             }
+            // Each chunk is a read of its own when the reader keeps up.
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         if end {
             drop(tx);
@@ -35,18 +41,24 @@ fn serve(chunks: Vec<Vec<u8>>, end: bool) -> Input {
     Box::new(rx)
 }
 
-async fn run_to_end(chunks: Vec<Vec<u8>>, spec: PumpSpec, make: impl Fn() -> Stub + Send + Sync + 'static) -> (Result<(), SourceError>, Pump) {
+async fn run_to_end(
+    chunks: Vec<Vec<u8>>,
+    spec: PumpSpec,
+    make: impl Fn() -> Stub + Send + Sync + 'static,
+) -> (Result<(), SourceError>, Pump) {
     let pump = Pump::new(registry(make));
     let factory = Arc::new(Factory::default());
     let outcome = factory.add("cam", pump.clone(), spec, serve(chunks, true));
-    let hub = hub(factory);
-    let mut sub = subscribe(&hub, "cam").await;
+    let hub = new_hub(factory);
+    let mut sub = try_subscribe(&hub, "cam").await;
     for _ in 0..200 {
         if outcome.lock().unwrap().is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        let _ = tokio::time::timeout(Duration::from_millis(1), sub.recv()).await;
+        if let Some(sub) = sub.as_mut() {
+            let _ = tokio::time::timeout(Duration::from_millis(1), sub.recv()).await;
+        }
     }
     let result = outcome.lock().unwrap().clone().expect("the pump ended");
     (result, pump)
@@ -55,9 +67,8 @@ async fn run_to_end(chunks: Vec<Vec<u8>>, spec: PumpSpec, make: impl Fn() -> Stu
 #[tokio::test(start_paused = true)]
 async fn a_sniffed_stream_reaches_the_reader_whole_and_the_tracks_and_frames_the_sink() {
     let data = h264();
-    let seen_by_reader;
     let stub = Stub::new();
-    seen_by_reader = stub.seen.clone();
+    let seen_by_reader = stub.seen.clone();
     let pump = Pump::new(registry({
         let seen = stub.seen.clone();
         move || Stub { seen: seen.clone(), ..Stub::new() }
@@ -66,7 +77,7 @@ async fn a_sniffed_stream_reaches_the_reader_whole_and_the_tracks_and_frames_the
     // Cut inside the start codes: the head is held until the verdict, then handed over entire.
     let chunks = vec![data[..3].to_vec(), data[3..11].to_vec(), data[11..].to_vec()];
     let outcome = factory.add("cam", pump.clone(), PumpSpec::default(), serve(chunks, false));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "cam").await;
     let (frame, _) = next_frame(&mut sub).await;
     assert!(frame.keyframe);
@@ -101,10 +112,12 @@ async fn an_unknown_stream_is_refused_without_a_byte_of_it_in_the_reason() {
 
 #[tokio::test(start_paused = true)]
 async fn what_the_build_cannot_read_is_unsupported_and_what_a_server_says_is_not() {
-    let (zip, _) = run_to_end(vec![[b"PK\x03\x04".to_vec(), vec![0; 64]].concat()], PumpSpec::default(), Stub::new).await;
+    let (zip, _) =
+        run_to_end(vec![[b"PK\x03\x04".to_vec(), vec![0; 64]].concat()], PumpSpec::default(), Stub::new).await;
     assert!(matches!(zip, Err(SourceError::Unsupported(ref t)) if t.contains("ZIP")), "{zip:?}");
     assert!(!zip.unwrap_err().is_retryable());
-    let (page, _) = run_to_end(vec![b"HTTP/1.1 503 Service Unavailable\r\n\r\n".to_vec()], PumpSpec::default(), Stub::new).await;
+    let (page, _) =
+        run_to_end(vec![b"HTTP/1.1 503 Service Unavailable\r\n\r\n".to_vec()], PumpSpec::default(), Stub::new).await;
     assert!(matches!(page, Err(SourceError::Protocol(ref t)) if t.contains("HTTP response")), "{page:?}");
 }
 
@@ -114,8 +127,8 @@ async fn a_format_no_reader_is_registered_for_is_unsupported_by_name_from_one_pl
     let pump = Pump::new(Arc::new(Registry::empty()));
     let factory = Arc::new(Factory::default());
     let outcome = factory.add("cam", pump, PumpSpec::default(), serve(vec![flv], true));
-    let hub = hub(factory);
-    let _sub = tokio::time::timeout(Duration::from_secs(1), subscribe(&hub, "cam")).await;
+    let hub = new_hub(factory);
+    let _sub = tokio::time::timeout(Duration::from_secs(1), try_subscribe(&hub, "cam")).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     let result = outcome.lock().unwrap().clone().unwrap();
     assert_eq!(result, Err(SourceError::Unsupported(oxrtc_rawfmt::unsupported_text(&Format::Flv))));
@@ -133,8 +146,8 @@ async fn the_probe_is_bounded_in_bytes_and_in_time() {
     let factory = Arc::new(Factory::default());
     let spec = PumpSpec { probe: Duration::from_millis(300), ..PumpSpec::default() };
     let outcome = factory.add("cam", pump, spec, serve(vec![vec![0x47; 10]], false));
-    let hub = hub(factory);
-    let _ = tokio::time::timeout(Duration::from_secs(1), subscribe(&hub, "cam")).await;
+    let hub = new_hub(factory);
+    let _ = tokio::time::timeout(Duration::from_secs(1), try_subscribe(&hub, "cam")).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let result = outcome.lock().unwrap().clone().unwrap();
     assert!(matches!(result, Err(SourceError::Protocol(ref t)) if t.contains("300 ms")), "{result:?}");
@@ -158,9 +171,9 @@ async fn a_stream_that_sends_nothing_stalls_and_one_that_stops_after_frames_stal
     let spec = PumpSpec { stall: Duration::from_secs(3), ..PumpSpec::default() };
     let outcome = factory.add("quiet", pump.clone(), spec.clone(), serve(vec![], false));
     let stops = factory.add("stops", pump, spec, serve(vec![h264()], false));
-    let hub = hub(factory);
-    let _ = tokio::time::timeout(Duration::from_secs(1), subscribe(&hub, "quiet")).await;
-    let _ = tokio::time::timeout(Duration::from_secs(1), subscribe(&hub, "stops")).await;
+    let hub = new_hub(factory);
+    let _ = tokio::time::timeout(Duration::from_secs(1), try_subscribe(&hub, "quiet")).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), try_subscribe(&hub, "stops")).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(outcome.lock().unwrap().clone().unwrap(), Err(SourceError::Stalled));
     assert_eq!(stops.lock().unwrap().clone().unwrap(), Err(SourceError::Stalled));
@@ -186,7 +199,9 @@ async fn the_reader_gets_one_read_at_most_and_the_pump_holds_no_more() {
 #[tokio::test(start_paused = true)]
 async fn a_reader_error_ends_the_source_after_the_units_it_made() {
     let spec = PumpSpec { format: Some(Format::H264), ..PumpSpec::default() };
-    let (result, pump) = run_to_end(vec![vec![1; 10], vec![2; 10], vec![3; 10]], spec, || Stub { fail_at: Some(2), ..Stub::new() }).await;
+    let (result, pump) =
+        run_to_end(vec![vec![1; 10], vec![2; 10], vec![3; 10]], spec, || Stub { fail_at: Some(2), ..Stub::new() })
+            .await;
     assert_eq!(result, Err(SourceError::Protocol("the stub gave up".into())));
     assert_eq!(pump.counters().stats().frames, 2, "the frame of the failing push was published first");
 }
@@ -199,7 +214,7 @@ async fn a_file_served_at_once_plays_at_its_own_speed_when_paced_and_a_live_sour
     let pump = Pump::new(registry(Stub::new));
     let factory = Arc::new(Factory::default());
     let outcome = factory.add("file", pump, paced, serve(chunks.clone(), true));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "file").await;
     let started = tokio::time::Instant::now();
     let mut times = Vec::new();
@@ -209,7 +224,10 @@ async fn a_file_served_at_once_plays_at_its_own_speed_when_paced_and_a_live_sour
     }
     for (k, at) in times.iter().enumerate() {
         let media = Duration::from_millis(40 * k as u64);
-        assert!(*at + Duration::from_secs(1) + Duration::from_millis(50) >= media, "frame {k} came at {at:?}, a second ahead of {media:?}");
+        assert!(
+            *at + Duration::from_secs(1) + Duration::from_millis(50) >= media,
+            "frame {k} came at {at:?}, a second ahead of {media:?}"
+        );
         assert!(*at <= media + Duration::from_millis(50), "frame {k} came late: {at:?}");
     }
     assert!(times[frames - 1] >= Duration::from_millis(2_900), "the last frame is 4 s in, released 1 s early");
@@ -220,7 +238,7 @@ async fn a_file_served_at_once_plays_at_its_own_speed_when_paced_and_a_live_sour
     let factory = Arc::new(Factory::default());
     let spec = PumpSpec { format: Some(Format::H264), ..PumpSpec::default() };
     factory.add("live", pump, spec, serve(chunks, false));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "live").await;
     let started = tokio::time::Instant::now();
     for _ in 0..frames {
@@ -236,7 +254,7 @@ async fn dating_from_the_stream_keeps_an_offset_and_never_puts_a_frame_in_the_fu
     let pump = Pump::new(registry(|| Stub { dating: Dating::Stream, ..Stub::new() }));
     let factory = Arc::new(Factory::default());
     factory.add("cam", pump, spec, serve(chunks, false));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "cam").await;
     let mut first = None;
     for k in 0..50u64 {
@@ -245,7 +263,10 @@ async fn dating_from_the_stream_keeps_an_offset_and_never_puts_a_frame_in_the_fu
         let first = *first.get_or_insert(frame.received);
         let expected = Duration::from_millis(40 * k);
         let got = frame.received.saturating_duration_since(first);
-        assert!(got <= expected + Duration::from_millis(1), "frame {k}: {got:?} after the first, stream says {expected:?}");
+        assert!(
+            got <= expected + Duration::from_millis(1),
+            "frame {k}: {got:?} after the first, stream says {expected:?}"
+        );
     }
 }
 
@@ -256,7 +277,7 @@ async fn cancelling_stops_the_pump_even_while_it_sleeps_to_pace() {
     let pump = Pump::new(registry(Stub::new));
     let factory = Arc::new(Factory::default());
     let outcome = factory.add("file", pump, spec, serve(chunks, true));
-    let hub = hub(factory);
+    let hub = new_hub(factory);
     let mut sub = subscribe(&hub, "file").await;
     next_frame(&mut sub).await;
     drop(sub);
