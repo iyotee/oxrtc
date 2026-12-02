@@ -48,3 +48,24 @@ fn the_sound_lag_is_read_and_bounded() {
         assert!(why.contains("webrtc.sound_lag_ms") && why.contains("0 to 40"), "{why}");
     }
 }
+
+/// `webrtc.stall_hold_ms` (W8, D70): 0 to 500 ms, the most the owner's answer
+/// of 2026-12-01 allows a picture to be held for a source's late keyframes;
+/// more is a mistake in the file, said at the start, not a value cut in
+/// silence.
+#[test]
+fn the_stall_hold_is_read_and_bounded() {
+    let (cfg, _) = config::parse("webrtc:\n  listen: \":8555\"\n").unwrap();
+    assert_eq!(cfg.webrtc.stall_hold_ms, None, "absent: the server's default");
+    for (text, expected) in [("0", Some(0)), ("300", Some(300)), ("500", Some(500)), ("", None)] {
+        let (cfg, warnings) = config::parse(&format!("webrtc:\n  stall_hold_ms: {text}\n")).unwrap();
+        assert!(warnings.is_empty(), "{text:?}: {warnings:?}");
+        assert_eq!(cfg.webrtc.stall_hold_ms, expected, "{text:?}");
+    }
+    assert_eq!(config::MAX_STALL_HOLD_MS, 500);
+    for bad in ["501", "-1", "0.5", "soon", "[300]"] {
+        let text = format!("webrtc:\n  stall_hold_ms: {bad}\n");
+        let Err(ConfigError::Invalid(why)) = config::parse(&text) else { panic!("{bad} was taken") };
+        assert!(why.contains("webrtc.stall_hold_ms") && why.contains("0 to 500"), "{why}");
+    }
+}
