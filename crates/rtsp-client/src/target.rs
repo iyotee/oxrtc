@@ -38,7 +38,7 @@ pub(crate) enum Target {
         query: String,
     },
     /// A camera.
-    Camera(CameraTarget),
+    Camera(Box<CameraTarget>),
 }
 
 /// A camera to connect to.
@@ -161,7 +161,17 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         // line, and a camera's own check of it, say rtsps.
         url.set_scheme("rtsps").map_err(|()| invalid("cannot name the TLS scheme in the URL"))?;
     }
-    Ok(Target::Camera(CameraTarget { url, creds, stall_timeout, tls, verify, tls_port, scheme, transport, media }))
+    Ok(Target::Camera(Box::new(CameraTarget {
+        url,
+        creds,
+        stall_timeout,
+        tls,
+        verify,
+        tls_port,
+        scheme,
+        transport,
+        media,
+    })))
 }
 
 #[cfg(test)]
@@ -177,7 +187,7 @@ mod tests {
 
     fn camera(raw: &str) -> CameraTarget {
         match target(raw).unwrap() {
-            Target::Camera(c) => c,
+            Target::Camera(c) => *c,
             Target::Loopback { .. } => panic!("{raw} taken for a loopback"),
         }
     }

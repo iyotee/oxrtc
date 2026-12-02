@@ -25,7 +25,7 @@ fn detail() -> SourceDetail {
 #[tokio::test]
 async fn a_connected_source_lists_its_protocol_peer_and_counters() {
     let api = Api::new();
-    api.factory.add("cam", Script { detail: Some(detail()), ..Script::video(Codec::H264, 1000) });
+    api.factory.add("cam1", Script { detail: Some(detail()), ..Script::video(Codec::H264, 1000) });
     api.factory.add("plain", Script::video(Codec::H264, 1000));
     let put = "/api/streams?name=cam&src=fake://admin:pw@cam1/live&src=fake:plain";
     assert_eq!(api.call(Method::PUT, put).await.status, StatusCode::OK);

@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_websocket_address_must_be_one() {
-        for bad in ["rtsp://c/x#transport=ws://", "rtsp://c/x#transport=ws:///p", "rtsp://c/x#transport=wss://[zz]/"] {
+        for bad in ["rtsp://c/x#transport=ws://", "rtsp://c/x#transport=wss://[zz]/", "rtsp://c/x#transport=ws://:80/"] {
             assert!(matches!(transport(&spec(bad), ClientTransport::Tcp), Err(SpecError::Invalid(_))), "{bad}");
         }
     }
