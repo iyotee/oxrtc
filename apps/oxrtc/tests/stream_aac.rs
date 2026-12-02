@@ -144,10 +144,10 @@ async fn first_byte(addr: SocketAddr, path: &str, credential: bool) -> (Duration
         if head_at.is_none() && raw.windows(4).any(|w| w == b"\r\n\r\n") {
             head_at = Some(started.elapsed());
         }
-        if let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-            if raw.len() > split + 4 + 16 {
-                return (head_at.unwrap_or_default(), started.elapsed());
-            }
+        if let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+            && raw.len() > split + 4 + 16
+        {
+            return (head_at.unwrap_or_default(), started.elapsed());
         }
     }
     (head_at.unwrap_or_default(), started.elapsed())
