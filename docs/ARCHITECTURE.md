@@ -56,8 +56,9 @@ recording (F6, F19) are to be written with it ("Fragmented MP4" below).
 
 `crates/mpegts` (`oxrtc-mpegts`, M5 F6) is a fifth: an MPEG transport stream
 writer with no I/O, on the core alone (its `TrackInfo` and `Frame` in, 188-byte
-packets out), for HLS's MPEG-TS segments and later `stream.ts` (F14, which
-adds the sources and makes its reader public). The `AudioSpecificConfig` both
+packets out), for HLS's MPEG-TS segments and later `stream.ts` (F14), and, since TSDMX1,
+a public incremental demuxer (bytes in, programs, streams and PES out) that SRT,
+HLS as a source and every MPEG-TS reader share. The `AudioSpecificConfig` both
 writers read is parsed once, in the core (`crates/core/src/aac.rs`: the MP4
 writer's `esds` and codec string, the TS writer's ADTS headers).
 
@@ -65,7 +66,17 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different
-  source list closes the old stream and its subscriptions end with `Closed`.
+  source list **replaces the list in place** (D67): the `Stream` (its
+  consumers, its derived streams) is the same object, the new list is built
+  first and swapped under the hub's write lock (`Stream::replace_sources`,
+  the list is an `Arc<Vec<Source>>` a reader takes whole, never edited), a
+  source of the old list that the new one also holds (same spec) is kept
+  running with its channel and cached group of pictures, the others are shut
+  down (`Slot::shutdown` cancels the slot's `retired` token, which the
+  readers of its routes watch: they resolve their media again among the new
+  sources and resume at the next keyframe), and a new slot inherits the
+  timeline of the ones it replaces. Only `remove` closes a stream and ends its
+  subscriptions with `Closed`.
 - **Stream**: an ordered list of **slots**, one per source. A consumer's `Want`
   (video and/or audio, codec lists) is resolved per kind: the first slot that
   offers an accepted codec wins. An egress that reads which codecs its client
@@ -100,9 +111,13 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   and the consumer reads the upstream source's own channel, GOP cache and
   timeline: no copy, one backoff, one idle grace. The name is looked up at
   each selection (a stream named before it exists is read once it does). A
-  subscription watches the streams its routes were resolved through: one
-  replaced, those routes are resolved again in the subscribed stream and
-  reach its successor (frames resume on a keyframe); one removed, or nothing
+  subscription watches the streams its routes were resolved through, and
+  the sources of those routes: a source stopped for good (it left its
+  stream's list when `Hub::upsert` replaced the sources in place, D67) or a
+  stream removed, and those routes are resolved again in the subscribed
+  stream and reach what is there now (frames resume on a keyframe; a
+  swapped-in source's clock goes on after what the source it replaces had
+  reached, `Timelines::inherit`); one removed, or nothing
   serving there any more, the subscription ends with `Closed` when it reads
   nothing else, and otherwise goes on with its other media and asks for the
   lost ones again every `backoff_max` (a camera's picture is not ended with
@@ -280,7 +295,7 @@ writer's `esds` and codec string, the TS writer's ADTS headers).
   JPEG source), the same one for every caller so that its readers share one
   source; an ordinary slot run on demand (started by its first reader, stopped
   after its idle grace by the last), out of the hub's list, closed with its
-  stream (a replaced stream ends its derived readers), its source and readers
+  stream (a removed stream ends its derived readers; a stream whose sources are replaced keeps its derived streams and their readers, D67), its source and readers
   shown in the stream's listing; four keys a stream at most. A derived
   stream may read the sound of its stream through an alias beside its own
   source (`Hub::derived_with`, the H.264 transcode), which the listing does
@@ -998,7 +1013,12 @@ the bytes of its frames; times wrap at 33 bits, as every reader expects.
 | `packet.rs` | a PES cut into packets (the PCR and `random_access_indicator` in the first one's adaptation field, the last filled by stuffing), a table in one packet with its pointer field |
 | `psi.rs`, `crc.rs` | the PAT and the PMT (an `Opus` registration and its extension descriptor for Opus), their CRC-32/MPEG-2 |
 | `continuity.rs` | `rewound`: a copy of packets whose continuity counters, each PID's moved back by its packets with a payload, end just before the original's begin, so that the copy then the original read as one run (HLS's first keyframe alone, D47: FFmpeg read the same counters twice as lost packets) |
-| `reader.rs`, `fuzzing.rs` | tests and fuzz targets only, for now: a reader of whole packets (sync, counters, the tables with their CRC, each PES with its times, PCR and random access), and the harnesses of `mpegts_reader` and `mpegts_writer`; F14 makes the reader the one of MPEG-TS sources |
+| `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC, each PES with its times, PCR and random access); the demuxer below is the one of sources |
+| `fuzzing.rs`, `fuzzing/demux.rs` | the harnesses of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` |
+| `demux.rs`, `demux/sync.rs`, `demux/tables.rs` | `Demuxer`: `push`, `finish`, `select`, `programs`, `counters`; the alignment (strides 188, 192, 204), the packet loop, the PAT and PMT |
+| `header.rs`, `section.rs`, `assemble.rs`, `sink.rs` | a packet's header and adaptation field; sections put back together from PSI packets with their CRC; a PES put back together from a PID's payloads (times with marker bits, declared and open length); the per-PID state (continuity, bytes held, counters, the PES waiting for the alignment to be confirmed) |
+| `program.rs`, `events.rs` | `ProgramInfo`, `StreamInfo`, `StreamKind` (stream types, registration and DVB descriptors); `DemuxEvent`, `PesPacket`, `Limits`, `Counters`, `Selection`, `Refusal` |
+| `testgen.rs` | streams made by hand (tables of any version, PES with and without a length, strides), for the demuxer's tests and fuzz harness |
 
 | Track | Stream type | Elementary stream |
 |---|---|---|
@@ -1017,6 +1037,57 @@ tests, two fuzz targets with their proptest twins) and against FFmpeg 8.0.1
 `crates/mp4/tests/common`: ffprobe reads `h264`+`aac`, `hevc`+`opus`, AAC
 alone, one packet per frame at its time with its keyframe flag; ffmpeg decodes
 with `-xerror` and says nothing).
+
+### The demuxer (TSDMX1, D75): the contract of every MPEG-TS reader
+
+`Demuxer::push(&[u8], &mut Vec<DemuxEvent>)` takes the bytes of one stream in
+any pieces (one byte, a datagram, 64 KiB) and appends what they complete; the
+events are the same, in the same order, whatever the pieces
+(`any_chunking_gives_the_same_events`, and a read of each FFmpeg stream whole,
+byte by byte and cut in two at every offset that matters). `finish` closes the
+PES still open (one of no declared length is whole when the stream ends) and
+makes the next `push` a new stream (the tables are kept). It does no I/O and
+never blocks: SRT (F15), HLS as a source, `tcp://`, UDP and HTTP MPEG-TS
+readers feed it what they read and act on the events.
+
+| Event | When |
+|---|---|
+| `Streams(ProgramInfo)` | the followed program's PMT is first read, its contents or version change, or the followed program changes (`select`, or the PAT naming it): its number, PMT PID, version, clock PID and each stream (PID, `stream_type`, `StreamKind`, registration descriptor, ISO 639 language and audio type, `component_tag`, every descriptor's raw bytes) |
+| `Pes(PesPacket)` | a PES of a followed stream, whole: PID, `stream_id`, PTS and DTS as 33 raw bits (no wrap undone, no offset applied), the PCR of its first packet (27 MHz), `random_access_indicator`, and the elementary stream's bytes after the PES header |
+| `Pcr { pid, value }` | a program clock reference on the followed program's clock PID (27 MHz) |
+| `Discontinuity { pid, announced }` | packets of a followed stream are missing (`announced: false`: the continuity counters or the alignment show it, and the PES in progress on it was dropped) or the sender's `discontinuity_indicator` says the clock jumps (`announced: true`): a consumer needs a keyframe before it decodes on |
+| `Refused { program, reason }` | the followed program cannot be read (`Refusal::Scrambled`: 32 scrambled packets in a row on a followed stream, `Limits::max_scrambled_run`); nothing of it is given until another program is selected or its PMT changes |
+
+What it reads: packets of 188, 192 (M2TS: a four-byte `TP_extra_header` before
+each) and 204 bytes (Reed-Solomon parity after each), told apart by the sync
+byte (five in a row at one stride before it is believed; after a loss the three
+at the stride it had are enough, five at another); a lost alignment drops every
+PES in progress, is counted and told as a `Discontinuity` on each followed
+stream; transport errors dropped; null packets skipped; the PAT with several
+programs (program 0, the network, is never one) and every PMT, over several
+packets, CRC checked, `current_next` honoured, versions followed (`select`:
+`Selection::First` or `Number(n)`, `programs()` lists them all); a PES put
+back together from the packet with the start flag: closed at the next start when
+it declared no length, as soon as its declared length is reached otherwise
+(given once the next packet shows the alignment held, so that a byte lost in
+its last packet never gives a PES made with another's bytes), pieces before the
+first start dropped; a duplicated packet (the standard's one repeat) dropped, any
+other break in a continuity counter a `Discontinuity`.
+
+Bounds (`Limits`, each a counter in `Counters` and a test that hits it):
+a PES 32 MiB, 32 streams followed per program, 64 programs listed, a section
+4096 bytes, 64 MiB held in all (the PES and sections in progress, the PES
+waiting to be confirmed and the bytes not yet decided on, checked after every
+`push`), 32 scrambled packets in a row. `Counters` says what was seen and
+dropped (packets, skipped bytes, sync losses, transport errors, null packets,
+duplicates, discontinuities, CRC errors, bad and oversize sections, orphan
+packets, bad PES, truncated PES, oversize PES, lost PES, ...). Proof:
+`demux_tests.rs` (streams by hand: each rule and each bound),
+`tests/demux_ffmpeg.rs` (FFmpeg 8.0.1 streams: H.264 with B-frames and AAC,
+HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
+`pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
+and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
+and its proptest twin.
 
 ## The documents and their tests (M5 F9)
 
