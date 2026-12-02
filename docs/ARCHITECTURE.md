@@ -582,6 +582,24 @@ none), and every picture carries a delay of 0 to 0: the browser shows each
 picture as soon as it is decoded instead of holding it for the sound. The
 answer still names one stream.
 
+**A source whose keyframes come late** (`lateness.rs`, W8, D70). A session reads
+how late its source's keyframes arrive: each keyframe's arrival minus its time
+on the hub's timeline, less the least of that over the pictures of the next 2 s
+of the source's clock (a source that restarted shifts every picture alike and
+reads none), the last 4 keyframes kept for 60 s at most, one comparison per
+picture. While the latest was late by more than 300 ms the session's pictures
+carry `playout-delay` asking the browser to hold them as long, a whole 50 ms,
+at most `webrtc.stall_hold_ms` (500, the owner's answer of 2026-12-01): with
+lip sync on a floor (min the hold, max the browser's own 10 s, so the sound's
+hold still adds as always), with it off the hold to the hold in place of 0 to
+0. After the keyframes are on time again the pictures carry 0 for the
+browser to come down, and a source that never stalled carries nothing (lip
+sync on) or 0 to 0 (off) exactly as before W8. The answer accepts the
+extension whenever the offer names it (`negotiate.rs` `with_playout`), since
+the first stall is not known when it is written. The bench's W8 reads a
+synthetic camera through `bench/cams/stall_proxy.py`, which holds every
+keyframe and releases the pictures behind it at once, for all three servers.
+
 **H.265 on the camera's profile, tier and level** (`hevc.rs`, W7; D41, D44). The
 offer's codecs choose the source (`OfferedCodecs::want`: H.265 before H.264),
 and `parse_offer` keeps what each H.265 payload type receives as an
