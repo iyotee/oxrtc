@@ -153,8 +153,9 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
     }
 }
 
-/// `webrtc.lip_sync`, `webrtc.max_sound_late_ms` and `webrtc.sound_lag_ms`
-/// (D30): `0` sends all the sound, or dates it when it arrived; an absent key
+/// `webrtc.lip_sync`, `webrtc.max_sound_late_ms`, `webrtc.sound_lag_ms` (D30)
+/// and `webrtc.stall_hold_ms` (D70): `0` sends all the sound, dates it when
+/// it arrived, or never holds a picture for a late keyframe; an absent key
 /// keeps the server's value.
 fn playout(config: &Config, defaults: oxrtc_webrtc::Playout) -> oxrtc_webrtc::Playout {
     let late = match config.webrtc.max_sound_late_ms {
@@ -163,7 +164,14 @@ fn playout(config: &Config, defaults: oxrtc_webrtc::Playout) -> oxrtc_webrtc::Pl
         None => defaults.sound_late_max,
     };
     let sound_lag = config.webrtc.sound_lag_ms.map_or(defaults.sound_lag, std::time::Duration::from_millis);
-    oxrtc_webrtc::Playout { lip_sync: config.webrtc.lip_sync, sound_late_max: late, sound_lag, ..defaults }
+    let stall_hold_max = config.webrtc.stall_hold_ms.map_or(defaults.stall_hold_max, std::time::Duration::from_millis);
+    oxrtc_webrtc::Playout {
+        lip_sync: config.webrtc.lip_sync,
+        sound_late_max: late,
+        sound_lag,
+        stall_hold_max,
+        ..defaults
+    }
 }
 
 /// A MiB count in bytes (the parser bounds it: `config::MAX_MIB`).

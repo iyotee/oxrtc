@@ -185,6 +185,7 @@ rtsp:
 | `webrtc.lip_sync` | true/false | `true` | | `true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as "show it as soon as it is decoded"; the sound then trails it by its own buffer |
 | `webrtc.max_sound_late_ms` | milliseconds | `400` | 0 to 60000 | sound further behind its stream's clock than this is not sent to a viewer (what a stalled camera delivers at once when it comes back, which a browser would buffer and hold the picture for); `0` sends all of it |
 | `webrtc.sound_lag_ms` | milliseconds | `20` | 0 to 40 | with lip sync on, how much later than the picture that arrived with it the sound is dated, so that the browser shows the picture it holds that much sooner; `0` dates both when they arrived |
+| `webrtc.stall_hold_ms` | milliseconds | `500` | 0 to 500 | the most a viewer's picture is held, by the `playout-delay` header extension, while its source's keyframes come more than 300 ms late (the owner's XM cameras: 0.4 to 0.9 s every 6.4 s), so that the browser's picture rides over the stall instead of freezing; a hold is as long as the latest keyframes were late, never past this; `0` never holds one; a source whose keyframes come on time is never held and carries no extension (D70, W8) |
 
 ```yaml
 webrtc:

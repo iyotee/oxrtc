@@ -130,6 +130,7 @@ impl Sender {
         let Some(out) = self.tracks.get_mut(track) else { return };
         if out.info.kind == MediaKind::Video {
             out.keys.saw(frame.pts, frame.keyframe);
+            out.late.saw(frame.pts, frame.received.into_std(), frame.keyframe);
         }
         if out.repeats(frame.pts) {
             self.repeated = self.repeated.saturating_add(1);
@@ -165,10 +166,21 @@ impl Sender {
             self.dropped = self.dropped.saturating_add(1);
             return false;
         };
-        // Lip sync off: a playout delay of 0 to 0 asks the browser to show
-        // the picture as soon as it is decoded, whatever the sound's buffer.
-        let writer = if !self.playout.lip_sync && out.info.kind == MediaKind::Video {
-            writer.playout_delay(str0m::media::MediaTime::ZERO, str0m::media::MediaTime::ZERO)
+        // What the picture is asked to be held for: nothing, unless its
+        // source's keyframes come late (W8, [crate::lateness]). Lip sync
+        // off: a playout delay of 0 to 0 asks the browser to show the
+        // picture as soon as it is decoded, whatever the sound's buffer; the
+        // hold then is the whole delay. Lip sync on: the hold is a floor,
+        // and the browser adds what the sound needs as it always did.
+        let video = out.info.kind == MediaKind::Video;
+        let hold = if video { out.late.hold(Instant::now(), self.playout.stall_hold_max) } else { None };
+        let writer = if !video {
+            writer
+        } else if !self.playout.lip_sync {
+            let held = millis(hold.unwrap_or_default());
+            writer.playout_delay(held, held)
+        } else if let Some(hold) = hold {
+            writer.playout_delay(millis(hold), millis(crate::lateness::CEILING))
         } else {
             writer
         };
@@ -222,6 +234,11 @@ impl Sender {
             }
         }
     }
+}
+
+/// A duration as str0m's media time, in milliseconds.
+fn millis(d: Duration) -> str0m::media::MediaTime {
+    str0m::media::MediaTime::from_millis(u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Removes the session from the registry however its task ends.
@@ -358,6 +375,8 @@ pub(crate) async fn run(
         keyframe_waits = sender.replays.declined,
         replayed_frames = sender.replays.frames,
         repeated = sender.repeated,
+        late_keyframes = sender.late_keyframes(),
+        playout_hold_ms = sender.playout_hold().as_millis(),
         stale_sound = sender.stale_sound,
         late_sound = sender.late_sound,
         sound_hold_ms = sender.sound_hold.as_millis(),

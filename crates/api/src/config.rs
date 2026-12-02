@@ -47,6 +47,10 @@ pub const MAX_SECONDS: usize = 3600;
 /// allows (D30; the WebRTC server's own bound - the binary's tests hold the
 /// two together).
 pub const MAX_SOUND_LAG_MS: u64 = 40;
+/// Largest `webrtc.stall_hold_ms`: the most the owner's answer of 2026-12-01
+/// allows a picture to be held for a source's late keyframes (D70; the WebRTC
+/// server's own bound - the binary's tests hold the two together).
+pub const MAX_STALL_HOLD_MS: u64 = 500;
 
 /// Why a configuration cannot be used.
 #[derive(Debug, Error)]
@@ -304,6 +308,11 @@ pub struct WebRtcSection {
     /// that much sooner (D30); `0` dates both when they arrived; `None` is
     /// the server's default.
     pub sound_lag_ms: Option<u64>,
+    /// `webrtc.stall_hold_ms` (oxrtc only): the most a viewer's picture is
+    /// held, by the `playout-delay` header extension, while its source's
+    /// keyframes come more than 300 ms late (D70); `0` never holds one;
+    /// `None` is the server's default (500).
+    pub stall_hold_ms: Option<u64>,
 }
 
 impl Default for WebRtcSection {
@@ -318,6 +327,7 @@ impl Default for WebRtcSection {
             lip_sync: true,
             max_sound_late_ms: None,
             sound_lag_ms: None,
+            stall_hold_ms: None,
         }
     }
 }

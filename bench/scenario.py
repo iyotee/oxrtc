@@ -27,6 +27,9 @@ A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
 500, as openIVR's hold_open() tries `audio=opus` then `video=`.
     faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02)
+    stall:   {keyframe_ms}               each camera's keyframes come `keyframe_ms` late, the pictures behind them
+                                         in one burst, as the owner's XM cameras send them (W8): the contenders
+                                         read the cameras through cams/stall_proxy.py
 
 `cameras` in a group is `all` or a list of camera numbers (1-based).
 """
@@ -46,7 +49,9 @@ from cams.media import Profile  # noqa: E402
 SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
-            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family"}
+            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall"}
+#: The longest keyframe stall a scenario may ask for, in milliseconds.
+MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
 FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm"}
 LAYOUTS = {"plain", "openivr", "real"}
@@ -116,6 +121,11 @@ def layout(data: dict) -> str:
     return data.get("layout", "plain")
 
 
+def keyframe_stall_ms(data: dict) -> int:
+    """How late each camera's keyframes come (`stall.keyframe_ms`); 0 for a scenario with no stall."""
+    return int((data.get("stall") or {}).get("keyframe_ms", 0))
+
+
 def real_ids(data: dict) -> list[int]:
     """The real cameras' numbers of a `real` scenario (empty for every other layout)."""
     return list((data.get("cameras") or {}).get("ids") or [])
@@ -165,6 +175,13 @@ def validate(data: dict) -> None:
             raise ScenarioError("a family scenario has the plain layout")
         if data.get("webrtc") or data.get("rtsp") or data.get("preloads") or data.get("faults"):
             raise ScenarioError("a family scenario drives its own readers: no webrtc, rtsp, preloads or faults")
+    stall = data.get("stall")
+    if stall is not None:
+        ms = stall.get("keyframe_ms") if isinstance(stall, dict) else None
+        if set(stall) != {"keyframe_ms"} or not isinstance(ms, int) or not 0 < ms <= MAX_STALL_MS:
+            raise ScenarioError(f"stall is {{keyframe_ms: 1..{MAX_STALL_MS}}}")
+        if layout(data) != "plain" or data.get("faults"):
+            raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     if layout(data) not in LAYOUTS:
         raise ScenarioError(f"layout must be one of {sorted(LAYOUTS)}")
     ids = real_ids(data)
