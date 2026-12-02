@@ -17,6 +17,10 @@ use crate::stun::{
 use crate::turn::allocation::{Allocation, Credentials, Incoming};
 use crate::turn::url;
 
+#[path = "fuzzing_mic.rs"]
+mod mic;
+pub use mic::{mic_rtp, whep_offer};
+
 const REALM: &str = "fuzz.test";
 const USERNAME: &str = "1700000000:fuzz";
 const PASSWORD: &str = "fuzz-password";

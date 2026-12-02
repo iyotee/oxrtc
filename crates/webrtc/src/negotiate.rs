@@ -26,7 +26,8 @@ const H265_PT: u8 = 102;
 const H265_RTX_PT: u8 = 103;
 
 /// A configuration that offers, per media, only the codec the subscription
-/// delivers (every offered one when it delivers none). ICE-lite with host
+/// delivers (every offered one when it delivers none), and the codec the
+/// browser's microphone is received in (`mic`). ICE-lite with host
 /// candidates only; full ICE as soon as a server-reflexive or relayed
 /// candidate is offered, which ICE-lite cannot have (RFC 8445 section 2.5,
 /// and str0m refuses them).
@@ -35,6 +36,7 @@ pub(crate) fn rtc_config(
     cert: &DtlsCert,
     codecs: &OfferedCodecs,
     tracks: &[TrackInfo],
+    mic: Option<Codec>,
     lite: bool,
 ) -> RtcConfig {
     let mut config = RtcConfig::new()
@@ -45,7 +47,15 @@ pub(crate) fn rtc_config(
     for (kind, offered) in [(MediaKind::Video, &codecs.video), (MediaKind::Audio, &codecs.audio)] {
         let delivered: Vec<Codec> =
             tracks.iter().filter(|t| t.kind == kind && offered.contains(&t.codec)).map(|t| t.codec).collect();
-        let enable = if delivered.is_empty() { offered.clone() } else { delivered };
+        let mut enable = if delivered.is_empty() { offered.clone() } else { delivered };
+        // What the browser's microphone sends is received on the same
+        // codec list: enabled for the session, whatever it sends the viewer.
+        if let Some(mic) = mic
+            && mic.kind() == kind
+            && !enable.contains(&mic)
+        {
+            enable.push(mic);
+        }
         for codec in enable {
             config = match codec {
                 Codec::H264 => config.enable_h264(true),

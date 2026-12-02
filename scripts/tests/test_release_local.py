@@ -185,6 +185,25 @@ class CheckBinary(unittest.TestCase):
         self.assertIn("segments aligned to 4096", self.check(
             "linux-amd64", make_elf(62, "/lib64/ld-linux-x86-64.so.2", ["libc.so.6"], GLIBC_OK, four_kib_amd64)))
 
+    def test_a_32_bit_arm_binary_passes_for_the_level_it_claims(self):
+        armhf = ["libm.so.6", "libc.so.6"]
+        for name, level in (("linux-armv7", 10), ("linux-armv6", 6), ("linux-armv6", 9)):
+            line = self.check(name, make_elf(40, "/lib/ld-linux-armhf.so.3", armhf, GLIBC_OK, wide=False, arm_arch=level))
+            self.assertIn("ELF machine 40", line)
+            self.assertIn(f"ARM architecture {level}", line)
+
+    def test_a_newer_object_linked_into_an_armv6_binary_or_an_older_one_into_armv7_is_refused(self):
+        # The linker records the newest ARM level of any object: one ARMv7
+        # object from the C compiler and the Raspberry Pi Zero stops at its first
+        # instruction, with no message.
+        armhf = ["libc.so.6"]
+        with self.assertRaisesRegex(RuntimeError, "ARM architecture 10.*expected 6 to 9"):
+            self.check("linux-armv6", make_elf(40, "/lib/ld-linux-armhf.so.3", armhf, GLIBC_OK, wide=False, arm_arch=10))
+        with self.assertRaisesRegex(RuntimeError, "ARM architecture 6.*expected 10"):
+            self.check("linux-armv7", make_elf(40, "/lib/ld-linux-armhf.so.3", armhf, GLIBC_OK, wide=False, arm_arch=6))
+        with self.assertRaisesRegex(RuntimeError, "ARM architecture None"):
+            self.check("linux-armv7", make_elf(40, "/lib/ld-linux-armhf.so.3", armhf, GLIBC_OK, wide=False))
+
     def test_another_interpreter_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "interpreter"):
             self.check("linux-amd64", make_elf(62, "/lib/ld-musl-x86_64.so.1", ["libc.so.6"], GLIBC_OK))
@@ -211,12 +230,53 @@ class CheckBinary(unittest.TestCase):
     def test_the_windows_build_links_the_c_runtime_in_for_its_target_only(self):
         windows = release.PLATFORMS["windows-amd64"]
         environment = release.build_environment(windows, {"PATH": "p"})
-        self.assertEqual(environment["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"], "-C target-feature=+crt-static")
+        flags = environment["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"]
+        self.assertTrue(flags.endswith("-C target-feature=+crt-static"), flags)
         self.assertNotIn("RUSTFLAGS", environment)
         kept = release.build_environment(windows, {"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS": "-C debuginfo=1"})
-        self.assertEqual(kept["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"], "-C debuginfo=1 -C target-feature=+crt-static")
-        linux = {"PATH": "p"}
-        self.assertIs(release.build_environment(release.PLATFORMS["linux-arm64"], linux), linux)
+        self.assertTrue(kept["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"].startswith("-C debuginfo=1 "))
+        self.assertTrue(kept["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"].endswith("-C target-feature=+crt-static"))
+        # Linux: the C runtime is the system's, and only the paths are remapped.
+        linux = release.build_environment(release.PLATFORMS["linux-arm64"], {"PATH": "p"})
+        self.assertNotIn("crt-static", linux["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS"])
+
+    def test_no_path_of_the_builder_reaches_the_binary_rustc_or_the_c_compilers_write(self):
+        # --remap-path-prefix for rustc, -ffile-prefix-map for clang and zig,
+        # /d1trimfile for cl: the checkout, cargo's and rustup's directories, each
+        # in both separators (the first release of a path a developer's machine
+        # wrote into a published file would be one nobody can take back).
+        environ = {"PATH": "p", "HOME": "/home/builder", "CARGO_HOME": "/home/builder/.cargo", "RUSTUP_HOME": "/home/builder/.rustup"}
+        for name, platform in release.PLATFORMS.items():
+            made = release.build_environment(platform, environ)
+            rust = made[release.variable_for("CARGO_TARGET_", platform.target) + "_RUSTFLAGS"]
+            c = made[release.variable_for("CFLAGS_", platform.target)]
+            for source, replacement in (("/home/builder/.cargo", "/cargo"), ("/home/builder/.rustup", "/rustup"), (str(release.ROOT), "/oxrtc")):
+                self.assertIn(f"--remap-path-prefix={source}={replacement}", rust, name)
+                if platform.windows:
+                    self.assertIn(f"/d1trimfile:{source}", c, name)
+                else:
+                    self.assertIn(f"-ffile-prefix-map={source}={replacement}", c, name)
+
+    def test_a_path_with_a_space_is_left_out_not_split_in_two(self):
+        environ = {"PATH": "p", "HOME": "/home/some one", "CARGO_HOME": "/home/some one/.cargo", "RUSTUP_HOME": "/r"}
+        made = release.build_environment(release.PLATFORMS["linux-amd64"], environ)
+        flags = made["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"]
+        self.assertNotIn("some", flags)
+        self.assertIn("--remap-path-prefix=/r=/rustup", flags)
+
+    def test_the_c_flags_a_platform_needs_come_with_the_callers_own(self):
+        armv7 = release.build_environment(release.PLATFORMS["linux-armv7"], {"CFLAGS_armv7_unknown_linux_gnueabihf": "-O1"})
+        flags = armv7["CFLAGS_armv7_unknown_linux_gnueabihf"].split()
+        self.assertEqual(flags[0], "-O1")
+        self.assertIn("-mcpu=generic+v7a+vfp3+neon+thumb2", flags)
+
+    def test_a_binary_naming_a_path_of_the_machine_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "oxrtc"
+            binary.write_bytes(make_elf(62, "/lib64/ld-linux-x86-64.so.2", ["libc.so.6"], GLIBC_OK) + str(release.ROOT).encode())
+            with mock.patch.object(release, "notices", side_effect=AssertionError("must stop before the notices")):
+                with self.assertRaisesRegex(RuntimeError, "names a path of this machine"):
+                    release.assemble(release.PLATFORMS["linux-amd64"], "v0", Path(directory), Path(directory), 0, "x86_64-unknown-linux-gnu")
 
 
 class Command(unittest.TestCase):
@@ -256,6 +316,39 @@ class Command(unittest.TestCase):
             arguments = ["--out", directory, "--platform", "linux-amd64", "--version", "v0", "--no-sums"]
             self.assertEqual(release.main(arguments), 0)
         self.assertEqual(calls, [["cargo", "fetch", "--locked"], ["build"], ["assemble"]])
+
+    def archive_names(self, platform_name: str) -> list[str]:
+        """The names in the archive assemble() writes for a platform, with the
+        builds, the checks, the notices and the SBOMs stood in for."""
+        import tarfile
+        import zipfile
+
+        platform = release.PLATFORMS[platform_name]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binaries, out = root / "bin", root / "out"
+            binaries.mkdir()
+            out.mkdir()
+            for binary in platform.binaries:
+                (binaries / platform.executable(binary)).write_bytes(b"binary")
+            with mock.patch.object(release, "check_binary", return_value="ok"), \
+                    mock.patch.object(release, "notices", return_value="notices"), \
+                    mock.patch.object(release, "sboms", return_value={binary: "{}" for binary in platform.binaries}), \
+                    mock.patch.object(release, "committed", side_effect=lambda name: name.encode()):
+                written = release.assemble(platform, "v0", binaries, out, 0, "x86_64-unknown-linux-gnu")
+            archive = next(name for name in written if name.endswith((".tar.gz", ".zip")))
+            if archive.endswith(".zip"):
+                with zipfile.ZipFile(out / archive) as opened:
+                    return opened.namelist()
+            with tarfile.open(out / archive) as opened:
+                return opened.getnames()
+
+    def test_every_linux_archive_carries_the_systemd_unit_and_the_windows_one_does_not(self):
+        for name in ("linux-amd64", "linux-arm64", "linux-armv7", "linux-armv6"):
+            names = self.archive_names(name)
+            self.assertIn(f"oxrtc-v0-{name}/packaging/systemd/oxrtc.service", names, name)
+            self.assertIn(f"oxrtc-v0-{name}/oxrtc-exec", names, name)
+        self.assertFalse([n for n in self.archive_names("windows-amd64") if "systemd" in n])
 
     def test_the_notices_are_made_offline_from_the_locked_graph(self):
         commands: list[list[str]] = []

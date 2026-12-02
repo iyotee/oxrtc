@@ -214,6 +214,22 @@ go2rtc 1.9.15, oxrtc 0.2.0 (release build of `7ccd91f`, pinned for the round; th
 
 Scoreboard (`bench/scoreboard.py`), the D29 count: **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict** (round 1: 352, 106, 185, 4, 16, 41); stress rows (B05, B06) 26: 12, 7, 1, 2, 4; the live-mode sessions apart, 90 rows: 36, 31, 2, 6, 15. L01 with lip sync on is won on both rows (70.5 +/- 10.3 ms against MediaMTX's 110.6 +/- 5.5, P95 90.6 against 131.1; go2rtc 605.1). The lost rows: RC4's two fast webcams' FFmpeg CPU (go2rtc's encoder sent 24 and 26 kbit/s of the 1800 and 4000 imposed, oxrtc's 3719 and 7052: not at equal bitrate in fact), RC5's recorder rate of camera_1 and camera_2 (MediaMTX's recorder reads 14.5 and 14.6 pictures a second of cameras that make 14.3), RC5's frames dropped by the browser (the XM cameras' late keyframes), and B03's and B07's memory (tree RSS mean and FFmpeg RSS while every transcode runs; their CPU rows are won). Tied behind: RC4 camera_12's FFmpeg CPU, B04's frames presented and frames dropped. The list with the three values is in [PARITY.md](PARITY.md), "The bench", and the tables in openIVR's `results_bench/RESULTS.md` (round 1 moved to `results_bench/history/2026-11-23/`). Not run: S01 (24 h soak, 18 days at six repetitions), R03 (needs Linux), X01 (not implemented).
 
+### P1 BENCHFIX (2026-12-01): the rows the bench itself had wrong
+
+Five rules and three harness changes (D61; bench/README.md says how each is read):
+a packet reader's rate is the packets that arrived in a window of wall clock (RC5's
+recorder rows, lost to MediaMTX because its republished stream steps its dates back,
+are ties); RC4's share of the source rate falls back to RC5's recorder for a camera
+RC1 lacks; L01's lip-sync rows have a direction in the default mode only, the live ones
+stay information; percent rows have a 0.01-point resolution floor, applied both ways;
+B04 to B06 show the viewers' latency, mean jitter buffer and PLI as information rows;
+a counted real session stops, naming the camera, when one of its cameras does not
+answer (`--accept-silent-cameras` is the knowing exception, written into the session);
+B07 gives MediaMTX openIVR's layout (`camera_N_src` native, `camera_N_rec` an FFmpeg copy
+with Opus on demand, `camera_N` an FFmpeg H.264 1080p with Opus, the substream), so its
+column is no longer "cannot express the layout". The session folders of this lane are
+`p1-*-2026-12-01`; the figures are in the lane's report and in ROADMAP.md.
+
 ## The rule (D29, 2026-11-17)
 
 **Better than go2rtc and MediaMTX on every row.** A domain is claimed in the

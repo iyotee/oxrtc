@@ -110,3 +110,7 @@ pub fn forwarded_headers(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "fuzzing_tests.rs"]
+mod tests;

@@ -301,6 +301,13 @@ impl Walker {
                 "max_sound_late_ms" => webrtc.max_sound_late_ms = sound_late(value)?,
                 "sound_lag_ms" => webrtc.sound_lag_ms = sound_lag(value)?,
                 "stall_hold_ms" => webrtc.stall_hold_ms = stall_hold(value)?,
+                "allow_microphone" => {
+                    webrtc.allow_microphone = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid("webrtc.allow_microphone", "true or false")),
+                    }
+                }
                 other if queue_key(&mut webrtc.queue, other, value, &format!("webrtc.{other}"))? => {}
                 other => self.warn_unknown("webrtc.", other),
             }

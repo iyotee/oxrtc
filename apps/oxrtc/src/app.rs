@@ -149,6 +149,8 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         max_sessions: config.webrtc.max_sessions.unwrap_or(defaults.max_sessions),
         max_sessions_per_ip: config.webrtc.max_sessions_per_ip.unwrap_or(defaults.max_sessions_per_ip),
         playout: playout(config, defaults.playout),
+        microphone_off: (!config.webrtc.allow_microphone)
+            .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
         ..defaults
     }
 }

@@ -11,7 +11,8 @@ every buffer, and never opens its administration API without a password.
 > **Status: 0.3.0** (released 2026-11-30). It is the media server of
 > openIVR since 2026-11-17, in place of go2rtc. Its arm64 build is tested in a
 > Debian 13 arm64 container in CI, and 0.2.0's has run on a Raspberry Pi inside
-> openIVR since 2026-11-21 (this release's not yet); not signed, and no
+> openIVR since 2026-11-21 (this release's not yet); releases from the next one are
+> signed ([docs/SECURITY.md](docs/SECURITY.md#verifying-a-release)), and there is no
 > stability promise for the configuration or the API before 1.0
 > ([ROADMAP.md](docs/ROADMAP.md)).
 
@@ -58,11 +59,12 @@ Then open `http://127.0.0.1:1984/` on the same machine, log in, and click
 the stream. The API listens on loopback by default; to reach it from the LAN
 set `api.listen: ":1984"` - and read [SECURITY.md](docs/SECURITY.md) first.
 
-### Linux (x86-64) and Raspberry Pi (64-bit)
+### Linux (x86-64) and Raspberry Pi
 
 The Linux binaries need glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
-Raspberry Pi OS Bookworm 64-bit) and nothing else: no OpenSSL. Use `arm64` on a
-Raspberry Pi 4 or 5 with a 64-bit system, `amd64` on a PC.
+Raspberry Pi OS Bookworm) and nothing else: no OpenSSL. Use `arm64` on a
+Raspberry Pi 3, 4 or 5 with a 64-bit system, `armv7` on a Pi 2 or later with a
+32-bit one, `armv6` on a Pi Zero or Pi 1, `amd64` on a PC.
 
 ```sh
 v=v0.3.0; arch=arm64
@@ -96,6 +98,19 @@ The binary carries its C runtime (no Visual C++ Redistributable). When
 Windows asks, let `oxrtc.exe` through the firewall on private networks: a
 viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 
+### macOS (11 and later)
+
+```sh
+v=v0.3.1; arch=arm64            # the first release with a macOS archive; amd64 on an Intel Mac
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/oxrtc-$v-macos-$arch.tar.gz
+tar -xzf oxrtc-$v-macos-$arch.tar.gz && cd oxrtc-$v-macos-$arch
+brew install ffmpeg             # for transcodes and stills
+./oxrtc -config oxrtc.yaml
+```
+
+The binary is not notarized: a browser's download carries a quarantine mark
+Gatekeeper refuses until `xattr -d com.apple.quarantine oxrtc` ([docs/PACKAGING.md](docs/PACKAGING.md)).
+
 ### Running it
 
 - `oxrtc -c <file>` (go2rtc's flags: `-c`, `-config`, `--config`, `-c=<file>`; given more than
@@ -110,34 +125,44 @@ viewer's WebRTC media arrives on its port 8555, UDP and TCP.
 - Ctrl+C or `SIGTERM` stops it with exit code 0 (on Windows Ctrl+Break and
   closing the console too); a port already in use or an unusable file exits
   with 1 and says why; a usage error with 2.
-- Nothing installs it as a service yet (M9). A systemd unit of your own runs
-  it as an unprivileged user:
-
-      [Unit]
-      Description=oxrtc
-      After=network-online.target
-      [Service]
-      User=oxrtc
-      ExecStart=/opt/oxrtc/oxrtc -config /etc/oxrtc/oxrtc.yaml
-      Restart=on-failure
-      [Install]
-      WantedBy=multi-user.target
+- As a service: a hardened systemd unit is in every Linux archive
+  (`packaging/systemd/oxrtc.service`: a dynamic user, a read-only system, the
+  configuration as a credential), and on Windows `oxrtc service install -config
+  C:\ProgramData\oxrtc\oxrtc.yaml` then `oxrtc service start` (from an
+  administrator's prompt) starts it at boot as `LocalService`, restarts it after
+  a failure and keeps its log in a file of 10 MiB at most.
+- In a container: `docker run -v "$PWD/config:/config" -p 1984:1984 -p
+  8554:8554 -p 8555:8555/tcp -p 8555:8555/udp ghcr.io/iyotee/oxrtc` (`:ffmpeg`
+  for the image with FFmpeg), for amd64, arm64 and 32-bit ARM.
+  [docs/PACKAGING.md](docs/PACKAGING.md) says how each is installed.
 
 ## Release archives
 
-A release is three archives, an SBOM per binary and one checksum file:
+A release is ten archives, an SBOM per binary, one checksum file, and a
+signature bundle beside each archive and the checksum file:
 
 | Asset | For |
 |---|---|
 | `oxrtc-v<version>-linux-amd64.tar.gz` | Linux on x86-64: `oxrtc`, `oxrtc-exec` |
-| `oxrtc-v<version>-linux-arm64.tar.gz` | Linux on 64-bit ARM (Raspberry Pi 4 and 5): `oxrtc`, `oxrtc-exec` |
+| `oxrtc-v<version>-linux-arm64.tar.gz` | Linux on 64-bit ARM (Raspberry Pi 3 to 5 with a 64-bit system): `oxrtc`, `oxrtc-exec` |
+| `oxrtc-v<version>-linux-armv7.tar.gz` | Linux on 32-bit ARM with NEON (Raspberry Pi 2 and later with Raspberry Pi OS 32-bit): `oxrtc`, `oxrtc-exec` |
+| `oxrtc-v<version>-linux-armv6.tar.gz` | Linux on ARMv6 (Raspberry Pi Zero and 1): `oxrtc`, `oxrtc-exec` |
+| `oxrtc-v<version>-linux-386.tar.gz` | Linux on 32-bit x86: `oxrtc`, `oxrtc-exec` |
 | `oxrtc-v<version>-windows-amd64.zip` | Windows 10 and later on x86-64: `oxrtc.exe` |
+| `oxrtc-v<version>-windows-386.zip` | 32-bit Windows: `oxrtc.exe` |
+| `oxrtc-v<version>-windows-arm64.zip` | Windows 11 on ARM: `oxrtc.exe` |
+| `oxrtc-v<version>-macos-arm64.tar.gz` | macOS 11 and later on Apple silicon: `oxrtc` |
+| `oxrtc-v<version>-macos-amd64.tar.gz` | macOS 11 and later on Intel: `oxrtc` |
 | `*.cdx.json` | a CycloneDX SBOM per binary (also in each archive's `sbom/`) |
 | `SHA256SUMS` | the SHA-256 of every asset |
+| `*.sigstore.json` | a Sigstore bundle: the signature of each archive and of `SHA256SUMS`, made keylessly by the release workflow |
 
 Each archive also holds both licences, this README and
-`THIRD_PARTY_NOTICES.txt`, the licences of every crate compiled in.
-`SHA256SUMS` proves an asset intact, not who built it: nothing is signed yet.
+`THIRD_PARTY_NOTICES.txt`, the licences of every crate compiled in; the Linux
+ones the systemd unit. `SHA256SUMS` proves an asset intact; the bundle proves
+the release workflow of this repository made it, and
+[docs/SECURITY.md](docs/SECURITY.md#verifying-a-release) says how to check one
+with `cosign verify-blob` (releases up to 0.3.0 are not signed).
 
 ## What it does, against go2rtc and MediaMTX
 

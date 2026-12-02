@@ -31,6 +31,7 @@ fuzzing = []
 [dev-dependencies]
 tokio = { version = "1.54", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs"] }
 proptest = "1"
+oxrtc-core = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

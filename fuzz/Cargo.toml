@@ -92,6 +92,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mic_rtp"
+path = "fuzz_targets/mic_rtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "source_spec"
 path = "fuzz_targets/source_spec.rs"
 test = false

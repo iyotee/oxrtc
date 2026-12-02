@@ -226,6 +226,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.max_sound_late_ms", Some(millis(oxrtc_webrtc::DEFAULT_SOUND_LATE_MAX))),
         ("webrtc.sound_lag_ms", Some(millis(oxrtc_webrtc::DEFAULT_SOUND_LAG))),
         ("webrtc.stall_hold_ms", Some(millis(oxrtc_webrtc::MAX_STALL_HOLD))),
+        ("webrtc.allow_microphone", s(&webrtc.allow_microphone)),
         ("ffmpeg.bin", s(&ffmpeg.bin.display())),
         ("ffmpeg.max_processes", s(&ffmpeg.max_processes)),
         ("ffmpeg.max_memory_mib", s(&(address_space / MIB))),

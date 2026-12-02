@@ -28,9 +28,10 @@ import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { playwrightFrom } from './playwright_from.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const from = process.env.OXRTC_PLAYWRIGHT_FROM || join(here, '..', '..', '..', 'openIVR', 'frontend', 'package.json')
+const from = playwrightFrom(here)
 const require = createRequire(from)
 const { chromium } = require('playwright')
 

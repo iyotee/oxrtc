@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oxrtc_core::{Event, Frame, MediaKind, Subscription, TrackInfo};
+use oxrtc_core::{Event, Frame, MediaKind, SubEnd, Subscription, TrackInfo};
 use str0m::net::Transmit;
 use str0m::{Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Rtc, RtcError};
 use tracing::{debug, info, warn};
 
 use self::sound::dated;
 use crate::Playout;
+use crate::mic::MicRx;
 use crate::pace::{Held, SoundClock};
 use crate::payload::{Output, TrackOut, choose};
 use crate::registry::Session;
@@ -74,6 +75,8 @@ struct Sender {
     /// The latest a held sound frame left after its time (the timer's own
     /// lateness).
     pace_overrun: Duration,
+    /// The browser's microphone, when its line was accepted.
+    mic: Option<MicRx>,
 }
 
 impl Sender {
@@ -97,6 +100,7 @@ impl Sender {
             sound_hold_sum: Duration::ZERO,
             sound_placed: 0,
             pace_overrun: Duration::ZERO,
+            mic: None,
         };
         sender.set_tracks(tracks);
         sender
@@ -229,6 +233,13 @@ impl Sender {
                     }
                     RtcEvent::Closed => return Err("closed by the peer".into()),
                     RtcEvent::KeyframeRequest(request) => self.keyframe_request(&request, Instant::now()),
+                    RtcEvent::MediaData(data) => {
+                        if let Some(mic) = self.mic.as_mut()
+                            && data.mid == mic.mid()
+                        {
+                            mic.media(data, Instant::now());
+                        }
+                    }
                     _ => {}
                 },
             }
@@ -253,12 +264,14 @@ impl Drop for Unregister {
 pub(crate) async fn run(
     shared: Arc<Shared>,
     session: Arc<Session>,
-    mut subscription: Subscription,
+    mut subscription: Option<Subscription>,
     outputs: Vec<Output>,
     tracks: Arc<[TrackInfo]>,
+    mic: Option<MicRx>,
 ) {
     let _unregister = Unregister(shared.clone(), session.id);
     let mut sender = Sender::new(outputs, &tracks, shared.config.playout);
+    sender.mic = mic;
     let mut transmits = Vec::new();
     let idle = shared.config.session_idle_timeout;
     // str0m's next timeout, and whether the loop woke only for sound due
@@ -282,8 +295,9 @@ pub(crate) async fn run(
             if let Ok(next) = step
                 && sender.replays.take(Instant::now())
             {
-                step = sender.replay(rtc, subscription.cached_video(), &mut transmits).map(|(last, resumed)| {
-                    if resumed {
+                let cached = subscription.as_ref().map(Subscription::cached_video).unwrap_or_default();
+                step = sender.replay(rtc, cached, &mut transmits).map(|(last, resumed)| {
+                    if resumed && let Some(subscription) = subscription.as_mut() {
                         subscription.video_resumed();
                     }
                     last.map_or(next, |at| at.min(next))
@@ -315,7 +329,7 @@ pub(crate) async fn run(
             () = session.cancel.cancelled() => break "cancelled".into(),
             () = session.wake.notified() => {}
             () = tokio::time::sleep_until(wake_at) => for_sound = sound_first,
-            event = subscription.recv(), if sender.connected.is_some() => match event {
+            event = next_event(&mut subscription), if sender.connected.is_some() => match event {
                 Err(end) => break end.to_string(),
                 Ok(Event::Frame { track, frame }) => {
                     let mut peer = session.peer();
@@ -382,8 +396,19 @@ pub(crate) async fn run(
         sound_hold_ms = sender.sound_hold.as_millis(),
         sound_hold_mean_ms = sender.sound_hold_mean().as_millis(),
         pace_overrun_ms = sender.pace_overrun.as_millis(),
+        mic_packets = sender.mic.as_ref().map_or(0, |m| m.stats().taken),
+        mic_dropped = sender.mic.as_ref().map_or(0, MicRx::dropped),
         "webrtc session ended"
     );
+}
+
+/// The next event of the session's subscription; none ever, for a session
+/// that only listens (a page that sent a microphone and wants no picture).
+async fn next_event(subscription: &mut Option<Subscription>) -> Result<Event, SubEnd> {
+    match subscription {
+        Some(subscription) => subscription.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 #[path = "session_sound.rs"]
