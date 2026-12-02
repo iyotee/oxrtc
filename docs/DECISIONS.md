@@ -5010,7 +5010,8 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   and DASH are all over TLS. HTTP/1.1 only (the API speaks nothing else);
   TLS 1.2 and 1.3. Everything bounded as the plain listener: 256 connections,
   128 an address, 75 s idle, 10 s for a request's head, and a handshake of at
-  most 10 s from the connection's first byte, made by the connection's own
+  most 5 s from the connection's first byte (go2rtc's 5 s, MediaMTX's 10 s on
+  HTTPS and none on RTSPS: measured on 1.9.15 and 1.21.3, D62's proof), made by the connection's own
   first read so that a stalled client holds its own slots and nobody else's.
   The login cookie is `Secure` on it with no proxy header. A certificate or a
   key that cannot be taken, a key of another certificate, a chain over 16
@@ -5019,6 +5020,14 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   (`api.tls_key`, `api.tls_cert`, both for a mismatch) and quoting neither,
   where go2rtc logs and runs with no HTTPS. An empty `api.listen` beside
   `api.tls_listen` or `api.unix_listen` serves no plain port, as go2rtc does.
+- A plain HTTP request sent to the HTTPS port (an `http://` address with the
+  HTTPS port, the commonest mistake) is answered `400` with Go servers' words,
+  `Client sent an HTTP request to an HTTPS server.`, then closed: go2rtc 1.9.15
+  and MediaMTX 1.21.3 both do (measured), where a bare TLS alert reads in curl
+  as "Received HTTP/0.9". The connection's first 1 to 8 bytes are read before
+  the handshake (`tls_sniff.rs`): a TLS record, or bytes that begin no HTTP
+  method, go to the handshake with those bytes handed back to it; a method
+  and its space is the refusal. The same clock cuts a start that stops.
 - `rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key` (MediaMTX's
   `rtspsAddress`, `serverCert`, `serverKey`; go2rtc has no RTSPS server): a
   second listener on the same readers, authentication, queue budgets and

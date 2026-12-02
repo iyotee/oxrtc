@@ -1308,7 +1308,7 @@ Where the servers listen beyond a plain port, and who a peer really is.
   (`listener.rs`: a TCP port or a Unix socket) and over what they speak
   (`tls_io.rs`: a TLS connection whose handshake is driven by its first read
   or write, so a stalled client holds its own connection only and never the
-  accept loop, and is cut after `HANDSHAKE_TIMEOUT`, 10 s). `counted.rs`
+  accept loop, and is cut after `HANDSHAKE_TIMEOUT`, 5 s). `counted.rs`
   is the connection's clocks (idle, request head, the two-step close) and what
   the router is told of it (`PeerAddr`: the address it is counted under, the
   socket's own, whether it is TLS). `edge.rs` is the public surface
@@ -1323,7 +1323,7 @@ Where the servers listen beyond a plain port, and who a peer really is.
   (plain and RTSPS). A peer that is not a trusted proxy takes its per-address
   slot at accept; a trusted one is counted in the total, writes a PROXY
   protocol header within 5 s, and takes the slot of the client it names; then
-  a TLS listener handshakes within 10 s; then the connection (`conn.rs`, now
+  a TLS listener handshakes within 5 s; then the connection (`conn.rs`, now
   generic over the stream) is the same for both.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
