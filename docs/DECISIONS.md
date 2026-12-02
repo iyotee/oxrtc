@@ -5010,7 +5010,8 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   and DASH are all over TLS. HTTP/1.1 only (the API speaks nothing else);
   TLS 1.2 and 1.3. Everything bounded as the plain listener: 256 connections,
   128 an address, 75 s idle, 10 s for a request's head, and a handshake of at
-  most 10 s from the connection's first byte, made by the connection's own
+  most 5 s from the connection's first byte (go2rtc's 5 s, MediaMTX's 10 s on
+  HTTPS and none on RTSPS: measured on 1.9.15 and 1.21.3, D62's proof), made by the connection's own
   first read so that a stalled client holds its own slots and nobody else's.
   The login cookie is `Secure` on it with no proxy header. A certificate or a
   key that cannot be taken, a key of another certificate, a chain over 16
@@ -5019,6 +5020,14 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   (`api.tls_key`, `api.tls_cert`, both for a mismatch) and quoting neither,
   where go2rtc logs and runs with no HTTPS. An empty `api.listen` beside
   `api.tls_listen` or `api.unix_listen` serves no plain port, as go2rtc does.
+- A plain HTTP request sent to the HTTPS port (an `http://` address with the
+  HTTPS port, the commonest mistake) is answered `400` with Go servers' words,
+  `Client sent an HTTP request to an HTTPS server.`, then closed: go2rtc 1.9.15
+  and MediaMTX 1.21.3 both do (measured), where a bare TLS alert reads in curl
+  as "Received HTTP/0.9". The connection's first 1 to 8 bytes are read before
+  the handshake (`tls_sniff.rs`): a TLS record, or bytes that begin no HTTP
+  method, go to the handshake with those bytes handed back to it; a method
+  and its space is the refusal. The same clock cuts a start that stops.
 - `rtsp.tls_listen`, `rtsp.tls_cert`, `rtsp.tls_key` (MediaMTX's
   `rtspsAddress`, `serverCert`, `serverKey`; go2rtc has no RTSPS server): a
   second listener on the same readers, authentication, queue budgets and
@@ -5060,7 +5069,48 @@ trust (the TLS listener knows it is TLS; behind a proxy the existing
 `crates/net` unit tests (`server_tls_tests.rs`, `trusted_tests.rs`,
 `proxy_protocol_tests.rs`, `fuzzing_tests.rs`), `apps/oxrtc/tests/edge.rs`
 (through the application's own start), and the fuzz targets `proxy_header`
-and `forwarded_headers`. The proof on the real path is below.
+and `forwarded_headers`.
+
+**The real path** (2026-12-02; the release build of this commit, go2rtc 1.9.15 and
+MediaMTX 1.21.3 on the same camera, one test certificate with a CA of its own,
+headless Edge 158, curl 8.17 with the CA given, FFmpeg 8.0.1, VLC 3.0.23, nginx
+1.26.3 in Debian 13 on WSL2; the scripts are the lane's own and are not in the
+repository):
+
+| Request | oxrtc | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|---|
+| `curl --cacert` on the API over https | 200 | 200 | 200 |
+| the same without the CA | refused (curl 60) | refused (60) | refused (60) |
+| `GET /api/stream.mp4` over https | 200, bytes flow | 200, bytes flow | HLS playlist over https: 302 to its segment |
+| plain http sent to the https port | `400`, Go's words | `400`, the same words | `400`, the same words |
+| a connection that sends nothing, closed after | 5.0 s (https), 5.0 s (rtsps) | 5.0 s (https); no RTSPS | 10.0 s (https); never on rtsps (open at 16 s) |
+| a key that is not the certificate's, a missing key file, a file that is no certificate | the start refuses and names `api.tls_key`, `api.tls_cert` or both; `--check` says the same | logs the error and keeps running with no HTTPS | not measured |
+| WHEP offered from a page of the https origin (Edge) | 201, connected, 640x360, 75 pictures in 3 s, `Location` read, `DELETE` 200 | 201, connected, 75 pictures in 3 s, no `Location` | 201, connected, 75 pictures in 3 s |
+| the player's WebRTC, MSE (`wss://`) and HLS pages over https | all play | WebRTC and MSE play; HLS: "could not parse" in Edge (no native HLS) | no such pages |
+| `rtsps://`: `ffprobe`, `ffmpeg` (25 pictures, verified against the CA) | read; refused when the CA is not given | no RTSPS server | read; refused when the CA is not given |
+| `rtsps://` in VLC 3.0.23 | "unable to open the MRL" | - | the same message: VLC's Windows build has no RTSPS access |
+| `api.base_path: /rtc` | `/rtc/api/streams` 200, `/api/streams` 404, `/rtc` 308 to `/rtc/`, the player and MP4 under it | the same, `/rtc` 307 | no such key |
+
+Behind **nginx** (a real one, Debian 13 on WSL2, `proxy_set_header X-Forwarded-For
+$proxy_add_x_forwarded_for` for HTTP, a stream server with `proxy_protocol on`
+for RTSP; a transparent TCP relay on Windows between nginx and oxrtc, because
+oxrtc.exe has no inbound firewall rule for the WSL network, with
+`api.trusted_proxies` and `rtsp.trusted_proxies` naming the relay's address):
+three client addresses reach oxrtc through it (127.0.0.1 and 172.26.115.49 from
+inside WSL, 172.26.112.1 from Windows). Six wrong logins from each answer
+`401` five times then `429`, each address on its own count, and the right token
+from the first address is still `429` in its minute. MP4 readers from the three
+addresses and Edge's WHEP session are listed with `remote_addr` 127.0.0.1,
+172.26.115.49 and 172.26.112.1 (not the relay's address). `ffprobe` reads the
+camera through nginx's RTSP proxy; with `rtsp.max_connections_per_ip: 2` the
+third connection of one client address is closed while another address's still
+answers. With stand-in proxies on loopback (clients 127.0.0.2 to 127.0.0.5): a
+forged `X-Forwarded-For` from a peer that is not listed counts under the peer
+(six forged names, the sixth `429`); a client writing its own left-most hops
+behind the listed proxy counts under the address the proxy saw (the same);
+without `trusted_proxies` the clients behind one proxy share one count (five
+from A, then B is `429`: D9's collapse); a PROXY header from an unlisted peer is
+answered `400`, a listed peer that writes none is closed.
 
 ## D63 - The command line is go2rtc's (`-c` any number of times, `-v`, `-d`), a run with no flag reads `oxrtc.yaml` then `go2rtc.yaml`, and `--check` is MediaMTX's `--validate-conf` (2026-12-01)
 
@@ -5833,3 +5883,76 @@ proptest twins.
 Changes if: a reader of RAWF2 to RAWF7 needs the sniffer to know more of its
 stream than a verdict at the start can say (then it takes the hint); the
 owner wants a raw source to refuse a stream whose first read is under 64 KiB.
+
+## D76 - `stream.aac`: the stream's AAC as it came, as ADTS; a stream with no AAC is a 404 that says what it carries, and no AAC is made for it (2026-12-02)
+
+F14 (TSOUT1), the first of the raw byte outputs that `stream.ts` and its
+kin follow. go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `apiStreamAAC`,
+`pkg/aac/consumer.go`) adds a consumer that takes the stream's AAC (the one
+codec its media lists), writes each access unit behind an ADTS header and
+answers `200 audio/aac` with no length; it reads no query beyond `src` (no
+`duration`, no `filename`, no filters), and a stream with no AAC track is
+`500` with an empty body (measured on 1.9.15, a camera of H.264 alone:
+`HTTP/1.1 500 Internal Server Error`, body empty). MediaMTX 1.21.3 serves no
+raw AAC over HTTP (its HTTP outputs are HLS, WebRTC and its API; no route
+writes ADTS or `audio/aac`, read in its sources).
+
+**Decision.**
+
+1. *The route.* `GET /api/stream.aac?src=` is `200 audio/aac`, chunked,
+   each access unit of the stream's AAC track behind a 7-byte ADTS header
+   built by `oxrtc_core::aac::Adts` (the one the MPEG-TS writer uses: the
+   writer's own code moved there, no second one), from the track's
+   AudioSpecificConfig (MPEG-4, the profile and rate the config says, no
+   CRC). Nothing is decoded or encoded: the sound is the camera's own and
+   costs no CPU. As go2rtc's it takes the AAC track alone and ignores
+   `audio=` and `video=`; better, it reads `duration`, `filename`,
+   `queue` and `start` as `stream.mp4` does (a sound has no keyframe, so
+   `start` changes nothing).
+2. *What it shares.* `crates/api/src/rawout.rs` holds what the raw byte
+   routes have in common, and `stream.mp4` now runs through it too: the
+   request read to a consumer, the response's slot (the one bound of 64 in
+   all and 16 per address that MP4 and MJPEG responses share; `503` beyond,
+   the slot freed the moment the client goes), and `RawBody`, a chunked body
+   pulled only as fast as the client reads, with no buffer of its own,
+   ended by `duration` (the media's, then the wall clock a second later),
+   75 s with nothing to write, the server's stop, the client's going, or its
+   producer's word. `stream.ts` and the raw routes to come write a
+   `Producer` and nothing else.
+3. *No AAC, no body.* The head waits for the track list, so a stream with no
+   AAC answers before any byte: `404` with what it carries (`the stream has
+   no AAC track (it carries h264, pcma); stream.aac writes AAC as it is`),
+   where go2rtc's is a `500` with nothing said; `500` for an AAC config
+   ADTS cannot name (an explicit sampling rate, a program config element:
+   the reason says so), never an empty `200`.
+4. *No derived AAC.* G.711 and Opus are not turned into AAC by this route.
+   go2rtc does not either (it answers `500` for them); an operator who wants
+   AAC from such a camera gives the source `#audio=aac` (an FFmpeg-derived
+   stream, F16), and the stream then has the track this route writes. A
+   process started by a request to transcode what a source sends would be
+   the per-request work D57 and D46 keep away from the routes.
+
+**Why the same or better.** Same: the codec, the content type, the header
+fields, one endless body; the same ADTS profile, rate and channels as
+go2rtc's of the same camera (checked frame by frame). Better: the length and
+name of the download, a stop on `duration`, the shared bounds and the
+slow-reader rule of every output, a reason in place of an empty `500`; measured on a running
+camera stream (a fresh connection, a 16 kHz mono AAC from FFmpeg over RTSP,
+`apps/oxrtc/tests/stream_aac.rs`): the head and the first bytes of the body
+in 4 ms against go2rtc 1.9.15's 188 ms, 14476 bytes in the first 3 s against
+11838.
+
+**Proof.** `crates/api/tests/stream_aac.rs` (fake source: the header and
+the frames, ten readers and the one that leaves, the query, `duration`,
+`filename`, the `404` for G.711, Opus and video alone, the `500` for the
+configs ADTS cannot name, the shared bound, a silent source, a slow reader,
+the stop, a client gone, authentication); `apps/oxrtc/tests/stream_aac.rs`
+on the real path (FFmpeg 8.0.1 as the camera over RTSP and as the client
+with `-xerror`: 5 s decoded with no error and every frame, header and
+payload, one the camera sent, ten readers, go2rtc 1.9.15 as the peer);
+headless Edge plays it in an `<audio>` element (`edge_plays_stream_aac`, by hand: `currentTime` runs at the wall clock's pace, no error; its first sound comes 7.8 s after the request, Chrome's demuxer reading a good part of a 4 KB/s ADTS stream before it starts, against 8.3 s for go2rtc 1.9.15's of the same camera, a higher bitrate starting sooner); the query
+reader is fuzzed with `mp4_query`.
+
+Changes if: a user needs AAC from a G.711 camera without writing
+`#audio=aac` (F16 then makes it a default for this route), or a player is
+found that wants a CRC or a `Content-Length`.

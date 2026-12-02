@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use oxrtc_core::{Hub, Refusals};
 
+mod aac;
 mod auth;
 mod backend;
 mod base_path;
@@ -47,6 +48,7 @@ mod mp4;
 pub mod origins;
 mod playback;
 mod preload;
+mod rawout;
 mod resource;
 mod routes;
 mod session;
@@ -54,6 +56,7 @@ mod slots;
 mod snapshot;
 mod streams;
 mod tls_io;
+mod tls_sniff;
 mod unread;
 mod web;
 pub mod ws;

@@ -170,6 +170,8 @@ pub fn router(state: ApiState) -> Router {
         // not a deadline.
         .route("/api/stream.mp4", get(crate::mp4::stream_mp4))
         .route("/api/frame.mp4", get(crate::mp4::frame_mp4))
+        // Sound alone, as ADTS (F14): the same bounds as `stream.mp4`.
+        .route("/api/stream.aac", get(crate::aac::stream_aac))
         // Its deadline is its own (`snapshot.rs`): the quick one for the
         // latest keyframe, longer for `start=next`'s wait for the next one.
         .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
