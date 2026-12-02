@@ -92,13 +92,43 @@ impl TrackClock {
     }
 }
 
+/// What the clocks of a source reached: for each track its kind, its clock
+/// rate and the latest time given on it.
+pub(crate) type Highs = Vec<(MediaKind, u32, i64)>;
+
 /// The timelines of one source's tracks.
 #[derive(Debug, Default)]
 pub(crate) struct Timelines {
     tracks: Vec<TrackClock>,
+    /// What another source of the stream had reached when this one took its
+    /// place ([`Timelines::inherit`]): a track of a kind listed here starts
+    /// after it, as a track of a source that reconnects starts after its own
+    /// history.
+    inherited: Highs,
 }
 
 impl Timelines {
+    /// Nobody saw this history: the next run starts on the wall clock, but
+    /// after what a source this one replaced had reached, which is still to
+    /// be inherited.
+    pub(crate) fn forgotten(self) -> Self {
+        Self { tracks: Vec::new(), inherited: self.inherited }
+    }
+
+    /// The latest time given on each track.
+    pub(crate) fn highs(&self) -> Highs {
+        self.tracks.iter().filter_map(|clock| clock.high.map(|high| (clock.kind, clock.rate, high))).collect()
+    }
+
+    /// Takes the place of a source that had reached `highs`: the first track
+    /// of each kind is anchored after that time, so that a reader of the
+    /// stream sees its dates go on, never back, across the change (a source
+    /// that ran ahead of the wall clock, as a transcode working through its
+    /// cached group of pictures does, would leave a step back otherwise).
+    pub(crate) fn inherit(&mut self, highs: &[(MediaKind, u32, i64)]) {
+        self.inherited = highs.to_vec();
+    }
+
     /// The source starts a new run: each track is anchored again at its next frame.
     pub(crate) fn restart(&mut self) {
         self.tracks.iter_mut().for_each(TrackClock::restart);
@@ -124,7 +154,14 @@ impl Timelines {
                         }
                         clock
                     }
-                    None => TrackClock::new(info.kind, rate),
+                    None => {
+                        let mut clock = TrackClock::new(info.kind, rate);
+                        if let Some(at) = self.inherited.iter().position(|(kind, ..)| *kind == info.kind) {
+                            let (_, from, high) = self.inherited.remove(at);
+                            clock.high = Some(rescale(high, from, rate));
+                        }
+                        clock
+                    }
                 }
             })
             .collect();

@@ -14,6 +14,7 @@ mod connect;
 pub mod fuzzing;
 mod listeners;
 mod multicast;
+mod pin;
 pub mod proxy_protocol;
 mod server_tls;
 /// A certificate and a client for tests (the `testing` feature).

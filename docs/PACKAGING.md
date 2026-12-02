@@ -70,7 +70,11 @@ video track, FFmpeg present or absent as the tag says, a user that is not root).
   asks for), and publish only what you need.
 - WebRTC from outside the host needs the media port reachable and the right
   address offered: `--network host` is the simplest on a Linux host, else publish
-  `8555` on both protocols and set `webrtc.candidates` to the host's address.
+  `8555` on both protocols and set `webrtc.candidates` to the host's address. A
+  host port other than 8555 (`-p 46974:8555/tcp -p 46974:8555/udp`) is named with it:
+  `webrtc.candidates: ["192.168.1.20:46974"]` is advertised at that port for UDP and for
+  ICE over TCP both, as go2rtc does, so a viewer that reaches the host by TCP only still
+  connects (proven in headless Edge against the image, below).
 
 ```sh
 docker run -d --name oxrtc --restart unless-stopped \
