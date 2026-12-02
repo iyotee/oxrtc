@@ -114,13 +114,11 @@ proptest! {
 #[test]
 fn the_committed_seeds_pass() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
-    for (target, harness) in
-        [
+    for (target, harness) in [
         ("mpegts_reader", reader_bytes as fn(&[u8]) -> Result<(), String>),
         ("mpegts_writer", writer_bytes),
         ("mpegts_demux", demux_bytes),
-    ]
-    {
+    ] {
         let dir = root.join(target);
         let seeds: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         assert!(!seeds.is_empty(), "{target}: no seed");
@@ -160,18 +158,27 @@ fn write_seeds() {
     // not, undamaged and each damage (a packet lost, repeated, flagged, padded).
     let demux_ops: Vec<u8> = {
         let mut out = vec![0x14u8];
-        for (op, len) in [(0x00u8, 30u8), (0x03, 9), (0x01, 20), (0x0C, 25), (0x24, 10), (0x2D, 12), (0x14, 3), (0x1C, 30), (0x30, 5)] {
+        for (op, len) in [
+            (0x00u8, 30u8),
+            (0x03, 9),
+            (0x01, 20),
+            (0x0C, 25),
+            (0x24, 10),
+            (0x2D, 12),
+            (0x14, 3),
+            (0x1C, 30),
+            (0x30, 5),
+        ] {
             out.extend_from_slice(&[op, len]);
             out.extend((0..usize::from(len) * 8).map(|i| (i * 31 + usize::from(op)) as u8));
         }
         out
     };
-    let demux = [
-        ("h264_with_aac", stream_of(&h264_with_aac)),
-        ("operations", demux_ops),
-        ("one_packet", vec![0x47; 188]),
-    ];
-    for (target, seeds) in [("mpegts_writer", &writer[..]), ("mpegts_reader", &reader[..]), ("mpegts_demux", &demux[..])] {
+    let demux =
+        [("h264_with_aac", stream_of(&h264_with_aac)), ("operations", demux_ops), ("one_packet", vec![0x47; 188])];
+    for (target, seeds) in
+        [("mpegts_writer", &writer[..]), ("mpegts_reader", &reader[..]), ("mpegts_demux", &demux[..])]
+    {
         std::fs::create_dir_all(root.join(target)).unwrap();
         for (name, bytes) in seeds {
             std::fs::write(root.join(target).join(name), bytes).unwrap();

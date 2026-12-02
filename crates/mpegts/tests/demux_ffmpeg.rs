@@ -60,7 +60,18 @@ fn h264_aac(extra: &[&str]) -> Vec<String> {
 
 fn hevc_opus(extra: &[&str]) -> Vec<String> {
     let mut a: Vec<String> = VIDEO.iter().chain(SOUND.iter()).map(|s| (*s).to_owned()).collect();
-    for s in ["-c:v", "libx265", "-x265-params", "log-level=error:keyint=10:bframes=2", "-pix_fmt", "yuv420p", "-c:a", "libopus", "-b:a", "48k"] {
+    for s in [
+        "-c:v",
+        "libx265",
+        "-x265-params",
+        "log-level=error:keyint=10:bframes=2",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "48k",
+    ] {
         a.push(s.to_owned());
     }
     a.extend(extra.iter().map(|s| (*s).to_owned()));
@@ -73,11 +84,14 @@ async fn made(ff: &Path, dir: &Path, name: &str, args: Vec<String>) -> Vec<u8> {
     make(ff, dir, name, &refs).await
 }
 
+/// (stream index, pts, dts, size, hash) of a packet.
+type ProbedPacket = (String, Option<i64>, Option<i64>, usize, u32);
+
 struct Probed {
     /// PID by ffprobe's stream index.
     pids: HashMap<String, u16>,
-    /// (stream index, pts, dts, size, hash) of each packet, in order.
-    packets: Vec<(String, Option<i64>, Option<i64>, usize, u32)>,
+    /// Each packet, in order.
+    packets: Vec<ProbedPacket>,
 }
 
 async fn probe(path: &Path) -> Probed {
@@ -172,11 +186,17 @@ fn check_stream(name: &str, events: &[DemuxEvent], probed: &Probed, pid: u16) {
     let opus = events.iter().any(|e| {
         matches!(e, DemuxEvent::Streams(i) if i.streams.iter().any(|s| s.pid == pid && s.kind == oxrtc_mpegts::StreamKind::Opus))
     });
-    let index = probed.pids.iter().find(|(_, p)| **p == pid).map(|(i, _)| i.clone()).unwrap_or_else(|| panic!("{name}: no stream {pid:#x}"));
+    let index = probed
+        .pids
+        .iter()
+        .find(|(_, p)| **p == pid)
+        .map(|(i, _)| i.clone())
+        .unwrap_or_else(|| panic!("{name}: no stream {pid:#x}"));
     let theirs: Vec<_> = probed.packets.iter().filter(|p| p.0 == index).collect();
     let ours = pes_of(events, pid);
     assert!(!ours.is_empty(), "{name}: no PES on {pid:#x}");
-    let bodies: Vec<Vec<u8>> = ours.iter().map(|p| if opus { opus_packets(&p.data) } else { p.data.to_vec() }).collect();
+    let bodies: Vec<Vec<u8>> =
+        ours.iter().map(|p| if opus { opus_packets(&p.data) } else { p.data.to_vec() }).collect();
     let all: Vec<u8> = bodies.concat();
     let total: usize = theirs.iter().map(|p| p.3).sum();
     assert_eq!(all.len(), total, "{name} {pid:#x}: bytes");
@@ -208,7 +228,11 @@ fn check(name: &str, data: &[u8], probed: &Probed, select: Selection, pids: &[u1
         check_stream(name, &whole, probed, *pid);
     }
     let c = d.counters();
-    assert_eq!((c.crc_errors, c.discontinuities, c.sync_losses, c.truncated_pes, c.bad_pes), (0, 0, 0, 0, 0), "{name}: {c:?}");
+    assert_eq!(
+        (c.crc_errors, c.discontinuities, c.sync_losses, c.truncated_pes, c.bad_pes),
+        (0, 0, 0, 0, 0),
+        "{name}: {c:?}"
+    );
     let (bytes, _) = read_all(data, 1, select);
     assert_eq!(bytes, whole, "{name}: single bytes");
     let mut cuts: Vec<usize> = (1..data.len().min(1500)).collect();
@@ -247,7 +271,10 @@ async fn h264_with_b_frames_and_aac() {
     let events = check("h264+aac", &data, &probed, Selection::First, &pids_of(&probed));
     let Some(DemuxEvent::Streams(info)) = events.first() else { panic!() };
     assert_eq!(info.streams.len(), 2);
-    assert!(pes_of(&events, 0x100).iter().any(|p| p.dts.is_some_and(|d| Some(d) != p.pts)), "B-frames have a decode time of their own");
+    assert!(
+        pes_of(&events, 0x100).iter().any(|p| p.dts.is_some_and(|d| Some(d) != p.pts)),
+        "B-frames have a decode time of their own"
+    );
     assert!(pes_of(&events, 0x100).iter().any(|p| p.random_access));
     assert!(events.iter().any(|e| matches!(e, DemuxEvent::Pcr { .. })));
 }
@@ -274,15 +301,21 @@ async fn m2ts_and_204_byte_layouts_read_as_plain_ones() {
     let probed = probe(&dir.path().join("plain.ts")).await;
     let pids = pids_of(&probed);
     let want = check("plain", &plain, &probed, Selection::First, &pids);
-    let (events, d) = read_all(&m2ts, m2ts.len(), Selection::First);
-    assert_eq!(d.counters().sync_losses, 0);
-    assert_eq!(d.stride(), None, "{:?} {:?}", d.counters(), events.iter().take(3).collect::<Vec<_>>());
-    for pid in &pids {
-        let a: Vec<_> = pes_of(&events, *pid).iter().map(|p| (p.pts, p.dts, p.data.clone())).collect();
+    // FFmpeg's M2TS mode numbers the PIDs of its own (0x1011, 0x1100): read as
+    // ffprobe reads that file, and the same elementary bytes as the plain one's.
+    let mprobed = probe(&dir.path().join("m2ts.ts")).await;
+    let mpids = pids_of(&mprobed);
+    let events = check("m2ts", &m2ts, &mprobed, Selection::First, &mpids);
+    assert_eq!(mpids.len(), pids.len());
+    for (pid, mpid) in pids.iter().zip(&mpids) {
+        let a: Vec<_> = pes_of(&events, *mpid).iter().map(|p| (p.pts, p.dts, p.data.clone())).collect();
         let b: Vec<_> = pes_of(&want, *pid).iter().map(|p| (p.pts, p.dts, p.data.clone())).collect();
         assert_eq!(a.len(), b.len());
-        assert!(a.iter().zip(&b).all(|(x, y)| x.2 == y.2), "m2ts: same bytes on {pid:#x}");
+        assert!(a.iter().zip(&b).all(|(x, y)| x.2 == y.2), "m2ts: same bytes on {mpid:#x}");
     }
+    let (_, d) = read_all(&m2ts, m2ts.len(), Selection::First);
+    assert_eq!(d.counters().sync_losses, 0);
+    assert!(d.counters().skipped_bytes <= 4, "only the first extra header is skipped");
     // 204: the same packets, sixteen bytes of parity after each.
     let mut rs = Vec::new();
     for p in plain.chunks(188) {
@@ -290,9 +323,6 @@ async fn m2ts_and_204_byte_layouts_read_as_plain_ones() {
         rs.extend_from_slice(&[0x5A; 16]);
     }
     check("204", &rs, &probed, Selection::First, &pids);
-    let (events, d) = read_all(&m2ts, 1, Selection::First);
-    assert_eq!(events.len(), read_all(&m2ts, m2ts.len(), Selection::First).0.len());
-    assert_eq!(d.counters().sync_losses, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -308,17 +338,59 @@ async fn null_packets_and_tables_at_every_frame() {
     let frames = made(&ff, dir.path(), "frames.ts", h264_aac(&["-mpegts_flags", "+pat_pmt_at_frames"])).await;
     let probed = probe(&dir.path().join("frames.ts")).await;
     let events = check("pat_pmt_at_frames", &frames, &probed, Selection::First, &pids_of(&probed));
-    assert_eq!(events.iter().filter(|e| matches!(e, DemuxEvent::Streams(_))).count(), 1, "repeated tables say nothing more");
+    assert_eq!(
+        events.iter().filter(|e| matches!(e, DemuxEvent::Streams(_))).count(),
+        1,
+        "repeated tables say nothing more"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_programs_are_listed_and_each_can_be_followed() {
     let Some((ff, dir)) = tools_or_skip().await else { return };
     let args: Vec<String> = [
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-f", "lavfi", "-i",
-        "smptebars=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000", "-map", "0:v", "-map", "1:a", "-map", "2:v",
-        "-map", "3:a", "-c:v", "libx264", "-g", "10", "-bf", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-program",
-        "title=One:program_num=1:st=0:st=1", "-program", "title=Two:program_num=2:st=2:st=3", "-f", "mpegts",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000",
+        "-f",
+        "lavfi",
+        "-i",
+        "smptebars=size=320x240:rate=25",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=880:sample_rate=48000",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:v",
+        "-map",
+        "3:a",
+        "-c:v",
+        "libx264",
+        "-g",
+        "10",
+        "-bf",
+        "2",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        "-program",
+        "title=One:program_num=1:st=0:st=1",
+        "-program",
+        "title=Two:program_num=2:st=2:st=3",
+        "-f",
+        "mpegts",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -334,7 +406,12 @@ async fn two_programs_are_listed_and_each_can_be_followed() {
         let events = check("two programs", &data, &probed, select, &pids);
         let other = &programs[if program.number == 1 { 1 } else { 0 }];
         for s in &other.streams {
-            assert!(pes_of(&events, s.pid).is_empty(), "program {} gives nothing of the other's {:#x}", program.number, s.pid);
+            assert!(
+                pes_of(&events, s.pid).is_empty(),
+                "program {} gives nothing of the other's {:#x}",
+                program.number,
+                s.pid
+            );
         }
     }
 }
@@ -348,7 +425,8 @@ async fn two_encodes_with_other_tables_joined() {
     let p2 = probe(&dir.path().join("second.ts")).await;
     let joined = [first.clone(), second.clone()].concat();
     let (events, d) = read_all(&joined, 1000, Selection::First);
-    let streams: Vec<_> = events.iter().filter_map(|e| if let DemuxEvent::Streams(i) = e { Some(i) } else { None }).collect();
+    let streams: Vec<_> =
+        events.iter().filter_map(|e| if let DemuxEvent::Streams(i) = e { Some(i) } else { None }).collect();
     assert_eq!(streams.len(), 2, "the second encode's tables are told");
     assert_ne!(streams[0].streams[0].kind, streams[1].streams[0].kind);
     assert!(d.counters().discontinuities >= 1, "the counters start again");
@@ -362,7 +440,11 @@ async fn two_encodes_with_other_tables_joined() {
         let (first_events, _) = read_all(&first, first.len(), Selection::First);
         let head = pes_of(&first_events, pid).len();
         let total = pes_of(&events, pid).len();
-        assert!(total >= head - 1 + want.len() && total <= head + want.len(), "{pid:#x}: {total} PES of {head} and {}", want.len());
+        assert!(
+            total >= head - 1 + want.len() && total <= head + want.len(),
+            "{pid:#x}: {total} PES of {head} and {}",
+            want.len()
+        );
     }
     check("first alone", &first, &p1, Selection::First, &pids_of(&p1));
     check("second alone", &second, &p2, Selection::First, &pids_of(&p2));

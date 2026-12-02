@@ -118,7 +118,7 @@ fn damage(kind: u8, at: usize, packets: &mut Vec<Vec<u8>>) -> bool {
 /// an undamaged stream gives every one.
 fn built(data: &[u8]) -> Result<(), String> {
     let Some((&config, mut rest)) = data.split_first() else { return Ok(()) };
-    let stride = [188, 192, 204][usize::from(config % 3)];
+    let stride = [188, 192, 204].get(usize::from(config % 3)).copied().unwrap_or(188);
     let chunk = 1 + usize::from(config >> 2) * 5;
     let mut g = Gen::default();
     let mut packets = tables(&mut g);
@@ -133,7 +133,7 @@ fn built(data: &[u8]) -> Result<(), String> {
         want.push((pid, body.to_vec()));
         damaged |= damage((op >> 2) & 7, usize::from(op >> 5) + usize::from(*len), &mut made);
         packets.extend(made);
-        if op & 0x80 != 0 && packets.len() % 7 == 0 {
+        if op & 0x80 != 0 && packets.len().is_multiple_of(7) {
             packets.extend(tables(&mut g));
         }
     }
@@ -151,7 +151,9 @@ fn built(data: &[u8]) -> Result<(), String> {
             .iter()
             .skip(*next)
             .position(|(pid, body)| *pid == p.pid && body.as_slice() == p.data.as_ref())
-            .ok_or_else(|| format!("a PES of {} bytes on {:#x} that was not written whole, in order", p.data.len(), p.pid))?;
+            .ok_or_else(|| {
+                format!("a PES of {} bytes on {:#x} that was not written whole, in order", p.data.len(), p.pid)
+            })?;
         *next += skip + 1;
     }
     let given = events.iter().filter(|e| matches!(e, DemuxEvent::Pes(_))).count();

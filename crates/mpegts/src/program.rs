@@ -80,10 +80,7 @@ impl StreamKind {
 
     /// Whether the kind is a picture.
     pub fn is_video(self) -> bool {
-        matches!(
-            self,
-            Self::Mpeg1Video | Self::Mpeg2Video | Self::Mpeg4Video | Self::H264 | Self::H265 | Self::Av1
-        )
+        matches!(self, Self::Mpeg1Video | Self::Mpeg2Video | Self::Mpeg4Video | Self::H264 | Self::H265 | Self::Av1)
     }
 
     /// Whether the kind is sound.
@@ -176,9 +173,11 @@ fn length_of(b: &[u8]) -> Option<usize> {
 
 /// The (program number, PID) pairs of a PAT section's body.
 pub(crate) fn parse_pat(body: &[u8]) -> Vec<(u16, u16)> {
-    body.chunks_exact(4)
+    body.as_chunks::<4>()
+        .0
+        .iter()
         .filter_map(|entry| {
-            let [a, b, rest @ ..] = entry else { return None };
+            let [a, b, rest @ ..] = entry;
             Some((u16::from_be_bytes([*a, *b]), pid_of(rest)?))
         })
         .collect()

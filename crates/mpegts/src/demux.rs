@@ -320,3 +320,7 @@ impl Demuxer {
 #[cfg(test)]
 #[path = "demux_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "demux_limits_tests.rs"]
+mod limits_tests;
