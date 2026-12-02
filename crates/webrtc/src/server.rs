@@ -70,7 +70,7 @@ impl Shared {
     fn local_candidates(&self) -> LocalCandidates {
         let host = host_candidates(self.local, &self.config.candidates);
         let tcp = self.tcp.as_ref().map(|t| t.local_addr().port());
-        LocalCandidates::gather(host, tcp, &self.ice.reflexive(), self.ice.relayed())
+        LocalCandidates::gather(host, self.local.port(), tcp, &self.ice.reflexive(), self.ice.relayed())
     }
 }
 
