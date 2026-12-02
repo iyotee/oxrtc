@@ -109,6 +109,16 @@ impl Sender {
             .min()
     }
 
+    /// Keyframes of the pictures this session sends that came late (W8).
+    pub(super) fn late_keyframes(&self) -> u64 {
+        self.tracks.iter().map(|t| t.late.late).fold(0, u64::saturating_add)
+    }
+
+    /// The longest hold this session asked its browser for (W8).
+    pub(super) fn playout_hold(&self) -> Duration {
+        self.tracks.iter().map(|t| t.late.highest()).max().unwrap_or_default()
+    }
+
     /// The subscription lost frames for this session ([`oxrtc_core::Event::Discontinuity`]):
     /// a picture it sends resumes from the cached group of pictures.
     pub(super) fn discontinuity(&mut self) {

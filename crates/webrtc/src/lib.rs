@@ -22,6 +22,7 @@
 
 mod candidates;
 mod hevc;
+mod lateness;
 mod mic;
 mod mic_ingest;
 mod mic_offer;
@@ -132,6 +133,13 @@ pub struct Playout {
     /// dated when they arrived. Nothing with lip sync off, or for a session
     /// that sends no sound.
     pub sound_lag: Duration,
+    /// The most a picture is held for a source whose keyframes come late
+    /// (W8, D70): the `playout-delay` extension asks the browser to hold it
+    /// as long as the latest keyframes were late, while that is over 300 ms,
+    /// up to this. At most [`MAX_STALL_HOLD`]; zero: never held, a stall is a
+    /// freeze as before. A source whose keyframes come on time is not held
+    /// whatever this is, and carries no extension with lip sync on.
+    pub stall_hold_max: Duration,
 }
 
 /// Default [`Playout::sound_late_max`] (D30, roadmap W1b).
@@ -153,6 +161,11 @@ pub const DEFAULT_SOUND_LAG: Duration = Duration::from_millis(20);
 /// session is never given more, whatever it is told.
 pub const MAX_SOUND_LAG: Duration = Duration::from_millis(40);
 
+/// The longest [`Playout::stall_hold_max`]: the owner's answer of 2026-12-01
+/// ("it may keep up to 0.5 s more"). A session is never held longer, whatever
+/// it is told.
+pub const MAX_STALL_HOLD: Duration = lateness::MAX_HOLD;
+
 impl Default for Playout {
     fn default() -> Self {
         Self {
@@ -160,6 +173,7 @@ impl Default for Playout {
             sound_late_max: Some(DEFAULT_SOUND_LATE_MAX),
             lip_sync: true,
             sound_lag: DEFAULT_SOUND_LAG,
+            stall_hold_max: MAX_STALL_HOLD,
         }
     }
 }
