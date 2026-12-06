@@ -146,8 +146,11 @@ impl Hub {
             .enumerate()
             .map(|(index, raw)| SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error }))
             .collect::<Result<Vec<_>, _>>()?;
+        // The `publisher:` that a client's arrival added to the stream
+        // ([`crate::Ingest`]) is not part of its entry: the same entry again
+        // changes nothing, and a different one keeps the client.
         if let Some(existing) = self.get(name)
-            && existing.specs().eq(specs.iter().cloned())
+            && existing.persistent_specs().iter().eq(specs.iter())
         {
             return Ok(existing);
         }
@@ -169,7 +172,7 @@ impl Hub {
         // to a camera, its cached group of pictures and its readers), each
         // standing for one source of the new list at most.
         let mut reusable = existing.as_ref().map(|stream| stream.sources().to_vec()).unwrap_or_default();
-        let sources: Vec<Source> = built
+        let mut sources: Vec<Source> = built
             .into_iter()
             .map(|(spec, driver)| match driver.alias() {
                 Some(alias) => Source::Alias { spec, alias: alias.clone() },
@@ -182,6 +185,17 @@ impl Hub {
                 }
             })
             .collect();
+        if let Some(existing) = &existing {
+            for held in existing.sources().iter() {
+                let carried = matches!(held, Source::Slot(slot) if slot.transient())
+                    && !sources
+                        .iter()
+                        .any(|next| matches!((next, held), (Source::Slot(a), Source::Slot(b)) if Arc::ptr_eq(a, b)));
+                if carried && sources.len() < self.limits.max_sources_per_stream {
+                    sources.push(held.clone());
+                }
+            }
+        }
         // Under the write lock: two upserts that each close half of a
         // cycle cannot both pass.
         if let Some((index, path)) = cycle(&streams, name, &sources) {
@@ -210,6 +224,20 @@ impl Hub {
             }
             None => false,
         }
+    }
+
+    /// Removes `stream` if it is still the one under its name, as
+    /// [`Self::remove`] does: a stream made again under the same name since is
+    /// left alone. Whether it was removed.
+    pub(crate) fn remove_stream(&self, stream: &Arc<Stream>) -> bool {
+        let mut streams = self.write();
+        if !streams.get(stream.name()).is_some_and(|held| Arc::ptr_eq(held, stream)) {
+            return false;
+        }
+        streams.remove(stream.name());
+        drop(streams);
+        stream.close();
+        true
     }
 
     /// A stream by name.

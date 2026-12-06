@@ -17,6 +17,9 @@ pub enum SourceState {
     },
     /// Delivering media.
     Running,
+    /// A client publishes into it ([`crate::Ingest`]): its media is the
+    /// client's, nothing here runs it.
+    Publishing,
     /// Waiting before the next attempt.
     Retrying {
         /// Failed attempts so far.
@@ -38,6 +41,7 @@ impl SourceState {
             Self::Idle => "idle",
             Self::Connecting { .. } => "connecting",
             Self::Running => "running",
+            Self::Publishing => "publishing",
             Self::Retrying { .. } => "retrying",
             Self::Failed { .. } => "failed",
         }
@@ -86,6 +90,9 @@ pub struct SourceSnapshot {
     /// For a source that has a speaker ([`crate::SourceDriver::talker`]),
     /// what it takes and whether a line is open to it.
     pub talk: Option<TalkSourceSnapshot>,
+    /// For a source a client publishes into ([`crate::publisher`]) while one
+    /// does: who.
+    pub publisher: Option<crate::publisher::PublisherSnapshot>,
 }
 
 /// One consumer of a stream.
