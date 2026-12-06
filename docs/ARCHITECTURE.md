@@ -1016,11 +1016,11 @@ file of one ADTS frame, of two TS packets).
 | Format | Told by (go2rtc `pkg/magic/producer.go` takes less) |
 |---|---|
 | MPEG-TS, strides 188, 192 (M2TS: sync at 4) and 204 | `0x47` again one stride on, three times (go2rtc: any stream whose first byte is the letter G, so an HTTP error page and `GET` are MPEG-TS) |
-| H.264 or H.265, Annex B | `00 00 01` or `00 00 00 01` (up to 8 zeros), then three NAL unit headers that are one codec's, or one parameter set (go2rtc: four bytes exactly at offset 0, a parameter set within 256 bytes, else "unsupported header"); an MPEG program stream (`00 00 01 BA`) is named, never taken |
+| H.264 or H.265, Annex B | `00 00 01` or `00 00 00 01` (up to 8 zeros), then a parameter set (whatever follows it) or three NAL unit headers that are one codec's (go2rtc: four bytes exactly at offset 0 and an SPS or a VPS as the first unit, else "unsupported header"); an MPEG program stream (`00 00 01 BA`) is named, never taken |
 | ADTS | `FF F1` or `FF F9` and three headers whose lengths chain with the same fixed fields (go2rtc: two bytes) |
 | WAV, Y4M, FLV | `RIFF....WAVE`, `YUV4MPEG2` and a space or a line end, `FLV` version 1 with the reserved flag bits clear and a header length of 9 |
-| Motion JPEG | `FF D8 FF` and a marker a picture opens with; or the same behind junk within 4096 bytes whose first segment ends where the next marker begins (go2rtc: the first `FF D8 FF DB`, however it came) |
-| multipart JPEG | `--boundary` (a name with a letter, no space), a line end and a `Content-` header line |
+| Motion JPEG | `FF D8 FF` (up to 8 fill bytes) and a marker a picture opens with; or the same behind junk within 4096 bytes whose first segment ends where the next marker begins (go2rtc: the first `FF D8 FF DB`, however it came) |
+| multipart JPEG | `--boundary` (a name with a letter, no space first; up to 4 line-end bytes before it, up to two more delimiter lines after it), then header lines until a `Content-` one, or none and a picture, within 1024 bytes |
 | raw PCM (`pcmu`, `pcma`, `l16/rate/channels`) | never: by hint only |
 
 What is named and refused at once, from its signature (`identify`): an HTTP
@@ -1062,7 +1062,7 @@ peak held, the format) are what `GET /api/streams` reports.
 | File | What |
 |---|---|
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
-| `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs` | the rules and the verdict; `sniff_tests.rs` |
+| `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |

@@ -7,8 +7,8 @@
 //! the letter G for MPEG-TS (an HTTP error page, "GET"), reads FF F1 as ADTS
 //! from two bytes, and says "unsupported header" with four bytes of the
 //! payload. Here MPEG-TS needs its sync byte again one packet on, three times,
-//! ADTS three headers that chain, Annex B three NAL unit headers that agree,
-//! Motion JPEG after junk a segment that ends where the next marker begins.
+//! ADTS three headers that chain, Annex B a parameter set or NAL unit headers
+//! that agree, Motion JPEG after junk a segment that ends where the next marker begins.
 //!
 //! **A verdict never changes with more bytes**: once [`Sniff::Is`] or
 //! [`Sniff::Not`], every longer input gives the same. Rules are tried in
@@ -18,6 +18,7 @@
 use crate::format::Format;
 use crate::identify::identify;
 use crate::sniff_adts::adts;
+use crate::sniff_multipart::multipart;
 use crate::sniff_video::{annexb, junk_jpeg};
 
 /// The most bytes a verdict ever waits for.
@@ -148,6 +149,24 @@ pub(crate) fn first_marker(b: u8) -> bool {
     matches!(b, 0xc0..=0xcf | 0xdb | 0xdd | 0xe0..=0xef | 0xfe)
 }
 
+/// The fill bytes a marker may have before it (ITU T.81 B.1.1.2).
+const MAX_FILL: usize = 8;
+
+/// After FF D8: the marker a picture opens with.
+fn after_soi(data: &[u8]) -> Rule {
+    match data.get(2) {
+        Some(0xff) => {}
+        Some(_) => return Rule::Refuse,
+        None => return Rule::Need(3),
+    }
+    let fill = data.iter().skip(3).take(MAX_FILL).take_while(|b| **b == 0xff).count();
+    match data.get(3 + fill) {
+        Some(marker) if first_marker(*marker) => Rule::Yes(Format::Mjpeg, 0),
+        Some(_) => Rule::Refuse,
+        None => Rule::Need(4 + fill),
+    }
+}
+
 /// What starts with 0xFF: a JPEG picture, or ADTS.
 fn ff(data: &[u8], end: bool) -> Rule {
     if data.first() != Some(&0xff) {
@@ -155,52 +174,10 @@ fn ff(data: &[u8], end: bool) -> Rule {
     }
     match data.get(1) {
         None => Rule::Need(2),
-        Some(0xd8) => match data.get(2..4) {
-            Some([0xff, marker]) if first_marker(*marker) => Rule::Yes(Format::Mjpeg, 0),
-            Some(_) => Rule::Refuse,
-            None => Rule::Need(4),
-        },
+        Some(0xd8) => after_soi(data),
         Some(b) if b & 0xf6 == 0xf0 => adts(data, end),
         Some(_) => Rule::Refuse,
     }
-}
-
-/// A byte of a multipart boundary (RFC 2046, less the space, which a boundary
-/// of a camera never holds and a line of prose does).
-fn boundary_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&b)
-}
-
-/// `--boundary` and a line end, then a header line of the part (`Content-`).
-fn multipart(data: &[u8], _: bool) -> Rule {
-    if let Err(rule) = literal(data, b"--") {
-        return rule;
-    }
-    let rest = data.get(2..).unwrap_or_default();
-    let Some(line) = rest.iter().position(|b| *b == b'\r' || *b == b'\n') else {
-        let bad = rest.iter().any(|b| !boundary_byte(*b));
-        return if bad || rest.len() > 70 { Rule::Refuse } else { Rule::Need(data.len() + 1) };
-    };
-    let boundary = rest.get(..line).unwrap_or_default();
-    // A rule of dashes ("---", a Markdown line) is not a boundary.
-    let named = boundary.iter().any(u8::is_ascii_alphanumeric);
-    if !named || boundary.len() > 70 || !boundary.iter().all(|b| boundary_byte(*b)) {
-        return Rule::Refuse;
-    }
-    let after = rest.get(line..).unwrap_or_default();
-    let body = match after {
-        [b'\r', b'\n', body @ ..] => body,
-        [b'\n', body @ ..] => body,
-        [b'\r'] => return Rule::Need(data.len() + 1),
-        _ => return Rule::Refuse,
-    };
-    const PART_HEADER: &[u8] = b"content-";
-    let wanted = body.len().min(PART_HEADER.len());
-    let shown = body.get(..wanted).unwrap_or_default();
-    if !shown.eq_ignore_ascii_case(PART_HEADER.get(..wanted).unwrap_or_default()) {
-        return Rule::Refuse;
-    }
-    if wanted < PART_HEADER.len() { Rule::Need(data.len() + 1) } else { Rule::Yes(Format::MultipartJpeg, 0) }
 }
 
 /// The strides a transport stream has. 192 is M2TS (a 4-byte header before

@@ -118,6 +118,12 @@ pub fn mpjpeg() -> Vec<u8> {
     [head.as_bytes(), &picture, b"\r\n"].concat()
 }
 
+/// A part head with everything the rule steps over.
+pub fn mpjpeg_heads() -> Vec<u8> {
+    let head = ["", "--my cam", "--my cam", "X-Timestamp: 1.5", "Content-Type: image/jpeg", "", ""];
+    [head.join("\r\n").as_bytes(), &jpeg()].concat()
+}
+
 pub fn junk_then_mjpeg() -> Vec<u8> {
     [&b"\r\nsome junk\r\n"[..], &jpeg()].concat()
 }
@@ -160,6 +166,7 @@ pub fn formats() -> Vec<(&'static str, Vec<u8>)> {
         ("flv", flv()),
         ("mjpeg", mjpeg()),
         ("mpjpeg", mpjpeg()),
+        ("mpjpeg_heads", mpjpeg_heads()),
         ("junk_mjpeg", junk_then_mjpeg()),
     ]
 }
