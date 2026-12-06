@@ -5784,6 +5784,106 @@ Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
 
+## D77 - Raw byte streams as sources: the format is told by confirmed rules, a stream that is not media is named and never echoed, and the head is bounded (2026-12-02)
+
+F14 RAWF1 (`crates/rawfmt`): the one place that says what a byte stream is
+(a `tcp://` or `http://` source, a pipe, an ingest) and that carries it from
+bytes to the core's sink, whatever the format. go2rtc's `pkg/magic/producer.go`
+and its `tcp://` source are the reference; MediaMTX 1.21.3 has no such
+source (its static sources are RTSP, RTMP, HLS, SRT, WebRTC, the Raspberry Pi
+camera, MoQ, and MPEG-TS and RTP over UDP or a Unix datagram socket, in
+`internal/staticsources`: none reads a bitstream from a TCP socket or an HTTP
+body, an NVR runs FFmpeg beside it for that).
+
+**Measured** on go2rtc 1.9.15 (2026-12-02, this PC, a script of ours that
+serves one payload on 127.0.0.1:0 and holds the connection, `streams: t:
+tcp://127.0.0.1:PORT`, then `GET /api/stream.mp4?src=t`):
+
+- a text of less than 4096 bytes that goes quiet (a 56-byte mail banner, an
+  HTTP 404 page, a `GET` request, a JSON error, a ZIP header): the request
+  never answers (6 s timeouts, six of six, and nothing in the log or in
+  `/api/streams`): `magic.Open` waits for 4096 bytes to look for a picture
+  behind junk;
+- the same texts with 5000 bytes: HTTP 500 and the body (so whoever called
+  the API reads it) `streams: magic: unsupported header: 53454352` for the
+  banner (the first four bytes in hex: `SECR`) and `...48545450` for the HTTP
+  page (`HTTP`): the first four bytes of whatever answered, to the caller;
+- a text that begins with the letter G (`GET / HTTP/1.1` and 5000 bytes, or
+  `Gone away...` with 560): taken for MPEG-TS on its first byte, HTTP 500 at
+  once with `streams: mpegts: wrong sync byte`, in the log as an error of
+  the MP4 route.
+
+Read in the source (`producer.go`): Annex B only as exactly `00 00 00 01`
+at offset 0 (no three-byte start code), then a parameter set within 256
+bytes or the error; `FF F1` and `FF F9` are ADTS from two bytes; FLV on three letters; any first byte `0x47` is
+MPEG-TS; a JPEG behind junk only as `FF D8 FF DB` within 4096 bytes.
+
+**Decision.**
+
+1. *Confirm before deciding.* `sniff` is pure (bytes in, `NeedMore(n)`,
+   `Is(format, skip)` or `Not` out) and a rule needs more than a first byte:
+   MPEG-TS the sync byte again one stride on, three times, on 188, 192
+   (M2TS, sync at 4) or 204; Annex B three NAL unit headers of one codec (or
+   a parameter set), with three-byte start codes too; ADTS three headers
+   whose lengths chain with the same fixed fields; FLV a version 1 header
+   with the reserved bits clear; WAV `RIFF....WAVE`; Y4M its signature and a
+   space or a line end; multipart a boundary with a letter in it, a line end
+   and a `Content-` line; a JPEG `FF D8 FF` and a marker a picture opens
+   with, behind up to 4096 bytes of junk when its first segment ends at the
+   next marker. A text that starts with `G` is not a transport stream: the
+   letter is not repeated one packet on.
+2. *A verdict never changes with more bytes* (a test cuts every format and
+   every false positive at every byte), a `NeedMore` names the length it
+   waits for (more than there is, 64 KiB at most), and a rule that is sure it
+   is not the stream says so at once (`Refuse`: a RIFF that is not a WAVE, an
+   FLV of another version) instead of letting a later rule wait. A stream
+   that only might be a picture behind junk waits for 4096 bytes, as go2rtc's
+   does, but ends with an error at the probe's time limit, where go2rtc waits
+   for ever.
+3. *What a stream is when it is not a format is named by its signature and
+   never echoed.* An HTTP response or request, an SSH, SIP or RTSP banner,
+   JSON, markup, a PNG, GIF, ZIP, PDF, Ogg, MP4, Matroska, AVI, MP3, an MPEG
+   program stream and the like give a fixed phrase (`the source answered
+   with an HTTP response, not media`; `the stream is a ZIP archive, which this
+   build does not read as a source`, not retried); any other unknown text
+   gives `no supported format in the first N bytes of the stream`. No error
+   carries a byte of the stream; the first 16 go to the debug log. go2rtc
+   puts four in hex into an error that the API's caller reads.
+4. *The head is bounded:* `probe_bytes` 64 KiB (the verdict never asks for
+   more), `probe` 1 s from the first byte, `stall` (10 s) while none has come
+   and after the last frame. The pump holds one 64 KiB read and what its
+   reader says it holds; counters (bytes, frames, resyncs, errors, skipped
+   bytes, clock jumps, peak held, the format) are `GET /api/streams`'s.
+5. *Pacing is a spec, not a guess:* `pacing` keeps media from running more
+   than 1 s ahead of the wall clock, so a finite file served over HTTP plays
+   at its own speed; a live source is never delayed. A clock that steps 10 s
+   from the wall clock is placed again and counted. `Dating::Stream` lets a
+   reader keep the offset a camera's sound and picture were made with.
+6. *A hint skips all of it:* `#format=mpegts|h264|hevc|adts|wav|y4m|flv|mjpeg|mpjpeg|pcmu|pcma|l16`
+   (`l16/16000/2`), the operator's text, 40 bytes at most.
+7. *The contract is published first*: `RawReader`, `Unit`, `Registry` and
+   `Pump` are what F10 (FLV, from `apps/oxrtc`), F16 and F17 (the FFmpeg and
+   exec pipes) and the ingest routes register against; this crate registers
+   the formats of RAWF2 to RAWF7 as they land.
+
+**Why the same or better than go2rtc.** Every stream go2rtc reads is read
+(Annex B with four-byte codes and every other file of the table, MJPEG behind
+junk, a stream joined mid-GOP: more than go2rtc's one start code); a camera
+that sends nothing recognisable gets an error at 1 s, not a hang; a banner or
+an error page is never taken for MPEG-TS nor echoed; three-byte start codes,
+M2TS and 204-byte packets are told where go2rtc reads only 188; and a verdict
+that cannot flip is what a fuzz target can state and hold.
+
+**Proof** is in the commit that brought this record and in ROADMAP's F14
+line (RAWF1): unit tests on every format and on twelve false positives, cut at
+every byte; FFmpeg 8.0.1's own files in every format; the pump on a real TCP
+socket served by `ffmpeg -listen`; the fuzz target `raw_sniff` with its
+proptest twins.
+
+Changes if: a reader of RAWF2 to RAWF7 needs the sniffer to know more of its
+stream than a verdict at the start can say (then it takes the hint); the
+owner wants a raw source to refuse a stream whose first read is under 64 KiB.
+
 ## D76 - `stream.aac`: the stream's AAC as it came, as ADTS; a stream with no AAC is a 404 that says what it carries, and no AAC is made for it (2026-12-02)
 
 F14 (TSOUT1), the first of the raw byte outputs that `stream.ts` and its
@@ -5983,3 +6083,51 @@ here for its source and for the refusals above only.
 Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
+
+## D80 - A client publishes into a stream: one registry in the core, a source of its own for each client, the newcomer replaces the publisher and its readers go on (2026-12-06)
+
+F13P1, the first step of publishing by any client; RTSP's `ANNOUNCE` (F13P2),
+RTMP, WHIP and SRT plug into the same registry. Measured with FFmpeg 8.0.1
+publishing over RTSP/TCP into the reference binaries on loopback:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a path nobody declared | the connection is closed (`internal/rtsp/rtsp.go`: no stream, `return`) | published, under `paths: all_others` | per protocol: `off`, `streams` (refused) or `any` (made, removed when the client leaves) |
+| a second publisher on the same name | both go on; the listing shows two `rtsp` producers | the first is closed (`closing existing publisher`) | the first is closed (`overridePublisher: true`'s behaviour) or the second refused |
+| a reader of the stream at that moment | goes on | its session ends (`End of file`) | goes on: it moves to the newcomer from its first keyframe on the same timeline |
+| who may publish | anyone who reaches the port, into a declared stream | `authInternalUsers`; the shipped file lets any user publish any path | nobody until the file says so; then an authorizer's verdict |
+
+**Decision.**
+
+1. *One registry, no protocol in it.* `oxrtc_core::Ingest`: `check` (policy,
+   authorizer, name, resolver; no side effect), `claim` (a `PublishLease`
+   with the `ProducerSink`), `kick`, `publishers`. A protocol crate reads its
+   wire, asks, publishes and selects on `lease.closed()`.
+2. *`publisher:` is a source nothing runs* (`SourceDriver::passive`), written
+   in the file or as a stream with no source at all, as go2rtc's `camera1:`
+   and MediaMTX's `source: publisher`. A reader of it with no client is
+   refused at once, with no probe timeout.
+3. *A source per client*, never the one before it: what a replaced client
+   still sends reaches nobody, and the readers are carried over by the same
+   swap every source change makes. When the client leaves a stream with
+   other sources, they go on (D14, D27); with none, the readers are told.
+4. *Override by default*, MediaMTX's default and what a camera that
+   reconnects needs; `override_publisher: false` refuses the newcomer. One
+   publisher per stream, unlike go2rtc: two encoders writing one stream is a
+   picture that jumps between them, and a stream with two ways to get media is
+   written as two sources.
+5. *Closed by default* (D28): `PublishPolicy::Off` for every protocol until
+   its key opens it; the authorizer is asked before the name or the stream is
+   looked at, so a refused peer learns nothing of which streams exist.
+6. *Bounds*: 64 publishers, 16 per address, the hub's stream and source
+   bounds. Neither reference has a bound on publishers.
+7. *Names*: 1 to 128 of `A-Z a-z 0-9 _ . -`, no leading dot, nothing that
+   begins with `_publish` (the one-time paths of the server's own
+   transcoders).
+
+**Why the same or better.** Same: a declared stream or any path, MediaMTX's
+override switch, go2rtc's empty stream, the publisher listed as a producer.
+Better: readers survive a replacement, the publisher count is bounded, and the
+server is closed until the file opens it. Not here: the keys and the RTSP side
+(F13P2), users and permissions (F20), a grace period for a publisher that
+reconnects (F13P3).

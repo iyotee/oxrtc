@@ -571,6 +571,6 @@ async fn a_consumer_that_is_not_evictable_is_never_let_go_and_a_nameless_newcome
 fn the_hub_lists_every_scheme_it_can_build_sorted() {
     let factory = Arc::new(FakeFactory::default());
     let hub = hub_with(factory, limits());
-    // The built-in `stream:` and the fake's own.
-    assert_eq!(hub.schemes(), ["fake", "stream"]);
+    // The built-in `publisher:` and `stream:`, and the fake's own.
+    assert_eq!(hub.schemes(), ["fake", "publisher", "stream"]);
 }
