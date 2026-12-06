@@ -62,6 +62,11 @@ HLS as a source and every MPEG-TS reader share. The `AudioSpecificConfig` both
 writers read is parsed once, in the core (`crates/core/src/aac.rs`: the MP4
 writer's `esds` and codec string, the TS writer's ADTS headers).
 
+`crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a sixth: RTSP carried
+over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
+with no socket, no clock and no dependency on the core, for the RTSP client and
+the RTSP server both ("RTSP tunnels" below; neither uses it yet: F13T2, F13T3).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
@@ -1088,6 +1093,29 @@ HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
 `pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
 and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
 and its proptest twin.
+
+## RTSP tunnels (`crates/rtsp-tunnel`)
+
+| Module | What it does | Bounds |
+|---|---|---|
+| `head.rs` | the HTTP/1 head that opens a tunnel, read from whatever has arrived; the bytes after it are the tunnel's. Requests strictly (CRLF, no folded line, no space before a colon), responses with a bare LF too | 8 KiB, 32 header lines |
+| `websocket.rs` | the upgrade of both sides: the client's request, the check of the answer, the server's reading and its `101`; subprotocols `rtsp.onvif.org` and `binary` | the head's |
+| `frame.rs` | frames written: the byte stream as whole binary messages of one frame each, masked by a client with the keys it is given | 64 KiB a frame |
+| `decoder.rs` | frames read from reads cut anywhere: the payload appended as it arrives, control frames apart | 64 KiB a frame, 256 KiB a message, 139 bytes held |
+| `quicktime.rs` | the `GET` and `POST` of the HTTP tunnel joined by `x-sessioncookie`, both sides | a cookie of 128 characters |
+| `base64_stream.rs` | the `POST`'s endless body, padded between one request and the next | 3 characters held |
+| `table.rs` | the halves a server holds until the other one comes, from the same address | 256 in all, 8 per address, 10 s |
+| `fuzzing.rs` | the harnesses of `ws_frames`, `http_tunnel_head` and `base64_stream` | |
+
+The caller owns the sockets, gives the random bytes (the upgrade's key, the
+session cookie, the masking keys) and the time. `tests/captures.rs` reads what
+FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 were captured sending
+(`tests/data/*.bin`, made by `scripts/capture_tunnels.py`), and `tests/peers.rs`
+has the same programs reach `SETUP` through the codecs on the loopback (the
+MediaMTX ones `#[ignore]`: CI has none). `crates/api`'s
+`/api/ws` keeps tokio-tungstenite: it is a socket of its own behind hyper's
+upgrade, where the tunnel is a byte stream under retina or the RTSP server
+(D82).
 
 ## The documents and their tests (M5 F9)
 
