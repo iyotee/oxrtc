@@ -72,7 +72,7 @@ async fn make(dir: &Path, ffmpeg: &Path, name: &str, args: &[&str]) -> Option<Ve
     all.extend_from_slice(&["-t", "2", "-y", &target]);
     let (ok, _, err) = run(ffmpeg, &all, Duration::from_secs(60)).await;
     if !ok {
-        eprintln!("SKIP {name}: ffmpeg could not make it: {err}");
+        tools::skip(&format!("ffmpeg could not make {name}: {err}"));
         return None;
     }
     Some(std::fs::read(&path).unwrap())
