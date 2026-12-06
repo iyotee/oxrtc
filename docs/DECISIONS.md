@@ -5956,3 +5956,73 @@ reader is fuzzed with `mp4_query`.
 Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
+
+## D75 - The public MPEG-TS demuxer: three strides, a sync believed after five packets, and nothing corrupt ever delivered (2026-12-02)
+
+F14 (TSDMX1): `crates/mpegts` gains `Demuxer`, the one reader every MPEG-TS
+input shares (SRT, HLS as a source, `tcp://`, UDP, HTTP, files). What the two
+references do, read in their sources and measured on the binaries of the bench
+(`refs_strides.py`: FFmpeg 8.0.1 makes an H.264 + AAC stream of 4 s in each
+layout, a paced sender feeds go2rtc 1.9.15 over HTTP and MediaMTX 1.21.3 over
+`udp+mpegts://`, an RTSP read through each says which tracks it served):
+
+- go2rtc 1.9.15 (`pkg/mpegts/demuxer.go`): packets of 188 bytes only, the sync
+  byte checked on each packet and the first wrong one an error that ends the
+  read (`mpegts: wrong sync byte`); the first PMT only; no counters; one PES of
+  latency. Measured: 192-byte (M2TS) and 204-byte (Reed-Solomon) streams, a
+  stream that starts in the middle of a packet and one that starts with text
+  (an HTTP error page, say) all end in `404`, no track ever announced.
+- MediaMTX 1.21.3 (`internal/staticsources/mpegts`, bluenviron/mediacommon's
+  `mpegts.Reader`): 188 only, no counters. Measured: a 188 stream is served
+  (H.264 + AAC) and so is one with 1000 bytes of noise or 37 stray bytes
+  inserted in the middle, one that starts mid-packet and one with text first
+  (it finds the alignment again); a 204-byte stream is never ready (`404`)
+  and a 192-byte one gives no track in 25 s.
+
+**Decision.**
+
+1. *Strides.* 188, 192 (M2TS, a four-byte `TP_extra_header` before each packet)
+   and 204 (parity after each) are told apart by the sync byte: five in a row
+   at one distance before the stride is believed; after a loss of alignment
+   the three at the stride it had are enough, five at another. Text, an error
+   page or any non-TS input is never taken for a stream (go2rtc takes any
+   input that starts with the letter G).
+2. *Resync.* A lost alignment is searched for byte by byte, the skipped
+   bytes counted, every PES in progress dropped and a `Discontinuity` told on
+   each followed stream: it is never an error that ends the read (go2rtc's
+   choice) and never silent.
+3. *Nothing corrupt.* A PES that lost a packet (a continuity break, a
+   transport-error packet, a lost alignment) is dropped whole; a PES whose
+   declared length is reached is held until the next packet shows the
+   alignment still holds. A duplicated packet is dropped as the standard
+   says. Scrambled packets are never delivered and 32 in a row refuse the
+   program with the reason `scrambled`.
+4. *Everything is a bound with a counter* (`Limits`, `Counters`): PES 32 MiB,
+   32 streams followed per program, 64 programs listed, a section 4096 bytes,
+   64 MiB held in all, 32 scrambled packets.
+5. *Incremental and chunking-independent.* Bytes come in any pieces (1 byte to
+   64 KiB) and the events are the same, in the same order; the demuxer does no
+   I/O and never blocks.
+
+**Why the same or better.** Same: H.264, H.265, AAC, Opus and the rest of the
+streams the references read, from the same bytes; the resync of MediaMTX.
+Better: the two layouts neither reads (192 and 204), every program listed and
+selectable (`Selection::First` or `Number(n)`, a PMT version change tells the
+streams again) where go2rtc reads the first PMT only, text refused where go2rtc accepts anything that starts with `G`, and
+counters on every drop, which neither has. Proof on the real path: the
+PES of FFmpeg 8.0.1 streams (H.264 with B-frames + AAC, HEVC + Opus, the
+192-byte layout, a 204-byte one, `-muxrate` padding, `pat_pmt_at_frames`, two
+programs, two encodes joined) equal `ffprobe -show_packets` packet for packet
+in bytes, size and times, read whole, in single bytes and cut in two at every
+offset that matters (`crates/mpegts/tests/demux_ffmpeg.rs`).
+
+**Measurement note.** The go2rtc run of a plain 188-byte stream gave no track
+within 25 s in this harness in three of three runs (its producer was listed
+with no media), where a stream with noise inserted did list H.264 and AAC; the
+harness (an HTTP server pacing the file for go2rtc to pull) is the suspect and
+the cause was not found, so no claim is made from that row: go2rtc is quoted
+here for its source and for the refusals above only.
+
+Changes if: a camera is found that sends a layout none of the three strides
+describes, or sync after five packets proves too slow to start on a very
+low-rate stream (the count is a constant).
