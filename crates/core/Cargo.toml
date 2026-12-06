@@ -15,6 +15,7 @@ futures-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 fastrand.workspace = true
+subtle = "2.6"
 
 [features]
 # The speaker fixtures and the conformance suite of crate::talk, for the protocol

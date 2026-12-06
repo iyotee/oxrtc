@@ -77,7 +77,8 @@ it; reopened on the first request).
 
 | Ingest | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
-| RTSP `ANNOUNCE`/`RECORD` | yes | yes (TCP, UDP) | partial: the transcoders' own publications, on loopback | M6 |
+| RTSP `ANNOUNCE`/`RECORD` | yes | yes (TCP, UDP) | partial: the transcoders' own publications, on loopback; the core's ingest registry a client's publication goes through is done (F13P1, D80), the RTSP side of it is F13P2 | M6 |
+| A named stream a client publishes into: a stream with no source (`streams: camera1:`, `source: publisher`), the publisher replaced by the next one or the next refused (`overridePublisher`), a policy for what a protocol may open, who may, a bound on publishers and on the streams a client makes | into a stream that exists, any number of producers | yes (any path, `overridePublisher`, `source: publisher`) | done in the core, no protocol wired yet (F13P1, D80: `publisher:`, `Ingest`, `PublishPolicy` off / streams / any, `StaticAuthorizer`, `max_publishers`, `max_per_address`; a replaced publisher's readers go on with the newcomer, where MediaMTX ends them) | M6 |
 | RTMP publish (OBS, cameras, GoPro), enhanced RTMP codecs | yes (H.264/AAC) | yes (AV1, VP9, H.265, H.264, Opus, AAC...) | no | M6 |
 | HTTP-FLV, MPEG-TS, MJPEG `POST` | yes | no | no | M6 |
 | WebRTC WHIP (OBS, browsers), browser camera/screen publish | yes | yes | no | M6 |

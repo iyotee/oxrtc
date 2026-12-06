@@ -252,6 +252,13 @@ impl Stream {
         self.sources().iter().map(|source| source.spec().clone()).collect::<Vec<_>>().into_iter()
     }
 
+    /// The specs of the sources that belong to the stream's own entry, in
+    /// order: [`Self::specs`] without the `publisher:` that [`crate::Ingest`]
+    /// added for a client that publishes ([`crate::publisher::is_ingest_spec`]).
+    pub(crate) fn persistent_specs(&self) -> Vec<SourceSpec> {
+        self.specs().filter(|spec| !crate::publisher::is_ingest_spec(spec)).collect()
+    }
+
     /// The list of sources as it is now: a later [`Self::replace_sources`]
     /// leaves the one returned as it was.
     pub(crate) fn sources(&self) -> Arc<Vec<Source>> {
@@ -311,6 +318,11 @@ impl Stream {
     /// Its aliases, with each one's position.
     pub(crate) fn aliases(&self) -> Vec<(usize, Alias)> {
         aliases_of(&self.sources())
+    }
+
+    /// Resolves when the stream is removed.
+    pub(crate) fn closed_token(&self) -> CancellationToken {
+        self.closed.clone()
     }
 
     /// Whether the stream was removed (replacing its sources keeps it).
@@ -462,6 +474,7 @@ impl Stream {
                 last_frame_age: None,
                 reads,
                 talk: None,
+                publisher: None,
             },
         }
     }
@@ -494,6 +507,7 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         last_frame_age: slot.channel.last_frame().map(|at| at.elapsed()),
         reads: None,
         talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
+        publisher: slot.publisher().map(|publisher| publisher.snapshot()),
     }
 }
 

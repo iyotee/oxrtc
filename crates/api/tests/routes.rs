@@ -66,8 +66,8 @@ async fn schemes_lists_what_a_source_may_be_here() {
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.content_type(), "application/json");
     // A JSON array of strings, as go2rtc's (Home Assistant decodes a set of
-    // them); the fake's and the built-in `stream:`.
-    assert_eq!(reply.json(), json!(["fake", "stream"]));
+    // them); the fake's and the built-in `publisher:` and `stream:`.
+    assert_eq!(reply.json(), json!(["fake", "publisher", "stream"]));
 }
 
 #[tokio::test]
