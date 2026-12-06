@@ -300,11 +300,14 @@ async fn the_session_s_routes_need_its_id_and_stream_m3u8_its_credential() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_are_bounded_per_address() {
     let (router, _hub) = setup(HlsLimits { max_sessions_per_ip: 2, ..HlsLimits::default() });
-    open(&router, "src=video").await;
-    open(&router, "src=video").await;
-    let third = get(&router, "/api/stream.m3u8?src=video", true).await;
+    open(&router, "src=video&n=1").await;
+    open(&router, "src=video&n=2").await;
+    let third = get(&router, "/api/stream.m3u8?src=video&n=3", true).await;
     assert_eq!(third.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(third.text(), "too many hls sessions");
+    // A request of a query a session already reads opens none.
+    let (again, _) = open(&router, "src=video&n=1").await;
+    assert_eq!(again.len(), 22);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -511,3 +514,6 @@ mod live;
 
 #[path = "hls/first.rs"]
 mod first;
+
+#[path = "hls/shared.rs"]
+mod shared;

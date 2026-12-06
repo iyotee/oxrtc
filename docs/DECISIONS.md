@@ -5926,3 +5926,57 @@ here for its source and for the refusals above only.
 Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
+
+## D81 - HLS: every reader of a stream and variant plays one session, as MediaMTX's one muxer (2026-12-02)
+
+P4 (the family bench), H03: a hundred plain HLS readers of one camera (H.264 1280x720
+at 2 Mbit/s and AAC, fMP4 Low-Latency, 30 s, six repetitions A B B A, release build of
+the tree before this change). go2rtc 1.9.15 and oxrtc cut and hold a window of segments a
+reader (`stream.m3u8` opens a session each time); MediaMTX 1.21.3 has one muxer a path
+and every reader reads it. Server tree resident memory, mean of the repetitions:
+go2rtc 122.3 +/- 1.7 MiB, oxrtc 189.1 +/- 7.3, MediaMTX 57.8 +/- 0.4 (CPU: oxrtc
+9.8 % of a core, MediaMTX 13.6, go2rtc 24.0). The row was lost to both: a hundred
+windows of seven segments of 2 Mbit/s are 1.7 MiB each. (go2rtc 1.9.15 `internal/hls`
+opens a session a request with its own keepalive of 5 s; MediaMTX 1.21.3's HLS muxer
+is created by the first reader of a path and shared; both read from their sources and
+measured above.)
+
+**Decision.**
+
+1. *One session a query.* `GET /api/stream.m3u8` opens a session only when no live
+   session holds the same query (stream, codecs, filters: the raw query, as the DASH
+   session of `stream.mpd` has been keyed since D47); every other request with that
+   query is answered the live session's id, after it has its tracks. The session is
+   registered before its tracks are known, so a burst of readers opens one (the
+   bench starts a hundred over two seconds), the same registration `stream.mpd` now
+   uses. A variant (MPEG-TS or fMP4, another codec filter) or another stream is another
+   session. The reader's memory is its connection: a window is cut once, held once and
+   one consumer reads the stream for all of them.
+2. *What a joiner gets.* The window as it stands: the first playlist lists the
+   segments already complete at once, with the session's own numbers and the
+   session's own first-keyframe segment (D47, option (c)) only for the reader that
+   opened it; a reader that comes after is a live reader of an established window, as
+   from MediaMTX. Blocking reloads, parts and the preload hint are the window's, the same
+   for every reader.
+3. *The bounds are the session's.* `hls.max_sessions` and `hls.max_sessions_per_ip`
+   count sessions, so they now bound distinct queries; a reader that varies its query
+   still meets them (tested). The waiting-request slots still count each reader's
+   blocked requests. A session ends when no reader has touched it for `hls.idle`
+   (the longer of 5 s and three segments), as before: the last reader's going ends it.
+4. *What is listed.* `/api/streams` lists one consumer for a shared session, with
+   the address and user agent of the reader that opened it (go2rtc lists one a
+   reader). The consumer class (`class=`) is part of the query, so of the key.
+5. *What does not change.* `/api/ws` `type: hls` (a card's session over the socket)
+   opens its own session (its socket is the reader and the session's lifetime); a session
+   id is still the only handle of the routes under `/api/hls/`.
+
+**Why this is the same or better.** MediaMTX shares one muxer; oxrtc now does too and
+keeps what it has over it (parts of 100 ms, MPEG-TS and DASH, the first keyframe a
+segment of its own). go2rtc's session a request is not a behaviour a client reads.
+The cost of a reader is no longer a window.
+
+**Proof.** `crates/api/tests/hls/shared.rs`: two readers of one query read one session
+and one consumer, a variant and another stream are others, a burst of sixteen opens one,
+a late reader's first playlist lists the window already cut within half a second;
+`sessions_are_bounded_per_address` varies its query. The bench's H03 after the change is
+in docs/BENCHMARKS.md.

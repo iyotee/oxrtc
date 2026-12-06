@@ -458,8 +458,9 @@ bounds.
 
 ### `GET /api/stream.m3u8`
 
-HLS: go2rtc's master playlist of a new session (`application/vnd.apple.mpegurl`),
-its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
+HLS: go2rtc's master playlist (`application/vnd.apple.mpegurl`) of the session
+every reader of the same query plays (D81: one window a stream and variant, as
+MediaMTX's one muxer, where go2rtc opens a session a request), its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
 H.265, AAC) by default; fMP4 when the query names codecs as `stream.mp4`
 reads them (`mp4`, `mp4=flac`, `video`, `audio`). Segments cut at
 keyframes, Low-Latency HLS parts of 100 ms in both containers. `503` past
