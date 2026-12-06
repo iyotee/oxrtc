@@ -162,7 +162,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F13S7 RTSP read queries: default_query, ?mp4, pkt_size, several audio tracks
   - [ ] F13S8 Authentication methods, PROXY protocol, failed-login window
   - [ ] F13S9 Bench RS01, RS02, RS04: UDP, multicast and fan-out readers
-  - [ ] F13P1 Core ingest: a named stream a client publishes into, policy, authorizer
+  - [x] F13P1 the core's ingest registry (2026-12-06, D80): `publisher:` (and a stream with no source), `Ingest` with `check`/`claim`/`kick`, `PublishLease`, `PublishPolicy` off/streams/any per protocol, `Authorizer` with `StaticAuthorizer`, override on or off, 64 publishers and 16 per address, `publishing` in `/api/streams`. Proven on the fake driver (`crates/core/tests/ingest.rs`, `ingest_admission.rs`, `crates/api/tests/publisher_listing.rs`), the name rule under proptest and the `source_spec` fuzz target; go2rtc's and MediaMTX's behaviour measured with FFmpeg (D80). Not done: no protocol is wired, so nothing real publishes yet (F13P2, which adds the keys and the real-path proof)
   - [ ] F13P2 Publish by any authenticated client, over TCP, to a named stream
   - [ ] F13P3 What real publishers send: SDP breadth and quirks
   - [ ] F13P4 Sessions registry, statistics, list and kick
