@@ -5791,8 +5791,23 @@ F13C1, the first step of the RTSP client plan (F13): the names a go2rtc file or 
 camera is read are accepted, and the facts a source knows of its own connection are shown. The owner's rule
 (2026-11-23): where go2rtc or MediaMTX does a thing, oxrtc does it too or better.
 
+**Measured** (2026-12-06, go2rtc 1.9.15 and MediaMTX 1.21.3 on Windows, each the client of a camera that writes
+down every request it gets; 127.0.0.2:554 and 127.0.0.2:322 stand for a URL with no port):
+
+| Source | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| `rtspx://<address>/x` | dials 554, TLS not checked, request line `rtsps://` | no such scheme: nothing is dialled |
+| `rtsps://<address>/x` | dials 554, certificate not checked | dials 322, certificate checked (self-signed refused) |
+| `rtsps://<name>:port/x` | certificate checked (self-signed refused) | not measured |
+| `rtspx://<name>:port/x` | not checked | no such scheme |
+| nothing said | SETUP over TCP; `DESCRIBE` carries `Require: www.onvif.org/ver20/backchannel` | SETUP over UDP, TCP when nothing arrives (`automatic`) |
+| `#media=video`, `#backchannel=0`, `#transport=tcp` | any one of them drops the `Require` header | no fragments |
+| `#transport=udp`; `rtspTransport: tcp` | SETUP `RTP/AVP;unicast` | SETUP `RTP/AVP/TCP;interleaved` |
+| an unknown transport | taken for a WebSocket URL: `unsupported protocol scheme ""` when a viewer asks | does not start |
+| said of a connected source | producer `protocol` `rtsp+tcp`, `remote_addr` | `/v3/paths/static-sources/get/<name>`: `remoteAddr`, `transport`, bytes, RTP and RTCP packet counts, lost, in error, jitter |
+
 **1. `rtspx://`.** go2rtc registers `rtsp`, `rtsps` and `rtspx` (`internal/rtsp/rtsp.go`) and dials them in
-`pkg/tcp/dial.go` (read in the 1.9.15 sources, measured below): no port means 554 for all three, TLS is
+`pkg/tcp/dial.go` (read in the 1.9.15 sources, measured above): no port means 554 for all three, TLS is
 verified against the name for `rtsps` when the host is a name and never when it is an address, and `rtspx`
 is TLS that is never verified; once connected the request line says `rtsps`. oxrtc's `rtspx` is exactly
 that (554 when no port, never checked, the request line `rtsps`), and `#verify` on it is refused (`400`: it
@@ -5829,10 +5844,11 @@ credential can be in it. The RTSP driver fills it from the connected session (re
 `Session::peer_addr`; the packet and loss counters are the sequence-number accounting of the interleaved
 stream, jitter is 0 until UDP measures it, F13C2). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
 `remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost` and
-`jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX's API reports the
-same facts for a static source (`APIStaticSourceTypeSpecificRTSP`: `remoteAddr`, `transport`,
-`inboundRTPPackets`, `inboundRTPPacketsLost`, `inboundRTPPacketsJitter`, read in 1.21.3), so oxrtc has what
-each has and more (the one place that shows both and a source that has failed too).
+`jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
+`remoteAddr`, `transport`, the RTP packets received, lost and in error and the jitter of a static source (table
+above). oxrtc shows them in the one listing a go2rtc client already reads, beside the state, the last error and
+the failure count of a source that is not connected (`bytes` and `rejected` stand for its bytes and packets in
+error). MediaMTX also counts the camera's RTCP packets.
 
 **Proof.** go2rtc 1.9.15 as the camera (`#media=video` on a camera with sound is one track,
 `#backchannel=0#transport=tcp` plays, the peer and the counters), the `rtsps` fake camera for `rtspx`, the
