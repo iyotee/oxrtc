@@ -99,6 +99,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "source_options"
+path = "fuzz_targets/source_options.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "source_spec"
 path = "fuzz_targets/source_spec.rs"
 test = false
@@ -206,6 +213,13 @@ bench = false
 [[bin]]
 name = "mpegts_writer"
 path = "fuzz_targets/mpegts_writer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpegts_demux"
+path = "fuzz_targets/mpegts_demux.rs"
 test = false
 doc = false
 bench = false

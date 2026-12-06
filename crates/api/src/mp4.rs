@@ -14,7 +14,7 @@
 //! any other value (and Opus); without `mp4`, go2rtc's `video` and `audio`
 //! filters, and with neither its default, H.264 or H.265 and AAC;
 //! `duration` (seconds: the response ends after that much media, or that
-//! long and [`LATE_GRACE`] after its first fragment); `filename` (`Content-Disposition`); and
+//! long and [`crate::rawout::LATE_GRACE`] after its first fragment); `filename` (`Content-Disposition`); and
 //! oxrtc's `queue` (`live` or `recorder`, as an RTSP reader names it).
 //!
 //! Each response holds a slot of its own bound, in all and per address
@@ -22,37 +22,27 @@
 //! and every one ends when the server stops or the client goes away (the
 //! body is dropped, and its subscription with it).
 
-use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{Extensions, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{Extensions, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
 use bytes::{Bytes, BytesMut};
-use oxrtc_core::{CancellationToken, Codec, ConsumerClass, ConsumerTag, MediaWant, Start, Stream, Want};
+use oxrtc_core::{CancellationToken, Codec, MediaWant, Want};
 use oxrtc_mp4::HevcEntry;
-use tokio::time::Instant;
 
 use crate::ApiState;
 use crate::counted::PeerAddr;
 use crate::fmp4::muxer::Out;
 use crate::fmp4::{Feed, Step, Wish};
+use crate::rawout::{self, Next, Piece, Producer, RawBody};
 use crate::routes::{Fail, Query, Reply, text};
-use crate::slots::{Slot, Slots};
+use crate::slots::Slots;
 use crate::unread::{Ignored, Route, mp4_not_done, whole};
-use crate::ws::Shutdown;
 
 /// go2rtc's name for these consumers, which `/api/streams` lists.
 pub const CONSUMER_KIND: &str = "mp4";
-
-/// How much later than `duration` on the wall clock a `stream.mp4` ends, if
-/// its media has not reached `duration` by then: a live picture arrives a
-/// little after its time, and the last ones must not be cut for it.
-pub const LATE_GRACE: Duration = Duration::from_secs(1);
 
 /// Longest `filename` kept, in characters.
 pub const MAX_FILENAME_CHARS: usize = 128;
@@ -122,19 +112,7 @@ pub fn stream_wish(query: &str) -> Result<Wish, String> {
             }
             Want::preferred(&[[Codec::H264, Codec::H265].as_slice(), &sound].concat())
         }
-        None if !pairs.iter().any(|(k, _)| k == "video" || k == "audio") => {
-            Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac])
-        }
-        None => {
-            let media: Vec<String> = pairs
-                .iter()
-                .filter(|(k, _)| k == "video" || k == "audio")
-                .map(|(k, v)| if v.is_empty() { k.clone() } else { format!("{k}={v}") })
-                .collect();
-            let asked = Want::from_query(&media.join("&")).map_err(|e| e.to_string())?;
-            let can = writable();
-            Want { video: asked.video.narrow(&can.video), audio: asked.audio.narrow(&can.audio) }
-        }
+        None => crate::rawout::filtered(query, &writable(), &Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac]))?,
     };
     Ok(Wish { want, hevc: HevcEntry::Hvc1, receivers: None })
 }
@@ -199,42 +177,6 @@ pub(crate) fn is_tls(extensions: &Extensions) -> bool {
     extensions.get::<ConnectInfo<PeerAddr>>().is_some_and(|c| c.0.tls)
 }
 
-/// What both routes read from their request.
-struct Asked {
-    stream: Arc<Stream>,
-    tag: ConsumerTag,
-    remote: Option<SocketAddr>,
-    filename: Option<HeaderValue>,
-    shutdown: CancellationToken,
-}
-
-/// `patch`: `src` may be a source, go2rtc's `GetOrPatch` (`stream.mp4` alone, as
-/// go2rtc 1.9.15).
-fn asked(state: &ApiState, request: &Request, query: &Query, patch: bool) -> Result<Asked, Fail> {
-    let stream = if patch { query.stream_or_patch(state, request.headers())? } else { query.stream(state)? };
-    let remote = remote(request.extensions());
-    let raw = request.uri().query().unwrap_or_default();
-    let class =
-        ConsumerClass::from_query(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?.unwrap_or_default();
-    // oxrtc's `start`: the cached keyframe (`cache`, the default: a picture
-    // at once) or the next one (`next`: go2rtc's start, then the live edge).
-    let start = Start::from_query(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e))?.unwrap_or_default();
-    let mut tag = ConsumerTag::new(CONSUMER_KIND).with_class(class).with_start(start).pooled();
-    if let Some(remote) = remote {
-        tag = tag.with_remote(remote.to_string());
-    }
-    if let Some(agent) = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()) {
-        tag = tag.with_user_agent(agent);
-    }
-    let filename = query.first("filename").map(disposition);
-    let shutdown = request.extensions().get::<Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
-    Ok(Asked { stream, tag, remote, filename, shutdown })
-}
-
-fn slot(state: &ApiState, remote: Option<SocketAddr>) -> Result<Slot, Fail> {
-    state.mp4.try_open(remote).ok_or_else(|| text(StatusCode::SERVICE_UNAVAILABLE, "too many mp4 responses"))
-}
-
 /// The feed until its first fragment, with the MIME type and the init
 /// segment that fragment is written under. Nothing is sent before it, so
 /// tracks that come again first replace both: a camera whose parameter sets
@@ -276,128 +218,54 @@ async fn first_fragment(feed: &mut Feed) -> Result<(String, Bytes, Bytes), Strin
     }
 }
 
-fn headers(mut response: Response, mime: &str, filename: Option<HeaderValue>) -> Response {
-    let headers = response.headers_mut();
-    if let Ok(mime) = HeaderValue::from_str(mime) {
-        headers.insert(header::CONTENT_TYPE, mime);
-    }
-    if let Some(filename) = filename {
-        headers.insert(header::CONTENT_DISPOSITION, filename);
-    }
-    response
-}
-
 fn failed(name: &str, what: &str, reason: &str) -> Fail {
-    let fail = text(StatusCode::INTERNAL_SERVER_ERROR, reason);
-    tracing::warn!(stream = %name, "api: {what} failed: {}", fail.message());
-    fail
+    rawout::failed(name, what, StatusCode::INTERNAL_SERVER_ERROR, reason)
 }
 
 /// `GET /api/stream.mp4`.
 pub(crate) async fn stream_mp4(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let asked = asked(&state, &request, &query, true)?;
+    let asked = rawout::asked(&state, &request, &query, true, CONSUMER_KIND)?;
     let raw = request.uri().query().unwrap_or_default();
     let wish = stream_wish(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
     let (until, ignored) = duration(query.first("duration"));
     let ignored: Vec<Ignored> = ignored.into_iter().chain(mp4_not_done(&query)).collect();
-    let slot = slot(&state, asked.remote)?;
+    let slot = rawout::slot(&state, asked.remote, "mp4 response")?;
     let name = asked.stream.name().to_owned();
     state.unread.report(Route::StreamMp4, &name, &ignored);
-    let mut feed = Feed::start(asked.stream, wish, asked.tag, "mp4");
+    let mut feed = Feed::start(asked.stream.clone(), wish, asked.tag.clone(), "mp4");
     let (mime, init, first) =
         head(&mut feed, &asked.shutdown).await.map_err(|reason| failed(&name, "stream.mp4", &reason))?;
     tracing::debug!(stream = %name, %mime, "api: stream.mp4 started");
-    let mut body = Progressive {
-        feed,
-        queued: VecDeque::from([init]),
-        until,
-        ends_at: None,
-        silence: state.mp4_limits.silence,
-        shutdown: asked.shutdown,
-        stream: name,
-        _slot: slot,
-    };
+    let at = feed.latest();
+    let mut body = RawBody::new(Fragments { feed }, &state, &asked, "stream.mp4", slot, until);
+    body.head(init);
     // The first fragment is at zero, before any `duration`.
-    body.fragment(first);
-    let chunks = futures_util::stream::unfold(body, Progressive::next);
-    Ok(headers(Body::from_stream(chunks).into_response(), &mime, asked.filename))
+    body.piece(Piece { bytes: first, at });
+    Ok(body.response(&mime, asked.filename))
 }
 
-/// A `stream.mp4` body: the init segment, then fragments as the feed gives
-/// them. Dropped (the client gone, the server stopping), it ends the
-/// subscription.
-struct Progressive {
+/// The fragments of a `stream.mp4`, as the feed gives them. One file has one
+/// init segment: tracks that change end it, as a whole file.
+struct Fragments {
     feed: Feed,
-    queued: VecDeque<Bytes>,
-    /// `duration`: the media this response carries at most.
-    until: Option<Duration>,
-    /// `duration` again on the wall clock, from the first fragment, with
-    /// [`LATE_GRACE`]: for a stream whose media runs slower than the clock.
-    ends_at: Option<Instant>,
-    silence: Duration,
-    shutdown: CancellationToken,
-    stream: String,
-    _slot: Slot,
 }
 
-impl Progressive {
-    async fn next(mut self) -> Option<(Result<Bytes, Infallible>, Self)> {
-        loop {
-            if let Some(bytes) = self.queued.pop_front() {
-                return Some((Ok(bytes), self));
-            }
-            let ends_at = self.ends_at;
-            let ended = async move {
-                match ends_at {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            };
-            let step = tokio::select! {
-                () = self.shutdown.cancelled() => return None,
-                () = ended => return self.end("its duration passed"),
-                step = tokio::time::timeout(self.silence, self.feed.next()) => match step {
-                    Ok(step) => step,
-                    Err(_) => return self.end("nothing to write for too long"),
-                },
-            };
-            match step {
-                Step::Failed(reason) => return self.end(&reason),
-                Step::Send(out) => {
-                    for item in out {
-                        match item {
-                            Out::Binary(fragment) => {
-                                if !self.fragment(fragment) {
-                                    return self.end("its duration was written");
-                                }
-                            }
-                            // One file has one init segment: tracks that
-                            // change end it, as a whole file.
-                            Out::Init(_) | Out::Mime(_) => return self.end("the stream's tracks changed"),
-                        }
+impl Producer for Fragments {
+    async fn next(&mut self) -> Next {
+        match self.feed.next().await {
+            Step::Failed(reason) => Next::End(reason),
+            Step::Send(out) => {
+                let mut pieces = Vec::with_capacity(out.len());
+                for item in out {
+                    match item {
+                        Out::Binary(bytes) => pieces.push(Piece { bytes, at: self.feed.latest() }),
+                        Out::Init(_) | Out::Mime(_) => return Next::End("the stream's tracks changed".to_owned()),
                     }
                 }
+                Next::Pieces(pieces)
             }
         }
-    }
-
-    /// Queues `fragment`, the feed's latest; `false` when it is at or past
-    /// `duration`, which the response then ends before.
-    fn fragment(&mut self, fragment: Bytes) -> bool {
-        if let Some(until) = self.until {
-            if self.feed.latest() >= until {
-                return false;
-            }
-            self.ends_at.get_or_insert_with(|| Instant::now() + until + LATE_GRACE);
-        }
-        self.queued.push_back(fragment);
-        true
-    }
-
-    fn end<T>(self, why: &str) -> Option<T> {
-        tracing::debug!(stream = %self.stream, "api: stream.mp4 ended: {why}");
-        None
     }
 }
 
@@ -406,8 +274,8 @@ impl Progressive {
 /// init segment and one fragment, with its length.
 pub(crate) async fn frame_mp4(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let asked = asked(&state, &request, &query, false)?;
-    let _slot = slot(&state, asked.remote)?;
+    let asked = rawout::asked(&state, &request, &query, false, CONSUMER_KIND)?;
+    let _slot = rawout::slot(&state, asked.remote, "mp4 response")?;
     let name = asked.stream.name().to_owned();
     let mut feed = Feed::start(asked.stream, frame_wish(), asked.tag, "mp4");
     let wait = state.mp4_limits.frame_timeout;
@@ -421,7 +289,7 @@ pub(crate) async fn frame_mp4(State(state): State<ApiState>, request: Request) -
     let mut file = BytesMut::with_capacity(init.len() + fragment.len());
     file.extend_from_slice(&init);
     file.extend_from_slice(&fragment);
-    Ok(headers(file.freeze().into_response(), &mime, asked.filename))
+    Ok(rawout::headers(file.freeze().into_response(), &mime, asked.filename))
 }
 
 #[cfg(test)]

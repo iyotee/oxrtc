@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::StreamExt;
 use oxrtc_core::{
-    BoxFuture, CancellationToken, Codec, Frame, MediaKind, ProducerSink, PublishError, Refusals, SourceDriver,
-    SourceError, TrackInfo,
+    BoxFuture, CancellationToken, Codec, Frame, MediaFilter, MediaKind, ProducerSink, PublishError, Refusals,
+    SourceDriver, SourceError, TrackInfo,
 };
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
@@ -57,7 +57,8 @@ pub(crate) struct RtspDriver {
 
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
-        let connector = target.tls.then(|| Arc::new(TlsConnector::new(tls, target.verify, target.stall_timeout)));
+        let connector =
+            target.tls.then(|| Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout)));
         Self {
             target,
             label,
@@ -102,7 +103,11 @@ impl RtspDriver {
     }
 
     async fn connect(&self, max_frame: usize) -> Result<(Session<Playing>, Vec<Lane>), SourceError> {
-        if self.connector.is_some() && !self.target.verify && !self.said_unverified.swap(true, Ordering::Relaxed) {
+        if self.connector.is_some()
+            && !self.target.verify
+            && self.target.pin.is_none()
+            && !self.said_unverified.swap(true, Ordering::Relaxed)
+        {
             // Once per source, not per reconnection: a camera with a
             // certificate of its own would fill the log.
             warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
@@ -134,9 +139,13 @@ impl RtspDriver {
     async fn handshake(&self, max_frame: usize) -> Result<(Session<Playing>, Vec<Lane>), SourceError> {
         let mut session =
             self.step("DESCRIBE", Session::describe(self.target.url.clone(), self.session_options())).await?;
-        let chosen = choose_streams(session.streams());
+        let chosen = choose_streams(session.streams(), self.target.media);
         if chosen.is_empty() {
-            return Err(SourceError::Protocol("no video or audio stream in a codec oxrtc carries".into()));
+            return Err(SourceError::Protocol(match (self.target.media.video, self.target.media.audio) {
+                (true, true) => "no video or audio stream in a codec oxrtc carries".into(),
+                (true, false) => "no video stream in a codec oxrtc carries (#media=video)".into(),
+                _ => "no audio stream in a codec oxrtc carries (#media=audio)".into(),
+            }));
         }
         let mut set_up: Vec<Lane> = Vec::with_capacity(chosen.len());
         for (index, codec) in chosen {
@@ -241,11 +250,13 @@ fn refused(e: PublishError) -> SourceError {
 /// The streams to set up, in SETUP order: the first video stream oxrtc
 /// can carry, then the first such audio stream. Video goes first because
 /// reference cameras mis-route interleaved channels when audio is set up first.
-pub(crate) fn choose_streams(streams: &[Stream]) -> Vec<(usize, Codec)> {
+/// A kind the source's `#media=` leaves out is not set up at all: the camera
+/// is never asked for it (D67).
+pub(crate) fn choose_streams(streams: &[Stream], media: MediaFilter) -> Vec<(usize, Codec)> {
     let first = |kind: MediaKind| {
         streams.iter().enumerate().find_map(|(i, s)| stream_codec(s).filter(|c| c.kind() == kind).map(|c| (i, c)))
     };
-    MediaKind::ALL.into_iter().filter_map(first).collect()
+    MediaKind::ALL.into_iter().filter(|kind| media.allows(*kind)).filter_map(first).collect()
 }
 
 /// The core's track list: the set-up streams in SETUP order, with the codec

@@ -146,6 +146,8 @@ impl fmt::Debug for SourceSpec {
 /// A `://` met before any `/` or `@` is still inside the user information
 /// (`rtsp://admin:ab://cd@cam`), so the segment runs on to the next one.
 pub fn redact(raw: &str) -> String {
+    let raw = redact_header_values(raw);
+    let raw = raw.as_str();
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(at) = rest.find("://") {
@@ -163,6 +165,33 @@ pub fn redact(raw: &str) -> String {
     }
     out.push_str(rest);
     redact_query_values(&out)
+}
+
+/// Hides the value of every `#header=Name: value` option (a credential, as a
+/// password is): `#header=Authorization: ***`; an option with no colon is
+/// hidden whole. Done before the rest, so that a value that looks like a URL
+/// with user information or a secret query is hidden by this and by nothing
+/// else.
+fn redact_header_values(raw: &str) -> String {
+    const OPTION: &str = "#header=";
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find(OPTION) {
+        let (head, tail) = rest.split_at(at + OPTION.len());
+        out.push_str(head);
+        let end = tail.find('#').unwrap_or(tail.len());
+        let (value, after) = tail.split_at_checked(end).unwrap_or((tail, ""));
+        match value.split_once(':') {
+            Some((name, _)) => {
+                out.push_str(name);
+                out.push_str(": ***");
+            }
+            None => out.push_str("***"),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Where the user-information search of one URL stops: the next `://`, unless
