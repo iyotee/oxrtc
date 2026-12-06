@@ -41,7 +41,8 @@ dated nightly is named on the command line.
 | `ws_frames` | any bytes into the WebSocket frame decoder of the RTSP tunnel (`crates/rtsp-tunnel`), from either side, whole and cut into reads: the same data, control frames and error, never more payload than input, 139 bytes held at most; then the input written as frames and read back as it was; its proptest twins are `frames_of_any_bytes` and `frames_of_frames` | `oxrtc_rtsp_tunnel::fuzzing::frames` |
 | `http_tunnel_head` | any bytes as the HTTP head that opens an RTSP tunnel, as a request and as a response: the same verdict however far it has been read, nothing awaited over 8 KiB; the WebSocket upgrade and the QuickTime tunnel readers on it, what they accept answered and written back; its proptest twins are `heads_of_any_bytes` and `heads_of_heads` | `oxrtc_rtsp_tunnel::fuzzing::head` |
 | `base64_stream` | any bytes into the base64 body of the HTTP tunnel, chunked and whole: the same output and verdict, three characters held at most, never more than three quarters of the input and those; the input encoded piece by piece, padding between them, comes back as it was; its proptest twins are `base64_of_any_bytes` and `base64_of_base64` | `oxrtc_rtsp_tunnel::fuzzing::base64_body` |
-| `source_spec` | a source spec and a consumer query (`?video=h264&audio`) | `oxrtc_core::SourceSpec::parse`, `Want::from_query` |
+| `source_spec` | a source spec, a consumer query (`?video=h264&audio`) and the name a client chooses to publish under (D80: 1 to 128 of `A-Z a-z 0-9 _ . -`, no leading dot, nothing under `_publish`) | `oxrtc_core::SourceSpec::parse`, `Want::from_query`, `validate_publish_name` |
+| `raw_sniff` | any bytes of a raw stream (TCP, HTTP body, pipe, file), cut into reads of the size the first byte says (1 to 97 bytes): the format sniffer (MPEG-TS on three strides, Annex B H.264 and H.265, ADTS, WAV, Y4M, FLV, Motion JPEG behind junk, multipart) answers more bytes needed, a format or none; a verdict never changes once given at any cut, a skip stays within the bytes, the bytes asked for are more than there are and at most 64 KiB, a stride is a transport stream's, at the end of the input nothing is left undecided; its proptest twins are `any_bytes_keep_the_sniffers_invariants`, `real_streams_damaged_keep_the_sniffers_invariants` and `long_ascii_text_is_not_a_format` | `oxrtc_rawfmt::fuzzing::sniff_bytes` |
 
 The harnesses live in the crates (`crates/rtsp-server/src/fuzzing.rs`,
 `crates/http-client/src/fuzzing.rs`, `crates/webrtc/src/fuzzing.rs`,
@@ -81,11 +82,11 @@ on Linux.
 
 The same harnesses run under proptest in `cargo test`
 (`crates/rtsp-server/src/fuzzing_tests.rs`, `crates/http-client/src/fuzzing_tests.rs`,
-`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
+`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
 input to get past the first check, and `fuzz_seeds_replay` passes every seed of
 the six `oxrtc-rtsp-server` targets and of `multipart` through its harness
-(`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, and of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts`, which
-`write_seeds`, an ignored test of each of the two crates, writes again). A longer run:
+(`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts` and of `raw_sniff` in `oxrtc-rawfmt`, which
+`write_seeds`, an ignored test of each of these crates, writes again). A longer run:
 
 ```sh
 OXRTC_PROPTEST_CASES=200000 CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true   CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p oxrtc-rtsp-server --lib fuzzing
