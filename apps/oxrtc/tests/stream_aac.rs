@@ -84,6 +84,27 @@ async fn copy_adts(tools: &Tools, input: &str, seconds: u32, out: &std::path::Pa
     if output.status.success() { errors } else { format!("exit {:?}: {errors}", output.status.code()) }
 }
 
+/// `ffmpeg` copying the audio of an RTSP stream to an ADTS file for
+/// `seconds`: whether it exited well, and the tail of what it logged.
+///
+/// `-copyinkf`: FFmpeg 7.1 marks no AAC packet it reads over RTSP as a
+/// keyframe, and a stream copy waits for one, so it writes nothing and exits
+/// 0 (measured with Debian 13's 7.1.5, from go2rtc 1.9.15's RTSP server as
+/// from oxrtc's). The option copies what comes before a keyframe.
+async fn tap_adts(tools: &Tools, input: &str, seconds: u32, out: &std::path::Path) -> (bool, String) {
+    let output = Command::new(&tools.ffmpeg)
+        .args(["-hide_banner", "-v", "info", "-rtsp_transport", "tcp", "-i", input])
+        .args(["-map", "0:a", "-t", &seconds.to_string(), "-c", "copy", "-copyinkf", "-f", "adts", "-y"])
+        .arg(out)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr).into_owned();
+    let lines: Vec<&str> = log.lines().collect();
+    (output.status.success(), lines[lines.len().saturating_sub(40)..].join("\n"))
+}
+
 /// One reader over a raw socket: its request, the response head and the
 /// chunked body's bytes for `seconds` or until the server ends it; the API's
 /// credential sent when `credential` (go2rtc's API wants none).
@@ -205,7 +226,7 @@ async fn ffmpeg_reads_stream_aac_which_is_the_cameras_aac_as_it_came() {
     let tap_url = format!("rtsp://{rtsp}/sound");
     let tap = {
         let (tools, path) = (tools.clone(), tap_path.clone());
-        tokio::spawn(async move { copy_adts(&tools, &tap_url, 12, &path, false).await })
+        tokio::spawn(async move { tap_adts(&tools, &tap_url, 12, &path).await })
     };
     tokio::time::sleep(Duration::from_secs(2)).await;
 
@@ -240,10 +261,15 @@ async fn ffmpeg_reads_stream_aac_which_is_the_cameras_aac_as_it_came() {
         seen.iter().map(Vec::len).collect::<Vec<_>>()
     );
 
-    let tap_errors = tap.await.unwrap();
-    assert_eq!(tap_errors, "");
-    let reference: HashSet<Vec<u8>> = adts_frames(&std::fs::read(&tap_path).unwrap()).into_iter().collect();
-    assert!(reference.len() > 150, "the RTSP tap read {} frames", reference.len());
+    let (tap_ok, tap_log) = tap.await.unwrap();
+    let tap_bytes = std::fs::read(&tap_path).unwrap();
+    let reference: HashSet<Vec<u8>> = adts_frames(&tap_bytes).into_iter().collect();
+    assert!(
+        tap_ok && reference.len() > 150,
+        "the RTSP tap (ok: {tap_ok}) read {} frames of {} bytes; FFmpeg said:\n{tap_log}",
+        reference.len(),
+        tap_bytes.len()
+    );
     // Each frame of the HTTP reads, header and payload, is one the camera sent.
     let mut checked = 0;
     for frame in frames.iter().chain(seen.iter().flatten()) {
