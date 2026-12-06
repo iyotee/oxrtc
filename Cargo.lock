@@ -1761,6 +1761,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-rawfmt"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-rtsp-client"
 version = "0.3.0"
 dependencies = [
