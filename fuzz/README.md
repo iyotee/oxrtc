@@ -39,6 +39,7 @@ dated nightly is named on the command line.
 | `source_options` | the options of a source spec more than one driver reads (D67): `#media=` (`video`, `audio`, both, anything else refused, once only), at most eight `#header=Name: value` of a header's name and printable ASCII within their bounds, none that frames the request (`Host`, `Content-Length`...), and the spec's redacted form and `Debug` never showing a value; `#fingerprint=` as 64 hexadecimal digits, with `sha256:` or colons or none, written back as it was read; its proptest twins are `options_random_text`, `options_as_written`, `a_header_value_never_shows_in_the_redacted_form` and `any_fingerprint_is_read_back_as_written` | `oxrtc_core::spec_options::options_invariants` |
 | `play_input` | any text a request may name as a sound to play (`/api/ffmpeg`, `/api/streams?dst=&src=`, D65), under any policy (URLs on or off, private addresses on or off, any path on or off) and any pacing: refused, or accepted as one argument that is not empty, not an option and has no control character; a file is its absolute path inside the media directory (a regular file, never outside it unless `any_path`); a URL is `http`, `https`, `rtsp` or `rtsps`, has no space, backslash or quote, and where private addresses are refused its host as FFmpeg's `av_url_split` reads it (the authority ends at `/` or `?`) is none of the private ones; the same answer twice; the command line made of it has one `-i` followed by that argument, the whitelist of its kind, and no word of its own that is not the player's; its proptest twins are `any_bytes_are_classified_without_a_panic`, `any_text_that_looks_like_a_request_keeps_the_invariants` and `a_long_text_is_refused_or_kept_within_the_invariants` | `oxrtc_ffmpeg::fuzzing::play_input` |
 | `source_spec` | a source spec and a consumer query (`?video=h264&audio`) | `oxrtc_core::SourceSpec::parse`, `Want::from_query` |
+| `raw_sniff` | any bytes of a raw stream (TCP, HTTP body, pipe, file), cut into reads of the size the first byte says (1 to 97 bytes): the format sniffer (MPEG-TS on three strides, Annex B H.264 and H.265, ADTS, WAV, Y4M, FLV, Motion JPEG behind junk, multipart) answers more bytes needed, a format or none; a verdict never changes once given at any cut, a skip stays within the bytes, the bytes asked for are more than there are and at most 64 KiB, a stride is a transport stream's, at the end of the input nothing is left undecided; its proptest twins are `any_bytes_keep_the_sniffers_invariants`, `real_streams_damaged_keep_the_sniffers_invariants` and `long_ascii_text_is_not_a_format` | `oxrtc_rawfmt::fuzzing::sniff_bytes` |
 
 The harnesses live in the crates (`crates/rtsp-server/src/fuzzing.rs`,
 `crates/http-client/src/fuzzing.rs`, `crates/webrtc/src/fuzzing.rs`,
@@ -78,11 +79,11 @@ on Linux.
 
 The same harnesses run under proptest in `cargo test`
 (`crates/rtsp-server/src/fuzzing_tests.rs`, `crates/http-client/src/fuzzing_tests.rs`,
-`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
+`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
 input to get past the first check, and `fuzz_seeds_replay` passes every seed of
 the six `oxrtc-rtsp-server` targets and of `multipart` through its harness
-(`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, and of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts`, which
-`write_seeds`, an ignored test of each of the two crates, writes again). A longer run:
+(`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts` and of `raw_sniff` in `oxrtc-rawfmt`, which
+`write_seeds`, an ignored test of each of these crates, writes again). A longer run:
 
 ```sh
 OXRTC_PROPTEST_CASES=200000 CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true   CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p oxrtc-rtsp-server --lib fuzzing
