@@ -71,6 +71,20 @@ class Tests(unittest.TestCase):
             self.assertRegex(workflow, rf'{variable}: "[0-9a-f]{{64}}"')
         self.assertIn('echo "${sum}  $RUNNER_TEMP/bin/go2rtc" | sha256sum -c -', step)
 
+    def test_mediamtx_is_checked_against_a_checksum_before_it_is_unpacked(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        linux = workflow.split("- name: MediaMTX (Linux)", 1)[1].split("- name:", 1)[0]
+        for asset, variable in (
+            ("linux_arm64", "MEDIAMTX_SHA256_LINUX_ARM64"),
+            ("linux_amd64", "MEDIAMTX_SHA256_LINUX_AMD64"),
+        ):
+            self.assertIn(f'asset={asset}; sum="${variable}"', linux)
+            self.assertRegex(workflow, rf'{variable}: "[0-9a-f]{{64}}"')
+        self.assertLess(linux.index("| sha256sum -c -"), linux.index("tar -xzf"))
+        windows = workflow.split("- name: MediaMTX (Windows)", 1)[1].split("- name:", 1)[0]
+        self.assertLess(windows.index("MEDIAMTX_SHA256_WIN64_ZIP"), windows.index("Expand-Archive"))
+        self.assertRegex(workflow, r'MEDIAMTX_SHA256_WIN64_ZIP: "[0-9a-f]{64}"')
+
     def test_compatibility_md_names_the_job_of_each_ffmpeg_line(self):
         # D32: an FFmpeg line is supported when a job runs the suite with it.
         document = (ROOT / "docs/COMPATIBILITY.md").read_text(encoding="utf-8")

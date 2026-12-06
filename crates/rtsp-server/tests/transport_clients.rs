@@ -127,18 +127,28 @@ async fn go2rtc_pulls_a_stream_of_this_server() {
     let go2rtc =
         Reference::start(&go2rtc, |c| vec!["-config".into(), c.display().to_string()], "go2rtc.yaml", &text, rtsp)
             .await;
-    // go2rtc connects to its source when the first reader comes: the first
-    // seconds are its start, not what it relays.
-    let (mut frames, mut errors) = (0, String::new());
+    // go2rtc connects to its source when the first reader comes (the first
+    // seconds are its start, not what it relays) and leaves it with the last
+    // one: who reads this server is asked while go2rtc's reader still plays.
+    let (mut frames, mut errors, mut ours) = (0, String::new(), false);
     for _ in 0..3 {
-        (frames, errors) = copied_frames(&go2rtc.url("cam"), Some("tcp"), 3).await;
+        let url = go2rtc.url("cam");
+        let reading = tokio::spawn(async move { copied_frames(&url, Some("tcp"), 3).await });
+        while !reading.is_finished() {
+            ours |= is_read_over_rtsp(&hub);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        (frames, errors) = reading.await.unwrap();
         if frames >= 60 {
             break;
         }
     }
     assert!(frames >= 60, "only {frames} frames through go2rtc: {errors}");
-    let consumers = hub.get("cam").unwrap().snapshot().consumers;
-    assert!(consumers.iter().any(|c| c.kind == "rtsp"), "go2rtc is no RTSP consumer of the stream: {consumers:?}");
+    assert!(ours, "go2rtc was never an RTSP consumer of the stream");
+}
+
+fn is_read_over_rtsp(hub: &Hub) -> bool {
+    hub.get("cam").unwrap().snapshot().consumers.iter().any(|c| c.kind == "rtsp")
 }
 
 async fn mediamtx_pulls(transport: &str) {
@@ -168,8 +178,8 @@ async fn mediamtx_pulls(transport: &str) {
         }
     }
     assert!(frames >= 60, "only {frames} frames through MediaMTX ({transport}): {errors}");
-    let consumers = hub.get("cam").unwrap().snapshot().consumers;
-    assert!(consumers.iter().any(|c| c.kind == "rtsp"), "MediaMTX is no RTSP consumer of the stream: {consumers:?}");
+    // `sourceOnDemand: false`: MediaMTX keeps its source with no reader left.
+    assert!(is_read_over_rtsp(&hub), "MediaMTX is no RTSP consumer of the stream ({transport})");
 }
 
 #[tokio::test(flavor = "multi_thread")]

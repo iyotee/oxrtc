@@ -244,6 +244,9 @@ fn offer(text: &str) -> Result<Offer, Bad> {
                 let (first, second) = pair::<u16>(value).map_err(|()| Bad::Ports)?;
                 offer.server_ports = Some(port_pair(first, second)?);
             }
+            // A number promised and not given is not "no preference".
+            ("interleaved", None) => return Err(Bad::Channels),
+            ("client_port" | "server_port", None) => return Err(Bad::Ports),
             // What follows is advice, read when well formed and left alone
             // when not: an address is an address or nothing, so that no text
             // of the client's can be written back.
