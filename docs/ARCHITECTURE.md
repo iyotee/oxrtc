@@ -1229,7 +1229,7 @@ third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
 
-## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
+## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
 Every source so far is something oxrtc dials. A client that dials oxrtc and
 sends media (FFmpeg's `-f rtsp`, an RTMP encoder, a WHIP page, an SRT
@@ -1243,7 +1243,9 @@ of it is the one expensive mistake.
 | File | What it holds |
 |---|---|
 | `publisher.rs` | the `publisher:` scheme: a source that nothing runs (`SourceDriver::passive`), `publisher:` in a file and `publisher:#ingest` for the one the registry adds; `PublisherId` (protocol, peer, user: bounded, one line), `PublisherSnapshot` |
-| `ingest.rs` | `Ingest` (one per hub): `check` (policy, authorizer, name, resolver, no side effect), `claim` and `open` (both), `publishers`, `kick`; `PublishLease`; `PublishRefusal`; `CloseReason` |
+| `ingest.rs` | `Ingest` (one per hub): `check` (policy, authorizer, name, resolver, no side effect), `claim` and `open` (both), `publishers`, `kick` |
+| `ingest_types.rs` | `IngestConfig`, `PublishRequest`, `PublishRefusal`, `Admission` |
+| `ingest_lease.rs` | `PublishLease` and `CloseReason` |
 | `ingest_names.rs` | `validate_publish_name`, `PublishPolicy` (`off`, `streams`, `any`), `PathResolver` and its default `ByName` |
 | `authz.rs` | `Authorizer` (`authorize(Action::Publish\|Read, protocol, path, peer, credentials) -> Verdict`), `StaticAuthorizer` (one publish credential, one read credential, loopback free or not), `Credentials`, `Secret` |
 
@@ -1276,7 +1278,7 @@ stream `[publisher:, rtsp://camera]` goes on with the camera: D14's order).
 A stream with no `publisher:` source (a camera's) gets `publisher:#ingest`
 after its own sources for the client and loses it when the client leaves;
 under `PublishPolicy::Any` a stream that does not exist is made with it and
-removed with it (`Hub::remove_stream`, which leaves a stream made again
+removed with it, whatever sources the resolver's template gave it (`Hub::remove_stream`, which leaves a stream made again
 under the name alone), unless a file entry or an API `PUT` set the stream
 meanwhile (`Hub::upsert` keeps the registry's source, and the same entry
 again changes nothing). A source nothing runs never starts on demand, has no
