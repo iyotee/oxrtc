@@ -23,6 +23,7 @@ oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
@@ -276,6 +277,13 @@ bench = false
 [[bin]]
 name = "transport_header"
 path = "fuzz_targets/transport_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raw_sniff"
+path = "fuzz_targets/raw_sniff.rs"
 test = false
 doc = false
 bench = false

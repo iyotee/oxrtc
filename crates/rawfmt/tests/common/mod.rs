@@ -1,0 +1,188 @@
+//! A source that runs the pump over a stream a test hands it, a stub reader,
+//! and the hub it is read through.
+#![allow(dead_code, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bytes::Bytes;
+use oxrtc_core::{
+    BoxFuture, CancellationToken, Codec, ConsumerTag, Drivers, Event, FactoryCtx, Frame, Hub, Limits, ProducerSink,
+    SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError, Subscription, TrackInfo, Want,
+};
+use oxrtc_rawfmt::{Dating, Format, Pump, PumpSpec, RawError, RawReader, Registry, Unit};
+use tokio::io::AsyncRead;
+
+pub type Input = Box<dyn AsyncRead + Send + Unpin>;
+
+/// What a run of the pump ended with.
+pub type Outcome = Arc<Mutex<Option<Result<(), SourceError>>>>;
+
+pub struct PumpDriver {
+    pub pump: Pump,
+    pub spec: PumpSpec,
+    input: Mutex<Option<Input>>,
+    pub outcome: Outcome,
+}
+
+impl SourceDriver for PumpDriver {
+    fn run(
+        self: Arc<Self>,
+        sink: ProducerSink,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'static, Result<(), SourceError>> {
+        Box::pin(async move {
+            let Some(input) = self.input.lock().unwrap().take() else { return std::future::pending().await };
+            let result = self.pump.run(input, self.spec.clone(), &sink, cancel).await;
+            *self.outcome.lock().unwrap() = Some(result.clone());
+            match result {
+                Ok(()) | Err(SourceError::Ended) => std::future::pending().await,
+                Err(error) => Err(error),
+            }
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Factory {
+    drivers: Mutex<HashMap<String, Arc<PumpDriver>>>,
+}
+
+impl Factory {
+    pub fn add(&self, name: &str, pump: Pump, spec: PumpSpec, input: Input) -> Outcome {
+        let outcome: Outcome = Arc::default();
+        let driver = Arc::new(PumpDriver { pump, spec, input: Mutex::new(Some(input)), outcome: outcome.clone() });
+        self.drivers.lock().unwrap().insert(name.to_owned(), driver);
+        outcome
+    }
+}
+
+impl SourceFactory for Factory {
+    fn schemes(&self) -> &[&'static str] {
+        &["raw"]
+    }
+
+    fn build(&self, spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        let driver = self.drivers.lock().unwrap().get(spec.target()).cloned().ok_or(SpecError::Invalid("no".into()))?;
+        Ok(driver)
+    }
+}
+
+pub fn new_hub(factory: Arc<Factory>) -> Arc<Hub> {
+    let mut drivers = Drivers::new();
+    drivers.register(factory);
+    let limits = Limits {
+        idle_grace: Duration::from_secs(60),
+        probe_timeout: Duration::from_secs(30),
+        connect_timeout: Duration::from_secs(30),
+        stall_timeout: Duration::from_secs(60),
+        ..Limits::default()
+    };
+    Hub::new(drivers, limits)
+}
+
+pub async fn subscribe(hub: &Arc<Hub>, name: &str) -> Subscription {
+    try_subscribe(hub, name).await.expect("the source gave tracks")
+}
+
+/// The same, for a test whose source may end in an error before it has any.
+pub async fn try_subscribe(hub: &Arc<Hub>, name: &str) -> Option<Subscription> {
+    let stream = hub.upsert(name, &[format!("raw:{name}")]).unwrap();
+    stream.subscribe(&Want::all(), ConsumerTag::new("test")).await.ok()
+}
+
+/// The next frame (and the tracks before it), with the time it came at.
+pub async fn next_frame(sub: &mut Subscription) -> (Arc<Frame>, tokio::time::Instant) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(120), sub.recv()).await.expect("timeout").expect("ended") {
+            Event::Frame { frame, .. } => return (frame, tokio::time::Instant::now()),
+            Event::Tracks(_) | Event::Discontinuity => {}
+        }
+    }
+}
+
+/// A reader that makes one H.264 frame of every 100 bytes it is given (one
+/// at least), each 40 ms on from the last, and counts what it was given.
+pub struct Stub {
+    pub seen: Arc<Mutex<Vec<usize>>>,
+    pub dating: Dating,
+    pub held: usize,
+    pub fail_at: Option<usize>,
+    pub announced: bool,
+    pub frames: i64,
+    pub step: i64,
+    /// Every byte the reader was given, when a test wants them.
+    pub sink: Option<Arc<Mutex<Vec<u8>>>>,
+}
+
+impl Stub {
+    pub fn new() -> Self {
+        Self {
+            seen: Arc::default(),
+            dating: Dating::Arrival,
+            held: 0,
+            fail_at: None,
+            announced: false,
+            frames: 0,
+            step: 3600,
+            sink: None,
+        }
+    }
+}
+
+impl RawReader for Stub {
+    fn push(&mut self, data: &[u8], out: &mut Vec<Unit>) -> Result<(), RawError> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.push(data.len());
+        let pushes = seen.len();
+        drop(seen);
+        if let Some(sink) = &self.sink {
+            sink.lock().unwrap().extend_from_slice(data);
+        }
+        if !self.announced {
+            self.announced = true;
+            out.push(Unit::Tracks(vec![TrackInfo::video(Codec::H264)]));
+        }
+        // One frame per 100 bytes (at least one a push), so that a test's count
+        // does not depend on how the reads happened to be cut.
+        for _ in 0..(data.len() / 100).max(1) {
+            out.push(Unit::Frame(Frame::new(
+                0,
+                self.frames * self.step,
+                self.frames == 0,
+                Bytes::from_static(&[0, 0, 0, 2, 0x65, 0x88]),
+            )));
+            self.frames += 1;
+        }
+        if self.fail_at == Some(pushes) {
+            return Err(RawError::Protocol("the stub gave up".into()));
+        }
+        Ok(())
+    }
+
+    fn held(&self) -> usize {
+        self.held
+    }
+
+    fn dating(&self) -> Dating {
+        self.dating
+    }
+}
+
+/// A registry whose H.264 reader is [`Stub`] (built by `make`).
+pub fn registry(make: impl Fn() -> Stub + Send + Sync + 'static) -> Arc<Registry> {
+    registry_for(&["h264"], make)
+}
+
+/// The same with the stub as the reader of every family named.
+pub fn registry_for(families: &[&'static str], make: impl Fn() -> Stub + Send + Sync + 'static) -> Arc<Registry> {
+    let make = Arc::new(make);
+    let mut registry = Registry::empty();
+    for family in families {
+        let make = make.clone();
+        registry.register(family, Arc::new(move |_: &Format, _| Ok(Box::new(make()) as Box<dyn RawReader>)));
+    }
+    Arc::new(registry)
+}
