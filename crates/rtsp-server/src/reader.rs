@@ -148,8 +148,10 @@ impl Reader {
         // transcode: the `ffmpeg:` driver says it for one) says `queue=live`,
         // and is cut to a keyframe rather than left seconds behind.
         let class = ConsumerClass::from_query(&query).map_err(|_| fail(StatusCode::BadRequest))?;
-        let mut tag =
-            ConsumerTag::new("rtsp").with_remote(peer.to_string()).with_class(class.unwrap_or(ConsumerClass::Recorder));
+        let mut tag = ConsumerTag::new("rtsp")
+            .with_remote(peer.to_string())
+            .with_class(class.unwrap_or(ConsumerClass::Recorder))
+            .evictable();
         if let Some(agent) = request.header(&USER_AGENT) {
             tag = tag.with_user_agent(agent.as_str());
         }
@@ -201,6 +203,12 @@ impl Reader {
     /// When the session is dropped for not reaching `PLAY`.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         self.deadline
+    }
+
+    /// Cancelled when the stream lets this reader go for a newcomer (it is full, and this reader's address holds
+    /// the most of its places).
+    pub(crate) fn eviction(&self) -> oxrtc_core::CancellationToken {
+        self.sub.eviction()
     }
 
     pub(crate) fn playing(&self) -> bool {

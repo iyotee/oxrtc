@@ -211,7 +211,8 @@ class Mediamtx(Server):
             "logDestinations": ["stdout"],
             "authMethod": "internal",
             "authInternalUsers": [
-                {"user": "any", "pass": "", "ips": ["127.0.0.1/32"],
+                # X01's attacker speaks from 127.0.0.2 and up (options: allow_ips): the same access as the viewer's
+                {"user": "any", "pass": "", "ips": [self.options.get("allow_ips", "127.0.0.1/32")],
                  "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}]},
             ],
             "api": True,
