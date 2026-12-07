@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aac;
+pub mod authz;
 pub mod backoff;
 pub mod bits;
 pub mod cadence;
@@ -35,6 +36,10 @@ pub mod h265_receiver;
 pub mod host_memory;
 pub mod hub;
 pub mod info;
+pub mod ingest;
+pub mod ingest_lease;
+pub mod ingest_names;
+pub mod ingest_types;
 pub mod jpeg;
 mod keyframe_lateness;
 pub mod limits;
@@ -43,6 +48,7 @@ pub mod media;
 pub mod memory;
 pub mod per_ip;
 pub mod picture_rate;
+pub mod publisher;
 pub mod queue;
 pub mod refusals;
 mod retry;
@@ -65,15 +71,23 @@ pub mod talk_testing;
 pub mod timeline;
 pub mod want;
 
+pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use channel::ProducerSink;
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use frame::Frame;
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
+pub use ingest::{Ingest, IngestBuilder};
+pub use ingest_lease::{CloseReason, PublishLease};
+pub use ingest_names::{
+    ByName, NameRefusal, PathResolver, PublishPolicy, RESERVED_PREFIX, Resolved, validate_publish_name,
+};
+pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
 pub use limits::Limits;
 pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
 pub use per_ip::{PerIpLimit, PerIpPermit};
+pub use publisher::{PublisherDriver, PublisherId, PublisherSnapshot};
 pub use queue::{ConsumerClass, QUEUE_QUERY_KEY, QueueBudget};
 pub use refusals::Refusals;
 pub use select::{MAX_ALIAS_DEPTH, MAX_ALIAS_VISITS, MAX_CANDIDATES};

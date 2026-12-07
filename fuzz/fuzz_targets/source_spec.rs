@@ -1,9 +1,10 @@
-//! A source spec (the configuration and `PUT /api/streams` carry them) and a
-//! consumer query (`?video=h264&audio`, from `DESCRIBE` URLs and the API).
+//! A source spec (the configuration and `PUT /api/streams` carry them), a
+//! consumer query (`?video=h264&audio`, from `DESCRIBE` URLs and the API), and
+//! the name a client chooses to publish under (D80).
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use oxrtc_core::{SourceSpec, Want};
+use oxrtc_core::{PublishPolicy, RESERVED_PREFIX, SourceSpec, Want, validate_publish_name};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else { return };
@@ -11,4 +12,12 @@ fuzz_target!(|data: &[u8]| {
         let _ = (spec.scheme(), spec.base(), spec.fragments().count(), spec.redacted());
     }
     let _ = Want::from_query(text);
+    let _ = text.parse::<PublishPolicy>();
+    // A name that passes can never leave its place: no separator, no dot at
+    // its start, nothing of the reserved namespace.
+    if validate_publish_name(text).is_ok() {
+        assert!(!text.is_empty() && text.len() <= 128);
+        assert!(!text.contains(['/', '\\', '\0', ' ', '?', '#', '%', ':']));
+        assert!(!text.starts_with('.') && !text.starts_with(RESERVED_PREFIX));
+    }
 });

@@ -160,6 +160,14 @@ pub trait SourceDriver: Send + Sync + 'static {
         None
     }
 
+    /// Whether the source is **passive**: a client publishes into it
+    /// ([`crate::publisher`], taken through [`crate::Ingest`]) and nothing
+    /// here runs it. A demand never starts a passive source and no watchdog
+    /// judges it; it offers its media only while a client holds it.
+    fn passive(&self) -> bool {
+        false
+    }
+
     /// Connects and publishes into `sink` until the source ends, fails, or
     /// `cancel` fires. Dropping the returned future must also stop it.
     fn run(
@@ -203,7 +211,8 @@ pub trait SourceFactory: Send + Sync + 'static {
 }
 
 /// The registry of factories, by scheme. Starts with the built-in `stream:`
-/// scheme, which reads another stream of the same hub.
+/// scheme, which reads another stream of the same hub, and `publisher:`, a
+/// source a client publishes into.
 #[derive(Clone)]
 pub struct Drivers {
     by_scheme: HashMap<String, Arc<dyn SourceFactory>>,
@@ -213,6 +222,7 @@ impl Default for Drivers {
     fn default() -> Self {
         let mut drivers = Self { by_scheme: HashMap::new() };
         drivers.register(Arc::new(LocalFactory));
+        drivers.register(Arc::new(crate::publisher::PublisherFactory));
         drivers
     }
 }

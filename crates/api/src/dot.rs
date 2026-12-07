@@ -69,7 +69,11 @@ pub(crate) fn graph(streams: &[StreamSnapshot]) -> String {
     };
     for stream in streams {
         let mut producers = Vec::new();
-        for source in stream.sources.iter().filter(|s| s.state == SourceState::Running || !s.tracks.is_empty()) {
+        for source in stream
+            .sources
+            .iter()
+            .filter(|s| matches!(s.state, SourceState::Running | SourceState::Publishing) || !s.tracks.is_empty())
+        {
             let producer = id();
             producers.push(producer);
             let host = quoted(&host_of(&source.url));
