@@ -61,13 +61,21 @@ class Tests(unittest.TestCase):
     def test_the_container_jobs_have_ipv6_on_their_interface(self):
         # Docker turns IPv6 off on the interface of an IPv4-only network, which
         # a job container's is: the IPv6 group and link-local tests of the UDP
-        # listener would have nothing to run on, and a skip is a failure.
+        # listener would have nothing to run on, and a skip is a failure. A
+        # --sysctl of "all" or "default" does not reach the interface (Docker
+        # 28 on the runners): the job writes it from inside, for which the
+        # container is started with the right to.
         workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         line = re.search(r"^    container: (.*)$", workflow, re.MULTILINE)
         self.assertIsNotNone(line)
         self.assertIn("matrix.container", line.group(1))
-        for scope in ("all", "default"):
-            self.assertIn(f"--sysctl net.ipv6.conf.{scope}.disable_ipv6=0", line.group(1))
+        for option in ("--cap-add NET_ADMIN", "--security-opt systempaths=unconfined"):
+            self.assertIn(option, line.group(1))
+        self.assertNotIn("--privileged", workflow)
+        step = workflow.split("- name: IPv6 on the container's interface", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: matrix.container", step)
+        self.assertIn("/proc/sys/net/ipv6/conf/*/disable_ipv6", step)
+        self.assertIn("/proc/net/if_inet6", step)
 
     def test_go2rtc_is_checked_against_a_checksum_on_each_linux_architecture(self):
         # The arm64 job downloads another binary: it has a checksum of its
