@@ -250,10 +250,13 @@ alone until it connects, then `format_name`, `medias`, `receivers`,
 `mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
 `probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
 and `dropped`, and a `sources` list with **every** source, running or not,
-its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`), its
+its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`; a source the server runs for the stream (its
-Motion JPEG transcode) is marked `derived: true`. go2rtc shows a source that
+Motion JPEG transcode, or the `publisher:#ingest` source a client's publication
+added to the stream) is marked `derived: true`. A `publisher:` source a client
+holds is `publishing` and carries `publisher`: `protocol`, `remote_addr`, `user`,
+`age_ms`; as a producer it is named by the protocol (`format_name`). go2rtc shows a source that
 keeps failing as nothing at all.
 
 ### `PUT /api/streams`

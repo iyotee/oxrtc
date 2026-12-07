@@ -136,7 +136,7 @@
       const visible = matches(name, info, text);
       row.tr.hidden = !visible;
       if (visible) shown++;
-      if ((info.sources || []).some(s => s.state === 'running')) online++;
+      if ((info.sources || []).some(s => OX.live(s.state))) online++;
       viewers += (info.consumers || []).length;
       order.push(row.tr);
     }
