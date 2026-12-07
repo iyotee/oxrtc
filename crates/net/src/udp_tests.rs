@@ -133,6 +133,34 @@ async fn binding_a_port_twice_names_the_port() {
 }
 
 #[tokio::test]
+async fn a_socket_that_asks_to_share_does_not_get_a_unicast_listeners_port() {
+    let listener = UdpListener::bind(spec(local())).await.unwrap();
+    let thief = UdpSpec { reuse: Reuse::Shared, ..spec(listener.local_addr()) };
+    assert!(UdpListener::bind(thief).await.is_err());
+}
+
+/// What the port is not held against, measured on Windows 11: a program of
+/// this host that binds one address of a listener on every address takes the
+/// datagrams sent to that address (MediaMTX 1.21.3's socket is the same, D71).
+/// Only `SO_EXCLUSIVEADDRUSE` refuses it, and no safe call here sets it. Should
+/// this test fail, the documents that say so are what to change.
+#[cfg(windows)]
+#[tokio::test]
+async fn on_windows_another_socket_can_take_one_address_of_an_unspecified_listener() {
+    let any = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+    let mut listener = UdpListener::bind(spec(any)).await.unwrap();
+    let target = SocketAddr::new(LOOPBACK, listener.local_addr().port());
+    let other = UdpSocket::bind(target).await.unwrap();
+    let sender = sender_at(LOOPBACK).await;
+    sender.send_to(b"taken", target).await.unwrap();
+    let mut buf = [0; 16];
+    let got = timeout(Duration::from_secs(5), other.recv_from(&mut buf)).await;
+    let (n, _) = got.expect("the other socket is given it").unwrap();
+    assert_eq!(buf.get(..n), Some(&b"taken"[..]));
+    assert!(timeout(Duration::from_millis(200), listener.recv()).await.is_err());
+}
+
+#[tokio::test]
 async fn the_port_is_free_the_moment_the_listener_is_dropped() {
     let first = UdpListener::bind(spec(local())).await.unwrap();
     let addr = first.local_addr();

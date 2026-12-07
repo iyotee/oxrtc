@@ -6024,7 +6024,7 @@ Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
 
-## D71 - The UDP and multicast socket layer: a listener never sends, holds its port exclusively, is counted and bounded (2026-12-02)
+## D71 - The UDP and multicast socket layer: a listener never sends, does not share its port, is counted and bounded (2026-12-02)
 
 Raw sources that wait for a sender (`udp://`, `rtp://`, an encoder pushing MPEG-TS
 at a port: F14), RTSP over UDP and multicast (F13), SRT (F15) and forwarding
@@ -6070,10 +6070,20 @@ datagram sent straight to the host at its port, as oxrtc does on Windows
    65536 bytes so that Windows never answers `WSAEMSGSIZE` for a 65507-byte
    datagram; counters (`datagrams`, `bytes`, `filtered`, `oversized`, `empty`,
    `errors`) readable while it runs, where MediaMTX drops silently.
-3. *Better, for safety.* The port is held exclusively unless it is a
-   multicast group's (`SO_REUSEADDR` is on for a group only: several listeners
-   share one, and on Windows `SO_REUSEADDR` on a unicast port lets another
-   process take over the port of a running listener); the listener never sends
+3. *Safety.* The port is not shared unless it is a multicast group's
+   (`SO_REUSEADDR` is on for a group only: several listeners share one, and on
+   Windows `SO_REUSEADDR` on a unicast port lets another process take over the
+   port of a running listener). *Same as MediaMTX, and not more:* measured on
+   Windows 11 (2026-12-07), no socket gets the same address and port (os error
+   10048, or 10013 with `SO_REUSEADDR`), but a listener on `0.0.0.0` loses the
+   datagrams of one of the host's addresses to a program that binds that address
+   at the same port, with or without `SO_REUSEADDR`; MediaMTX 1.21.3's `udp+mpegts://0.0.0.0:port`
+   source loses them the same way. Only `SO_EXCLUSIVEADDRUSE` refuses it, and
+   neither the standard library, socket2 nor tokio sets it: it takes `unsafe`,
+   which the workspace forbids (a source written with the address its sender
+   uses is not open to it; the test
+   `on_windows_another_socket_can_take_one_address_of_an_unspecified_listener`
+   holds this paragraph to the system). The listener never sends
    (no reply, no amplification); an unspecified address (`0.0.0.0`, `::`) is
    the operator's deliberate choice and the log says "every interface"; a
    bind refused names the port and the system's reason (in use, a range Windows
@@ -6102,7 +6112,7 @@ datagram sent straight to the host at its port, as oxrtc does on Windows
 
 **Why the same or better than both.** Everything MediaMTX does on a UDP source
 oxrtc does, and adds what it lacks (IPv6 groups, source-specific membership,
-counted drops, a bounded count, a read-back buffer, an exclusive port); go2rtc
+counted drops, a bounded count, a read-back buffer); go2rtc
 has no native UDP source, so any camera of this kind is better served.
 
 **Proof** is in `crates/net/src/udp_tests.rs` (real sockets on `127.0.0.1:0`

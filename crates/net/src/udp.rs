@@ -9,9 +9,15 @@
 //! unless set. oxrtc does each of these and adds: IPv6 groups, the
 //! source-specific membership for a `source`, an interface by address, the
 //! granted receive buffer read back (and said when it is under the request),
-//! the port held exclusively unless it is a group's, a buffer of 65536 bytes
-//! so that Windows never answers `WSAEMSGSIZE`, counters, and a bind error
-//! that names the port and the reason.
+//! a port not shared unless it is a group's, a buffer of 65536 bytes so that
+//! Windows never answers `WSAEMSGSIZE`, counters, and a bind error that names
+//! the port and the reason.
+//!
+//! Not shared means that no socket gets the same address and port. On Windows
+//! it does not cover a listener on every address (`0.0.0.0`, `::`): a program
+//! of the host that binds one of its addresses at that port is given the
+//! datagrams sent there. Only `SO_EXCLUSIVEADDRUSE` refuses it, which would
+//! take `unsafe`; MediaMTX 1.21.3 is the same (D71).
 //!
 //! A group's listener takes that group's datagrams alone: the socket is bound
 //! to the group where the system allows it (`udp_bind.rs`). Windows does not,
@@ -52,7 +58,7 @@ pub const MAX_UDP_READ_BUFFER_KIB: usize = 262_144;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reuse {
     /// Shared for a multicast group (`SO_REUSEADDR`: several listeners, in
-    /// this process or another, take the same group and port), exclusive for
+    /// this process or another, take the same group and port), not shared for
     /// a unicast address: on Windows `SO_REUSEADDR` lets another process
     /// take over the port of a running listener.
     #[default]

@@ -367,11 +367,13 @@ sources take their buffer and their slot from them.
 
 A UDP listener never sends, so it cannot be used to amplify; it has no
 authentication (UDP has none to give), so it binds only the address the
-source's URL names (`0.0.0.0` is a deliberate choice, said in the log), holds
-the port exclusively (`SO_REUSEADDR` is on only for a multicast group, where
+source's URL names (`0.0.0.0` is a deliberate choice, said in the log), does
+not share its port (`SO_REUSEADDR` is on only for a multicast group, where
 sharing is the point), and takes a single sender when the URL names one
 (`?source=`; a filter on the address, which a host on the same network can
-forge).
+forge). On Windows, another program of the same host can take the datagrams of
+one address of a listener on `0.0.0.0` by binding that address at the same
+port, as with MediaMTX: name the address the sender uses where that matters.
 
 ```yaml
 sources:
