@@ -1552,6 +1552,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "futures-util",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

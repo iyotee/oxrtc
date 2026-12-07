@@ -143,7 +143,16 @@ components:
             type: object
             properties:
               url: { type: string }
-              derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources; written only when true" }
+              state: { type: string, enum: [idle, connecting, running, retrying, failed, publishing] }
+              publisher:
+                type: object
+                description: "oxrtc only: the client that publishes into the source (state publishing), taken through the ingest registry"
+                properties:
+                  protocol: { type: string, examples: [rtsp, rtmp, whip, srt] }
+                  remote_addr: { type: string }
+                  user: { type: string }
+                  age_ms: { type: integer }
+              derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources (the Motion JPEG transcode, the publisher: source a client's publication added); written only when true" }
 
 paths:
   /api:
