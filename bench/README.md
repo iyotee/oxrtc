@@ -108,7 +108,7 @@ python -m unittest discover -s bench/tests
 | M03 | ready | MSE cold first picture, twenty cameras (alternating FLAC and Opus), sixty starts a session: M01's six per case cannot tell a quarter of a second from a keyframe's luck |
 | J01 | ready | `stream.mjpeg` held by 1, 5 and 10 readers: the server's CPU and its FFmpeg's, first picture, pictures a second; a browser `<img>`'s latency |
 | J02 | ready | `frame.jpeg` twenty times on a held camera: the time and the picture's age by frame code; oxrtc's `start=next` judged against go2rtc's `frame.jpeg` (the same policy) |
-| O01 | ready | start-up to a 200 on the API and to the first RTSP DESCRIBE answered; the binary's size (information) |
+| O01 | ready | start-up to a 200 on the API and to the first RTSP DESCRIBE answered; the binary's size (information). Each port is tried with a 20 ms connect before it is asked: a refused connect on Windows takes 2 s |
 | O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |
 | O03 | ready | a thousand RTSP readers of one stream: CPU, RSS, packets delivered and lost, readers that could not play |
 | X01 | ready | misbehaving clients (stress rows, outside the D29 count): 2000 idle connections and 200 slow requests on each listener, 1 MiB requests (HTTP header, RTSP DESCRIBE and SETUP, WHEP offer, WebSocket message), 60 s bursts of valid WHEP offers and RTSP PLAYs, each with a normal viewer (headless Edge WHEP + an RTSP reader) that must still be served; the server tree's RSS, CPU, handles and threads before, during and after. The attacker is `clients/hostile.py` (127.0.0.2 and up, loopback only, every count, size, rate and time capped). oxrtc runs at its default limits for it (`options: default_limits`) |
