@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::CancellationToken;
+use oxrtc_core::{CancellationToken, SilentEntry};
 use rtsp_types::headers::{PUBLIC, RtpLowerTransport, SESSION, Transport, TransportMode, Transports};
 use rtsp_types::{Method, Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -83,8 +83,13 @@ pub(crate) fn target(request: &Req) -> Option<(String, String)> {
 }
 
 /// Serves one connection: a TCP socket, or what TLS made of one (RTSPS).
-pub(crate) async fn serve<S>(socket: S, peer: SocketAddr, shared: Arc<Shared>, cancel: CancellationToken)
-where
+pub(crate) async fn serve<S>(
+    socket: S,
+    peer: SocketAddr,
+    shared: Arc<Shared>,
+    cancel: CancellationToken,
+    mut silent: SilentEntry,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut read, write) = tokio::io::split(socket);
@@ -92,7 +97,7 @@ where
     let writer_done = CancellationToken::new();
     let writer = tokio::spawn(outbox::write_loop(inbox, write, shared.config.session_timeout, writer_done.clone()));
     let mut conn = Conn { session_id: session_id(), shared, peer, outbox, state: State::Idle, gate: Gate::default() };
-    let reason = conn.run(&mut read, &cancel, &writer_done).await;
+    let reason = conn.run(&mut read, &cancel, &writer_done, &mut silent).await;
     tracing::debug!(%peer, reason, "rtsp: connection closed");
     drop(conn);
     // Let the queued responses go out, but not forever.
@@ -124,6 +129,15 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
+/// Resolves when a server that is full lets this connection go for a newcomer; never once it has spoken.
+async fn let_go(silent: &SilentEntry) {
+    if silent.is_silent() {
+        silent.evicted().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn ended(token: Option<CancellationToken>) {
     match token {
         Some(token) => token.cancelled_owned().await,
@@ -137,6 +151,7 @@ impl Conn {
         read: &mut R,
         cancel: &CancellationToken,
         writer_done: &CancellationToken,
+        silent: &mut SilentEntry,
     ) -> &'static str {
         let mut framer = Framer::new(self.shared.config.max_request_bytes);
         let mut chunk = vec![0u8; READ_CHUNK];
@@ -173,12 +188,22 @@ impl Conn {
                 (true, None) => Some(last_activity),
             };
             // checked: a configured `Duration::MAX` means "never", not a panic.
-            let idle = last_activity.checked_add(self.shared.config.session_timeout);
+            // Until its first byte a connection has the shorter time.
+            let idle_for = if silent.is_silent() {
+                self.shared.config.first_byte_timeout.min(self.shared.config.session_timeout)
+            } else {
+                self.shared.config.session_timeout
+            };
+            let idle = last_activity.checked_add(idle_for);
             let slow = message_since.and_then(|since| since.checked_add(self.shared.config.request_timeout));
             let (deadline, session_end) = match &self.state {
                 State::Idle => (None, None),
                 State::Reader(reader) => (reader.deadline(), None),
                 State::Recorder(recorder) => (recorder.deadline(), Some(recorder.session_token())),
+            };
+            let evicted = match &self.state {
+                State::Reader(reader) => Some(reader.eviction()),
+                _ => None,
             };
             let room = framer.room().min(READ_CHUNK);
             let window = chunk.get_mut(..room.max(1)).unwrap_or_default();
@@ -186,6 +211,8 @@ impl Conn {
                 biased;
                 () = cancel.cancelled() => return "server shutdown",
                 () = writer_done.cancelled() => return "write failed",
+                () = let_go(silent) => return "let go for a newcomer",
+                () = ended(evicted) => return "reader let go for a newcomer",
                 () = ended(session_end) => return "publication ended",
                 () = sleep_until(idle) => return "session timeout",
                 () = sleep_until(slow) => {
@@ -196,6 +223,7 @@ impl Conn {
                 read = read.read(window), if room > 0 => match read {
                     Ok(0) | Err(_) => return "peer closed",
                     Ok(n) => {
+                        silent.spoke();
                         framer.extend(window.get(..n).unwrap_or_default());
                         last_activity = Instant::now();
                     }
