@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use oxrtc_core::h265_fallback::{self, Untaken};
 use oxrtc_core::{
-    CancellationToken, ConsumerTag, MediaKind, PerIpLimit, Stream, SubscribeError, Subscription, TrackInfo,
+    CancellationToken, ConsumerTag, MediaKind, PerIpLimit, Stream, SubscribeError, Subscription, TrackInfo, Unheard,
 };
 use str0m::change::SdpOffer;
 use str0m::config::DtlsCert;
@@ -26,7 +26,7 @@ use crate::msid::{new_stream_id, one_stream};
 use crate::negotiate::{negotiate, outputs, rtc_config};
 use crate::offer::{OfferedCodecs, parse_offer};
 use crate::payload::choose;
-use crate::registry::{Registry, Session, Via};
+use crate::registry::{Registry, Session, UNHEARD_MIN_AGE, Via};
 use crate::resource::{Answered, ResourceError, new_resource_id, offer_ufrag};
 use crate::session;
 use crate::socket::{bind_udp, receive_loop};
@@ -256,8 +256,11 @@ impl WebRtcServer {
             return Err(not_matched(&stream, None, &codecs));
         }
         let peer_ips = offer_addresses(offer_sdp);
+        // The offer is answered before a packet of its viewer comes: until one
+        // does, a full stream may give this consumer's place away (X01).
+        let unheard = Unheard::new(UNHEARD_MIN_AGE);
         // go2rtc's name for a consumer whose offer came over WHEP.
-        let mut tag = ConsumerTag::new("webrtc/whep");
+        let mut tag = ConsumerTag::new("webrtc/whep").until_heard(unheard.clone());
         if let Some(remote) = remote {
             tag = tag.with_remote(remote.to_string());
         }
@@ -345,7 +348,8 @@ impl WebRtcServer {
         }
         let session = Arc::new(
             Session::new(id, rtc, shared.cancel.child_token(), local.host.clone(), local.tcp.clone())
-                .with_resource(resource.clone(), offer_ufrag(offer_sdp)),
+                .with_resource(resource.clone(), offer_ufrag(offer_sdp))
+                .tells(unheard.clone()),
         );
         let (mic, outcome) = match accepted {
             Some(a) => {
@@ -356,6 +360,7 @@ impl WebRtcServer {
             None => (None, refusal.map(MicOutcome::Refused)),
         };
         shared.register(reservation, session.clone());
+        unheard.waiting();
         // The viewer's checks to a relayed candidate pass the server only
         // with a permission for its address: asked for before it sends them.
         if !local.relayed.is_empty() {
