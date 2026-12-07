@@ -61,6 +61,9 @@ pub use publish::{PublishHandle, Publishers};
 /// keeps room for the readers and transcoders of about 16 cameras (D9).
 pub const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 128;
 
+/// Default of [`RtspServerConfig::max_connections`] (`rtsp.max_connections`).
+pub const DEFAULT_MAX_CONNECTIONS: usize = 256;
+
 /// Default [`RtspServerConfig::first_byte_timeout`]: a connection that connects and says nothing is
 /// let go after this long (go2rtc: about five seconds; X01).
 pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -142,7 +145,7 @@ impl Default for RtspServerConfig {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 8554)),
-            max_connections: 256,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
             max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
             setup_play_timeout: Duration::from_secs(5),
             session_timeout: Duration::from_secs(60),
