@@ -5976,6 +5976,63 @@ Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
 
+## D73 - A listener that is full lets go of what has said nothing, and a stream of what has stalled (2026-12-02)
+
+X01 (the bench's misbehaving clients, `bench/clients/hostile.py`, `bench/scenarios/X01.yaml`) ran 2000 idle
+connections, 200 requests a byte every 3 s, 1 MiB requests and 60 s bursts of valid openings against go2rtc
+1.9.15, MediaMTX 1.21.3 and oxrtc 0.3.0 (a normal Edge viewer and an RTSP reader started with each, the attacker on
+127.0.0.2 and up: one address, or sixteen; oxrtc at its default limits).
+
+**What go2rtc and MediaMTX do** (measured on the reference binaries, loopback, one run each, the same machine):
+neither bounds connections, sessions or readers, and both kept serving the viewer in nearly every phase. go2rtc
+let a connection that sent nothing go after about 5 s (HTTP, RTSP; 30 s for its ICE-TCP port) and kept all 2000
+while they lived (+31 MiB of RSS); it took every 1 MiB request (an HTTP header 200, a 1 MiB RTSP header 200, a
+WHEP offer 201 and +48 MiB of RSS, kept: +49 to +81 MiB after) and 600 WHEP offers in a minute (+350 MiB of RSS,
+kept: 354 MiB). MediaMTX let a silent HTTP connection go after about 10 s and an RTSP one never (2000 held for
+the whole 30 s, +44 to +53 MiB kept), cut no slow RTSP request in 40 s, answered a 1 MiB header 302, closed 1 MiB
+RTSP requests, answered a WHEP offer of 1 MiB 404; under 600 offers in a minute its WHEP listener stopped
+answering in one of two runs (582 offers without an answer, the viewer lost). The price of serving everyone is
+memory that grows with the attack and stays.
+
+**What oxrtc did before this decision.** Everything bounded and cheap (+4 MiB for 2000 idle connections, every
+1 MiB request refused at once: 431, 413, 413, 413, 401, WebSocket close 1008, +0 to +1 MiB kept), and a second
+fault the others did not have: its bounds were taken by a flood that stays under them. Sixteen addresses holding
+sixteen silent connections each held all 256 slots of the API for the 30 s of the attack and Edge's WHEP offer
+never got in; the same on the RTSP server (the reader was closed at accept); sixty-four WHEP offers whose peers never
+sent a packet held every session for their 30 s idle time and the viewer was refused (`too many sessions`);
+sixty-four RTSP readers that PLAY and never read held every consumer place of the stream and the viewer and the
+reader were refused (503). And a connection that sent nothing lived 75 s (API) or 60 s (RTSP): go2rtc's 5 s was
+better, MediaMTX's HTTP 10 s too.
+
+**What oxrtc does now.**
+
+1. A connection has 5 s to send its first byte (`FIRST_BYTE_TIMEOUT`, `RtspServerConfig::first_byte_timeout`),
+   then its 75 s / 60 s. Not configuration keys (as the 10 s head deadlines).
+2. `oxrtc_core::SilentLedger` lists the connections that have not sent a byte, oldest first. The API's listener now
+   accepts a connection first and then waits for a place: while it waits, the oldest silent connection (a second
+   old at least) is let go, again every 250 ms. The RTSP accept loop does the same once, then waits 1 s for the
+   place. A silent connection is closed at once, without `linger.rs`'s two-step close (it has no answer to
+   protect). The log line "connection limit reached, new connections wait" is now written when a client waits (it was
+   written whenever the last place was taken).
+3. WHEP: at `max_sessions`, a new offer takes the place of the oldest session whose peer has never been heard from
+   and which is 2 s old (`UNHEARD_MIN_AGE`); a heard session is never given away, and an address at its own bound is
+   refused whatever the others hold.
+4. A stream at `max_consumers_per_stream`: an RTSP reader is `evictable`; a newcomer whose address holds fewer
+   places than the address that holds the most of them (its own counted) takes the oldest RTSP reader of that
+   address, which ends on `Subscription::eviction`. Viewers and every other consumer are never let go, an address
+   at the top is refused (a flood from one address cannot churn its own readers).
+
+**Why this is the same or better.** go2rtc and MediaMTX serve the viewer by having no bound: their memory is the
+cost. oxrtc keeps its bounds and now serves the viewer inside them: the places a flood of silent or stalled clients
+holds go to the client that speaks, in at most one eviction interval (250 ms; 1 s for RTSP). What it cannot do is
+distinguish a flood that never stops from legitimate load when every place is held by clients that DO speak or
+read: those are never let go (that is the bound).
+
+**Not done.** ICE-TCP's 10 s claim time is not shortened (X01: 32 held for 10 s per address, then none; go2rtc's
+30 s); a total of 64 WHEP sessions can still be held by peers that were heard once (a real handshake); the
+RTSP writer's 60 s stall time (a reader whose socket is blocked) is not shortened: a paused reader of 5 s must
+lose nothing (`paused_reader.rs`).
+
 ## D75 - The public MPEG-TS demuxer: three strides, a sync believed after five packets, and nothing corrupt ever delivered (2026-12-02)
 
 F14 (TSDMX1): `crates/mpegts` gains `Demuxer`, the one reader every MPEG-TS

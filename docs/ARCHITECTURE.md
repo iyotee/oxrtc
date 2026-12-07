@@ -1480,6 +1480,22 @@ Two clocks bound a peer's time, besides the size caps:
   timer `axum::serve` does not install. ICE-TCP: a connection no session
   claims within 10 s is closed, then it lives as long as its session.
 
+**Connections that say nothing** (X01, D73). A client that connects and sends no
+byte has `FIRST_BYTE_TIMEOUT` (5 s) on the API and `first_byte_timeout` (5 s)
+on RTSP, not the 75 s and 60 s of a connection that has spoken; and when a
+listener is at its total, the oldest connection that has not sent a byte (and
+is at least a second old) is let go for the client that is waiting
+(`oxrtc_core::SilentLedger`: one entry a silent connection, removed at its
+first byte, so the ledger is bounded by the listener's own total and a
+connection that has spoken is never let go). A flood of silent connections
+from many addresses, each under its per-address bound, used to hold all 256
+slots of the API or RTSP server until their timeouts while the next client
+waited in the accept queue or was closed on accept. The same holds for WHEP
+sessions: at `max_sessions`, a session whose peer has never been heard from and
+is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A silent
+connection's socket is closed at once, without the two-step close of an answer
+(`linger.rs`): it has no answer to protect, and its slot is back for the client.
+
 A WebSocket of `/api/ws` is a connection of the API's bounds and has its own
 on top (D39): 128 sockets and 64 per address, 64 KiB per message, 50
 messages a second, a ping every 20 s and 60 s of silence at most; once

@@ -39,6 +39,7 @@ def attack_hold(spec: dict, ports: dict[str, int], scale: float, hooks) -> dict:
     seconds = max(3.0, float(spec["hold_s"]) * scale)
 
     async def main():
+        hostile.quiet_loop()
         first = []
 
         def ready(ms: float) -> None:
@@ -89,6 +90,7 @@ def attack_oversize(spec: dict, server, ports: dict[str, int], scale: float, hoo
     sources = hostile.sources(int(spec.get("sources", 1)))
 
     async def main():
+        hostile.quiet_loop()
         kind, args = oversized_request(what, size, server, ports, auth)
         hooks.ready(time.time() * 1000)
         results = []
@@ -137,6 +139,7 @@ def attack_burst(spec: dict, server, ports: dict[str, int], scale: float, hooks)
     sources = hostile.sources(int(spec.get("sources", 1)))
 
     async def main():
+        hostile.quiet_loop()
         if spec["kind"] == "burst_whep":
             url = urlsplit(server.whep_url(server.stream(1)))
             target = url.path + ("?" + url.query if url.query else "")
