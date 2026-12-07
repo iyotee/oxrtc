@@ -33,7 +33,11 @@ python bench/report.py bench/results/<session> --out bench/results/<session>/rep
 `--scenarios all` runs every file in `scenarios/`; `--reps` (6) and `--order`
 (`abba`, the contender order reversed every other repetition; `abab` keeps it)
 set the repetitions; `--duration 20` shortens every scenario (smoke
-runs only - never report a shortened run).
+runs only - never report a shortened run). `--first-rep N --last-rep M` runs a
+block of the repetitions in the order the whole session would have run them (a
+long session in blocks that each take the machine once; the blocks of one
+`--session` are read as one), and `--stop-after-errors N` ends a session after
+N runs in a row that are errors, so a broken set-up does not hold the machine.
 
 On a machine shared with other work (builds, test suites), a hook gives every run a
 quiet machine (`quiet.py`): `OXRTC_BENCH_HOOK`, or the first line of
@@ -61,6 +65,9 @@ python -m unittest discover -s bench/tests
 | `clients/hostile.py`, `hostile_wire.py`, `families/hostile.py`, `hostile_attacks.py` | X01's misbehaving clients: connections held or dripped a byte at a time, oversized requests (an HTTP header, an RTSP request, a WHEP offer, a WebSocket message of 1 MiB), bursts of valid openings (WHEP offers left unfinished, RTSP PLAYs that never read), from 127.0.0.2 and up, never from the normal viewer's 127.0.0.1; loopback only (a non-loopback host is refused), every count, size, rate and time capped. The driver runs the phases of the scenario file one after the other, each with a fresh normal viewer, and keeps the figures a phase gives (`family_rows_x01.py` turns them into rows) |
 | `clients/arrivals.py` | the arrival stamps of a reader's packets and the window of wall clock its rate is read in (see "How the measurements work") |
 | `clients/preload.py` | holds a stream open: the server's preload API, or an RTSP reader where there is none |
+| `family_run.py`, `families/*.py` | the family scenarios (H, M, J, O: a scenario file with `family: {kind: ...}`): the same camera side as the WebRTC rows, then one driver a kind (`hls`, `hls_cold`, `hls_readers`, `mse`, `mse_cold`, `mp4`, `mjpeg`, `snapshot`, `start`, `idle`, `swarm`) that runs its readers against the server under test and records what it saw in `record["family"]`; `family_rows.py` turns those into the tables' rows. A contender with no such output (MediaMTX: MSE, MP4, MJPEG, snapshots) has no run, its cells say why |
+| `clients/hls_probe.mjs`, `page_server.mjs` | hls.js 1.7.4 and dash.js 5.3.0 (`npm install` in `bench/clients`), a `<video src>` and go2rtc's own player page (read from the reference's clone, `OXRTC_GO2RTC_WWW`, never copied) in one headless browser, `channel: firefox` for Firefox: the picture shown is read by its frame code against the camera's clock (latency mean and P95, first picture, frames dropped, sound decoded, behind the live edge); every request goes through a same-origin proxy to the server under test, which adds the credential. A headless Chromium is shown to the servers with a headed browser's user agent (go2rtc takes `HeadlessChrome` for Safari and redirects `stream.mp4` to HLS) |
+| `clients/hls_readers.py`, `mjpeg_readers.py`, `rtsp_swarm.py`, `jpeg_probe.mjs` | plain readers with no browser: a hundred HLS sessions (cookies, retries as a player does), Motion JPEG readers, a thousand RTSP readers over TCP in one asyncio process (packets, gaps in the sequence numbers), and a page that fetches `frame.jpeg` and reads the picture's age from its frame code |
 | `scenarios/*.yaml` | one declarative file per scenario ID (format in `scenario.py`) |
 | `sample.py` | process-tree CPU, RSS, private bytes, threads and handles every second; background load before each run |
 | `run.py` | the interleaved runner; one raw JSON per run in `bench/results/<session>/` |
@@ -84,6 +91,7 @@ python -m unittest discover -s bench/tests
 | L02 | ready | warm first frame: preload held, a new viewer 20 times, GOP 69 |
 | L03 | ready | cold first frame: nothing held, 20 viewers with an 8 s gap |
 | W8 | ready | **a camera whose keyframes come late** (D70): one 1080p H.264 camera with a group of 160 pictures (6.4 s, the owner's XM cameras'), four viewers in one browser, and every keyframe held back 600 ms - `stall: {keyframe_ms: 600}`, through `cams/stall_proxy.py` for every contender - with the pictures behind it released in one burst, as the XM cameras deliver them: frames presented and dropped and freezes per viewer, and the latency a viewer pays for the stall. The owner's cameras are not opened |
+| W8T | ready | W8's camera watched through its H.264 transcode, as openIVR's live view watches an H.265 camera (D70): the camera's late keyframe is rarely a keyframe of the transcode, whose viewers are held for what is read from the camera |
 | R01 | ready | camera down 10 s then 60 s: time from its return to the next frame. The outage stops the camera's publisher (its FFmpeg ends) while the camera server stays up: a reader's session goes silent without an error, and a new DESCRIBE is answered `404` until a new publisher comes back. The recovery is the first NEW picture (`run.recovery_ms`): every viewer decodes the frame code, and a picture whose code was already shown (a frozen keyframe a server replays when the frozen browser asks for one) is not the camera back. `OXRTC_BENCH_LOG_LEVEL=debug` runs oxrtc with that `log.level`, to read a run's timeline (a diagnosis, never an acceptance run) |
 | R02 | ready | 10 cameras down together: reconnection storm |
 | R03 | needs-linux | one viewer behind netem; skipped off Linux |
@@ -93,6 +101,17 @@ python -m unittest discover -s bench/tests
 | RC4 | ready | real cameras, fan-out: ten viewers on each camera at once for two minutes |
 | RC5 | ready | **the real case** (the owner, 2026-11-19: two to five viewers, each on a device of its own): five browser processes started together, each showing openIVR's live grid - one 600 px tile per enabled camera, each a WHEP session on `camera_N` (the transcode with its sound) - while the recorder and its hold run as in RC1, for three minutes; RC1's rows per camera and over all, and B04 to B06's browser rows (first frame, frames presented, dropped, freezes per viewer). `OXRTC_BENCH_LIP_SYNC=0` is the live-mode session of the same rows (each mode against its peer, D30) |
 | S01 | ready | 24 h soak: RSS, handles, threads, delivery |
+| H01 | ready | HLS in a player (hls.js; dash.js for oxrtc's DASH): latency by frame code (mean, P95), first picture, frames dropped, the server's CPU and RSS, per variant: fMP4 (go2rtc `&mp4`, oxrtc Low-Latency, MediaMTX Low-Latency), MPEG-TS (go2rtc, oxrtc), DASH (oxrtc, information) |
+| H02 | ready | HLS cold first picture: twenty cameras nobody read, one hls.js player each in turn: mean, P95, slowest, readers without a picture |
+| H03 | ready | a hundred plain HLS readers of one camera: the server's CPU and RSS, readers served |
+| M01 | ready | go2rtc's own MSE player over `/api/ws`, four cameras (H.264 + A-law made FLAC, H.264 + Opus, H.265, H.264 + AAC): first picture cold and joining, latency, CPU. MediaMTX has no MSE |
+| M02 | ready | `stream.mp4` in a `<video>`: first picture cold and joining, latency, CPU |
+| M03 | ready | MSE cold first picture, twenty cameras (alternating FLAC and Opus), sixty starts a session: M01's six per case cannot tell a quarter of a second from a keyframe's luck |
+| J01 | ready | `stream.mjpeg` held by 1, 5 and 10 readers: the server's CPU and its FFmpeg's, first picture, pictures a second; a browser `<img>`'s latency |
+| J02 | ready | `frame.jpeg` twenty times on a held camera: the time and the picture's age by frame code; oxrtc's `start=next` judged against go2rtc's `frame.jpeg` (the same policy) |
+| O01 | ready | start-up to a 200 on the API and to the first RTSP DESCRIBE answered; the binary's size (information). Each port is tried with a 20 ms connect before it is asked: a refused connect on Windows takes 2 s |
+| O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |
+| O03 | ready | a thousand RTSP readers of one stream: CPU, RSS, packets delivered and lost, readers that could not play |
 | X01 | ready | misbehaving clients (stress rows, outside the D29 count): 2000 idle connections and 200 slow requests on each listener, 1 MiB requests (HTTP header, RTSP DESCRIBE and SETUP, WHEP offer, WebSocket message), 60 s bursts of valid WHEP offers and RTSP PLAYs, each with a normal viewer (headless Edge WHEP + an RTSP reader) that must still be served; the server tree's RSS, CPU, handles and threads before, during and after. The attacker is `clients/hostile.py` (127.0.0.2 and up, loopback only, every count, size, rate and time capped). oxrtc runs at its default limits for it (`options: default_limits`) |
 
 ## How the measurements work

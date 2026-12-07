@@ -258,6 +258,11 @@ async fn first_offer(
             Proof::Tracks if slot.offers(kind, wish) == Offer::Yes => return Some(index),
             // Declared, still starting: taken on its word, as before.
             Proof::Late if offer == Offer::Yes => return Some(index),
+            // A transcode that cannot say its codecs yet (`#audio=copy`, a
+            // template's `#raw`) and is the only candidate: FFmpeg probing a
+            // slow camera outlasts the probe deadline, and the subscription
+            // waits for it as for a declared one (D27).
+            Proof::Late if !fallback && slot.transcode_starting() => return Some(index),
             Proof::Tracks | Proof::Failed | Proof::Late => {}
         }
     }

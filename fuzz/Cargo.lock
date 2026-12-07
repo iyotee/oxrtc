@@ -1605,6 +1605,7 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-rawfmt",
  "oxrtc-rtsp-server",
+ "oxrtc-rtsp-tunnel",
  "oxrtc-webrtc",
 ]
 
@@ -1693,6 +1694,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-rtsp-tunnel"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

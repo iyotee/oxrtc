@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use oxrtc_core::{CancellationToken, PerIpPermit};
+use oxrtc_core::{CancellationToken, PerIpPermit, Unheard};
 use str0m::Input;
 use str0m::net::{DatagramRecv, Protocol, Receive};
 use tokio::sync::Notify;
@@ -73,6 +73,9 @@ pub(crate) struct Session {
     /// Cancelled once the session has let go of its stream, which is what a
     /// `DELETE` waits for.
     pub(crate) ended: CancellationToken,
+    /// What its consumer's place on the stream is held under until a packet
+    /// of its viewer comes.
+    unheard: Option<Unheard>,
     /// Datagrams handed to its `Rtc` to parse, taken or not.
     #[cfg(test)]
     pub(crate) offered: std::sync::atomic::AtomicUsize,
@@ -99,6 +102,7 @@ impl Session {
             remote_ufrag: None,
             trickled: AtomicUsize::new(0),
             ended: CancellationToken::new(),
+            unheard: None,
             #[cfg(test)]
             offered: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -109,6 +113,12 @@ impl Session {
     pub(crate) fn with_resource(mut self, resource: String, remote_ufrag: Option<String>) -> Self {
         self.resource = resource;
         self.remote_ufrag = remote_ufrag;
+        self
+    }
+
+    /// The session whose consumer is told when its viewer is first heard.
+    pub(crate) fn tells(mut self, unheard: Unheard) -> Self {
+        self.unheard = Some(unheard);
         self
     }
 
@@ -143,7 +153,11 @@ impl Session {
             return false;
         }
         peer.last_rx = now;
-        peer.heard = true;
+        if !std::mem::replace(&mut peer.heard, true)
+            && let Some(unheard) = &self.unheard
+        {
+            unheard.heard();
+        }
         // This runs on a receive loop every session shares: a panic in
         // str0m on one peer's datagram must end that session, not the loop.
         match std::panic::catch_unwind(AssertUnwindSafe(|| peer.rtc.handle_input(input))) {

@@ -56,6 +56,8 @@ pub(crate) struct Plan {
     rate_guess_at: Option<usize>,
     /// FFmpeg decodes and encodes ([`Plan::transcodes`]).
     transcodes: bool,
+    /// The stream whose pictures it encodes again ([`Plan::remakes`]).
+    remakes: Option<String>,
     /// The output is Motion JPEG on FFmpeg's standard output ([`Plan::pipes`]).
     pipe: bool,
 }
@@ -134,6 +136,13 @@ impl Plan {
     /// through FFmpeg, which keeps a camera's idle grace (D36).
     pub(crate) fn transcodes(&self) -> bool {
         self.transcodes
+    }
+
+    /// The stream of this server, read by name, whose pictures FFmpeg encodes
+    /// again (`ffmpeg:camera_1#video=h264`); `None` for a copy, a sound
+    /// alone, or an input given as a URL.
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.remakes.as_deref()
     }
 
     /// Whether the pictures come on FFmpeg's standard output, one JPEG after
@@ -252,6 +261,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     let transcodes =
         query.has("raw") || !filters.is_empty() || videos.iter().chain(&audios).any(|value| *value != "copy");
 
+    let encodes_pictures = videos.iter().any(|value| *value != "copy");
+    let remakes = (local && encodes_pictures && validate_name(spec.target()).is_ok()).then(|| spec.target().to_owned());
+
     // `rtsp://127.0.0.1:8554/x` names no user: the authority ends at the `/`.
     let relay_input = local.then(|| input_url.clone());
     let mut args = split(templates.get("global").unwrap_or_default())?;
@@ -294,6 +306,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         relay_input,
         rate_guess_at,
         transcodes,
+        remakes,
         pipe,
     })
 }
