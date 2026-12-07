@@ -52,12 +52,24 @@ impl Subscription {
         self.video_channel().and_then(Channel::picture_grid)
     }
 
+    /// How late the keyframes of the source its video comes from came, the
+    /// latest of them (W8, D70): those of its own pictures and, for a source
+    /// that encodes another stream's pictures ([`crate::SourceDriver::remakes`]),
+    /// those of that stream. Zero with no video, or with none late.
+    pub fn keyframe_lateness(&self) -> std::time::Duration {
+        let Some(route) = self.video_route() else { return std::time::Duration::ZERO };
+        let own = route.slot.channel.keyframe_lateness();
+        let remade = route.slot.remakes().and_then(|name| self.stream.sibling(name));
+        remade.map_or(own, |input| own.max(input.keyframe_lateness()))
+    }
+
+    fn video_route(&self) -> Option<&Route> {
+        self.routes.iter().find(|route| route.chosen.iter().any(|(kind, _)| *kind == MediaKind::Video))
+    }
+
     /// The channel of the source its video comes from.
     fn video_channel(&self) -> Option<&Channel> {
-        self.routes
-            .iter()
-            .find(|route| route.chosen.iter().any(|(kind, _)| *kind == MediaKind::Video))
-            .map(|route| &*route.slot.channel)
+        self.video_route().map(|route| &*route.slot.channel)
     }
 
     /// Handles the items already waiting, without waiting for more: what a

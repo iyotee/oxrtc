@@ -11,8 +11,9 @@
 //! once from the cached group of pictures (a picture as old as the camera's
 //! keyframe interval at most), or with [`Start::NextKeyframe`]
 //! (`frame.jpeg?start=next`) the first one published after the request, as
-//! go2rtc 1.9.15 takes every still: up to one group of pictures of waiting,
-//! [`NEXT_KEYFRAME_WAIT`] at most, then [`STILL_TIMEOUT`] to encode it.
+//! go2rtc 1.9.15 takes every still: up to one group of pictures of waiting.
+//! Either keyframe is waited for [`NEXT_KEYFRAME_WAIT`] at most (a source
+//! still starting has none yet), then [`STILL_TIMEOUT`] is given to encode it.
 
 use std::process::Stdio;
 use std::sync::Arc;
@@ -33,11 +34,11 @@ use crate::templates::Templates;
 
 /// Stills encoded at once.
 const MAX_CONCURRENT: usize = 2;
-/// Longest a still may take, from subscribing to the last byte of JPEG; for a
-/// still of the next keyframe, from that keyframe to the last byte.
+/// Longest a still may take to encode, from its keyframe to the last byte of
+/// JPEG.
 pub const STILL_TIMEOUT: Duration = Duration::from_secs(10);
-/// Longest a still of the next keyframe waits for it, from subscribing:
-/// `frame.mp4`'s wait for its keyframe, past the 28 s a subscription waits
+/// Longest a still waits for its keyframe, from subscribing: `frame.mp4`'s
+/// wait for its keyframe, past the 28 s a subscription waits
 /// for a source still starting (D27), and four groups of pictures of the
 /// owner's cameras (6.4 s).
 pub const NEXT_KEYFRAME_WAIT: Duration = Duration::from_secs(30);
@@ -55,11 +56,10 @@ pub enum StillError {
     /// The stream was closed before a keyframe arrived.
     #[error("stream closed")]
     Closed,
-    /// No keyframe, or no JPEG, within the time limit.
+    /// No JPEG within the time limit.
     #[error("no still within {0:?}")]
     Timeout(Duration),
-    /// No keyframe after the request within the time limit
-    /// ([`Start::NextKeyframe`]).
+    /// No keyframe within the time limit.
     #[error("no keyframe within {0:?}")]
     NoKeyframe(Duration),
     /// A video codec FFmpeg is not fed here.
@@ -109,28 +109,20 @@ impl Stills {
     /// A keyframe of the stream as a JPEG, shaped as `shape` asks: a side
     /// given alone keeps the aspect ratio. A Motion JPEG picture asked as it
     /// is comes as it is. `start` says which keyframe: the latest one, at
-    /// once when the source runs, within [`STILL_TIMEOUT`] in all; or the
-    /// first one after this call, within [`NEXT_KEYFRAME_WAIT`], then
-    /// encoded within [`STILL_TIMEOUT`].
+    /// once when the source runs, or the first one after this call. Either is
+    /// waited for [`NEXT_KEYFRAME_WAIT`] at most (a source still starting;
+    /// the subscription ends sooner when its sources fail), then encoded
+    /// within [`STILL_TIMEOUT`].
     pub async fn jpeg(&self, stream: Arc<Stream>, shape: Shape, start: Start) -> Result<Bytes, StillError> {
         if [shape.width, shape.height].into_iter().flatten().any(|side| side == 0 || side > MAX_WIDTH) {
             return Err(StillError::Width);
         }
-        let timed_out = |_| StillError::Timeout(STILL_TIMEOUT);
-        match start {
-            Start::Cached => tokio::time::timeout(STILL_TIMEOUT, async {
-                let picked = keyframe(&stream, start).await?;
-                self.make(picked, shape).await
-            })
+        let picked = tokio::time::timeout(NEXT_KEYFRAME_WAIT, keyframe(&stream, start))
             .await
-            .map_err(timed_out)?,
-            Start::NextKeyframe => {
-                let picked = tokio::time::timeout(NEXT_KEYFRAME_WAIT, keyframe(&stream, start))
-                    .await
-                    .map_err(|_| StillError::NoKeyframe(NEXT_KEYFRAME_WAIT))??;
-                tokio::time::timeout(STILL_TIMEOUT, self.make(picked, shape)).await.map_err(timed_out)?
-            }
-        }
+            .map_err(|_| StillError::NoKeyframe(NEXT_KEYFRAME_WAIT))??;
+        tokio::time::timeout(STILL_TIMEOUT, self.make(picked, shape))
+            .await
+            .map_err(|_| StillError::Timeout(STILL_TIMEOUT))?
     }
 
     async fn make(&self, picked: Picked, shape: Shape) -> Result<Bytes, StillError> {

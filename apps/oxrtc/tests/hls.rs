@@ -105,7 +105,8 @@ async fn ffmpeg_reads_both_hls_forms_of_a_camera_with_aac_sound() {
     let camera = FakeCamera::start_with_aac(&tools).await;
 
     // The file's bounds hold in the running server: two sessions from this
-    // address, the third refused as the limit says.
+    // address, a third query refused as the limit says, and a query a session
+    // already plays answered with it (D81).
     let tight = config(&tools, &camera, "hls:\n  max_sessions_per_ip: 2\n  idle_seconds: 1\n");
     let app = App::start(&parse(&tight).unwrap().0, None).await.unwrap();
     let api = app.addresses().api;
@@ -114,8 +115,10 @@ async fn ffmpeg_reads_both_hls_forms_of_a_camera_with_aac_sound() {
         assert_eq!(master.status, 200, "{query}: {}", master.text());
         assert!(master.text().contains(",mp4a.40.2\""), "{query}: the sound is in CODECS: {}", master.text());
     }
-    let third = get(api, "/api/stream.m3u8?src=aac").await;
+    let third = get(api, "/api/stream.m3u8?src=aac&n=3").await;
     assert_eq!((third.status, third.text().as_str()), (503, "too many hls sessions"), "hls.max_sessions_per_ip: 2");
+    let joined = get(api, "/api/stream.m3u8?src=aac").await;
+    assert_eq!(joined.status, 200, "a query already played opens no session: {}", joined.text());
     assert!(app.shutdown().await);
 
     let app = App::start(&parse(&config(&tools, &camera, "")).unwrap().0, None).await.unwrap();
