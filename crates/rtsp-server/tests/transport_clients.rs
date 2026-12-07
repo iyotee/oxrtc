@@ -19,6 +19,12 @@ use tokio::process::{Child, Command};
 const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
 const DEFAULT_MEDIAMTX: &str = "K:/LABS/CascadeProjects/bench-bin/mediamtx-v1.21.3/mediamtx.exe";
 
+/// What a three-second copy through a relay must hold: 75 pictures of the 25
+/// fps clip, less at most its one second between keyframes, which FFmpeg
+/// discards when the relay hands it the stream in the middle of it (measured
+/// through go2rtc 1.9.15: 76 pictures, or 52 to 57).
+const RELAYED_FRAMES: u64 = 50;
+
 /// A hub with stream "cam": four seconds of encoded test pattern, replayed.
 async fn clip_hub() -> Option<Arc<Hub>> {
     let ffmpeg = ffmpeg()?;
@@ -139,11 +145,11 @@ async fn go2rtc_pulls_a_stream_of_this_server() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         (frames, errors) = reading.await.unwrap();
-        if frames >= 60 {
+        if frames >= RELAYED_FRAMES {
             break;
         }
     }
-    assert!(frames >= 60, "only {frames} frames through go2rtc: {errors}");
+    assert!(frames >= RELAYED_FRAMES, "only {frames} frames through go2rtc: {errors}");
     assert!(ours, "go2rtc was never an RTSP consumer of the stream");
 }
 
@@ -173,11 +179,11 @@ async fn mediamtx_pulls(transport: &str) {
     let mut errors = String::new();
     for _ in 0..5 {
         (frames, errors) = copied_frames(&mediamtx.url("cam"), Some("tcp"), 3).await;
-        if frames >= 60 {
+        if frames >= RELAYED_FRAMES {
             break;
         }
     }
-    assert!(frames >= 60, "only {frames} frames through MediaMTX ({transport}): {errors}");
+    assert!(frames >= RELAYED_FRAMES, "only {frames} frames through MediaMTX ({transport}): {errors}");
     // `sourceOnDemand: false`: MediaMTX keeps its source with no reader left.
     assert!(is_read_over_rtsp(&hub), "MediaMTX is no RTSP consumer of the stream ({transport})");
 }
