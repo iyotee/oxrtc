@@ -48,12 +48,18 @@ def getter(fn, missing: str = "no figure"):
 
 
 def variant_getter(variant: str, fn):
-    """A figure of one HLS variant; a variant the server does not serve is "unsupported: <why>"."""
+    """A figure of one HLS variant; a variant the server does not serve is "unsupported: <why>", and one the player
+    never got a picture of has no figure at all (not even its CPU: it did no work), with the player's errors."""
 
     def get(run: dict):
         family = run.get("family") or {}
-        if run_error(run) is None and variant in (family.get("unsupported") or {}):
-            return None, f"unsupported: {family['unsupported'][variant]}"
+        if run_error(run) is None:
+            if variant in (family.get("unsupported") or {}):
+                return None, f"unsupported: {family['unsupported'][variant]}"
+            played = (family.get("variants") or {}).get(variant)
+            if played is not None and played.get("first_picture_ms") is None:
+                errors = sorted(set(played.get("errors") or []))
+                return None, "no picture" + (f": {', '.join(errors)}" if errors else "")
         return getter(lambda f, r: fn(f["variants"][variant]), f"no {variant} figure")(run)
 
     return get
