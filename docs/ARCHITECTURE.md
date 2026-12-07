@@ -1030,11 +1030,11 @@ file of one ADTS frame, of two TS packets).
 | Format | Told by (go2rtc `pkg/magic/producer.go` takes less) |
 |---|---|
 | MPEG-TS, strides 188, 192 (M2TS: sync at 4) and 204 | `0x47` again one stride on, three times (go2rtc: any stream whose first byte is the letter G, so an HTTP error page and `GET` are MPEG-TS) |
-| H.264 or H.265, Annex B | `00 00 01` or `00 00 00 01` (up to 8 zeros), then three NAL unit headers that are one codec's, or one parameter set (go2rtc: four bytes exactly at offset 0, a parameter set within 256 bytes, else "unsupported header"); an MPEG program stream (`00 00 01 BA`) is named, never taken |
+| H.264 or H.265, Annex B | `00 00 01` or `00 00 00 01` (up to 8 zeros), then a parameter set (whatever follows it) or three NAL unit headers that are one codec's (go2rtc: four bytes exactly at offset 0 and an SPS or a VPS as the first unit, else "unsupported header"); an MPEG program stream (`00 00 01 BA`) is named, never taken |
 | ADTS | `FF F1` or `FF F9` and three headers whose lengths chain with the same fixed fields (go2rtc: two bytes) |
 | WAV, Y4M, FLV | `RIFF....WAVE`, `YUV4MPEG2` and a space or a line end, `FLV` version 1 with the reserved flag bits clear and a header length of 9 |
-| Motion JPEG | `FF D8 FF` and a marker a picture opens with; or the same behind junk within 4096 bytes whose first segment ends where the next marker begins (go2rtc: the first `FF D8 FF DB`, however it came) |
-| multipart JPEG | `--boundary` (a name with a letter, no space), a line end and a `Content-` header line |
+| Motion JPEG | `FF D8 FF` (up to 8 fill bytes) and a marker a picture opens with; or the same behind junk within 4096 bytes whose first segment ends where the next marker begins (go2rtc: the first `FF D8 FF DB`, however it came) |
+| multipart JPEG | `--boundary` (a name with a letter, no space first; up to 4 line-end bytes before it, up to two more delimiter lines after it), then header lines until a `Content-` one, or none and a picture, within 1024 bytes |
 | raw PCM (`pcmu`, `pcma`, `l16/rate/channels`) | never: by hint only |
 
 What is named and refused at once, from its signature (`identify`): an HTTP
@@ -1050,7 +1050,8 @@ A `RawReader` takes bytes in pieces of any size (`push`, then `finish`) and
 appends `Unit`s: `Tracks` (when known, again when they change), `Frame`,
 `Discontinuity` and `Note` (a resync, a dropped unit: counted). It says what
 it holds (`held`, which the pump keeps the peak of) and how its frames are
-dated (`Dating::Arrival` for a bare bitstream; `Dating::Stream`: `received`
+dated (`Dating::Arrival` for a bare bitstream, dated again by a paced pump as
+it publishes a frame it may have held back; `Dating::Stream`: `received`
 follows the stream's own clock, from the first frame, never later than now, so
 sound and picture keep the offset they were made with whatever bursts the
 network delivered them in). `Registry` maps a format family to a factory
@@ -1076,7 +1077,7 @@ peak held, the format) are what `GET /api/streams` reports.
 | File | What |
 |---|---|
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
-| `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs` | the rules and the verdict; `sniff_tests.rs` |
+| `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
@@ -1490,6 +1491,22 @@ Two clocks bound a peer's time, besides the size caps:
   `/api/preload`). hyper's own `header_read_timeout` is not used: it needs a
   timer `axum::serve` does not install. ICE-TCP: a connection no session
   claims within 10 s is closed, then it lives as long as its session.
+
+**Connections that say nothing** (X01, D73). A client that connects and sends no
+byte has `FIRST_BYTE_TIMEOUT` (5 s) on the API and `first_byte_timeout` (5 s)
+on RTSP, not the 75 s and 60 s of a connection that has spoken; and when a
+listener is at its total, the oldest connection that has not sent a byte (and
+is at least a second old) is let go for the client that is waiting
+(`oxrtc_core::SilentLedger`: one entry a silent connection, removed at its
+first byte, so the ledger is bounded by the listener's own total and a
+connection that has spoken is never let go). A flood of silent connections
+from many addresses, each under its per-address bound, used to hold all 256
+slots of the API or RTSP server until their timeouts while the next client
+waited in the accept queue or was closed on accept. The same holds for WHEP
+sessions: at `max_sessions`, a session whose peer has never been heard from and
+is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A silent
+connection's socket is closed at once, without the two-step close of an answer
+(`linger.rs`): it has no answer to protect, and its slot is back for the client.
 
 A WebSocket of `/api/ws` is a connection of the API's bounds and has its own
 on top (D39): 128 sockets and 64 per address, 64 KiB per message, 50

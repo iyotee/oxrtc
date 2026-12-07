@@ -45,6 +45,18 @@ async def connect(host: str, port: int, source: str, timeout: float = STEP_TIMEO
     return await asyncio.wait_for(asyncio.open_connection(loopback(host), port, local_addr=(source, 0)), timeout)
 
 
+def quiet_loop() -> None:
+    """A connection reset while a socket is closing is what these clients provoke, not an error to print: the running
+    loop keeps its handler for everything else."""
+
+    def handler(loop: asyncio.AbstractEventLoop, context: dict) -> None:
+        if isinstance(context.get("exception"), OSError):
+            return
+        loop.default_exception_handler(context)
+
+    asyncio.get_running_loop().set_exception_handler(handler)
+
+
 def error_name(err: BaseException) -> str:
     if isinstance(err, asyncio.TimeoutError):
         return "timeout"
