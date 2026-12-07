@@ -1291,7 +1291,9 @@ peer, user, age, whether the registry added the source). `GET /api/streams`
 lists the source as a producer named by the client's protocol and, in
 `sources[]`, with `state: "publishing"` and a `publisher` object; a source the
 registry added is `derived`, so a client that sets the stream again from its
-listing leaves it out.
+listing leaves it out. The web interface counts it as live (`OX.live`) and
+colours it as a running source (`tests/web_ui_states.rs` holds the pages to
+the core's list of states).
 
 **Bounds.** `IngestConfig::max_publishers` (64) over every protocol,
 `max_per_address` (16) by the `PerIpLimit` of every listener, `max_streams` of
