@@ -114,7 +114,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | R02 | 10 | 10 | all cameras drop together: reconnection storm |
 | R03 | 1 | 1 slow WebRTC viewer (netem 2 % loss, 300 ms) | the other viewers unaffected |
 | S01 | 10 | 10 | 24 h soak: RSS, FDs, tasks, frames dropped |
-| X01 | - | hostile | malformed RTSP, SDP floods, connection floods: survives, bounded |
+| X01 | 1 H.264 | 1 WebRTC + 1 RTSP reader on 127.0.0.1, started with each phase; the misbehaving clients on 127.0.0.2 and up | a load and limits test on loopback, against the bench's own instance of each server: idle and slow connections, 1 MiB requests, bursts of sessions left unfinished; whether the normal viewer and reader are still served, and the server tree's memory, CPU, handles and threads (`bench/scenarios/X01.yaml`) |
 | H01 | 1 H.264 + AAC, a keyframe a second | hls.js 1.7.4 (dash.js 5.3.0 for oxrtc's DASH) in headless Edge, per variant (fMP4 Low-Latency, MPEG-TS, DASH) | HLS latency by frame code (mean, P95), first picture, frames dropped, the server tree's CPU and RSS - go2rtc `&mp4`, MediaMTX Low-Latency HLS, oxrtc |
 | H02 | 20 H.264 + AAC cameras, none read before | one hls.js player a camera, one after the other, each started a second plus a spread of one group after the last | the HLS first picture of a cold camera: mean, P95, slowest, readers without a picture |
 | H03 | 1 H.264 + AAC | 100 plain HLS readers (no browser; a session each) | server tree CPU and RSS, readers served, segments and megabytes each read |
@@ -229,6 +229,51 @@ B07 gives MediaMTX openIVR's layout (`camera_N_src` native, `camera_N_rec` an FF
 with Opus on demand, `camera_N` an FFmpeg H.264 1080p with Opus, the substream), so its
 column is no longer "cannot express the layout". The session folders of this lane are
 `p1-*-2026-12-01`; the figures are in the lane's report and in ROADMAP.md.
+
+## X01, misbehaving clients (2026-12-02 and 2026-12-07)
+
+A load and limits test on loopback, each server alone, at its default limits. "Served"
+means that the normal viewer (a headless Edge on WHEP) and the RTSP reader started
+during the phase both got their pictures or packets: at least 0.8 of the baseline's
+pace and, for the viewer, never 2.5 s without a picture. Memory is the server tree's
+largest growth during the phase and, where it matters, what stayed after it.
+
+One run of oxrtc before D73 (0.3.0 at a042684, built with the GNU toolchain while MSVC
+was gone from the PC), one after (`main` at bcd4150, MSVC release, session
+`x01-after2`, under the machine's bench lock), two runs each of go2rtc 1.9.15 and
+MediaMTX 1.21.3 (2026-12-02).
+
+| Phase | oxrtc before | oxrtc after | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|---|---|
+| 2000 silent HTTP connections, one address | served | served | served | served |
+| the same, 16 addresses | **viewer refused** (384 connections held 30 s) | served | served | served |
+| 2000 silent RTSP connections, one address | served | served | served | served, all 2000 kept 30 s |
+| the same, 16 addresses | **reader refused** | served | served | all 2000 kept 30 s; **viewer lost in one run** (first picture 10.8 s) |
+| 2000 silent ICE-TCP connections | served | served | served, kept 30 s | no such listener in the bench's configuration |
+| life of a silent connection (API, RTSP) | 75 s, 60 s | 5 s, 5 s | 5 s, 5 s | 8 to 10 s, over 100 s |
+| 200 requests sent a byte every 3 s | cut at 10 s | cut at 10 s | cut at 5 s | HTTP cut at 10 s, RTSP held the whole 40 s |
+| 1 MiB requests, 10 of each kind | all refused, +3 to +4 MiB | all refused, +3 to +4 MiB | HTTP, RTSP and WHEP ones taken; the offers +49 MiB, 49 to 81 MiB kept; the WebSocket message unanswered | RTSP and WHEP refused, HTTP unanswered, +0 to +10 MiB (no WebSocket) |
+| 600 WHEP offers never completed (10 a second), one address | **viewer refused**; 64 sessions | served; 64 sessions, 536 refused, +7 MiB | all 600 taken, +350 MiB kept; served in the second run (1) | served in the first run; **viewer and reader lost in the second** (582 offers unanswered) |
+| the same, 16 addresses | **both refused**; 128 sessions | served; all 600 answered, an unfinished session giving its place to the next, +11 MiB (10 still held 12 s after), 8 % of a core | all 600 taken, +155 MiB kept, 43 % of a core; served in the second run (1) | served in the first run (238 % of a core); **both lost in the second** (565 unanswered) |
+| 600 RTSP sessions that play and never read, one address | **both refused** | served; 66 taken, +91 MiB, given back | all 600 taken; served in the second run (1) | served |
+| the same, 16 addresses | **both refused** | served; 68 taken, +97 MiB, given back | all 600 taken; served in the second run (1) | served |
+
+(1) In go2rtc's first run the viewer is missing from all four bursts because the
+browser probe wrote no output; that reads as a fault of the harness on that run, not of
+go2rtc, and is not counted against it.
+
+No server stopped or ceased to answer its API in any phase. Single gaps of 0.7 to 1 s
+between two pictures appear in some of oxrtc's phases, the baseline included.
+
+A first run after D73 (49bb101) still lost one row, the RTSP reader under offers from 16
+addresses: the unfinished sessions held every one of the stream's 64 consumer places and
+only RTSP readers could be asked to give one up. 3d3be0d lets such a session's place go
+too; the table's "after" column is the run with it.
+
+Not covered: clients that complete their handshake (ICE, or RTSP that reads) from many
+addresses are ordinary consumers to every one of the three servers, and only the
+configured limits and authentication bound them. These are single runs, so the rows say
+what happened, not how often.
 
 ## The rule (D29, 2026-11-17)
 
