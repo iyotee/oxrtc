@@ -91,8 +91,8 @@ for a browser that reads only it (D59).
   source (`/api/webrtc`, `/api/preload`, the media routes' head), `408`
   past it. A request's head must arrive within 10 s of its first byte; a
   connection silent for 75 s is closed.
-- **Connections**: 256 at once, `api.max_connections_per_ip` (128) from one
-  address.
+- **Connections**: `api.max_connections` (256) at once,
+  `api.max_connections_per_ip` (128) from one address.
 - **Query**: at most 64 parameters (`400`).
 - **What changes the server** answers only as the file's `api.allow_*` keys
   allow, `403` naming the key otherwise. No route can turn one on.

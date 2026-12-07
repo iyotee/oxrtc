@@ -99,7 +99,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `api.allow_exit` | `false` | `POST /api/exit` answers (D48) |
 | `api.reported_version` | `go2rtc` | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API version with the release as build metadata (`1.9.15+oxrtc.0.2.0`), which go2rtc's clients check; `oxrtc`, the release alone (`0.2.0`), as before; `oxrtc_version` has the release either way (D48) |
 | `api.web_ui` | `true` | (**oxrtc only**, M5 F8, D50) serves the web interface (`/`, go2rtc's page names and `/ui/`); `false` leaves every page out (`404`), the API unchanged. go2rtc serves its own pages always (`static_dir` replaces them) |
+| `api.max_connections` | 256 | API connections held at once, every address together (D83) |
 | `api.max_connections_per_ip` | 128 | API connections one address keeps open (D9) |
+| `rtsp.max_connections` | 256 | RTSP connections held at once, every address together (D83) |
 | `rtsp.max_connections_per_ip` | 128 | RTSP connections one address holds (D9) |
 | `rtsp.local_auth` | `true` | whether a reader on loopback must give `rtsp.username`/`rtsp.password` too; `false` lets loopback in unchecked, as go2rtc does (D24) |
 | `webrtc.max_sessions` | 64 | WHEP sessions at once, every caller together (D9) |

@@ -125,6 +125,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
     RtspServerConfig {
         listen,
         trusted_proxies: config.rtsp.trusted_proxies.clone(),
+        max_connections: config.rtsp.max_connections.unwrap_or(defaults.max_connections),
         max_connections_per_ip: config.rtsp.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         // Both halves or none: the configuration refused anything else.
         auth: match (&config.rtsp.username, &config.rtsp.password) {
@@ -214,6 +215,7 @@ fn hub_limits(config: &Config) -> Limits {
 fn serve_limits(config: &Config) -> ServeLimits {
     let defaults = ServeLimits::default();
     ServeLimits {
+        max_connections: config.api.max_connections.unwrap_or(defaults.max_connections),
         max_connections_per_ip: config.api.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         ..defaults
     }

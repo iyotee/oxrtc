@@ -181,8 +181,10 @@ impl<L: Source> Bounded<L> {
     pub(crate) fn new(inner: L, limits: ServeLimits, exempt: TrustedProxies, cancel: CancellationToken) -> Self {
         Self {
             inner,
-            permits: Arc::new(Semaphore::new(limits.max_connections.max(1))),
-            max: limits.max_connections.max(1),
+            // A configured total (`api.max_connections`) above what a
+            // semaphore holds is the most it holds, never a panic.
+            permits: Arc::new(Semaphore::new(limits.max_connections.clamp(1, Semaphore::MAX_PERMITS))),
+            max: limits.max_connections.clamp(1, Semaphore::MAX_PERMITS),
             full: Refusals::new(),
             per_ip: PerIpLimit::new(limits.max_connections_per_ip),
             exempt,
