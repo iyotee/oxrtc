@@ -2,3 +2,4 @@
 *.mp4 binary
 *.h264 binary
 *.pcap binary
+*.bin binary
