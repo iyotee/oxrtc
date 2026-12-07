@@ -280,6 +280,9 @@ pub(crate) async fn run(
     // server CPU 1.2 and 2.1 % of a core against 1.7 and 2.4 driven, 0.7 and
     // 1.1 unpaced, on a machine 70 to 100 % busy).
     let (mut rtc_next, mut for_sound): (Option<Instant>, bool) = (None, false);
+    // Fires when the stream is full and gives this session's place away: only
+    // while no packet of its viewer has come (X01).
+    let evicted = subscription.as_ref().map(Subscription::eviction).unwrap_or_default();
     let reason: String = loop {
         let (step, last_rx) = {
             let mut peer = session.peer();
@@ -327,6 +330,7 @@ pub(crate) async fn run(
         tokio::select! {
             biased;
             () = session.cancel.cancelled() => break "cancelled".into(),
+            () = evicted.cancelled() => break "its place on the stream was given to a newcomer".into(),
             () = session.wake.notified() => {}
             () = tokio::time::sleep_until(wake_at) => for_sound = sound_first,
             event = next_event(&mut subscription), if sender.connected.is_some() => match event {

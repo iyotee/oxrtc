@@ -1521,9 +1521,12 @@ from many addresses, each under its per-address bound, used to hold all 256
 slots of the API or RTSP server until their timeouts while the next client
 waited in the accept queue or was closed on accept. The same holds for WHEP
 sessions: at `max_sessions`, a session whose peer has never been heard from and
-is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A silent
-connection's socket is closed at once, without the two-step close of an answer
-(`linger.rs`): it has no answer to protect, and its slot is back for the client.
+is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A stream
+at `max_consumers_per_stream` gives away such a session's consumer place too, to
+any newcomer, and else the oldest RTSP reader of the address that holds the most
+places (`oxrtc_core::eviction`). A silent connection's socket is closed at once,
+without the two-step close of an answer (`linger.rs`): it has no answer to
+protect, and its slot is back for the client.
 
 A WebSocket of `/api/ws` is a connection of the API's bounds and has its own
 on top (D39): 128 sockets and 64 per address, 64 KiB per message, 50
