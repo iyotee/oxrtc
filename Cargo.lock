@@ -1649,6 +1649,7 @@ dependencies = [
  "futures-util",
  "oxrtc-core",
  "proptest",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
