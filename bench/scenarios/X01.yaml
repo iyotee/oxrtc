@@ -20,7 +20,7 @@ cameras:
 family:
   kind: hostile
   calibrate: []
-  options: {default_limits: true}
+  options: {default_limits: true, allow_ips: "127.0.0.0/8"}
   viewer_s: 15
   viewer_delay_s: 4
   pause_s: 4

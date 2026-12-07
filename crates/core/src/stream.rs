@@ -42,6 +42,11 @@ pub struct ConsumerTag {
     /// stream, Home Assistant's `ffmpeg:<camera>#audio=opus`), so a transcode
     /// reads the stream's other sources and never itself or another such.
     pub feeds_transcode: bool,
+    /// Whether a stream that is at its consumer cap may let this consumer go
+    /// for a newcomer from an address that holds fewer ([`Self::evictable`]):
+    /// a reader that can stop reading without the stream knowing (an RTSP
+    /// client), and ends when its [`crate::Subscription::evicted`] fires.
+    pub evictable: bool,
 }
 
 /// Where a new consumer's media starts.
@@ -110,7 +115,17 @@ impl ConsumerTag {
             start: Start::Cached,
             pooled: false,
             feeds_transcode: false,
+            evictable: false,
         }
+    }
+
+    /// The same, a consumer that ends on [`crate::Subscription::evicted`] and may be let go when the stream is at
+    /// `max_consumers_per_stream` and a newcomer's address holds fewer consumers than the address that holds the
+    /// most of them (X01: sixty-four RTSP readers that never read, from one address, held every place of the
+    /// stream, and the next viewer and reader were refused).
+    pub fn evictable(mut self) -> Self {
+        self.evictable = true;
+        self
     }
 
     /// The same, feeding an `ffmpeg:` transcode ([`Self::feeds_transcode`]).
@@ -168,6 +183,46 @@ struct ConsumerEntry {
     tag: ConsumerTag,
     stats: Arc<ConsumerStats>,
     talk: Option<Arc<TalkInfo>>,
+    /// Cancelled when the stream lets this consumer go for a newcomer.
+    evict: CancellationToken,
+}
+
+/// The address of a consumer's `remote` ("ip:port" or "[ip]:port"), without its port.
+fn host_of(remote: &str) -> String {
+    remote.parse::<std::net::SocketAddr>().map_or_else(|_| remote.to_owned(), |addr| addr.ip().to_string())
+}
+
+/// Lets go of one evictable consumer for a newcomer `tag`, when the address that holds the most consumers of the
+/// stream holds more than the newcomer's address will (the newcomer counted): the oldest evictable consumer of
+/// that address. False when there is none (every address is within its share, or nothing may be let go): the
+/// stream is full for this newcomer.
+fn evict_for(consumers: &mut Vec<ConsumerEntry>, tag: &ConsumerTag) -> bool {
+    let mut per_host: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for consumer in consumers.iter() {
+        if let Some(remote) = &consumer.tag.remote {
+            *per_host.entry(host_of(remote)).or_default() += 1;
+        }
+    }
+    let mine = tag.remote.as_deref().map_or(0, |remote| per_host.get(&host_of(remote)).copied().unwrap_or(0));
+    let held = |host: &String| per_host.get(host).copied().unwrap_or(0);
+    let heaviest = consumers
+        .iter()
+        .filter(|c| c.tag.evictable)
+        .filter_map(|c| c.tag.remote.as_deref().map(host_of))
+        .max_by(|a, b| held(a).cmp(&held(b)).then_with(|| a.cmp(b)));
+    let Some(host) = heaviest else { return false };
+    if held(&host) <= mine + 1 {
+        return false;
+    }
+    let Some(index) = consumers
+        .iter()
+        .position(|c| c.tag.evictable && c.tag.remote.as_deref().map(host_of).as_deref() == Some(host.as_str()))
+    else {
+        return false;
+    };
+    let victim = consumers.remove(index);
+    victim.evict.cancel();
+    true
 }
 
 /// One source of a stream: run by its driver, or an alias read through the
@@ -213,6 +268,8 @@ pub(crate) struct Registration {
     stream: Arc<Stream>,
     pub(crate) id: u64,
     pub(crate) stats: Arc<ConsumerStats>,
+    /// Cancelled when the stream lets this consumer go.
+    pub(crate) evicted: CancellationToken,
 }
 
 impl Drop for Registration {
@@ -364,14 +421,15 @@ impl Stream {
 
     fn register(self: &Arc<Self>, tag: ConsumerTag) -> Result<Registration, SubscribeError> {
         let mut consumers = self.consumers_lock();
-        if consumers.len() >= self.limits.max_consumers_per_stream {
+        if consumers.len() >= self.limits.max_consumers_per_stream && !evict_for(&mut consumers, &tag) {
             return Err(SubscribeError::TooManyConsumers);
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
         let stats = Arc::new(ConsumerStats::default());
-        consumers.push(ConsumerEntry { id, tag, stats: stats.clone(), talk: None });
+        let evicted = CancellationToken::new();
+        consumers.push(ConsumerEntry { id, tag, stats: stats.clone(), talk: None, evict: evicted.clone() });
         drop(consumers);
-        Ok(Registration { stream: self.clone(), id, stats })
+        Ok(Registration { stream: self.clone(), id, stats, evicted })
     }
 
     /// Lists a talk line as a consumer. It is not counted against
@@ -380,8 +438,15 @@ impl Stream {
     pub(crate) fn register_talk(self: &Arc<Self>, tag: ConsumerTag, info: Arc<TalkInfo>) -> Registration {
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
         let stats = info.input_stats.clone();
-        self.consumers_lock().push(ConsumerEntry { id, tag, stats: stats.clone(), talk: Some(info) });
-        Registration { stream: self.clone(), id, stats }
+        let evicted = CancellationToken::new();
+        self.consumers_lock().push(ConsumerEntry {
+            id,
+            tag,
+            stats: stats.clone(),
+            talk: Some(info),
+            evict: evicted.clone(),
+        });
+        Registration { stream: self.clone(), id, stats, evicted }
     }
 
     /// Subscribes to the media `want` asks for. For each wanted kind, the first

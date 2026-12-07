@@ -5976,6 +5976,63 @@ Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
 
+## D73 - A listener that is full lets go of what has said nothing, and a stream of what has stalled (2026-12-02)
+
+X01 (the bench's misbehaving clients, `bench/clients/hostile.py`, `bench/scenarios/X01.yaml`) ran 2000 idle
+connections, 200 requests a byte every 3 s, 1 MiB requests and 60 s bursts of valid openings against go2rtc
+1.9.15, MediaMTX 1.21.3 and oxrtc 0.3.0 (a normal Edge viewer and an RTSP reader started with each, the attacker on
+127.0.0.2 and up: one address, or sixteen; oxrtc at its default limits).
+
+**What go2rtc and MediaMTX do** (measured on the reference binaries, loopback, one run each, the same machine):
+neither bounds connections, sessions or readers, and both kept serving the viewer in nearly every phase. go2rtc
+let a connection that sent nothing go after about 5 s (HTTP, RTSP; 30 s for its ICE-TCP port) and kept all 2000
+while they lived (+31 MiB of RSS); it took every 1 MiB request (an HTTP header 200, a 1 MiB RTSP header 200, a
+WHEP offer 201 and +48 MiB of RSS, kept: +49 to +81 MiB after) and 600 WHEP offers in a minute (+350 MiB of RSS,
+kept: 354 MiB). MediaMTX let a silent HTTP connection go after about 10 s and an RTSP one never (2000 held for
+the whole 30 s, +44 to +53 MiB kept), cut no slow RTSP request in 40 s, answered a 1 MiB header 302, closed 1 MiB
+RTSP requests, answered a WHEP offer of 1 MiB 404; under 600 offers in a minute its WHEP listener stopped
+answering in one of two runs (582 offers without an answer, the viewer lost). The price of serving everyone is
+memory that grows with the attack and stays.
+
+**What oxrtc did before this decision.** Everything bounded and cheap (+4 MiB for 2000 idle connections, every
+1 MiB request refused at once: 431, 413, 413, 413, 401, WebSocket close 1008, +0 to +1 MiB kept), and a second
+fault the others did not have: its bounds were taken by a flood that stays under them. Sixteen addresses holding
+sixteen silent connections each held all 256 slots of the API for the 30 s of the attack and Edge's WHEP offer
+never got in; the same on the RTSP server (the reader was closed at accept); sixty-four WHEP offers whose peers never
+sent a packet held every session for their 30 s idle time and the viewer was refused (`too many sessions`);
+sixty-four RTSP readers that PLAY and never read held every consumer place of the stream and the viewer and the
+reader were refused (503). And a connection that sent nothing lived 75 s (API) or 60 s (RTSP): go2rtc's 5 s was
+better, MediaMTX's HTTP 10 s too.
+
+**What oxrtc does now.**
+
+1. A connection has 5 s to send its first byte (`FIRST_BYTE_TIMEOUT`, `RtspServerConfig::first_byte_timeout`),
+   then its 75 s / 60 s. Not configuration keys (as the 10 s head deadlines).
+2. `oxrtc_core::SilentLedger` lists the connections that have not sent a byte, oldest first. The API's listener now
+   accepts a connection first and then waits for a place: while it waits, the oldest silent connection (a second
+   old at least) is let go, again every 250 ms. The RTSP accept loop does the same once, then waits 1 s for the
+   place. A silent connection is closed at once, without `linger.rs`'s two-step close (it has no answer to
+   protect). The log line "connection limit reached, new connections wait" is now written when a client waits (it was
+   written whenever the last place was taken).
+3. WHEP: at `max_sessions`, a new offer takes the place of the oldest session whose peer has never been heard from
+   and which is 2 s old (`UNHEARD_MIN_AGE`); a heard session is never given away, and an address at its own bound is
+   refused whatever the others hold.
+4. A stream at `max_consumers_per_stream`: an RTSP reader is `evictable`; a newcomer whose address holds fewer
+   places than the address that holds the most of them (its own counted) takes the oldest RTSP reader of that
+   address, which ends on `Subscription::eviction`. Viewers and every other consumer are never let go, an address
+   at the top is refused (a flood from one address cannot churn its own readers).
+
+**Why this is the same or better.** go2rtc and MediaMTX serve the viewer by having no bound: their memory is the
+cost. oxrtc keeps its bounds and now serves the viewer inside them: the places a flood of silent or stalled clients
+holds go to the client that speaks, in at most one eviction interval (250 ms; 1 s for RTSP). What it cannot do is
+distinguish a flood that never stops from legitimate load when every place is held by clients that DO speak or
+read: those are never let go (that is the bound).
+
+**Not done.** ICE-TCP's 10 s claim time is not shortened (X01: 32 held for 10 s per address, then none; go2rtc's
+30 s); a total of 64 WHEP sessions can still be held by peers that were heard once (a real handshake); the
+RTSP writer's 60 s stall time (a reader whose socket is blocked) is not shortened: a paused reader of 5 s must
+lose nothing (`paused_reader.rs`).
+
 ## D75 - The public MPEG-TS demuxer: three strides, a sync believed after five packets, and nothing corrupt ever delivered (2026-12-02)
 
 F14 (TSDMX1): `crates/mpegts` gains `Demuxer`, the one reader every MPEG-TS
@@ -6097,6 +6154,58 @@ Changes if: the owner moves the cap or the 300 ms; the viewers' browser does
 not honour `playout-delay` (only headless Edge was measured: one that ignores
 it keeps the freeze); a camera is found whose stall is not at its keyframes.
 
+## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
+
+P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
+each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
+
+**What the memory is.** FFmpeg keeps decoded pictures (4.5 MiB each at 2304x1296) between
+its decoder, its filter graph and its encoder, and keeps the buffers once they were
+allocated. They are allocated when the input runs ahead of x264: at the resume after a
+cut (nothing moves while FFmpeg is stopped), or at any time on a machine too busy to keep
+up. Read from a file, an unpaced decode and encode holds 167-169 MiB where a paced one
+(`-re`) holds 103. The growth happens once: a second cut adds nothing. It is not a
+timestamp discontinuity (a build that closed the step in the RTP times read the same).
+go2rtc's FFmpeg is fed a burst when it starts and holds as much from then on.
+
+**Measured on the real path** (2026-12-06, release MSVC builds, FFmpeg 8.0.1, a go2rtc
+camera server, one H.265 2304x1296 camera at 100/7 warm, one H.264 transcode read over
+RTSP, its FFmpeg suspended 8 s twice, 3 runs a variant alternated, the machine at 100 %
+from other builds in every run; working set / private MiB of the transcode's FFmpeg at
+the end):
+
+| Variant | Runs (working set) | Private |
+|---|---|---|
+| oxrtc `origin/main` | 186, 186, 186, then 186, 186, 177 in a second session | 205-214 |
+| the decoder given `-threads 1` by the input template | 181, 178 (a third run did not start) | 205-209 |
+| `-threads 2` | 185, 172, 186 | 200-213 |
+| backlog handed back at 4 times its pace, outbox of 128 KiB | 186, 187, 179 | 206-215 |
+| both, one decoder thread | 185, 177, 177 (first session: 176, 177, 185) | 204-213 |
+| go2rtc 1.9.15 | 159, 147, 178 | 243-274 |
+
+No variant is outside the spread of the unchanged build. oxrtc's private bytes are the
+lower in every run.
+
+**Decision.** No change to the 2 s queue, the outbox, the pacing or the flags. The two
+builds of the levers (pacing of the backlog after a cut with a short outbox for live
+readers, and a decoder thread count sized by the picture) are not merged: code with no
+measured effect, and a decoder held to one or two threads is a risk on a small board for
+a large picture (D49's two x264 threads fell behind on 3840x2160 at 25). MediaMTX and
+go2rtc set no decoder thread count and have no age bound on this queue. A longer queue
+before a cut was not run on the real path because the pipe measurement answers it: the
+same FFmpeg fed through a pipe, its input held back and then released at once, grows by
+26 MiB for 1 s held and by 66 MiB for 2, 3 and 6 s alike, so a longer queue hands over a
+longer backlog and the same pictures are allocated (and B03's latency would pay for it).
+
+**What stays lost.** B03's and B07's FFmpeg working set rows. An operator who wants to
+try writes the count in `ffmpeg.rtsp`. Changes if: FFmpeg gains a bound on the frames
+queued between its stages, or a measurement on a quiet machine separates a variant from
+the unchanged build. A note for it: one earlier set of single runs (2026-12-02, noisy)
+read the transcode's CPU at 0.56-0.67 of a core with FFmpeg's default decoder threads
+against 0.30-0.40 with one to four; the runs above could not confirm it (their CPU time
+follows what the busy machine let them decode).
+
 ## D80 - A client publishes into a stream: one registry in the core, a source of its own for each client, the newcomer replaces the publisher and its readers go on (2026-12-06)
 
 F13P1, the first step of publishing by any client; RTSP's `ANNOUNCE` (F13P2),
@@ -6144,3 +6253,75 @@ Better: readers survive a replacement, the publisher count is bounded, and the
 server is closed until the file opens it. Not here: the keys and the RTSP side
 (F13P2), users and permissions (F20), a grace period for a publisher that
 reconnects (F13P3).
+
+## D82 - RTSP tunnels: one codec crate on bytes, both WebSocket subprotocols, and the QuickTime tunnel's halves joined in either order from one address (2026-12-06)
+
+F13 (F13T1): `crates/rtsp-tunnel` holds the two tunnels RTSP is carried in, for
+the client (F13T2) and the server (F13T3). What the references do, measured on
+the binaries of the bench on 2026-12-06 with `scripts/capture_tunnels.py` (a
+recording proxy and raw probes on the loopback):
+
+- MediaMTX 1.21.3 takes both tunnels on its RTSP port. WebSocket: only a
+  request offering exactly `Sec-WebSocket-Protocol: rtsp.onvif.org` is
+  upgraded (none, `binary`, `rtsp.onvif.org, binary`, another name, version 8,
+  `POST`: `400`); the `101` names no protocol; an `Origin` of another site is
+  accepted. After the upgrade a ping is answered, a close echoed, an unmasked
+  frame closed with 1002 `bad MASK`, a fragmented message with a ping inside
+  it read, two requests in one frame both answered; a text frame got no answer.
+  Its client (`rtsp+ws://`) sends `GET /` whatever the URL's path, offering
+  `rtsp.onvif.org`.
+- MediaMTX's HTTP tunnel: a `GET` without `Accept:
+  application/x-rtsp-tunnelled` is `400`; a `POST` joins only a `GET` from the
+  same IP address that came before it; a lone `GET` is given up after about
+  5 s; an `Origin` and a cookie of 300 characters are accepted. Its client
+  sends `X-Sessioncookie` of 32 hex digits and `Content-Length: 30000`.
+- go2rtc 1.9.15 serves neither (its RTSP port is silent to an HTTP request).
+  As a client it speaks WebSocket only: it offers `binary`, so MediaMTX
+  refuses it (`wrong status: 400`), it checks only the status and
+  `Sec-WebSocket-Accept`, and its reader knows binary frames alone: a
+  continuation, a ping or a close ends the connection.
+- FFmpeg 8.0.1 `-rtsp_transport http`: a cookie of 16 hex digits,
+  `Content-Length: 32767`, each request base64-encoded on its own, so `=`
+  padding stands in the middle of the body (gortsplib does the same).
+
+**Decision.**
+
+1. *Our own frame codec, not tokio-tungstenite's.* tungstenite's frame reader
+   and writer work on a `Read`/`Write` socket it owns; the tunnel is a byte
+   stream under retina's connection hook and under the RTSP server's reader,
+   with its own frame and message bounds and with data handed on as it
+   arrives. The codec is a few hundred lines, tested on RFC 6455's examples
+   and fuzzed. `/api/ws` stays on tokio-tungstenite, behind hyper's upgrade.
+2. *Dependencies*: `sha1` (0.10, for `Sec-WebSocket-Accept`) and `base64`,
+   both already in the lock; no new package. Randomness (upgrade key, cookie,
+   masking keys) and the time are the caller's.
+3. *Subprotocols*: the server takes `rtsp.onvif.org` (preferred), `binary`, or
+   a request offering none, and names the one it took; a request offering only
+   others is refused. go2rtc's client can therefore pull from a server built on
+   this (F13T3), which it
+   cannot from MediaMTX.
+4. *What is written*: whole binary messages of one frame, 64 KiB at most, so
+   that go2rtc's reader understands them. What is read: fragments, pings and
+   text messages too, a frame up to 64 KiB and a message up to 256 KiB.
+5. *The upgrade's answer* is checked as go2rtc checks it (status and accept
+   value), since MediaMTX echoes no protocol.
+6. *HTTP tunnel*: the cookie header makes a request a tunnel's (`Accept` and
+   `Content-Type` not required; a browser cannot send that header across
+   origins without asking first); 1 to 128 visible characters. The halves are
+   joined in either order, from one address only, as MediaMTX; a second `GET`
+   or `POST` of a waiting cookie is refused and the first keeps its place; 256
+   halves in all, 8 per address, 10 s to meet.
+7. *`Origin`* is reported by both readers; refusing it is the server's step
+   (F13T3, `rtsp.ws_origins`).
+
+**Why the same or better.** Same: every client and server the references work
+with is read from its captured bytes (`tests/captures.rs`), and FFmpeg, go2rtc
+and MediaMTX reach `SETUP` against these codecs on the loopback
+(`tests/peers.rs`). Better: both
+subprotocol names (MediaMTX refuses `binary`, go2rtc's), text and fragmented
+messages read where go2rtc ends the connection, either order of the HTTP
+halves, and every buffer and table bounded with a test that hits the bound.
+
+Changes if: a camera is found that needs a fragmented message from us, a
+protocol name besides the two, or its two HTTP halves from two addresses (a
+proxy farm).
