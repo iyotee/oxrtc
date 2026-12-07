@@ -6073,4 +6073,4 @@ override switch, go2rtc's empty stream, the publisher listed as a producer.
 Better: readers survive a replacement, the publisher count is bounded, and the
 server is closed until the file opens it. Not here: the keys and the RTSP side
 (F13P2), users and permissions (F20), a grace period for a publisher that
-reconnects (F13P3).
+reconnects (F13P5).
