@@ -6326,7 +6326,8 @@ it keeps the freeze); a camera is found whose stall is not at its keyframes.
 
 ## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
 
-P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+P3 FFMEM (its measurements were taken on a machine at 100 %: D84 has the quiet ones).
+The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
 cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
 each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
 
@@ -6572,3 +6573,44 @@ references allow. Better: a default installation stays bounded.
 Changes if: a deployment shows the default total refusing real readers (a
 site with more than a hundred cameras recorded and watched at once).
 
+## D84 - A transcode's decoder keeps FFmpeg's default threads: one thread saves memory on a calm machine and loses pictures on a saturated one (2026-12-07)
+
+P3 FFMEM, after D79, whose real-path runs were all made on a machine at 100 %.
+
+**On a quiet machine the decoder's thread count is the lever.** FFmpeg 8.0.1 reading
+the bench's 2304x1296 H.265 camera from a file, 3 rounds a variant (2 for B03's),
+working set of the process in MiB, paced (`-re`) and unpaced ("burst": the input ahead of x264, as
+at a cached group of pictures or after a cut):
+
+| Arguments | B07's scaled transcode, paced / burst | B03's, paced / burst |
+|---|---|---|
+| oxrtc's | 101 / 151 | 108 / 173 |
+| go2rtc's (x264's threads left to it) | 111 / 134 | 111 / 177 |
+| oxrtc's with `-filter_threads 1` | 100 / 131 | 108 / 173 |
+| oxrtc's with the decoder at `-threads 1` | 100 / 100 | 107 / 150 |
+
+The pictures are the same byte for byte (`framemd5`, no frame differs). On B07
+through templates, one run a variant, the machine at 75 %: tree RSS 1475 MiB as
+built, 1449 with `-filter_threads 1`, **1130** with the one-thread decoder (FFmpeg
+1386, 1361, 1040; go2rtc 1439 and 1339 in two runs at 85-90 %).
+
+**On a saturated machine it costs pictures.** The change built (the decoder given
+one thread per 4 Mpixel of the camera's picture, on more than four CPUs), B07 before
+and after, 3 runs each alternated, another program of the PC taking it to 92-97 %:
+
+| B07, means of 3 | as built | one decoder thread |
+|---|---|---|
+| FFmpeg RSS (MiB) | 1169 | 1239 |
+| Pictures presented a second | 13.6 | 12.7 |
+| Pictures dropped | 23 | 74 |
+| Latency (ms) | 5169 | 4245 |
+
+**Decision.** Not merged: a gateway on a loaded board must not show fewer pictures
+to hold less memory, and the calm figures are single runs of the template, not of
+the built change. `-filter_threads 1` is left out as well: its gain is within one
+run's spread on the real path, and a 2304x1296 picture generated and scaled on a
+loaded machine fell from 196 to 69 pictures a second with it. go2rtc and MediaMTX set neither. An
+operator with CPU to spare writes `-threads 1` in `ffmpeg.rtsp`. Changes if: B07
+and B03, before and after, alternated on a quiet machine, win the memory rows and
+lose no other, with a saturated run that loses no picture (a count chosen by the
+machine's load at the start would be one way).
