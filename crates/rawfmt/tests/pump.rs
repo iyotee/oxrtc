@@ -248,6 +248,22 @@ async fn a_file_served_at_once_plays_at_its_own_speed_when_paced_and_a_live_sour
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_frame_held_back_by_pacing_is_dated_when_it_leaves_not_when_it_was_read() {
+    // One read that holds 4 s of media: its last frames wait 3 s in the pump.
+    let spec = PumpSpec { format: Some(Format::H264), pacing: Some(Duration::from_secs(1)), ..PumpSpec::default() };
+    let pump = Pump::new(registry(Stub::new));
+    let factory = Arc::new(Factory::default());
+    factory.add("file", pump, spec, serve(vec![vec![9u8; 100 * 100]], false));
+    let hub = new_hub(factory);
+    let mut sub = subscribe(&hub, "file").await;
+    for k in 0..100 {
+        let (frame, now) = next_frame(&mut sub).await;
+        let age = now.saturating_duration_since(frame.received);
+        assert!(age <= Duration::from_millis(5), "frame {k} says it was received {age:?} before it was published");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn dating_from_the_stream_keeps_an_offset_and_never_puts_a_frame_in_the_future() {
     let chunks: Vec<Vec<u8>> = (0..50).map(|_| vec![9u8; 100]).collect();
     let spec = PumpSpec { format: Some(Format::H264), ..PumpSpec::default() };
