@@ -5814,8 +5814,8 @@ tcp://127.0.0.1:PORT`, then `GET /api/stream.mp4?src=t`):
   the MP4 route.
 
 Read in the source (`producer.go`): Annex B only as exactly `00 00 00 01`
-at offset 0 (no three-byte start code), then a parameter set within 256
-bytes or the error; `FF F1` and `FF F9` are ADTS from two bytes; FLV on three letters; any first byte `0x47` is
+at offset 0 (no three-byte start code), with an SPS or a VPS as the first
+unit or the error (256 bytes are peeked); `FF F1` and `FF F9` are ADTS from two bytes; FLV on three letters; any first byte `0x47` is
 MPEG-TS; a JPEG behind junk only as `FF D8 FF DB` within 4096 bytes.
 
 **Decision.**
@@ -5873,6 +5873,25 @@ that sends nothing recognisable gets an error at 1 s, not a hang; a banner or
 an error page is never taken for MPEG-TS nor echoed; three-byte start codes,
 M2TS and 204-byte packets are told where go2rtc reads only 188; and a verdict
 that cannot flip is what a fuzz target can state and hold.
+
+**Inputs go2rtc reads that the first rules refused** (measured on 1.9.15,
+2026-12-06, each served on a TCP socket of ours; all are now told):
+
+| Input | go2rtc 1.9.15 | The rule |
+|---|---|---|
+| a multipart part whose first header is not `Content-` (`X-Timestamp:` first) | reads it | the part's header lines are read until a `Content-` one, in a head of 1024 bytes at most |
+| a boundary line sent twice | reads it | up to two delimiter lines after the first |
+| a JPEG with a fill byte (`FF`) before its first marker | reads it | up to 8 fill bytes (ITU T.81 B.1.1.2) |
+| an SPS followed by a NAL unit type outside the table (14, an SVC prefix) | reads it | a parameter set first decides alone |
+
+A boundary with a space inside it, which RFC 2046 allows and go2rtc takes
+with any line that begins `--`, is taken too (not a space first: that is a
+line of prose).
+
+Two go2rtc refuses (HTTP 500) are told too: line ends before the first
+boundary (RFC 2046 allows them; told as multipart, so the reader keeps each
+part's length, where the junk rule would have taken the first picture only as
+a bare JPEG stream) and a part with no header at all, followed by a picture.
 
 **Proof** is in the commit that brought this record and in ROADMAP's F14
 line (RAWF1): unit tests on every format and on twelve false positives, cut at
