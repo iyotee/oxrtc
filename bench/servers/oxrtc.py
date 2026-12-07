@@ -12,6 +12,7 @@ full length); the runs found and fixed four oxrtc defects, see the commits.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 
@@ -58,6 +59,12 @@ NATIVE_AUDIO_ENV = "OXRTC_BENCH_NATIVE_AUDIO"
 # oxrtc's default (D11), to weigh what each costs a transcode. An experiment;
 # unset, the default.
 RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
+
+
+# `OXRTC_BENCH_FFMPEG_TEMPLATES='{"h264": "...", "rtsp": "..."}'` runs oxrtc with those
+# `ffmpeg:` templates (P3 FFMEM: a decoder's `-threads`, the encoder's, one at a time).
+# An experiment; unset, the defaults.
+FFMPEG_TEMPLATES_ENV = "OXRTC_BENCH_FFMPEG_TEMPLATES"
 
 
 class Oxrtc(Go2rtc):
@@ -108,6 +115,8 @@ class Oxrtc(Go2rtc):
             config.setdefault("ffmpeg", {})["native_audio"] = False
         if os.environ.get(RTSP_INPUT_ENV):
             config.setdefault("ffmpeg", {})["rtsp"] = os.environ[RTSP_INPUT_ENV]
+        if os.environ.get(FFMPEG_TEMPLATES_ENV):
+            config.setdefault("ffmpeg", {}).update(json.loads(os.environ[FFMPEG_TEMPLATES_ENV]))
         return config
 
     def version(self) -> str | None:

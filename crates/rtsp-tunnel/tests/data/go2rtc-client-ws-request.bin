@@ -1,0 +1,10 @@
+GET /rtsp-over-websocket HTTP/1.1
+Host: 127.0.0.1:60352
+User-Agent: Go-http-client/1.1
+Connection: Upgrade
+Sec-Websocket-Key: aYAahPCMuF/gSteno+AXzA==
+Sec-Websocket-Protocol: binary
+Sec-Websocket-Version: 13
+Upgrade: websocket
+Accept-Encoding: gzip
+
