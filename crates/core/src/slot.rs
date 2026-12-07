@@ -173,6 +173,18 @@ impl Slot {
         failed(&self.state.borrow())
     }
 
+    /// Whether it is a transcode ([`SourceDriver::transcodes`]) still on its
+    /// way: no failed attempt.
+    pub(crate) fn transcode_starting(&self) -> bool {
+        self.driver.transcodes() && !self.has_failed()
+    }
+
+    /// Whether it is a transcode that declares no codecs: what it carries is
+    /// known only from its tracks, which it publishes all at once.
+    pub(crate) fn undeclared_transcode(&self) -> bool {
+        self.driver.transcodes() && self.driver.declared().is_none()
+    }
+
     /// The source's speaker, when its driver has one.
     pub(crate) fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
         self.driver.talker()

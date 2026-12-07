@@ -100,6 +100,12 @@ impl Route {
                 tracks.iter().position(|t| t.kind == *kind && wish.accepts(t.codec)).map(|i| (*kind, i))
             })
             .collect();
+        // A transcode taken before it could say its codecs (`select.rs`, D27)
+        // was asked for every medium wanted: a medium none of its tracks
+        // carries is not waited for, as when it is chosen on its tracks.
+        if !self.chosen.is_empty() && self.slot.undeclared_transcode() {
+            self.kinds.retain(|(kind, _)| self.chosen.iter().any(|(k, _)| k == kind));
+        }
         self.tracks = Some(tracks);
         self.need_keyframe = true;
     }
