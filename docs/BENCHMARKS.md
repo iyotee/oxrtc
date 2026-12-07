@@ -326,14 +326,35 @@ viewers, each in a browser process of its own, on openIVR's live grid (W6).
 Every protocol added by M5 to M10 enters the bench with its own scenarios,
 against whichever reference speaks it, before the milestone closes:
 
-| Family | Scenarios (to write with the feature) | Against |
+| Family | Scenarios | Against |
 |---|---|---|
-| H | HLS and Low-Latency HLS: glass-to-glass latency, first frame, CPU and memory per reader, 100 readers | MediaMTX (LL-HLS), go2rtc (HLS) |
-| M | MSE and MP4 over HTTP: first frame, latency, CPU | go2rtc |
-| J | MJPEG and snapshots: `frame.jpeg` time, MJPEG stream CPU | go2rtc |
-| P | Publishing: RTMP, WHIP and SRT ingest to a WebRTC and an RTSP reader (latency, CPU) | both |
-| D | Recording to disk: CPU, memory, bytes written against bytes received | MediaMTX |
-| O | The process itself: start-up time, binary size, memory with 0, 10 and 100 idle streams, 1,000 RTSP readers of one stream | both |
+| H | HLS and Low-Latency HLS: glass-to-glass latency, first frame, CPU and memory per reader, 100 readers (H01, H02, H03) | MediaMTX (LL-HLS), go2rtc (HLS) |
+| M | MSE and MP4 over HTTP: first frame, latency, CPU (M01, M02, M03) | go2rtc |
+| J | MJPEG and snapshots: `frame.jpeg` time, MJPEG stream CPU (J01, J02) | go2rtc |
+| P | Publishing: RTMP, WHIP and SRT ingest to a WebRTC and an RTSP reader (latency, CPU); to write with the feature | both |
+| D | Recording to disk: CPU, memory, bytes written against bytes received; to write with the feature | MediaMTX |
+| O | The process itself: start-up time, binary size, memory with 0, 10 and 100 idle streams, 1,000 RTSP readers of one stream (O01, O02, O03) | both |
+
+The family scenarios (a scenario file with `family: {kind: ...}`, driven by
+`bench/family_run.py`; their clients and what each records are in
+[bench/README.md](../bench/README.md)):
+
+| ID | What it does |
+|---|---|
+| H01 | one 720p H.264 + AAC camera nobody else reads, played 30 s a variant in headless Edge: Low-Latency fMP4 (go2rtc `&mp4`, oxrtc, MediaMTX; hls.js 1.7.4), MPEG-TS (go2rtc, oxrtc), DASH (oxrtc with dash.js 5.3.0, an information row). Latency by frame code (mean, P95, the first 8 s left out), first picture, frames dropped, the server tree's CPU and RSS |
+| H02 | twenty cameras nobody has read, one hls.js player each in turn: the cold first picture (mean, P95, slowest) and the readers without one |
+| H03 | a hundred plain HLS readers of one camera for 30 s: the server tree's CPU and RSS, the readers served |
+| M01 | go2rtc's own MSE player over `/api/ws` on four cameras (H.264 + A-law made FLAC, H.264 + Opus, H.265, H.264 + AAC): first picture cold and joining, latency, frames dropped, CPU and RSS |
+| M02 | `stream.mp4` in a `<video>`: the same figures |
+| M03 | M01's cold start sixty times a session (twenty cameras a run, FLAC and Opus), since six starts a case cannot tell a quarter of a second from a keyframe's luck |
+| J01 | `stream.mjpeg` held by 1, 5 and 10 readers of an H.264 camera: CPU of the server and of its FFmpeg, first picture, pictures a second, a browser `<img>`'s latency |
+| J02 | `frame.jpeg` twenty times on a held camera: the time and the picture's age by its frame code; oxrtc's `start=next` as a second variant |
+| O01 | five starts: to a 200 of the API and to the first RTSP DESCRIBE answered; the binary's size as information |
+| O02 | the resident memory of an idle server with 0, 10 and 100 configured streams |
+| O03 | a thousand RTSP readers of one stream for 30 s: CPU, RSS, packets delivered and lost, readers that could not play |
+
+MediaMTX has no MSE, no progressive MP4 of a live stream, no Motion JPEG
+output and no snapshot route: M, J rows have go2rtc and oxrtc only.
 
 The other servers of the field ([PARITY.md](PARITY.md), "The field") join a
 session when they run on the bench's machine and the owner has agreed to the
