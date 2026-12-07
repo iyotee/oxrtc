@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, PerIpLimit, PerIpPermit, Refusals};
+use oxrtc_core::{CancellationToken, PerIpLimit, PerIpPermit, Refusals, SilentEntry, SilentLedger};
 use oxrtc_net::TlsAcceptor;
 use oxrtc_net::proxy_protocol::{self, Header};
 use tokio::net::{TcpListener, TcpStream};
@@ -23,7 +23,13 @@ pub(crate) struct Limits {
     /// TLS handshakes and PROXY headers that failed, warned about once per
     /// interval.
     pub(crate) failed: Refusals,
+    /// The connections that have sent nothing yet: a server that is full lets
+    /// the oldest go for a client that is waiting (X01).
+    pub(crate) silent: SilentLedger,
 }
+
+/// How long a client waits for the place of a silent connection that was let go.
+const EVICTION_WAIT: Duration = Duration::from_secs(1);
 
 /// Accepts on `listener` (TLS first when `acceptor` is given) until `cancel`
 /// fires.
@@ -51,19 +57,36 @@ pub(crate) async fn accept_loop(
                 continue;
             }
         };
-        let Ok(permit) = limits.total.clone().try_acquire_owned() else {
-            // Like the per-address refusals: one warning per interval
-            // with a count, so a connect flood cannot flood the log too.
-            if let Some(refused) = limits.full.refused() {
-                tracing::warn!(
-                    %peer,
-                    limit = shared.config.max_connections,
-                    refused,
-                    "rtsp: connection limit reached, closing"
-                );
+        let permit = match limits.total.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // Full: a connection that has said nothing for a second gives
+                // its place to this one (the client that speaks is served
+                // where a flood of silent ones would lock it out).
+                let freed = if limits.silent.evict_oldest() {
+                    tokio::time::timeout(EVICTION_WAIT, limits.total.clone().acquire_owned())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                } else {
+                    None
+                };
+                let Some(permit) = freed else {
+                    // Like the per-address refusals: one warning per interval
+                    // with a count, so a connect flood cannot flood the log too.
+                    if let Some(refused) = limits.full.refused() {
+                        tracing::warn!(
+                            %peer,
+                            limit = shared.config.max_connections,
+                            refused,
+                            "rtsp: connection limit reached, closing"
+                        );
+                    }
+                    drop(socket);
+                    continue;
+                };
+                permit
             }
-            drop(socket);
-            continue;
         };
         // A trusted proxy is counted in the total alone: its clients are
         // counted one by one, once its header names them.
@@ -80,8 +103,9 @@ pub(crate) async fn accept_loop(
         let _ = socket.set_nodelay(true);
         let (acceptor, shared, limits) = (acceptor.clone(), shared.clone(), limits.clone());
         let token = cancel.child_token();
+        let silent = limits.silent.enter();
         tracker.spawn(async move {
-            serve(socket, peer, acceptor, early, shared, limits, token).await;
+            serve(socket, peer, acceptor, early, shared, limits, token, silent).await;
             drop(permit);
         });
     }
@@ -105,6 +129,7 @@ fn take_address(limits: &Limits, peer: SocketAddr) -> Option<PerIpPermit> {
 /// One accepted connection: its client (the proxy's header names it, for a
 /// trusted proxy), the TLS handshake of RTSPS, then RTSP. `early` is the
 /// slot of the peer's address, taken at accept for a peer that is no proxy.
+#[allow(clippy::too_many_arguments)]
 async fn serve(
     mut socket: TcpStream,
     peer: SocketAddr,
@@ -113,12 +138,17 @@ async fn serve(
     shared: Arc<Shared>,
     limits: Arc<Limits>,
     token: CancellationToken,
+    silent: SilentEntry,
 ) {
     let mut client = peer;
     let mut address = early;
     let local = socket.local_addr().unwrap_or(peer);
     if address.is_none() {
-        match proxy_protocol::read_header(&mut socket, shared.config.proxy_header_timeout).await {
+        let read = tokio::select! {
+            read = proxy_protocol::read_header(&mut socket, shared.config.proxy_header_timeout) => read,
+            () = silent.evicted() => return,
+        };
+        match read {
             Ok(Header::Proxied(named)) => client = named,
             Ok(Header::Local) => {}
             Err(error) => {
@@ -134,11 +164,14 @@ async fn serve(
         }
     }
     match acceptor {
-        None => conn::serve(socket, PeerInfo::tcp(client, local), shared, token).await,
+        None => conn::serve(socket, PeerInfo::tcp(client, local), shared, token, silent).await,
         Some(acceptor) => {
-            let handshake = tokio::time::timeout(shared.config.tls_handshake_timeout, acceptor.accept(socket)).await;
+            let handshake = tokio::select! {
+                handshake = tokio::time::timeout(shared.config.tls_handshake_timeout, acceptor.accept(socket)) => handshake,
+                () = silent.evicted() => return,
+            };
             match handshake {
-                Ok(Ok(secured)) => conn::serve(secured, PeerInfo::tls(client, local), shared, token).await,
+                Ok(Ok(secured)) => conn::serve(secured, PeerInfo::tls(client, local), shared, token, silent).await,
                 Ok(Err(error)) => failed(&limits, client, &error.to_string()),
                 Err(_) => failed(&limits, client, "the handshake took too long"),
             }

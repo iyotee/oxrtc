@@ -26,6 +26,7 @@ oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
+oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -277,6 +278,27 @@ bench = false
 [[bin]]
 name = "transport_header"
 path = "fuzz_targets/transport_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_frames"
+path = "fuzz_targets/ws_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_tunnel_head"
+path = "fuzz_targets/http_tunnel_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base64_stream"
+path = "fuzz_targets/base64_stream.rs"
 test = false
 doc = false
 bench = false

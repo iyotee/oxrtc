@@ -50,7 +50,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals};
+use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals, SilentLedger};
 use oxrtc_net::{ServerTls, TrustedProxies};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -65,6 +65,13 @@ pub use transport::LowerTransport;
 /// that one address never takes every slot, while the NVR alone on loopback
 /// keeps room for the readers and transcoders of about 16 cameras (D9).
 pub const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 128;
+
+/// Default [`RtspServerConfig::first_byte_timeout`]: a connection that connects and says nothing is
+/// let go after this long (go2rtc: about five seconds; X01).
+pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Default [`RtspServerConfig::silent_min_age`].
+pub const DEFAULT_SILENT_MIN_AGE: Duration = Duration::from_secs(1);
 
 /// How long [`RtspServer::run`] waits for its connections after cancellation.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -91,6 +98,13 @@ pub struct RtspServerConfig {
     /// restarts at every byte; this one does not, so a peer trickling a
     /// request cannot hold its connection until the size limit.
     pub request_timeout: Duration,
+    /// A connection that has sent nothing at all this long after it was accepted is
+    /// closed ([`DEFAULT_FIRST_BYTE_TIMEOUT`]); after its first byte it has
+    /// `session_timeout`.
+    pub first_byte_timeout: Duration,
+    /// How old a connection that has sent nothing is before a server that is full
+    /// lets it go for a client that is waiting ([`DEFAULT_SILENT_MIN_AGE`]).
+    pub silent_min_age: Duration,
     /// Largest request accepted, headers and body together. A bigger one closes
     /// the connection.
     pub max_request_bytes: usize,
@@ -144,6 +158,8 @@ impl Default for RtspServerConfig {
             setup_play_timeout: Duration::from_secs(5),
             session_timeout: Duration::from_secs(60),
             request_timeout: Duration::from_secs(10),
+            first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
+            silent_min_age: DEFAULT_SILENT_MIN_AGE,
             max_request_bytes: 64 * 1024,
             auth: None,
             transcode_timeout: Duration::from_secs(5),
@@ -231,6 +247,7 @@ impl RtspServer {
             per_ip: PerIpLimit::new(shared.config.max_connections_per_ip),
             full: Refusals::new(),
             failed: Refusals::new(),
+            silent: SilentLedger::new(shared.config.silent_min_age),
         });
         let tracker = TaskTracker::new();
         let plain = accept::accept_loop(listener, None, shared.clone(), limits.clone(), cancel.clone(), &tracker);
