@@ -28,6 +28,7 @@ mod channel;
 pub mod derived;
 pub mod driver;
 pub mod error;
+pub mod eviction;
 pub mod frame;
 pub mod h264_transcode;
 pub mod h265;
@@ -76,6 +77,7 @@ pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret
 pub use channel::ProducerSink;
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
+pub use eviction::Unheard;
 pub use frame::Frame;
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
