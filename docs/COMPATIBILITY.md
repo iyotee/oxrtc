@@ -222,7 +222,7 @@ took the answer with it.
   budget: 10 s or 32 MiB for an RTSP reader, 2 s or 8 MiB otherwise, by
   default: `rtsp.queue_*` and `webrtc.queue_*`), and each stream a
   `sources` list with **every** source in order, running or not: `url`
-  (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`),
+  (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`),
   `error` (why the last attempt failed, redacted, until a run delivers media
   again), `failures`, `last_frame_age_ms`, `frames`, `bytes`, `rejected`,
   `demand`. go2rtc shows a source that keeps failing as nothing at all. An
@@ -232,7 +232,12 @@ took the answer with it.
   JPEG transcode of a stream with no JPEG (`ffmpeg:<stream>#video=mjpeg`,
   D46), listed after the stream's own while it exists - carries
   `derived: true` (M5 F8 review): a client that sets the stream again from
-  its listing leaves it out, as the web interface's editor does.
+  its listing leaves it out, as the web interface's editor does. The
+  `publisher:` source of a stream a client publishes into (D80) is
+  `publishing` and carries `publisher` (`protocol`, `remote_addr`, `user`,
+  `age_ms`); the one added for a client carries `derived: true` too. go2rtc
+  lists a publisher as one more producer; so does oxrtc, `format_name` the
+  protocol.
 - A relay is not a consumer of the stream it reads: go2rtc lists its loopback
   RTSP session as an `rtsp` consumer of the upstream, oxrtc lists nothing
   there (openIVR reads the upstream's `producers` and its own stream's
@@ -1310,9 +1315,16 @@ waited for 1.5 s more, one that took 4 s not at all). A relay URL written in a s
 (`ffmpeg:rtsp://127.0.0.1:8554/x#video=...`) is read as go2rtc reads it,
 with FFmpeg's guess.
 
-Two things a client written against FFmpeg should know; both are FFmpeg's,
+Three things a client written against FFmpeg should know; all are FFmpeg's,
 the same in front of go2rtc:
 
+- **FFmpeg 7.1 copies no AAC read over RTSP** unless it is told
+  `-copyinkf:a`. It marks none of those packets as a keyframe, a stream copy
+  waits for one, and the output carries the picture with no sound (or nothing,
+  for sound alone) while FFmpeg exits 0. Measured on 2026-12-06 with Debian
+  13's 7.1.5, from go2rtc 1.9.15's RTSP server as from oxrtc's: `-t 5 -c copy`
+  wrote 111 video packets and no audio, with `-copyinkf:a` 126 and 76. FFmpeg
+  6.1 and 8.0 copy it as it is, and so does `stream.aac` read by 7.1.
 - **`frame=` of `-progress` with `-c copy`** is not printed by FFmpeg 6.1 (it
   counts encoded pictures only there; 7.1 and 8.0 count copied packets too).
   A reader that counts frames that way reads none with 6.1 from any server.

@@ -23,7 +23,9 @@
 ```
 
 Ingress crates implement `SourceFactory`/`SourceDriver` and publish frames into
-a `ProducerSink`. Egress crates `subscribe` to a `Stream` and receive `Event`s.
+a `ProducerSink`; a client that dials this server and publishes (RTSP
+`ANNOUNCE`, RTMP, WHIP, SRT) gets a sink of its own through the core's ingest
+registry ("Ingest" below). Egress crates `subscribe` to a `Stream` and receive `Event`s.
 Neither side knows the other; the core is the only meeting point. A relay
 (`stream:`, or a loopback URL of our own RTSP port) is not ingress: it is an
 alias the core resolves when a consumer subscribes (below).
@@ -61,6 +63,15 @@ a public incremental demuxer (bytes in, programs, streams and PES out) that SRT,
 HLS as a source and every MPEG-TS reader share. The `AudioSpecificConfig` both
 writers read is parsed once, in the core (`crates/core/src/aac.rs`: the MP4
 writer's `esds` and codec string, the TS writer's ADTS headers).
+
+`crates/rawfmt` (`oxrtc-rawfmt`, F14, RAWF1) is a sixth: raw byte streams as
+sources (a TCP socket, an HTTP body, a pipe, a file, an ingest), with no
+sockets of its own: a pure sniffer, the `RawReader` contract, a `Registry` of
+readers by format and the `Pump` that turns any `AsyncRead` into tracks and
+frames on the core's `ProducerSink`. It depends on the core and on tokio's
+`io-util` only; `oxrtc-http-client` and the sources of the other F14 steps
+depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
+("Raw byte streams" below).
 
 ## The core (`crates/core`)
 
@@ -992,6 +1003,73 @@ FLAC decodes to FFmpeg's own A-law samples; B-frames keep their presentation
 times) and in headless Edge's MSE (`tests/browser/mse.mjs`, by hand; the
 crate's README).
 
+## Raw byte streams (`crates/rawfmt`)
+
+A raw source is a byte stream whose format nobody told, or somebody did
+(`#format=`). `sniff(&[u8]) -> Sniff` is pure: `NeedMore(n)` (the input must
+reach `n` bytes, more than it has and at most 64 KiB, before the verdict can
+move), `Is(Format, skip)` (the format, and the junk to drop before the reader
+takes the input) or `Not`. **A verdict never changes with more bytes**: the
+rules run in order, each answering yes, no, "refused" or "more first", and a
+unit test cuts every format at every byte to hold it. `sniff_at_end` is the
+same when the input ended: what waited for more decides with what there is (a
+file of one ADTS frame, of two TS packets).
+
+| Format | Told by (go2rtc `pkg/magic/producer.go` takes less) |
+|---|---|
+| MPEG-TS, strides 188, 192 (M2TS: sync at 4) and 204 | `0x47` again one stride on, three times (go2rtc: any stream whose first byte is the letter G, so an HTTP error page and `GET` are MPEG-TS) |
+| H.264 or H.265, Annex B | `00 00 01` or `00 00 00 01` (up to 8 zeros), then three NAL unit headers that are one codec's, or one parameter set (go2rtc: four bytes exactly at offset 0, a parameter set within 256 bytes, else "unsupported header"); an MPEG program stream (`00 00 01 BA`) is named, never taken |
+| ADTS | `FF F1` or `FF F9` and three headers whose lengths chain with the same fixed fields (go2rtc: two bytes) |
+| WAV, Y4M, FLV | `RIFF....WAVE`, `YUV4MPEG2` and a space or a line end, `FLV` version 1 with the reserved flag bits clear and a header length of 9 |
+| Motion JPEG | `FF D8 FF` and a marker a picture opens with; or the same behind junk within 4096 bytes whose first segment ends where the next marker begins (go2rtc: the first `FF D8 FF DB`, however it came) |
+| multipart JPEG | `--boundary` (a name with a letter, no space), a line end and a `Content-` header line |
+| raw PCM (`pcmu`, `pcma`, `l16/rate/channels`) | never: by hint only |
+
+What is named and refused at once, from its signature (`identify`): an HTTP
+response or request, a banner (SSH, SIP, RTSP), JSON, a web page, a PNG, a
+GIF, a ZIP, a PDF, an Ogg, MP4, Matroska, AVI, MP3 and the other media this
+build does not read. The error says **what it was, never a byte of it**
+(`the source answered with an HTTP response, not media`, `the stream is a ZIP
+archive, which this build does not read as a source`): go2rtc prints the first
+four bytes in hex, so whoever adds a `tcp://` source learns the banner of
+whatever answered. The first bytes go to the debug log only.
+
+A `RawReader` takes bytes in pieces of any size (`push`, then `finish`) and
+appends `Unit`s: `Tracks` (when known, again when they change), `Frame`,
+`Discontinuity` and `Note` (a resync, a dropped unit: counted). It says what
+it holds (`held`, which the pump keeps the peak of) and how its frames are
+dated (`Dating::Arrival` for a bare bitstream; `Dating::Stream`: `received`
+follows the stream's own clock, from the first frame, never later than now, so
+sound and picture keep the offset they were made with whatever bursts the
+network delivered them in). `Registry` maps a format family to a factory
+(`register`); the formats of RAWF2 to RAWF7 are added to
+`Registry::builtin` as they land (it is empty until then), FLV by the RTMP lane
+from `apps/oxrtc`, and a format with no reader is refused as `flv is not
+supported by this build`.
+
+`Pump::run(input, PumpSpec, &ProducerSink, CancellationToken)` reads 64 KiB at
+a time into one buffer: the head until the sniffer decides (`probe_bytes` 64
+KiB, `probe` 1 s from the first byte, `stall` while there is none), then the
+reader, handed the head whole. It holds that read and the reader's own bytes
+and nothing else. The stream's own silence is `SourceError::Stalled` (the
+stall timeout after the last frame), a stream that ends is `Ended`, an unknown
+or truncated head `Protocol` or `Unsupported` (media this build cannot read
+is not retried), a reader's error ends the source after the units it made. With
+`pacing`, media is never published more than 1 s ahead of the wall clock (a
+finite file served over HTTP plays at its own speed; a live source is never
+delayed; a clock that steps 10 s from the wall clock is placed again, counted).
+`PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
+peak held, the format) are what `GET /api/streams` reports.
+
+| File | What |
+|---|---|
+| `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
+| `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs` | the rules and the verdict; `sniff_tests.rs` |
+| `identify.rs` | the name of what a stream is when it is not one this crate reads |
+| `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
+| `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
+| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/raw_sniff.rs` and its proptest twin (`fuzzing_tests.rs`) |
+
 ## MPEG transport stream (`crates/mpegts`)
 
 A `Writer` is built from a subscription's track list: one program, its PMT
@@ -1150,6 +1228,82 @@ behaviour); `crates/talk` (F12A2) is the adapter the binary installs. It is a
 third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
+
+## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
+
+Every source so far is something oxrtc dials. A client that dials oxrtc and
+sends media (FFmpeg's `-f rtsp`, an RTMP encoder, a WHIP page, an SRT
+sender) needs the same three things whatever its protocol: a name to publish
+under and a rule for who may, a hold on that name that a second client can
+take over or be refused, and a sink the frames go into. They are in the core,
+with no I/O and no protocol, so that RTSP (F13), RTMP (F10), WHIP (F11), SRT
+(F15) and the authentication lane (F20) plug into one registry; a duplicate
+of it is the one expensive mistake.
+
+| File | What it holds |
+|---|---|
+| `publisher.rs` | the `publisher:` scheme: a source that nothing runs (`SourceDriver::passive`), `publisher:` in a file and `publisher:#ingest` for the one the registry adds; `PublisherId` (protocol, peer, user: bounded, one line), `PublisherSnapshot` |
+| `ingest.rs` | `Ingest` (one per hub): `check` (policy, authorizer, name, resolver, no side effect), `claim` and `open` (both), `publishers`, `kick` |
+| `ingest_types.rs` | `IngestConfig`, `PublishRequest`, `PublishRefusal`, `Admission` |
+| `ingest_lease.rs` | `PublishLease` and `CloseReason` |
+| `ingest_names.rs` | `validate_publish_name`, `PublishPolicy` (`off`, `streams`, `any`), `PathResolver` and its default `ByName` |
+| `authz.rs` | `Authorizer` (`authorize(Action::Publish\|Read, protocol, path, peer, credentials) -> Verdict`), `StaticAuthorizer` (one publish credential, one read credential, loopback free or not), `Credentials`, `Secret` |
+
+**How a protocol plugs in.** Four calls: build a `PublishRequest` (the
+protocol's name, the path, the peer, the credentials it read off its wire);
+`ingest.check()` at the request, which answers the protocol's refusal
+(`Disabled`, `NeedCredentials`, `BadCredentials`, `Forbidden`, `BadName`,
+`NoSuchStream`) with nothing claimed, so that a refused request never ends a
+publication that is going on; `ingest.claim(admission)` once the media's
+description is read (an `ANNOUNCE`'s SDP, an RTMP `publish`'s first
+metadata), which answers `AlreadyPublishing`, `TooManyPublishers`,
+`TooManyFromAddress`, `TooManyStreams` or `TooManySources` or a
+`PublishLease`; then `lease.sink()` takes `set_tracks` and `publish` as any
+driver's sink does, and the session selects on `lease.closed()` beside its
+reads (it resolves with why: replaced, kicked, the stream removed) and drops
+the lease when it ends. `Ingest::open` is `check` and `claim` in one.
+A protocol that verifies a Digest response itself asks
+`ingest.authorizer().secret(action, user)`.
+
+**What a lease is.** Each client gets a source of its own (a `Slot` with its
+own channel, counters and cached group of pictures) in the place of the
+stream's `publisher:` source, never the one before it: a client replaced
+mid-frame writes into a source nobody reads, and its counters are its own.
+The stream's readers move onto the new source from its first keyframe on
+the same timeline (`Stream::replace_sources`: how every source swap goes), so
+an override is a reconnection to a reader, not an end. When the client
+leaves, its source is swapped for an idle one: a reader of it is told
+(`SubEnd::Closed`) unless the stream has another source to take it on (a
+stream `[publisher:, rtsp://camera]` goes on with the camera: D14's order).
+A stream with no `publisher:` source (a camera's) gets `publisher:#ingest`
+after its own sources for the client and loses it when the client leaves;
+under `PublishPolicy::Any` a stream that does not exist is made with it and
+removed with it, whatever sources the resolver's template gave it (`Hub::remove_stream`, which leaves a stream made again
+under the name alone), unless a file entry or an API `PUT` set the stream
+meanwhile (`Hub::upsert` keeps the registry's source, and the same entry
+again changes nothing). A source nothing runs never starts on demand, has no
+watchdog (its client's protocol times its session out), and offers media
+only while a client holds it: a reader of a stream nobody publishes into is
+refused at once (`NoMatchingSource`), not after the probe timeout.
+
+**Listing.** `SourceState::Publishing`; `SourceSnapshot::publisher` (protocol,
+peer, user, age, whether the registry added the source). `GET /api/streams`
+lists the source as a producer named by the client's protocol and, in
+`sources[]`, with `state: "publishing"` and a `publisher` object; a source the
+registry added is `derived`, so a client that sets the stream again from its
+listing leaves it out. The web interface counts it as live (`OX.live`) and
+colours it as a running source (`tests/web_ui_states.rs` holds the pages to
+the core's list of states).
+
+**Bounds.** `IngestConfig::max_publishers` (64) over every protocol,
+`max_per_address` (16) by the `PerIpLimit` of every listener, `max_streams` of
+the hub for a stream a client makes, `max_sources_per_stream` for the source
+it adds; a name is checked before any of it. A name a client chose is 1 to
+128 characters of `A-Z a-z 0-9 _ . -`, never begins with a dot (`.`, `..`,
+`.hidden`) and never with `_publish`, the namespace of the one-time paths of
+the server's own transcoders (a path with a slash, which the rule refuses,
+could never be mistaken for one either). What a `PathResolver` returns is
+checked the same way.
 
 ## Processes
 
