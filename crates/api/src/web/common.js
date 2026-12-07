@@ -76,6 +76,9 @@
     location.assign('login.html?next=' + encodeURIComponent(page));
   };
 
+  /** Whether a source in `state` delivers media: dialled, or published into. */
+  OX.live = state => state === 'running' || state === 'publishing';
+
   /** Ends the login session and goes to the login page. */
   OX.logout = async function () {
     try {
