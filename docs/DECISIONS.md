@@ -6024,6 +6024,121 @@ Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
 
+## D71 - The UDP and multicast socket layer: a listener never sends, does not share its port, is counted and bounded (2026-12-02)
+
+Raw sources that wait for a sender (`udp://`, `rtp://`, an encoder pushing MPEG-TS
+at a port: F14), RTSP over UDP and multicast (F13), SRT (F15) and forwarding
+(F25) all need the same thing under them: a datagram socket with a sender
+filter, group membership and a receive buffer that holds a burst. One layer,
+`crates/net` (`udp.rs`, `multicast.rs`, `listeners.rs`, `udp_stats.rs`), so
+that no protocol crate writes a second one.
+
+**Read from the references' sources, and measured on the binaries.**
+MediaMTX 1.21.3 (`internal/protocols/udp/listener.go`, `params.go`): `?source=<ip>`
+drops any other sender (uncounted), `?interface=<name>|all` picks the interface of
+an IPv4 group, the default being the interface of the address a UDP dial to the
+group leaves from, a zero-length datagram is skipped, the read buffer is the
+system's unless `udpReadBufferSize` is set (default 0: 64 KiB on Windows,
+208 KiB on Linux), a unicast listener is Go's `net.ListenPacket`, an IPv6
+group is not joined (the branch is `To4() != nil && IsMulticast()`), a
+source-specific membership does not exist, and nothing bounds how many
+listening sources a path list holds. go2rtc 1.9.15 has no UDP listening
+source at all (its `udp`-using packages are its own RTSP client, SRTP and
+WebRTC; a camera pushed over UDP goes through `ffmpeg:udp://...`).
+
+On the binaries, on Windows 11 with FFmpeg 8.0.1 writing MPEG-TS for 8 s:
+MediaMTX takes a unicast source and an IPv4 group, receives nothing with a
+`?source=` other than the sender's, receives nothing on an IPv6 group (it
+listens on `[::]` without joining and times out), and takes on a group's path a
+datagram sent straight to the host at its port, as oxrtc does on Windows
+(point 5). go2rtc answers `streams: unsupported scheme: udp://...`.
+
+**What oxrtc does.**
+
+1. *The same.* `source` (a filter on the sender's address), `interface` (a
+   name, `all`, or empty for the route's interface: a UDP socket connected to
+   the group sends nothing and says which address the route picked), zero-length
+   datagrams skipped.
+2. *Better, in the socket.* IPv6 groups (joined by interface index); a
+   source-specific membership (`IP_ADD_SOURCE_MEMBERSHIP`) when an IPv4 group
+   is given a source, so the kernel never delivers the others; an interface by
+   address on every system, by name (and Windows' friendly name or adapter id)
+   through `if-addrs`; the receive buffer asked for before the bind
+   (`sources.udp_read_buffer_kib`, 4096 by default where MediaMTX leaves 64 KiB
+   on Windows), read back, and a warning that names both sizes when the system
+   granted less (Linux caps it at `net.core.rmem_max`); a datagram buffer of
+   65536 bytes so that Windows never answers `WSAEMSGSIZE` for a 65507-byte
+   datagram; counters (`datagrams`, `bytes`, `filtered`, `oversized`, `empty`,
+   `errors`) readable while it runs, where MediaMTX drops silently.
+3. *Safety.* The port is not shared unless it is a multicast group's
+   (`SO_REUSEADDR` is on for a group only: several listeners share one, and on
+   Windows `SO_REUSEADDR` on a unicast port lets another process take over the
+   port of a running listener). *Same as MediaMTX, and not more:* measured on
+   Windows 11 (2026-12-07), no socket gets the same address and port (os error
+   10048, or 10013 with `SO_REUSEADDR`), but a listener on `0.0.0.0` loses the
+   datagrams of one of the host's addresses to a program that binds that address
+   at the same port, with or without `SO_REUSEADDR`; MediaMTX 1.21.3's `udp+mpegts://0.0.0.0:port`
+   source loses them the same way. Only `SO_EXCLUSIVEADDRUSE` refuses it, and
+   neither the standard library, socket2 nor tokio sets it: it takes `unsafe`,
+   which the workspace forbids (a source written with the address its sender
+   uses is not open to it; the test
+   `on_windows_another_socket_can_take_one_address_of_an_unspecified_listener`
+   holds this paragraph to the system). The listener never sends
+   (no reply, no amplification); an unspecified address (`0.0.0.0`, `::`) is
+   the operator's deliberate choice and the log says "every interface"; a
+   bind refused names the port and the system's reason (in use, a range Windows
+   reserves: os error 10013, an address that is not the host's) and never the
+   source's URL, which may carry a credential; `sources.max_listeners` (64,
+   1 to 1024) is a counted registry, a slot taken before the bind and given
+   back when the socket is dropped, so a stream list cannot bind every port.
+4. *A choice.* The text `default` for `interface` means the route's interface
+   (as empty), so an interface cannot be called `default`.
+5. *Where the socket is bound* (`udp_bind.rs`), measured on a Debian 13 kernel
+   (WSL2) and on Windows 11 with two sockets on one port, each joined to its own
+   group: Linux gives a socket bound to "any" every group any socket joined on
+   that port, and the datagrams sent straight to the host besides, in IPv4 and
+   IPv6 alike; a socket bound to its group takes that group alone. So a group is
+   bound to itself everywhere but Windows, an IPv6 group of link-local scope
+   with the index of the one interface it is joined on (joined on several, one
+   bind cannot name them: "any", and the log says so). Windows refuses to bind
+   a group (error 10049), keeps groups apart per socket by itself, and gives one
+   group's socket the datagrams sent straight to the host at that port: there
+   `source` is the filter. A link-local address, unicast or group, is bound with
+   its scope id (Linux answers `EINVAL` without one). `if-addrs` is built with
+   its `link-local` feature: without it no `fe80::` or 169.254 address exists in
+   its list, so none could be named and an IPv6 interface with only that was
+   "no such interface"; `oxrtc-webrtc`, which shares the crate, already leaves
+   link-local addresses out of its candidates.
+
+**Why the same or better than both.** Everything MediaMTX does on a UDP source
+oxrtc does, and adds what it lacks (IPv6 groups, source-specific membership,
+counted drops, a bounded count, a read-back buffer); go2rtc
+has no native UDP source, so any camera of this kind is better served.
+
+**Proof** is in `crates/net/src/udp_tests.rs` (real sockets on `127.0.0.1:0`
+and `::1`: a unicast datagram with its sender, two senders with and without the
+filter, an IPv4-mapped source, the longest datagram, empty ones, a double bind
+named by port, the port free at once after a drop, the slot limit, the buffer
+read back, a 20 Mbit/s burst against 8 KiB and the default buffer with the loss
+counted; a multicast group 239.255.x.y on this PC's real interface by address,
+by the route and by `all`, two listeners sharing a group, a source-specific
+membership taking the named sender and not another, an IPv6 group where the
+host has an interface with an index; `udp_group_tests.rs`: two groups on one
+port that do not mix, in IPv4, IPv6 and link-local scope, and a link-local
+address bound with its scope - on the Linux kernel the three IPv6 ones failed
+before the binding of point 5) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
+8.0.1 writing MPEG-TS to `udp://`, over loopback and a multicast group, read
+back by ffprobe; with a stranger's `source` nothing arrives and every datagram
+is counted filtered). In CI a capability the host lacks fails the test
+(`OXRTC_NO_SKIP`); the Debian job containers, whose IPv4-only network has
+IPv6 off on their interface, are started with
+`net.ipv6.conf.*.disable_ipv6=0` so that the IPv6 group and link-local tests
+run there too.
+
+Changes if: SRT (F15) needs a connected socket, or forwarding (F25) needs to
+send from the same socket (the listener does not send today, which is the
+guarantee).
+
 ## D73 - A listener that is full lets go of what has said nothing, and a stream of what has stalled (2026-12-02)
 
 X01 (the bench's misbehaving clients, `bench/clients/hostile.py`, `bench/scenarios/X01.yaml`) ran 2000 idle
@@ -6211,7 +6326,8 @@ it keeps the freeze); a camera is found whose stall is not at its keyframes.
 
 ## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
 
-P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+P3 FFMEM (its measurements were taken on a machine at 100 %: D84 has the quiet ones).
+The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
 cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
 each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
 
@@ -6457,3 +6573,44 @@ references allow. Better: a default installation stays bounded.
 Changes if: a deployment shows the default total refusing real readers (a
 site with more than a hundred cameras recorded and watched at once).
 
+## D84 - A transcode's decoder keeps FFmpeg's default threads: one thread saves memory on a calm machine and loses pictures on a saturated one (2026-12-07)
+
+P3 FFMEM, after D79, whose real-path runs were all made on a machine at 100 %.
+
+**On a quiet machine the decoder's thread count is the lever.** FFmpeg 8.0.1 reading
+the bench's 2304x1296 H.265 camera from a file, 3 rounds a variant (2 for B03's),
+working set of the process in MiB, paced (`-re`) and unpaced ("burst": the input ahead of x264, as
+at a cached group of pictures or after a cut):
+
+| Arguments | B07's scaled transcode, paced / burst | B03's, paced / burst |
+|---|---|---|
+| oxrtc's | 101 / 151 | 108 / 173 |
+| go2rtc's (x264's threads left to it) | 111 / 134 | 111 / 177 |
+| oxrtc's with `-filter_threads 1` | 100 / 131 | 108 / 173 |
+| oxrtc's with the decoder at `-threads 1` | 100 / 100 | 107 / 150 |
+
+The pictures are the same byte for byte (`framemd5`, no frame differs). On B07
+through templates, one run a variant, the machine at 75 %: tree RSS 1475 MiB as
+built, 1449 with `-filter_threads 1`, **1130** with the one-thread decoder (FFmpeg
+1386, 1361, 1040; go2rtc 1439 and 1339 in two runs at 85-90 %).
+
+**On a saturated machine it costs pictures.** The change built (the decoder given
+one thread per 4 Mpixel of the camera's picture, on more than four CPUs), B07 before
+and after, 3 runs each alternated, another program of the PC taking it to 92-97 %:
+
+| B07, means of 3 | as built | one decoder thread |
+|---|---|---|
+| FFmpeg RSS (MiB) | 1169 | 1239 |
+| Pictures presented a second | 13.6 | 12.7 |
+| Pictures dropped | 23 | 74 |
+| Latency (ms) | 5169 | 4245 |
+
+**Decision.** Not merged: a gateway on a loaded board must not show fewer pictures
+to hold less memory, and the calm figures are single runs of the template, not of
+the built change. `-filter_threads 1` is left out as well: its gain is within one
+run's spread on the real path, and a 2304x1296 picture generated and scaled on a
+loaded machine fell from 196 to 69 pictures a second with it. go2rtc and MediaMTX set neither. An
+operator with CPU to spare writes `-threads 1` in `ffmpeg.rtsp`. Changes if: B07
+and B03, before and after, alternated on a quiet machine, win the memory rows and
+lose no other, with a saturated run that loses no picture (a count chosen by the
+machine's load at the start would be one way).

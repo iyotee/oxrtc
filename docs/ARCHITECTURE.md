@@ -1589,6 +1589,28 @@ Where the servers listen beyond a plain port, and who a peer really is.
   harnesses of the two fuzz targets (`proxy_header`, `forwarded_headers`),
   `testing.rs` (feature `testing`, dev-dependencies only) a self-signed
   certificate and a client that trusts it.
+- **`crates/net`, datagram sockets (F14 RAWNET1, D71)**: `udp.rs` is
+  `UdpListener::bind(UdpSpec { addr, source, interface, rcvbuf_kib, reuse })`,
+  a bound, non-blocking socket (socket2 for the options tokio does not reach,
+  then `tokio::net::UdpSocket`) that hands out one datagram at a time
+  (`recv`, a 65536-byte buffer; empty, cut and other-sender datagrams are
+  counted in `UdpCounters` and left out), never sends, holds its port
+  exclusively unless it is a multicast group's, asks for
+  `sources.udp_read_buffer_kib` and reads back what the system granted;
+  `udp_bind.rs` picks what the socket is bound to (the address as written,
+  its scope id with it; a group's own address except on Windows, so that two
+  groups on one port never mix; the address of the interface asked for when
+  the spec's is unspecified), `udp_error.rs` is why a bind or a read failed;
+  `multicast.rs` is the host's interfaces (`if-addrs`, link-local addresses
+  included) and the membership of
+  a group: IPv4 on the interface the route to the group leaves from, on a
+  name, on an address or on every interface, source-specific
+  (`IP_ADD_SOURCE_MEMBERSHIP`) when a source is named, IPv6 by interface
+  index; `listeners.rs` is `ListenerRegistry`, the counted slots of
+  `sources.max_listeners` that a listening source holds for as long as its
+  socket. The `sources:` section (`crates/api/src/config/sources.rs`) reads
+  the two keys; the sources that use the layer (`rtp://`, `udp://`) come with
+  RAWNET2 and the RTSP client's and server's UDP transports.
 - **`crates/api`**: the listener is generic over where connections come from
   (`listener.rs`: a TCP port or a Unix socket) and over what they speak
   (`tls_io.rs`: a TLS connection whose handshake is driven by its first read

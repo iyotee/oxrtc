@@ -47,14 +47,28 @@ proptest! {
         let text = format!("{}\0{}\0{}", listed.join("\n"), peer, hops.join(", "));
         prop_assert_eq!(forwarded_headers(text.as_bytes()), Ok(()));
     }
+
+    #[test]
+    fn interface_text_random_bytes(data in proptest::collection::vec(any::<u8>(), 0..320)) {
+        prop_assert_eq!(interface_text(&data), Ok(()));
+    }
+
+    #[test]
+    fn interface_text_as_written(
+        text in "(all|ALL|default|Default|eth0|lo|wlan0|down0|Ethernet [0-9]|)|(127|192\\.168|10)(\\.[0-9]{1,3}){2,3}|(fe80|fd00|)::[0-9a-f]{0,4}|.{0,300}",
+    ) {
+        prop_assert_eq!(interface_text(text.as_bytes()), Ok(()));
+    }
 }
 
 #[test]
 fn the_committed_seeds_pass() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
-    for (target, harness) in
-        [("proxy_header", proxy_header as fn(&[u8]) -> Result<(), String>), ("forwarded_headers", forwarded_headers)]
-    {
+    for (target, harness) in [
+        ("proxy_header", proxy_header as fn(&[u8]) -> Result<(), String>),
+        ("forwarded_headers", forwarded_headers),
+        ("interface_text", interface_text),
+    ] {
         let dir = root.join(target);
         let seeds: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         assert!(!seeds.is_empty(), "{target}: no seed");
@@ -72,7 +86,12 @@ fn write_seeds() {
     let client: SocketAddr = "203.0.113.7:56324".parse().unwrap();
     let client6: SocketAddr = "[2001:db8::7]:40000".parse().unwrap();
     let server: SocketAddr = "192.0.2.1:8554".parse().unwrap();
-    let seeds: [(&str, &str, Vec<u8>); 7] = [
+    let seeds: [(&str, &str, Vec<u8>); 12] = [
+        ("interface_text", "all", b"all".to_vec()),
+        ("interface_text", "default", b"default".to_vec()),
+        ("interface_text", "name", b"eth0".to_vec()),
+        ("interface_text", "address", b"192.168.1.5".to_vec()),
+        ("interface_text", "ipv6", b"fe80::1".to_vec()),
         ("proxy_header", "v1", encode_v1(client, server)),
         ("proxy_header", "v1_ipv6", encode_v1(client6, server)),
         ("proxy_header", "v2", encode_v2(client, server, &[0x04, 0, 2, 9, 9])),

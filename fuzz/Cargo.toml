@@ -302,3 +302,10 @@ path = "fuzz_targets/raw_sniff.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "interface_text"
+path = "fuzz_targets/interface_text.rs"
+test = false
+doc = false
+bench = false
