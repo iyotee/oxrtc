@@ -131,7 +131,7 @@ NVR alone can hold half of each total: 128 RTSP readers and transcoders (about
 16 cameras at 8 connections each) and 32 live views. An installation that needs
 more raises the oxrtc-only keys `api.max_connections_per_ip`,
 `rtsp.max_connections_per_ip`, `webrtc.max_sessions_per_ip` - up to the
-totals: 256 API and 256 RTSP connections, fixed, and 64 WebRTC sessions,
+totals: 256 API and 256 RTSP connections (fixed until D83: `api.max_connections`, `rtsp.max_connections`), and 64 WebRTC sessions,
 raised with `webrtc.max_sessions` (live views are what an NVR multiplies). Changes if: a
 deployment where one trusted proxy carries every client becomes the norm (an
 allow-list of addresses counted in the total only would then fit).
@@ -6427,3 +6427,26 @@ halves, and every buffer and table bounded with a test that hits the bound.
 Changes if: a camera is found that needs a fragmented message from us, a
 protocol name besides the two, or its two HTTP halves from two addresses (a
 proxy farm).
+
+## D83 - The connection totals of the API and the RTSP server are the file's, 256 each by default (2026-12-07)
+
+The bench's O03 (a thousand RTSP readers of one stream, six runs each): go2rtc
+1.9.15 and MediaMTX 1.21.3 played all 1000; oxrtc played 256 in every run,
+with `rtsp.max_connections_per_ip` and `api.max_consumers_per_stream` raised to
+1100, because the server's total was a constant no key reached. The 256 readers
+it served cost it 8 % of a core and 28 MiB.
+
+`rtsp.max_connections` and `api.max_connections` (oxrtc only) set the total of
+each listener. The defaults stay 256 with 128 an address (D9): neither
+reference bounds its connections by default, and X01 showed what that costs
+them under a flood (go2rtc kept every one of 2000 silent connections, MediaMTX
+every RTSP one), while oxrtc's bound with D73's eviction kept a viewer served.
+An operator who wants a thousand readers now says so, in one key a listener
+plus the per-address and per-stream bounds.
+
+**Why the same or better.** Same: any number of readers can be allowed, as the
+references allow. Better: a default installation stays bounded.
+
+Changes if: a deployment shows the default total refusing real readers (a
+site with more than a hundred cameras recorded and watched at once).
+

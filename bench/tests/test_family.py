@@ -128,6 +128,7 @@ class Outputs(unittest.TestCase):
         self.assertEqual(raised["hls"]["max_sessions"], 128)
         self.assertEqual(raised["hls"]["max_sessions_per_ip"], 128)
         self.assertEqual(raised["rtsp"]["max_connections_per_ip"], 1100)
+        self.assertEqual(raised["rtsp"]["max_connections"], 1100)  # the total, D83: 256 by default
         self.assertEqual(raised["api"]["max_consumers_per_stream"], 1100)
         self.assertNotIn("max_consumers_per_stream", plain["api"])
 
