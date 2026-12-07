@@ -254,8 +254,9 @@ and `dropped`, and a `sources` list with **every** source, running or not,
 its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
-`rtp_packets`, `rtp_lost` (by sequence numbers) and `jitter_ms` (0 until the
-UDP transport measures it), none of which carries a credential; a source the
+`rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
+a compound one) and `jitter_ms` (0 until the UDP transport measures it), none of
+which carries a credential; a source the
 server runs for the stream (its Motion JPEG transcode, or the
 `publisher:#ingest` source a client's publication added to the stream) is
 marked `derived: true`. A `publisher:` source a client holds is `publishing`

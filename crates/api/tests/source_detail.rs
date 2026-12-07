@@ -1,7 +1,7 @@
 //! What a source says of its connection reaches `GET /api/streams`: go2rtc's
 //! `protocol` and `remote_addr` on the producer, oxrtc's `transport`,
-//! `rtp_packets`, `rtp_lost` and `jitter_ms` on the source, and nothing at all
-//! from a source that has nothing to say.
+//! `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on the source, and
+//! nothing at all from a source that has nothing to say.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 mod common;
@@ -18,6 +18,7 @@ fn detail() -> SourceDetail {
         transport: Some("tcp".into()),
         packets: 1234,
         lost: 5,
+        control_packets: 7,
         jitter_ms: 0,
     }
 }
@@ -41,14 +42,14 @@ async fn a_connected_source_lists_its_protocol_peer_and_counters() {
     let source = &info["sources"][0];
     assert_eq!(source["transport"], "tcp");
     assert_eq!(
-        (&source["rtp_packets"], &source["rtp_lost"], &source["jitter_ms"]),
-        (&json!(1234), &json!(5), &json!(0))
+        (&source["rtp_packets"], &source["rtp_lost"], &source["rtcp_packets"], &source["jitter_ms"]),
+        (&json!(1234), &json!(5), &json!(7), &json!(0))
     );
     // A source that says nothing has none of these, as go2rtc's other producers.
     let plain = &info["producers"][1];
     assert!(plain.get("protocol").is_none() && plain.get("remote_addr").is_none(), "{plain}");
     let source = &info["sources"][1];
-    for key in ["transport", "rtp_packets", "rtp_lost", "jitter_ms"] {
+    for key in ["transport", "rtp_packets", "rtp_lost", "rtcp_packets", "jitter_ms"] {
         assert!(source.get(key).is_none(), "{key}: {source}");
     }
 }

@@ -69,6 +69,9 @@ pub struct SourceDetail {
     /// Media packets the peer sent that never arrived, by their sequence
     /// numbers, on the current connection.
     pub lost: u64,
+    /// Control packets the peer sent beside its media (a camera's sender
+    /// reports), on the current connection.
+    pub control_packets: u64,
     /// The interarrival jitter, in milliseconds, when the transport measures it
     /// (zero otherwise).
     pub jitter_ms: u64,

@@ -62,8 +62,8 @@ streams:
 
 What a source says of itself: `GET /api/streams` lists, for a source that is
 connected, go2rtc's `protocol` (`rtsp+tcp`) and `remote_addr` (the camera's
-address and port) on its producer, and `transport`, `rtp_packets`, `rtp_lost`
-and `jitter_ms` on its `sources` entry ([API.md](API.md)); none of them can
+address and port) on its producer, and `transport`, `rtp_packets`, `rtp_lost`,
+`rtcp_packets` and `jitter_ms` on its `sources` entry ([API.md](API.md)); none of them can
 carry a credential.
 
 ## `http://` and `https://` - webcams

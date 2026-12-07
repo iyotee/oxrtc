@@ -5836,18 +5836,19 @@ client yet, so `0` (and `false`) is accepted and changes nothing and `1` is refu
 audio). Any other value is `invalid`.
 
 **5. What a source says of itself.** `SourceDriver::detail() -> Option<SourceDetail>` in the core: a
-protocol-free record (peer address, protocol name in go2rtc's words, transport name, packets, lost, jitter in
-ms), polled when a stream is listed, a cheap read of what the run keeps, never I/O. The hub bounds every text
+protocol-free record (peer address, protocol name in go2rtc's words, transport name, packets, lost, control
+packets, jitter in ms), polled when a stream is listed, a cheap read of what the run keeps, never I/O. The hub bounds every text
 to 64 characters and replaces control characters (`SourceDetail::bounded`); nothing in it is a URL, so no
 credential can be in it. The RTSP driver fills it from the connected session (retina patch 5:
 `Session::peer_addr`; the packet and loss counters are the sequence-number accounting of the interleaved
 stream, jitter is 0 until UDP measures it, F13C2). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
-`remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost` and
-`jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
+`remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost`,
+`rtcp_packets` and `jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
 `remoteAddr`, `transport`, the RTP packets received, lost and in error and the jitter of a static source (table
 above). oxrtc shows them in the one listing a go2rtc client already reads, beside the state, the last error and
 the failure count of a source that is not connected (`bytes` and `rejected` stand for its bytes and packets in
-error). MediaMTX also counts the camera's RTCP packets.
+error). MediaMTX also counts the camera's RTCP packets, and so does oxrtc (`rtcp_packets`,
+2026-12-07: each packet of a compound counted).
 
 **Proof.** go2rtc 1.9.15 as the camera (`#media=video` on a camera with sound is one track,
 `#backchannel=0#transport=tcp` plays, the peer and the counters), the `rtsps` fake camera for `rtspx`, the

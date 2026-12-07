@@ -339,10 +339,10 @@ background TEARDOWN, so no plain socket is ever opened to a camera named
 
 **What a source says of itself** (F13C1, D74): `SourceDriver::detail` returns a
 `SourceDetail` (the peer's address, the protocol and transport in go2rtc's words,
-packet, loss and jitter counters), polled when a stream is listed and cut to a
+media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
-`rtp_packets`, `rtp_lost` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
 reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
 file's `rtsp.client.transport` is the default) without any I/O, and refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same

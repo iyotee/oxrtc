@@ -35,13 +35,15 @@ struct SourceInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<String>,
     /// Media packets received on the current connection, the ones lost by
-    /// their sequence numbers, and the interarrival jitter in milliseconds
-    /// (oxrtc only; written with `transport`, the jitter 0 where the transport
-    /// does not measure it).
+    /// their sequence numbers, the control (RTCP) packets, and the interarrival
+    /// jitter in milliseconds (oxrtc only; written with `transport`, the jitter
+    /// 0 where the transport does not measure it).
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp_lost: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtcp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     jitter_ms: Option<u64>,
     /// The client that publishes into the source, while one does (oxrtc
@@ -295,6 +297,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             transport: s.detail.as_ref().and_then(|d| d.transport.clone()),
             rtp_packets: s.detail.as_ref().map(|d| d.packets),
             rtp_lost: s.detail.as_ref().map(|d| d.lost),
+            rtcp_packets: s.detail.as_ref().map(|d| d.control_packets),
             jitter_ms: s.detail.as_ref().map(|d| d.jitter_ms),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,

@@ -56,10 +56,11 @@ pub(crate) struct RtspDriver {
     stale_wait: StaleWait,
     /// The camera's address while a session plays (`SourceDriver::detail`).
     peer: Mutex<Option<SocketAddr>>,
-    /// RTP packets received, and the ones its sequence numbers say were lost,
-    /// on the current session.
+    /// RTP packets received, the ones its sequence numbers say were lost, and
+    /// the RTCP packets, on the current session.
     packets: AtomicU64,
     lost: AtomicU64,
+    rtcp: AtomicU64,
 }
 
 /// Clears what a session said of itself when it ends, however it ends.
@@ -87,6 +88,7 @@ impl RtspDriver {
             peer: Mutex::new(None),
             packets: AtomicU64::new(0),
             lost: AtomicU64::new(0),
+            rtcp: AtomicU64::new(0),
         }
     }
 
@@ -94,6 +96,7 @@ impl RtspDriver {
     fn begin(&self, peer: Option<SocketAddr>) -> Said<'_> {
         self.packets.store(0, Ordering::Relaxed);
         self.lost.store(0, Ordering::Relaxed);
+        self.rtcp.store(0, Ordering::Relaxed);
         *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = peer;
         Said(self)
     }
@@ -236,7 +239,12 @@ impl RtspDriver {
                     self.lost.fetch_add(u64::from(packet.loss()), Ordering::Relaxed);
                     packet
                 }
-                // Sender reports are retina's to read, for its own timestamps.
+                // Sender reports are retina's to read, for its own timestamps:
+                // here each packet of the compound is only counted.
+                Some(Ok(PacketItem::Rtcp(compound))) => {
+                    self.rtcp.fetch_add(compound.pkts().fold(0, |count, _| count + 1), Ordering::Relaxed);
+                    continue;
+                }
                 Some(Ok(_)) => continue,
             };
             let Some(index) = lanes.iter().position(|lane| lane.stream == packet.stream_id()) else { continue };
@@ -320,6 +328,7 @@ impl SourceDriver for RtspDriver {
             transport: Some(transport.to_owned()),
             packets: self.packets.load(Ordering::Relaxed),
             lost: self.lost.load(Ordering::Relaxed),
+            control_packets: self.rtcp.load(Ordering::Relaxed),
             // Measured from C2, over UDP.
             jitter_ms: 0,
         })
