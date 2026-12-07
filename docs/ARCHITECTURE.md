@@ -1447,7 +1447,12 @@ Where the servers listen beyond a plain port, and who a peer really is.
   counted in `UdpCounters` and left out), never sends, holds its port
   exclusively unless it is a multicast group's, asks for
   `sources.udp_read_buffer_kib` and reads back what the system granted;
-  `multicast.rs` is the host's interfaces (`if-addrs`) and the membership of
+  `udp_bind.rs` picks what the socket is bound to (the address as written,
+  its scope id with it; a group's own address except on Windows, so that two
+  groups on one port never mix; the address of the interface asked for when
+  the spec's is unspecified), `udp_error.rs` is why a bind or a read failed;
+  `multicast.rs` is the host's interfaces (`if-addrs`, link-local addresses
+  included) and the membership of
   a group: IPv4 on the interface the route to the group leaves from, on a
   name, on an address or on every interface, source-specific
   (`IP_ADD_SOURCE_MEMBERSHIP`) when a source is named, IPv6 by interface

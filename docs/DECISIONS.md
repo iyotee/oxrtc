@@ -5979,6 +5979,13 @@ listening sources a path list holds. go2rtc 1.9.15 has no UDP listening
 source at all (its `udp`-using packages are its own RTSP client, SRTP and
 WebRTC; a camera pushed over UDP goes through `ffmpeg:udp://...`).
 
+On the binaries, on Windows 11 with FFmpeg 8.0.1 writing MPEG-TS for 8 s:
+MediaMTX takes a unicast source and an IPv4 group, receives nothing with a
+`?source=` other than the sender's, receives nothing on an IPv6 group (it
+listens on `[::]` without joining and times out), and takes on a group's path a
+datagram sent straight to the host at its port, as oxrtc does on Windows
+(point 5). go2rtc answers `streams: unsupported scheme: udp://...`.
+
 **What oxrtc does.**
 
 1. *The same.* `source` (a filter on the sender's address), `interface` (a
@@ -6009,6 +6016,22 @@ WebRTC; a camera pushed over UDP goes through `ffmpeg:udp://...`).
    back when the socket is dropped, so a stream list cannot bind every port.
 4. *A choice.* The text `default` for `interface` means the route's interface
    (as empty), so an interface cannot be called `default`.
+5. *Where the socket is bound* (`udp_bind.rs`), measured on a Debian 13 kernel
+   (WSL2) and on Windows 11 with two sockets on one port, each joined to its own
+   group: Linux gives a socket bound to "any" every group any socket joined on
+   that port, and the datagrams sent straight to the host besides, in IPv4 and
+   IPv6 alike; a socket bound to its group takes that group alone. So a group is
+   bound to itself everywhere but Windows, an IPv6 group of link-local scope
+   with the index of the one interface it is joined on (joined on several, one
+   bind cannot name them: "any", and the log says so). Windows refuses to bind
+   a group (error 10049), keeps groups apart per socket by itself, and gives one
+   group's socket the datagrams sent straight to the host at that port: there
+   `source` is the filter. A link-local address, unicast or group, is bound with
+   its scope id (Linux answers `EINVAL` without one). `if-addrs` is built with
+   its `link-local` feature: without it no `fe80::` or 169.254 address exists in
+   its list, so none could be named and an IPv6 interface with only that was
+   "no such interface"; `oxrtc-webrtc`, which shares the crate, already leaves
+   link-local addresses out of its candidates.
 
 **Why the same or better than both.** Everything MediaMTX does on a UDP source
 oxrtc does, and adds what it lacks (IPv6 groups, source-specific membership,
@@ -6023,7 +6046,10 @@ read back, a 20 Mbit/s burst against 8 KiB and the default buffer with the loss
 counted; a multicast group 239.255.x.y on this PC's real interface by address,
 by the route and by `all`, two listeners sharing a group, a source-specific
 membership taking the named sender and not another, an IPv6 group where the
-host has an interface with an index) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
+host has an interface with an index; `udp_group_tests.rs`: two groups on one
+port that do not mix, in IPv4, IPv6 and link-local scope, and a link-local
+address bound with its scope - on the Linux kernel the three IPv6 ones failed
+before the binding of point 5) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
 8.0.1 writing MPEG-TS to `udp://`, over loopback and a multicast group, read
 back by ffprobe; with a stranger's `source` nothing arrives and every datagram
 is counted filtered).

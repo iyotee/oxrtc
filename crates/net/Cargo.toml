@@ -23,10 +23,12 @@ rustls-native-certs = "0.8"
 # The datagram sockets (`udp.rs`, `multicast.rs`): socket2 for the options
 # tokio does not reach (the receive buffer before the bind, the exclusive or
 # shared bind, group and source-specific membership), if-addrs for the host's
-# interfaces. Both are already in the graph (oxrtc-webrtc and tokio use them);
-# no crate is added.
+# interfaces (its `link-local` feature: without it `fe80::` and 169.254
+# addresses are left out and no interface could be named by one;
+# oxrtc-webrtc leaves them out of its candidates itself). Both are already in
+# the graph (oxrtc-webrtc and tokio use them); no crate is added.
 socket2 = { version = "0.6", features = ["all"] }
-if-addrs = "0.15"
+if-addrs = { version = "0.15", features = ["link-local"] }
 tracing.workspace = true
 thiserror.workspace = true
 # The test certificate (rcgen is dimpl's, on the same aws-lc-rs feature) and

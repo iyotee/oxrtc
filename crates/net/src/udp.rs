@@ -13,12 +13,17 @@
 //! so that Windows never answers `WSAEMSGSIZE`, counters, and a bind error
 //! that names the port and the reason.
 //!
+//! A group's listener takes that group's datagrams alone: the socket is bound
+//! to the group where the system allows it (`udp_bind.rs`). Windows does not,
+//! keeps groups apart per socket itself, and lets a datagram sent straight to
+//! the host at the group's port in as well: a `source` is what keeps it out.
+//!
 //! The listener never sends: it cannot be made an amplifier. It has no
 //! authentication (UDP has none to give): a `source` is a filter on the
 //! sender's address, which a sender on the same network can forge.
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
@@ -26,6 +31,9 @@ use tokio::net::UdpSocket;
 
 use crate::listeners::{ListenerRegistry, ListenerSlot};
 use crate::multicast::{self, Interface};
+use crate::udp_bind::bind_address;
+pub use crate::udp_error::UdpError;
+use crate::udp_error::{RecvError, bind_error, classify};
 use crate::udp_stats::{UdpCounters, UdpStats};
 
 /// The datagram buffer: the longest UDP payload there is (65507 bytes over
@@ -83,98 +91,6 @@ impl UdpSpec {
             rcvbuf_kib: DEFAULT_UDP_READ_BUFFER_KIB,
             reuse: Reuse::Auto,
         }
-    }
-}
-
-/// Why a UDP listener could not be made or read. No message carries a source
-/// URL (a camera's password lives there): only ports, addresses and names the
-/// operator wrote for the listener itself.
-#[derive(Debug, thiserror::Error)]
-pub enum UdpError {
-    /// The port is held by another socket.
-    #[error("udp port {port} is already in use (another program or another listener holds it)")]
-    InUse {
-        /// The port.
-        port: u16,
-    },
-    /// The system refused the port.
-    #[error("udp port {port}: permission denied ({hint})")]
-    Denied {
-        /// The port.
-        port: u16,
-        /// The usual causes on this system.
-        hint: &'static str,
-    },
-    /// The address is not one of this host's.
-    #[error("udp address {addr} is not an address of this host")]
-    NotLocal {
-        /// The address.
-        addr: IpAddr,
-    },
-    /// The limit `sources.max_listeners` is reached.
-    #[error("at most {max} listening sources at once (sources.max_listeners)")]
-    TooManyListeners {
-        /// The limit.
-        max: usize,
-    },
-    /// The spec contradicts itself.
-    #[error("invalid udp listener: {0}")]
-    Invalid(String),
-    /// No interface has that name.
-    #[error("no interface named {0}")]
-    NoSuchInterface(String),
-    /// The interface has no usable address of the family.
-    #[error("interface {interface} has no {family}")]
-    NoAddress {
-        /// The interface asked for.
-        interface: String,
-        /// What it lacks.
-        family: &'static str,
-    },
-    /// The system has no route to the group.
-    #[error("no route to the multicast group {group}: name the interface")]
-    NoRoute {
-        /// The group.
-        group: IpAddr,
-    },
-    /// The group could not be joined.
-    #[error("joining {group} on {interface} failed: {source}")]
-    Join {
-        /// The group.
-        group: IpAddr,
-        /// The interface tried last.
-        interface: String,
-        /// The system's reason.
-        source: io::Error,
-    },
-    /// Any other failure to make the socket.
-    #[error("udp port {port}: {source}")]
-    Bind {
-        /// The port.
-        port: u16,
-        /// The system's reason.
-        source: io::Error,
-    },
-    /// A receive failed for good.
-    #[error("udp receive: {0}")]
-    Recv(io::Error),
-}
-
-fn bind_error(port: u16, error: io::Error) -> UdpError {
-    match error.kind() {
-        io::ErrorKind::AddrInUse => UdpError::InUse { port },
-        io::ErrorKind::AddrNotAvailable => {
-            UdpError::Invalid(format!("the address of port {port} is not an address of this host"))
-        }
-        io::ErrorKind::PermissionDenied => UdpError::Denied {
-            port,
-            hint: if cfg!(windows) {
-                "a range Windows reserves (netsh interface ipv4 show excludedportrange protocol=udp, os error 10013) or a port another program holds exclusively"
-            } else {
-                "ports under 1024 need a privilege on this system"
-            },
-        },
-        _ => UdpError::Bind { port, source: error },
     }
 }
 
@@ -258,8 +174,8 @@ impl UdpListener {
                 tracing::warn!(port, %error, "udp: the receive buffer could not be set");
             }
         }
-        let bind_ip = Self::bind_ip(&spec, group)?;
-        socket.bind(&SockAddr::from(SocketAddr::new(bind_ip, port))).map_err(|e| bind_error(port, e))?;
+        let target = bind_address(&spec)?;
+        socket.bind(&SockAddr::from(target)).map_err(|e| bind_error(port, e))?;
         let joined = if group {
             let local_port = socket.local_addr().ok().and_then(|a| a.as_socket()).map_or(port, |a| a.port());
             let joined = multicast::join(&socket, spec.addr.ip(), local_port, source, &spec.interface)?;
@@ -286,7 +202,7 @@ impl UdpListener {
         socket.set_nonblocking(true).map_err(setup)?;
         let socket = UdpSocket::from_std(socket.into()).map_err(setup)?;
         let local = socket.local_addr().map_err(setup)?;
-        if bind_ip.is_unspecified() && !group {
+        if target.ip().is_unspecified() && !group {
             tracing::info!(%local, "udp: listening on every interface of this host (the address written is unspecified)");
         } else {
             tracing::info!(%local, group, interfaces = ?joined, "udp: listening");
@@ -302,49 +218,6 @@ impl UdpListener {
             group: group.then_some(spec.addr.ip()),
             rcvbuf_granted,
         })
-    }
-
-    /// The address to bind: a group's own address where the system lets a
-    /// socket bind one (it then takes only that group's datagrams), every
-    /// address otherwise (Windows, and IPv6 whose link-local groups need a
-    /// scope); an unspecified unicast address narrowed to the interface asked
-    /// for.
-    fn bind_ip(spec: &UdpSpec, group: bool) -> Result<IpAddr, UdpError> {
-        let ip = spec.addr.ip();
-        if group {
-            return Ok(match ip {
-                IpAddr::V4(_) if !cfg!(windows) => ip,
-                IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-            });
-        }
-        if !ip.is_unspecified() {
-            if spec.interface != Interface::Default && spec.interface != Interface::All {
-                tracing::warn!("udp: the interface is ignored: the address is not a group and not unspecified");
-            }
-            return Ok(ip);
-        }
-        let table = multicast::host_interfaces().unwrap_or_default();
-        match &spec.interface {
-            Interface::Default | Interface::All => Ok(ip),
-            Interface::Addr(want) => {
-                if want.is_ipv4() != ip.is_ipv4() {
-                    return Err(UdpError::Invalid("interface and address are of different IP families".into()));
-                }
-                if table.iter().any(|e| e.ip == *want) { Ok(*want) } else { Err(UdpError::NotLocal { addr: *want }) }
-            }
-            Interface::Name(name) => {
-                let mut matching = table.iter().filter(|e| {
-                    e.ip.is_ipv4() == ip.is_ipv4()
-                        && (e.name.eq_ignore_ascii_case(name)
-                            || e.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(name)))
-                });
-                match matching.next() {
-                    Some(entry) => Ok(entry.ip),
-                    None => Err(UdpError::NoSuchInterface(name.clone())),
-                }
-            }
-        }
     }
 
     /// Waits for the next datagram of the sender asked for: an empty one, a
@@ -416,27 +289,6 @@ impl UdpListener {
     /// What the counters read now.
     pub fn stats(&self) -> UdpStats {
         self.counters.snapshot()
-    }
-}
-
-enum RecvError {
-    TooLong,
-    Transient,
-    Fatal,
-}
-
-fn classify(error: &io::Error) -> RecvError {
-    // WSAEMSGSIZE: Windows refuses a datagram longer than the buffer.
-    if cfg!(windows) && error.raw_os_error() == Some(10040) {
-        return RecvError::TooLong;
-    }
-    match error.kind() {
-        // An ICMP error an earlier send raised, reported on the next read by
-        // Windows; the listener never sends, but another path may.
-        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionRefused | io::ErrorKind::Interrupted => {
-            RecvError::Transient
-        }
-        _ => RecvError::Fatal,
     }
 }
 

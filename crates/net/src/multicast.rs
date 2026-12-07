@@ -107,7 +107,7 @@ pub fn host_interfaces() -> io::Result<Vec<HostInterface>> {
         .collect())
 }
 
-fn named(entry: &HostInterface, name: &str) -> bool {
+pub(crate) fn named(entry: &HostInterface, name: &str) -> bool {
     entry.name.eq_ignore_ascii_case(name) || entry.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(name))
 }
 

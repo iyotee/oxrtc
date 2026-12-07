@@ -23,6 +23,8 @@ pub mod testing;
 mod tls;
 mod trusted;
 mod udp;
+mod udp_bind;
+mod udp_error;
 mod udp_stats;
 
 pub use connect::connect;

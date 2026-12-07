@@ -356,6 +356,9 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
+No source scheme of this build listens yet (`docs/ROADMAP.md`, F14 RAWNET2):
+the two keys are read, bounded and refused out of range, and the listening
+sources take their buffer and their slot from them.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
