@@ -72,6 +72,10 @@ struct Seen {
     /// Whether the first picture packet after each gap starts a keyframe
     /// (or the parameter sets before one).
     resumed_on_keyframe: Vec<bool>,
+    /// The last sequence number of each track, and how often the next one
+    /// did not follow it: a packet FFmpeg would count as lost.
+    last_sequence: [Option<u16>; 2],
+    sequence_breaks: [u64; 2],
 }
 
 impl Seen {
@@ -83,6 +87,11 @@ impl Seen {
         };
         let time = u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]]);
         self.packets[track] += 1;
+        let sequence = u16::from_be_bytes([rtp[2], rtp[3]]);
+        if self.last_sequence[track].is_some_and(|last| sequence != last.wrapping_add(1)) {
+            self.sequence_breaks[track] += 1;
+        }
+        self.last_sequence[track] = Some(sequence);
         if let Some(last) = self.last_time[track]
             && time != last
             && time.wrapping_sub(last) > step + step / 2
@@ -201,6 +210,9 @@ async fn a_video_transcodes_input_is_cut_to_a_keyframe_after_5_s() {
         read_for(&mut c, &mut seen, Duration::from_secs(3)).await;
         let listed = hub.get("cam").unwrap().snapshot().consumers[0].clone();
         assert_eq!(listed.class.as_str(), class);
+        // Cut or not, the stream FFmpeg is handed is continuous: no packet
+        // number is skipped, a cut is a step in time and nothing else (D79).
+        assert_eq!(seen.sequence_breaks, [0, 0], "{class}");
         outcomes.push((class, seen.gaps[0] > 0 && listed.dropped > 0, seen.resumed_on_keyframe));
     }
     let [(_, live_cut, live_resumes), (_, recorder_cut, _)] = &outcomes[..] else { panic!("{outcomes:?}") };
