@@ -23,6 +23,7 @@ mod registry;
 mod samples;
 mod sniff;
 mod sniff_adts;
+mod sniff_multipart;
 mod sniff_video;
 
 pub use counters::{PumpCounters, PumpStats};
