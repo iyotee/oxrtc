@@ -49,11 +49,19 @@ enum Head {
     More,
 }
 
-/// A line of a head that is still arriving.
-fn partial(text: &[u8]) -> Head {
-    let name = text.iter().position(|b| *b == b':').and_then(|at| text.get(..at));
-    let name_so_far = name.unwrap_or(text.strip_suffix(b"\r").unwrap_or(text));
-    if name_so_far.iter().all(|b| name_byte(*b)) { Head::More } else { Head::Not }
+/// A line of a head that is still arriving. Before any header field a line
+/// that opens with `--` is a delimiter sent again, judged as one: a boundary
+/// has bytes a field's name has not.
+fn partial(text: &[u8], fields: bool) -> Head {
+    let sent = text.strip_suffix(b"\r").unwrap_or(text);
+    let so_far = match sent.strip_prefix(b"--") {
+        Some(named) if !fields => boundary(named),
+        _ => {
+            let name = text.iter().position(|b| *b == b':').and_then(|at| text.get(..at)).unwrap_or(sent);
+            name.iter().all(|b| name_byte(*b))
+        }
+    };
+    if so_far { Head::More } else { Head::Not }
 }
 
 fn part_head(mut rest: &[u8]) -> Head {
@@ -64,7 +72,14 @@ fn part_head(mut rest: &[u8]) -> Head {
         if rest.get(..CONTENT.len()).is_some_and(|h| h.eq_ignore_ascii_case(CONTENT)) {
             return Head::Part;
         }
-        let Some((text, after)) = line(rest) else { return partial(rest) };
+        // A delimiter past the last one allowed is refused as soon as it opens.
+        let Some((text, after)) = line(rest) else {
+            return if !fields && again == MAX_AGAIN && rest.starts_with(b"--") {
+                Head::Not
+            } else {
+                partial(rest, fields)
+            };
+        };
         if text.is_empty() {
             // The head ends with no `Content-` field: a picture says it all the same.
             let picture: &[u8] = &[0xff, 0xd8, 0xff];

@@ -160,6 +160,20 @@ fn the_part_heads_cameras_send_are_all_read() {
     }
 }
 
+/// Found by `raw_sniff` under libFuzzer: a second delimiter still arriving was
+/// judged as a header's name, so the stream was no format until its line ended.
+#[test]
+fn a_boundary_sent_again_is_not_refused_while_it_arrives() {
+    let typed = "Content-Type: image/jpeg\r\n\r\n";
+    for boundary in ["my boundary", "=_frame=", "a'(b)+c,d./e:f?g"] {
+        let data = [format!("--{boundary}\r\n--{boundary}\r\n{typed}").as_bytes(), &samples::jpeg()].concat();
+        assert_eq!(settled(&data), is(Format::MultipartJpeg), "{boundary}");
+    }
+    // What is no delimiter is still refused before its line ends.
+    assert_eq!(verdict(b"--a\r\n--a\"b"), Sniff::Not);
+    assert_eq!(verdict(b"--a\r\n--a\r\n--a\r\n--a"), Sniff::Not);
+}
+
 #[test]
 fn fill_bytes_before_a_pictures_first_marker_are_jpegs_own() {
     let jpeg = samples::jpeg();
