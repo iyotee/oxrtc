@@ -59,7 +59,7 @@
       const y = top(sources.length) + i * (NODE_H + GAP);
       const producer = producers.find(p => p.url === source.url) || {};
       const state = source.state || 'idle';
-      parts.push(edge(left + NODE_W, y + NODE_H / 2, middle, centre, state === 'running', source.bytes ? OX.bytes(source.bytes) : ''));
+      parts.push(edge(left + NODE_W, y + NODE_H / 2, middle, centre, OX.live(state), source.bytes ? OX.bytes(source.bytes) : ''));
       parts.push(node(left, y, state, (producer.format_name || String(source.url).split(':')[0]) + ' · ' + state,
         source.url, source.url + (source.error ? ' - ' + source.error : '')));
     });
