@@ -187,6 +187,12 @@ impl Slot {
         self.driver.local()
     }
 
+    /// The stream whose pictures its source makes again
+    /// ([`SourceDriver::remakes`]).
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.driver.remakes()
+    }
+
     /// Why the last attempt failed, unless a run delivered media since.
     pub(crate) fn last_error(&self) -> Option<String> {
         self.last_error.lock().unwrap_or_else(PoisonError::into_inner).clone()

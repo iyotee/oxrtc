@@ -613,6 +613,29 @@ none), and every picture carries a delay of 0 to 0: the browser shows each
 picture as soon as it is decoded instead of holding it for the sound. The
 answer still names one stream.
 
+**A source whose keyframes come late** (W8, D70). The hub reads how late each
+source's keyframes arrive (`core/src/keyframe_lateness.rs`, once per source
+however many watch it): each keyframe's arrival minus its time on the hub's
+timeline, less the least of that over the pictures of the next 2 s of the
+source's clock (a source that restarted shifts every picture alike and reads
+none), the last 4 keyframes kept for 60 s at most, one comparison per picture.
+A source that encodes another stream's pictures (an `ffmpeg:<stream>` with a
+video codec, `SourceDriver::remakes`) is read with that stream's keyframes too:
+the camera's late keyframe is a late picture of the encode, rarely one of its
+keyframes (`Subscription::keyframe_lateness`). While the latest was late by
+more than 300 ms a WebRTC session's pictures (`webrtc/src/lateness.rs`)
+carry `playout-delay` asking the browser to hold them as long, a whole 50 ms,
+at most `webrtc.stall_hold_ms` (500, the owner's answer of 2026-12-01): with
+lip sync on a floor (min the hold, max the browser's own 10 s, so the sound's
+hold still adds as always), with it off the hold to the hold in place of 0 to
+0. After the keyframes are on time again the pictures carry 0 for the
+browser to come down, and a source that never stalled carries nothing (lip
+sync on) or 0 to 0 (off) exactly as before W8. The answer accepts the
+extension whenever the offer names it (`negotiate.rs` `with_playout`), since
+the first stall is not known when it is written. The bench's W8 reads a
+synthetic camera through `bench/cams/stall_proxy.py`, which holds every
+keyframe and releases the pictures behind it at once, for all three servers.
+
 **H.265 on the camera's profile, tier and level** (`hevc.rs`, W7; D41, D44). The
 offer's codecs choose the source (`OfferedCodecs::want`: H.265 before H.264),
 and `parse_offer` keeps what each H.265 payload type receives as an
@@ -809,7 +832,8 @@ changes) for a blocking reload or a part asked early.
 | File | What |
 |---|---|
 | `hls/mod.rs` | `Hls`: the sessions by id (22 characters of base 62 from 16 random bytes), 64 and 16 per address, the requests waiting (`Slots`, 128 and 32 per address); `HlsLimits`, which the file's `hls:` section sets (`config/hls.rs`: `hls.max_sessions`, `max_sessions_per_ip`, `max_waiting`, `max_waiting_per_ip`, `max_wait_seconds`, `idle_seconds`, each over its default) |
-| `hls/routes.rs` | `stream.m3u8` (the query to fMP4 or MPEG-TS as go2rtc chooses, the session opened once its codecs are known, go2rtc's master playlist), `stream.mpd` (the manifest of the query's one DASH session, read again by every reload, its segments under `<BaseURL>hls/</BaseURL>`; a new session's first once its window holds a segment and 0.5 s of media, a reader that has read the newest segment once the next is complete; `suggestedPresentationDelay` two segments and 0.5 s), the session's routes (`playlist.m3u8` with `_HLS_msn`/`_HLS_part`, `init.mp4`, `segment.m4s`/`.ts` by `n=` or by start `t=`, a part as `segment.m4s`/`.ts` with `p=` (the name the playlists give it, D53: the WebRTC Camera card's Home Assistant proxy forwards no other) or under its older name `part.m4s`/`.ts`, `manifest.mpd`), read with the id alone, `Access-Control-Allow-Origin: *` |
+| `hls/open.rs` | a session opened and fed, or the one its query shares joined (`Hls::join_or_open`, one lock over the lookup and the registration, D81) |
+| `hls/routes.rs` | `stream.m3u8` (the query to fMP4 or MPEG-TS as go2rtc chooses, the session of the query opened by its first reader and joined by the rest, D81, once its codecs are known, go2rtc's master playlist), `stream.mpd` (the manifest of the query's one DASH session, read again by every reload, its segments under `<BaseURL>hls/</BaseURL>`; a new session's first once its window holds a segment and 0.5 s of media, a reader that has read the newest segment once the next is complete; `suggestedPresentationDelay` two segments and 0.5 s), the session's routes (`playlist.m3u8` with `_HLS_msn`/`_HLS_part`, `init.mp4`, `segment.m4s`/`.ts` by `n=` or by start `t=`, a part as `segment.m4s`/`.ts` with `p=` (the name the playlists give it, D53: the WebRTC Camera card's Home Assistant proxy forwards no other) or under its older name `part.m4s`/`.ts`, `manifest.mpd`), read with the id alone, `Access-Control-Allow-Origin: *` |
 | `hls/session.rs` | `Session`: the window, the init segment, the codecs, the timer that closes a stalled source's open part at its target (`seal_deadline`), the wall clock of its zero (the hub's epoch on the wall clock plus the first frame's time), `wait` for a condition under a bound, the newest segment read (`served`, `at_live_edge`), `run`: the feed into the window (the TS tables before a segment and before an independent part), the window evicted to the session's memory share (`Held`, D45), ended after its idle time (never while a request waits on it), its feed's failure or the server's stop |
 | `hls/window.rs` | `Window`: segments cut at a keyframe once 1 s long, parts at each keyframe and before a frame whose end would take the part past its target (`part_target`: 100 ms, or one picture of a camera slower than 10 a second, fixed once the first segment of the camera's own is complete), only the lead track's times cutting; an HLS session's first keyframe alone as segment 0 (`window_first.rs`); a part closed where its media ends after a gap, and at its target by the session's timer when the source stalls (`seal`, F6P), so that a segment lasts its parts, a keyframe late on the wire still starting its segment after the timer and taking the sound that came before it (F6P review); 7 segments, the memory share, never fewer than 2; the init segments its segments are read with (`init_segment`), the discontinuities that left it |
 | `hls/window_cut.rs` | where a frame cuts the window (`Window::cut`): a segment at a keyframe once the one before is 1 s long (30 s or 32 MiB without one), a part at a keyframe and before a frame that would pass the part target, only the lead track cutting; a keyframe after a part of sound alone (opened after the timer closed one) still cutting |

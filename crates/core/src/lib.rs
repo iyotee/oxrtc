@@ -42,6 +42,7 @@ pub mod ingest_lease;
 pub mod ingest_names;
 pub mod ingest_types;
 pub mod jpeg;
+mod keyframe_lateness;
 pub mod limits;
 pub mod local;
 pub mod media;

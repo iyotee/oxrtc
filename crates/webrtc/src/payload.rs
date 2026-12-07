@@ -74,15 +74,12 @@ pub(crate) struct TrackOut {
     /// time passes the last one written, it is written just after it.
     restamped: bool,
     pub(crate) keys: crate::replay::KeyClock,
-    /// How late this track's keyframes come, and the hold that asks for.
-    pub(crate) late: crate::lateness::Lateness,
 }
 
 impl TrackOut {
     pub(crate) fn new(info: TrackInfo, target: Option<(Mid, Pt)>) -> Self {
         // Until two frames are sent: 25 frames a second.
         let interval = u64::from(info.clock_rate / 25).max(1);
-        let late = crate::lateness::Lateness::new(info.clock_rate);
         Self {
             info,
             target,
@@ -92,7 +89,6 @@ impl TrackOut {
             replayed_through: None,
             restamped: false,
             keys: crate::replay::KeyClock::default(),
-            late,
         }
     }
 

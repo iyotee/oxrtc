@@ -15,6 +15,7 @@
 //! a header (a `<video>` element, a Chromecast) plays what an authenticated
 //! page opened for it; the id is never logged.
 
+mod open;
 mod part;
 pub(crate) mod playlist;
 mod routes;
@@ -28,8 +29,9 @@ use std::time::Duration;
 
 use oxrtc_core::{PerIpLimit, Refusals};
 
+pub(crate) use open::{Asked, open};
 pub(crate) use playlist::{Kind, master};
-pub(crate) use routes::{Asked, open, router, stream_m3u8, stream_mpd};
+pub(crate) use routes::{router, stream_m3u8, stream_mpd};
 use session::Session;
 
 use crate::slots::Slots;
@@ -74,9 +76,12 @@ impl Default for HlsLimits {
 pub(crate) struct Hls {
     pub limits: HlsLimits,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    /// The DASH session of each `stream.mpd` query: a DASH client reloads
-    /// the manifest's own URL (FFmpeg reads no `Location`), and each reload
-    /// must read the same segments.
+    /// The session of each shared query: a `stream.mpd` query (a DASH
+    /// client reloads the manifest's own URL, FFmpeg reads no `Location`, and
+    /// each reload must read the same segments) and a `stream.m3u8` query
+    /// (every reader of one stream and variant plays the one
+    /// window, as it does from MediaMTX's one muxer, instead of cutting and
+    /// holding a window of its own).
     dash: Mutex<HashMap<String, String>>,
     per_ip: PerIpLimit,
     full: Refusals,
@@ -171,18 +176,31 @@ impl Hls {
         self.dash.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, v| v != id);
     }
 
-    /// The live DASH session of a `stream.mpd` query, touched.
+    /// The live session a shared query names (a `stream.mpd` query, or an
+    /// HLS key), touched.
     pub(crate) fn dash(&self, query: &str) -> Option<Arc<Session>> {
         let id = self.dash.lock().unwrap_or_else(PoisonError::into_inner).get(query).cloned()?;
         self.get(&id).filter(|s| !s.ended())
     }
 
-    /// The DASH session of a `stream.mpd` query is now `id`.
-    pub(crate) fn set_dash(&self, query: String, id: &str) {
-        let mut dash = self.dash.lock().unwrap_or_else(PoisonError::into_inner);
-        if dash.len() < self.limits.max_sessions || dash.contains_key(&query) {
-            dash.insert(query, id.to_owned());
+    /// The live session `query` shares, else a new one registered under it:
+    /// one lock over both, so that readers arriving together open one. The
+    /// `bool` says that the caller opened it, and so feeds it.
+    pub(crate) fn join_or_open(
+        &self,
+        query: &str,
+        remote: Option<SocketAddr>,
+        make: impl FnOnce(String, oxrtc_core::PerIpPermit) -> Session,
+    ) -> Result<(Arc<Session>, bool), &'static str> {
+        let mut shared = self.dash.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = shared.get(query).and_then(|id| self.get(id)).filter(|s| !s.ended()) {
+            return Ok((session, false));
         }
+        let session = self.open(remote, make)?;
+        if shared.len() < self.limits.max_sessions || shared.contains_key(query) {
+            shared.insert(query.to_owned(), session.id.clone());
+        }
+        Ok((session, true))
     }
 }
 

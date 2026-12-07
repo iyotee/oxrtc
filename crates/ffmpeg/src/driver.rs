@@ -152,6 +152,10 @@ impl SourceDriver for FfmpegDriver {
         self.plan.transcodes()
     }
 
+    fn remakes(&self) -> Option<&str> {
+        self.plan.remakes()
+    }
+
     fn run(
         self: Arc<Self>,
         sink: ProducerSink,
