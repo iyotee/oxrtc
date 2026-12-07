@@ -16,7 +16,7 @@
 //!
 //! A stream with no AAC track answers `404` with what it carries instead
 //! (go2rtc answers `500`, "codecs not matched"): G.711 and Opus are not
-//! turned into AAC here (D66: FFmpeg's `#audio=aac` on the source makes a
+//! turned into AAC here (D76: FFmpeg's `#audio=aac` on the source makes a
 //! stream that has one, and it is then this route's).
 
 use std::sync::Arc;
