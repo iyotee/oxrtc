@@ -1080,7 +1080,18 @@ scripts and every number.
 | | `live_provider: image` (a snapshot each second) | shows the camera | shows nothing: each snapshot outlasts the card's 1 s refresh, every request aborted |
 | | `live_provider: go2rtc`, `go2rtc.url` the server (`api.origin: "*"`, no credential, as go2rtc's defaults) | WebRTC and MSE play, its `/api/streams?src=&video=all&audio=all` read (D54: it was blocked by CORS) | the same |
 | | the same, `modes: [mjpeg]` | shows the stream's Motion JPEG | no picture (`codecs not matched`; the card shows its snapshot) |
-| Frigate | | not run: Docker does not answer on the PC (`docker info`: no engine) and Docker Desktop is not started by these checks | - |
+| Frigate 0.18.3 (`ghcr.io/blakeblackshear/frigate:stable`) | a camera's input pointed at oxrtc (`rtsp://<oxrtc>:8554/cam`, `preset-rtsp-restream`, detect and record) | plays: 5.0 pictures a second detected, none skipped, `latest.jpg` `200`, 10 s recordings of 150 H.264 1280x720 pictures with the AAC sound | not run |
+| | its own go2rtc (1.9.14) reading oxrtc (`go2rtc.streams.through: rtsp://<oxrtc>:8554/cam`), the camera's input its restream | the same figures; oxrtc lists Frigate's FFmpeg and its go2rtc as its two readers | not run |
+
+Frigate was run on 2026-12-06 in Docker 26.1.5 in the WSL2 Debian, against the
+**released** oxrtc 0.3.0 (the linux-amd64 archive, checksum checked), on a
+docker network of its own with no port published: a synthetic camera (go2rtc
+and FFmpeg's test picture, H.264 1280x720 at 15 a second with AAC), oxrtc
+reading it, Frigate reading oxrtc, for 150 s with a CPU detector. oxrtc logged
+no warning and no error; Frigate's only errors were its web server's before its
+own API was up. Not checked there: Frigate's web page (its live view reads its
+own go2rtc), a detection event (the test picture holds no object), two-way
+audio and ONVIF.
 
 Not measured: Safari and iOS (the card's HLS path is read by a script, not by
 a player), Chrome and Firefox, Home Assistant's own HLS against oxrtc (it reads

@@ -68,7 +68,9 @@ const sampler = () => {
     const end = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : null
     return { code: benchFrameCode.decodeRgba(x.getImageData(0, 0, b.width, b.height).data, b.width, v.videoWidth, ref),
       now: Date.now(), t: v.currentTime, w: v.videoWidth, h: v.videoHeight, frames: q.totalVideoFrames,
-      dropped: q.droppedVideoFrames, audio: v.webkitAudioDecodedByteCount || 0, end }
+      dropped: q.droppedVideoFrames, audio: v.webkitAudioDecodedByteCount || 0, end,
+      // Firefox counts no decoded sound bytes: whether the element has a sound track is what it says instead.
+      sound_track: v.mozHasAudio === undefined ? null : v.mozHasAudio }
   }
 }
 
@@ -126,6 +128,7 @@ async function play(browser, spec) {
       frames: last.frames ?? 0, dropped: last.dropped ?? 0, played_s: adv, over_s: wall,
       size: last.w ? last.w + 'x' + last.h : null,
       audio_bytes: (last.audio || 0) - ((late[0] && late[0].audio) || 0), audio_total: last.audio || 0,
+      sound_track: last.sound_track ?? null,
       behind_s: behind.length ? +(behind.reduce((a, b) => a + b, 0) / behind.length).toFixed(3) : null,
       errors,
     })
@@ -141,7 +144,10 @@ const result = { plays: [], channel: job.channel }
 let browser
 try {
   const type = job.channel === 'firefox' ? pw.firefox : pw.chromium
-  browser = await type.launch(job.channel === 'firefox' ? { headless: true } : { channel: job.channel || 'msedge', headless: true })
+  // Firefox plays media with no gesture by its own preferences, as in whep_probe.mjs.
+  browser = await type.launch(job.channel === 'firefox'
+    ? { headless: true, firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } }
+    : { channel: job.channel || 'msedge', headless: true })
   result.ua = await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua })()
   if (result.ua.includes('HeadlessChrome/')) realUa = result.ua.replace('HeadlessChrome/', 'Chrome/')
   const waves = new Map()
