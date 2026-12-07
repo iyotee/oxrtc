@@ -57,7 +57,8 @@ pub enum RawError {
 pub enum Dating {
     /// Each frame's `received` is left as the reader made it, when the frame
     /// was built: for a stream whose own clock says nothing the arrival does
-    /// not (a bare bitstream on a live connection).
+    /// not (a bare bitstream on a live connection). A paced pump dates the
+    /// frame again as it publishes it, since it may have held it back.
     #[default]
     Arrival,
     /// `received` follows the stream's own clock: the first frame at its
