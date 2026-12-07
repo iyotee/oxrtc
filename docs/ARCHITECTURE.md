@@ -613,6 +613,29 @@ none), and every picture carries a delay of 0 to 0: the browser shows each
 picture as soon as it is decoded instead of holding it for the sound. The
 answer still names one stream.
 
+**A source whose keyframes come late** (W8, D70). The hub reads how late each
+source's keyframes arrive (`core/src/keyframe_lateness.rs`, once per source
+however many watch it): each keyframe's arrival minus its time on the hub's
+timeline, less the least of that over the pictures of the next 2 s of the
+source's clock (a source that restarted shifts every picture alike and reads
+none), the last 4 keyframes kept for 60 s at most, one comparison per picture.
+A source that encodes another stream's pictures (an `ffmpeg:<stream>` with a
+video codec, `SourceDriver::remakes`) is read with that stream's keyframes too:
+the camera's late keyframe is a late picture of the encode, rarely one of its
+keyframes (`Subscription::keyframe_lateness`). While the latest was late by
+more than 300 ms a WebRTC session's pictures (`webrtc/src/lateness.rs`)
+carry `playout-delay` asking the browser to hold them as long, a whole 50 ms,
+at most `webrtc.stall_hold_ms` (500, the owner's answer of 2026-12-01): with
+lip sync on a floor (min the hold, max the browser's own 10 s, so the sound's
+hold still adds as always), with it off the hold to the hold in place of 0 to
+0. After the keyframes are on time again the pictures carry 0 for the
+browser to come down, and a source that never stalled carries nothing (lip
+sync on) or 0 to 0 (off) exactly as before W8. The answer accepts the
+extension whenever the offer names it (`negotiate.rs` `with_playout`), since
+the first stall is not known when it is written. The bench's W8 reads a
+synthetic camera through `bench/cams/stall_proxy.py`, which holds every
+keyframe and releases the pictures behind it at once, for all three servers.
+
 **H.265 on the camera's profile, tier and level** (`hevc.rs`, W7; D41, D44). The
 offer's codecs choose the source (`OfferedCodecs::want`: H.265 before H.264),
 and `parse_offer` keeps what each H.265 payload type receives as an
@@ -794,7 +817,7 @@ tables written in when it has none.
 | File | What |
 |---|---|
 | `mjpeg.rs` | `Pictures` (the stream's own JPEG, else its transcode; losses logged once per 10 s); `stream_mjpeg`: the slot (shared with the MP4 responses), the head once the first picture is there (or the server's stop), then a body of parts (`part`: go2rtc's part headers and `Content-Length`, the next delimiter after each picture) ended by its client, the server's stop, the stream's end or 75 s without a picture |
-| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB); `start` (D60): the latest keyframe by default, under the quick deadline (10 s), or with `start=next` the first one after the request (the stills subscribe with `Start::NextKeyframe`, 30 s at most for it, `NEXT_KEYFRAME_WAIT`, then 10 s to encode), never served from the cache, holding an MP4 response's slot and ended by the server's stop - so the route sits with the slow ones and keeps its own deadlines |
+| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB); `start` (D60): the latest keyframe by default, or with `start=next` the first one after the request (the stills subscribe with `Start::NextKeyframe`, 30 s at most for a keyframe in either case, `NEXT_KEYFRAME_WAIT`, then 10 s to encode: a source still starting has none yet), never served from the cache, holding an MP4 response's slot and ended by the server's stop - so the route sits with the slow ones and keeps its own deadline |
 | `unread.rs` | the query values `frame.jpeg` and `stream.mp4` set aside as go2rtc 1.9.15 sets them aside (`Ignored`: the parameter, its value, what was done instead), `whole` the one reading of a count as go2rtc's `Atoi` (a `+` taken; the sides and `duration`), `mp4_not_done` `stream.mp4`'s `rotate` and `scale`, which go2rtc reads and this server does not yet (F4), named in one warning per route at most once per 10 s with the requests it stands for (`Unread`, over the core's `Refusals`), the value quoted with escapes and cut at 64 characters (D2, D46 amended) |
 
 ## HLS and DASH (`crates/api/src/hls/`)

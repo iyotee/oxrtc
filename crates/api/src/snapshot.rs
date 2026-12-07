@@ -239,10 +239,10 @@ fn answer(jpeg: Bytes) -> axum::response::Response {
         .into_response()
 }
 
-/// `GET /api/frame.jpeg`. Its deadline is its own: [`QUICK_TIMEOUT`] for the
-/// latest keyframe, as for every quick route; with `start=next`, the wait for
-/// the next keyframe ([`crate::Mp4Limits::frame_timeout`]) and as much again
-/// to encode it.
+/// `GET /api/frame.jpeg`. Its deadline is its own: the wait for the keyframe
+/// ([`crate::Mp4Limits::frame_timeout`]; a source still starting has none
+/// yet) and [`QUICK_TIMEOUT`] to encode it. The latest keyframe of a source
+/// that runs is answered at once.
 pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     // go2rtc's `GetOrPatch`: `src` may be a source (the WebRTC Camera card's poster).
@@ -266,7 +266,7 @@ pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) 
     } else {
         None
     };
-    let deadline = if next { state.mp4_limits.frame_timeout + QUICK_TIMEOUT } else { QUICK_TIMEOUT };
+    let deadline = state.mp4_limits.frame_timeout + QUICK_TIMEOUT;
     let shutdown =
         request.extensions().get::<crate::ws::Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
     let made = tokio::select! {

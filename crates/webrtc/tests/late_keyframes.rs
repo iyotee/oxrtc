@@ -1,4 +1,4 @@
-//! A source whose keyframes come late is held for (W8, D62). A camera that
+//! A source whose keyframes come late is held for (W8, D70). A camera that
 //! sends each keyframe 0.6 s after the picture before it, the pictures behind
 //! it in one burst, as the owner's XM cameras do every 6.4 s, makes its
 //! viewers' pictures carry the `playout-delay` header extension, up to the
@@ -62,14 +62,36 @@ impl SourceDriver for Camera {
     }
 }
 
+/// The camera's pictures encoded again, as a transcode of it is: its own
+/// keyframes are on time whatever the camera's are (a camera's late keyframe
+/// is rarely a keyframe of the encode), and it says whose pictures it makes.
+struct Encode;
+
+impl SourceDriver for Encode {
+    fn remakes(&self) -> Option<&str> {
+        Some("cam")
+    }
+
+    fn run(
+        self: Arc<Self>,
+        sink: ProducerSink,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'static, Result<(), SourceError>> {
+        Arc::new(Camera { stall: Duration::ZERO }).run(sink, cancel)
+    }
+}
+
 struct Cameras(Camera);
 
 impl SourceFactory for Cameras {
     fn schemes(&self) -> &[&'static str] {
-        &["cam"]
+        &["cam", "encode"]
     }
 
-    fn build(&self, _spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+    fn build(&self, spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        if spec.expose().starts_with("encode") {
+            return Ok(Arc::new(Encode));
+        }
         Ok(Arc::new(self.0.clone()))
     }
 }
@@ -82,10 +104,19 @@ fn offering_playout_delay() -> str0m::RtcConfig {
 /// The playout delays the pictures of a session carry, from its fourth
 /// second to its seventh: the camera's keyframes have been seen by then.
 async fn delays(stall: Duration, playout: Playout) -> Vec<Option<(u64, u64)>> {
+    delays_of("cam", stall, playout).await
+}
+
+/// [`delays`] of a session that watches `watched`: the camera, or the stream
+/// made from it, the camera held open as a recorder holds it.
+async fn delays_of(watched: &str, stall: Duration, playout: Playout) -> Vec<Option<(u64, u64)>> {
     let mut drivers = Drivers::new();
     drivers.register(Arc::new(Cameras(Camera { stall })));
     let hub = Hub::new(drivers, Limits::default());
-    let stream = hub.upsert("cam", &["cam:one"]).unwrap();
+    let camera = hub.upsert("cam", &["cam:one"]).unwrap();
+    let encoded = hub.upsert("encoded", &["encode:cam"]).unwrap();
+    let _recorder = camera.preload(&oxrtc_core::want::Want::all()).await.unwrap();
+    let stream = if watched == "cam" { camera } else { encoded };
     let config = WebRtcConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         answer_timeout: WAIT,
@@ -120,6 +151,14 @@ async fn a_source_with_late_keyframes_is_held_for_up_to_half_a_second_in_live_mo
     let live = Playout { lip_sync: false, ..Playout::default() };
     let seen = delays(Duration::from_millis(600), live).await;
     assert!(seen.iter().all(|d| *d == Some((500, 500))), "the hold is the whole delay: {:?}", &seen[..5]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transcode_is_held_for_the_late_keyframes_of_the_camera_it_encodes() {
+    let seen = delays_of("encoded", Duration::from_millis(600), Playout::default()).await;
+    assert!(seen.iter().all(|d| *d == Some((500, 10_000))), "the camera's stall, not the encode's: {:?}", &seen[..5]);
+    let seen = delays_of("encoded", Duration::ZERO, Playout::default()).await;
+    assert!(seen.iter().all(Option::is_none), "an encode of a camera on time carries nothing: {:?}", &seen[..5]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

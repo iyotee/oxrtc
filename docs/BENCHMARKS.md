@@ -110,6 +110,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | L02 | 1, held by a preload | 1 new viewer, ×20 | time to first frame, warm |
 | L03 | 1, cold | 1 new viewer, ×20 | time to first frame, cold |
 | W8 | 1 H.264, groups of 160 pictures (6.4 s), every keyframe held 600 ms by `bench/cams/stall_proxy.py` | 4 viewers in one browser | the XM cameras' stall without opening them (D70): frames presented and dropped and freezes per viewer, and the latency a viewer pays for it |
+| W8T | W8's camera and its stall | 4 viewers of its H.264 transcode | the same through an encode, whose own keyframes are not the camera's (D70) |
 | R01 | 1 | 1 | camera killed for 10 s, 60 s, 30 min: time from its return to its first NEW picture in the browser (the frame code read on every viewer: a frozen keyframe a server replays on the frozen browser's keyframe request is not a recovery, `run.recovery_ms`, since 2026-11-18) |
 | R02 | 10 | 10 | all cameras drop together: reconnection storm |
 | R03 | 1 | 1 slow WebRTC viewer (netem 2 % loss, 300 ms) | the other viewers unaffected |
