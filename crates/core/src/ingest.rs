@@ -39,179 +39,20 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use thiserror::Error;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::authz::{Action, AuthRequest, Authorizer, Credentials, StaticAuthorizer, Verdict};
+use crate::authz::{Action, AuthRequest, Authorizer, StaticAuthorizer, Verdict};
 use crate::channel::ProducerSink;
-use crate::error::HubError;
 use crate::hub::Hub;
-use crate::ingest_names::{ByName, NameRefusal, PathResolver, PublishPolicy, validate_publish_name};
-use crate::per_ip::{PerIpLimit, PerIpPermit};
+use crate::ingest_lease::{CloseReason, Held, PublishLease};
+use crate::ingest_names::{ByName, PathResolver, PublishPolicy, validate_publish_name};
+use crate::ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest, refusal_of};
+use crate::per_ip::PerIpLimit;
 use crate::publisher::{INGEST_SPEC, PublisherDriver, PublisherId, PublisherInfo, PublisherSnapshot};
 use crate::slot::Slot;
 use crate::spec::SourceSpec;
 use crate::stream::{Source, Stream};
-
-/// What an [`Ingest`] admits.
-#[derive(Debug, Clone)]
-pub struct IngestConfig {
-    /// Publications at once, over every protocol (MediaMTX has none).
-    pub max_publishers: usize,
-    /// Publications at once from one address ([`PerIpLimit`]'s grouping).
-    pub max_per_address: usize,
-    /// A client that publishes into a stream that has a publisher replaces
-    /// it, which is closed (MediaMTX's `overridePublisher`, default true);
-    /// false: the newcomer is refused ([`PublishRefusal::AlreadyPublishing`]).
-    pub override_publisher: bool,
-    /// What each protocol may open ([`Self::with_policy`]); a protocol that
-    /// is not listed is [`PublishPolicy::Off`].
-    pub policies: Vec<(&'static str, PublishPolicy)>,
-}
-
-impl Default for IngestConfig {
-    fn default() -> Self {
-        Self { max_publishers: 64, max_per_address: 16, override_publisher: true, policies: Vec::new() }
-    }
-}
-
-impl IngestConfig {
-    /// What `protocol` may do: `policy` in place of the default
-    /// ([`PublishPolicy::Off`]).
-    pub fn with_policy(mut self, protocol: &'static str, policy: PublishPolicy) -> Self {
-        self.policies.retain(|(name, _)| *name != protocol);
-        self.policies.push((protocol, policy));
-        self
-    }
-
-    /// What `protocol` may do.
-    pub fn policy(&self, protocol: &str) -> PublishPolicy {
-        self.policies.iter().find(|(name, _)| *name == protocol).map(|(_, policy)| *policy).unwrap_or_default()
-    }
-}
-
-/// What a client asks, as its protocol's server read it.
-#[derive(Debug, Clone, Copy)]
-pub struct PublishRequest<'a> {
-    /// `rtsp`, `rtmp`, `whip`, `srt`...: names its [`PublishPolicy`].
-    pub protocol: &'static str,
-    /// The path or stream name the client named, as it named it.
-    pub path: &'a str,
-    /// The client.
-    pub peer: SocketAddr,
-    /// What it sent as credentials, if anything.
-    pub credentials: Option<&'a Credentials>,
-}
-
-/// Why a client may not publish. The protocol turns each into its own answer
-/// (RTSP: 403, 401, 404, 454...).
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum PublishRefusal {
-    /// The protocol's policy is `off`.
-    #[error("publishing is not enabled")]
-    Disabled,
-    /// Credentials are needed and none came: challenge.
-    #[error("authentication required")]
-    NeedCredentials,
-    /// Credentials came and are wrong.
-    #[error("authentication failed")]
-    BadCredentials,
-    /// No credential would do.
-    #[error("forbidden")]
-    Forbidden,
-    /// The name is not one a client may publish under.
-    #[error("{0}")]
-    BadName(NameRefusal),
-    /// No stream of that name, under a policy that makes none.
-    #[error("no such stream")]
-    NoSuchStream,
-    /// The stream has a publisher and the configuration keeps it
-    /// ([`IngestConfig::override_publisher`]).
-    #[error("path already has a publisher")]
-    AlreadyPublishing,
-    /// [`IngestConfig::max_publishers`] reached.
-    #[error("too many publishers")]
-    TooManyPublishers,
-    /// [`IngestConfig::max_per_address`] reached for this address.
-    #[error("too many publishers from this address")]
-    TooManyFromAddress,
-    /// The hub holds as many streams as it may.
-    #[error("too many streams")]
-    TooManyStreams,
-    /// The stream holds as many sources as it may.
-    #[error("too many sources in this stream")]
-    TooManySources,
-    /// The stream cannot take a publisher (an entry the hub refused).
-    #[error("publishing is unavailable for this stream")]
-    Unavailable,
-}
-
-/// A request that passed [`Ingest::check`]: what [`Ingest::claim`] takes.
-#[derive(Debug, Clone)]
-pub struct Admission {
-    protocol: &'static str,
-    peer: SocketAddr,
-    stream: String,
-    sources: Vec<String>,
-    policy: PublishPolicy,
-    user: Option<String>,
-}
-
-impl Admission {
-    /// The stream the client's path named.
-    pub fn stream(&self) -> &str {
-        &self.stream
-    }
-
-    /// The user the authorizer let in, when it knows one.
-    pub fn user(&self) -> Option<&str> {
-        self.user.as_deref()
-    }
-}
-
-/// Why a publication ended before its client dropped the lease.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum CloseReason {
-    /// Another client published into the stream and replaced this one.
-    #[error("replaced by another publisher")]
-    Overridden,
-    /// An operator ended it ([`Ingest::kick`]).
-    #[error("kicked")]
-    Kicked,
-    /// The stream was removed, or its sources were replaced without this one.
-    #[error("the stream was removed")]
-    Removed,
-}
-
-/// One publication that is going on.
-struct Held {
-    generation: u64,
-    stream: String,
-    id: PublisherId,
-    since: Instant,
-    transient: bool,
-    cancel: CancellationToken,
-    reason: OnceLock<CloseReason>,
-}
-
-impl Held {
-    /// Ends it, for `reason`, unless it already ended.
-    fn end(&self, reason: CloseReason) {
-        let _ = self.reason.set(reason);
-        self.cancel.cancel();
-    }
-
-    fn snapshot(&self) -> PublisherSnapshot {
-        PublisherSnapshot {
-            protocol: self.id.protocol,
-            remote: self.id.remote.clone(),
-            user: self.id.user.clone(),
-            transient: self.transient,
-            age: self.since.elapsed(),
-        }
-    }
-}
 
 /// The registry of publications of one hub. One per hub; every protocol that
 /// takes publishers holds the same one.
@@ -400,7 +241,7 @@ impl Ingest {
             None => return Err(PublishRefusal::NoSuchStream),
         };
         let claimed = self.take_source(&stream, &name, protocol, peer, user, current.as_deref());
-        let (slot, held) = match claimed {
+        let (slot, mut held) = match claimed {
             Ok(taken) => taken,
             Err(refusal) => {
                 if created {
@@ -408,6 +249,11 @@ impl Ingest {
                 }
                 return Err(refusal);
             }
+        };
+        held.made = if created {
+            Some(stream.persistent_specs())
+        } else {
+            current.as_ref().and_then(|current| current.made.clone())
         };
         let held = Arc::new(held);
         registry.insert(name.clone(), held.clone());
@@ -478,16 +324,19 @@ impl Ingest {
             id,
             since: Instant::now(),
             transient,
+            made: None,
             cancel: CancellationToken::new(),
             reason: OnceLock::new(),
         };
         Ok((slot, held))
     }
 
-    /// A lease was dropped: the client's source goes (a transient one, with
-    /// its stream when it was the stream's only one) or is swapped for an
-    /// idle one (a stream's own `publisher:`), and its readers are told.
-    fn release(&self, held: &Held, slot: &Arc<Slot>, stream: &Arc<Stream>) {
+    /// A lease was dropped. A stream the registry made, whose entry nobody
+    /// set since, goes with it; otherwise the client's source goes (a
+    /// transient one, with its stream when it was the stream's only one) or is
+    /// swapped for an idle one (a stream's own `publisher:`). Its readers are
+    /// told.
+    pub(crate) fn release(&self, held: &Held, slot: &Arc<Slot>, stream: &Arc<Stream>) {
         let mut registry = self.lock();
         let ours = registry.get(&held.stream).is_some_and(|current| current.generation == held.generation);
         if !ours {
@@ -501,7 +350,9 @@ impl Ingest {
         if stream.is_closed() || !listed_still {
             return;
         }
-        if held.transient {
+        if held.made.as_ref().is_some_and(|made| *made == stream.persistent_specs()) {
+            self.hub.remove_stream(stream);
+        } else if held.transient {
             let rest: Vec<Source> = listed
                 .iter()
                 .filter(|source| !matches!(source, Source::Slot(s) if Arc::ptr_eq(s, slot)))
@@ -525,82 +376,5 @@ impl Ingest {
         }
         drop(registry);
         tracing::info!(stream = held.stream.as_str(), protocol = held.id.protocol, "publisher left the stream");
-    }
-}
-
-fn refusal_of(error: HubError) -> PublishRefusal {
-    match error {
-        HubError::BadName => PublishRefusal::BadName(NameRefusal::Invalid),
-        HubError::TooManyStreams => PublishRefusal::TooManyStreams,
-        HubError::TooManySources => PublishRefusal::TooManySources,
-        HubError::NoSources | HubError::Spec { .. } => PublishRefusal::Unavailable,
-    }
-}
-
-/// A client's hold on a stream. Dropping it ends the publication: the
-/// stream's source of this client goes and its readers are told.
-pub struct PublishLease {
-    ingest: Arc<Ingest>,
-    held: Arc<Held>,
-    slot: Arc<Slot>,
-    stream: Arc<Stream>,
-    sink: ProducerSink,
-    _permit: PerIpPermit,
-}
-
-impl std::fmt::Debug for PublishLease {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PublishLease").field("stream", &self.held.stream).field("id", &self.held.id).finish()
-    }
-}
-
-impl PublishLease {
-    /// Where the client's tracks and frames go.
-    pub fn sink(&self) -> &ProducerSink {
-        &self.sink
-    }
-
-    /// The stream it publishes into.
-    pub fn stream_name(&self) -> &str {
-        &self.held.stream
-    }
-
-    /// Who publishes.
-    pub fn id(&self) -> &PublisherId {
-        &self.held.id
-    }
-
-    /// Whether the publication is over: the lease was ended
-    /// ([`CloseReason`]), or its stream no longer holds its source.
-    pub fn is_closed(&self) -> bool {
-        self.held.cancel.is_cancelled() || self.slot.is_retired() || self.stream.is_closed()
-    }
-
-    /// Why it ended, once it did.
-    pub fn close_reason(&self) -> Option<CloseReason> {
-        match self.held.reason.get() {
-            Some(reason) => Some(*reason),
-            None if self.slot.is_retired() || self.stream.is_closed() => Some(CloseReason::Removed),
-            None => None,
-        }
-    }
-
-    /// Resolves when the publication is over, with why. The protocol's session
-    /// selects on it beside its reads and ends its connection.
-    pub async fn closed(&self) -> CloseReason {
-        let retired = self.slot.retired_token();
-        let removed = self.stream.closed_token();
-        tokio::select! {
-            () = self.held.cancel.cancelled() => {}
-            () = retired.cancelled() => {}
-            () = removed.cancelled() => {}
-        }
-        self.close_reason().unwrap_or(CloseReason::Removed)
-    }
-}
-
-impl Drop for PublishLease {
-    fn drop(&mut self) {
-        self.ingest.release(&self.held, &self.slot, &self.stream);
     }
 }

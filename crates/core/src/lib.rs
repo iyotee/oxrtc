@@ -37,7 +37,9 @@ pub mod host_memory;
 pub mod hub;
 pub mod info;
 pub mod ingest;
+pub mod ingest_lease;
 pub mod ingest_names;
+pub mod ingest_types;
 pub mod jpeg;
 pub mod limits;
 pub mod local;
@@ -76,12 +78,12 @@ pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, Subscribe
 pub use frame::Frame;
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
-pub use ingest::{
-    Admission, CloseReason, Ingest, IngestBuilder, IngestConfig, PublishLease, PublishRefusal, PublishRequest,
-};
+pub use ingest::{Ingest, IngestBuilder};
+pub use ingest_lease::{CloseReason, PublishLease};
 pub use ingest_names::{
     ByName, NameRefusal, PathResolver, PublishPolicy, RESERVED_PREFIX, Resolved, validate_publish_name,
 };
+pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
 pub use limits::Limits;
 pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
 pub use per_ip::{PerIpLimit, PerIpPermit};
