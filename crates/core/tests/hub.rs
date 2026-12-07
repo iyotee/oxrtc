@@ -508,6 +508,65 @@ async fn the_consumer_limit_holds() {
     assert_eq!(stream.subscribe(&Want::all(), tag()).await.unwrap_err(), SubscribeError::TooManyConsumers);
 }
 
+fn reader(from: &str) -> ConsumerTag {
+    ConsumerTag::new("rtsp").with_remote(from).evictable()
+}
+
+/// X01: 64 readers that never read, from one address, held every place of a stream and the next viewer and reader,
+/// from another address, were refused.
+#[tokio::test(start_paused = true)]
+async fn a_full_stream_lets_go_of_a_reader_of_the_address_that_holds_the_most_for_a_newcomer_of_another() {
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("cam", Script::video(Codec::H264, Script::gop(5)));
+    let hub = hub_with(factory, Limits { max_consumers_per_stream: 3, ..limits() });
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let a = stream.subscribe(&Want::all(), reader("10.0.0.2:1000")).await.unwrap();
+    let b = stream.subscribe(&Want::all(), reader("10.0.0.2:1001")).await.unwrap();
+    let c = stream.subscribe(&Want::all(), reader("10.0.0.2:1002")).await.unwrap();
+    // the same address cannot take another place at the others' expense
+    assert_eq!(
+        stream.subscribe(&Want::all(), reader("10.0.0.2:1003")).await.unwrap_err(),
+        SubscribeError::TooManyConsumers
+    );
+    assert!(!a.eviction().is_cancelled());
+    // another address does: the oldest reader of the address that holds the most goes
+    let viewer = stream.subscribe(&Want::all(), ConsumerTag::new("webrtc").with_remote("10.0.0.9:5000")).await.unwrap();
+    assert!(a.eviction().is_cancelled(), "the oldest reader of the heaviest address was not let go");
+    assert!(!b.eviction().is_cancelled() && !c.eviction().is_cancelled());
+    assert_eq!(stream.snapshot().consumers.len(), 3);
+    // the viewer is not evictable: with 2 + 1 held, another address takes the next place from the 2
+    let other = stream.subscribe(&Want::all(), reader("10.0.0.7:1")).await.unwrap();
+    assert!(b.eviction().is_cancelled() && !c.eviction().is_cancelled() && !viewer.eviction().is_cancelled());
+    // 1 (10.0.0.2) + 1 (10.0.0.9) + 1 (10.0.0.7): no address holds more than the newcomer's will
+    assert_eq!(
+        stream.subscribe(&Want::all(), reader("10.0.0.8:1")).await.unwrap_err(),
+        SubscribeError::TooManyConsumers
+    );
+    drop((c, viewer, other));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_consumer_that_is_not_evictable_is_never_let_go_and_a_nameless_newcomer_counts_for_nothing() {
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("cam", Script::video(Codec::H264, Script::gop(5)));
+    let hub = hub_with(factory, Limits { max_consumers_per_stream: 2, ..limits() });
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let a = stream.subscribe(&Want::all(), ConsumerTag::new("webrtc").with_remote("10.0.0.2:1")).await.unwrap();
+    let b = stream.subscribe(&Want::all(), ConsumerTag::new("webrtc").with_remote("10.0.0.2:2")).await.unwrap();
+    assert_eq!(
+        stream.subscribe(&Want::all(), reader("10.0.0.3:1")).await.unwrap_err(),
+        SubscribeError::TooManyConsumers
+    );
+    assert!(!a.eviction().is_cancelled() && !b.eviction().is_cancelled());
+    drop((a, b));
+    let r1 = stream.subscribe(&Want::all(), reader("10.0.0.2:1")).await.unwrap();
+    let r2 = stream.subscribe(&Want::all(), reader("10.0.0.2:2")).await.unwrap();
+    // an anonymous newcomer (no address) takes a place from the address that holds two
+    let anon = stream.subscribe(&Want::all(), ConsumerTag::new("internal")).await.unwrap();
+    assert!(r1.eviction().is_cancelled() && !r2.eviction().is_cancelled());
+    drop((r2, anon));
+}
+
 #[test]
 fn the_hub_lists_every_scheme_it_can_build_sorted() {
     let factory = Arc::new(FakeFactory::default());
