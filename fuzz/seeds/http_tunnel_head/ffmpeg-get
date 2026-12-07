@@ -1,0 +1,11 @@
+GET /cam HTTP/1.1
+User-Agent: Lavf/62.3.100
+Range: bytes=0-
+Connection: close
+Host: 127.0.0.1:58354
+Icy-MetaData: 1
+x-sessioncookie: 24c92dcc652a944d
+Accept: application/x-rtsp-tunnelled
+Pragma: no-cache
+Cache-Control: no-cache
+
