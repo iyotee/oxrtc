@@ -13,6 +13,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+mod common;
+use common::skip;
+
 const FFMPEG_DIR: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin";
 
 fn tool(name: &str) -> Option<PathBuf> {
@@ -27,13 +30,6 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&paths)
         .flat_map(|dir| [dir.join(name), dir.join(format!("{name}.exe"))])
         .find(|candidate| candidate.is_file())
-}
-
-/// Skips where a program is missing, and fails where `OXRTC_NO_SKIP` is set
-/// (CI installs FFmpeg, so a skip there is a wrong path).
-fn skip(why: &str) {
-    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
-    eprintln!("SKIP: {why}");
 }
 
 /// FFmpeg encoding two seconds of a test picture as MPEG-2 in MPEG-TS to `url`.
@@ -150,7 +146,7 @@ async fn ffmpeg_mpegts_to_a_multicast_group_arrives_on_this_hosts_interface() {
         IpAddr::V4(ip) if e.up && !e.loopback && !ip.is_link_local() => Some(ip),
         _ => None,
     }) else {
-        return eprintln!("SKIP: no multicast-capable interface");
+        return skip("no multicast-capable interface");
     };
     let group = IpAddr::V4(Ipv4Addr::new(239, 255, 42, 17));
     let mut listener = UdpListener::bind(UdpSpec {

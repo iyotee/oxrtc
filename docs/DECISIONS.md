@@ -6052,7 +6052,11 @@ address bound with its scope - on the Linux kernel the three IPv6 ones failed
 before the binding of point 5) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
 8.0.1 writing MPEG-TS to `udp://`, over loopback and a multicast group, read
 back by ffprobe; with a stranger's `source` nothing arrives and every datagram
-is counted filtered).
+is counted filtered). In CI a capability the host lacks fails the test
+(`OXRTC_NO_SKIP`); the Debian job containers, whose IPv4-only network has
+IPv6 off on their interface, are started with
+`net.ipv6.conf.*.disable_ipv6=0` so that the IPv6 group and link-local tests
+run there too.
 
 Changes if: SRT (F15) needs a connected socket, or forwarding (F25) needs to
 send from the same socket (the listener does not send today, which is the

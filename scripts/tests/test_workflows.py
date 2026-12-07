@@ -58,6 +58,17 @@ class Tests(unittest.TestCase):
             ],
         )
 
+    def test_the_container_jobs_have_ipv6_on_their_interface(self):
+        # Docker turns IPv6 off on the interface of an IPv4-only network, which
+        # a job container's is: the IPv6 group and link-local tests of the UDP
+        # listener would have nothing to run on, and a skip is a failure.
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        line = re.search(r"^    container: (.*)$", workflow, re.MULTILINE)
+        self.assertIsNotNone(line)
+        self.assertIn("matrix.container", line.group(1))
+        for scope in ("all", "default"):
+            self.assertIn(f"--sysctl net.ipv6.conf.{scope}.disable_ipv6=0", line.group(1))
+
     def test_go2rtc_is_checked_against_a_checksum_on_each_linux_architecture(self):
         # The arm64 job downloads another binary: it has a checksum of its
         # own, and no branch of the download leaves the file unchecked.
@@ -118,7 +129,7 @@ class Tests(unittest.TestCase):
                         printed.append(f"{source.relative_to(ROOT).as_posix()}: {line.strip()}")
         ignored = 'apps/oxrtc/tests/real_cameras.rs: eprintln!("SKIP: OXRTC_REAL_CONFIG is not set");'
         self.assertEqual(printed, [ignored])
-        self.assertEqual(checked, 6, "one `skip` per test harness")
+        self.assertEqual(checked, 7, "one `skip` per test harness")
         # The same for the one check a kernel without Landlock leaves out.
         confinement = (ROOT / "apps/oxrtc-exec/tests/linux.rs").read_text(encoding="utf-8")
         branch = confinement.split("Landlock::None => {", 1)[1].split("_ =>", 1)[0]

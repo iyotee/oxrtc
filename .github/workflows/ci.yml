@@ -84,7 +84,10 @@ jobs:
             container: debian:trixie
           - os: windows-2025
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
+    # A job container's network is IPv4 only, and Docker turns IPv6 off on its
+    # interface: the sysctls give it a link-local address, which the IPv6 group
+    # and link-local tests of the UDP listener need (a skip is a failure here).
+    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0"}}', matrix.container)) || '' }}
     steps:
       # A bare image: what the runner itself already has. rustup is Debian's
       # package, and installs the toolchain rust-toolchain.toml pins.

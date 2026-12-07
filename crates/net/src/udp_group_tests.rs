@@ -46,7 +46,7 @@ async fn on_group(interface: Interface, source: Option<IpAddr>) -> (UdpListener,
 
 #[tokio::test]
 async fn a_multicast_group_is_joined_on_the_interface_of_an_address() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let (mut listener, target) = on_group(Interface::Addr(IpAddr::V4(host)), None).await;
     assert_eq!(listener.joined(), [host.to_string()]);
     multicast_sender(host).send_to(b"multicast", &SockAddr::from(target)).unwrap();
@@ -57,7 +57,7 @@ async fn a_multicast_group_is_joined_on_the_interface_of_an_address() {
 
 #[tokio::test]
 async fn the_default_interface_is_the_one_a_dial_to_the_group_uses() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let (listener, _) = on_group(Interface::Default, None).await;
     // The route picks one address of this host; where it is the interface the
     // sender uses, the datagram arrives.
@@ -70,7 +70,7 @@ async fn the_default_interface_is_the_one_a_dial_to_the_group_uses() {
 
 #[tokio::test]
 async fn all_joins_the_group_on_every_interface() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let (mut listener, target) = on_group(Interface::All, None).await;
     assert!(listener.joined().contains(&host.to_string()), "{:?}", listener.joined());
     multicast_sender(host).send_to(b"all", &SockAddr::from(target)).unwrap();
@@ -88,7 +88,7 @@ async fn an_unknown_interface_name_is_refused_before_anything_is_joined() {
 
 #[tokio::test]
 async fn two_listeners_share_a_group_and_both_get_each_datagram() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let (mut first, target) = on_group(Interface::Addr(IpAddr::V4(host)), None).await;
     let mut second = UdpListener::bind(UdpSpec {
         interface: Interface::Addr(IpAddr::V4(host)),
@@ -103,7 +103,7 @@ async fn two_listeners_share_a_group_and_both_get_each_datagram() {
 
 #[tokio::test]
 async fn a_source_specific_membership_takes_the_named_sender_and_not_another() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let (mut listener, target) = on_group(Interface::Addr(IpAddr::V4(host)), Some(IpAddr::V4(host))).await;
     let sender = multicast_sender(host);
     sender.send_to(b"ssm", &SockAddr::from(target)).unwrap();
@@ -123,7 +123,7 @@ async fn an_ipv6_group_is_joined_by_index_and_read() {
         (IpAddr::V6(ip), Some(index)) if e.up && !e.loopback && !ip.is_unspecified() => Some((ip, index)),
         _ => None,
     }) else {
-        return eprintln!("SKIP: no IPv6-capable interface");
+        return skip("no IPv6-capable interface");
     };
     let group = IpAddr::V6(Ipv6Addr::new(0xff15, 0, 0, 0, 0, 0, 0x7a, u16::from(fastrand_u8())));
     let mut listener = match UdpListener::bind(UdpSpec {
@@ -133,7 +133,7 @@ async fn an_ipv6_group_is_joined_by_index_and_read() {
     .await
     {
         Ok(listener) => listener,
-        Err(error) => return eprintln!("SKIP: IPv6 multicast not joinable here: {error}"),
+        Err(error) => return skip(&format!("IPv6 multicast not joinable here: {error}")),
     };
     let sender = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP)).unwrap();
     sender.set_multicast_if_v6(index).unwrap();
@@ -142,11 +142,11 @@ async fn an_ipv6_group_is_joined_by_index_and_read() {
     let target = SocketAddr::new(group, listener.local_addr().port());
     let sent = sender.send_to(b"six-multicast", &SockAddr::from(target));
     if let Err(error) = sent {
-        return eprintln!("SKIP: IPv6 multicast cannot be sent from here: {error}");
+        return skip(&format!("IPv6 multicast cannot be sent from here: {error}"));
     }
     match timeout(Duration::from_secs(2), listener.recv()).await {
         Ok(got) => assert_eq!(got.unwrap().data, b"six-multicast"),
-        Err(_) => eprintln!("SKIP: IPv6 multicast is not looped back on this host"),
+        Err(_) => skip("IPv6 multicast is not looped back on this host"),
     }
 }
 
@@ -157,7 +157,7 @@ async fn nothing_more(listener: &mut UdpListener) {
 
 #[tokio::test]
 async fn two_groups_on_one_port_do_not_mix() {
-    let Some(host) = multicast_interface() else { return eprintln!("SKIP: no multicast-capable interface") };
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
     let interface = Interface::Addr(IpAddr::V4(host));
     let (mut first, target) = on_group(interface.clone(), None).await;
     let [a, b, c, d] = match target.ip() {
@@ -199,7 +199,7 @@ fn ipv6_sender(index: u32) -> Socket {
 /// its own group's datagram and no other. `scope` is the group's scope nibble.
 async fn two_ipv6_groups(scope: u16) {
     let Some((host, index)) = ipv6_interface(scope <= 2) else {
-        return eprintln!("SKIP: no IPv6-capable interface");
+        return skip("no IPv6-capable interface");
     };
     let interface = Interface::Addr(IpAddr::V6(host));
     let group = |n: u16| Ipv6Addr::new(0xff10 | scope, 0, 0, 0, 0, 0, 0x7b, n);
@@ -207,7 +207,7 @@ async fn two_ipv6_groups(scope: u16) {
     let bind = |addr| UdpListener::bind(UdpSpec { interface: interface.clone(), ..spec(addr) });
     let mut first = match bind(SocketAddr::new(IpAddr::V6(group(n)), 0)).await {
         Ok(listener) => listener,
-        Err(error) => return eprintln!("SKIP: IPv6 multicast not joinable here: {error}"),
+        Err(error) => return skip(&format!("IPv6 multicast not joinable here: {error}")),
     };
     let port = first.local_addr().port();
     let mut second = bind(SocketAddr::new(IpAddr::V6(group(n + 1)), port)).await.unwrap();
@@ -216,12 +216,12 @@ async fn two_ipv6_groups(scope: u16) {
         let linked = if scope <= 2 { index } else { 0 };
         let target = SocketAddr::V6(SocketAddrV6::new(group(n), port, 0, linked));
         if let Err(error) = sender.send_to(payload, &SockAddr::from(target)) {
-            return eprintln!("SKIP: IPv6 multicast cannot be sent from here: {error}");
+            return skip(&format!("IPv6 multicast cannot be sent from here: {error}"));
         }
     }
     match timeout(Duration::from_secs(2), first.recv()).await {
         Ok(got) => assert_eq!(got.unwrap().data, b"first"),
-        Err(_) => return eprintln!("SKIP: IPv6 multicast is not looped back on this host"),
+        Err(_) => return skip("IPv6 multicast is not looped back on this host"),
     }
     assert_eq!(next(&mut second).await.0, b"second");
     nothing_more(&mut first).await;
@@ -240,12 +240,12 @@ async fn two_link_local_groups_on_one_port_do_not_mix() {
 
 #[tokio::test]
 async fn a_link_local_address_is_bound_with_its_scope_and_read() {
-    let Some((host, index)) = ipv6_interface(true) else { return eprintln!("SKIP: no link-local address") };
+    let Some((host, index)) = ipv6_interface(true) else { return skip("no link-local address") };
     let scoped = SocketAddr::V6(SocketAddrV6::new(host, 0, 0, index));
     let mut listener = match UdpListener::bind(spec(scoped)).await {
         Ok(listener) => listener,
         // A tentative or down address cannot be bound: not what is tested.
-        Err(UdpError::NotLocal { .. } | UdpError::Invalid(_)) => return eprintln!("SKIP: {host} cannot be bound now"),
+        Err(UdpError::NotLocal { .. } | UdpError::Invalid(_)) => return skip(&format!("{host} cannot be bound now")),
         Err(error) => panic!("a link-local address with its scope is refused: {error}"),
     };
     let sender = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP)).unwrap();

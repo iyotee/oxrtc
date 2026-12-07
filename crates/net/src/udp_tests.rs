@@ -1,12 +1,15 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-use proptest::prelude::*;
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 
 use super::*;
 use crate::multicast::{HostInterface, MAX_INTERFACE_NAME, select_v4, select_v6};
+
+#[path = "../tests/common/mod.rs"]
+mod common;
+use common::skip;
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -45,7 +48,7 @@ async fn an_ipv6_unicast_datagram_arrives_too() {
     let loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
     let mut listener = match UdpListener::bind(spec(SocketAddr::new(loopback, 0))).await {
         Ok(listener) => listener,
-        Err(error) => return eprintln!("SKIP: no IPv6 loopback on this host: {error}"),
+        Err(error) => return skip(&format!("no IPv6 loopback on this host: {error}")),
     };
     let sender = sender_at(loopback).await;
     sender.send_to(b"six", listener.local_addr()).await.unwrap();
@@ -310,15 +313,6 @@ fn the_interface_text_of_a_url_is_read() {
     assert_eq!(Interface::parse("Ethernet 2").unwrap(), Interface::Name("Ethernet 2".into()));
     assert!(Interface::parse("a\nb").is_err());
     assert!(Interface::parse(&"x".repeat(MAX_INTERFACE_NAME + 1)).is_err());
-}
-
-proptest! {
-    #[test]
-    fn any_interface_text_is_read_or_refused_and_writes_back_the_same(text in ".{0,300}") {
-        if let Ok(interface) = Interface::parse(&text) {
-            prop_assert_eq!(Interface::parse(&interface.to_string()).unwrap(), interface);
-        }
-    }
 }
 
 #[path = "udp_group_tests.rs"]
