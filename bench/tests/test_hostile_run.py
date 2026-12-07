@@ -105,6 +105,12 @@ class Adapters(unittest.TestCase):
         self.assertIn("ws", a.hostile_unsupported)
         self.assertIn(str(a.webrtc_http_port), a.whep_url("camera_1"))
 
+    def test_mediamtx_lets_the_attacker_s_addresses_in_as_it_does_the_viewer_when_x01_asks(self):
+        users = lambda a: a.config({"copy"})["authInternalUsers"][0]["ips"]  # noqa: E731
+        self.assertEqual(users(adapter(mediamtx.Mediamtx)), ["127.0.0.1/32"])
+        asked = adapter(mediamtx.Mediamtx, options=scenario.load("X01")["family"]["options"])
+        self.assertEqual(users(asked), ["127.0.0.0/8"])
+
     def test_a_phase_on_a_listener_the_server_lacks_says_why(self):
         ports, why = attacks.listener_ports(adapter(mediamtx.Mediamtx), ["ice_tcp"])
         self.assertEqual(ports, {})

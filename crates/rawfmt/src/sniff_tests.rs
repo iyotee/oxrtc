@@ -101,8 +101,8 @@ fn adts_needs_three_headers_that_chain_and_agree() {
 #[test]
 fn annexb_is_told_from_unit_headers_and_never_took_mpeg_ps() {
     assert_eq!(verdict(&[0, 0, 1, 0xba, 0x44, 0, 4, 0x40, 4, 1, 0, 0, 3, 0xf8]), Sniff::Not);
-    // Two units that are not the same codec's.
-    let mixed = samples::annexb(&[samples::SPS264, samples::VPS265, samples::PPS264]);
+    // Units that are not the same codec's, with no parameter set first.
+    let mixed = samples::annexb(&[samples::SLICE264, samples::VPS265, samples::PPS264]);
     assert_eq!(verdict(&mixed), Sniff::Not);
     // A lone slice is not enough for a verdict, a parameter set alone is.
     let slice = samples::annexb(&[samples::SLICE264]);
@@ -119,11 +119,64 @@ fn annexb_is_told_from_unit_headers_and_never_took_mpeg_ps() {
 fn multipart_needs_a_boundary_line_and_a_part_header() {
     assert_eq!(verdict(&samples::mpjpeg()), is(Format::MultipartJpeg));
     assert_eq!(verdict(b"--boundary\nContent-Type: image/jpeg\n\n"), is(Format::MultipartJpeg));
-    assert_eq!(verdict(b"--boundary\r\nX-Other: 1\r\n"), Sniff::Not);
+    // Headers and no `Content-` among them, then something that is no picture.
+    assert_eq!(verdict(b"--boundary\r\nX-Other: 1\r\n\r\nhello"), Sniff::Not);
+    assert_eq!(verdict(b"--boundary\r\nSELECT * FROM t\r\n"), Sniff::Not);
+    assert_eq!(verdict(b"--a\r\n--a\r\n--a\r\n--a\r\n"), Sniff::Not);
+    // A head that never reaches `Content-` within its bound.
+    let long = [&b"--boundary\r\n"[..], &b"X-Pad: 0123456789\r\n".repeat(60), b"Content-Type: image/jpeg\r\n"].concat();
+    assert_eq!(verdict(&long), Sniff::Not);
     assert_eq!(verdict(b"---\n"), Sniff::Not);
     assert_eq!(verdict(b"-- not a boundary\n"), Sniff::Not);
     assert!(matches!(verdict(b"--bound"), Sniff::NeedMore(_)));
     assert_eq!(verdict(&[b"--".to_vec(), vec![b'a'; 90]].concat()), Sniff::Not);
+}
+
+/// The verdict of `data`, which no shorter cut of it may contradict.
+fn settled(data: &[u8]) -> Sniff {
+    let whole = verdict(data);
+    for k in 0..data.len() {
+        let seen = verdict(&data[..k]);
+        assert!(matches!(seen, Sniff::NeedMore(_)) || seen == whole, "{seen:?} at {k}, then {whole:?}");
+    }
+    whole
+}
+
+/// What go2rtc 1.9.15 reads on a `tcp://` source (measured, D77), and what it
+/// answers HTTP 500 to and is as much a camera's stream.
+#[test]
+fn the_part_heads_cameras_send_are_all_read() {
+    let part = |head: &str| [head.as_bytes(), &samples::jpeg()].concat();
+    let typed = "Content-Type: image/jpeg\r\n\r\n";
+    for (name, data, skip) in [
+        ("another header first", part(&format!("--b\r\nX-Timestamp: 1.5\r\n{typed}")), 0),
+        ("the boundary twice", part(&format!("--b\r\n--b\r\n{typed}")), 0),
+        ("a line end before it", part(&format!("\r\n--b\r\n{typed}")), 2),
+        ("no header at all", part("--b\r\n\r\n"), 0),
+        ("a space inside the boundary", part(&format!("--my boundary\r\n{typed}")), 0),
+        ("a length and no type", part("--b\r\nX_Id: 7\r\nContent-Length: 9\r\n\r\n"), 0),
+    ] {
+        assert_eq!(settled(&data), Sniff::Is(Format::MultipartJpeg, skip), "{name}");
+    }
+}
+
+#[test]
+fn fill_bytes_before_a_pictures_first_marker_are_jpegs_own() {
+    let jpeg = samples::jpeg();
+    let filled = |n: usize| [&jpeg[..2], &vec![0xff; n][..], &jpeg[2..]].concat();
+    assert_eq!(settled(&filled(1)), is(Format::Mjpeg));
+    assert_eq!(settled(&filled(8)), is(Format::Mjpeg));
+    assert_eq!(settled(&filled(20)), Sniff::Not);
+}
+
+#[test]
+fn a_parameter_set_first_decides_whatever_follows_it() {
+    // An SPS, a PPS and an SVC prefix unit (type 14), which no rule names.
+    let svc = samples::annexb(&[samples::SPS264, &[0x6e, 0xc0, 0x80, 0x07], samples::PPS264]);
+    assert_eq!(settled(&svc), is(Format::H264));
+    // A video parameter set followed by a reserved unit type of H.265.
+    let reserved = samples::annexb(&[samples::VPS265, &[0x54, 0x01, 0x00], samples::VPS265]);
+    assert_eq!(settled(&reserved), is(Format::H265));
 }
 
 #[test]
