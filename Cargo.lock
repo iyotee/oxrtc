@@ -1821,6 +1821,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-rtsp-tunnel"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "proptest",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
