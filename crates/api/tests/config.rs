@@ -151,11 +151,12 @@ rtsp:
 }
 
 #[test]
-fn a_stream_without_source_is_kept_and_warned() {
-    let (cfg, warnings) = config::parse("streams:\n  empty:\n  one: fake:x\n").unwrap();
-    assert_eq!(cfg.streams, vec![("empty".to_owned(), vec![]), ("one".to_owned(), vec!["fake:x".to_owned()])]);
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("empty"));
+fn a_stream_without_source_is_one_a_client_publishes_into() {
+    // go2rtc's `camera1:` with nothing after it, and an empty list (D80).
+    let (cfg, warnings) = config::parse("streams:\n  empty:\n  list: []\n  one: fake:x\n").unwrap();
+    let streams = [("empty", "publisher:"), ("list", "publisher:"), ("one", "fake:x")];
+    assert_eq!(cfg.streams, streams.map(|(name, source)| (name.to_owned(), vec![source.to_owned()])));
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 #[test]

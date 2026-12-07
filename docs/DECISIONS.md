@@ -6100,3 +6100,51 @@ here for its source and for the refusals above only.
 Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
+
+## D80 - A client publishes into a stream: one registry in the core, a source of its own for each client, the newcomer replaces the publisher and its readers go on (2026-12-06)
+
+F13P1, the first step of publishing by any client; RTSP's `ANNOUNCE` (F13P2),
+RTMP, WHIP and SRT plug into the same registry. Measured with FFmpeg 8.0.1
+publishing over RTSP/TCP into the reference binaries on loopback:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a path nobody declared | the connection is closed (`internal/rtsp/rtsp.go`: no stream, `return`) | published, under `paths: all_others` | per protocol: `off`, `streams` (refused) or `any` (made, removed when the client leaves) |
+| a second publisher on the same name | both go on; the listing shows two `rtsp` producers | the first is closed (`closing existing publisher`) | the first is closed (`overridePublisher: true`'s behaviour) or the second refused |
+| a reader of the stream at that moment | goes on | its session ends (`End of file`) | goes on: it moves to the newcomer from its first keyframe on the same timeline |
+| who may publish | anyone who reaches the port, into a declared stream | `authInternalUsers`; the shipped file lets any user publish any path | nobody until the file says so; then an authorizer's verdict |
+
+**Decision.**
+
+1. *One registry, no protocol in it.* `oxrtc_core::Ingest`: `check` (policy,
+   authorizer, name, resolver; no side effect), `claim` (a `PublishLease`
+   with the `ProducerSink`), `kick`, `publishers`. A protocol crate reads its
+   wire, asks, publishes and selects on `lease.closed()`.
+2. *`publisher:` is a source nothing runs* (`SourceDriver::passive`), written
+   in the file or as a stream with no source at all, as go2rtc's `camera1:`
+   and MediaMTX's `source: publisher`. A reader of it with no client is
+   refused at once, with no probe timeout.
+3. *A source per client*, never the one before it: what a replaced client
+   still sends reaches nobody, and the readers are carried over by the same
+   swap every source change makes. When the client leaves a stream with
+   other sources, they go on (D14, D27); with none, the readers are told.
+4. *Override by default*, MediaMTX's default and what a camera that
+   reconnects needs; `override_publisher: false` refuses the newcomer. One
+   publisher per stream, unlike go2rtc: two encoders writing one stream is a
+   picture that jumps between them, and a stream with two ways to get media is
+   written as two sources.
+5. *Closed by default* (D28): `PublishPolicy::Off` for every protocol until
+   its key opens it; the authorizer is asked before the name or the stream is
+   looked at, so a refused peer learns nothing of which streams exist.
+6. *Bounds*: 64 publishers, 16 per address, the hub's stream and source
+   bounds. Neither reference has a bound on publishers.
+7. *Names*: 1 to 128 of `A-Z a-z 0-9 _ . -`, no leading dot, nothing that
+   begins with `_publish` (the one-time paths of the server's own
+   transcoders).
+
+**Why the same or better.** Same: a declared stream or any path, MediaMTX's
+override switch, go2rtc's empty stream, the publisher listed as a producer.
+Better: readers survive a replacement, the publisher count is bounded, and the
+server is closed until the file opens it. Not here: the keys and the RTSP side
+(F13P2), users and permissions (F20), a grace period for a publisher that
+reconnects (F13P3).

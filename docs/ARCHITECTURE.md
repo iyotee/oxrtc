@@ -23,7 +23,9 @@
 ```
 
 Ingress crates implement `SourceFactory`/`SourceDriver` and publish frames into
-a `ProducerSink`. Egress crates `subscribe` to a `Stream` and receive `Event`s.
+a `ProducerSink`; a client that dials this server and publishes (RTSP
+`ANNOUNCE`, RTMP, WHIP, SRT) gets a sink of its own through the core's ingest
+registry ("Ingest" below). Egress crates `subscribe` to a `Stream` and receive `Event`s.
 Neither side knows the other; the core is the only meeting point. A relay
 (`stream:`, or a loopback URL of our own RTSP port) is not ingress: it is an
 alias the core resolves when a consumer subscribes (below).
@@ -1238,6 +1240,82 @@ behaviour); `crates/talk` (F12A2) is the adapter the binary installs. It is a
 third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
+
+## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
+
+Every source so far is something oxrtc dials. A client that dials oxrtc and
+sends media (FFmpeg's `-f rtsp`, an RTMP encoder, a WHIP page, an SRT
+sender) needs the same three things whatever its protocol: a name to publish
+under and a rule for who may, a hold on that name that a second client can
+take over or be refused, and a sink the frames go into. They are in the core,
+with no I/O and no protocol, so that RTSP (F13), RTMP (F10), WHIP (F11), SRT
+(F15) and the authentication lane (F20) plug into one registry; a duplicate
+of it is the one expensive mistake.
+
+| File | What it holds |
+|---|---|
+| `publisher.rs` | the `publisher:` scheme: a source that nothing runs (`SourceDriver::passive`), `publisher:` in a file and `publisher:#ingest` for the one the registry adds; `PublisherId` (protocol, peer, user: bounded, one line), `PublisherSnapshot` |
+| `ingest.rs` | `Ingest` (one per hub): `check` (policy, authorizer, name, resolver, no side effect), `claim` and `open` (both), `publishers`, `kick` |
+| `ingest_types.rs` | `IngestConfig`, `PublishRequest`, `PublishRefusal`, `Admission` |
+| `ingest_lease.rs` | `PublishLease` and `CloseReason` |
+| `ingest_names.rs` | `validate_publish_name`, `PublishPolicy` (`off`, `streams`, `any`), `PathResolver` and its default `ByName` |
+| `authz.rs` | `Authorizer` (`authorize(Action::Publish\|Read, protocol, path, peer, credentials) -> Verdict`), `StaticAuthorizer` (one publish credential, one read credential, loopback free or not), `Credentials`, `Secret` |
+
+**How a protocol plugs in.** Four calls: build a `PublishRequest` (the
+protocol's name, the path, the peer, the credentials it read off its wire);
+`ingest.check()` at the request, which answers the protocol's refusal
+(`Disabled`, `NeedCredentials`, `BadCredentials`, `Forbidden`, `BadName`,
+`NoSuchStream`) with nothing claimed, so that a refused request never ends a
+publication that is going on; `ingest.claim(admission)` once the media's
+description is read (an `ANNOUNCE`'s SDP, an RTMP `publish`'s first
+metadata), which answers `AlreadyPublishing`, `TooManyPublishers`,
+`TooManyFromAddress`, `TooManyStreams` or `TooManySources` or a
+`PublishLease`; then `lease.sink()` takes `set_tracks` and `publish` as any
+driver's sink does, and the session selects on `lease.closed()` beside its
+reads (it resolves with why: replaced, kicked, the stream removed) and drops
+the lease when it ends. `Ingest::open` is `check` and `claim` in one.
+A protocol that verifies a Digest response itself asks
+`ingest.authorizer().secret(action, user)`.
+
+**What a lease is.** Each client gets a source of its own (a `Slot` with its
+own channel, counters and cached group of pictures) in the place of the
+stream's `publisher:` source, never the one before it: a client replaced
+mid-frame writes into a source nobody reads, and its counters are its own.
+The stream's readers move onto the new source from its first keyframe on
+the same timeline (`Stream::replace_sources`: how every source swap goes), so
+an override is a reconnection to a reader, not an end. When the client
+leaves, its source is swapped for an idle one: a reader of it is told
+(`SubEnd::Closed`) unless the stream has another source to take it on (a
+stream `[publisher:, rtsp://camera]` goes on with the camera: D14's order).
+A stream with no `publisher:` source (a camera's) gets `publisher:#ingest`
+after its own sources for the client and loses it when the client leaves;
+under `PublishPolicy::Any` a stream that does not exist is made with it and
+removed with it, whatever sources the resolver's template gave it (`Hub::remove_stream`, which leaves a stream made again
+under the name alone), unless a file entry or an API `PUT` set the stream
+meanwhile (`Hub::upsert` keeps the registry's source, and the same entry
+again changes nothing). A source nothing runs never starts on demand, has no
+watchdog (its client's protocol times its session out), and offers media
+only while a client holds it: a reader of a stream nobody publishes into is
+refused at once (`NoMatchingSource`), not after the probe timeout.
+
+**Listing.** `SourceState::Publishing`; `SourceSnapshot::publisher` (protocol,
+peer, user, age, whether the registry added the source). `GET /api/streams`
+lists the source as a producer named by the client's protocol and, in
+`sources[]`, with `state: "publishing"` and a `publisher` object; a source the
+registry added is `derived`, so a client that sets the stream again from its
+listing leaves it out. The web interface counts it as live (`OX.live`) and
+colours it as a running source (`tests/web_ui_states.rs` holds the pages to
+the core's list of states).
+
+**Bounds.** `IngestConfig::max_publishers` (64) over every protocol,
+`max_per_address` (16) by the `PerIpLimit` of every listener, `max_streams` of
+the hub for a stream a client makes, `max_sources_per_stream` for the source
+it adds; a name is checked before any of it. A name a client chose is 1 to
+128 characters of `A-Z a-z 0-9 _ . -`, never begins with a dot (`.`, `..`,
+`.hidden`) and never with `_publish`, the namespace of the one-time paths of
+the server's own transcoders (a path with a slash, which the rule refuses,
+could never be mistaken for one either). What a `PathResolver` returns is
+checked the same way.
 
 ## Processes
 

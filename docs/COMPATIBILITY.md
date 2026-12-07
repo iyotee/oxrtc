@@ -222,7 +222,7 @@ took the answer with it.
   budget: 10 s or 32 MiB for an RTSP reader, 2 s or 8 MiB otherwise, by
   default: `rtsp.queue_*` and `webrtc.queue_*`), and each stream a
   `sources` list with **every** source in order, running or not: `url`
-  (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`),
+  (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`),
   `error` (why the last attempt failed, redacted, until a run delivers media
   again), `failures`, `last_frame_age_ms`, `frames`, `bytes`, `rejected`,
   `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost` and `jitter_ms` (D74; jitter is 0 until the UDP transport measures it). go2rtc shows a source that keeps failing as nothing at all. An
@@ -232,7 +232,12 @@ took the answer with it.
   JPEG transcode of a stream with no JPEG (`ffmpeg:<stream>#video=mjpeg`,
   D46), listed after the stream's own while it exists - carries
   `derived: true` (M5 F8 review): a client that sets the stream again from
-  its listing leaves it out, as the web interface's editor does.
+  its listing leaves it out, as the web interface's editor does. The
+  `publisher:` source of a stream a client publishes into (D80) is
+  `publishing` and carries `publisher` (`protocol`, `remote_addr`, `user`,
+  `age_ms`); the one added for a client carries `derived: true` too. go2rtc
+  lists a publisher as one more producer; so does oxrtc, `format_name` the
+  protocol.
 - A relay is not a consumer of the stream it reads: go2rtc lists its loopback
   RTSP session as an `rtsp` consumer of the upstream, oxrtc lists nothing
   there (openIVR reads the upstream's `producers` and its own stream's

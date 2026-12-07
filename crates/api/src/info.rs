@@ -44,12 +44,31 @@ struct SourceInfo {
     rtp_lost: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     jitter_ms: Option<u64>,
+    /// The client that publishes into the source, while one does (oxrtc
+    /// only): a stream's `publisher:` source, taken through the ingest
+    /// registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publisher: Option<PublisherInfo>,
     /// A source this server runs for the stream, not one of its own: the
     /// Motion JPEG transcode of a stream with no JPEG (D46). A client that
     /// sets the stream again from its listing (the web interface's editor)
     /// leaves it out; written only when true.
     #[serde(skip_serializing_if = "is_false")]
     derived: bool,
+}
+
+/// Who publishes into a source (oxrtc only).
+#[derive(Debug, Serialize)]
+struct PublisherInfo {
+    /// `rtsp`, `rtmp`, `whip`, `srt`...
+    protocol: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_addr: Option<String>,
+    /// The user it authenticated as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    /// How long it has held the source.
+    age_ms: u64,
 }
 
 /// One source as go2rtc lists it: every source of the stream, its `url`
@@ -200,7 +219,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
         .sources
         .iter()
         .map(|s| {
-            if s.state != SourceState::Running && s.tracks.is_empty() {
+            if !matches!(s.state, SourceState::Running | SourceState::Publishing) && s.tracks.is_empty() {
                 return Producer {
                     url: s.url.clone(),
                     format_name: None,
@@ -213,9 +232,19 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             }
             Producer {
                 url: s.url.clone(),
-                format_name: s.url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()),
+                // A client's publication is named by its protocol, as go2rtc
+                // names the protocol it read.
+                format_name: match &s.publisher {
+                    Some(publisher) => Some(publisher.protocol.to_owned()),
+                    None => s.url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()),
+                },
                 protocol: s.detail.as_ref().and_then(|d| d.protocol.clone()),
-                remote_addr: s.detail.as_ref().and_then(|d| d.peer.clone()),
+                // The peer of the connection, or the client that publishes.
+                remote_addr: s
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.peer.clone())
+                    .or_else(|| s.publisher.as_ref().and_then(|p| p.remote.clone())),
                 medias: s.tracks.iter().map(producer_media).collect(),
                 receivers: s
                     .tracks
@@ -267,7 +296,16 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_packets: s.detail.as_ref().map(|d| d.packets),
             rtp_lost: s.detail.as_ref().map(|d| d.lost),
             jitter_ms: s.detail.as_ref().map(|d| d.jitter_ms),
-            derived: index >= own,
+            publisher: s.publisher.as_ref().map(|p| PublisherInfo {
+                protocol: p.protocol,
+                remote_addr: p.remote.clone(),
+                user: p.user.clone(),
+                age_ms: u64::try_from(p.age.as_millis()).unwrap_or(u64::MAX),
+            }),
+            // A publisher the ingest registry added to the stream goes with
+            // its client: a client that sets the stream again from its
+            // listing leaves it out.
+            derived: index >= own || s.publisher.as_ref().is_some_and(|p| p.transient),
         })
         .collect();
     StreamInfo { producers, consumers, sources }

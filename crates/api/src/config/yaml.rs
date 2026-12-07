@@ -354,9 +354,12 @@ impl Walker {
     fn streams(&mut self, value: &Value) -> Result<Vec<(String, Vec<String>)>, ConfigError> {
         let mut streams = Vec::new();
         for (name, value) in self.entries(mapping(value, "streams")?, "streams") {
-            let sources = string_list(value, &format!("streams.{}", shown(name)))?;
+            let mut sources = string_list(value, &format!("streams.{}", shown(name)))?;
+            // go2rtc's `streams: camera1:`, a stream with no source that a
+            // client publishes into (FFmpeg's `-f rtsp`), MediaMTX's
+            // `source: publisher`: it has the one source nothing runs.
             if sources.is_empty() {
-                self.warnings.push(format!("stream {} has no source", shown(name)));
+                sources.push(oxrtc_core::publisher::PUBLISHER_SPEC.to_owned());
             }
             streams.push((name.to_owned(), sources));
         }

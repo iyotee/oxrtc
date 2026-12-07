@@ -2,7 +2,7 @@
 //! driver while there is demand.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
@@ -15,6 +15,7 @@ use crate::driver::{Declared, SourceDriver, SourceError};
 use crate::info::SourceState;
 use crate::limits::Limits;
 use crate::media::{MediaKind, TrackInfo};
+use crate::publisher::PublisherInfo;
 use crate::retry::{Retry, RunEnd};
 use crate::spec::SourceSpec;
 use crate::want::MediaWant;
@@ -61,6 +62,10 @@ pub(crate) struct Slot {
     /// that is said once, not once per viewer.
     declined_said: Mutex<Option<String>>,
     limits: Limits,
+    /// The client that publishes into this source, for a passive one
+    /// ([`SourceDriver::passive`]): set once, when it is taken; a client that
+    /// leaves leaves its slot behind, the stream gets a new one.
+    publisher: OnceLock<PublisherInfo>,
     /// Cancelled when the slot is stopped for good ([`Slot::shutdown`]): the
     /// stream was removed, or its sources were replaced and this one is not
     /// among them. A reader holding the slot resolves its media again.
@@ -83,8 +88,36 @@ impl Slot {
             last_declined: AtomicBool::new(false),
             declined_said: Mutex::new(None),
             limits: limits.clone(),
+            publisher: OnceLock::new(),
             retired: CancellationToken::new(),
         })
+    }
+
+    /// Whether a client publishes into this source and nothing runs it.
+    pub(crate) fn passive(&self) -> bool {
+        self.driver.passive()
+    }
+
+    /// Whether this is the source [`crate::Ingest`] added to its stream.
+    pub(crate) fn transient(&self) -> bool {
+        crate::publisher::is_ingest_spec(&self.spec)
+    }
+
+    /// The driver, to build the slot that takes this one's place.
+    pub(crate) fn driver(&self) -> Arc<dyn SourceDriver> {
+        self.driver.clone()
+    }
+
+    /// The client holding a passive source, once there is one.
+    pub(crate) fn publisher(&self) -> Option<&PublisherInfo> {
+        self.publisher.get()
+    }
+
+    /// A client takes this passive source: it is `publishing` from now on.
+    pub(crate) fn begin_publishing(&self, info: PublisherInfo) {
+        if self.publisher.set(info).is_ok() {
+            self.set_state(SourceState::Publishing);
+        }
     }
 
     /// Whether its last failed attempt was declined by the peer: up, and
@@ -195,6 +228,16 @@ impl Slot {
         match self.declared() {
             Some(declared) if declared.iter().any(|(k, c)| *k == kind && want.accepts(*c)) => Offer::Yes,
             Some(_) => Offer::No,
+            // A source a client publishes into offers what the client sends,
+            // which it has not said yet, or nothing: no consumer starts it to
+            // find out, nothing would answer.
+            None if self.passive() => {
+                if self.publisher.get().is_some() {
+                    Offer::Unknown
+                } else {
+                    Offer::No
+                }
+            }
             None => Offer::Unknown,
         }
     }
@@ -206,6 +249,7 @@ impl Slot {
         demand.generation += 1;
         if demand.running.is_none()
             && !demand.closed
+            && !self.passive()
             && let Ok(handle) = Handle::try_current()
         {
             let cancel = CancellationToken::new();
@@ -223,7 +267,7 @@ impl Slot {
     fn release(self: &Arc<Self>) {
         let mut demand = self.lock();
         demand.count = demand.count.saturating_sub(1);
-        if demand.count > 0 {
+        if demand.count > 0 || self.passive() {
             return;
         }
         let generation = demand.generation;

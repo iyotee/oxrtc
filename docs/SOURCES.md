@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `rtsp`, `rtsps`, `rtspx`, `stream`. A source with any other scheme is refused
+`https`, `publisher`, `rtsp`, `rtsps`, `rtspx`, `stream`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -24,6 +24,7 @@ media path of each scheme is proven by the tests the table names.
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
 | `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
+| `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
 
 A source's options follow it as `#key=value` fragments, go2rtc's notation
@@ -93,6 +94,37 @@ streams:
 A Motion JPEG stream is passed on as it came (RTSP as RTP/JPEG, WebRTC
 through an H.264 transcode, `stream.mjpeg` and `frame.jpeg` as the camera's
 own pictures); for a browser's WebRTC or MSE add an H.264 transcode (below).
+
+## `publisher:` - a client publishes into the stream
+
+`publisher:` takes no address and no option: nothing dials, nothing runs it.
+It is the stream's place for a client that dials oxrtc and sends media.
+`streams: { camera1: }` with nothing after the name is go2rtc's way to say
+the same, and MediaMTX's `source: publisher`; oxrtc reads it as the one source
+`publisher:`. It is **never opened by a reader**: a stream nobody publishes
+into offers no media and a reader is refused at once (`GET /api/streams`
+shows the source `idle`), and it is `publishing` while a client holds it, its
+protocol, address, user and age in `publisher` of the source.
+
+```yaml
+streams:
+  camera1:                            # FFmpeg publishes into it
+  yard:                               # first the camera, then a client's stream if the camera is down
+    - "rtsp://admin:secret@192.168.1.100/stream1"
+    - "publisher:"
+  backup:                             # first a client, the camera when none is there
+    - "publisher:"
+    - "rtsp://admin:secret@192.168.1.100/stream1"
+```
+
+A source is a place in the stream's order like any other: readers take the
+first source that has what they want, so a client's stream is read only
+where it comes first or where the sources before it have nothing. A client
+that publishes into a stream that has no `publisher:` source is given one, shown as
+`publisher:#ingest` and marked `derived`, after the stream's sources; it goes with
+the client. Who may publish, into which names and how many is decided by
+each protocol's publish policy (D80); nothing is open until the file opens it,
+and no protocol has its keys yet (RTSP's come with F13P2).
 
 ## `stream:` - another stream of this server
 
