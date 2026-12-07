@@ -42,29 +42,33 @@ fn h265_header(b0: u8, b1: u8) -> bool {
 /// What a NAL unit header names, as the two codecs read it.
 fn pick(headers: &[[u8; 2]]) -> Option<Format> {
     let [first, ..] = headers else { return None };
-    let h264 = headers.iter().all(|h| h264_header(h[0]));
-    let h265 = headers.iter().all(|h| h265_header(h[0], h[1]));
     let t264 = first[0] & 0x1f;
     let t265 = (first[0] >> 1) & 0x3f;
-    let set264 = t264 == 7;
-    let set265 = matches!(t265, 32 | 33);
-    // One unit alone says little: a parameter set is the mark of a start; two
-    // or more that agree are a stream joined anywhere.
-    let enough = |set: bool| headers.len() >= 2 || set;
+    // A parameter set first is a start: what follows may be a unit an
+    // extension of the codec added (an SVC prefix), and go2rtc asks no more.
+    if first[0] & 0x80 == 0 && t264 == 7 {
+        return Some(Format::H264);
+    }
+    if matches!(t265, 32 | 33) && h265_header(first[0], first[1]) {
+        return Some(Format::H265);
+    }
+    let h264 = headers.iter().all(|h| h264_header(h[0]));
+    let h265 = headers.iter().all(|h| h265_header(h[0], h[1]));
+    // One unit alone says little; two or more that agree are a stream joined
+    // anywhere.
+    let enough = headers.len() >= 2;
     match (h264, h265) {
-        (true, false) if enough(set264) => Some(Format::H264),
-        (false, true) if enough(set265) => Some(Format::H265),
-        (true, true) if set264 && !set265 => Some(Format::H264),
-        (true, true) if set265 && !set264 => Some(Format::H265),
-        (true, true) if matches!(t264, 7 | 9) => Some(Format::H264),
+        (true, false) if enough => Some(Format::H264),
+        (false, true) if enough => Some(Format::H265),
+        (true, true) if t264 == 9 => Some(Format::H264),
         (true, true) if matches!(t265, 35 | 39 | 40) => Some(Format::H265),
         _ => None,
     }
 }
 
-/// `00 00 01` or `00 00 00 01` first, then NAL unit headers that are one
-/// codec's: go2rtc needs exactly four bytes, and a parameter set in the first
-/// 256, or it refuses the stream.
+/// `00 00 01` or `00 00 00 01` first, then a parameter set or NAL unit headers
+/// that are one codec's: go2rtc needs exactly four bytes, and an SPS or a VPS as
+/// the first unit, or it refuses the stream.
 pub(crate) fn annexb(data: &[u8], end: bool) -> Rule {
     let zeros = data.iter().take(MAX_ZEROS + 1).take_while(|b| **b == 0).count();
     if zeros > MAX_ZEROS {
