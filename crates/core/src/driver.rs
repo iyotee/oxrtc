@@ -138,6 +138,14 @@ pub trait SourceDriver: Send + Sync + 'static {
         false
     }
 
+    /// The stream of this server whose pictures this source makes again (an
+    /// encode of them). What is measured of that stream's pictures and lost
+    /// in the encode is read from it: a late keyframe of the camera is a late
+    /// picture of the encode, rarely a keyframe of its own (W8).
+    fn remakes(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether the source is another stream of this hub ([`crate::local`]):
     /// the hub then reads that stream's own sources in its place, resolved at
     /// each selection, and never runs this driver.

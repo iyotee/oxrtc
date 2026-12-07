@@ -36,6 +36,7 @@ pub mod host_memory;
 pub mod hub;
 pub mod info;
 pub mod jpeg;
+mod keyframe_lateness;
 pub mod limits;
 pub mod local;
 pub mod media;

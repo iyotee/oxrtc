@@ -247,6 +247,24 @@ impl Stream {
         &self.name
     }
 
+    /// How late the keyframes of its sources' pictures came, the latest of
+    /// them; zero for a source that is not running.
+    pub(crate) fn keyframe_lateness(&self) -> std::time::Duration {
+        self.sources()
+            .iter()
+            .filter_map(|source| match source {
+                Source::Slot(slot) => Some(slot.channel.keyframe_lateness()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// The stream `name` of the same hub.
+    pub(crate) fn sibling(&self, name: &str) -> Option<Arc<Stream>> {
+        self.hub.upgrade().and_then(|hub| hub.get(name))
+    }
+
     /// Its sources, in order, as they are now.
     pub fn specs(&self) -> impl Iterator<Item = SourceSpec> + use<> {
         self.sources().iter().map(|source| source.spec().clone()).collect::<Vec<_>>().into_iter()

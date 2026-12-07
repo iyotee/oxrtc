@@ -597,12 +597,17 @@ none), and every picture carries a delay of 0 to 0: the browser shows each
 picture as soon as it is decoded instead of holding it for the sound. The
 answer still names one stream.
 
-**A source whose keyframes come late** (`lateness.rs`, W8, D70). A session reads
-how late its source's keyframes arrive: each keyframe's arrival minus its time
-on the hub's timeline, less the least of that over the pictures of the next 2 s
-of the source's clock (a source that restarted shifts every picture alike and
-reads none), the last 4 keyframes kept for 60 s at most, one comparison per
-picture. While the latest was late by more than 300 ms the session's pictures
+**A source whose keyframes come late** (W8, D70). The hub reads how late each
+source's keyframes arrive (`core/src/keyframe_lateness.rs`, once per source
+however many watch it): each keyframe's arrival minus its time on the hub's
+timeline, less the least of that over the pictures of the next 2 s of the
+source's clock (a source that restarted shifts every picture alike and reads
+none), the last 4 keyframes kept for 60 s at most, one comparison per picture.
+A source that encodes another stream's pictures (an `ffmpeg:<stream>` with a
+video codec, `SourceDriver::remakes`) is read with that stream's keyframes too:
+the camera's late keyframe is a late picture of the encode, rarely one of its
+keyframes (`Subscription::keyframe_lateness`). While the latest was late by
+more than 300 ms a WebRTC session's pictures (`webrtc/src/lateness.rs`)
 carry `playout-delay` asking the browser to hold them as long, a whole 50 ms,
 at most `webrtc.stall_hold_ms` (500, the owner's answer of 2026-12-01): with
 lip sync on a floor (min the hold, max the browser's own 10 s, so the sound's

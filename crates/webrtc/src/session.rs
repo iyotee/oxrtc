@@ -77,6 +77,8 @@ struct Sender {
     pace_overrun: Duration,
     /// The browser's microphone, when its line was accepted.
     mic: Option<MicRx>,
+    /// What the picture is held for a source whose keyframes come late (W8).
+    stall: crate::lateness::Hold,
 }
 
 impl Sender {
@@ -101,6 +103,7 @@ impl Sender {
             sound_placed: 0,
             pace_overrun: Duration::ZERO,
             mic: None,
+            stall: crate::lateness::Hold::default(),
         };
         sender.set_tracks(tracks);
         sender
@@ -134,7 +137,6 @@ impl Sender {
         let Some(out) = self.tracks.get_mut(track) else { return };
         if out.info.kind == MediaKind::Video {
             out.keys.saw(frame.pts, frame.keyframe);
-            out.late.saw(frame.pts, frame.received.into_std(), frame.keyframe);
         }
         if out.repeats(frame.pts) {
             self.repeated = self.repeated.saturating_add(1);
@@ -177,7 +179,7 @@ impl Sender {
         // hold then is the whole delay. Lip sync on: the hold is a floor,
         // and the browser adds what the sound needs as it always did.
         let video = out.info.kind == MediaKind::Video;
-        let hold = if video { out.late.hold(Instant::now(), self.playout.stall_hold_max) } else { None };
+        let hold = if video { self.stall.next(self.playout.stall_hold_max) } else { None };
         let writer = if !video {
             writer
         } else if !self.playout.lip_sync {
@@ -332,6 +334,9 @@ pub(crate) async fn run(
             event = next_event(&mut subscription), if sender.connected.is_some() => match event {
                 Err(end) => break end.to_string(),
                 Ok(Event::Frame { track, frame }) => {
+                    if let Some(subscription) = &subscription {
+                        sender.stall.read(subscription.keyframe_lateness());
+                    }
                     let mut peer = session.peer();
                     sender.frame(&mut peer.rtc, track, &frame);
                 }
@@ -389,8 +394,8 @@ pub(crate) async fn run(
         keyframe_waits = sender.replays.declined,
         replayed_frames = sender.replays.frames,
         repeated = sender.repeated,
-        late_keyframes = sender.late_keyframes(),
-        playout_hold_ms = sender.playout_hold().as_millis(),
+        late_keyframe_ms = sender.stall.latest_keyframe().as_millis(),
+        playout_hold_ms = sender.stall.highest().as_millis(),
         stale_sound = sender.stale_sound,
         late_sound = sender.late_sound,
         sound_hold_ms = sender.sound_hold.as_millis(),

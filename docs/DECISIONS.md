@@ -5926,3 +5926,54 @@ here for its source and for the refusals above only.
 Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
+
+## D70 - A source whose keyframes come late is held for, up to half a second, by the viewer's browser (2026-12-02)
+
+The owner's XM cameras send a keyframe 0.4 to 0.9 s after the picture before
+it, every 6.4 s, and the pictures behind it in one burst (W8, measured by
+`arrival_probe` through go2rtc and oxrtc alike). go2rtc's and MediaMTX's
+browsers hold 300 to 575 ms of picture (their sound's long packets deepen the
+jitter buffer) and ride over it; oxrtc sends evenly, the browser holds 8 to
+244 ms, and each stall is a freeze and dropped frames (RC5's lost rows).
+Absorbing it costs latency, so it was the owner's to say. His answer
+(2026-12-01): oxrtc may keep up to 0.5 s more picture, per WebRTC session,
+only while a source's keyframes are measured more than about 300 ms late, in
+both lip-sync modes; a source with no measured stall keeps its delay exactly.
+
+1. **Measured once per source** (`core/src/keyframe_lateness.rs`): a
+   keyframe's arrival minus its time on the hub's timeline, less the least of
+   that over the pictures of the next 2 s of the source's clock. A source that
+   restarted, or whose clock was anchored again, shifts every picture alike
+   and reads none; jitter reads as jitter. The last 4 keyframes are kept, for
+   60 s at most.
+2. **A transcode is read with the stream it encodes** (`SourceDriver::remakes`,
+   an `ffmpeg:<stream>` with a video codec). openIVR's viewers of an H.265
+   camera watch an H.264 encode of it with keyframes of its own (`-g 30`):
+   the camera's late keyframe is a late picture of the encode and only by
+   chance one of its keyframes, so an estimate of the encode alone read the
+   stall a few times in a run and lost it between (measured with W8T: 3 and 4
+   late keyframes in 60 s of a camera that stalls every 6.4 s). Not followed:
+   an input given as a URL, `exec:` and other programs' pictures.
+3. **The hold** (`webrtc/src/lateness.rs`): while the latest keyframes were
+   late by more than 300 ms, the session's pictures carry the `playout-delay`
+   header extension with that lateness, a whole 50 ms, at most
+   `webrtc.stall_hold_ms` (500, the owner's cap; `0` never holds). With lip
+   sync on it is a floor (the ceiling is the browser's own 10 s, so the
+   sound's hold still adds); in live mode the delay is the hold to the hold in
+   place of 0 to 0. Once the keyframes are on time again the pictures carry 0,
+   for the browser keeps the last delay it was sent. A source that never
+   stalled carries nothing (lip sync on) or 0 to 0 (off), as before. The
+   answer accepts the extension whenever the offer names it, since no stall is
+   known when it is written.
+
+Rejected: a fixed floor for everyone (L01's latency pays it, and D35 measured
+it useless under load); a floor driven by keyframe requests (D35, `ee24635`,
+withdrawn: it made B04's freezes a lost row); `-force_key_frames source` on
+the encode, so that its keyframes follow the camera's (it changes the
+operator's encode, and a Motion JPEG input is all keyframes); holding for any
+late picture, which is wider than what the owner allowed (a congested link is
+not a source's keyframe stall).
+
+Changes if: the owner moves the cap or the 300 ms; the viewers' browser does
+not honour `playout-delay` (only headless Edge was measured: one that ignores
+it keeps the freeze); a camera is found whose stall is not at its keyframes.
