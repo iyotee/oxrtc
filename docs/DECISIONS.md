@@ -6026,3 +6026,55 @@ here for its source and for the refusals above only.
 Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
+
+## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
+
+P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
+each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
+
+**What the memory is.** FFmpeg keeps decoded pictures (4.5 MiB each at 2304x1296) between
+its decoder, its filter graph and its encoder, and keeps the buffers once they were
+allocated. They are allocated when the input runs ahead of x264: at the resume after a
+cut (nothing moves while FFmpeg is stopped), or at any time on a machine too busy to keep
+up. Read from a file, an unpaced decode and encode holds 167-169 MiB where a paced one
+(`-re`) holds 103. The growth happens once: a second cut adds nothing. It is not a
+timestamp discontinuity (a build that closed the step in the RTP times read the same).
+go2rtc's FFmpeg is fed a burst when it starts and holds as much from then on.
+
+**Measured on the real path** (2026-12-06, release MSVC builds, FFmpeg 8.0.1, a go2rtc
+camera server, one H.265 2304x1296 camera at 100/7 warm, one H.264 transcode read over
+RTSP, its FFmpeg suspended 8 s twice, 3 runs a variant alternated, the machine at 100 %
+from other builds in every run; working set / private MiB of the transcode's FFmpeg at
+the end):
+
+| Variant | Runs (working set) | Private |
+|---|---|---|
+| oxrtc `origin/main` | 186, 186, 186, then 186, 186, 177 in a second session | 205-214 |
+| the decoder given `-threads 1` by the input template | 181, 178 (a third run did not start) | 205-209 |
+| `-threads 2` | 185, 172, 186 | 200-213 |
+| backlog handed back at 4 times its pace, outbox of 128 KiB | 186, 187, 179 | 206-215 |
+| both, one decoder thread | 185, 177, 177 (first session: 176, 177, 185) | 204-213 |
+| go2rtc 1.9.15 | 159, 147, 178 | 243-274 |
+
+No variant is outside the spread of the unchanged build. oxrtc's private bytes are the
+lower in every run.
+
+**Decision.** No change to the 2 s queue, the outbox, the pacing or the flags. The two
+builds of the levers (pacing of the backlog after a cut with a short outbox for live
+readers, and a decoder thread count sized by the picture) are not merged: code with no
+measured effect, and a decoder held to one or two threads is a risk on a small board for
+a large picture (D49's two x264 threads fell behind on 3840x2160 at 25). MediaMTX and
+go2rtc set no decoder thread count and have no age bound on this queue. A longer queue
+before a cut was not run on the real path because the pipe measurement answers it: the
+same FFmpeg fed through a pipe, its input held back and then released at once, grows by
+26 MiB for 1 s held and by 66 MiB for 2, 3 and 6 s alike, so a longer queue hands over a
+longer backlog and the same pictures are allocated (and B03's latency would pay for it).
+
+**What stays lost.** B03's and B07's FFmpeg working set rows. An operator who wants to
+try writes the count in `ffmpeg.rtsp`. Changes if: FFmpeg gains a bound on the frames
+queued between its stages, or a measurement on a quiet machine separates a variant from
+the unchanged build. A note for it: one earlier set of single runs (2026-12-02, noisy)
+read the transcode's CPU at 0.56-0.67 of a core with FFmpeg's default decoder threads
+against 0.30-0.40 with one to four; the runs above could not confirm it (their CPU time
+follows what the busy machine let them decode).

@@ -296,7 +296,7 @@ keyframe, and from its first cut each FFmpeg holds 14 MiB more for good (187 MiB
 go2rtc's 173.7; ten FFmpegs of ten, each within one sample of its first cut). Over the
 tree, oxrtc's private bytes are the lower (2980 against 3040-3150 MiB, round 1), so the
 row is lost on FFmpeg's working set only, at a load at which no transcode keeps up.
-**B07's memory rows**: equal at equal work on a calm machine (157-158 MiB a video
+P3 FFMEM (2026-12-06, D79) tried the levers on the real path - the backlog after a cut handed back at four times its pace with a 128 KiB outbox, and one or two decoder threads - and none moved the FFmpeg's working set beyond the spread of the unchanged build (172-187 MiB at the end for every variant on a machine at 100 %; its private bytes 200-215 against go2rtc's 243-274): the rows stay lost, nothing changed. **B07's memory rows**: equal at equal work on a calm machine (157-158 MiB a video
 transcode for both, after go2rtc's 20 s ramp), round 1's lower go2rtc state not
 reproduced. **B07's frames dropped**: they follow the browser's keyframe requests (0, 1 and
 2-7 PLIs: 0-3, 13-18 and 24-36 dropped, the six runs of round 1), which come within 0.2 s of a connection that was sent
