@@ -170,7 +170,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F13P4 Sessions registry, statistics, list and kick
   - [ ] F13P5 Publisher churn: failover, takeover, reconnect, soak
   - [ ] F13P6 Bench RS03 and RS06: publishing into the server
-  - [ ] F13T1 crates/rtsp-tunnel: WebSocket and HTTP tunnel codecs
+  - [x] F13T1 (2026-12-06), the tunnel codecs (D82): new `crates/rtsp-tunnel` (RTSP over WebSocket, frames and upgrade of both sides; the QuickTime HTTP tunnel's requests, its base64 body and the bounded table of half-open pairs), on bytes with no socket. Proven on RFC 6455's examples, on bytes captured from FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 (`scripts/capture_tunnels.py`, `tests/captures.rs`) and with those peers on the loopback (`tests/peers.rs`: FFmpeg's `-rtsp_transport http`, go2rtc's `#transport=ws://` and MediaMTX's `rtsp+ws://` and `rtsp+http://` sources reach `SETUP` through the server codecs, and the client codecs are answered by MediaMTX; the MediaMTX four are `#[ignore]`, CI having no MediaMTX, and passed here); fuzz targets `ws_frames`, `http_tunnel_head`, `base64_stream` with their proptest twins. Not yet: no client or server of oxrtc speaks a tunnel (F13T2, F13T3); the targets have not been run under libFuzzer (the workflow `fuzz.yml` is dispatched by hand; the proptest twins run in every `cargo test`).
   - [ ] F13T2 Client tunnels: rtsp+ws, rtsps+ws, rtsp+http, rtsps+http, #transport=ws://
   - [ ] F13T3 Server tunnels on the RTSP port: WebSocket and HTTP
   - [ ] F13T4 crates/srtp: SRTP and SRTCP (RFC 3711)
