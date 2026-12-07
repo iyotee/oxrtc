@@ -1115,6 +1115,13 @@ stills `500` (8.0, 8.0 and 10.0 s) where go2rtc waited for FFmpeg up to 14.2 s.
 (go2rtc 1.9.15 refuses `#raw=-vf hflip` set through its API, `404`: a source
 with a space.)
 
+The same script on the release build with the change (2026-12-07): oxrtc
+answered its sixteen stills `200`. Medians (the third of four), oxrtc against
+go2rtc: a plain RTSP source 167 against 456 ms, `ffmpeg:` to H.264 1586
+against 2557 ms, `#rotate=90` 1401 against 2260 ms; `#raw=-vf hflip` 1624 ms
+(go2rtc `404`). The PC was less loaded than in the first run, so the two runs'
+figures are not compared with each other.
+
 ## D28 - The scope is the union of go2rtc and MediaMTX; what can run a program or open the server stays off until the file allows it (2026-11-17)
 
 Owner's decision of 2026-11-17: oxrtc is no longer "what openIVR needs of
