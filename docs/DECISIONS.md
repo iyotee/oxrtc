@@ -6017,10 +6017,17 @@ better, MediaMTX's HTTP 10 s too.
 3. WHEP: at `max_sessions`, a new offer takes the place of the oldest session whose peer has never been heard from
    and which is 2 s old (`UNHEARD_MIN_AGE`); a heard session is never given away, and an address at its own bound is
    refused whatever the others hold.
-4. A stream at `max_consumers_per_stream`: an RTSP reader is `evictable`; a newcomer whose address holds fewer
+4. A stream at `max_consumers_per_stream` first gives away the place of a WebRTC consumer whose peer has never been
+   heard from, 2 s after its answer (`ConsumerTag::until_heard`, `Unheard`; the one waited for the longest, to any
+   newcomer; its session ends). Then, for RTSP: a reader is `evictable`; a newcomer whose address holds fewer
    places than the address that holds the most of them (its own counted) takes the oldest RTSP reader of that
-   address, which ends on `Subscription::eviction`. Viewers and every other consumer are never let go, an address
-   at the top is refused (a flood from one address cannot churn its own readers).
+   address, which ends on `Subscription::eviction`. A viewer that was heard, a talk line and every other consumer
+   are never let go; an address at the top is refused (a flood from one address cannot churn its own readers).
+
+   The first half of 4 was added after the first "after" run of X01 (2026-12-07): with offers from sixteen
+   addresses, the unheard sessions held all 64 places of the stream; a new offer still got in (it takes a
+   session's place, which frees its consumer) but an RTSP reader's DESCRIBE was answered `503`
+   (`crates/webrtc/tests/full_stream.rs`).
 
 **Why this is the same or better.** go2rtc and MediaMTX serve the viewer by having no bound: their memory is the
 cost. oxrtc keeps its bounds and now serves the viewer inside them: the places a flood of silent or stalled clients
