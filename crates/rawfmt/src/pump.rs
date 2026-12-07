@@ -341,9 +341,13 @@ impl<'a> Session<'a> {
                     () = tokio::time::sleep_until(release) => {}
                 }
             }
-            if self.dating == Dating::Stream {
-                frame.received = placement.due.min(Instant::now());
-            }
+            // A paced frame may have waited here since the reader made it: it
+            // is dated as it leaves, never in the past of its own publication
+            // (the core's timeline and WebRTC's sender reports read it).
+            frame.received = match self.dating {
+                Dating::Stream => placement.due.min(Instant::now()),
+                Dating::Arrival => Instant::now(),
+            };
         }
         match self.sink.publish(frame) {
             Ok(()) => {

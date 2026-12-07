@@ -1038,7 +1038,8 @@ A `RawReader` takes bytes in pieces of any size (`push`, then `finish`) and
 appends `Unit`s: `Tracks` (when known, again when they change), `Frame`,
 `Discontinuity` and `Note` (a resync, a dropped unit: counted). It says what
 it holds (`held`, which the pump keeps the peak of) and how its frames are
-dated (`Dating::Arrival` for a bare bitstream; `Dating::Stream`: `received`
+dated (`Dating::Arrival` for a bare bitstream, dated again by a paced pump as
+it publishes a frame it may have held back; `Dating::Stream`: `received`
 follows the stream's own clock, from the first frame, never later than now, so
 sound and picture keep the offset they were made with whatever bursts the
 network delivered them in). `Registry` maps a format family to a factory
