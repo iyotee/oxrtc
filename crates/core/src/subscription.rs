@@ -158,6 +158,12 @@ impl Subscription {
         &self.stream
     }
 
+    /// Cancelled when the stream lets this consumer go for a newcomer: only a consumer whose tag is
+    /// [`crate::ConsumerTag::evictable`] is ever let go, and it must end its reading when this fires.
+    pub fn eviction(&self) -> crate::CancellationToken {
+        self.registration.evicted.clone()
+    }
+
     /// The latest track list, once the first [`Event::Tracks`] was delivered.
     pub fn tracks(&self) -> Option<&Arc<[TrackInfo]>> {
         self.tracks.as_ref()
