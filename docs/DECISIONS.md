@@ -6446,12 +6446,16 @@ Absorbing it costs latency, so it was the owner's to say. His answer
 only while a source's keyframes are measured more than about 300 ms late, in
 both lip-sync modes; a source with no measured stall keeps its delay exactly.
 
-1. **Measured once per source** (`core/src/keyframe_lateness.rs`): a
-   keyframe's arrival minus its time on the hub's timeline, less the least of
-   that over the pictures of the next 2 s of the source's clock. A source that
+1. **Measured once per source** (`core/src/keyframe_lateness.rs`): each
+   picture's arrival minus its time on the hub's timeline; a keyframe is late
+   by what that is greater than both the picture's before it and the least of
+   the pictures of the next 2 s of the source's clock. A source that
    restarted, or whose clock was anchored again, shifts every picture alike
-   and reads none; jitter reads as jitter. The last 4 keyframes are kept, for
-   60 s at most.
+   and reads none; jitter reads as jitter; what a camera or FFmpeg sends
+   faster than real time on a new connection reads none (read against the
+   pictures after alone, as first built, it was 0.4 to 1.5 s late on the
+   owner's cameras and every viewer was held at every start; measured
+   2026-12-08). The last 4 keyframes are kept, for 60 s at most.
 2. **A transcode is read with the stream it encodes** (`SourceDriver::remakes`,
    an `ffmpeg:<stream>` with a video codec). openIVR's viewers of an H.265
    camera watch an H.264 encode of it with keyframes of its own (`-g 30`):
