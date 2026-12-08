@@ -1,7 +1,9 @@
 //! Messages to chunks.
 //!
 //! A message is written whole, its chunks back to back: go2rtc 1.9.15 reads a
-//! message at a time and does not survive two interleaved.
+//! message at a time and does not survive two interleaved. A caller keeps its
+//! chunk stream ids below 64: neither go2rtc nor MediaMTX 1.21.3 reads the
+//! longer basic headers.
 //!
 //! The first message of a chunk stream has a format 0 header; the next ones of
 //! the same message stream state only what changed (format 1: length, type and

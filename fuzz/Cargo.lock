@@ -1591,6 +1591,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-flv"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -1599,6 +1608,7 @@ dependencies = [
  "oxrtc-audio",
  "oxrtc-core",
  "oxrtc-ffmpeg",
+ "oxrtc-flv",
  "oxrtc-http-client",
  "oxrtc-mp4",
  "oxrtc-mpegts",
