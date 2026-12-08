@@ -89,6 +89,14 @@ class Go2rtc(Server):
     tested = True
     provenance = "go2rtc README (1.9.x) and openIVR's go2rtc_manager.py; run on this machine"
     layouts = frozenset({"plain", "openivr", "real"})
+    #: RTMP in and out (`rtmp.listen`, off by default) and `/api/stream.flv`.
+    without = {}
+
+    def rtmp_url(self, stream: str) -> str | None:
+        return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
+
+    def flv_url(self, stream: str) -> str | None:
+        return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"
 
     def streams(self, wants: set[str]) -> dict[str, list[str]]:
         streams: dict[str, list[str]] = {}
@@ -113,6 +121,11 @@ class Go2rtc(Server):
                 # go2rtc answers stream.mjpeg of an H.264 stream with an empty 200 (measured, 1.9.15): its
                 # documented way to a Motion JPEG from such a camera is a stream that transcodes it.
                 streams[f"{copy}_mjpeg"] = [f"ffmpeg:{copy}#video=mjpeg"]
+        for name in self.ingest:
+            # A stream with no source takes a publisher (go2rtc's `cam:` with nothing after it, and
+            # oxrtc's D80). The camera is published only: its substream is not pulled either.
+            streams[name] = None
+            streams.pop(f"{name}_sub", None)
         return streams
 
     def config(self, wants: set[str]) -> dict:
@@ -131,6 +144,8 @@ class Go2rtc(Server):
             "log": {"level": "info"},
             "streams": self.streams(wants),
         }
+        if self.rtmp:
+            config["rtmp"] = {"listen": f"127.0.0.1:{self.rtmp_port}"}
         from common import binary
 
         ffmpeg = binary("ffmpeg")

@@ -12,7 +12,9 @@ Each run starts from nothing - camera server, publishers, server under test,
 clients - and stops all of it by handle before the next. The machine's load is
 read just before each run and stored with it. A contender whose binary is
 absent is skipped (and the skip recorded); so is a scenario whose status is
-not `ready` (needs-linux off Linux, not-implemented always).
+not `ready` (needs-linux off Linux, not-implemented always), and a contender
+that cannot do what a scenario needs (a family's output, publication over a
+protocol: ingest_keys.py).
 
 Output: bench/results/<session>/<run>.json (git-ignored), plus each run's
 working files (configs, logs, probe output) in bench/results/<session>/<run>/.
@@ -21,6 +23,7 @@ working files (configs, logs, probe output) in bench/results/<session>/<run>/.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import os
@@ -34,6 +37,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bitrate  # noqa: E402
+import ingest_keys  # noqa: E402
+import ingest_run  # noqa: E402
 import real  # noqa: E402
 import scenario as scenarios  # noqa: E402
 from cams import media  # noqa: E402
@@ -103,6 +108,9 @@ class Run:
         self.count = data["cameras"]["count"]
         self.publishers: dict[int, Publisher] = {}
         self._stall: StallProxy | None = None
+        #: The cameras that publish into the server under test (ingest_run.Feed), and that server.
+        self._feeds: dict[int, ingest_run.Feed] = {}
+        self._server = None
         self.events: list[dict] = []
         self._e0: dict[str, float | None] = {}
         #: Set when the run ends: the fault thread must not restart a publisher after it.
@@ -128,15 +136,18 @@ class Run:
         sampler = probe = None
         readers: list[RtspReader] = []
         preloads: list[Preload] = []
+        extra: dict[str, list] = {}
         faults: threading.Thread | None = None
+        fed = ingest_run.fed_cameras(self.data)
         try:
             cam_server.start()
             for i in range(1, self.count + 1):
-                self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
+                if i not in fed:  # a camera that publishes starts once the server under test is healthy
+                    self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
             for pub in self.publishers.values():
                 pub.wait_ready()
-            record["calibration"] = self._calibrate(cam_server)
-            self._e0 = {cam: c.get("E0_ms") for cam, c in record["calibration"].items()}
+            if not fed:
+                self._read_clock(cam_server, record)
             url = cam_server.url
             if stall_ms := scenarios.keyframe_stall_ms(self.data):
                 stall = StallProxy(cam_server.rtsp_port, stall_ms).start()
@@ -147,9 +158,15 @@ class Run:
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
             wants = scenarios.wants(self.data)
+            self._feeds = ingest_run.feeds(self.data, server, self.profile)
+            server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
             server.start(wants)
+            self._server = server
             record["server"] = server.describe()
             record["server_config"] = redact_config(server.config_text(wants), server)
+            if self._feeds:
+                record["ingest"] = ingest_run.start(self, self._feeds, server, cam_server)
+                self._read_clock(cam_server, record)
             for group in self.data.get("preloads") or []:
                 for cam in scenarios.camera_list(group, self.count):
                     stream = server.stream(cam, sub=bool(group.get("sub"))) + group.get("suffix", "")
@@ -167,6 +184,7 @@ class Run:
                             raise ValueError(f"two RTSP readers labelled {label}: their output files would collide")
                         readers.append(RtspReader(label, url, self.duration, self.dir / "clients",
                                                   frames=bool(group.get("frames"))).start())
+            extra = ingest_run.readers(self.data, server, self.dir / "clients", self.duration)
             viewers = self._viewers(server)
             if viewers:
                 origin = server.whep_url("x").split("/", 3)
@@ -180,6 +198,10 @@ class Run:
             self._halt.set()
             faults.join(timeout=30)
             record["readers"] = [r.result() for r in readers]
+            for key, group in extra.items():
+                record[key] = [r.result() for r in group]
+            if self._feeds:
+                record["ingest_restarts"] = sum(self.publishers[c].restarts for c in self._feeds)
             record["preloads"] = [p.stop() for p in preloads]
             record["samples"] = sampler.stop()
             sampler = None
@@ -209,7 +231,7 @@ class Run:
                 record.setdefault("samples", sampler.stop())
             if probe is not None:
                 probe.stop()
-            for r in readers:
+            for r in readers + [r for group in extra.values() for r in group]:
                 if r.child:
                     r.child.stop()
             for p in preloads:
@@ -234,6 +256,16 @@ class Run:
             if int(group.get("decode_first", 0)) > 0:
                 cams.update(scenarios.camera_list(group, self.count))
         return sorted(cams)
+
+    def _read_clock(self, cam_server: CameraServer, record: dict) -> None:
+        record["calibration"] = self._calibrate(cam_server)
+        self._e0 = {cam: c.get("E0_ms") for cam, c in record["calibration"].items()}
+
+    def _publisher(self, cam: int, cam_server: CameraServer, media_path: Path) -> Publisher:
+        """Camera `cam`'s publisher, again (after a fault)."""
+        if cam in self._feeds:
+            return ingest_run.publisher(self._feeds[cam], self._server, cam_server, self.dir / "cams")
+        return Publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
 
     def _calibrate(self, cam_server: CameraServer) -> dict:
         out: dict = {}
@@ -297,8 +329,7 @@ class Run:
                 if self._halt.is_set():
                     return
                 for cam in cams:
-                    self.publishers[cam] = Publisher(cam, media_path, self.profile, cam_server,
-                                                     self.dir / "cams").start()
+                    self.publishers[cam] = self._publisher(cam, cam_server, media_path).start()
             self.events.append({"cameras": cams, "down_wall_ms": down, "up_wall_ms": time.time() * 1000,
                                 "down_s": fault["down_s"]})
 
@@ -429,10 +460,14 @@ def main(argv: list[str] | None = None) -> int:
             skipped.append({"scenario": sid, "reason": data.get("reason", data["status"]).strip()})
             print(f"skip {sid}: {data['status']}")
             continue
-        able = [n for n in names if scenarios.layout(data) in adapter(n).layouts
-                and not family_unsupported(data, adapter(n))]
+        # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
+        tried = quiet_machine(f"{session}/{sid}-contenders") if ingest_keys.features(data) else contextlib.nullcontext()
+        with tried:
+            reasons = {n: family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
+                       for n in names}
+        able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):
-            why = family_unsupported(data, adapter(name)) or f"no {scenarios.layout(data)} layout"
+            why = reasons[name] or f"no {scenarios.layout(data)} layout"
             skipped.append({"scenario": sid, "server": name, "reason": why})
             print(f"skip {sid} on {name}: {why}")
         if scenarios.layout(data) == "real" and able and not ns.accept_silent_cameras:

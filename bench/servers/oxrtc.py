@@ -16,11 +16,14 @@ import json
 import os
 import secrets
 
+from servers import oxrtc_probe
 from servers.go2rtc import Go2rtc
 
 
 # Above the largest scenario's viewer count (B05: 100).
 BENCH_MAX_SESSIONS = 256
+# The RTMP connections of a scenario, publishers and readers, all from loopback.
+BENCH_MAX_RTMP = 256
 
 # `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false` (the
 # picture shown as it arrives, D30); unset, the default (lip sync on).
@@ -79,6 +82,11 @@ class Oxrtc(Go2rtc):
         self.username = "bench"
         self.password = secrets.token_urlsafe(18)
 
+    @classmethod
+    def lacks(cls, feature: str) -> str | None:
+        """Asked of the binary itself (oxrtc_probe.py): F10's parts land one at a time."""
+        return oxrtc_probe.missing(cls).get(feature) if cls.available() else None
+
     def config(self, wants: set[str]) -> dict:
         config = super().config(wants)
         config["api"]["username"] = self.username
@@ -103,6 +111,8 @@ class Oxrtc(Go2rtc):
             # The total (D83, 256 by default) and one address's share: the readers all come from loopback.
             config["rtsp"].update(max_connections=int(self.options["rtsp_connections"]),
                                   max_connections_per_ip=int(self.options["rtsp_connections"]))
+        if self.rtmp:
+            config["rtmp"].update(max_connections=BENCH_MAX_RTMP, max_connections_per_ip=BENCH_MAX_RTMP)
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):

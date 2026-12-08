@@ -91,6 +91,11 @@ class Mediamtx(Server):
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
     layouts = frozenset({"plain", "openivr", "real"})
+    without = {"flv": "MediaMTX has no HTTP-FLV"}
+
+    def rtmp_url(self, stream: str) -> str | None:
+        return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
+
     unsupported = {
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
@@ -203,6 +208,13 @@ class Mediamtx(Server):
                     ),
                     "runOnDemandRestart": True,
                 }
+        if self.ingest:
+            # A published stream has no source path of its own: MediaMTX's catch-all takes the publisher
+            # (and the camera's substream is not pulled either).
+            for name in self.ingest:
+                paths.pop(name, None)
+                paths.pop(f"{name}_sub", None)
+            paths["all_others"] = {}
         return paths
 
     def config(self, wants: set[str]) -> dict:
@@ -226,7 +238,8 @@ class Mediamtx(Server):
             "rtspAddress": f"127.0.0.1:{self.rtsp_port}",
             "rtpAddress": f"127.0.0.1:{self.rtp_port}",
             "rtcpAddress": f"127.0.0.1:{self.rtcp_port}",
-            "rtmp": False,
+            "rtmp": self.rtmp,
+            **({"rtmpAddress": f"127.0.0.1:{self.rtmp_port}", "rtmpEncryption": "no"} if self.rtmp else {}),
             "hls": bool(self.outputs),
             "srt": False,
             # MediaMTX 1.21 listens for MoQ on :8892 and :8893 by default, and a lane's own MoQ server

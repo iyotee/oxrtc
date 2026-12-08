@@ -47,11 +47,11 @@ def run_error(run: dict) -> str | None:
 
 def frames_delivered(run: dict) -> float | None:
     """Every picture the server handed its consumers over the run: each
-    viewer's pictures decoded (its last `getStats()`) and each RTSP reader's
-    count. None when no consumer counted any."""
+    viewer's pictures decoded (its last `getStats()`) and each RTSP, RTMP and
+    HTTP-FLV reader's count. None when no consumer counted any."""
     viewers = (run.get("browser") or {}).get("viewers") or []
     decoded = [(v.get("video_stats_last") or {}).get("framesDecoded") for v in viewers]
-    read = [r.get("count") for r in run.get("readers") or []]
+    read = [r.get("count") for key in ("readers", "rtmp_readers", "flv_readers") for r in run.get(key) or []]
     counted = [n for n in decoded + read if isinstance(n, (int, float))]
     return float(sum(counted)) if counted and sum(counted) > 0 else None
 

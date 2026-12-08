@@ -659,10 +659,12 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     real_runs, syn_runs = load(ns.real), load(ns.synthetic)
     real, syn = by_scenario(real_runs), by_scenario(syn_runs)
-    import family_rows  # imported here: it imports this module
+    import family_rows  # imported here: they import this module
+    import ingest_rows
 
-    real_rows, syn_rows = rows_real(real), rows_synthetic(syn) + family_rows.rows_families(syn)
-    unsupported = family_rows.unsupported_cells(syn)
+    real_rows = rows_real(real)
+    syn_rows = rows_synthetic(syn) + family_rows.rows_families(syn) + ingest_rows.rows(syn)
+    unsupported = {**family_rows.unsupported_cells(syn), **ingest_rows.unsupported_cells(syn)}
     set_modes(real_rows, real)
     set_modes(syn_rows, syn)
     lines = score_lines(real_rows + syn_rows, unsupported)
