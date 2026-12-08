@@ -91,8 +91,8 @@ for a browser that reads only it (D59).
   source (`/api/webrtc`, `/api/preload`, the media routes' head), `408`
   past it. A request's head must arrive within 10 s of its first byte; a
   connection silent for 75 s is closed.
-- **Connections**: 256 at once, `api.max_connections_per_ip` (128) from one
-  address.
+- **Connections**: `api.max_connections` (256) at once,
+  `api.max_connections_per_ip` (128) from one address.
 - **Query**: at most 64 parameters (`400`).
 - **What changes the server** answers only as the file's `api.allow_*` keys
   allow, `403` naming the key otherwise. No route can turn one on.
@@ -140,7 +140,7 @@ go2rtc publishes its own on its web site; its server answers `404` here.
 ### `GET /api/schemes`
 
 The schemes a source may have here, sorted: `200`
-`["ffmpeg", "http", "https", "rtsp", "rtsps", "stream"]`. Home Assistant
+`["ffmpeg", "http", "https", "rtsp", "rtsps", "rtspx", "stream"]`. Home Assistant
 hands a camera over only when its source's scheme is listed.
 
 ### `GET /api/log`
@@ -245,18 +245,23 @@ first opened for those media and answered once its tracks are known (5 s at
 most), `500 streams: <reason>` when no source gives them.
 
 `StreamInfo` is go2rtc's, every source a `producer` (its redacted `url`
-alone until it connects, then `format_name`, `medias`, `receivers`,
-`bytes_recv`), every reader a `consumer` (`format_name`: `webrtc/whep`,
+alone until it connects, then `format_name`, `protocol` and
+`remote_addr` (a source that says them, as go2rtc's: `rtsp+tcp`,
+`192.168.1.10:554`), `medias`, `receivers`, `bytes_recv`), every reader a `consumer` (`format_name`: `webrtc/whep`,
 `mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
 `probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
 and `dropped`, and a `sources` list with **every** source, running or not,
 its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
-`bytes`, `rejected`, `demand`; a source the server runs for the stream (its
-Motion JPEG transcode, or the `publisher:#ingest` source a client's publication
-added to the stream) is marked `derived: true`. A `publisher:` source a client
-holds is `publishing` and carries `publisher`: `protocol`, `remote_addr`, `user`,
-`age_ms`; as a producer it is named by the protocol (`format_name`). go2rtc shows a source that
+`bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
+`rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
+a compound one) and `jitter_ms` (0 until the UDP transport measures it), none of
+which carries a credential; a source the
+server runs for the stream (its Motion JPEG transcode, or the
+`publisher:#ingest` source a client's publication added to the stream) is
+marked `derived: true`. A `publisher:` source a client holds is `publishing`
+and carries `publisher`: `protocol`, `remote_addr`, `user`, `age_ms`; as a
+producer it is named by the protocol (`format_name`). go2rtc shows a source that
 keeps failing as nothing at all.
 
 ### `PUT /api/streams`
@@ -412,7 +417,10 @@ what it made for a later one, waits 30 s at most for its keyframe and is
 counted with the MP4 responses meanwhile (`503` past them); `start=cache`
 or none is the default; another value is the default too, named in the log.
 `501` when stills are off; `500` with the reason when no picture can be
-made; `408` past 10 s (`start=next`: 40 s).
+made. A source that is still starting has no keyframe yet: it is waited for
+30 s at most (an `ffmpeg:` transcode probing a slow camera takes more than
+10 s), and the picture then has 10 s to be encoded; `408` past 40 s. A
+source that fails ends the wait at once.
 
 ### `GET /api/frame.mp4`
 
@@ -461,8 +469,9 @@ bounds.
 
 ### `GET /api/stream.m3u8`
 
-HLS: go2rtc's master playlist of a new session (`application/vnd.apple.mpegurl`),
-its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
+HLS: go2rtc's master playlist (`application/vnd.apple.mpegurl`) of the session
+every reader of the same query plays (D81: one window a stream and variant, as
+MediaMTX's one muxer, where go2rtc opens a session a request), its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
 H.265, AAC) by default; fMP4 when the query names codecs as `stream.mp4`
 reads them (`mp4`, `mp4=flac`, `video`, `audio`). Segments cut at
 keyframes, Low-Latency HLS parts of 100 ms in both containers. `503` past

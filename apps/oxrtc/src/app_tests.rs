@@ -5,8 +5,10 @@ fn the_per_address_limits_reach_every_listener() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let (configured, _) = oxrtc_api::config::parse(
         "api:
+  max_connections: 700
   max_connections_per_ip: 3
 rtsp:
+  max_connections: 1100
   max_connections_per_ip: 4
 webrtc:
   max_sessions: 200
@@ -14,12 +16,15 @@ webrtc:
 ",
     )
     .unwrap();
+    assert_eq!(serve_limits(&configured).max_connections, 700);
+    assert_eq!(rtsp_config(&configured, addr).max_connections, 1100);
     assert_eq!(serve_limits(&configured).max_connections_per_ip, 3);
     assert_eq!(rtsp_config(&configured, addr).max_connections_per_ip, 4);
     assert_eq!(webrtc_config(&configured, addr).max_sessions_per_ip, 5);
     assert_eq!(webrtc_config(&configured, addr).max_sessions, 200);
     let unset = Config::default();
     assert_eq!(serve_limits(&unset), ServeLimits::default());
+    assert_eq!(rtsp_config(&unset, addr).max_connections, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS);
     assert_eq!(rtsp_config(&unset, addr).max_connections_per_ip, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions_per_ip, oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions, oxrtc_webrtc::DEFAULT_MAX_SESSIONS);
@@ -175,4 +180,17 @@ fn the_h264_transcode_is_sized_by_the_camera_s_picture() {
     assert_eq!(h264_transcode_source("cam", Some(&full_hd)), "ffmpeg:cam#video=h264");
     assert_eq!(h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))), "ffmpeg:cam#video=h264");
     assert_eq!(h264_transcode_source("cam", None), "ffmpeg:cam#video=h264");
+}
+
+#[test]
+fn the_file_and_the_rtsp_client_name_the_same_transports() {
+    use oxrtc_rtsp_client::ClientTransport;
+    // The file's list (the API crate knows no RTSP client) is the client's own.
+    assert_eq!(oxrtc_api::config::RTSP_CLIENT_TRANSPORTS, ClientTransport::CHOICES);
+    for name in ClientTransport::CHOICES {
+        let (config, said) = oxrtc_api::config::parse(&format!("rtsp:\n  client:\n    transport: {name}\n")).unwrap();
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(ClientTransport::parse(&config.rtsp.client.transport).map(ClientTransport::as_str), Some(name));
+    }
+    assert_eq!(ClientTransport::default().as_str(), oxrtc_api::config::RtspClientSection::default().transport);
 }

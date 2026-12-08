@@ -25,6 +25,7 @@ oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
+oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
@@ -33,6 +34,9 @@ oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 # so the fuzzers exercise the code that ships.
 [patch.crates-io]
 h264-reader = { path = "../third_party/h264-reader" }
+# And the same retina (D20: the connector hook, the peer address), which the
+# RTSP client's harness builds against.
+retina = { path = "../third_party/retina" }
 
 [profile.release]
 debug = 1
@@ -299,6 +303,13 @@ bench = false
 [[bin]]
 name = "raw_sniff"
 path = "fuzz_targets/raw_sniff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "interface_text"
+path = "fuzz_targets/interface_text.rs"
 test = false
 doc = false
 bench = false

@@ -1751,13 +1751,17 @@ name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "if-addrs",
  "proptest",
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "socket2 0.6.5",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -1784,6 +1788,7 @@ dependencies = [
  "oxrtc-depacketize",
  "oxrtc-net",
  "percent-encoding",
+ "proptest",
  "rcgen",
  "retina",
  "rustls",

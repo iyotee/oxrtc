@@ -14,7 +14,8 @@ first argument (one file per connection and direction, plus a text summary):
   accepts and answers;
 * go2rtc 1.9.15 pulling with `#transport=ws://` through the proxy.
 
-The binaries are the reference ones (bench-bin); nothing here opens a camera.
+The binaries are the reference ones (a `bench-bin` folder beside the
+repository, as the bench's); nothing here opens a camera.
 
     python scripts/capture_tunnels.py <out dir>
 """
@@ -30,7 +31,7 @@ import threading
 import time
 from pathlib import Path
 
-BIN = Path("K:/LABS/CascadeProjects/bench-bin")
+BIN = Path(__file__).resolve().parents[2] / "bench-bin"
 MEDIAMTX = BIN / "mediamtx-v1.21.3/mediamtx.exe"
 GO2RTC = BIN / "go2rtc-1.9.15/go2rtc.exe"
 FFMPEG_DIR = Path("C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin")

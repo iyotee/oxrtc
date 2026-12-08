@@ -1604,6 +1604,7 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-rawfmt",
+ "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
  "oxrtc-webrtc",
@@ -1652,10 +1653,14 @@ dependencies = [
 name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
+ "if-addrs",
  "rustls",
  "rustls-native-certs",
+ "socket2 0.6.5",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -1668,6 +1673,22 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-rtsp-client"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "oxrtc-core",
+ "oxrtc-depacketize",
+ "oxrtc-net",
+ "percent-encoding",
+ "retina",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -2017,8 +2038,6 @@ dependencies = [
 [[package]]
 name = "retina"
 version = "0.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d28bd1d1f3c477d6a98ae9f62862e505124da7b71575a8d351cefd7b1cbfc55"
 dependencies = [
  "base64",
  "bitstream-io",

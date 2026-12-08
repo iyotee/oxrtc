@@ -235,3 +235,21 @@ async fn the_next_keyframe_is_waited_for_at_most_its_bound() {
     let cached = stills.jpeg(stream, Shape::default(), Cached).await.unwrap();
     assert_eq!(cached[6], 0, "the cached keyframe, the camera's one");
 }
+
+/// A source whose first keyframe is 15 s away (a transcode still probing a
+/// slow camera): the default still waits for it, as go2rtc 1.9.15 does,
+/// where it answered `500` after 10 s.
+#[tokio::test(start_paused = true)]
+async fn the_first_keyframe_of_a_source_still_starting_is_waited_for() {
+    let missing = Path::new("no-such-ffmpeg-binary");
+    let picture = Bytes::from_static(&[0xff, 0xd8, 0xff, 0xe0, 0, 3, 7, 0xff, 0xd9]);
+    let frames = (0..400u32).map(|n| (n == 150, picture.clone())).collect();
+    let late = Clip { frames, interval: Duration::from_millis(100), ..Clip::jpeg(Bytes::new()) };
+    let h = Harness::start(missing, vec![("late", late)], &[], 4, Duration::from_secs(60), None).await;
+    let stream = h.stream("webcam", &["clip:late"]);
+    let stills = Stills::new(FfmpegConfig { bin: missing.to_owned(), ..FfmpegConfig::default() });
+    let asked = tokio::time::Instant::now();
+    let still = stills.jpeg(stream, Shape::default(), Cached).await.unwrap();
+    assert_eq!(still, picture);
+    assert!(asked.elapsed() >= Duration::from_secs(14), "{:?}", asked.elapsed());
+}

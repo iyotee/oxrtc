@@ -221,3 +221,8 @@ machine because Actions could not run (D33) is not signed either, and says so.
 
 Please report it privately through the repository's GitHub security advisories
 ("Report a vulnerability" on the Security tab), not in a public issue.
+
+**Supported versions**: the latest release, and no other. A fix is made on
+`main` and published in the next release; it is not carried back to an older
+one. oxrtc is maintained by one person, who aims to answer a report within 7
+days and to say within 14 whether it is confirmed and what happens next.

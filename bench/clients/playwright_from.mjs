@@ -1,7 +1,7 @@
 // Where a probe finds Playwright: the package.json of the openIVR frontend, whose node_modules
 // holds it. OXRTC_PLAYWRIGHT_FROM names it; without it the folders above the probe are searched
 // for an openIVR/frontend/package.json beside the repository, so that a clone in a lane's own
-// folder (K:/LABS/CascadeProjects/oxrtc-lanes/<lane>) finds the same copy as the main one.
+// folder (<parent>/oxrtc-lanes/<lane>) finds the same copy as the main one.
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 

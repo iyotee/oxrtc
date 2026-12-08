@@ -187,6 +187,12 @@ impl Slot {
         self.driver.local()
     }
 
+    /// The stream whose pictures its source makes again
+    /// ([`SourceDriver::remakes`]).
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.driver.remakes()
+    }
+
     /// Why the last attempt failed, unless a run delivered media since.
     pub(crate) fn last_error(&self) -> Option<String> {
         self.last_error.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -204,6 +210,23 @@ impl Slot {
     /// Whether its last attempt failed (it is waiting to retry, or gave up).
     pub(crate) fn has_failed(&self) -> bool {
         failed(&self.state.borrow())
+    }
+
+    /// What its driver says of its connection, bounded.
+    pub(crate) fn detail(&self) -> Option<crate::info::SourceDetail> {
+        self.driver.detail().map(crate::info::SourceDetail::bounded)
+    }
+
+    /// Whether it is a transcode ([`SourceDriver::transcodes`]) still on its
+    /// way: no failed attempt.
+    pub(crate) fn transcode_starting(&self) -> bool {
+        self.driver.transcodes() && !self.has_failed()
+    }
+
+    /// Whether it is a transcode that declares no codecs: what it carries is
+    /// known only from its tracks, which it publishes all at once.
+    pub(crate) fn undeclared_transcode(&self) -> bool {
+        self.driver.transcodes() && self.driver.declared().is_none()
     }
 
     /// The source's speaker, when its driver has one.
