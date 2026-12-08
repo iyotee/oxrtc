@@ -73,6 +73,8 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/log.js", "log.js", JS),
     asset!("/ui/net.js", "net.js", JS),
     asset!(public "/ui/icon.svg", "icon.svg", SVG),
+    asset!(public "/ui/logo-light.svg", "logo-light.svg", SVG),
+    asset!(public "/ui/logo-dark.svg", "logo-dark.svg", SVG),
 ];
 
 /// The paths of the interface (for the documents and the tests).
@@ -81,8 +83,8 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 }
 
 /// The interface's routes behind the credential (`public` false) or
-/// without it (`public` true: the login page, its script, the style sheet
-/// and the icon): `GET` (and so `HEAD`) of each file.
+/// without it (`public` true: the login page, its script, the style sheet,
+/// the icon and the logo): `GET` (and so `HEAD`) of each file.
 /// `framing` names the sites that may frame them (`api.frame_ancestors`).
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool, framing: &Framing) -> Router<S> {
     let frame_ancestors: Arc<str> = framing.directive().into();
@@ -230,7 +232,10 @@ mod tests {
     #[test]
     fn only_the_login_page_and_what_it_needs_are_public() {
         let public: Vec<&str> = ASSETS.iter().filter(|a| a.public).map(|a| a.path).collect();
-        assert_eq!(public, ["/login.html", "/ui/style.css", "/ui/login.js", "/ui/icon.svg"]);
+        assert_eq!(
+            public,
+            ["/login.html", "/ui/style.css", "/ui/login.js", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"]
+        );
         assert!(is_page("/") && is_page("/stream.html") && is_page("/config.html"));
         assert!(!is_page("/login.html") && !is_page("/ui/common.js") && !is_page("/api") && !is_page("/nope.html"));
         let login = std::str::from_utf8(ASSETS.iter().find(|a| a.path == "/login.html").unwrap().body).unwrap();
