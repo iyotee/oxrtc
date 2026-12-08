@@ -13,8 +13,8 @@ SDP = (b"v=0\r\ns=x\r\nm=audio 0 RTP/AVP 8\r\na=control:trackID=1\r\n"
        b"m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:trackID=0\r\n")
 
 
-def rtp(seq: int, size: int = 40) -> bytes:
-    return b"\x80\x60" + seq.to_bytes(2, "big") + b"\x00" * 8 + b"x" * size
+def rtp(seq: int, size: int = 40, timestamp: int = 0) -> bytes:
+    return b"\x80\x60" + seq.to_bytes(2, "big") + timestamp.to_bytes(4, "big") + b"\x00" * 4 + b"x" * size
 
 
 def frame(channel: int, payload: bytes) -> bytes:
@@ -67,6 +67,13 @@ class FakeServer:
     def __init__(self, packets: int, skip: set[int], refuse_after: int | None = None):
         self.packets, self.skip, self.refuse_after, self.count = packets, skip, refuse_after, 0
 
+    async def play(self, writer):
+        for seq in range(self.packets):
+            if seq not in self.skip:
+                writer.write(frame(0, rtp(seq)))
+        await writer.drain()
+        await asyncio.sleep(30)
+
     async def handle(self, reader, writer):
         self.count += 1
         if self.refuse_after is not None and self.count > self.refuse_after:
@@ -88,25 +95,41 @@ class FakeServer:
                              + b"Content-Length: %d\r\n\r\n" % len(body) + body)
                 await writer.drain()
                 if method == b"PLAY":
-                    for seq in range(self.packets):
-                        if seq not in self.skip:
-                            writer.write(frame(0, rtp(seq)))
-                    await writer.drain()
-                    await asyncio.sleep(30)
+                    await self.play(writer)
         except (asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError):
             pass
         finally:
             writer.close()
 
 
+class PacingServer(FakeServer):
+    """Sends 100 pictures at once at PLAY (a cached group of pictures), then one of two packets every 50 ms."""
+
+    def __init__(self):
+        super().__init__(0, set())
+
+    async def play(self, writer):
+        seq = 0
+        for picture in range(100):
+            writer.write(frame(0, rtp(seq, timestamp=picture)))
+            seq += 1
+        await writer.drain()
+        for picture in range(100, 1000):
+            await asyncio.sleep(0.05)
+            for _ in range(2):
+                writer.write(frame(0, rtp(seq, timestamp=picture)))
+                seq += 1
+            await writer.drain()
+
+
 class Swarm(unittest.TestCase):
-    def run_swarm(self, server: FakeServer, readers: int, seconds: float = 1.5):
+    def run_swarm(self, server: FakeServer, readers: int, seconds: float = 1.5, **more):
         async def go():
             listener = await asyncio.start_server(server.handle, "127.0.0.1", 0)
             port = listener.sockets[0].getsockname()[1]
             try:
                 return await rtsp_swarm.swarm(f"rtsp://127.0.0.1:{port}/s", "127.0.0.1", port, readers, seconds,
-                                              batch=4, batch_gap_s=0.05)
+                                              batch=4, batch_gap_s=0.05, **more)
             finally:
                 listener.close()
 
@@ -118,6 +141,14 @@ class Swarm(unittest.TestCase):
         self.assertEqual([r["packets"] for r in results], [97] * 6)
         self.assertEqual([r["lost"] for r in results], [3] * 6)
         self.assertTrue(all(r["first_packet_ms"] is not None for r in results))
+
+    def test_pictures_are_counted_in_one_window_for_every_reader_after_the_join(self):
+        # The readers of a late batch had less time, and what a server sends at the join is not its pace: both are
+        # left out by counting the pictures (RTP timestamps) of one window, the same for every reader.
+        results = self.run_swarm(PacingServer(), 8, seconds=1.0, settle_s=0.5)
+        self.assertTrue(all(r["packets"] > 100 for r in results))  # everything received is still counted
+        for r in results:
+            self.assertTrue(10 <= r["window_pictures"] <= 56, r["window_pictures"])  # about 20 a second
 
     def test_readers_a_server_refuses_are_not_readers_that_played(self):
         results = self.run_swarm(FakeServer(20, set(), refuse_after=3), 6)

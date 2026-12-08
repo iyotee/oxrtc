@@ -6573,7 +6573,10 @@ publishing over RTSP/TCP into the reference binaries on loopback:
    its key opens it; the authorizer is asked before the name or the stream is
    looked at, so a refused peer learns nothing of which streams exist.
 6. *Bounds*: 64 publishers, 16 per address, the hub's stream and source
-   bounds. Neither reference has a bound on publishers.
+   bounds. Neither reference has a bound on publishers. A replacement counts in
+   neither: a client that replaces a publisher of its own address takes that
+   place over, so a camera that reconnects before its dead session is noticed
+   is not refused at the bound (2026-12-08; it was).
 7. *Names*: 1 to 128 of `A-Z a-z 0-9 _ . -`, no leading dot, nothing that
    begins with `_publish` (the one-time paths of the server's own
    transcoders).
@@ -6583,7 +6586,7 @@ override switch, go2rtc's empty stream, the publisher listed as a producer.
 Better: readers survive a replacement, the publisher count is bounded, and the
 server is closed until the file opens it. Not here: the keys and the RTSP side
 (F13P2), users and permissions (F20), a grace period for a publisher that
-reconnects (F13P3).
+reconnects (F13P5).
 
 ## D81 - HLS: every reader of a stream and variant plays one session, as MediaMTX's one muxer (2026-12-02)
 

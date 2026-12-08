@@ -4,6 +4,10 @@ A reader opens the multipart stream, cuts it into pictures, and counts them and 
 its first picture is from the request to the first complete JPEG (Start of Image to End of Image).
 A body that ends at once or answers no picture is a reader with no picture: go2rtc answers a stream whose
 source is not Motion JPEG an empty body unless FFmpeg makes the pictures (docs/API.md), and a row says so.
+
+The pictures a second leave out the join (D61's rule for a packet reader: a rate is what arrived in a window
+of wall clock): a server that holds the camera's last group of pictures sends it at once to a new reader, up to
+a second of pictures that are not the stream's pace.
 """
 
 from __future__ import annotations
@@ -19,6 +23,8 @@ EOI = b"\xff\xd9"
 #: The most a reader keeps of a picture being assembled (a 4K JPEG is a few MiB).
 MAX_PICTURE = 32 * 1024 * 1024
 CHUNK = 64 * 1024
+#: The pictures of the first seconds after the first one are not in the rate: they hold what a server sends a new reader at once.
+SETTLE_S = 3.0
 
 
 class PictureCutter:
@@ -89,14 +95,15 @@ class MjpegResult:
     first_picture_ms: float | None = None
     pictures: int = 0
     bytes: int = 0
+    settled: int = 0  # pictures that arrived after SETTLE_S, over `seconds`
     seconds: float = 0.0
     error: str | None = None
     content_type: str = ""
 
     def as_dict(self) -> dict:
-        per_s = self.pictures / self.seconds if self.seconds > 0 else 0.0
+        per_s = round(self.settled / self.seconds, 3) if self.seconds > 0 else None
         return {"index": self.index, "status": self.status, "first_picture_ms": self.first_picture_ms,
-                "pictures": self.pictures, "bytes": self.bytes, "pictures_per_s": round(per_s, 3),
+                "pictures": self.pictures, "bytes": self.bytes, "pictures_per_s": per_s,
                 "error": self.error, "content_type": self.content_type}
 
 
@@ -117,6 +124,7 @@ class MjpegReader(threading.Thread):
             self.result.status = resp.status
             self.result.content_type = resp.getheader("Content-Type") or ""
             first_at = None
+            settled = 0
             while time.monotonic() - began < self.seconds:
                 chunk = resp.read1(CHUNK)
                 if not chunk:
@@ -125,9 +133,12 @@ class MjpegReader(threading.Thread):
                     if first_at is None:
                         first_at = time.monotonic()
                         self.result.first_picture_ms = (first_at - began) * 1000
+                    elif time.monotonic() - first_at > SETTLE_S:
+                        settled += 1
             self.result.pictures, self.result.bytes = cutter.pictures, cutter.bytes
-            # The pictures a reader counts are the ones from its first to its end (the first is the join).
-            self.result.seconds = (time.monotonic() - first_at) if first_at else 0.0
+            window = (time.monotonic() - first_at - SETTLE_S) if first_at else 0.0
+            if window > 0:
+                self.result.settled, self.result.seconds = settled, window
         except (OSError, http.client.HTTPException) as err:
             self.result.error = f"{type(err).__name__}: {err}"[:200]
             self.result.pictures, self.result.bytes = cutter.pictures, cutter.bytes

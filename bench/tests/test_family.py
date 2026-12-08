@@ -172,6 +172,18 @@ class Rows(unittest.TestCase):
         self.assertEqual(ts.per_run["mediamtx"], [(None, "unsupported: one variant a server")])
         self.assertEqual(tables.cell_text(ts, "mediamtx", {}), "unsupported: one variant a server")
 
+    def test_h01_a_variant_that_never_played_gives_no_figure_and_says_why(self):
+        # A server whose variant no player can read does no work while it fails to: its CPU, RSS and dropped frames
+        # must not be judged against a server that played it.
+        silent = play(first=None, mean=None, p95=None, cpu_pct_core_mean=0.0)
+        silent["errors"] = ["fragParsingError"]
+        fam = {"variants": {"ts": silent}, "unsupported": {}}
+        rows = self.rows({"H01": {"go2rtc": [record("H01", "go2rtc", fam)]}})
+        for label in ("latency (mean)", "latency (P95)", "first picture", "frames dropped (browser)", "server tree CPU",
+                      "server tree RSS"):
+            cell = rows[("H01", f"MPEG-TS: {label}")].per_run["go2rtc"]
+            self.assertEqual(cell, [(None, "no picture: fragParsingError")], label)
+
     def test_a_failed_run_is_a_cell_with_its_reason(self):
         syn = {"O01": {"oxrtc": [record("O01", "oxrtc", {}, status="error", error="boom")]}}
         row = self.rows(syn)[("O01", "start-up to a 200 on the API (mean of 5 starts)")]
