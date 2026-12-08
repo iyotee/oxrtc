@@ -96,7 +96,8 @@ async fn a_page_the_browser_holds_is_answered_not_modified() {
 async fn every_page_asks_for_the_api_credential_and_a_browser_can_give_it() {
     let api = Api::new();
     // The login page and what it needs, read before any credential (D58).
-    let public = ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg"];
+    let public =
+        ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"];
     for path in public {
         assert_eq!(api.send(Method::GET, path, Vec::new(), None).await.status, StatusCode::OK, "{path}");
     }
