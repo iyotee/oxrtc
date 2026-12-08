@@ -107,7 +107,7 @@ python -m unittest discover -s bench/tests
 | M01 | ready | go2rtc's own MSE player over `/api/ws`, four cameras (H.264 + A-law made FLAC, H.264 + Opus, H.265, H.264 + AAC): first picture cold and joining, latency, CPU. MediaMTX has no MSE |
 | M02 | ready | `stream.mp4` in a `<video>`: first picture cold and joining, latency, CPU |
 | M03 | ready | MSE cold first picture, twenty cameras (alternating FLAC and Opus), sixty starts a session: M01's six per case cannot tell a quarter of a second from a keyframe's luck |
-| J01 | ready | `stream.mjpeg` held by 1, 5 and 10 readers: the server's CPU and its FFmpeg's, first picture, pictures a second; a browser `<img>`'s latency |
+| J01 | ready | `stream.mjpeg` held by 1, 5 and 10 readers: the server's CPU and its FFmpeg's, first picture, pictures a second (after a reader's first 3 s, which hold what a server sends at the join); a browser `<img>`'s latency |
 | J02 | ready | `frame.jpeg` twenty times on a held camera: the time and the picture's age by frame code; oxrtc's `start=next` judged against go2rtc's `frame.jpeg` (the same policy) |
 | O01 | ready | start-up to a 200 on the API and to the first RTSP DESCRIBE answered; the binary's size (information). Each port is tried with a 20 ms connect before it is asked: a refused connect on Windows takes 2 s |
 | O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |

@@ -121,7 +121,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | H03 | 1 H.264 + AAC | 100 plain HLS readers (no browser; a session each) | server tree CPU and RSS, readers served, segments and megabytes each read |
 | M01 | 4 cameras: H.264 + A-law 16 kHz, H.264 + Opus, H.265, H.264 + AAC | go2rtc's own player (`stream.html?mode=mse`, /api/ws) in headless Edge: a cold viewer, a second joining 7 s later | MSE first picture cold and joining, latency, frames dropped, sound decoded, CPU, per case; go2rtc and oxrtc (MediaMTX has no MSE) |
 | M02 | 1 H.264 + AAC | `<video src=stream.mp4>`: a cold viewer, a second joining | first picture, latency, CPU; go2rtc and oxrtc |
-| J01 | 1 H.264 | stream.mjpeg held by 1, 5 and 10 plain readers; one browser `<img>` | first picture, pictures a second, the server's CPU and its FFmpeg's, Motion JPEG latency; go2rtc and oxrtc |
+| J01 | 1 H.264 | stream.mjpeg held by 1, 5 and 10 plain readers; one browser `<img>` | first picture, pictures a second after the first 3 s, the server's CPU and its FFmpeg's, Motion JPEG latency; go2rtc and oxrtc |
 | J02 | 1 H.264, held by a preload | 20 frame.jpeg requests from a page | time to the picture and the picture's age by frame code (speed weighed against freshness); `start=next` (D60) an information variant; go2rtc and oxrtc |
 | O01 | 1 | - | start-up to a 200 on the API and to the first RTSP DESCRIBE answered (5 starts); the binary's size |
 | O02 | 0, 10 and 100 configured streams | none | resident memory of the idle tree (and threads, handles) |
@@ -347,7 +347,7 @@ The family scenarios (a scenario file with `family: {kind: ...}`, driven by
 | M01 | go2rtc's own MSE player over `/api/ws` on four cameras (H.264 + A-law made FLAC, H.264 + Opus, H.265, H.264 + AAC): first picture cold and joining, latency, frames dropped, CPU and RSS |
 | M02 | `stream.mp4` in a `<video>`: the same figures |
 | M03 | M01's cold start sixty times a session (twenty cameras a run, FLAC and Opus), since six starts a case cannot tell a quarter of a second from a keyframe's luck |
-| J01 | `stream.mjpeg` held by 1, 5 and 10 readers of an H.264 camera: CPU of the server and of its FFmpeg, first picture, pictures a second, a browser `<img>`'s latency |
+| J01 | `stream.mjpeg` held by 1, 5 and 10 readers of an H.264 camera: CPU of the server and of its FFmpeg, first picture, pictures a second after a reader's first 3 s (a server that keeps the camera's last group of pictures sends it at once, which is not the stream's pace), a browser `<img>`'s latency |
 | J02 | `frame.jpeg` twenty times on a held camera: the time and the picture's age by its frame code; oxrtc's `start=next` as a second variant |
 | O01 | five starts: to a 200 of the API and to the first RTSP DESCRIBE answered; the binary's size as information |
 | O02 | the resident memory of an idle server with 0, 10 and 100 configured streams |
