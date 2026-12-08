@@ -369,6 +369,14 @@ impl Walker {
         Ok(streams)
     }
 
+    fn publish(&mut self, value: &Value) -> Result<super::PublishSection, ConfigError> {
+        let mut publish = super::PublishSection::default();
+        for (key, value) in self.entries(mapping(value, "publish")?, "publish") {
+            super::publish::key(&mut publish, key, value, &format!("publish.{}", shown(key)))?;
+        }
+        Ok(publish)
+    }
+
     fn ffmpeg(&mut self, value: &Value) -> Result<FfmpegSection, ConfigError> {
         let mut ffmpeg = FfmpegSection::default();
         for (key, value) in self.entries(mapping(value, "ffmpeg")?, "ffmpeg") {
@@ -456,6 +464,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "rtsp" => config.rtsp = walker.rtsp(value)?,
             "webrtc" => config.webrtc = walker.webrtc(value)?,
             "streams" => config.streams = walker.streams(value)?,
+            "publish" => config.publish = walker.publish(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
