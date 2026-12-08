@@ -774,12 +774,12 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   (`a_page_that_sends_faster_than_real_time_loses_the_excess`) fails on Windows (2026-12-08)
 - [x] `CONTRIBUTING.md`, `CHANGELOG.md`, issue and pull request templates, and the supported
   versions in `docs/SECURITY.md`
-- [ ] The two tests that default to one machine's go2rtc path use `PATH`, or skip
-- [ ] The fuzz seed that holds a private network address uses a documentation address
+- [x] The two tests that default to one machine's go2rtc path use `PATH`, or skip
+- [x] The fuzz seed that holds a private network address uses a documentation address
 - [x] retina's licence files beside `third_party/retina`
 - [x] `.gitignore` refuses private keys and certificates
 - [x] README's quick start saves the configuration where the command looks for it
-- [ ] No document points at a private repository: reports cited by path become summaries
+- [x] No document points at a private repository: reports cited by path become summaries
 - [x] The repository's topics and description
 - [x] The README says what oxrtc does not do yet, and claims no browser it was not run on
   (Safari, iOS and Android need hardware)
