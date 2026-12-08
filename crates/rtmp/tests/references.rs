@@ -13,7 +13,7 @@ use common::peers::tools::{ffmpeg, run};
 use common::peers::{go2rtc, mediamtx, start_go2rtc, start_mediamtx};
 use common::{Amf, Wire, command, holds, media_message};
 use oxrtc_rtmp::message::{AUDIO, COMMAND_AMF0, VIDEO};
-use oxrtc_rtmp::{ClientHandshake, Control, Form, Message, Scheme};
+use oxrtc_rtmp::{ChunkWriter, ClientHandshake, Control, Form, Message, Scheme};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Whether the server at `port` answers a signed C1 in the digest form.
@@ -52,6 +52,9 @@ async fn play_from(port: u16, app: &str, name: &str, pictures: usize) -> Vec<Mes
         seen.push(message);
     }
     assert_eq!(wire.reader.stats().over_budget, 0);
+    // What the server sent, for the fixtures: the app it was asked for says
+    // which server it is.
+    capture_as(if app == "cam" { "go2rtc-1.9.15-server" } else { "mediamtx-1.21.3-server" }, &wire.received);
     seen
 }
 
@@ -80,6 +83,64 @@ fn exec_source(ff: &Path, file: &Path) -> String {
         slashes(ff),
         slashes(file),
     )
+}
+
+/// Whether the server at `port` answers a `connect` written in a way the
+/// specification allows: on chunk stream `id`, with a Window Acknowledgement
+/// Size between its first chunk and the rest when `interleaved`.
+async fn takes_connect(port: u16, id: u32, interleaved: bool) -> bool {
+    let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let start = |out: &mut Vec<u8>| ClientHandshake::plain(0, out).unwrap();
+    let (mut wire, ..) = Wire::connect(socket, start).await;
+    // Longer than a chunk of 128 bytes.
+    let url = format!("rtmp://127.0.0.1:{port}/cam?pad={}", "x".repeat(100));
+    let mut payload = Vec::new();
+    for value in
+        [Amf::Text("connect"), Amf::Number(1.0), Amf::Object(&[("app", Amf::Text("cam")), ("tcUrl", Amf::Text(&url))])]
+    {
+        common::amf(&mut payload, &value);
+    }
+    let connect =
+        Message { chunk_stream_id: id, timestamp: 0, type_id: COMMAND_AMF0, stream_id: 0, payload: payload.into() };
+    let mut bytes = Vec::new();
+    ChunkWriter::default().write(&connect, &mut bytes).unwrap();
+    if interleaved {
+        let mut between = Vec::new();
+        ChunkWriter::default().write(&Control::WindowAckSize(2_500_000).message(), &mut between).unwrap();
+        // After the 12 header bytes and the first chunk.
+        let rest = bytes.split_off(12 + 128);
+        bytes.extend(between);
+        bytes.extend(rest);
+    }
+    wire.raw(&bytes).await;
+    let answer = async {
+        while let Some(message) = wire.next().await {
+            if message.type_id == COMMAND_AMF0 && command(&message.payload).is_some_and(|(n, ..)| n == "_result") {
+                return true;
+            }
+        }
+        false
+    };
+    tokio::time::timeout(Duration::from_secs(3), answer).await.unwrap_or(false)
+}
+
+/// What each reference takes of what the specification allows, as D86 states
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_chunk_stream_ids_and_interleaving_at_the_references() {
+    let (Some(go), Some(mtx)) = (go2rtc(), mediamtx()) else { return };
+    let (_go, _, go_rtmp) = start_go2rtc(&go, "  cam: rtmp://127.0.0.1:9/none\n").await;
+    let (_mtx, _, mtx_rtmp) = start_mediamtx(&mtx, "  all_others:\n").await;
+    let mut answers = Vec::new();
+    for port in [go_rtmp, mtx_rtmp] {
+        for (id, interleaved) in [(3, false), (320, false), (3, true)] {
+            answers.push(takes_connect(port, id, interleaved).await);
+        }
+    }
+    // go2rtc: neither a chunk stream id of 64 or more nor a message cut by
+    // another. MediaMTX: no such id either ("extended chunk stream IDs are not
+    // supported (yet)"), but the cut message.
+    assert_eq!(answers, [true, false, false, true, false, true]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
