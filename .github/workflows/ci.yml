@@ -85,8 +85,10 @@ jobs:
           - os: windows-2025
     runs-on: ${{ matrix.os }}
     # A job container may write its own network's settings: the first step turns
-    # IPv6 on on its interface.
-    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--cap-add NET_ADMIN --security-opt systempaths=unconfined"}}', matrix.container)) || '' }}
+    # IPv6 on on its interface. Three locks are on that write, each lifted by one
+    # option: no capability, /proc/sys mounted read-only, and the runner's
+    # AppArmor profile for containers. The seccomp profile stays.
+    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--cap-add NET_ADMIN --security-opt systempaths=unconfined --security-opt apparmor=unconfined"}}', matrix.container)) || '' }}
     steps:
       # A job container's network is IPv4 only, and Docker 28 turns IPv6 off on
       # each of its interfaces, whatever --sysctl says of "all" and "default":

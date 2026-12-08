@@ -69,7 +69,13 @@ class Tests(unittest.TestCase):
         line = re.search(r"^    container: (.*)$", workflow, re.MULTILINE)
         self.assertIsNotNone(line)
         self.assertIn("matrix.container", line.group(1))
-        for option in ("--cap-add NET_ADMIN", "--security-opt systempaths=unconfined"):
+        # Without any one of the three the write is refused (AppArmor: the
+        # runners', which a Docker under WSL does not have).
+        for option in (
+            "--cap-add NET_ADMIN",
+            "--security-opt systempaths=unconfined",
+            "--security-opt apparmor=unconfined",
+        ):
             self.assertIn(option, line.group(1))
         self.assertNotIn("--privileged", workflow)
         step = workflow.split("- name: IPv6 on the container's interface", 1)[1].split("- name:", 1)[0]
