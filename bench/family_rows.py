@@ -212,9 +212,12 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         add("O03", "readers that played (of 1000)", "readers", HIGH, 0, getter(lambda f, r: f["played"]))
         cpu_rows("O03", "1000 readers: ", lambda f: f["window"])
         add("O03", "1000 readers: server tree RSS (max)", "MiB", LOW, 1, getter(lambda f, r: f["window"]["rss_mb_max"]))
-        add("O03", "RTP packets delivered", "packets", HIGH, 0, getter(lambda f, r: f["packets"]))
+        add("O03", "pictures delivered to the readers (one window for all)", "pictures", HIGH, 0,
+            getter(lambda f, r: f["pictures"]))
+        add("O03", "RTP packets received (each server packetises as it likes)", "packets", INFO, 0,
+            getter(lambda f, r: f["packets"]))
         add("O03", "RTP packets lost (gaps in the sequence numbers)", "packets", LOW, 0, getter(lambda f, r: f["lost"]))
-        add("O03", "readers that received under 90 % of the median reader's packets", "readers", LOW, 0, getter(lambda f, r: f["short"]))
+        add("O03", "readers that received under 90 % of the median reader's pictures", "readers", LOW, 0, getter(lambda f, r: f["short"]))
         add("O03", "first packet (mean of the readers)", "ms", INFO, 0, getter(lambda f, r: _mean(f["first_packet_ms"])))
     if "X01" in syn:
         import family_rows_x01
