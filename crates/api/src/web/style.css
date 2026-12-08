@@ -1,19 +1,19 @@
 /* oxrtc's web interface: one style sheet, light and dark by the system's
-   choice, no web font, no framework. */
+   choice, no web font, no framework. Colours from docs/BRAND.md. */
 :root {
   color-scheme: light dark;
-  --bg: #f5f6f8;
-  --fg: #1b1f24;
-  --muted: #555e68;
+  --bg: #f3f6f9;
+  --fg: #0b0f14;
+  --muted: #52606f;
   --card: #ffffff;
-  --line: #cfd6dd;
-  --accent: #0a58a8;
+  --line: #d3dbe4;
+  --accent: #00708a;
   --accent-fg: #ffffff;
   --ok: #1a7431;
   --warn: #8a5a00;
   --bad: #c01c28;
-  --focus: #0969da;
-  --code: #eef1f4;
+  --focus: #00708a;
+  --code: #e9eef3;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.08);
   --radius: 6px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -22,18 +22,18 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1216;
+    --bg: #0b0f14;
     --fg: #e6edf3;
-    --muted: #a1abb6;
-    --card: #171b21;
-    --line: #343b44;
-    --accent: #5aa5ee;
-    --accent-fg: #0b0e12;
+    --muted: #98a5b3;
+    --card: #121820;
+    --line: #26313d;
+    --accent: #00d4ff;
+    --accent-fg: #0b0f14;
     --ok: #4ac263;
     --warn: #dba63a;
     --bad: #ff6b63;
-    --focus: #8cc8ff;
-    --code: #20262e;
+    --focus: #8ae9ff;
+    --code: #1a222c;
     --shadow: none;
   }
 }
@@ -57,7 +57,8 @@ h3 { font-size: 1rem; margin: 1rem 0 0.4rem; }
 .skip:focus { top: 0.5rem; }
 
 header.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; padding: 0.5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: var(--shadow); }
-header.top .brand { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 700; font-size: 1.1rem; color: var(--fg); text-decoration: none; }
+header.top .brand { display: inline-flex; align-items: center; padding: 0.35rem 0; }
+header.top .brand img { display: block; }
 header.top nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
 header.top nav a { display: inline-block; padding: 0.4rem 0.7rem; border-radius: var(--radius); color: var(--fg); text-decoration: none; }
 header.top nav a:hover { background: var(--code); }

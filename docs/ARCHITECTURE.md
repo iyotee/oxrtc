@@ -990,7 +990,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/config.html`, `config.js` | the file (`GET /api/config`), read only unless `allow_config_write`; Check (`POST /api/config?check`, the place of a parser's error selected), Save, Save and restart, read again, download; a line-number gutter |
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
-| `web/style.css`, `icon.svg` | light and dark by `prefers-color-scheme`, a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
+| `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
 
 `GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
 `allow`, `log`, `web_ui`: `control::info`); `POST /api/config?check`

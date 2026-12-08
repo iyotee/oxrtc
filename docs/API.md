@@ -50,7 +50,7 @@ navigates to a page of the interface without a credential is sent `303` to
 cookie is sent, it is still challenged `Basic` (the browser's prompt, a preset
 credential), with a page that goes to the login page if the prompt is
 cancelled. `login.html`, `/ui/login.js`,
-`/ui/style.css` and `/ui/icon.svg` are read without a credential.
+`/ui/style.css`, `/ui/icon.svg` and the two logos are read without a credential.
 
 **Pages of other sites.** A request that may change the server (any method
 but `GET`, `HEAD` and `OPTIONS`) and the `/api/ws` handshake are refused
@@ -554,7 +554,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
-| `/ui/style.css`, `/ui/icon.svg` | the style sheet and icon |
+| `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
 | `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js` | their scripts |
 
 ## go2rtc's routes not served here
