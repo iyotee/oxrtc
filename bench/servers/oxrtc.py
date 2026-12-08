@@ -100,7 +100,9 @@ class Oxrtc(Go2rtc):
             # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
             config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
         if self.options.get("rtsp_connections"):
-            config["rtsp"]["max_connections_per_ip"] = int(self.options["rtsp_connections"])
+            # The total (D83, 256 by default) and one address's share: the readers all come from loopback.
+            config["rtsp"].update(max_connections=int(self.options["rtsp_connections"]),
+                                  max_connections_per_ip=int(self.options["rtsp_connections"]))
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):

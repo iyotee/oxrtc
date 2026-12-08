@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use crate::cadence::Cadence;
 use crate::error::PublishError;
 use crate::frame::{Frame, validate_avcc};
+use crate::keyframe_lateness::KeyframeLateness;
 use crate::limits::Limits;
 use crate::media::{MediaKind, TrackInfo};
 use crate::memory::MemoryBudget;
@@ -54,6 +55,8 @@ struct Inner {
     cadence: Cadence,
     /// The pace of its video track's pictures, across its connections.
     picture_rate: PictureRate,
+    /// How late its video track's keyframes come, on this connection (W8).
+    lateness: Option<KeyframeLateness>,
     /// The consumers' queues; a consumer gone leaves a dead entry, pruned
     /// at the next item.
     consumers: Vec<Weak<ConsumerQueue>>,
@@ -187,6 +190,8 @@ impl Channel {
             // Another track list starts its groups again.
             inner.group_bytes = 0;
             inner.last_group_bytes = 0;
+            inner.lateness =
+                gop_track.and_then(|p| tracks.get(usize::from(p))).map(|video| KeyframeLateness::new(video.clock_rate));
             inner.deliver(&Item::Tracks(tracks.clone()));
         }
         self.tracks_tx.send_replace(Some(tracks));
@@ -259,6 +264,9 @@ impl Channel {
         inner.cadence.frame(now);
         if inner.gop_track == Some(frame.track) {
             inner.picture_rate.picture(frame.pts, clock_rate);
+            if let Some(lateness) = &mut inner.lateness {
+                lateness.saw(frame.pts, frame.received, frame.keyframe);
+            }
         }
         if let Some(count) = inner.track_frames.get_mut(usize::from(frame.track)) {
             *count += 1;
@@ -349,6 +357,12 @@ impl Channel {
     /// ([`PictureRate::grid`]).
     pub(crate) fn picture_grid(&self) -> Option<Duration> {
         self.lock().picture_rate.grid()
+    }
+
+    /// How late the latest keyframes of its video track came
+    /// ([`KeyframeLateness::worst`]); zero with no video.
+    pub(crate) fn keyframe_lateness(&self) -> Duration {
+        self.lock().lateness.as_ref().map_or(Duration::ZERO, |lateness| lateness.worst(Instant::now()))
     }
 
     pub(crate) fn watch_tracks(&self) -> watch::Receiver<Option<Arc<[TrackInfo]>>> {

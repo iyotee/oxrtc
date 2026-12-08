@@ -131,7 +131,7 @@ NVR alone can hold half of each total: 128 RTSP readers and transcoders (about
 16 cameras at 8 connections each) and 32 live views. An installation that needs
 more raises the oxrtc-only keys `api.max_connections_per_ip`,
 `rtsp.max_connections_per_ip`, `webrtc.max_sessions_per_ip` - up to the
-totals: 256 API and 256 RTSP connections, fixed, and 64 WebRTC sessions,
+totals: 256 API and 256 RTSP connections (fixed until D83: `api.max_connections`, `rtsp.max_connections`), and 64 WebRTC sessions,
 raised with `webrtc.max_sessions` (live views are what an NVR multiplies). Changes if: a
 deployment where one trusted proxy carries every client becomes the norm (an
 allow-list of addresses counted in the total only would then fit).
@@ -1090,6 +1090,37 @@ transcode of an H.264 camera and of a webcam.
 Changes if: FFmpeg's frame-rate probe is bounded without the quality loss (an
 `-fpsprobesize` that keeps the rate, or a rate carried in the relay's SDP),
 after which the 28 s ceiling can come down.
+
+Amended 2026-12-06 (P5). Two places still gave up on a source that was only
+starting, found with Home Assistant 2026.11.3's mirrored camera
+(`ffmpeg:...#video=h264#audio=copy#raw=-vf hflip`) read by `frame.jpeg` on a
+camera of FFmpeg-made test pictures held by another reader:
+
+- `#audio=copy` leaves the source's codecs unknown, so the selection dropped it
+  at the probe deadline (`500 ... no source offers the wanted codecs` after
+  8.0 s). An `ffmpeg:` transcode that has not said its codecs, has not failed
+  and is the only candidate is now taken on its word, as a declared one is
+  (`a_transcode_still_starting_at_the_probe_deadline_is_waited_for`). A camera
+  (RTSP, HTTP) is not: it is dropped at the probe deadline as before. Taken so,
+  it is asked for every medium wanted; a transcode publishes its tracks all at
+  once, so a medium none of them carries is no longer waited for once they are
+  there (a mirrored camera with no sound gives its picture).
+- `frame.jpeg` gave the whole still 10 s (`500 no still within 10s`). The
+  keyframe is now waited for 30 s, as `start=next` already did, and the
+  encoding has its 10 s after it; the route answers `408` past 40 s.
+
+Measured, four passes each on the same strings, oxrtc and go2rtc 1.9.15 in
+alternating order, before the change: oxrtc answered three of its sixteen
+stills `500` (8.0, 8.0 and 10.0 s) where go2rtc waited for FFmpeg up to 14.2 s.
+(go2rtc 1.9.15 refuses `#raw=-vf hflip` set through its API, `404`: a source
+with a space.)
+
+The same script on the release build with the change (2026-12-07): oxrtc
+answered its sixteen stills `200`. Medians (the third of four), oxrtc against
+go2rtc: a plain RTSP source 167 against 456 ms, `ffmpeg:` to H.264 1586
+against 2557 ms, `#rotate=90` 1401 against 2260 ms; `#raw=-vf hflip` 1624 ms
+(go2rtc `404`). The PC was less loaded than in the first run, so the two runs'
+figures are not compared with each other.
 
 ## D28 - The scope is the union of go2rtc and MediaMTX; what can run a program or open the server stays off until the file allows it (2026-11-17)
 
@@ -4901,9 +4932,10 @@ comes, and encode it as any still (shape, Motion JPEG as it came). Its
 bounds are the existing ones of the routes that wait for a keyframe: 30 s
 for it (`frame.mp4`'s `frame_timeout`, past the 28 s a subscription waits
 for a source still starting, D27; `NEXT_KEYFRAME_WAIT` in the stills), then
-the stills' 10 s to encode it; the route's own deadline is 10 s by default
-as before and 40 s with `start=next` (`408`), so it moved from the quick
-routes to the slow ones and enforces its own. While it waits it holds an MP4
+the stills' 10 s to encode it; the route's own deadline is 40 s (`408`; 10 s
+for the default until D27's amendment of 2026-12-06, which gave a source
+still starting the same wait), so it moved from the quick routes to the slow
+ones and enforces its own. While it waits it holds an MP4
 response's slot, as `frame.mp4?start=next` does (64 at once, 16 per address,
 `503 too many mp4 responses`), and the server's stop ends it at once. It is
 never served from `cache` (a picture kept from before the request is not
@@ -5267,7 +5299,11 @@ camera was refused. The owner's rule (2026-11-23): where either does a thing, ox
 **1. The sources of a stream change in place.** `PUT` and `PATCH /api/streams` (the write of the
 configuration file only edits the text; the running server's change is the same `Hub::upsert`) built a
 new `Stream`, closed the old one and ended every reader: a viewer in a browser lost its picture and had
-to reconnect, an RTSP reader was cut, an NVR's recorder saw a hole. <<GO2RTC>> <<MEDIAMTX>>
+to reconnect, an RTSP reader was cut, an NVR's recorder saw a hole. Measured on the reference binaries:
+go2rtc 1.9.15 keeps a viewer and an RTSP reader across `PATCH` and `PUT`, but on the **old** source (the
+picture in the browser was still the first camera's 12 s after; the new source serves who comes later), and
+MediaMTX 1.21.3 ends the reader of a path whose `source` is changed through its API (384 ms after the
+`PATCH`).
 
 `Hub::upsert` now builds the new list of sources first (every driver, every parse, the alias cycle check
 - all under the hub's write lock, so that two upserts that each close half of a cycle cannot both pass),
@@ -5314,8 +5350,8 @@ model:
   before any request is sent, and the error says the digest the server presented (public, and what the operator
   needs to pin the new one). No new dependency: the digest is the TLS provider's own SHA-256.
 
-`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, are not done (SOURCES.md says
-so); a source that writes them is read over TCP with no backchannel.
+`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, were not read by this
+decision: since D74 they are (`#backchannel=0` and `#transport=tcp` play, what is not done yet is refused).
 
 **3. Home Assistant's mirrored and turned camera (D6 narrowed).** Home Assistant 2026.11.3 sets a camera whose
 orientation the user changed as `ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` (and `-vf vflip`, `-vf
@@ -5329,7 +5365,19 @@ exist, and an operator's template of the very same text wins. The chain joins th
 filter when using raw one" for that, and here it is not true). D6's rule stands: the source names data, never a
 program or an argument.
 
-<<PROOF>>
+**Checked on the real path** (the release build, synthetic cameras of go2rtc 1.9.15, 2026-12-02 and 12-06):
+a WebRTC viewer in headless Edge across `PATCH` and `PUT` to another camera keeps its one
+`RTCPeerConnection`, stays connected and shows the new camera's picture (one freeze at the change for the
+`PATCH`; frames 214 to 530), and an FFmpeg RTSP reader of the same stream sees a largest step between two
+pictures of 0.156 s (`PATCH`) and 0.077 s (`PUT`), no time going back. `#media=audio` and `#media=video` give
+ffprobe `pcm_alaw` alone and `h264` alone, as go2rtc's. A webcam stand-in that requires a key serves oxrtc
+with `#header=` and refuses it without or with another; `/api/streams` writes `***` where go2rtc 1.9.15 lists
+the value in clear. An `rtsps` camera with a self-signed certificate plays when pinned (either spelling of the
+digest) and is refused before a request when the digest is another's, naming the one presented. Home Assistant
+2026.11.3 with a generic camera: each of its seven orientations set in its interface writes the stream
+(`#raw=-vf hflip` and the others, or `#rotate=`), oxrtc lists the source exactly as written, so Home Assistant
+does not write it again, and `camera_proxy` answers the turned picture (`200`, seven of seven; the mirrored one
+read by eye). go2rtc 1.9.15 refuses `#raw=-vf hflip` set through its API (`404`, a source with a space).
 
 ## D66 - Two-way audio: a talker is a session of its own, one line per source, the newest wins, the sound is adapted in process (2026-12-01)
 
@@ -6051,6 +6099,121 @@ Changes if: a user needs AAC from a G.711 camera without writing
 `#audio=aac` (F16 then makes it a default for this route), or a player is
 found that wants a CRC or a `Content-Length`.
 
+## D71 - The UDP and multicast socket layer: a listener never sends, does not share its port, is counted and bounded (2026-12-02)
+
+Raw sources that wait for a sender (`udp://`, `rtp://`, an encoder pushing MPEG-TS
+at a port: F14), RTSP over UDP and multicast (F13), SRT (F15) and forwarding
+(F25) all need the same thing under them: a datagram socket with a sender
+filter, group membership and a receive buffer that holds a burst. One layer,
+`crates/net` (`udp.rs`, `multicast.rs`, `listeners.rs`, `udp_stats.rs`), so
+that no protocol crate writes a second one.
+
+**Read from the references' sources, and measured on the binaries.**
+MediaMTX 1.21.3 (`internal/protocols/udp/listener.go`, `params.go`): `?source=<ip>`
+drops any other sender (uncounted), `?interface=<name>|all` picks the interface of
+an IPv4 group, the default being the interface of the address a UDP dial to the
+group leaves from, a zero-length datagram is skipped, the read buffer is the
+system's unless `udpReadBufferSize` is set (default 0: 64 KiB on Windows,
+208 KiB on Linux), a unicast listener is Go's `net.ListenPacket`, an IPv6
+group is not joined (the branch is `To4() != nil && IsMulticast()`), a
+source-specific membership does not exist, and nothing bounds how many
+listening sources a path list holds. go2rtc 1.9.15 has no UDP listening
+source at all (its `udp`-using packages are its own RTSP client, SRTP and
+WebRTC; a camera pushed over UDP goes through `ffmpeg:udp://...`).
+
+On the binaries, on Windows 11 with FFmpeg 8.0.1 writing MPEG-TS for 8 s:
+MediaMTX takes a unicast source and an IPv4 group, receives nothing with a
+`?source=` other than the sender's, receives nothing on an IPv6 group (it
+listens on `[::]` without joining and times out), and takes on a group's path a
+datagram sent straight to the host at its port, as oxrtc does on Windows
+(point 5). go2rtc answers `streams: unsupported scheme: udp://...`.
+
+**What oxrtc does.**
+
+1. *The same.* `source` (a filter on the sender's address), `interface` (a
+   name, `all`, or empty for the route's interface: a UDP socket connected to
+   the group sends nothing and says which address the route picked), zero-length
+   datagrams skipped.
+2. *Better, in the socket.* IPv6 groups (joined by interface index); a
+   source-specific membership (`IP_ADD_SOURCE_MEMBERSHIP`) when an IPv4 group
+   is given a source, so the kernel never delivers the others; an interface by
+   address on every system, by name (and Windows' friendly name or adapter id)
+   through `if-addrs`; the receive buffer asked for before the bind
+   (`sources.udp_read_buffer_kib`, 4096 by default where MediaMTX leaves 64 KiB
+   on Windows), read back, and a warning that names both sizes when the system
+   granted less (Linux caps it at `net.core.rmem_max`); a datagram buffer of
+   65536 bytes so that Windows never answers `WSAEMSGSIZE` for a 65507-byte
+   datagram; counters (`datagrams`, `bytes`, `filtered`, `oversized`, `empty`,
+   `errors`) readable while it runs, where MediaMTX drops silently.
+3. *Safety.* The port is not shared unless it is a multicast group's
+   (`SO_REUSEADDR` is on for a group only: several listeners share one, and on
+   Windows `SO_REUSEADDR` on a unicast port lets another process take over the
+   port of a running listener). *Same as MediaMTX, and not more:* measured on
+   Windows 11 (2026-12-07), no socket gets the same address and port (os error
+   10048, or 10013 with `SO_REUSEADDR`), but a listener on `0.0.0.0` loses the
+   datagrams of one of the host's addresses to a program that binds that address
+   at the same port, with or without `SO_REUSEADDR`; MediaMTX 1.21.3's `udp+mpegts://0.0.0.0:port`
+   source loses them the same way. Only `SO_EXCLUSIVEADDRUSE` refuses it, and
+   neither the standard library, socket2 nor tokio sets it: it takes `unsafe`,
+   which the workspace forbids (a source written with the address its sender
+   uses is not open to it; the test
+   `on_windows_another_socket_can_take_one_address_of_an_unspecified_listener`
+   holds this paragraph to the system). The listener never sends
+   (no reply, no amplification); an unspecified address (`0.0.0.0`, `::`) is
+   the operator's deliberate choice and the log says "every interface"; a
+   bind refused names the port and the system's reason (in use, a range Windows
+   reserves: os error 10013, an address that is not the host's) and never the
+   source's URL, which may carry a credential; `sources.max_listeners` (64,
+   1 to 1024) is a counted registry, a slot taken before the bind and given
+   back when the socket is dropped, so a stream list cannot bind every port.
+4. *A choice.* The text `default` for `interface` means the route's interface
+   (as empty), so an interface cannot be called `default`.
+5. *Where the socket is bound* (`udp_bind.rs`), measured on a Debian 13 kernel
+   (WSL2) and on Windows 11 with two sockets on one port, each joined to its own
+   group: Linux gives a socket bound to "any" every group any socket joined on
+   that port, and the datagrams sent straight to the host besides, in IPv4 and
+   IPv6 alike; a socket bound to its group takes that group alone. So a group is
+   bound to itself everywhere but Windows, an IPv6 group of link-local scope
+   with the index of the one interface it is joined on (joined on several, one
+   bind cannot name them: "any", and the log says so). Windows refuses to bind
+   a group (error 10049), keeps groups apart per socket by itself, and gives one
+   group's socket the datagrams sent straight to the host at that port: there
+   `source` is the filter. A link-local address, unicast or group, is bound with
+   its scope id (Linux answers `EINVAL` without one). `if-addrs` is built with
+   its `link-local` feature: without it no `fe80::` or 169.254 address exists in
+   its list, so none could be named and an IPv6 interface with only that was
+   "no such interface"; `oxrtc-webrtc`, which shares the crate, already leaves
+   link-local addresses out of its candidates.
+
+**Why the same or better than both.** Everything MediaMTX does on a UDP source
+oxrtc does, and adds what it lacks (IPv6 groups, source-specific membership,
+counted drops, a bounded count, a read-back buffer); go2rtc
+has no native UDP source, so any camera of this kind is better served.
+
+**Proof** is in `crates/net/src/udp_tests.rs` (real sockets on `127.0.0.1:0`
+and `::1`: a unicast datagram with its sender, two senders with and without the
+filter, an IPv4-mapped source, the longest datagram, empty ones, a double bind
+named by port, the port free at once after a drop, the slot limit, the buffer
+read back, a 20 Mbit/s burst against 8 KiB and the default buffer with the loss
+counted; a multicast group 239.255.x.y on this PC's real interface by address,
+by the route and by `all`, two listeners sharing a group, a source-specific
+membership taking the named sender and not another, an IPv6 group where the
+host has an interface with an index; `udp_group_tests.rs`: two groups on one
+port that do not mix, in IPv4, IPv6 and link-local scope, and a link-local
+address bound with its scope - on the Linux kernel the three IPv6 ones failed
+before the binding of point 5) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
+8.0.1 writing MPEG-TS to `udp://`, over loopback and a multicast group, read
+back by ffprobe; with a stranger's `source` nothing arrives and every datagram
+is counted filtered). In CI a capability the host lacks fails the test
+(`OXRTC_NO_SKIP`); the Debian job containers, whose IPv4-only network has
+IPv6 off on their interface, are started with
+`net.ipv6.conf.*.disable_ipv6=0` so that the IPv6 group and link-local tests
+run there too.
+
+Changes if: SRT (F15) needs a connected socket, or forwarding (F25) needs to
+send from the same socket (the listener does not send today, which is the
+guarantee).
+
 ## D73 - A listener that is full lets go of what has said nothing, and a stream of what has stalled (2026-12-02)
 
 X01 (the bench's misbehaving clients, `bench/clients/hostile.py`, `bench/scenarios/X01.yaml`) ran 2000 idle
@@ -6092,10 +6255,17 @@ better, MediaMTX's HTTP 10 s too.
 3. WHEP: at `max_sessions`, a new offer takes the place of the oldest session whose peer has never been heard from
    and which is 2 s old (`UNHEARD_MIN_AGE`); a heard session is never given away, and an address at its own bound is
    refused whatever the others hold.
-4. A stream at `max_consumers_per_stream`: an RTSP reader is `evictable`; a newcomer whose address holds fewer
+4. A stream at `max_consumers_per_stream` first gives away the place of a WebRTC consumer whose peer has never been
+   heard from, 2 s after its answer (`ConsumerTag::until_heard`, `Unheard`; the one waited for the longest, to any
+   newcomer; its session ends). Then, for RTSP: a reader is `evictable`; a newcomer whose address holds fewer
    places than the address that holds the most of them (its own counted) takes the oldest RTSP reader of that
-   address, which ends on `Subscription::eviction`. Viewers and every other consumer are never let go, an address
-   at the top is refused (a flood from one address cannot churn its own readers).
+   address, which ends on `Subscription::eviction`. A viewer that was heard, a talk line and every other consumer
+   are never let go; an address at the top is refused (a flood from one address cannot churn its own readers).
+
+   The first half of 4 was added after the first "after" run of X01 (2026-12-07): with offers from sixteen
+   addresses, the unheard sessions held all 64 places of the stream; a new offer still got in (it takes a
+   session's place, which frees its consumer) but an RTSP reader's DESCRIBE was answered `503`
+   (`crates/webrtc/tests/full_stream.rs`).
 
 **Why this is the same or better.** go2rtc and MediaMTX serve the viewer by having no bound: their memory is the
 cost. oxrtc keeps its bounds and now serves the viewer inside them: the places a flood of silent or stalled clients
@@ -6178,9 +6348,61 @@ Changes if: a camera is found that sends a layout none of the three strides
 describes, or sync after five packets proves too slow to start on a very
 low-rate stream (the count is a constant).
 
+## D70 - A source whose keyframes come late is held for, up to half a second, by the viewer's browser (2026-12-02)
+
+The owner's XM cameras send a keyframe 0.4 to 0.9 s after the picture before
+it, every 6.4 s, and the pictures behind it in one burst (W8, measured by
+`arrival_probe` through go2rtc and oxrtc alike). go2rtc's and MediaMTX's
+browsers hold 300 to 575 ms of picture (their sound's long packets deepen the
+jitter buffer) and ride over it; oxrtc sends evenly, the browser holds 8 to
+244 ms, and each stall is a freeze and dropped frames (RC5's lost rows).
+Absorbing it costs latency, so it was the owner's to say. His answer
+(2026-12-01): oxrtc may keep up to 0.5 s more picture, per WebRTC session,
+only while a source's keyframes are measured more than about 300 ms late, in
+both lip-sync modes; a source with no measured stall keeps its delay exactly.
+
+1. **Measured once per source** (`core/src/keyframe_lateness.rs`): a
+   keyframe's arrival minus its time on the hub's timeline, less the least of
+   that over the pictures of the next 2 s of the source's clock. A source that
+   restarted, or whose clock was anchored again, shifts every picture alike
+   and reads none; jitter reads as jitter. The last 4 keyframes are kept, for
+   60 s at most.
+2. **A transcode is read with the stream it encodes** (`SourceDriver::remakes`,
+   an `ffmpeg:<stream>` with a video codec). openIVR's viewers of an H.265
+   camera watch an H.264 encode of it with keyframes of its own (`-g 30`):
+   the camera's late keyframe is a late picture of the encode and only by
+   chance one of its keyframes, so an estimate of the encode alone read the
+   stall a few times in a run and lost it between (measured with W8T: 3 and 4
+   late keyframes in 60 s of a camera that stalls every 6.4 s). Not followed:
+   an input given as a URL, `exec:` and other programs' pictures.
+3. **The hold** (`webrtc/src/lateness.rs`): while the latest keyframes were
+   late by more than 300 ms, the session's pictures carry the `playout-delay`
+   header extension with that lateness, a whole 50 ms, at most
+   `webrtc.stall_hold_ms` (500, the owner's cap; `0` never holds). With lip
+   sync on it is a floor (the ceiling is the browser's own 10 s, so the
+   sound's hold still adds); in live mode the delay is the hold to the hold in
+   place of 0 to 0. Once the keyframes are on time again the pictures carry 0,
+   for the browser keeps the last delay it was sent. A source that never
+   stalled carries nothing (lip sync on) or 0 to 0 (off), as before. The
+   answer accepts the extension whenever the offer names it, since no stall is
+   known when it is written.
+
+Rejected: a fixed floor for everyone (L01's latency pays it, and D35 measured
+it useless under load); a floor driven by keyframe requests (D35, `ee24635`,
+withdrawn: it made B04's freezes a lost row); `-force_key_frames source` on
+the encode, so that its keyframes follow the camera's (it changes the
+operator's encode, and a Motion JPEG input is all keyframes); holding for any
+late picture, which is wider than what the owner allowed (a congested link is
+not a source's keyframe stall).
+
+Changes if: the owner moves the cap or the 300 ms; the viewers' browser does
+not honour `playout-delay` (only headless Edge was measured: one that ignores
+it keeps the freeze); a camera is found whose stall is not at its keyframes.
+
 ## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
 
-P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+P3 FFMEM (its measurements were taken on a machine at 100 %: D84 has the quiet ones).
+The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
 cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
 each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
 
@@ -6278,6 +6500,60 @@ server is closed until the file opens it. Not here: the keys and the RTSP side
 (F13P2), users and permissions (F20), a grace period for a publisher that
 reconnects (F13P3).
 
+## D81 - HLS: every reader of a stream and variant plays one session, as MediaMTX's one muxer (2026-12-02)
+
+P4 (the family bench), H03: a hundred plain HLS readers of one camera (H.264 1280x720
+at 2 Mbit/s and AAC, fMP4 Low-Latency, 30 s, six repetitions A B B A, release build of
+the tree before this change). go2rtc 1.9.15 and oxrtc cut and hold a window of segments a
+reader (`stream.m3u8` opens a session each time); MediaMTX 1.21.3 has one muxer a path
+and every reader reads it. Server tree resident memory, mean of the repetitions:
+go2rtc 122.3 +/- 1.7 MiB, oxrtc 189.1 +/- 7.3, MediaMTX 57.8 +/- 0.4 (CPU: oxrtc
+9.8 % of a core, MediaMTX 13.6, go2rtc 24.0). The row was lost to both: a hundred
+windows of seven segments of 2 Mbit/s are 1.7 MiB each. (go2rtc 1.9.15 `internal/hls`
+opens a session a request with its own keepalive of 5 s; MediaMTX 1.21.3's HLS muxer
+is created by the first reader of a path and shared; both read from their sources and
+measured above.)
+
+**Decision.**
+
+1. *One session a query.* `GET /api/stream.m3u8` opens a session only when no live
+   session holds the same query (stream, codecs, filters: the raw query, as the DASH
+   session of `stream.mpd` has been keyed since D47); every other request with that
+   query is answered the live session's id, after it has its tracks. The session is
+   registered before its tracks are known, so a burst of readers opens one (the
+   bench starts a hundred over two seconds), the same registration `stream.mpd` now
+   uses. A variant (MPEG-TS or fMP4, another codec filter) or another stream is another
+   session. The reader's memory is its connection: a window is cut once, held once and
+   one consumer reads the stream for all of them.
+2. *What a joiner gets.* The window as it stands: the first playlist lists the
+   segments already complete at once, with the session's own numbers and the
+   session's own first-keyframe segment (D47, option (c)) only for the reader that
+   opened it; a reader that comes after is a live reader of an established window, as
+   from MediaMTX. Blocking reloads, parts and the preload hint are the window's, the same
+   for every reader.
+3. *The bounds are the session's.* `hls.max_sessions` and `hls.max_sessions_per_ip`
+   count sessions, so they now bound distinct queries; a reader that varies its query
+   still meets them (tested). The waiting-request slots still count each reader's
+   blocked requests. A session ends when no reader has touched it for `hls.idle`
+   (the longer of 5 s and three segments), as before: the last reader's going ends it.
+4. *What is listed.* `/api/streams` lists one consumer for a shared session, with
+   the address and user agent of the reader that opened it (go2rtc lists one a
+   reader). The consumer class (`class=`) is part of the query, so of the key.
+5. *What does not change.* `/api/ws` `type: hls` (a card's session over the socket)
+   opens its own session (its socket is the reader and the session's lifetime); a session
+   id is still the only handle of the routes under `/api/hls/`.
+
+**Why this is the same or better.** MediaMTX shares one muxer; oxrtc now does too and
+keeps what it has over it (parts of 100 ms, MPEG-TS and DASH, the first keyframe a
+segment of its own). go2rtc's session a request is not a behaviour a client reads.
+The cost of a reader is no longer a window.
+
+**Proof.** `crates/api/tests/hls/shared.rs`: two readers of one query read one session
+and one consumer, a variant and another stream are others, a burst of sixteen opens one,
+a late reader's first playlist lists the window already cut within half a second;
+`sessions_are_bounded_per_address` varies its query. The bench's H03 after the change is
+in docs/BENCHMARKS.md.
+
 ## D82 - RTSP tunnels: one codec crate on bytes, both WebSocket subprotocols, and the QuickTime tunnel's halves joined in either order from one address (2026-12-06)
 
 F13 (F13T1): `crates/rtsp-tunnel` holds the two tunnels RTSP is carried in, for
@@ -6349,3 +6625,67 @@ halves, and every buffer and table bounded with a test that hits the bound.
 Changes if: a camera is found that needs a fragmented message from us, a
 protocol name besides the two, or its two HTTP halves from two addresses (a
 proxy farm).
+
+## D83 - The connection totals of the API and the RTSP server are the file's, 256 each by default (2026-12-07)
+
+The bench's O03 (a thousand RTSP readers of one stream, six runs each): go2rtc
+1.9.15 and MediaMTX 1.21.3 played all 1000; oxrtc played 256 in every run,
+with `rtsp.max_connections_per_ip` and `api.max_consumers_per_stream` raised to
+1100, because the server's total was a constant no key reached. The 256 readers
+it served cost it 8 % of a core and 28 MiB.
+
+`rtsp.max_connections` and `api.max_connections` (oxrtc only) set the total of
+each listener. The defaults stay 256 with 128 an address (D9): neither
+reference bounds its connections by default, and X01 showed what that costs
+them under a flood (go2rtc kept every one of 2000 silent connections, MediaMTX
+every RTSP one), while oxrtc's bound with D73's eviction kept a viewer served.
+An operator who wants a thousand readers now says so, in one key a listener
+plus the per-address and per-stream bounds.
+
+**Why the same or better.** Same: any number of readers can be allowed, as the
+references allow. Better: a default installation stays bounded.
+
+Changes if: a deployment shows the default total refusing real readers (a
+site with more than a hundred cameras recorded and watched at once).
+
+## D84 - A transcode's decoder keeps FFmpeg's default threads: one thread saves memory on a calm machine and loses pictures on a saturated one (2026-12-07)
+
+P3 FFMEM, after D79, whose real-path runs were all made on a machine at 100 %.
+
+**On a quiet machine the decoder's thread count is the lever.** FFmpeg 8.0.1 reading
+the bench's 2304x1296 H.265 camera from a file, 3 rounds a variant (2 for B03's),
+working set of the process in MiB, paced (`-re`) and unpaced ("burst": the input ahead of x264, as
+at a cached group of pictures or after a cut):
+
+| Arguments | B07's scaled transcode, paced / burst | B03's, paced / burst |
+|---|---|---|
+| oxrtc's | 101 / 151 | 108 / 173 |
+| go2rtc's (x264's threads left to it) | 111 / 134 | 111 / 177 |
+| oxrtc's with `-filter_threads 1` | 100 / 131 | 108 / 173 |
+| oxrtc's with the decoder at `-threads 1` | 100 / 100 | 107 / 150 |
+
+The pictures are the same byte for byte (`framemd5`, no frame differs). On B07
+through templates, one run a variant, the machine at 75 %: tree RSS 1475 MiB as
+built, 1449 with `-filter_threads 1`, **1130** with the one-thread decoder (FFmpeg
+1386, 1361, 1040; go2rtc 1439 and 1339 in two runs at 85-90 %).
+
+**On a saturated machine it costs pictures.** The change built (the decoder given
+one thread per 4 Mpixel of the camera's picture, on more than four CPUs), B07 before
+and after, 3 runs each alternated, another program of the PC taking it to 92-97 %:
+
+| B07, means of 3 | as built | one decoder thread |
+|---|---|---|
+| FFmpeg RSS (MiB) | 1169 | 1239 |
+| Pictures presented a second | 13.6 | 12.7 |
+| Pictures dropped | 23 | 74 |
+| Latency (ms) | 5169 | 4245 |
+
+**Decision.** Not merged: a gateway on a loaded board must not show fewer pictures
+to hold less memory, and the calm figures are single runs of the template, not of
+the built change. `-filter_threads 1` is left out as well: its gain is within one
+run's spread on the real path, and a 2304x1296 picture generated and scaled on a
+loaded machine fell from 196 to 69 pictures a second with it. go2rtc and MediaMTX set neither. An
+operator with CPU to spare writes `-threads 1` in `ffmpeg.rtsp`. Changes if: B07
+and B03, before and after, alternated on a quiet machine, win the memory rows and
+lose no other, with a saturated run that loses no picture (a count chosen by the
+machine's load at the start would be one way).

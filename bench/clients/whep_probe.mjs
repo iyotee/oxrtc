@@ -54,7 +54,10 @@ const pageMain = async job => {
   // granted media capture; otherwise it offers the default route's address
   // alone, which cannot reach a server bound to 127.0.0.1. A fake camera is
   // opened once and stopped: the grant is what counts.
+  // (Firefox has no such rule: its preferences, set by the launcher, allow the loopback candidate, and its
+  // getUserMedia would wait for a prompt nobody answers.)
   try {
+    if (job.channel === 'firefox') throw new Error('not asked of Firefox')
     const media = await navigator.mediaDevices.getUserMedia({ video: true })
     media.getTracks().forEach(t => t.stop())
     result.mediaGrant = true
@@ -382,12 +385,13 @@ try {
   const launchedAt = Date.now()
   // Connections run in the page; the run lasts `seconds` from launch, whatever
   // the connections took (a stuck viewer is a result, not a hang).
-  const connecting = page.evaluate(pageMain, job).catch(e => String(e))
+  let pageError = null
+  const connecting = page.evaluate(pageMain, job).then(v => { if (typeof v === 'string') pageError = v; return v }).catch(e => { pageError = String(e).slice(0, 400); return pageError })
   await Promise.race([connecting, page.waitForTimeout(job.seconds * 1000)])
   const left = job.seconds * 1000 - (Date.now() - launchedAt)
   if (left > 0) await page.waitForTimeout(left)
   const data = await page.evaluate(() => (window.__benchStop ? window.__benchStop() : null))
-  output = { ...output, ...data, launchedAt, seconds: job.seconds, channel: isFirefox ? 'firefox' : channel || 'chromium',
+  output = { ...output, ...data, pageError, launchedAt, seconds: job.seconds, channel: isFirefox ? 'firefox' : channel || 'chromium',
     ua: await page.evaluate(() => navigator.userAgent), consoleErrors }
 } catch (e) {
   output.error = String(e).slice(0, 500)

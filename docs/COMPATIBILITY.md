@@ -99,7 +99,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `api.allow_exit` | `false` | `POST /api/exit` answers (D48) |
 | `api.reported_version` | `go2rtc` | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API version with the release as build metadata (`1.9.15+oxrtc.0.2.0`), which go2rtc's clients check; `oxrtc`, the release alone (`0.2.0`), as before; `oxrtc_version` has the release either way (D48) |
 | `api.web_ui` | `true` | (**oxrtc only**, M5 F8, D50) serves the web interface (`/`, go2rtc's page names and `/ui/`); `false` leaves every page out (`404`), the API unchanged. go2rtc serves its own pages always (`static_dir` replaces them) |
+| `api.max_connections` | 256 | API connections held at once, every address together (D83) |
 | `api.max_connections_per_ip` | 128 | API connections one address keeps open (D9) |
+| `rtsp.max_connections` | 256 | RTSP connections held at once, every address together (D83) |
 | `rtsp.max_connections_per_ip` | 128 | RTSP connections one address holds (D9) |
 | `rtsp.local_auth` | `true` | whether a reader on loopback must give `rtsp.username`/`rtsp.password` too; `false` lets loopback in unchecked, as go2rtc does (D24) |
 | `webrtc.max_sessions` | 64 | WHEP sessions at once, every caller together (D9) |
@@ -127,6 +129,8 @@ keys it does not know, still reads a file that carries them. Today:
 | `hls.max_waiting` | 128 | requests waiting at once on every session together - a blocking reload, a part or segment not complete yet, a first playlist or manifest, `init.mp4`; one more is `503` `too many hls requests waiting` |
 | `hls.max_waiting_per_ip` | 32 | the same from one address |
 | `hls.max_wait_seconds` | 30 | the longest a request waits, whatever the segments' length (a blocking reload waits three of the longest segments within it, a first playlist 10 s within it); 1 to 55, under the slow routes' 60 s deadline |
+| `sources.udp_read_buffer_kib` | 4096 | (**oxrtc only**, a section go2rtc 1.9.15 does not have and reads unchanged) the receive buffer asked for each UDP listener, in KiB (0 to 262144; 0 leaves the system's, which is MediaMTX 1.21.3's `udpReadBufferSize` default); the size granted is read back and a smaller one is warned about |
+| `sources.max_listeners` | 64 | (**oxrtc only**) listening sockets held at once, every listening source together (1 to 1024); MediaMTX does not bound them |
 | `hls.idle_seconds` | 5 | a session no request has touched for this long ends with its subscription (go2rtc's `keepalive`, 5 s, a constant there; MediaMTX's `hlsMuxerCloseAfter` is 60 s), or for three of its longest segments when that is longer; a request waiting on it keeps it; 1 to 3600 |
 
 The limits are whole numbers of at least 1 (the streams' and queues' sizes in
@@ -1080,7 +1084,19 @@ scripts and every number.
 | | `live_provider: image` (a snapshot each second) | shows the camera | shows nothing: each snapshot outlasts the card's 1 s refresh, every request aborted |
 | | `live_provider: go2rtc`, `go2rtc.url` the server (`api.origin: "*"`, no credential, as go2rtc's defaults) | WebRTC and MSE play, its `/api/streams?src=&video=all&audio=all` read (D54: it was blocked by CORS) | the same |
 | | the same, `modes: [mjpeg]` | shows the stream's Motion JPEG | no picture (`codecs not matched`; the card shows its snapshot) |
-| Frigate | | not run: Docker does not answer on the PC (`docker info`: no engine) and Docker Desktop is not started by these checks | - |
+| Home Assistant's camera orientation (core 2026.11.3, a generic camera, 2026-12-06) | each of the seven orientations set in its interface (`ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` and the others, `#rotate=` for the quarter and half turns), then `/api/camera_proxy` | seven of seven `200` with the turned picture (the mirrored one read by eye); the source listed as written, so it is not written again (D67). The snapshot waits for FFmpeg to start: 4.5 to 8.7 s | `#raw=-vf hflip` set through the API is refused `404` (a source with a space) |
+| Frigate 0.18.3 (`ghcr.io/blakeblackshear/frigate:stable`) | a camera's input pointed at oxrtc (`rtsp://<oxrtc>:8554/cam`, `preset-rtsp-restream`, detect and record) | plays: 5.0 pictures a second detected, none skipped, `latest.jpg` `200`, 10 s recordings of 150 H.264 1280x720 pictures with the AAC sound | not run |
+| | its own go2rtc (1.9.14) reading oxrtc (`go2rtc.streams.through: rtsp://<oxrtc>:8554/cam`), the camera's input its restream | the same figures; oxrtc lists Frigate's FFmpeg and its go2rtc as its two readers | not run |
+
+Frigate was run on 2026-12-06 in Docker 26.1.5 in the WSL2 Debian, against the
+**released** oxrtc 0.3.0 (the linux-amd64 archive, checksum checked), on a
+docker network of its own with no port published: a synthetic camera (go2rtc
+and FFmpeg's test picture, H.264 1280x720 at 15 a second with AAC), oxrtc
+reading it, Frigate reading oxrtc, for 150 s with a CPU detector. oxrtc logged
+no warning and no error; Frigate's only errors were its web server's before its
+own API was up. Not checked there: Frigate's web page (its live view reads its
+own go2rtc), a detection event (the test picture holds no object), two-way
+audio and ONVIF.
 
 Not measured: Safari and iOS (the card's HLS path is read by a script, not by
 a player), Chrome and Firefox, Home Assistant's own HLS against oxrtc (it reads
@@ -1185,7 +1201,7 @@ stream's end after it closes the socket, so that the player starts again.
 | `cache` | a Go duration (`10s`, `1m`, `1.5s`, `500ms`; a negative one serves nothing): a picture kept by a request that asked for a cache, served while younger, **per stream and shape**; anything else (`abc`, `10` without its unit) no cache | the same, one picture per stream served whatever the size asked; a value `time.ParseDuration` refuses no cache |
 | any of these, Motion JPEG stream | the camera's picture as it is when asked as it is (encoded again when its first segment is not a quantization table nor a JFIF, Exif or `AVI1` one, as go2rtc), encoded again otherwise | the camera's picture, all three ignored; encoded again when its first segment is not a quantization table nor a JFIF, Exif or `AVI1` one (its `FixJPEG`) |
 | `hardware`, `hw` | not read (R12), the picture encoded in software | a hardware encoder |
-| `start` (**oxrtc only**, D60) | `cache` or none: the latest keyframe, at once from the cached group of pictures while the source runs (as old as the camera's keyframe interval at most; what makes Home Assistant's snapshots fast); `next`: the first keyframe after the request (up to one group of pictures of waiting, 30 s at most, then 10 s to encode it), never served from `cache` but kept for a later one, counted with the MP4 responses while it waits; another value the default, named in the warning | no such key: every still is the next keyframe, waited for with no bound of its own |
+| `start` (**oxrtc only**, D60) | `cache` or none: the latest keyframe, at once from the cached group of pictures while the source runs (as old as the camera's keyframe interval at most; what makes Home Assistant's snapshots fast); `next`: the first keyframe after the request (up to one group of pictures of waiting), never served from `cache` but kept for a later one, counted with the MP4 responses while it waits; another value the default, named in the warning | no such key: every still is the next keyframe, waited for with no bound of its own |
 | a value it cannot read (any row above) | the picture as go2rtc answers it, and a warning naming each parameter and value (`rotate="45" ignored (0, 90, 180, 270 or -90)`, `requests=<n>`), at most once per 10 s per route; `400` before D2 | the picture, nothing said |
 
 The answer carries `Content-Type: image/jpeg`, its `Content-Length`, `Cache-Control` and

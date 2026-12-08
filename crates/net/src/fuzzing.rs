@@ -1,7 +1,7 @@
 //! Harnesses for the fuzz targets of this crate (`fuzz/fuzz_targets/`) and
 //! the property tests that run the same code on stable (`fuzzing_tests.rs`):
-//! the PROXY protocol header a trusted proxy writes first, and the headers a
-//! proxy sets about the client.
+//! the PROXY protocol header a trusted proxy writes first, the headers a proxy
+//! sets about the client, and the `?interface=` of a listener's URL.
 //!
 //! Each returns `Err` naming the invariant that broke; a panic is a defect by
 //! itself.
@@ -9,7 +9,8 @@
 use std::net::{IpAddr, SocketAddr};
 
 use crate::proxy_protocol::{self, Header, MAX_V1_BYTES, MAX_V2_BODY, Parsed};
-use crate::{Cidr, Forwarding, TrustedProxies, client_address};
+use crate::{Cidr, Forwarding, HostInterface, Interface, MAX_INTERFACE_NAME, TrustedProxies};
+use crate::{client_address, select_v4, select_v6};
 
 /// Any bytes as the start of a connection from a trusted proxy.
 ///
@@ -106,6 +107,65 @@ pub fn forwarded_headers(data: &[u8]) -> Result<(), String> {
         let again = client_address(peer, &trusted, Forwarding { forwarded_for: &borrowed, ..headers });
         if again != client {
             return Err(format!("{client} became {again} by what a forger wrote to its left"));
+        }
+    }
+    Ok(())
+}
+
+/// A host with a loopback, two interfaces up and one down, for the choice of a
+/// group's addresses.
+fn interfaces() -> Vec<HostInterface> {
+    [
+        ("lo", 1, "127.0.0.1", true, true),
+        ("eth0", 2, "192.168.1.5", true, false),
+        ("eth0", 2, "fe80::1", true, false),
+        ("wlan0", 3, "10.0.0.7", true, false),
+        ("down0", 4, "fd00::4", false, false),
+    ]
+    .into_iter()
+    .filter_map(|(name, index, ip, up, loopback)| {
+        let ip = ip.parse().ok()?;
+        Some(HostInterface { name: name.into(), alias: None, index: Some(index), ip, up, loopback })
+    })
+    .collect()
+}
+
+/// Any text as the `?interface=` of a listener's URL.
+///
+/// Refused, or read: what is read is written back and read the same; a name is
+/// within its bound, has no control character and is no address, `all` or
+/// `default`; and choosing where a group is joined with it picks only addresses
+/// and indexes of the host (or the unspecified address that was written, or the
+/// system's index 0), never an empty list.
+pub fn interface_text(data: &[u8]) -> Result<(), String> {
+    let text = String::from_utf8_lossy(data);
+    let Ok(interface) = Interface::parse(&text) else { return Ok(()) };
+    if Interface::parse(&interface.to_string()).ok().as_ref() != Some(&interface) {
+        return Err(format!("{interface:?} is not read back as it is written"));
+    }
+    if let Interface::Name(name) = &interface
+        && (name.is_empty()
+            || name.len() > MAX_INTERFACE_NAME
+            || name.chars().any(char::is_control)
+            || name.parse::<IpAddr>().is_ok()
+            || name.eq_ignore_ascii_case("all")
+            || name.eq_ignore_ascii_case("default"))
+    {
+        return Err(format!("{name:?} is taken for a name"));
+    }
+    let table = interfaces();
+    let route = IpAddr::from([192, 168, 1, 5]);
+    let group = std::net::Ipv4Addr::new(239, 255, 0, 1);
+    if let Ok(chosen) = select_v4(&table, &interface, Ok(route), group) {
+        let known = |ip: &std::net::Ipv4Addr| ip.is_unspecified() || table.iter().any(|e| e.ip == IpAddr::V4(*ip));
+        if chosen.is_empty() || !chosen.iter().all(known) {
+            return Err(format!("{interface:?} joins an IPv4 group on {chosen:?}"));
+        }
+    }
+    if let Ok(chosen) = select_v6(&table, &interface, Ok(route)) {
+        let known = |index: &u32| *index == 0 || table.iter().any(|e| e.index == Some(*index));
+        if chosen.is_empty() || !chosen.iter().all(known) {
+            return Err(format!("{interface:?} joins an IPv6 group on {chosen:?}"));
         }
     }
     Ok(())

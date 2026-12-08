@@ -5,8 +5,10 @@ fn the_per_address_limits_reach_every_listener() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let (configured, _) = oxrtc_api::config::parse(
         "api:
+  max_connections: 700
   max_connections_per_ip: 3
 rtsp:
+  max_connections: 1100
   max_connections_per_ip: 4
 webrtc:
   max_sessions: 200
@@ -14,12 +16,15 @@ webrtc:
 ",
     )
     .unwrap();
+    assert_eq!(serve_limits(&configured).max_connections, 700);
+    assert_eq!(rtsp_config(&configured, addr).max_connections, 1100);
     assert_eq!(serve_limits(&configured).max_connections_per_ip, 3);
     assert_eq!(rtsp_config(&configured, addr).max_connections_per_ip, 4);
     assert_eq!(webrtc_config(&configured, addr).max_sessions_per_ip, 5);
     assert_eq!(webrtc_config(&configured, addr).max_sessions, 200);
     let unset = Config::default();
     assert_eq!(serve_limits(&unset), ServeLimits::default());
+    assert_eq!(rtsp_config(&unset, addr).max_connections, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS);
     assert_eq!(rtsp_config(&unset, addr).max_connections_per_ip, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions_per_ip, oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions, oxrtc_webrtc::DEFAULT_MAX_SESSIONS);

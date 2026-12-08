@@ -91,8 +91,8 @@ for a browser that reads only it (D59).
   source (`/api/webrtc`, `/api/preload`, the media routes' head), `408`
   past it. A request's head must arrive within 10 s of its first byte; a
   connection silent for 75 s is closed.
-- **Connections**: 256 at once, `api.max_connections_per_ip` (128) from one
-  address.
+- **Connections**: `api.max_connections` (256) at once,
+  `api.max_connections_per_ip` (128) from one address.
 - **Query**: at most 64 parameters (`400`).
 - **What changes the server** answers only as the file's `api.allow_*` keys
   allow, `403` naming the key otherwise. No route can turn one on.
@@ -417,7 +417,10 @@ what it made for a later one, waits 30 s at most for its keyframe and is
 counted with the MP4 responses meanwhile (`503` past them); `start=cache`
 or none is the default; another value is the default too, named in the log.
 `501` when stills are off; `500` with the reason when no picture can be
-made; `408` past 10 s (`start=next`: 40 s).
+made. A source that is still starting has no keyframe yet: it is waited for
+30 s at most (an `ffmpeg:` transcode probing a slow camera takes more than
+10 s), and the picture then has 10 s to be encoded; `408` past 40 s. A
+source that fails ends the wait at once.
 
 ### `GET /api/frame.mp4`
 
@@ -466,8 +469,9 @@ bounds.
 
 ### `GET /api/stream.m3u8`
 
-HLS: go2rtc's master playlist of a new session (`application/vnd.apple.mpegurl`),
-its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
+HLS: go2rtc's master playlist (`application/vnd.apple.mpegurl`) of the session
+every reader of the same query plays (D81: one window a stream and variant, as
+MediaMTX's one muxer, where go2rtc opens a session a request), its media playlist at `hls/playlist.m3u8?id=<session>`. MPEG-TS (H.264 or
 H.265, AAC) by default; fMP4 when the query names codecs as `stream.mp4`
 reads them (`mp4`, `mp4=flac`, `video`, `audio`). Segments cut at
 keyframes, Low-Latency HLS parts of 100 ms in both containers. `503` past
