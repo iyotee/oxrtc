@@ -3,12 +3,15 @@
 //! The owner's XM cameras send a keyframe 0.4 to 0.9 s after the picture
 //! before it, every 6.4 s: the camera's encoder works on it, its link carries
 //! it, and the pictures behind it come in one burst. [`KeyframeLateness`]
-//! compares each keyframe's arrival, against the source's own clock (the
-//! frame's time on the hub's timeline), with the pictures that follow it
-//! within [`SETTLE`]: a picture that comes on time after a keyframe that did
-//! not shows how late the keyframe was, while a source that restarted (its
-//! clock anchored again, every picture later by the same amount) shows none.
-//! The last [`RECENT`] keyframes are kept, for [`MEMORY`] at most.
+//! takes each picture's arrival against the source's own clock (the frame's
+//! time on the hub's timeline), and reads a keyframe late only by what it is
+//! later than both the picture before it and the earliest of the pictures
+//! that follow it within [`SETTLE`]. Either comparison alone reads stalls
+//! that are not there: against the pictures after, what a camera or FFmpeg
+//! sends faster than real time on a new connection (each picture less late
+//! than the one before); against the picture before, a source that restarted
+//! (its clock anchored again, every picture later by the same amount). The
+//! last [`RECENT`] keyframes are kept, for [`MEMORY`] at most.
 //!
 //! One estimate per source, however many read it: one comparison per picture
 //! and a queue of [`RECENT`] measures. What to do about a late keyframe is
@@ -38,12 +41,16 @@ struct Pending {
     /// offset over it and the pictures read after it.
     offset: i128,
     least: i128,
+    /// The same of the picture read before it: its own for a track's first,
+    /// which then reads as on time.
+    before: i128,
     arrived: Instant,
 }
 
 impl Pending {
     fn lateness(&self) -> Duration {
-        Duration::from_micros(u64::try_from(self.offset.saturating_sub(self.least)).unwrap_or(0))
+        let on_time = self.before.max(self.least);
+        Duration::from_micros(u64::try_from(self.offset.saturating_sub(on_time)).unwrap_or(0))
     }
 }
 
@@ -54,25 +61,28 @@ pub(crate) struct KeyframeLateness {
     /// The first arrival read: arrivals are taken from it.
     origin: Option<Instant>,
     pending: Option<Pending>,
+    /// The latest picture's arrival minus its time.
+    last: Option<i128>,
     /// The latest keyframes' lateness, oldest first, with their arrival.
     measured: VecDeque<(Instant, Duration)>,
 }
 
 impl KeyframeLateness {
     pub(crate) fn new(clock_rate: u32) -> Self {
-        Self { clock_rate, origin: None, pending: None, measured: VecDeque::with_capacity(RECENT) }
+        Self { clock_rate, origin: None, pending: None, last: None, measured: VecDeque::with_capacity(RECENT) }
     }
 
     /// A picture of the track: its time (the hub's timeline), when it
     /// arrived, and whether it is a keyframe.
     pub(crate) fn saw(&mut self, pts: i64, received: Instant, keyframe: bool) {
         let offset = self.offset(pts, received);
+        let before = self.last.replace(offset).unwrap_or(offset);
         if keyframe {
             if self.pending.is_some_and(|p| pts <= p.time) {
                 return;
             }
             self.finish();
-            self.pending = Some(Pending { time: pts, offset, least: offset, arrived: received });
+            self.pending = Some(Pending { time: pts, offset, least: offset, before, arrived: received });
             return;
         }
         let settle = i64::try_from(SETTLE.as_secs().saturating_mul(u64::from(self.clock_rate))).unwrap_or(i64::MAX);

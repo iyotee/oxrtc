@@ -229,6 +229,35 @@ streams:
   garden_alias: "stream:garden?video"
 ```
 
+## `publish:` - pushes to other servers
+
+go2rtc's section: under a stream's name, the address it is pushed to, or a
+list of them.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `publish.<name>` | string or list of strings | | a URL of at most 4096 bytes each; the stream's name as in `streams:` | pushes the stream to each address from the start, and starts it again whenever it ends ([ARCHITECTURE.md](ARCHITECTURE.md): 500 ms doubling to 30 s; 30 s to 10 min after refused credentials; 5 s to 1 min after a refused publication). A stream that does not exist is warned about and its pushes wait for it; an address nothing here pushes to is refused with its scheme named, and the others start |
+| `publish.max_per_stream` | number | `8` | at least 1 | pushes of one stream, those added by the API included (oxrtc only) |
+| `publish.max_total` | number | `64` | at least 1 | pushes of the server (oxrtc only) |
+
+A stream named `max_per_stream` or `max_total` is still a stream: a text or a
+list under that key is its addresses. A push is a consumer of its stream while
+its destination takes it (it counts in `api.max_consumers_per_stream` and keeps
+an on-demand camera running), and a destination that is down holds nothing.
+The address holds a stream key: it is hidden in every listing, log line and
+error ([THREAT_MODEL.md](THREAT_MODEL.md)), but it is in clear in this file.
+
+**No protocol of this version takes a push yet**: every address is refused at
+start with its scheme named, until the RTMP pusher (F10) is in.
+
+```yaml
+publish:
+  max_total: 16
+  driveway: "rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx"
+  garden:
+    - "rtmps://live.example.net/app/your-stream-key"
+```
+
 ## `ffmpeg:` - FFmpeg and its templates
 
 | Key | Type | Default | Range | What it does |
@@ -411,4 +440,4 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
 | `log.<module>`, `log.format`, `log.output` | one level for the whole server, standard output only |
-| `preload:`, `publish:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
+| `preload:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |

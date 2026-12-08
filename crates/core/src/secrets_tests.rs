@@ -4,7 +4,7 @@ use super::*;
 use crate::spec::redact;
 
 /// An address, what a listing shows of it, and what it must never show.
-const CORPUS: [(&str, &str, &[&str]); 13] = [
+const CORPUS: [(&str, &str, &[&str]); 16] = [
     // YouTube.
     (
         "rtmps://a.rtmps.youtube.com:443/live2/abcd-efgh-ijkl-mnop-qrst",
@@ -55,7 +55,25 @@ const CORPUS: [(&str, &str, &[&str]); 13] = [
     ("rtmp://user:pass/word1@host/live/streamkey43", "rtmp://***", &["word1", "streamkey43"]),
     // A space in the key: a spec's URL runs to its first `#`.
     ("rtmpx://host/live/two words#raw", "rtmpx://host/live/***#raw", &["two", "words"]),
+    // Mistyped: a slash missing, or no address at all.
+    ("rtmp:/ingest.example/app/mistypedsecret", "rtmp:***", &["mistypedsecret"]),
+    ("ffmpeg:rtmps:baresecret12#video=copy", "ffmpeg:rtmps:***#video=copy", &["baresecret12"]),
+    // A host named `rtmp` is a host.
+    ("rtmp://rtmp:1935/live/behindrtmp7", "rtmp://rtmp:1935/live/***", &["behindrtmp7"]),
 ];
+
+#[test]
+fn a_message_that_only_names_rtmp_is_left_as_it_is() {
+    for message in [
+        "this server cannot push to rtmp: destinations",
+        "oxrtc_rtmp::chunk ended",
+        "rtsp://user@rtmp:554 unreachable",
+        "http://rtmp:8080/x unreachable",
+    ] {
+        let shown = redact(message);
+        assert_eq!(shown.replace("***@", "user@"), message, "{shown}");
+    }
+}
 
 #[test]
 fn the_corpus_is_shown_without_its_keys() {
@@ -131,7 +149,18 @@ proptest::proptest! {
     }
 
     #[test]
-    fn redaction_never_panics(raw in "(rtmp://|#key=|ffmpeg:|@|/|\\?|é| |\"|[a-z]){0,20}") {
+    fn nor_that_of_a_mistyped_address(scheme in "rtmp|rtmps|RTMPX", slip in "|/|;|\\\\", key in key()) {
+        let raw = format!("{scheme}:{slip}host/app/Zq9{key}");
+        let spec = SourceSpec::parse(&raw).unwrap();
+        let shown = format!("{spec} {spec:?}");
+        proptest::prop_assert!(!shown.contains("Zq9"), "{} -> {}", raw, shown);
+        let said = redact(&format!("push to {raw} failed"));
+        proptest::prop_assert!(!said.contains("Zq9"), "{}", said);
+        proptest::prop_assert_eq!(redact(&spec.redacted()), spec.redacted());
+    }
+
+    #[test]
+    fn redaction_never_panics(raw in "(rtmp://|rtmp:|#key=|ffmpeg:|@|/|\\?|é| |\"|[a-z]){0,20}") {
         let _ = redact(&raw);
         if let Ok(spec) = SourceSpec::parse(&raw) {
             let _ = (spec.redacted(), secrets_of(&spec), scrub(&raw, &spec));

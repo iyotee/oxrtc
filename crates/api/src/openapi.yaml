@@ -108,6 +108,21 @@ components:
     ok:
       description: Done.
   schemas:
+    Push:
+      type: object
+      required: [id, stream, url, protocol, state, bytes, restarts, configured]
+      properties:
+        id: { type: integer }
+        stream: { type: string }
+        url: { type: string, description: The destination, redacted. }
+        protocol: { type: string, examples: [rtmp] }
+        state: { type: string, enum: [waiting, connecting, sending, retrying] }
+        error: { type: string, description: "Why the last run that failed did, redacted." }
+        remote_addr: { type: string }
+        bytes: { type: integer, description: Written since the push was added. }
+        uptime_seconds: { type: integer, description: Since the destination took the run under way. }
+        restarts: { type: integer }
+        configured: { type: boolean, description: "Declared by publish: in the file." }
     StreamInfo:
       type: object
       properties:
@@ -133,6 +148,8 @@ components:
               format_name: { type: string, examples: [preload, webrtc/whep, mse, rtsp, probe] }
               medias: { type: array, items: { type: string } }
               remote_addr: { type: string }
+              protocol: { type: string, description: A push's protocol. }
+              url: { type: string, description: "A push's destination, redacted." }
               user_agent: { type: string }
               queue: { type: string, enum: [live, recorder] }
               frames: { type: integer }
@@ -380,15 +397,16 @@ paths:
         "403": { $ref: "#/components/responses/forbidden" }
     post:
       tags: [Streams]
-      summary: Play a source into a stream, or push a stream to a URL (not yet, 501)
+      summary: Push the stream src to the URL dst; a source played into the stream dst is not supported yet (501) (api.allow_stream_changes)
       parameters:
         - { name: src, in: query, required: true, schema: { type: string } }
         - { name: dst, in: query, required: true, schema: { type: string } }
       responses:
-        "400": { description: No src or no dst. }
+        "200": { description: The push is added, or was already there. }
+        "400": { description: "No src or no dst; a destination nothing here pushes to or that is refused; a push limit reached (the reason, redacted)." }
         "403": { $ref: "#/components/responses/forbidden" }
         "404": { $ref: "#/components/responses/notFound" }
-        "501": { description: Not supported by this server yet. }
+        "501": { description: dst names a stream; not supported by this server yet. }
     delete:
       tags: [Streams]
       summary: Remove a stream; its readers end (api.allow_stream_changes)
@@ -397,6 +415,30 @@ paths:
         "200": { $ref: "#/components/responses/ok" }
         "403": { $ref: "#/components/responses/forbidden" }
         "404": { $ref: "#/components/responses/notFound" }
+
+  /api/publish:
+    get:
+      tags: [Streams]
+      summary: Every push, its destination redacted (oxrtc only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Push" } }
+    delete:
+      tags: [Streams]
+      summary: Stop one push, named by id, or by src and dst (oxrtc only) (api.allow_stream_changes)
+      parameters:
+        - { name: id, in: query, schema: { type: integer } }
+        - { name: src, in: query, description: The stream; required without id., schema: { type: string } }
+        - { name: dst, in: query, description: "The destination, as given or as listed; required without id.", schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: Neither id nor both src and dst. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such push. }
+        "409": { description: Several pushes are listed as that destination; use id. }
 
   /api/streams.dot:
     get:
