@@ -6782,6 +6782,46 @@ and B03, before and after, alternated on a quiet machine, win the memory rows an
 lose no other, with a saturated run that loses no picture (a count chosen by the
 machine's load at the start would be one way).
 
+## D85 - FLV and its AMF values are a format crate; AMF3 is read, AMF0 is written (2026-12-08)
+
+FLV is what RTMP's media messages and HTTP-FLV both carry, and both the protocol
+crate of RTMP and the API need it, so it is a helper crate, `crates/flv`
+(`oxrtc-flv`, no I/O, on the core alone, no new dependency), as `crates/mp4` and
+`crates/mpegts` are (F10, FMT1).
+
+**AMF3.** A client that asks for `objectEncoding: 3` may send its commands as
+AMF3 messages (RTMP types 17 and 15: a zero byte, then AMF0, where a value may
+switch to AMF3 with the marker `0x11`). Measured on 2026-12-08 with a
+hand-written `connect` carrying `objectEncoding: 3`, then `createStream`, against
+the RTMP listeners of the two references:
+
+| `connect` sent as | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| AMF0, type 20 | answered | answered (`objectEncoding: 0`) |
+| type 17, AMF0 inside | no answer in 3 s | closes: `invalid message type: 17` |
+| type 17, an AMF3 object | no answer in 3 s | closes: `invalid message type: 17` |
+| type 20, an AMF3 object | no answer in 3 s | closes: `unsupported marker 0x11` |
+
+oxrtc reads all four (the RTMP session of F10 is to hand a type 17 or 15 body to
+`read_amf3_message`), and always writes AMF0, which every peer reads and which
+both references write. An externalizable AMF3 object is refused: its layout is
+its class's own code, not in the message.
+
+**The values.** AMF3's integer reads as a number, its arrays as AMF0's two array
+kinds where they are one of them, its anonymous object as an object: a command
+reads the same whichever encoding its sender chose. Text that is not UTF-8 is
+replaced character by character instead of refusing the message (go2rtc keeps
+the bytes). go2rtc 1.9.15's reader (`pkg/flv/amf`) knows number, boolean,
+string, object, null and ECMA array: not the strict array that MediaMTX's own
+`connect` carries (`fourCcList`), nor a date, a long string or a reference.
+
+**Bounds** (`Limits`): nesting 8, 1,024 members a container, 64 KiB a string
+(AMF0's long strings up to the caller's cap), 4,096 values a message, 1,024
+entries a reference table, 256 KiB of text repeated by references, a reference
+charged as the value it repeats (depth included) and refused when it names a
+container still being read. A message over a bound is refused whole. go2rtc's
+reader bounds nothing but the input's length.
+
 ## D86 - The RTMP wire: both handshakes, a chunk stream bounded whatever the peer says, and headers every peer reads (2026-12-08)
 
 F10 (SRV1): `crates/rtmp` (`oxrtc-rtmp`) holds the wire of RTMP for the server

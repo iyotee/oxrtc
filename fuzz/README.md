@@ -44,13 +44,14 @@ dated nightly is named on the command line.
 | `base64_stream` | any bytes into the base64 body of the HTTP tunnel, chunked and whole: the same output and verdict, three characters held at most, never more than three quarters of the input and those; the input encoded piece by piece, padding between them, comes back as it was; its proptest twins are `base64_of_any_bytes` and `base64_of_base64` | `oxrtc_rtsp_tunnel::fuzzing::base64_body` |
 | `source_spec` | a source spec, the options of a camera source read from it (`#transport`, `#media`, `#backchannel`, `rtspx://`), a consumer query (`?video=h264&audio`) and the name a client chooses to publish under (D80: 1 to 128 of `A-Z a-z 0-9 _ . -`, no leading dot, nothing under `_publish`) | `oxrtc_core::SourceSpec::parse`, `Want::from_query`, `oxrtc_rtsp_client::fuzzing::camera_source`, `validate_publish_name` |
 | `raw_sniff` | any bytes of a raw stream (TCP, HTTP body, pipe, file), cut into reads of the size the first byte says (1 to 97 bytes): the format sniffer (MPEG-TS on three strides, Annex B H.264 and H.265, ADTS, WAV, Y4M, FLV, Motion JPEG behind junk, multipart) answers more bytes needed, a format or none; a verdict never changes once given at any cut, a skip stays within the bytes, the bytes asked for are more than there are and at most 64 KiB, a stride is a transport stream's, at the end of the input nothing is left undecided; its proptest twins are `any_bytes_keep_the_sniffers_invariants`, `real_streams_damaged_keep_the_sniffers_invariants` and `long_ascii_text_is_not_a_format` | `oxrtc_rawfmt::fuzzing::sniff_bytes` |
+| `amf_values` | any bytes into the AMF readers of RTMP and FLV (`crates/flv/src/amf`): as AMF0, behind the switch marker into AMF3 and as an AMF3 command or data message, with the usual bounds and with small ones chosen by the input: what is accepted stays within them (depth, members, values), an error is within the input, and what AMF0 can say is written and read back the same; its proptest twins also write any AMF0 tree and read it back equal; seeds: what FFmpeg, go2rtc and MediaMTX send | `oxrtc_flv::fuzzing::amf_bytes` |
 | `interface_text` | the `?interface=` of a listening source's URL (D71): read or refused, what is read written back the same, a name within its bound with no control character, and the group joined only on the host's own addresses and indexes (or the unspecified address written, or index 0); its proptest twins are `interface_text_random_bytes` and `interface_text_as_written` | `oxrtc_net::fuzzing::interface_text` |
 | `rtmp_handshake` | any bytes as the peer of an RTMP handshake, at both ends (D86), with `C1` signed or not as the first byte says: 3073 bytes read and written at most, the same outcome whatever the reads, RTMPE and foreign versions refused, the digest this server writes into `S1` verifies; its proptest twins are `handshake_random_bytes` and `handshake_of_whole_handshakes` | `oxrtc_rtmp::fuzzing::handshake_bytes` |
 | `rtmp_chunks` | any bytes as an RTMP chunk stream under small bounds, whole and cut: the same messages and error, never more than the budget held nor a message over the cap, under 18 bytes left unread; and messages and chunk size changes made from the bytes, written and read back as they were; its proptest twins are `chunks_of_any_bytes`, `chunks_of_a_damaged_stream` and `chunks_written_are_read_back` | `oxrtc_rtmp::fuzzing::chunk_bytes` |
 
 The harnesses live in the crates (`crates/rtsp-server/src/fuzzing.rs`,
 `crates/http-client/src/fuzzing.rs`, `crates/webrtc/src/fuzzing.rs`,
-`crates/audio/src/fuzzing.rs`, `crates/mp4/src/fuzzing.rs`, `crates/mpegts/src/fuzzing.rs`, `crates/ffmpeg/src/fuzzing.rs`, `crates/rtsp-tunnel/src/fuzzing.rs`, `crates/rtmp/src/fuzzing.rs` and `crates/api/src/fuzzing.rs`, behind the `fuzzing` feature) and return an error naming the invariant that broke:
+`crates/audio/src/fuzzing.rs`, `crates/mp4/src/fuzzing.rs`, `crates/mpegts/src/fuzzing.rs`, `crates/ffmpeg/src/fuzzing.rs`, `crates/rtsp-tunnel/src/fuzzing.rs`, `crates/rtmp/src/fuzzing.rs`, `crates/flv/src/fuzzing.rs` and `crates/api/src/fuzzing.rs`, behind the `fuzzing` feature) and return an error naming the invariant that broke:
 the read loop's buffer bound, no stall with a full buffer, the same messages
 whatever the read size, our own response parsing back with its `CSeq`,
 tracks read back as they were described, frames out as they went in. A panic
@@ -86,11 +87,12 @@ on Linux.
 
 The same harnesses run under proptest in `cargo test`
 (`crates/rtsp-server/src/fuzzing_tests.rs`, `crates/http-client/src/fuzzing_tests.rs`,
-`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/rtmp/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
+`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/flv/src/fuzzing_tests.rs`, `crates/rtmp/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
 input to get past the first check, and `fuzz_seeds_replay` passes every seed of
 the six `oxrtc-rtsp-server` targets and of `multipart` through its harness
 (`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts` and of `raw_sniff` in `oxrtc-rawfmt`, which
-`write_seeds`, an ignored test of each of these crates, writes again). A longer run:
+`write_seeds`, an ignored test of each of these crates, writes again; and of
+`amf_values` in `oxrtc-flv`, bytes captured from real peers). A longer run:
 
 ```sh
 OXRTC_PROPTEST_CASES=200000 CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true   CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release -p oxrtc-rtsp-server --lib fuzzing

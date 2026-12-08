@@ -1,0 +1,28 @@
+[package]
+name = "oxrtc-flv"
+description = "FLV and its AMF values for oxrtc: the format RTMP and HTTP-FLV both carry. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+# The shared FFmpeg helper of the real-path tests
+# (crates/rtsp-server/tests/common/tools.rs) writes its clips with it.
+tempfile = "3"
+
+[lints]
+workspace = true
