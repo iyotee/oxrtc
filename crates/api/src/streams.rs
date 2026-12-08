@@ -3,8 +3,9 @@
 //! `GET` lists (one stream with `src`, and with `video`, `audio` or
 //! `microphone` a probe that opens it first); `PUT` creates or replaces,
 //! `PATCH` sets one source (or makes the name read another stream), `DELETE`
-//! removes; `POST` (a source played into a stream, a stream pushed to a
-//! URL) is refused until F10 and F12 bring it. The four that change the
+//! removes; `POST` pushes a stream to a URL ([`crate::publish`]), a source
+//! played into a stream being refused until F12 brings it. The four that
+//! change the
 //! server answer only while `api.allow_stream_changes` holds (D48). Every
 //! source goes through the hub's own parser and drivers: one the API adds is
 //! held to the rules of one in the file.
@@ -175,10 +176,10 @@ pub(crate) async fn patch(State(state): State<ApiState>, uri: Uri) -> Reply {
 }
 
 /// `POST /api/streams?src=&dst=`: go2rtc plays a source into a stream (a
-/// sound to a camera's speaker, F12) or pushes a stream to a URL (RTMP,
-/// F10); neither exists here yet. Answered as go2rtc answers what it cannot
-/// find (`400` without `dst`, `404` when neither names a stream), then
-/// `501`.
+/// sound to a camera's speaker, F12: `501` here yet) when `dst` names one,
+/// else pushes the stream `src` to the URL `dst` ([`crate::publish`]).
+/// go2rtc's statuses: `400` without `dst`, `404` when neither names a
+/// stream.
 pub(crate) async fn post(State(state): State<ApiState>, uri: Uri) -> Reply {
     may_change(&state)?;
     let query = Query::of(&uri)?;
@@ -190,13 +191,7 @@ pub(crate) async fn post(State(state): State<ApiState>, uri: Uri) -> Reply {
             "streams: playing a source into a stream is not supported by this server yet",
         ));
     }
-    if state.hub.get(src).is_some() {
-        return Err(text(
-            StatusCode::NOT_IMPLEMENTED,
-            "streams: pushing a stream to a URL is not supported by this server yet",
-        ));
-    }
-    Err(text(StatusCode::NOT_FOUND, "stream not found"))
+    crate::publish::start(&state, src, dst)
 }
 
 /// `DELETE /api/streams?src=`: removes the stream; its consumers end.

@@ -156,7 +156,7 @@ async fn patch_sets_one_source_creates_and_links_names_as_go2rtc() {
 }
 
 #[tokio::test]
-async fn post_answers_what_go2rtc_answers_then_says_it_is_not_here_yet() {
+async fn post_answers_what_go2rtc_answers() {
     let api = Api::new();
     api.factory.add("a", Script::video(Codec::H264, 0));
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:a").await.status, StatusCode::OK);
@@ -164,9 +164,10 @@ async fn post_answers_what_go2rtc_answers_then_says_it_is_not_here_yet() {
         ("/api/streams?src=cam", StatusCode::BAD_REQUEST),
         ("/api/streams?dst=cam", StatusCode::BAD_REQUEST),
         ("/api/streams?src=rtsp://x/y&dst=nope", StatusCode::NOT_FOUND),
-        // A sound played to the camera (F12), a stream pushed to a URL (F10).
+        // A sound played to the camera (F12); a push no driver takes
+        // (`publish.rs` has the ones that start).
         ("/api/streams?src=ffmpeg:song.mp3&dst=cam", StatusCode::NOT_IMPLEMENTED),
-        ("/api/streams?src=cam&dst=rtmp://example/live", StatusCode::NOT_IMPLEMENTED),
+        ("/api/streams?src=cam&dst=rtmp://example/live", StatusCode::BAD_REQUEST),
     ] {
         assert_eq!(api.call(Method::POST, uri).await.status, status, "{uri}");
     }
