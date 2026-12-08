@@ -1232,6 +1232,27 @@ MediaMTX ones `#[ignore]`: CI has none). `crates/api`'s
 upgrade, where the tunnel is a byte stream under retina or the RTSP server
 (D82).
 
+## RTMP (`crates/rtmp`)
+
+`oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
+client both: the two ends share the wire, where RTSP's server and client share
+nothing. Today it is the wire alone, as state machines on bytes with no socket
+and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+
+| Module | What it does | Bounds |
+|---|---|---|
+| `handshake.rs`, `handshake/` | both ends of the handshake: the plain form of the 1.0 specification and Flash Player 9's, signed with HMAC-SHA256 (`digest.rs`); a server answers in the form it was sent | 3073 bytes read and 3073 written a side; version 3 only, RTMPE refused by name |
+| `chunk/reader.rs` | chunks to messages, from reads cut anywhere: header formats 0 to 3, ids of 1 to 3 bytes (2 to 65599), extended timestamps, Set Chunk Size and Abort applied | a message cap (longer ones read past), one budget for all partial messages, 64 chunk streams, chunk size 1 to 16 MiB, under 18 bytes left unread |
+| `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
+| `message.rs` | the message types and the control messages 1 to 6 | |
+| `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+
+The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
+state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and
+MediaMTX 1.21.3 on the other end, and `tests/captures.rs` reads again what the
+three were captured sending (`tests/fixtures/`).
+
 ## The documents and their tests (M5 F9)
 
 The operator's documents are held to the code by tests, so that a key, a
@@ -1370,6 +1391,43 @@ it adds; a name is checked before any of it. A name a client chose is 1 to
 the server's own transcoders (a path with a slash, which the rule refuses,
 could never be mistaken for one either). What a `PathResolver` returns is
 checked the same way.
+
+## Pushes: a stream published to a destination (`crates/core/src/{push,push_registry,push_task,secrets}.rs`, M6 F10 CLI1, D87)
+
+The other direction of ingest: oxrtc dials a destination and writes a stream
+into it. As with sources, the core knows no protocol: a protocol crate
+registers a `PushDriver` per scheme (`Drivers::register_push`, beside its
+`SourceFactory`), and RTMP (F10) and the forwarding of F25 share one registry.
+
+| File | What it holds |
+|---|---|
+| `push.rs` | `PushDriver` (`schemes`, `check` with no I/O, `run` one connection), `PushSession` (`connected`, `subscribe`, `sent`, `cancelled`), `PushError`, `PushRefusal`, `PushLimits`, `PushSnapshot` |
+| `push_registry.rs` | `Hub::add_push` / `remove_push` / `find_pushes` / `pushes` |
+| `push_task.rs` | one task a push: run, say how it ended, wait, run again |
+| `secrets.rs` | what an RTMP address hides in every listing, log and error, and `scrub` |
+
+**A push is a consumer.** A driver connects to its destination, calls
+`connected`, then `subscribe`s: from then the push is listed in the stream's
+consumers (its protocol, the peer, the redacted URL), counts in
+`max_consumers_per_stream`, holds the demand on the sources and draws from the
+output memory budget. A destination that is down holds nothing, so an
+on-demand camera is not kept open for it.
+
+**It follows its stream's name.** Replacing the sources (`Hub::upsert`)
+changes nothing for it. Removing the stream stops its run (the driver has
+`PushLimits::goodbye`, 2 s, to say goodbye) and ends a push added while the
+server runs; one the configuration declares (`PushOrigin::Configured`) waits
+for the name, which `Hub::upsert` announces on a watch channel, so a declared
+push may also be added before its stream exists.
+
+**Retries** are `retry.rs`'s with their own ceiling: 500 ms doubling to 30 s
+with jitter; refused credentials 30 s to 10 min; a refused publication, or a
+stream the destination cannot take, 5 s to 1 min; a run the destination took
+for 10 s (`healthy_after`) starts them over.
+
+**Bounds.** 8 pushes of one stream and 64 in all (`PushLimits`); the same
+destination for the same stream twice is one push; a destination is a
+`SourceSpec` (4096 bytes, no control character).
 
 ## Processes
 
