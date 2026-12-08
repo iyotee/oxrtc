@@ -88,5 +88,9 @@ diff -r ~/.cargo/registry/src/*/retina-0.4.22 third_party/retina
 ```
 
 Only `src/tokio.rs`, `src/client/mod.rs` and `src/client/parse.rs` differ (and the release's
-`.cargo-ok` and `.cargo_vcs_info.json`, which are not copied). The copy goes
+`.cargo-ok` and `.cargo_vcs_info.json`, which are not copied), and `diff` names
+`LICENSE-MIT.txt` and `LICENSE-APACHE.txt` as present in the copy alone: the
+crates.io release ships no licence text, so the two are copied from the tag
+`v0.4.22` of [scottlamb/retina](https://github.com/scottlamb/retina) (MIT or
+Apache-2.0), which also puts them in a release archive's notices. The copy goes
 when retina has the hook, or TLS, and the accessor itself.
