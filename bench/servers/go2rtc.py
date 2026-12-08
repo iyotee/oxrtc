@@ -90,7 +90,10 @@ class Go2rtc(Server):
     provenance = "go2rtc README (1.9.x) and openIVR's go2rtc_manager.py; run on this machine"
     layouts = frozenset({"plain", "openivr", "real"})
     #: RTMP in and out (`rtmp.listen`, off by default) and `/api/stream.flv`.
-    without = {}
+    without = {
+        "record": "go2rtc has no recorder (F19B1): its row is the FFmpeg-copy contender's (servers/ffmpeg_seg.py)",
+        "playback": "go2rtc has no recorder, so nothing to read back",
+    }
 
     def rtmp_url(self, stream: str) -> str | None:
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"

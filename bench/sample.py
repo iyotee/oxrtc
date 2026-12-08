@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import psutil
@@ -23,6 +24,11 @@ import psutil
 @dataclass
 class TreeSampler:
     root_pid: int
+    #: Extra process ids to fold into the tree beside the root's own descendants (F19B1): a
+    #: contender that records with a process of its own, not spawned by the server under test
+    #: (servers/ffmpeg_seg.py's segment-writing FFmpegs, siblings of go2rtc, not its children).
+    #: Called once a sample, so a short-lived helper that has already exited is just not counted.
+    extra_pids: Callable[[], list[int]] | None = None
     interval: float = 1.0
     max_samples: int = 7 * 24 * 3600  # bounded: a week at 1 Hz
     samples: list[dict] = field(default_factory=list)
@@ -80,9 +86,20 @@ class TreeSampler:
         elif created != self._root_created:
             return []  # the server exited and its pid now belongs to another process
         try:
-            return [root, *root.children(recursive=True)]
+            tree = [root, *root.children(recursive=True)]
         except psutil.NoSuchProcess:
-            return [root]
+            tree = [root]
+        seen = {p.pid for p in tree}
+        for pid in (self.extra_pids() if self.extra_pids else []):
+            if pid in seen:
+                continue
+            try:
+                extra = psutil.Process(pid)
+                tree += [extra, *extra.children(recursive=True)]
+                seen.add(pid)
+            except psutil.NoSuchProcess:
+                continue
+        return tree
 
     def sample_once(self, t0: float, previous: dict | None) -> dict:
         now = time.monotonic()

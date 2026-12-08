@@ -37,9 +37,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bitrate  # noqa: E402
+import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
 import real  # noqa: E402
+import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
 from cams import media  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
@@ -53,7 +55,7 @@ from quiet import quiet_machine  # noqa: E402
 from sample import TreeSampler, background_load, summarize  # noqa: E402
 from servers.base import Camera  # noqa: E402
 
-CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl")
+CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl", "ffmpeg_seg")
 
 
 def adapter(name: str):
@@ -90,6 +92,18 @@ def family_unsupported(data: dict, server_cls) -> str | None:
 
 def redact_config(text: str, server) -> str:
     return text.replace(server.password, "***") if server.password else text
+
+
+def record_summary(server, data: dict, profile, count: int, began_at: float) -> dict:
+    """What ended up on disk after a recording run, for `work.py`'s recording metrics
+    (F19B1): `durability.tree_summary`'s file/byte/length figures, the scenario's own ask
+    (`record.segment_s`) and the source's nominal bitrate (so `work.py` stays a pure function
+    of the run dict, as every other metric there is, never touching the filesystem itself)."""
+    summary = durability.tree_summary(server.record_dir(), began_at)
+    rec = scenarios.record(data)
+    summary["segment_s_asked"] = rec["segment_s"] if rec else None
+    summary["source_bits_per_s"] = profile.bits_per_second() * count
+    return summary
 
 
 class Run:
@@ -133,7 +147,7 @@ class Run:
         media_path = media.build(self.profile)
         cam_server = CameraServer(self.dir / "cams", self.count)
         server = None
-        sampler = probe = None
+        sampler = probe = durability_sampler = None
         readers: list[RtspReader] = []
         preloads: list[Preload] = []
         extra: dict[str, list] = {}
@@ -160,6 +174,7 @@ class Run:
             wants = scenarios.wants(self.data)
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
+            server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
             server.start(wants)
             self._server = server
             record["server"] = server.describe()
@@ -172,8 +187,10 @@ class Run:
                     stream = server.stream(cam, sub=bool(group.get("sub"))) + group.get("suffix", "")
                     preloads.append(Preload(f"cam{cam}", stream, self.dir / "clients",
                                             queries=list(group.get("queries", [""]))).start(server))
-            sampler = TreeSampler(server.pid).start()
+            sampler = TreeSampler(server.pid, extra_pids=server.record_pids).start()
             t0 = time.time()
+            if server.record:
+                durability_sampler = durability.DurabilitySampler(server.record_dir()).start()
             for group in self.data.get("rtsp") or []:
                 for cam in scenarios.camera_list(group, self.count):
                     for k in range(int(group.get("per_camera", 1))):
@@ -205,6 +222,10 @@ class Run:
             record["preloads"] = [p.stop() for p in preloads]
             record["samples"] = sampler.stop()
             sampler = None
+            if durability_sampler is not None:
+                record["record_durability"] = durability_sampler.stop()
+                durability_sampler = None
+                record["record"] = record_summary(server, self.data, self.profile, self.count, t0)
             record["summary"] = summarize(record["samples"])
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
@@ -229,6 +250,8 @@ class Run:
                 faults.join(timeout=30)
             if sampler is not None:
                 record.setdefault("samples", sampler.stop())
+            if durability_sampler is not None:
+                record.setdefault("record_durability", durability_sampler.stop())
             if probe is not None:
                 probe.stop()
             for r in readers + [r for group in extra.values() for r in group]:
@@ -428,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     ns = arguments().parse_args(argv)
     if ns.reps < 1 or ns.reps > 100:
         raise SystemExit("--reps must be 1..100")
-    ids = scenarios.all_ids() if ns.scenarios == "all" else ns.scenarios.split(",")
+    ids = scenarios.published_ids() if ns.scenarios == "all" else ns.scenarios.split(",")
     session = ns.session or datetime.now(UTC).strftime("session_%Y%m%dT%H%M%SZ")
     session_dir = RESULTS / session
     skipped = []
@@ -461,9 +484,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"skip {sid}: {data['status']}")
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
-        tried = quiet_machine(f"{session}/{sid}-contenders") if ingest_keys.features(data) else contextlib.nullcontext()
+        probed = ingest_keys.features(data) or record_keys.features(data)
+        tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
-            reasons = {n: family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
+            reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
+                           or record_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

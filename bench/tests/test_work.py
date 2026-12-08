@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import work  # noqa: E402
+from cams.media import Profile  # noqa: E402
 from clients.browser import analyze_viewer, video_kbps  # noqa: E402
 from clients.rtsp_reader import RtspReader  # noqa: E402
 
@@ -123,6 +124,57 @@ class WhatEachConsumerGot(unittest.TestCase):
             self.assertEqual((stream["codec_name"], count), ("hevc", 143))
             self.assertEqual([f"{s['codec_type']}:{s['codec_name']}" for s in reader._streams()],
                              ["audio:opus", "video:hevc"])
+
+
+class SourceBitrate(unittest.TestCase):
+    def test_megabit_and_kilobit_suffixes(self):
+        self.assertEqual(Profile(bitrate="4M").bits_per_second(), 4_000_000)
+        self.assertEqual(Profile(bitrate="300k").bits_per_second(), 300_000)
+        self.assertEqual(Profile(bitrate="1500000").bits_per_second(), 1_500_000)
+
+
+class Recording(unittest.TestCase):
+    def run_of(self, **extra) -> dict:
+        run = {"duration_s": 60.0,
+               "record": {"files": 6, "bytes": 30_000_000, "first_file_delay_s": 1.2,
+                          "segment_lengths_s": [10.0, 9.8, 10.1], "segment_s_asked": 10,
+                          "source_bits_per_s": 4_000_000}}
+        run.update(extra)
+        return run
+
+    def test_files_and_bytes_written(self):
+        self.assertEqual(work.record_files_written(self.run_of()), 6)
+        self.assertEqual(work.record_bytes_written(self.run_of()), 30_000_000)
+        self.assertIsNone(work.record_files_written({}))
+        self.assertIsNone(work.record_bytes_written({}))
+
+    def test_first_file_delay(self):
+        self.assertEqual(work.record_first_file_delay_s(self.run_of()), 1.2)
+        self.assertIsNone(work.record_first_file_delay_s({}))
+
+    def test_segment_length_error(self):
+        # |10-10| + |9.8-10| + |10.1-10| = 0 + 0.2 + 0.1 -> mean 0.1, max 0.2
+        got = work.record_segment_length_error_s(self.run_of())
+        self.assertAlmostEqual(got["mean_s"], 0.1)
+        self.assertAlmostEqual(got["max_s"], 0.2)
+        self.assertIsNone(work.record_segment_length_error_s(self.run_of(record={"files": 1})))
+        self.assertIsNone(work.record_segment_length_error_s({}))
+
+    def test_bytes_per_source_bit(self):
+        # 4 Mbit/s for 60 s is 30,000,000 bytes: a straight copy has ratio 1.
+        self.assertAlmostEqual(work.record_bytes_per_source_bit(self.run_of()), 1.0)
+        self.assertIsNone(work.record_bytes_per_source_bit({}))
+        self.assertIsNone(work.record_bytes_per_source_bit(self.run_of(record={"files": 1, "bytes": 1})))
+
+    def test_durability_lag(self):
+        run = self.run_of(record_durability=[
+            {"t": 0.0, "lag_s": None}, {"t": 0.1, "lag_s": 0.05}, {"t": 0.2, "lag_s": 0.15},
+        ])
+        got = work.durability_lag(run)
+        self.assertAlmostEqual(got["mean_s"], 0.10)
+        self.assertAlmostEqual(got["max_s"], 0.15)
+        self.assertIsNone(work.durability_lag({}))
+        self.assertIsNone(work.durability_lag(self.run_of(record_durability=[{"t": 0.0, "lag_s": None}])))
 
 
 class Repetitions(unittest.TestCase):

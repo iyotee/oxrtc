@@ -62,6 +62,12 @@ class Server:
     #: The scenario publishes or reads over RTMP: the adapter opens its RTMP listener.
     rtmp: bool = False
     rtmp_port: int = field(default_factory=free_port)
+    #: The scenario's `record:` settings (scenario.record(), record_keys.py), normalized, or None: nothing
+    #: is recorded this run.
+    record: dict | None = None
+    #: The scenario's `playback:` (scenario.playback()): the playback listener is on, read from `record_dir()`.
+    playback: bool = False
+    playback_port: int = field(default_factory=free_port)
 
     name = "base"
     binary_name = "base"
@@ -216,6 +222,19 @@ class Server:
         (`audio=opus`); HTTP status (only when supported)."""
         raise NotImplementedError
 
+    # -- recording (F19B1, PLAN-F19-REC.md) -----------------------------------
+    def record_dir(self) -> Path:
+        """Where this run's recordings go: one path segment (`record.dir`, default `rec`)
+        under the run's own working directory - never a scenario's own choice of parent."""
+        name = (self.record or {}).get("dir") or "rec"
+        return self.workdir / name
+
+    def record_pids(self) -> list[int]:
+        """Process ids of a contender's OWN recording helpers, beside its main process tree
+        (sample.py's TreeSampler folds them in too): empty unless an adapter records with a
+        process of its own (servers/ffmpeg_seg.py: one ffmpeg -f segment per camera)."""
+        return []
+
     # -- helpers -------------------------------------------------------------
     def request(self, method: str, url: str, body: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: float = 5) -> tuple[int, bytes]:
@@ -238,8 +257,10 @@ class Server:
             "tested_adapter": self.tested,
             "provenance": self.provenance,
             "ports": {"api": self.api_port, "rtsp": self.rtsp_port, "webrtc": self.webrtc_port,
-                      **({"rtmp": self.rtmp_port} if self.rtmp else {})},
+                      **({"rtmp": self.rtmp_port} if self.rtmp else {}),
+                      **({"playback": self.playback_port} if self.record or self.playback else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
+            "record": self.record,
         }
 
     def streams_info(self) -> object:

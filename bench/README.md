@@ -59,6 +59,10 @@ python -m unittest discover -s bench/tests
 | `cams/publisher.py` | the camera server (a go2rtc of its own on free ports, distinct from the server under test) and ONE FFmpeg per camera pushing main + substream from one demuxer (`-c copy`, real-time, looping); `calibrate()` reads the emitter's clock off the camera server |
 | `cams/ingest.py` | cameras that publish INTO the server under test (`ingest:`): one FFmpeg a camera, the same demuxer feeding the camera server (the emitter's clock) and, `-c copy`, each of the camera's publications; started once the server is healthy, started again when it ends (counted), stopped by its own handle |
 | `ingest_keys.py`, `ingest_run.py`, `ingest_rows.py` | the keys `ingest`, `rtmp`, `flv`, `push` and their bounds; a run's publishers, the wait for each publication at the server's output and its RTMP and HTTP-FLV readers; their rows in the tables (see "Publication and RTMP") |
+| `record_keys.py` | the keys `record`, `playback` and their bounds (see "Recording and playback") |
+| `servers/ffmpeg_seg.py` | the `go2rtc_ffmpeg` contender: go2rtc's own RTSP output recorded by an FFmpeg segment muxer, as a go2rtc user records (go2rtc has no recorder of its own) |
+| `rec_tree.py` | a synthetic multi-segment recorded tree built from one real fixture segment (its `mtxi` box renumbered), for scenarios that need a store larger than a run can record in real time |
+| `durability.py` | the recorder's durability lag, polled every 100 ms while a run records; the on-disk tree summary (files, bytes, first-file delay, segment lengths) read once at the end |
 | `cams/stall_proxy.py` | a TCP proxy between the camera server and the contenders of a scenario with `stall:` (W8): each H.264 keyframe is found in the interleaved RTP and held `keyframe_ms` with every byte behind it, then released at once, in order, as a link that was held up delivers; a SETUP that is not TCP is answered 461 so that no reader goes round it by UDP |
 | `servers/*.py` | one adapter per contender: config generator, start, stop, health, WHEP/RTSP/RTMP/HTTP-FLV URLs, preload; `oxrtc_probe.py` asks the oxrtc binary under test what it serves of RTMP and FLV |
 | `clients/whep_probe.mjs` | headless Edge viewers (one browser process per probe; a real scenario's group with `browsers: N` runs N probes at once, each with its own copy of the group's viewers, in tiles of `tile_px` at 16:9 on a 1920x1080 page): WHEP offer/answer, frame code read per presented frame (`requestVideoFrameCallback`), `getStats()` each second (picture and sound: jitter buffers, the sound's concealed, removed and inserted samples, each track's `estimatedPlayoutTimestamp`), first frame decomposed (answer, ICE, track, frame). `clients/browser.py` turns the readings of the run's second half into `lip_sync`: the sound and the picture held by the browser, what the browser adds to the picture's delay to wait for the sound (its target beyond what the network asks), and how far the sound is behind the picture (the picture's playout timestamp minus the sound's, by the server's own clocks); and `av_offset_ms`, the same lag that no server's dating can move: the probe hears the camera's beep through Web Audio (a `MediaStreamAudioSourceNode` on the received sound, onsets on the page's clock by `getOutputTimestamp`) and pairs each onset with the displayed frame whose code starts a second (the flash), within 400 ms. Its absolute value carries the measuring path's own latency (about 80 ms in headless Edge for every contender): compare it between contenders |
@@ -80,7 +84,7 @@ python -m unittest discover -s bench/tests
 | `tables.py` | a real and a synthetic session to the published two-way tables (`--out-md`, `--out-csv`): one row per scenario x metric, one column per contender, the verdict, and the oxrtc mode the row's runs used (`oxrtc mode`: lip sync on, live, or 0.1.x's stream per track); the markdown opens with the scoreboard |
 | `scoreboard.py` | a `results.csv` to its scoreboard (`python bench/scoreboard.py <results.csv>`): oxrtc's rows won, tied (oxrtc among the best), tied behind, lost and without verdict, for the rows D29 counts, for the stress rows apart (B05, B06: D35) and for all; then every lost and tied-behind row with the three values and the oxrtc mode |
 | `slim.py` | a session's run files without their bulk, for the `raw/` folder of a published session (`python bench/slim.py <session> ... --out <dir>`): the samples, the server's configuration and the browser's dump left out, the figures kept, the oxrtc mode written in; a slim session gives the same tables (the 54 synthetic runs of 2026-11-17: 225.5 MB to 1.6 MB) |
-| `work.py` | what a run's contender did beside what it cost: the oxrtc mode of a run; the frames it delivered (every viewer's pictures decoded and every recorder's count) and its CPU per delivered frame, the server split from its FFmpeg children; a camera's FFmpeg CPU per picture its viewer decoded; the tree's CPU and memory over the samples where its FFmpeg processes are at their most (every transcode running) |
+| `work.py` | what a run's contender did beside what it cost: the oxrtc mode of a run; the frames it delivered (every viewer's pictures decoded and every recorder's count) and its CPU per delivered frame, the server split from its FFmpeg children; a camera's FFmpeg CPU per picture its viewer decoded; the tree's CPU and memory over the samples where its FFmpeg processes are at their most (every transcode running); a recording run's files and bytes written, first-file delay, segment-length error, bytes per source bit, and durability lag (F19B1) |
 
 ## Scenarios
 
@@ -154,6 +158,39 @@ flv:                         # the same over GET /api/stream.flv
   whose `rtmp` is the pull source and lands apart from the server.
 - `push:` (the server pushes to a sink) is validated and not driven yet: a
   scenario that has it is skipped for every contender.
+
+## Recording and playback
+
+A scenario may turn recording on for the run's length, on every camera's own stream
+(F19B1, PLAN-F19-REC.md; keys in `record_keys.py`):
+
+```yaml
+record: {format: fmp4, segment_s: 60, part_ms: 1000, delete_after_s: 0, dir: rec}  # every key optional
+playback: true    # the playback listener (default: on with record:, off otherwise)
+```
+
+- Three contenders record: MediaMTX (`pathDefaults.record*`, its own on-disk format,
+  3.2 of PLAN-F19-REC.md), oxrtc (`record:`/`playback:`, once W2 is on origin/main), and
+  `go2rtc_ffmpeg` (`servers/ffmpeg_seg.py`) - go2rtc itself has no recorder, so this third
+  contender is how a go2rtc user records in practice: an FFmpeg segment muxer (`-c copy -f
+  segment`) on go2rtc's own RTSP output, a sibling process the sampler folds in beside
+  go2rtc's tree (`Server.record_pids()`). go2rtc itself refuses `record:` (`Go2rtc.without`);
+  the FFmpeg-copy contender refuses `playback:` (no list/get route).
+- `rec_tree.py` builds a large synthetic recorded tree (REC2's 1000 segments, REC4's
+  retention walk) from ONE real fixture segment, renumbering its `mtxi` box rather than
+  recording for real: a believable multi-segment run out of one short real recording.
+- `durability.py` samples, every 100 ms while a run records, how far the newest byte on
+  disk lags the sample's own wall clock (`DurabilitySampler`), and at the end walks the
+  tree once for the figures REC1 compares: files and bytes written, the first segment's
+  delay, and the gaps between closed segments' own mtimes against `record.segment_s`
+  (`durability.tree_summary`, read by `run.py`'s `record_summary` into the run's `record`
+  and `record_durability` keys - `work.py`'s `record_*` and `durability_lag` getters never
+  touch the filesystem themselves). Bytes written are also read against the camera's own
+  nominal bitrate (`cams.media.Profile.bits_per_second`): near 1 says a straight copy.
+- A scenario may set `smoke_only: true`: proof that a feature path works end to end
+  (`--duration 20`, never a published number), left out of `--scenarios all` and of the
+  published-ids test (`scenario.published_ids()`). `scenarios/ZREC_SMOKE.yaml` is F19B1's:
+  REC1 to REC5 and S02, the published recording scenarios, land in F19B2.
 
 ## How the measurements work
 

@@ -132,7 +132,8 @@ class Scenarios(unittest.TestCase):
         ids = {"B01", "B02", "B03", "B04", "B05", "B06", "B07", "L01", "L02", "L03",
                "R01", "R02", "R03", "S01", "X01", "RC1", "RC2", "RC3", "RC4", "RC5",
                "H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "W8", "W8T"}
-        self.assertEqual(set(scenario.all_ids()), ids)
+        self.assertEqual(set(scenario.published_ids()), ids)
+        self.assertIn("ZREC_SMOKE", set(scenario.all_ids()) - set(scenario.published_ids()))
         for sid in ids:
             scenario.load(sid)
 

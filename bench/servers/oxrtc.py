@@ -129,6 +129,22 @@ class Oxrtc(Go2rtc):
             config.setdefault("ffmpeg", {})["rtsp"] = os.environ[RTSP_INPUT_ENV]
         if os.environ.get(FFMPEG_TEMPLATES_ENV):
             config.setdefault("ffmpeg", {}).update(json.loads(os.environ[FFMPEG_TEMPLATES_ENV]))
+        if self.record:
+            # `record:` (3.3 of PLAN-F19-REC.md): the record crate's settings (crates/record/src/section.rs),
+            # not yet read by App::config (W2) - unknown to the binary today, harmless (config.rs denies no
+            # unknown field), and ready for when it is.
+            rec = self.record
+            config["record"] = {
+                "enabled": True,
+                "streams": "*",
+                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
+                "format": rec["format"],
+                "part_ms": rec["part_ms"],
+                "segment_seconds": rec["segment_s"],
+                "delete_after_seconds": rec["delete_after_s"],
+            }
+        if self.record or self.playback:
+            config["playback"] = {"listen": f"127.0.0.1:{self.playback_port}"}
         return config
 
     def version(self) -> str | None:
