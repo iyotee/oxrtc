@@ -4,11 +4,27 @@
 pub mod camera;
 pub mod tls;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use oxrtc_core::{Drivers, Hub, Limits, SourceState, Stream};
 use oxrtc_rtsp_client::{RtspClientConfig, RtspFactory};
+
+/// Says why a test skips itself (a program it needs is not on this machine),
+/// and fails it instead where `OXRTC_NO_SKIP` is set, as CI sets it.
+pub fn skip(why: &str) {
+    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
+    eprintln!("SKIP: {why}");
+}
+
+/// The `name` program `PATH` holds, else the bare name, which is no file: the
+/// caller says what is missing.
+pub fn on_path(name: &str) -> PathBuf {
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|dir| dir.join(&exe)).find(|p| p.is_file()).unwrap_or_else(|| exe.into())
+}
 
 /// Ports the owner's NVR and benches use on this machine: never bound, never named.
 pub const FORBIDDEN_PORTS: [u16; 12] = [1984, 8554, 8555, 7998, 7999, 8000, 11984, 18554, 18555, 18998, 21984, 28554];

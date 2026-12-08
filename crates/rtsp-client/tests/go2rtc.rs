@@ -1,7 +1,7 @@
 //! The driver against a real RTSP server: go2rtc serving FFmpeg's test
-//! pattern, on free ports, with RTSP authentication on. Skipped (and passed)
-//! when go2rtc or FFmpeg is absent; the paths come from `OXRTC_GO2RTC` and
-//! `OXRTC_FFMPEG`.
+//! pattern, on free ports, with RTSP authentication on. Skipped when go2rtc or
+//! FFmpeg is absent (a failure where `OXRTC_NO_SKIP` is set, as in CI);
+//! go2rtc is `OXRTC_GO2RTC`, else the one on `PATH`, and FFmpeg `OXRTC_FFMPEG`.
 // Test code: a failed expectation is a panic by design.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -16,7 +16,6 @@ use oxrtc_core::frame::{NalUnits, h264_is_keyframe, h264_nal_type, h265_is_keyfr
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, MediaKind, Stream, Subscription, TrackInfo, Want};
 use tokio::process::{Child, Command};
 
-const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 
 /// A directory of its own for one go2rtc: named after the process and a count
@@ -85,11 +84,11 @@ impl Go2rtc {
     /// `with_sound`: the stream `sound` is a file of H.264 and A-law, made
     /// with FFmpeg, so that the camera has both kinds of media.
     async fn start_with(with_sound: bool) -> Option<Self> {
-        let go2rtc = std::env::var("OXRTC_GO2RTC").unwrap_or_else(|_| DEFAULT_GO2RTC.into());
+        let go2rtc = std::env::var_os("OXRTC_GO2RTC").map_or_else(|| common::on_path("go2rtc"), PathBuf::from);
         let ffmpeg = std::env::var("OXRTC_FFMPEG").unwrap_or_else(|_| DEFAULT_FFMPEG.into());
-        for bin in [&go2rtc, &ffmpeg] {
-            if !std::path::Path::new(bin).is_file() {
-                eprintln!("skipping: {bin} not found (set OXRTC_GO2RTC / OXRTC_FFMPEG)");
+        for bin in [go2rtc.as_path(), std::path::Path::new(&ffmpeg)] {
+            if !bin.is_file() {
+                common::skip(&format!("{} not found (set OXRTC_GO2RTC / OXRTC_FFMPEG)", bin.display()));
                 return None;
             }
         }

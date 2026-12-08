@@ -153,11 +153,11 @@ class Tests(unittest.TestCase):
                 text = source.read_text(encoding="utf-8")
                 checked += text.count('var_os("OXRTC_NO_SKIP").is_none()')
                 for line in text.splitlines():
-                    if "SKIP" in line and "eprintln!" in line and 'eprintln!("SKIP: {why}");' not in line:
+                    if "skip" in line.lower() and "eprintln!" in line and 'eprintln!("SKIP: {why}");' not in line:
                         printed.append(f"{source.relative_to(ROOT).as_posix()}: {line.strip()}")
         ignored = 'apps/oxrtc/tests/real_cameras.rs: eprintln!("SKIP: OXRTC_REAL_CONFIG is not set");'
         self.assertEqual(printed, [ignored])
-        self.assertEqual(checked, 8, "one `skip` per test harness")
+        self.assertEqual(checked, 9, "one `skip` per test harness")
         # The same for the one check a kernel without Landlock leaves out.
         confinement = (ROOT / "apps/oxrtc-exec/tests/linux.rs").read_text(encoding="utf-8")
         branch = confinement.split("Landlock::None => {", 1)[1].split("_ =>", 1)[0]
