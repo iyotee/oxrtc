@@ -83,6 +83,10 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
+reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
+has no socket and no protocol knowledge ("Recording" below).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
