@@ -1,7 +1,8 @@
 //! One publication: the hold a client has on a stream ([`PublishLease`]) and
 //! why it ended ([`CloseReason`]).
 
-use std::sync::{Arc, OnceLock};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use thiserror::Error;
 use tokio::time::Instant;
@@ -41,6 +42,11 @@ pub(crate) struct Held {
     /// with, besides the client's. While the stream's entry is still that, the
     /// stream goes with its publisher.
     pub(crate) made: Option<Vec<SourceSpec>>,
+    /// The address group the publication is counted in.
+    pub(crate) address: IpAddr,
+    /// Its place in that count, until a newcomer of the same group takes it
+    /// over ([`Held::give_place`]).
+    pub(crate) place: Mutex<Option<PerIpPermit>>,
     pub(crate) cancel: CancellationToken,
     pub(crate) reason: OnceLock<CloseReason>,
 }
@@ -50,6 +56,11 @@ impl Held {
     pub(crate) fn end(&self, reason: CloseReason) {
         let _ = self.reason.set(reason);
         self.cancel.cancel();
+    }
+
+    /// Its place among its address's publications, once.
+    pub(crate) fn give_place(&self) -> Option<PerIpPermit> {
+        self.place.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     pub(crate) fn snapshot(&self) -> PublisherSnapshot {
@@ -71,7 +82,6 @@ pub struct PublishLease {
     pub(crate) slot: Arc<Slot>,
     pub(crate) stream: Arc<Stream>,
     pub(crate) sink: ProducerSink,
-    pub(crate) _permit: PerIpPermit,
 }
 
 impl std::fmt::Debug for PublishLease {

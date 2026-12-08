@@ -1361,7 +1361,8 @@ colours it as a running source (`tests/web_ui_states.rs` holds the pages to
 the core's list of states).
 
 **Bounds.** `IngestConfig::max_publishers` (64) over every protocol,
-`max_per_address` (16) by the `PerIpLimit` of every listener, `max_streams` of
+`max_per_address` (16) by the `PerIpLimit` of every listener (a newcomer that
+replaces a publisher of its own address takes its place over), `max_streams` of
 the hub for a stream a client makes, `max_sources_per_stream` for the source
 it adds; a name is checked before any of it. A name a client chose is 1 to
 128 characters of `A-Z a-z 0-9 _ . -`, never begins with a dot (`.`, `..`,
