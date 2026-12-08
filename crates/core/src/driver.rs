@@ -225,11 +225,13 @@ pub trait SourceFactory: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct Drivers {
     by_scheme: HashMap<String, Arc<dyn SourceFactory>>,
+    /// Where a stream can be pushed to, by scheme ([`crate::push`]).
+    pushes: HashMap<String, Arc<dyn crate::push::PushDriver>>,
 }
 
 impl Default for Drivers {
     fn default() -> Self {
-        let mut drivers = Self { by_scheme: HashMap::new() };
+        let mut drivers = Self { by_scheme: HashMap::new(), pushes: HashMap::new() };
         drivers.register(Arc::new(LocalFactory));
         drivers.register(Arc::new(crate::publisher::PublisherFactory));
         drivers
@@ -247,6 +249,18 @@ impl Drivers {
         for scheme in factory.schemes() {
             self.by_scheme.insert(scheme.to_ascii_lowercase(), factory.clone());
         }
+    }
+
+    /// Registers a push driver for its schemes, replacing any earlier one.
+    pub fn register_push(&mut self, driver: Arc<dyn crate::push::PushDriver>) {
+        for scheme in driver.schemes() {
+            self.pushes.insert(scheme.to_ascii_lowercase(), driver.clone());
+        }
+    }
+
+    /// The driver that pushes to destinations of `scheme`.
+    pub(crate) fn push_driver(&self, scheme: &str) -> Option<Arc<dyn crate::push::PushDriver>> {
+        self.pushes.get(scheme).cloned()
     }
 
     /// Every scheme a factory is registered for, sorted (`GET /api/schemes`).

@@ -1371,6 +1371,43 @@ the server's own transcoders (a path with a slash, which the rule refuses,
 could never be mistaken for one either). What a `PathResolver` returns is
 checked the same way.
 
+## Pushes: a stream published to a destination (`crates/core/src/{push,push_registry,push_task,secrets}.rs`, M6 F10 CLI1, D87)
+
+The other direction of ingest: oxrtc dials a destination and writes a stream
+into it. As with sources, the core knows no protocol: a protocol crate
+registers a `PushDriver` per scheme (`Drivers::register_push`, beside its
+`SourceFactory`), and RTMP (F10) and the forwarding of F25 share one registry.
+
+| File | What it holds |
+|---|---|
+| `push.rs` | `PushDriver` (`schemes`, `check` with no I/O, `run` one connection), `PushSession` (`connected`, `subscribe`, `sent`, `cancelled`), `PushError`, `PushRefusal`, `PushLimits`, `PushSnapshot` |
+| `push_registry.rs` | `Hub::add_push` / `remove_push` / `find_pushes` / `pushes` |
+| `push_task.rs` | one task a push: run, say how it ended, wait, run again |
+| `secrets.rs` | what an RTMP address hides in every listing, log and error, and `scrub` |
+
+**A push is a consumer.** A driver connects to its destination, calls
+`connected`, then `subscribe`s: from then the push is listed in the stream's
+consumers (its protocol, the peer, the redacted URL), counts in
+`max_consumers_per_stream`, holds the demand on the sources and draws from the
+output memory budget. A destination that is down holds nothing, so an
+on-demand camera is not kept open for it.
+
+**It follows its stream's name.** Replacing the sources (`Hub::upsert`)
+changes nothing for it. Removing the stream stops its run (the driver has
+`PushLimits::goodbye`, 2 s, to say goodbye) and ends a push added while the
+server runs; one the configuration declares (`PushOrigin::Configured`) waits
+for the name, which `Hub::upsert` announces on a watch channel, so a declared
+push may also be added before its stream exists.
+
+**Retries** are `retry.rs`'s with their own ceiling: 500 ms doubling to 30 s
+with jitter; refused credentials 30 s to 10 min; a refused publication, or a
+stream the destination cannot take, 5 s to 1 min; a run the destination took
+for 10 s (`healthy_after`) starts them over.
+
+**Bounds.** 8 pushes of one stream and 64 in all (`PushLimits`); the same
+destination for the same stream twice is one push; a destination is a
+`SourceSpec` (4096 bytes, no control character).
+
 ## Processes
 
 One process. FFmpeg runs as child processes only when a transcode or a still

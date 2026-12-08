@@ -51,6 +51,9 @@ pub struct ConsumerTag {
     /// A consumer whose peer has not been heard from may be let go by a full
     /// stream ([`Self::until_heard`]).
     pub unheard: Option<Unheard>,
+    /// For a consumer this server sends to (a push): the protocol and the
+    /// destination's redacted URL ([`Self::with_destination`]).
+    pub destination: Option<(String, String)>,
 }
 
 /// Where a new consumer's media starts.
@@ -121,7 +124,15 @@ impl ConsumerTag {
             feeds_transcode: false,
             evictable: false,
             unheard: None,
+            destination: None,
         }
+    }
+
+    /// The same, a consumer this server pushes to `destination` over
+    /// `protocol`, listed with both (the URL redacted).
+    pub fn with_destination(mut self, protocol: &str, destination: &SourceSpec) -> Self {
+        self.destination = Some((protocol.to_owned(), destination.redacted()));
+        self
     }
 
     /// The same, a consumer that ends on [`crate::Subscription::eviction`] and whose place a full stream may give
@@ -488,6 +499,8 @@ impl Stream {
                 bytes: c.stats.bytes.load(Ordering::Relaxed),
                 dropped: c.stats.dropped.load(Ordering::Relaxed),
                 talk: c.talk.as_ref().map(|t| t.snapshot()),
+                protocol: c.tag.destination.as_ref().map(|(protocol, _)| protocol.clone()),
+                url: c.tag.destination.as_ref().map(|(_, url)| url.clone()),
             })
             .collect();
         // A derived stream's source and readers are this stream's to show;

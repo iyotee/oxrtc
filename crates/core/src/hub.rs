@@ -36,6 +36,11 @@ pub struct Hub {
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
+    /// The outbound pushes ([`crate::push`]).
+    pub(crate) pushers: crate::push_registry::Pushers,
+    /// Counts the streams made, so that a push waiting for its stream hears
+    /// of it.
+    appeared: tokio::sync::watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -64,6 +69,8 @@ impl Hub {
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
+            pushers: crate::push_registry::Pushers::default(),
+            appeared: tokio::sync::watch::Sender::new(0),
         })
     }
 
@@ -98,6 +105,11 @@ impl Hub {
     /// The hub itself, as its streams and drivers hold it.
     pub(crate) fn me(&self) -> Weak<Hub> {
         self.me.clone()
+    }
+
+    /// Changes each time a stream is made.
+    pub(crate) fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.appeared.subscribe()
     }
 
     /// The factories its sources are built with.
@@ -204,6 +216,8 @@ impl Hub {
         let Some(existing) = existing else {
             let stream = Stream::new(name.to_owned(), sources, self.limits.clone(), self.me.clone());
             streams.insert(name.to_owned(), stream.clone());
+            drop(streams);
+            self.appeared.send_modify(|made| *made = made.wrapping_add(1));
             return Ok(stream);
         };
         // Still under the write lock: another upsert of this name reads the
@@ -260,8 +274,9 @@ impl Hub {
         self.read().is_empty()
     }
 
-    /// Closes every stream.
+    /// Stops every push and closes every stream.
     pub fn shutdown(&self) {
+        self.pushers.clear();
         let streams = std::mem::take(&mut *self.write());
         for stream in streams.values() {
             stream.close();
