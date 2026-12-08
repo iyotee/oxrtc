@@ -6885,3 +6885,47 @@ the one before.
 
 Changes if: a camera or service needs RTMPE, or one is found that does not read
 a compressed header.
+
+## D87 - Outbound pushes: one supervised registry, a consumer once its destination takes it, listed and stoppable, its key hidden (2026-12-08)
+
+F10 CLI1: the registry, `publish:` and the routes. No protocol takes a push yet;
+the RTMP pusher registers against it.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, destinations on
+loopback that close, refuse or take):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Declared in | `publish:`, applied 1 s after start; `POST /api/streams?src=&dst=` | `forward:` of a path (RTSP, RTMP, SRT, MoQ, WHIP) |
+| A destination that closes each connection | dialled again every 5 s (4 in 20 s), no log line | dialled again every 5.0 s (5 in 22 s), logged each time |
+| Camera down when the push starts | **given up for good**: no dial to the destination, none either in the 30 s after the camera came back (it answered a probe) | not measured (a path with no publisher has nothing to forward) |
+| Listed | as a consumer of the stream, only while it sends; `url` holds the stream key | `/v3/paths/forward-dests/list`: state, `lastError`, bytes; `conf.dest` holds the key |
+| Stop one | no (restart) | by changing the path's configuration |
+| The key in the log | not seen | written every 5 s when it is part of the path (hidden in its `#key` form) |
+| A scheme nothing pushes to | `500 streams: unsupported scheme: <the whole URL>` | refused with the configuration |
+| Bound on pushes | none found | none found |
+
+**Decision.**
+
+1. *One registry in the core, a driver per scheme*, as sources have factories:
+   RTMP now, the forwarding of F25 later, each with the same retries, listing,
+   limits and redaction.
+2. *The destination first, the media then.* A push subscribes once its
+   destination has taken it, so a destination that is down does not hold an
+   on-demand camera open, and a camera that is down is retried: go2rtc asks the
+   camera first and drops the push for good when it fails.
+3. *Retries that follow the answer*: 500 ms doubling to 30 s with jitter;
+   refused credentials 30 s to 10 min; a refused publication 5 s to 1 min. A
+   fixed 5 s, as both references have, asks an account with a bad key 17,280
+   times a day.
+4. *go2rtc's route and statuses*, plus `GET` and `DELETE /api/publish`; an
+   unknown scheme is `400` and said when the file is loaded. A push added by
+   the API ends with its stream and is not written to the file; a declared one
+   waits for its stream's name.
+5. *The stream key is hidden everywhere* it can be shown, a message that
+   repeats it on its own included. Both references print it.
+6. *Bounds*: 8 a stream, 64 in all (`publish.max_per_stream`,
+   `publish.max_total`), and each push being sent counts as a consumer.
+
+Changes if: a service needs another cadence than the three schedules, or
+operators need pushes added by the API to survive a restart.

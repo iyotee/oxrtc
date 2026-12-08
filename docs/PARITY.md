@@ -116,7 +116,7 @@ it; reopened on the first request).
 
 | Feature | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
-| Publish a stream to RTMP/RTMPS services (YouTube, Twitch, Telegram) | yes | through FFmpeg hooks | no | M6 |
+| Publish a stream to RTMP/RTMPS services (YouTube, Twitch, Telegram) | yes (`publish:`, `POST /api/streams`) | yes (`forward:`) | partial: `publish:`, go2rtc's route, `GET`/`DELETE /api/publish`, retries, limits and hidden keys (D87); the RTMP pusher itself is not in yet | M6 |
 | Forward a stream to another server (RTSP, RTMP, SRT, WebRTC) | RTMP | yes | no | M7 |
 | Play a file or a live stream on a camera's speaker (`POST /api/streams?dst=&src=`) | yes | no | no | M6 |
 | Two-way audio from the browser's microphone | yes (WebRTC) | no | no | M6 |
@@ -141,7 +141,7 @@ it; reopened on the first request).
 | Surface | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | `GET /api`, `/api/streams` (GET, PUT, DELETE), `/api/preload`, `/api/frame.jpeg`, `POST /api/webrtc` | yes | - | done | - |
-| `/api/streams` `PATCH` and `POST` (`src`/`dst`), `/api/streams.dot`, `/api/schemes` | yes | - | yes, `POST` answering `501` until F10 and F12 (F7, D48) | M5 |
+| `/api/streams` `PATCH` and `POST` (`src`/`dst`), `/api/streams.dot`, `/api/schemes` | yes | - | yes; `POST` pushes a stream (D87, no protocol takes a push yet) and answers `501` for a source played into a stream until F12 (F7, D48) | M5 |
 | `/api/config` (GET, POST, PATCH), `/api/restart`, `/api/exit`, `/api/log` | yes | - | yes, each off until the file allows it (`api.allow_*`); restart in process, on Windows too, back on the configuration that ran when the file's cannot start (go2rtc goes on without the listener it cannot bind); exit answered first; refused to a page of another site (go2rtc and MediaMTX take its form: measured) (F7, F7 review, D48) | M5 |
 | A viewer's `src` that is a source (go2rtc's `GetOrPatch`: `/api/ws`, `frame.jpeg`, `stream.mp4`) | yes | no | yes, under `api.allow_stream_changes`; an `rtsp://` link to an own stream only on the own RTSP port, a named stream already reading the source left as it is (F7 review, D48) | M5 |
 | `/api/ws` (WebRTC, MSE, HLS, MJPEG over one WebSocket) | yes | - | yes: WebRTC (F2, D39), MSE (F3, D40), MJPEG (F5, D46), HLS (F6, D47), `mp4`'s keyframes as files (M5 D2, D42 as amended): go2rtc's player in `mode=mp4` (its one unbound call bound) showed oxrtc's first picture as soon as go2rtc 1.9.15's (615 +/- 190 ms against 662 +/- 203, four passes A B B A, D2 review) | M5 |
