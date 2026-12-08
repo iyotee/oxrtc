@@ -78,6 +78,11 @@ over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
 the RTSP server both ("RTSP tunnels" below; neither uses it yet: F13T2, F13T3).
 
+`crates/flv` (`oxrtc-flv`, F10, FMT1) is an eighth: FLV, the format RTMP
+messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
+RTMP crate and the API are to use it, so that one place knows the format ("FLV
+and RTMP" below).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
@@ -1231,6 +1236,32 @@ MediaMTX ones `#[ignore]`: CI has none). `crates/api`'s
 `/api/ws` keeps tokio-tungstenite: it is a socket of its own behind hyper's
 upgrade, where the tunnel is a byte stream under retina or the RTSP server
 (D82).
+
+## FLV and RTMP (F10)
+
+FLV is what both of RTMP's media messages and HTTP-FLV carry (an RTMP message
+of type 8, 9 or 18 is the body of an FLV tag), so it is a format crate of its
+own, `crates/flv`, which the protocol crate of RTMP and the API are to use.
+What exists is the first of F10's steps, the values both are described with
+(nothing reads the network yet):
+
+| Part of `crates/flv` | What it owns |
+|---|---|
+| `amf/mod.rs` | `read_items` (a message or a script tag as a list of values), `read_amf3_message` (RTMP types 17 and 15), `Limits` |
+| `amf/value.rs` | `AmfValue`: where AMF3 has a type AMF0 has too, both read as one variant |
+| `amf/amf0.rs`, `amf/amf3.rs` | the two readers (AMF3 behind AMF0's switch marker `0x11`, with reference tables of its own for each switch) |
+| `amf/decoder.rs`, `amf/cursor.rs` | the bounds and the reference tables of containers |
+| `amf/write.rs` | the AMF0 writer, for commands and `onMetaData`; AMF3 is never written |
+| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/amf_values.rs` and its proptest twin (`fuzzing_tests.rs`) |
+
+What a message may hold (`Limits::default`, each reached by a test in
+`amf/tests/bounds.rs`): nesting 8 deep, 1,024 members a container, 64 KiB a
+string (a long string up to the caller's cap), 4,096 values a message, 1,024
+entries a reference table, and 256 KiB of text repeated by references. A
+reference is charged as the value it repeats, depth included, and one to a
+container still being read is refused. A declared length or count is checked
+against the bytes left before anything is allocated. An error names the byte,
+never a value.
 
 ## The documents and their tests (M5 F9)
 
