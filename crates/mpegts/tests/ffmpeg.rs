@@ -77,12 +77,9 @@ async fn check(dir: &Path, name: &str, media: &[&Media], codecs: &[&str]) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ffmpeg_reads_h264_with_aac_and_h265_with_opus() {
-    let Some(ff) = ffmpeg() else {
-        eprintln!("ffmpeg not found: skipped");
-        return;
-    };
+    // `ffmpeg` and `ffprobe` say why they are skipped.
+    let Some(ff) = ffmpeg() else { return };
     if ffprobe().is_none() {
-        eprintln!("ffprobe not found: skipped");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
