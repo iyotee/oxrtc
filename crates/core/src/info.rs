@@ -164,6 +164,10 @@ pub struct ConsumerSnapshot {
     pub dropped: u64,
     /// For a talk line (kind `talk/<origin>`, [`crate::talk`]), what it is.
     pub talk: Option<TalkSnapshot>,
+    /// For a consumer the server pushes to ([`crate::push`]): the protocol.
+    pub protocol: Option<String>,
+    /// And the destination, redacted.
+    pub url: Option<String>,
 }
 
 /// Where a talk line stands.
