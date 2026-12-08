@@ -209,6 +209,23 @@ configuration file names what it may do.
 
 ## The bench (the other half of the goal)
 
+Families H, M, J and O (HLS, MSE and MP4, Motion JPEG and stills, the process itself),
+2026-12-08, against go2rtc 1.9.15 and, where it serves the format, MediaMTX 1.21.3, six
+repetitions A B B A ([BENCHMARKS.md](BENCHMARKS.md), the session): **146 rows, 27 won,
+66 tied, 0 tied behind, 4 lost, 49 without verdict** (information rows, and the MPEG-TS
+HLS rows, where neither other server gave a picture). Lost, go2rtc / oxrtc / MediaMTX:
+
+| Scenario | Row | go2rtc / oxrtc / MediaMTX | Class |
+|---|---|---|---|
+| H02 | cold first picture, P95 of 20 readers (ms) | 1200 +/- 91 / 1404 +/- 100 / 2262 +/- 48 | lost (go2rtc); hls.js's Low-Latency start waits for more parts of the open segment than go2rtc's playlist asks it to (D47, the part target) |
+| J01 | server tree RSS with 1, 5 and 10 readers (MiB) | 68.1, 69.2, 70.9 / 75.0, 78.4, 77.2 / no such output | lost (go2rtc), 3 rows; oxrtc's FFmpeg keeps the cached pictures it starts from (D11), which gives the first picture 1.8 s sooner |
+
+Ties where oxrtc's mean is the worse one, inside the noise: H01 first picture of
+Low-Latency fMP4 (1281 against 1037 ms), H02 mean and slowest first picture, M01 and M03
+cold starts with FLAC made from A-law, M01 frames dropped with Opus (5.8 against 2.2),
+J02's picture age (D60), O03's CPU (85 against 81 % of a core), M02's cold start and several
+latency and CPU rows within 1 or 2 ms and 1 or 2 % of a core.
+
 Scoreboard of the full bench of 2026-11-24 to 2026-11-30 (round 2;
 go2rtc 1.9.15, oxrtc 0.2.0 at `7ccd91f`, MediaMTX 1.21.3, six repetitions A B B A,
 oxrtc in its default mode, every transcode held to the same bitrate, the owner's NVR stopped):

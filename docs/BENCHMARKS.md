@@ -125,7 +125,7 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | J02 | 1 H.264, held by a preload | 20 frame.jpeg requests from a page | time to the picture and the picture's age by frame code (speed weighed against freshness); `start=next` (D60) an information variant; go2rtc and oxrtc |
 | O01 | 1 | - | start-up to a 200 on the API and to the first RTSP DESCRIBE answered (5 starts); the binary's size |
 | O02 | 0, 10 and 100 configured streams | none | resident memory of the idle tree (and threads, handles) |
-| O03 | 1 H.264 (the substream) | 1,000 RTSP readers over TCP | server tree CPU and RSS, RTP packets delivered, lost (gaps in the sequence numbers), readers short, readers that could not play |
+| O03 | 1 H.264 (the substream) | 1,000 RTSP readers over TCP | server tree CPU and RSS, pictures delivered in one window for all readers, RTP packets lost (gaps in the sequence numbers), readers short, readers that could not play |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264
@@ -276,6 +276,36 @@ addresses are ordinary consumers to every one of the three servers, and only the
 configured limits and authentication bound them. These are single runs, so the rows say
 what happened, not how often.
 
+## Session of 2026-12-07 and 2026-12-08 (families H, M, J, O)
+
+go2rtc 1.9.15, MediaMTX 1.21.3 where it serves the format, and oxrtc 0.3.0 built with
+MSVC in release (`main` at `91e1220`; O01 and O03, the J01 rerun and one M01
+repetition at `dc47021`, which adds D83's two keys, among other changes) on the owner's Windows PC, synthetic
+cameras, one server at a time, A B B A, six repetitions, each block holding the lanes'
+bench lock. The owner's NVR and browser ran during the night; the two runs a lock
+handover made suspect were set aside and measured again. The session folders are
+`fam-r3` and `fam-r4` (`bench/results/`, not tracked).
+
+| Family | Result |
+|---|---|
+| H01 (HLS in a player, hls.js in Edge) | Low-Latency fMP4: oxrtc 497 +/- 117 ms behind the camera (P95 516), go2rtc 922 +/- 292 (1036), MediaMTX 2303 (2512): won; first picture a tie (1281 / go2rtc 1037 / 2260); server RSS 18.0 against 21.9 and 47.5 MiB: won. MPEG-TS: no verdict, go2rtc's segments are refused by hls.js (`fragParsingError`, 6 of 6 runs) and MediaMTX has no such variant; oxrtc 445 ms behind, first picture 226 ms. DASH (oxrtc only): 1956 ms behind, first picture 1646 ms |
+| H02 (cold first picture, 20 readers) | mean 963 / go2rtc 776 / MediaMTX 1854 ms: a tie, oxrtc behind in the mean; **P95 lost**: 1404 +/- 100 against 1200 +/- 91 ms. Cause: hls.js starts a Low-Latency playlist only once the open segment holds PART-HOLD-BACK (two part targets and more) of parts, about 0.3 s after the keyframe with oxrtc's parts and 0.1 s with go2rtc's; shorter parts are the question left open by HLS1C (D47) |
+| H03 (100 HLS readers) | all served by all three; CPU 12.9 against 37.2 and 19.6 % of a core, RSS 22.0 against 115.8 and 59.0 MiB: won (before D81 the memory row was lost) |
+| M01 (MSE, go2rtc's player) | no row lost or tied behind: joining a running stream won for three of four codec cases (190 to 200 ms against 750 to 910), RSS won in all four (16 to 18 against 22 to 32 MiB), cold first picture and latency ties. MediaMTX has no MSE |
+| M02 (`stream.mp4`) | join 451 against 1500 ms and RSS 15.5 against 21.7 MiB won; cold first picture and latency ties |
+| M03 (MSE cold starts, twenty cameras a run) | every row a tie: H.264 with FLAC made from A-law 741 +/- 88 ms against 659 +/- 67 (P95 1165 / 1118), with Opus 581 against 589 (P95 1000 / 1048); no reader without a picture. oxrtc is behind in the FLAC mean, inside the noise, so the MSE sound start was not changed |
+| J01 (`stream.mjpeg`) | first picture won at 1, 5 and 10 readers and in an `<img>` (about 0.9 against 2.7 s); pictures a second, CPU and the `<img>`'s latency ties; **tree RSS lost** at 1, 5 and 10 readers: 75.0 / 78.4 / 77.2 against 68.1 / 69.2 / 70.9 MiB. Cause: oxrtc's FFmpeg does not use go2rtc's `-fflags nobuffer` (D11), so it keeps the cached group of pictures it is sent at the join instead of throwing it away and waiting for the next keyframe; the same command with `nobuffer` takes go2rtc's memory to the tenth of a MiB (46.4 MiB resident and 57.6 private against 62.8 and 74.2, three starts each). That is the price of the first picture 1.8 s sooner |
+| J02 (`frame.jpeg`) | time to the picture 78 against 785 ms: won; the picture's age a tie with oxrtc behind in the mean (605 +/- 71 against 282 +/- 409 ms): oxrtc answers from the cached keyframe by default and go2rtc waits for the next one (D60; with `start=next`, oxrtc's picture is 94 ms old after 570 ms) |
+| O01 (start-up) | 95 against 166 and 183 ms to the API, 107 against 172 and 192 ms to the first `DESCRIBE`: won. Binary 17.1 against 20.6 and 54.7 MiB (information) |
+| O02 (idle RSS) | 13.9 / 14.0 / 14.5 MiB with 0, 10 and 100 streams, go2rtc 17.5 / 17.8 / 20.0, MediaMTX 27.2 / 28.9 / 32.4: won |
+| O03 (1000 RTSP readers) | all 1000 played by all three, no packet lost, the same pictures delivered; RSS 51.6 against 92.6 and 155.8 MiB won; CPU a tie (85 / 81 / 95 % of a core, oxrtc / go2rtc / MediaMTX). oxrtc needs `rtsp.max_connections` raised (D83): its default total is 256 |
+
+Two rates this session first read were artefacts of the bench and are not rows any more:
+a Motion JPEG reader's pictures a second held the pictures a server sends at the join
+(25.5 a second of a camera that makes 25), and O03's packets delivered held that burst,
+the extra seconds of the readers that connected first and each server's own way of
+packetising. Both are counted in one window now, and both are ties.
+
 ## The rule (D29, 2026-11-17)
 
 **Better than go2rtc and MediaMTX on every row.** A domain is claimed in the
@@ -351,7 +381,7 @@ The family scenarios (a scenario file with `family: {kind: ...}`, driven by
 | J02 | `frame.jpeg` twenty times on a held camera: the time and the picture's age by its frame code; oxrtc's `start=next` as a second variant |
 | O01 | five starts: to a 200 of the API and to the first RTSP DESCRIBE answered; the binary's size as information |
 | O02 | the resident memory of an idle server with 0, 10 and 100 configured streams |
-| O03 | a thousand RTSP readers of one stream for 30 s: CPU, RSS, packets delivered and lost, readers that could not play |
+| O03 | a thousand RTSP readers of one stream for 30 s: CPU, RSS, pictures delivered in one window for all readers (packets are not comparable: each server packetises as it likes), packets lost, readers that could not play |
 
 MediaMTX has no MSE, no progressive MP4 of a live stream, no Motion JPEG
 output and no snapshot route: M, J rows have go2rtc and oxrtc only.
