@@ -4,8 +4,8 @@
 //! [`crate::push::PushLimits::retry_max`]: a quick first retry, then doubling
 //! with jitter; refused credentials on the authentication backoff; a refused
 //! publication, and a stream the destination cannot take, on the declined one.
-//! A run the destination took for [`crate::Limits::healthy_after`] starts them
-//! over. go2rtc 1.9.15 starts a push again every 5 s whatever the destination
+//! A run that sent media to a destination that held it for
+//! [`crate::Limits::healthy_after`] starts them over. go2rtc 1.9.15 starts a push again every 5 s whatever the destination
 //! answered, and gives it up for good when its stream gives it no media (D87).
 
 use std::sync::atomic::Ordering;
@@ -53,7 +53,7 @@ async fn stream_of(hub: &Weak<Hub>, appeared: &mut watch::Receiver<u64>, entry: 
 }
 
 /// One run of the driver, and how long the destination had taken it when it
-/// ended. A push that is stopped, or whose stream is removed, gives the driver
+/// ended, if media was sent to it. A push that is stopped, or whose stream is removed, gives the driver
 /// the goodbye time and has no error.
 async fn run(entry: &PushEntry, stream: Arc<Stream>, goodbye: Duration) -> (Option<PushError>, Option<Duration>) {
     let cancel = entry.cancel.child_token();
@@ -66,6 +66,7 @@ async fn run(entry: &PushEntry, stream: Arc<Stream>, goodbye: Duration) -> (Opti
         status: entry.status.clone(),
         cancel: cancel.clone(),
     };
+    let sent = entry.status.bytes.load(Ordering::Relaxed);
     let mut running = entry.driver.clone().run(session);
     let ended = tokio::select! {
         biased;
@@ -81,7 +82,8 @@ async fn run(entry: &PushEntry, stream: Arc<Stream>, goodbye: Duration) -> (Opti
             None
         }
     };
-    let taken = entry.status.lock().since.map(|since| since.elapsed());
+    let delivered = entry.status.bytes.load(Ordering::Relaxed) > sent;
+    let taken = entry.status.lock().since.filter(|_| delivered).map(|since| since.elapsed());
     (error, taken)
 }
 

@@ -1424,8 +1424,10 @@ push may also be added before its stream exists.
 
 **Retries** are `retry.rs`'s with their own ceiling: 500 ms doubling to 30 s
 with jitter; refused credentials 30 s to 10 min; a refused publication, or a
-stream the destination cannot take, 5 s to 1 min; a run the destination took
-for 10 s (`healthy_after`) starts them over.
+stream the destination cannot take, 5 s to 1 min; a run that sent media to a
+destination that held it for 10 s (`healthy_after`) starts them over. A stream
+that gives no media (its camera is down) ends the run with that reason, which
+stays listed until media is sent again.
 
 **Bounds.** 8 pushes of one stream and 64 in all (`PushLimits`); the same
 destination for the same stream twice is one push; a destination is a

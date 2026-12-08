@@ -19,7 +19,7 @@
 //! the server runs; one the configuration declares waits for the name to come
 //! back ([`PushOrigin`]).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -234,6 +234,8 @@ pub(crate) struct Progress {
 pub(crate) struct PushStatus {
     progress: Mutex<Progress>,
     pub(crate) bytes: AtomicU64,
+    /// Taken by its destination, nothing sent yet.
+    silent: AtomicBool,
 }
 
 impl PushStatus {
@@ -247,6 +249,7 @@ impl PushStatus {
                 restarts: 0,
             }),
             bytes: AtomicU64::new(0),
+            silent: AtomicBool::new(false),
         })
     }
 
@@ -299,18 +302,22 @@ impl PushSession {
     }
 
     /// The destination took the publication: the push is listed as sending,
-    /// its uptime running, and its last error is forgotten.
+    /// its uptime running. Its last error stays until media is sent: a stream
+    /// that gives none is not forgotten by a destination that answers.
     pub fn connected(&self, remote: Option<&str>) {
         let mut progress = self.status.lock();
         progress.state = PushState::Sending;
         progress.since = Some(Instant::now());
         progress.remote = remote.map(str::to_owned);
-        progress.error = None;
+        self.status.silent.store(true, Ordering::Relaxed);
     }
 
     /// `bytes` more were written to the destination.
     pub fn sent(&self, bytes: u64) {
         self.status.bytes.fetch_add(bytes, Ordering::Relaxed);
+        if bytes > 0 && self.status.silent.swap(false, Ordering::Relaxed) {
+            self.status.lock().error = None;
+        }
     }
 
     /// Reads the stream: from now to the drop of the subscription the push is

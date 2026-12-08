@@ -210,6 +210,28 @@ async fn a_destination_that_is_down_is_retried_quickly_then_every_30_s_and_never
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_camera_down_when_the_push_starts_is_pushed_once_it_is_back() {
+    let r = rig(|_| {});
+    r.camera.set_down(true);
+    r.hub.upsert("cam", &["fake:cam"]).unwrap();
+    r.hub.add_push("cam", "to://a/live/k", PushOrigin::Api).unwrap();
+    settle(300 * SECOND).await;
+    let runs = r.destination.runs("a").len();
+    assert!(runs > 5, "tried again and again: {runs}");
+    assert!(runs < 40, "a destination is not dialled in a loop for a camera that is down: {runs}");
+    let push = one(&r.hub);
+    assert_eq!(push.bytes, 0);
+    let why = push.error.unwrap();
+    assert!(why.starts_with("no media from the stream"), "kept while the next run waits for media: {why}");
+
+    r.camera.set_down(false);
+    settle(120 * SECOND).await;
+    let push = one(&r.hub);
+    assert_eq!((push.state, push.error), (PushState::Sending, None));
+    assert!(push.bytes > 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refusal_and_bad_credentials_wait_on_the_slow_schedules_and_say_why_without_the_key() {
     let r = rig(|_| {});
     r.hub.upsert("cam", &["fake:cam"]).unwrap();
