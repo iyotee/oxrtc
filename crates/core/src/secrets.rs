@@ -5,7 +5,8 @@
 //! holds its only credential in the **path**. So in every RTMP URL (`rtmp`,
 //! `rtmps`, `rtmpx` and FFmpeg's other `rtmp*`) what follows the application,
 //! query included, is hidden; an address of one segment hides it, since
-//! nothing says whether it is the application or the key.
+//! nothing says whether it is the application or the key. A mistyped one that
+//! no `//` follows (`rtmp:/host/app/<key>`) is hidden whole.
 //!
 //! Over-redaction is accepted, as in [`crate::spec::redact`], which applies
 //! these rules after its own.
@@ -56,6 +57,40 @@ fn rtmp_urls(text: &str, within: Within) -> Vec<Range<usize>> {
     found
 }
 
+/// The schemes of RTMP and its variants, as FFmpeg names them.
+const RTMP_SCHEMES: [&str; 7] = ["rtmp", "rtmps", "rtmpx", "rtmpe", "rtmpt", "rtmpte", "rtmpts"];
+
+/// What follows the colon of each RTMP scheme that no `//` follows: an address
+/// mistyped, whose key is somewhere in it. A host named `rtmp` (after a `/` or
+/// an `@`), a path (`rtmp::Error`) and a word in a sentence are left alone.
+fn rtmp_mistyped(text: &str, within: Within) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (colon, _) in text.match_indices(':') {
+        let before = text.get(..colon).unwrap_or_default();
+        let scheme = RTMP_SCHEMES.iter().find(|scheme| {
+            let Some(at) = before.len().checked_sub(scheme.len()) else { return false };
+            before.get(at..).is_some_and(|end| end.eq_ignore_ascii_case(scheme))
+                && !before
+                    .get(..at)
+                    .and_then(|head| head.chars().next_back())
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.' | '_' | '/' | '@'))
+        });
+        let from = colon + 1;
+        if scheme.is_none() || found.last().is_some_and(|last| last.end > from) {
+            continue;
+        }
+        let tail = text.get(from..).unwrap_or_default();
+        let nothing = tail.chars().next().is_none_or(|c| c.is_whitespace() || c == ':' || within.ends_url(c));
+        let end = tail.find(|c| within.ends_url(c)).unwrap_or(tail.len());
+        // Already hidden: redacting twice changes nothing.
+        if nothing || tail.starts_with("//") || tail.get(..end) == Some("***") {
+            continue;
+        }
+        found.push(from..from + end);
+    }
+    found
+}
+
 /// What of one URL (the part after `://`) is the stream key: everything after
 /// the application, or the only segment there is.
 fn key_of(url: &str) -> Option<Range<usize>> {
@@ -97,6 +132,7 @@ pub(crate) fn redact_ambiguous(text: &str, within: Within) -> String {
 
 /// `text` with the stream key of every RTMP URL replaced by `***`.
 pub(crate) fn redact_stream_keys(text: &str, within: Within) -> String {
+    let text = &hide(text, rtmp_mistyped(text, within).into_iter());
     let keys = rtmp_urls(text, within).into_iter().filter_map(|url| {
         let key = key_of(text.get(url.clone()).unwrap_or_default())?;
         Some(url.start + key.start..url.start + key.end)
@@ -148,6 +184,11 @@ pub fn secrets_of(spec: &SourceSpec) -> Vec<String> {
         found.push(key);
         found.extend(key.split(['?', '&', '/']).map(|part| part.rsplit('=').next().unwrap_or(part)));
         found.extend(key.split(['?', '&', '/', ':', '@']));
+    }
+    for address in rtmp_mistyped(base, Within::Spec) {
+        let address = base.get(address).unwrap_or_default();
+        found.push(address);
+        found.extend(address.split(['/', '\\', '?', '&', '=', ':', '@']));
     }
     let query = base.split_once('?').map_or("", |(_, query)| query);
     for (name, value) in query.split('&').filter_map(|pair| pair.split_once('=')).chain(spec.fragments()) {

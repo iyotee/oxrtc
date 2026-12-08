@@ -296,9 +296,40 @@ stream's readers stay (see `PUT`).
 
 ### `POST /api/streams`
 
-go2rtc plays a source into a stream (a sound to a camera's speaker) or pushes
-a stream to a URL (RTMP) with `?src=&dst=`. Neither is served yet: `400`
-without `src` or `dst`, `404` when neither names a stream, then `501`.
+**`api.allow_stream_changes`.** go2rtc's route, `?src=&dst=`. When `dst` names
+a stream, go2rtc plays the source `src` into it (a sound to a camera's
+speaker): `501` here yet. Otherwise the stream `src` is **pushed** to the URL
+`dst` until it is stopped or the stream is removed, started again whenever it
+ends ([ARCHITECTURE.md](ARCHITECTURE.md)). `200` once the push is added, also
+when it was already there (nothing is started twice); the destination is not
+dialled before the answer, so `GET /api/publish` says how it goes. `400`
+without `src` or `dst`, `404` when neither names a stream, and `400` with the
+reason, redacted, for a destination nothing here pushes to, a destination that
+is refused, or a push limit reached (`publish.max_per_stream`,
+`publish.max_total`). A push added here is not written into the file.
+
+**No protocol of this version takes a push yet**: every destination answers
+`400` naming its scheme, until the RTMP pusher (F10) is in.
+
+### `GET /api/publish`
+
+**oxrtc only.** Every push, in the order they were added (go2rtc cannot list
+them): `200 [{"id", "stream", "url", "protocol", "state", "error",
+"remote_addr", "bytes", "uptime_seconds", "restarts", "configured"}]`. `url`
+is the destination with its key hidden; `state` is `waiting` (declared in the
+file, its stream not there), `connecting`, `sending` or `retrying`; `error`
+is why the last run that failed did; `bytes` were written since the push was
+added; `configured` marks one the file declares. A push being sent is also a
+consumer of its stream in `GET /api/streams`, with `protocol` and `url`.
+
+### `DELETE /api/publish`
+
+**oxrtc only, `api.allow_stream_changes`.** `?id=<id>`, or `?src=<stream>&dst=<url>`
+with the URL as it was given or as the listing shows it: stops that push,
+`200`; it says goodbye to its destination and leaves the stream's consumers
+within 2 s of the answer. `404 no such push`; `409` when several pushes of the stream are listed
+as that URL (two keys of one service): name one by `id`; `400` without `id` or
+both `src` and `dst`. One the file declares comes back at the next start.
 
 ### `DELETE /api/streams`
 
@@ -561,7 +592,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 
 | go2rtc route | Here |
 |---|---|
-| `POST /api/streams?dst=` (to a camera, to RTMP) | `501` (M6: two-way audio and pushing) |
+| `POST /api/streams?dst=<stream>` (a source played to a camera) | `501` (M6: two-way audio) |
 | `/api/stream.ts`, `.flv`, `.y4m`, `.ascii` | `404` (M6; `stream.ts` and `stream.y4m` are F14's, in progress) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |

@@ -155,6 +155,7 @@ pub fn router(state: ApiState) -> Router {
                 .delete(crate::streams::delete),
         )
         .route("/api/streams.dot", get(crate::streams::dot))
+        .route("/api/publish", get(crate::publish::list).delete(crate::publish::delete))
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
         .route("/api/restart", post(crate::control::restart))
         .route("/api/exit", post(crate::control::exit))

@@ -124,6 +124,12 @@ struct Consumer {
     medias: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_addr: Option<String>,
+    /// For a push: its protocol and its destination, redacted (go2rtc's
+    /// names).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     /// The `User-Agent` of its request, as go2rtc lists it.
     #[serde(skip_serializing_if = "Option::is_none")]
     user_agent: Option<String>,
@@ -271,6 +277,8 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
                 _ => Vec::new(),
             },
             remote_addr: c.remote.clone(),
+            protocol: c.protocol.clone(),
+            url: c.url.clone(),
             user_agent: c.user_agent.clone(),
             queue: c.class.as_str(),
             frames: c.frames,

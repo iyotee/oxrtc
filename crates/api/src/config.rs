@@ -17,6 +17,7 @@ mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
+mod publish;
 mod rtsp_client;
 mod sources;
 mod talk;
@@ -29,6 +30,7 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use publish::PublishSection;
 pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
@@ -100,6 +102,8 @@ pub struct Config {
     pub webrtc: WebRtcSection,
     /// `streams:`, in file order: name and sources.
     pub streams: Vec<(String, Vec<String>)>,
+    /// `publish:` (go2rtc's): where the streams are pushed (D87).
+    pub publish: PublishSection,
     /// `ffmpeg:`.
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
@@ -487,6 +491,7 @@ impl fmt::Debug for Config {
             .field("rtsp", &self.rtsp)
             .field("webrtc", &self.webrtc)
             .field("streams", &streams)
+            .field("publish", &self.publish)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)

@@ -125,6 +125,18 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("webrtc:\n  ice_servers:\n    - {literal}:\n")).is_empty() {
             keys.insert(format!("webrtc.ice_servers[].{literal}"));
         }
+        // Every key of `publish:` is accepted: the ones that do not name a
+        // stream are the bounds.
+        let (parsed, said) = parse(&format!(
+            "publish:
+  {literal}: 3
+"
+        ))
+        .unwrap();
+        assert!(said.is_empty(), "{literal}: {said:?}");
+        if !parsed.publish.pushes.iter().any(|(name, _)| name == &literal) {
+            keys.insert(format!("publish.{literal}"));
+        }
         // Every key of `ffmpeg:` is accepted: the ones that are not a
         // template are the parser's own.
         let (parsed, said) = parse(&format!("ffmpeg:\n  {literal}:\n")).unwrap();
@@ -137,7 +149,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
 }
 
 /// The rows that stand for any name: a stream, a template.
-const ANY_NAME: [&str; 2] = ["streams.<name>", "ffmpeg.<name>"];
+const ANY_NAME: [&str; 3] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -159,7 +171,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 9, "{sections:?}");
+    assert_eq!(sections.len(), 10, "{sections:?}");
 }
 
 #[test]
@@ -211,6 +223,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_exit", s(&allow.exit)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
+        ("publish.max_per_stream", s(&limits.push.max_per_stream)),
+        ("publish.max_total", s(&limits.push.max_total)),
         ("rtsp.listen", s(&config::DEFAULT_RTSP_LISTEN)),
         ("rtsp.username", None),
         ("rtsp.password", None),
