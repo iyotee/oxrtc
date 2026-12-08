@@ -14,9 +14,10 @@ how to run it and what each piece does.
 - go2rtc - `OXRTC_GO2RTC` (default `../bench-bin/go2rtc-1.9.15/go2rtc.exe`, a copy of the 1.9.15 openIVR pins). It is the
   camera server in every run, and the first contender.
 - Node.js and Playwright for the browser probe. Playwright is not installed by
-  the bench: it is loaded from openIVR's frontend (`OXRTC_PLAYWRIGHT_FROM`,
-  default `../openIVR/frontend/package.json`) and drives
-  the installed Microsoft Edge (`channel: msedge`; `OXRTC_BROWSER_CHANNEL`).
+  the bench: it is loaded from the `package.json` that
+  `OXRTC_PLAYWRIGHT_FROM` names (set it: the default is a folder of the
+  author's machine) and drives the installed Microsoft Edge
+  (`channel: msedge`; `OXRTC_BROWSER_CHANNEL`).
 - Contenders: `OXRTC_BIN` (oxrtc, default `target/release/oxrtc(.exe)`),
   `OXRTC_MEDIAMTX`, `OXRTC_RUST2RTC_GPL`. An absent binary is skipped and the
   skip is written into the session.
@@ -187,7 +188,7 @@ python -m unittest discover -s bench/tests
 no substream, his cameras have none). Nothing identifying is in the repository:
 
 - **Source lines** are read at run time from openIVR's generated config
-  (`OXRTC_OPENIVR_CONFIG`, default `../openIVR/config`: `go2rtc.yaml`, else
+  (the folder `OXRTC_OPENIVR_CONFIG` names: `go2rtc.yaml`, else
   `oxrtc.yaml`), by camera number (`cameras.ids` of the scenario). They live in
   memory; every text the run records goes through `real.scrub()`, which replaces
   each URL, address and credential by `<camera_N>`, and the run's JSON is checked

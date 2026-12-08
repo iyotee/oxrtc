@@ -207,6 +207,46 @@ async fn the_last_viewer_leaving_tears_the_session_down_over_tls() {
     }
 }
 
+/// `rtspx://` is go2rtc's name for TLS that is never checked: it plays the
+/// same self-signed camera, and once connected the request line names `rtsps`
+/// as go2rtc's does. The source says where it is connected.
+#[tokio::test]
+async fn rtspx_plays_a_self_signed_camera_and_says_rtsps_on_the_wire() {
+    let (_, acceptor) = identity(&["camera.example"]);
+    let camera = FakeCamera::start_tls(Script::PlayThenFrames, acceptor).await;
+    let hub = common::hub(vec![]);
+    let url = camera.tls_url("admin:hunter2@", "#timeout=30").replacen("rtsps://", "rtspx://", 1);
+    assert!(url.starts_with("rtspx://"), "{url}");
+    let stream = hub.upsert("cam", &[url]).unwrap();
+    let viewer = demand(&stream);
+    frames(&stream, 2).await;
+    let detail = stream.snapshot().sources[0].detail.clone();
+    viewer.abort();
+    let detail = detail.expect("a playing source says where it is connected");
+    assert_eq!(detail.peer, Some(format!("127.0.0.1:{}", camera.port)));
+    assert_eq!(detail.transport.as_deref(), Some("tcp"));
+    assert!(!format!("{detail:?}").contains("hunter2"), "{detail:?}");
+    let requests = camera.requests();
+    let describe = requests.iter().find(|r| r.starts_with("DESCRIBE ")).expect("a DESCRIBE");
+    assert!(describe.starts_with(&format!("DESCRIBE rtsps://127.0.0.1:{}/cam ", camera.port)), "{describe}");
+    assert!(requests.iter().all(|r| !r.contains("hunter2") && !r.contains("rtspx")), "{requests:?}");
+}
+
+#[tokio::test]
+async fn rtspx_takes_no_verify_and_a_certificate_check_is_for_rtsps() {
+    let hub = common::hub(vec![]);
+    for (source, ok) in [
+        ("rtspx://cam.example/live", true),
+        ("rtspx://cam.example/live#insecure", true),
+        ("rtspx://cam.example:8322/live#timeout=5", true),
+        ("rtspx://cam.example/live#verify", false),
+        ("rtspx://cam.example/live#verify=1", false),
+    ] {
+        let made = hub.upsert("cam", &[source]);
+        assert_eq!(made.is_ok(), ok, "{source}: {:?}", made.err());
+    }
+}
+
 #[tokio::test]
 async fn the_flags_are_checked_when_the_stream_is_created() {
     let hub = common::hub(vec![]);

@@ -212,6 +212,11 @@ impl Slot {
         failed(&self.state.borrow())
     }
 
+    /// What its driver says of its connection, bounded.
+    pub(crate) fn detail(&self) -> Option<crate::info::SourceDetail> {
+        self.driver.detail().map(crate::info::SourceDetail::bounded)
+    }
+
     /// Whether it is a transcode ([`SourceDriver::transcodes`]) still on its
     /// way: no failed attempt.
     pub(crate) fn transcode_starting(&self) -> bool {

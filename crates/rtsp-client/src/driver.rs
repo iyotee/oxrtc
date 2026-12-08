@@ -2,13 +2,14 @@
 //! the core until the camera fails, stalls, or the run is cancelled.
 
 use std::future::Future;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
 use oxrtc_core::{
     BoxFuture, CancellationToken, Codec, Frame, MediaFilter, MediaKind, ProducerSink, PublishError, Refusals,
-    SourceDriver, SourceError, TrackInfo,
+    SourceDetail, SourceDriver, SourceError, TrackInfo,
 };
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
@@ -53,12 +54,29 @@ pub(crate) struct RtspDriver {
     said_unverified: AtomicBool,
     /// What this camera has shown of its TEARDOWN: how long to wait for it.
     stale_wait: StaleWait,
+    /// The camera's address while a session plays (`SourceDriver::detail`).
+    peer: Mutex<Option<SocketAddr>>,
+    /// RTP packets received, the ones its sequence numbers say were lost, and
+    /// the RTCP packets, on the current session.
+    packets: AtomicU64,
+    lost: AtomicU64,
+    rtcp: AtomicU64,
+}
+
+/// Clears what a session said of itself when it ends, however it ends.
+struct Said<'a>(&'a RtspDriver);
+
+impl Drop for Said<'_> {
+    fn drop(&mut self) {
+        *self.0.peer.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
-        let connector =
-            target.tls.then(|| Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout)));
+        let connector = target.tls.then(|| {
+            Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout, target.tls_port))
+        });
         Self {
             target,
             label,
@@ -67,7 +85,20 @@ impl RtspDriver {
             connector,
             said_unverified: AtomicBool::new(false),
             stale_wait: StaleWait::default(),
+            peer: Mutex::new(None),
+            packets: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
+            rtcp: AtomicU64::new(0),
         }
+    }
+
+    /// A session is playing with the camera at `peer`: counted from zero.
+    fn begin(&self, peer: Option<SocketAddr>) -> Said<'_> {
+        self.packets.store(0, Ordering::Relaxed);
+        self.lost.store(0, Ordering::Relaxed);
+        self.rtcp.store(0, Ordering::Relaxed);
+        *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = peer;
+        Said(self)
     }
 
     fn session_options(&self) -> SessionOptions {
@@ -110,7 +141,11 @@ impl RtspDriver {
         {
             // Once per source, not per reconnection: a camera with a
             // certificate of its own would fill the log.
-            warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
+            if self.target.scheme == "rtspx" {
+                warn!(source = %self.label, "rtspx: the certificate is never checked");
+            } else {
+                warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
+            }
         }
         let stale = self.group.stale_sessions();
         let mut shortened = false;
@@ -176,6 +211,7 @@ impl RtspDriver {
 
     async fn session(&self, sink: &ProducerSink) -> Result<(), SourceError> {
         let (mut playing, mut lanes) = self.connect(sink.max_frame_bytes()).await?;
+        let _said = self.begin(playing.peer_addr());
         let mut tracks = tracks_of(playing.streams(), &lanes);
         sink.set_tracks(tracks.clone()).map_err(refused)?;
         debug!(source = %self.label, ?tracks, "RTSP session playing");
@@ -198,8 +234,17 @@ impl RtspDriver {
                     debug!(source = %self.label, error = %e, "RTSP session failed");
                     return Err(classify_error(&e));
                 }
-                Some(Ok(PacketItem::Rtp(packet))) => packet,
-                // Sender reports are retina's to read, for its own timestamps.
+                Some(Ok(PacketItem::Rtp(packet))) => {
+                    self.packets.fetch_add(1, Ordering::Relaxed);
+                    self.lost.fetch_add(u64::from(packet.loss()), Ordering::Relaxed);
+                    packet
+                }
+                // Sender reports are retina's to read, for its own timestamps:
+                // here each packet of the compound is only counted.
+                Some(Ok(PacketItem::Rtcp(compound))) => {
+                    self.rtcp.fetch_add(compound.pkts().fold(0, |count, _| count + 1), Ordering::Relaxed);
+                    continue;
+                }
                 Some(Ok(_)) => continue,
             };
             let Some(index) = lanes.iter().position(|lane| lane.stream == packet.stream_id()) else { continue };
@@ -271,6 +316,22 @@ fn tracks_of(streams: &[Stream], lanes: &[Lane]) -> Vec<TrackInfo> {
 impl SourceDriver for RtspDriver {
     fn stall_timeout(&self) -> Option<std::time::Duration> {
         Some(self.target.stall_timeout)
+    }
+
+    fn detail(&self) -> Option<SourceDetail> {
+        let peer = (*self.peer.lock().unwrap_or_else(PoisonError::into_inner))?;
+        let transport = self.target.transport.name();
+        Some(SourceDetail {
+            peer: Some(peer.to_string()),
+            // go2rtc's word for it: the protocol, then how its media is carried.
+            protocol: Some(format!("rtsp+{transport}")),
+            transport: Some(transport.to_owned()),
+            packets: self.packets.load(Ordering::Relaxed),
+            lost: self.lost.load(Ordering::Relaxed),
+            control_packets: self.rtcp.load(Ordering::Relaxed),
+            // Measured from C2, over UDP.
+            jitter_ms: 0,
+        })
     }
 
     /// A refused attempt is one TCP connection, or one DESCRIBE answered.

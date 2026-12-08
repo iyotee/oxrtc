@@ -4204,7 +4204,7 @@ of a core by default against 31.4 +/- 1.8 with two, RSS 154.0 against 147.1 MiB,
 machine's (on Windows, 16 logical CPUs, the same transcode alternated three times: 77.9 +/- 23.2 % of a
 core by default against 38.2 +/- 1.1 with two, 171.8 against 113.2 MiB, 4.18 +/- 1.22 against 5.88 +/-
 0.39 ms a frame); on a four-core Pi two threads would cost and save about nothing, if an x86 stand-in
-speaks for an ARM board (openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-opt-review.md`).
+speaks for an ARM board (no ARM board was measured).
 
 ## D50 - The web interface: oxrtc's own pages, embedded, behind the API's credential under a strict policy, a player that detects what the browser can do (2026-11-30)
 
@@ -5187,8 +5187,7 @@ key oxrtc's releases do not have yet.
 ## D61 - How the bench reads and judges five rows it had wrong or left open (2026-12-01)
 
 Bench round 2 ended with rows lost, tied behind or without a verdict that
-came from the bench, not from oxrtc (P1 BENCHFIX; the report is openIVR's
-`docs/plans/handoff-2026-11-15/oxrtc-programme/P1-BENCHFIX.md`). The owner's
+came from the bench, not from oxrtc (P1 BENCHFIX). The owner's
 bar (D28, D29): no row lost, none tied behind and none without a verdict
 because of oxrtc. Neither go2rtc nor MediaMTX has a bench; these are this
 repository's rules, and each says what it moved. Every figure below is read
@@ -5350,8 +5349,8 @@ model:
   before any request is sent, and the error says the digest the server presented (public, and what the operator
   needs to pin the new one). No new dependency: the digest is the TLS provider's own SHA-256.
 
-`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, are not done (SOURCES.md says
-so); a source that writes them is read over TCP with no backchannel.
+`#backchannel` (F12) and `#transport` (F13), go2rtc's other two RTSP options, were not read by this
+decision: since D74 they are (`#backchannel=0` and `#transport=tcp` play, what is not done yet is refused).
 
 **3. Home Assistant's mirrored and turned camera (D6 narrowed).** Home Assistant 2026.11.3 sets a camera whose
 orientation the user changed as `ffmpeg:<camera>#video=h264#audio=copy#raw=-vf hflip` (and `-vf vflip`, `-vf
@@ -5832,6 +5831,81 @@ Changes if: F12C2 finds a request shape this record's input check cannot
 express; the AAC-LC and G.726 pipe encoders of F12C4 want the player's PCM in
 another rate (they are asked for it).
 
+## D74 - RTSP client options (`rtspx://`, `#transport`, `#media`, `#backchannel`) and what a source says of itself (2026-12-02)
+
+F13C1, the first step of the RTSP client plan (F13): the names a go2rtc file or a MediaMTX path writes for how a
+camera is read are accepted, and the facts a source knows of its own connection are shown. The owner's rule
+(2026-11-23): where go2rtc or MediaMTX does a thing, oxrtc does it too or better.
+
+**Measured** (2026-12-06, go2rtc 1.9.15 and MediaMTX 1.21.3 on Windows, each the client of a camera that writes
+down every request it gets; 127.0.0.2:554 and 127.0.0.2:322 stand for a URL with no port):
+
+| Source | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| `rtspx://<address>/x` | dials 554, TLS not checked, request line `rtsps://` | no such scheme: nothing is dialled |
+| `rtsps://<address>/x` | dials 554, certificate not checked | dials 322, certificate checked (self-signed refused) |
+| `rtsps://<name>:port/x` | certificate checked (self-signed refused) | not measured |
+| `rtspx://<name>:port/x` | not checked | no such scheme |
+| nothing said | SETUP over TCP; `DESCRIBE` carries `Require: www.onvif.org/ver20/backchannel` | SETUP over UDP, TCP when nothing arrives (`automatic`) |
+| `#media=video`, `#backchannel=0`, `#transport=tcp` | any one of them drops the `Require` header | no fragments |
+| `#transport=udp`; `rtspTransport: tcp` | SETUP `RTP/AVP;unicast` | SETUP `RTP/AVP/TCP;interleaved` |
+| an unknown transport | taken for a WebSocket URL: `unsupported protocol scheme ""` when a viewer asks | does not start |
+| said of a connected source | producer `protocol` `rtsp+tcp`, `remote_addr` | `/v3/paths/static-sources/get/<name>`: `remoteAddr`, `transport`, bytes, RTP and RTCP packet counts, lost, in error, jitter |
+
+**1. `rtspx://`.** go2rtc registers `rtsp`, `rtsps` and `rtspx` (`internal/rtsp/rtsp.go`) and dials them in
+`pkg/tcp/dial.go` (read in the 1.9.15 sources, measured above): no port means 554 for all three, TLS is
+verified against the name for `rtsps` when the host is a name and never when it is an address, and `rtspx`
+is TLS that is never verified; once connected the request line says `rtsps`. oxrtc's `rtspx` is exactly
+that (554 when no port, never checked, the request line `rtsps`), and `#verify` on it is refused (`400`: it
+cannot be honoured), as is `#fingerprint` (D67). MediaMTX has no `rtspx`: its `rtsps://` source verifies
+unless `sourceFingerprint` pins the certificate. **D20 is not reopened**: `rtsps` here still dials 322 with
+no port and checks nothing unless `#verify`, where go2rtc dials 554 and verifies a named host; the owner's
+cameras carry an address and a certificate of their own, and openIVR writes the port. A user who wants
+go2rtc's behaviour of a bare `rtsps://` writes `rtspx://` (554, never checked) or `rtsps://host:554/...#verify`.
+
+**2. `#transport=tcp|udp|multicast|auto|ws://...`.** go2rtc's `transport` fragment (`internal/rtsp`: a
+`ws://` or `wss://` address tunnels RTSP in a WebSocket) and MediaMTX's `rtspTransport`
+(`automatic|udp|multicast|tcp`, `mediamtx.yml:623`, default `automatic`: UDP first, TCP when it does not
+work) are one option here, with MediaMTX's `automatic` accepted as `auto`. The file's `rtsp.client.transport`
+is the default of a source that names none: **`tcp`**, go2rtc's, and what the owner's XM cameras need, so no
+default moves for anyone (MediaMTX's `automatic` is a value the file may choose, F13C3). Only `tcp` plays in
+this step; `udp`, `multicast`, `auto` and `ws://` are well formed and answer `SpecError::Unsupported`
+(`unsupported source option`) naming F13C2, F13C4, F13C3 and F13T2, so a source never plays on another
+transport than the one it names, and each later step flips one on. Any other value is `invalid`, naming the
+choices; a WebSocket address is bounded (the same URL checks as any source) and shown redacted.
+
+**3. `#media=video|audio|video,audio`** is D67's core option (go2rtc's `media` filter): this driver sets up
+only the kinds it names, so the camera is never asked for a track the source does not take.
+
+**4. `#backchannel=0|1`.** go2rtc asks the camera for its speaker by default and a `#backchannel=0` is what
+its files carry for Dahua and Amcrest doorbells that choke on the request; oxrtc never asks for it in this
+client yet, so `0` (and `false`) is accepted and changes nothing and `1` is refused naming F12 (two-way
+audio). Any other value is `invalid`.
+
+**5. What a source says of itself.** `SourceDriver::detail() -> Option<SourceDetail>` in the core: a
+protocol-free record (peer address, protocol name in go2rtc's words, transport name, packets, lost, control
+packets, jitter in ms), polled when a stream is listed, a cheap read of what the run keeps, never I/O. The hub bounds every text
+to 64 characters and replaces control characters (`SourceDetail::bounded`); nothing in it is a URL, so no
+credential can be in it. The RTSP driver fills it from the connected session (retina patch 5:
+`Session::peer_addr`; the packet and loss counters are the sequence-number accounting of the interleaved
+stream, jitter is 0 until UDP measures it, F13C2). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
+`remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost`,
+`rtcp_packets` and `jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
+`remoteAddr`, `transport`, the RTP packets received, lost and in error and the jitter of a static source (table
+above). oxrtc shows them in the one listing a go2rtc client already reads, beside the state, the last error and
+the failure count of a source that is not connected (`bytes` and `rejected` stand for its bytes and packets in
+error). MediaMTX also counts the camera's RTCP packets, and so does oxrtc (`rtcp_packets`,
+2026-12-07: each packet of a compound counted).
+
+**Proof.** go2rtc 1.9.15 as the camera (`#media=video` on a camera with sound is one track,
+`#backchannel=0#transport=tcp` plays, the peer and the counters), the `rtsps` fake camera for `rtspx`, the
+API test of the producer fields, a redaction test over every new field, the `source_spec` fuzz target and its
+proptest twin over the new fragments, and a go2rtc configuration file that writes each spelling loading
+unchanged.
+
+Changes if: F13C2 to F13C4 need the transport name to carry more than one word; a camera needs
+`#backchannel=1` to be honoured (F12).
+
 ## D77 - Raw byte streams as sources: the format is told by confirmed rules, a stream that is not media is named and never echoed, and the head is bounded (2026-12-02)
 
 F14 RAWF1 (`crates/rawfmt`): the one place that says what a byte stream is
@@ -6131,9 +6205,11 @@ before the binding of point 5) and `crates/net/tests/udp_ffmpeg.rs` (FFmpeg
 back by ffprobe; with a stranger's `source` nothing arrives and every datagram
 is counted filtered). In CI a capability the host lacks fails the test
 (`OXRTC_NO_SKIP`); the Debian job containers, whose IPv4-only network has
-IPv6 off on their interface, are started with
-`net.ipv6.conf.*.disable_ipv6=0` so that the IPv6 group and link-local tests
-run there too.
+IPv6 off on their interface, turn it on in their first step (`/proc/sys`,
+with `NET_ADMIN`, without the read-only mount and the AppArmor profile that
+refuse the write) so that the IPv6 group and link-local tests run there too -
+a `--sysctl` of `all` and `default` does it on Docker 26 and not on the
+runners' Docker 28, which sets the interface itself.
 
 Changes if: SRT (F15) needs a connected socket, or forwarding (F25) needs to
 send from the same socket (the listener does not send today, which is the
@@ -6326,7 +6402,8 @@ it keeps the freeze); a camera is found whose stall is not at its keyframes.
 
 ## D79 - A transcode's input queue and decoder flags stay as they are: no lever tried moves FFmpeg's memory after a cut (2026-12-06)
 
-P3 FFMEM. The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
+P3 FFMEM (its measurements were taken on a machine at 100 %: D84 has the quiet ones).
+The question was the memory rows oxrtc loses to go2rtc on B03 and B07, and the
 cause the M4 fix round 1 review measured: from oxrtc's first cut of its 2 s input queue,
 each H.265 to H.264 FFmpeg holds about 14 MiB more for good.
 
@@ -6572,3 +6649,44 @@ references allow. Better: a default installation stays bounded.
 Changes if: a deployment shows the default total refusing real readers (a
 site with more than a hundred cameras recorded and watched at once).
 
+## D84 - A transcode's decoder keeps FFmpeg's default threads: one thread saves memory on a calm machine and loses pictures on a saturated one (2026-12-07)
+
+P3 FFMEM, after D79, whose real-path runs were all made on a machine at 100 %.
+
+**On a quiet machine the decoder's thread count is the lever.** FFmpeg 8.0.1 reading
+the bench's 2304x1296 H.265 camera from a file, 3 rounds a variant (2 for B03's),
+working set of the process in MiB, paced (`-re`) and unpaced ("burst": the input ahead of x264, as
+at a cached group of pictures or after a cut):
+
+| Arguments | B07's scaled transcode, paced / burst | B03's, paced / burst |
+|---|---|---|
+| oxrtc's | 101 / 151 | 108 / 173 |
+| go2rtc's (x264's threads left to it) | 111 / 134 | 111 / 177 |
+| oxrtc's with `-filter_threads 1` | 100 / 131 | 108 / 173 |
+| oxrtc's with the decoder at `-threads 1` | 100 / 100 | 107 / 150 |
+
+The pictures are the same byte for byte (`framemd5`, no frame differs). On B07
+through templates, one run a variant, the machine at 75 %: tree RSS 1475 MiB as
+built, 1449 with `-filter_threads 1`, **1130** with the one-thread decoder (FFmpeg
+1386, 1361, 1040; go2rtc 1439 and 1339 in two runs at 85-90 %).
+
+**On a saturated machine it costs pictures.** The change built (the decoder given
+one thread per 4 Mpixel of the camera's picture, on more than four CPUs), B07 before
+and after, 3 runs each alternated, another program of the PC taking it to 92-97 %:
+
+| B07, means of 3 | as built | one decoder thread |
+|---|---|---|
+| FFmpeg RSS (MiB) | 1169 | 1239 |
+| Pictures presented a second | 13.6 | 12.7 |
+| Pictures dropped | 23 | 74 |
+| Latency (ms) | 5169 | 4245 |
+
+**Decision.** Not merged: a gateway on a loaded board must not show fewer pictures
+to hold less memory, and the calm figures are single runs of the template, not of
+the built change. `-filter_threads 1` is left out as well: its gain is within one
+run's spread on the real path, and a 2304x1296 picture generated and scaled on a
+loaded machine fell from 196 to 69 pictures a second with it. go2rtc and MediaMTX set neither. An
+operator with CPU to spare writes `-threads 1` in `ffmpeg.rtsp`. Changes if: B07
+and B03, before and after, alternated on a quiet machine, win the memory rows and
+lose no other, with a saturated run that loses no picture (a count chosen by the
+machine's load at the start would be one way).

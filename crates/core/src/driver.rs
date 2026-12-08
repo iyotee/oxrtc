@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::channel::ProducerSink;
 use crate::error::SpecError;
 use crate::hub::Hub;
+use crate::info::SourceDetail;
 use crate::local::{Alias, LocalFactory};
 use crate::media::{Codec, MediaKind};
 use crate::spec::SourceSpec;
@@ -157,6 +158,14 @@ pub trait SourceDriver: Send + Sync + 'static {
     /// backchannel): reached on demand and never through a running source
     /// ([`crate::talk`]).
     fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
+        None
+    }
+
+    /// What the source says of its connection right now (its peer, its
+    /// transport, its packet counters), polled each time the stream is listed:
+    /// a cheap read of what the run keeps, never I/O. `None` when it is not
+    /// connected or has nothing to say.
+    fn detail(&self) -> Option<SourceDetail> {
         None
     }
 

@@ -7,6 +7,11 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.96"
 repository = "https://github.com/iyotee/oxrtc"
 
+[features]
+# The harness of the fuzz target `source_spec` (`fuzz/`). Never enabled by a
+# build of the server.
+fuzzing = []
+
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-net.workspace = true
@@ -20,6 +25,7 @@ tracing = "0.1"
 percent-encoding = "2.3"
 
 [dev-dependencies]
+proptest.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "process", "io-util"] }
 # The fake RTSPS camera of the integration tests: a certificate of its own
 # (rcgen is dimpl's, on the same aws-lc-rs feature) served by rustls.
