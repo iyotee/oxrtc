@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_api::config::{Config, QueueLimits};
+use oxrtc_api::config::{Config, QueueLimits, RtspTransport};
 use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
 use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
-use oxrtc_rtsp_server::{ReadAuth, RtspServer, RtspServerConfig};
+use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
 use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
@@ -126,6 +126,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         listen,
         trusted_proxies: config.rtsp.trusted_proxies.clone(),
         max_connections: config.rtsp.max_connections.unwrap_or(defaults.max_connections),
+        transports: config.rtsp.transports.iter().map(lower_transport).collect(),
         max_connections_per_ip: config.rtsp.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         // Both halves or none: the configuration refused anything else.
         auth: match (&config.rtsp.username, &config.rtsp.password) {
@@ -136,6 +137,15 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
         ..defaults
+    }
+}
+
+/// What the RTSP server names a transport of `rtsp.transports`.
+fn lower_transport(transport: RtspTransport) -> LowerTransport {
+    match transport {
+        RtspTransport::Tcp => LowerTransport::Tcp,
+        RtspTransport::Udp => LowerTransport::Udp,
+        RtspTransport::Multicast => LowerTransport::Multicast,
     }
 }
 

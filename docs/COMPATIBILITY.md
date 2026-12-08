@@ -354,6 +354,22 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is optional.
+- The `Transport` header of a `SETUP` is read whole (D78): every offer of the
+  list (`RTP/AVP/TCP`, `RTP/AVP;unicast`, `RTP/AVP;multicast`; `interleaved`,
+  `client_port`, `server_port`, `destination`, `source`, `ttl`, `ssrc`, `mode`;
+  `AVP` and `SAVP`), and the first offer in the client's order that
+  `rtsp.transports` lists and the server runs is the one answered, as MediaMTX's
+  gortsplib does; `461` when none is, so FFmpeg's `-rtsp_transport udp` and the
+  default order (UDP first, then TCP) both end on TCP. Only the numbers the
+  server chose are written back (`interleaved`, `ssrc`, `mode`): a
+  `destination=` is never followed (it would let a client aim the stream at a
+  third host) and no text of the offer is echoed. A header over 512 bytes or 8
+  offers, an `interleaved` that is no pair of channels (the same twice, backwards,
+  over 255, a lone 255), a zero or lone-65535 port, a `SETUP` of a track twice
+  and channels that overlap another track's are `400`. SRTP (`SAVP`) and
+  `AVPF` offers are not answered yet (`461`). A lone quote in `mode=` or
+  `dest_addr=` is a `400`: the `rtsp-types` reader the server used before indexes
+  and asserts on it, which ended the connection's task.
 - Path: `/<stream name>`; query: the consumer's want - `?video`, `?audio`,
   `?video=copy`, `?audio=opus`, `?video=h264&audio=opus`. A query naming one
   media excludes the other. Tracks are described video first.
@@ -1268,8 +1284,8 @@ confinement, the binary end to end:
 | 7.1, arm64 (the same package, built for arm64) | Debian 13 "trixie" on arm64, `apt`: a Raspberry Pi 5's architecture and userland | `test (ubuntu-24.04-arm, debian:trixie)`: the same container on GitHub's arm64 runner |
 | 8.0 (`8.0.1`) | Windows, Chocolatey's package | `test (windows-2025)` |
 
-A test that does not find FFmpeg, ffprobe or go2rtc skips itself and passes on
-a developer's machine; in these jobs it fails (`OXRTC_NO_SKIP`, set by
+A test that does not find FFmpeg, ffprobe, go2rtc or MediaMTX skips itself and
+passes on a developer's machine; in these jobs it fails (`OXRTC_NO_SKIP`, set by
 `ci.yml`), so a green job ran the suite with the FFmpeg its row names.
 
 Three of the four jobs run on x86-64. The fourth runs the Debian 13 container

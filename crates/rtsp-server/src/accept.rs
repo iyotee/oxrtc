@@ -13,7 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
-use crate::{Shared, conn};
+use crate::{PeerInfo, Shared, conn};
 
 /// What the listeners of a server share: the bounds.
 pub(crate) struct Limits {
@@ -142,6 +142,7 @@ async fn serve(
 ) {
     let mut client = peer;
     let mut address = early;
+    let local = socket.local_addr().unwrap_or(peer);
     if address.is_none() {
         let read = tokio::select! {
             read = proxy_protocol::read_header(&mut socket, shared.config.proxy_header_timeout) => read,
@@ -163,14 +164,14 @@ async fn serve(
         }
     }
     match acceptor {
-        None => conn::serve(socket, client, shared, token, silent).await,
+        None => conn::serve(socket, PeerInfo::tcp(client, local), shared, token, silent).await,
         Some(acceptor) => {
             let handshake = tokio::select! {
                 handshake = tokio::time::timeout(shared.config.tls_handshake_timeout, acceptor.accept(socket)) => handshake,
                 () = silent.evicted() => return,
             };
             match handshake {
-                Ok(Ok(secured)) => conn::serve(secured, client, shared, token, silent).await,
+                Ok(Ok(secured)) => conn::serve(secured, PeerInfo::tls(client, local), shared, token, silent).await,
                 Ok(Err(error)) => failed(&limits, client, &error.to_string()),
                 Err(_) => failed(&limits, client, "the handshake took too long"),
             }

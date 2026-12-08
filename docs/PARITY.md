@@ -96,6 +96,7 @@ it; reopened on the first request).
 | An H.265 camera to a viewer that cannot decode H.265 (a WebRTC browser without it: Edge, Firefox; an MSE page that lists none) | sound only: the picture answered `inactive` (Home Assistant then falls back to its own HLS), unless the operator writes `ffmpeg:<camera>#video=h264` beside the camera | no picture and no sound: the offer refused `400 codecs not supported by client` | done, better than both (H265T, D57): the camera's H.264 transcode made on demand, one FFmpeg per camera shared by every such viewer, stopped with the last, the sound the camera's own; headless Edge 158 on a 720p25 H.265 camera: 1280x720 decoded at 25 pictures a second, first picture 2.7 s cold (median of 7; 2.2 s on an H.264 camera), 15-18 % of a core and 57 MiB for the encoder; Home Assistant 2026.11.3's own WebRTC player shows the picture in 2.7-3.4 s where go2rtc gives sound and its HLS fallback shows it in 11.3 s; `ffmpeg.h265_to_h264: false` turns it off | - |
 | RTSP (TCP interleaved), codec filters in the query | yes | yes | done | - |
 | RTSPS server (`rtsp.tls_listen`, with a certificate and a key) | no | yes (`rtspsAddress`, `serverKey`, `serverCert`, `rtspEncryption`) | done (D62: a second listener on the same readers and bounds, a handshake cut at 5 s, MediaMTX's never on RTSPS; `ffprobe` and `ffmpeg` read `rtsps://` from it on the release build, as from MediaMTX; VLC 3.0.23 opens `rtsps://` from neither) | - |
+| RTSP server's transports switch (`rtsp.transports`) | no (answers `461` to anything but TCP) | yes (`rtspTransports`) | done (D78): the first offer of the client's `Transport` list that the key lists and the server runs, `461` when none; `tcp` runs, `udp` (F13S2) and `multicast` (F13S4) are refused at start naming the step | F13S2, F13S4 |
 | RTSP over UDP, multicast, several audio tracks, `default_query` | `default_query`, several tracks | UDP, multicast | no | M6 |
 | MSE: fragmented MP4 over WebSocket | yes | no | done (F3, D40: the browser's codec list picks the sources as a WebRTC offer does, the camera's own H.265 included; one fragment per frame from the cached keyframe; go2rtc's player in headless Edge) | - |
 | MP4 over HTTP (progressive), one-frame MP4 (`frame.mp4`), timed clips (`duration=`) | yes | playback server only | done (F4, D42: go2rtc's `mp4`, `mp4=flac`, `mp4=all`, filters, `duration` on the media, `filename`; from the cached keyframe; FFmpeg and headless Edge's `<video src>` play it); not `rotate`, `scale`, nor Safari's redirect to HLS (F6) | - |
@@ -208,6 +209,23 @@ feature that can run a program or reach another host is off until the
 configuration file names what it may do.
 
 ## The bench (the other half of the goal)
+
+Families H, M, J and O (HLS, MSE and MP4, Motion JPEG and stills, the process itself),
+2026-12-08, against go2rtc 1.9.15 and, where it serves the format, MediaMTX 1.21.3, six
+repetitions A B B A ([BENCHMARKS.md](BENCHMARKS.md), the session): **146 rows, 27 won,
+66 tied, 0 tied behind, 4 lost, 49 without verdict** (information rows, and the MPEG-TS
+HLS rows, where neither other server gave a picture). Lost, go2rtc / oxrtc / MediaMTX:
+
+| Scenario | Row | go2rtc / oxrtc / MediaMTX | Class |
+|---|---|---|---|
+| H02 | cold first picture, P95 of 20 readers (ms) | 1200 +/- 91 / 1404 +/- 100 / 2262 +/- 48 | lost (go2rtc); hls.js's Low-Latency start waits for more parts of the open segment than go2rtc's playlist asks it to (D47, the part target) |
+| J01 | server tree RSS with 1, 5 and 10 readers (MiB) | 68.1, 69.2, 70.9 / 75.0, 78.4, 77.2 / no such output | lost (go2rtc), 3 rows; oxrtc's FFmpeg keeps the cached pictures it starts from (D11), which gives the first picture 1.8 s sooner |
+
+Ties where oxrtc's mean is the worse one, inside the noise: H01 first picture of
+Low-Latency fMP4 (1281 against 1037 ms), H02 mean and slowest first picture, M01 and M03
+cold starts with FLAC made from A-law, M01 frames dropped with Opus (5.8 against 2.2),
+J02's picture age (D60), O03's CPU (85 against 81 % of a core), M02's cold start and several
+latency and CPU rows within 1 or 2 ms and 1 or 2 % of a core.
 
 Scoreboard of the full bench of 2026-11-24 to 2026-11-30 (round 2;
 go2rtc 1.9.15, oxrtc 0.2.0 at `7ccd91f`, MediaMTX 1.21.3, six repetitions A B B A,
