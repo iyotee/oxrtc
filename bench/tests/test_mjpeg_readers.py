@@ -3,6 +3,7 @@
 import http.server
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -64,6 +65,18 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.end_headers()
+        if self.path.startswith("/burst"):
+            # What a server with a cached group of pictures does: many at once, then the camera's own pace.
+            try:
+                self.wfile.write(PART * 100)
+                until = time.monotonic() + 2.5
+                while time.monotonic() < until:
+                    time.sleep(0.05)
+                    self.wfile.write(PART)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            return
         try:
             for _ in range(10):
                 self.wfile.write(PART)
@@ -87,6 +100,20 @@ class Readers(unittest.TestCase):
         self.assertEqual([r["pictures"] for r in results], [10, 10, 10])
         self.assertTrue(all(r["first_picture_ms"] is not None for r in results))
         self.assertTrue(all(r["content_type"].startswith("multipart/x-mixed-replace") for r in results))
+
+    def test_the_rate_leaves_out_the_pictures_sent_at_the_join(self):
+        old = mjpeg_readers.SETTLE_S
+        mjpeg_readers.SETTLE_S = 0.5
+        try:
+            (result,) = mjpeg_readers.run_readers(self.base + "/burst", {}, 1, 2.0)
+        finally:
+            mjpeg_readers.SETTLE_S = old
+        self.assertGreater(result["pictures"], 100)  # every picture is counted
+        self.assertTrue(5 < result["pictures_per_s"] < 25, result["pictures_per_s"])  # the pace after the join: 20
+
+    def test_a_stream_that_ends_before_it_settled_has_no_rate(self):
+        (result,) = mjpeg_readers.run_readers(self.base + "/stream", {}, 1, 2.0)
+        self.assertEqual((result["pictures"], result["pictures_per_s"]), (10, None))
 
     def test_an_empty_body_is_a_reader_with_no_picture(self):
         (result,) = mjpeg_readers.run_readers(self.base + "/empty", {}, 1, 2.0)

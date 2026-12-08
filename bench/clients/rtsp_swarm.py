@@ -22,6 +22,8 @@ STEP_TIMEOUT_S = 15.0
 #: The most bytes of a response a reader reads (a SDP is a few hundred bytes).
 MAX_RESPONSE = 64 * 1024
 READ_CHUNK = 256 * 1024
+#: The pictures of the seconds after the last reader connected are not counted (as in the CPU window of O03).
+SETTLE_S = 3.0
 
 
 def parse_headers(block: str) -> tuple[int, dict[str, str]]:
@@ -113,12 +115,13 @@ class SwarmReader:
     lost: int = 0
     bytes: int = 0
     first_packet_ms: float | None = None
+    window_pictures: int = 0  # RTP timestamps that began inside the common window
     track: SeqTracker = field(default_factory=SeqTracker)
 
     def as_dict(self) -> dict:
         return {"index": self.index, "connected": self.connected, "played": self.played, "status": self.status,
                 "error": self.error, "packets": self.packets, "lost": self.lost, "bytes": self.bytes,
-                "first_packet_ms": self.first_packet_ms}
+                "first_packet_ms": self.first_packet_ms, "window_pictures": self.window_pictures}
 
 
 async def _response(reader: asyncio.StreamReader) -> tuple[int, dict[str, str], str]:
@@ -131,8 +134,10 @@ async def _response(reader: asyncio.StreamReader) -> tuple[int, dict[str, str], 
     return status, headers, body.decode("utf-8", "replace")
 
 
-async def read_one(index: int, url: str, host: str, port: int, stop_at: float, started: list[float]) -> SwarmReader:
-    """One reader: connect, DESCRIBE, SETUP, PLAY, count until `stop_at` (monotonic)."""
+async def read_one(index: int, url: str, host: str, port: int, stop_at: float, started: list[float],
+                   window_from: float) -> SwarmReader:
+    """One reader: connect, DESCRIBE, SETUP, PLAY, count until `stop_at` (monotonic); the pictures from
+    `window_from` on, the same instant for every reader."""
     result = SwarmReader(index)
     writer = None
     began = time.monotonic()
@@ -165,6 +170,7 @@ async def read_one(index: int, url: str, host: str, port: int, stop_at: float, s
         result.played = True
         started.append(time.monotonic())
         parser = InterleavedParser()
+        timestamp = None
         while time.monotonic() < stop_at:
             try:
                 chunk = await asyncio.wait_for(reader.read(READ_CHUNK), max(0.05, stop_at - time.monotonic()))
@@ -179,6 +185,10 @@ async def read_one(index: int, url: str, host: str, port: int, stop_at: float, s
                 if result.first_packet_ms is None:
                     result.first_packet_ms = (time.monotonic() - began) * 1000
                 result.bytes += len(payload)
+                if payload[4:8] != timestamp:
+                    timestamp = payload[4:8]
+                    if time.monotonic() >= window_from:
+                        result.window_pictures += 1
                 result.track.see((payload[2] << 8) | payload[3])
         result.packets, result.lost = result.track.received, result.track.lost
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as err:
@@ -191,10 +201,12 @@ async def read_one(index: int, url: str, host: str, port: int, stop_at: float, s
 
 
 async def swarm(url: str, host: str, port: int, count: int, seconds: float, batch: int = 50,
-                batch_gap_s: float = 0.2, on_ready=None) -> list[dict]:
+                batch_gap_s: float = 0.2, on_ready=None, settle_s: float = SETTLE_S) -> list[dict]:
     """`count` readers of `url`; each plays until every reader has had `seconds` since the last batch connected.
 
-    `on_ready(monotonic)` is called once the last batch was started (the figures' window begins)."""
+    `on_ready(monotonic)` is called once the last batch was started (the figures' window begins). The pictures are
+    counted from `settle_s` after the last batch was due, so that a late reader had as long as an early one and
+    what a server sends at the join (a cached group of pictures) is not read as its pace."""
     started: list[float] = []
     ramp = (count + batch - 1) // batch * batch_gap_s
     stop_at = time.monotonic() + ramp + seconds + 2
@@ -202,7 +214,7 @@ async def swarm(url: str, host: str, port: int, count: int, seconds: float, batc
     for i in range(count):
         if i and i % batch == 0:
             await asyncio.sleep(batch_gap_s)
-        tasks.append(asyncio.create_task(read_one(i, url, host, port, stop_at, started)))
+        tasks.append(asyncio.create_task(read_one(i, url, host, port, stop_at, started, stop_at - seconds - 2 + settle_s)))
     if on_ready:
         on_ready(time.monotonic(), stop_at)
     results = await asyncio.gather(*tasks)
