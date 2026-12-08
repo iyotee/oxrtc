@@ -6202,3 +6202,75 @@ Better: readers survive a replacement, the publisher count is bounded, and the
 server is closed until the file opens it. Not here: the keys and the RTSP side
 (F13P2), users and permissions (F20), a grace period for a publisher that
 reconnects (F13P5).
+
+## D82 - RTSP tunnels: one codec crate on bytes, both WebSocket subprotocols, and the QuickTime tunnel's halves joined in either order from one address (2026-12-06)
+
+F13 (F13T1): `crates/rtsp-tunnel` holds the two tunnels RTSP is carried in, for
+the client (F13T2) and the server (F13T3). What the references do, measured on
+the binaries of the bench on 2026-12-06 with `scripts/capture_tunnels.py` (a
+recording proxy and raw probes on the loopback):
+
+- MediaMTX 1.21.3 takes both tunnels on its RTSP port. WebSocket: only a
+  request offering exactly `Sec-WebSocket-Protocol: rtsp.onvif.org` is
+  upgraded (none, `binary`, `rtsp.onvif.org, binary`, another name, version 8,
+  `POST`: `400`); the `101` names no protocol; an `Origin` of another site is
+  accepted. After the upgrade a ping is answered, a close echoed, an unmasked
+  frame closed with 1002 `bad MASK`, a fragmented message with a ping inside
+  it read, two requests in one frame both answered; a text frame got no answer.
+  Its client (`rtsp+ws://`) sends `GET /` whatever the URL's path, offering
+  `rtsp.onvif.org`.
+- MediaMTX's HTTP tunnel: a `GET` without `Accept:
+  application/x-rtsp-tunnelled` is `400`; a `POST` joins only a `GET` from the
+  same IP address that came before it; a lone `GET` is given up after about
+  5 s; an `Origin` and a cookie of 300 characters are accepted. Its client
+  sends `X-Sessioncookie` of 32 hex digits and `Content-Length: 30000`.
+- go2rtc 1.9.15 serves neither (its RTSP port is silent to an HTTP request).
+  As a client it speaks WebSocket only: it offers `binary`, so MediaMTX
+  refuses it (`wrong status: 400`), it checks only the status and
+  `Sec-WebSocket-Accept`, and its reader knows binary frames alone: a
+  continuation, a ping or a close ends the connection.
+- FFmpeg 8.0.1 `-rtsp_transport http`: a cookie of 16 hex digits,
+  `Content-Length: 32767`, each request base64-encoded on its own, so `=`
+  padding stands in the middle of the body (gortsplib does the same).
+
+**Decision.**
+
+1. *Our own frame codec, not tokio-tungstenite's.* tungstenite's frame reader
+   and writer work on a `Read`/`Write` socket it owns; the tunnel is a byte
+   stream under retina's connection hook and under the RTSP server's reader,
+   with its own frame and message bounds and with data handed on as it
+   arrives. The codec is a few hundred lines, tested on RFC 6455's examples
+   and fuzzed. `/api/ws` stays on tokio-tungstenite, behind hyper's upgrade.
+2. *Dependencies*: `sha1` (0.10, for `Sec-WebSocket-Accept`) and `base64`,
+   both already in the lock; no new package. Randomness (upgrade key, cookie,
+   masking keys) and the time are the caller's.
+3. *Subprotocols*: the server takes `rtsp.onvif.org` (preferred), `binary`, or
+   a request offering none, and names the one it took; a request offering only
+   others is refused. go2rtc's client can therefore pull from a server built on
+   this (F13T3), which it
+   cannot from MediaMTX.
+4. *What is written*: whole binary messages of one frame, 64 KiB at most, so
+   that go2rtc's reader understands them. What is read: fragments, pings and
+   text messages too, a frame up to 64 KiB and a message up to 256 KiB.
+5. *The upgrade's answer* is checked as go2rtc checks it (status and accept
+   value), since MediaMTX echoes no protocol.
+6. *HTTP tunnel*: the cookie header makes a request a tunnel's (`Accept` and
+   `Content-Type` not required; a browser cannot send that header across
+   origins without asking first); 1 to 128 visible characters. The halves are
+   joined in either order, from one address only, as MediaMTX; a second `GET`
+   or `POST` of a waiting cookie is refused and the first keeps its place; 256
+   halves in all, 8 per address, 10 s to meet.
+7. *`Origin`* is reported by both readers; refusing it is the server's step
+   (F13T3, `rtsp.ws_origins`).
+
+**Why the same or better.** Same: every client and server the references work
+with is read from its captured bytes (`tests/captures.rs`), and FFmpeg, go2rtc
+and MediaMTX reach `SETUP` against these codecs on the loopback
+(`tests/peers.rs`). Better: both
+subprotocol names (MediaMTX refuses `binary`, go2rtc's), text and fragmented
+messages read where go2rtc ends the connection, either order of the HTTP
+halves, and every buffer and table bounded with a test that hits the bound.
+
+Changes if: a camera is found that needs a fragmented message from us, a
+protocol name besides the two, or its two HTTP halves from two addresses (a
+proxy farm).
