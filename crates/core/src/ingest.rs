@@ -48,7 +48,7 @@ use crate::hub::Hub;
 use crate::ingest_lease::{CloseReason, Held, PublishLease};
 use crate::ingest_names::{ByName, PathResolver, PublishPolicy, validate_publish_name};
 use crate::ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest, refusal_of};
-use crate::per_ip::PerIpLimit;
+use crate::per_ip::{self, PerIpLimit};
 use crate::publisher::{INGEST_SPEC, PublisherDriver, PublisherId, PublisherInfo, PublisherSnapshot};
 use crate::slot::Slot;
 use crate::spec::SourceSpec;
@@ -223,7 +223,6 @@ impl Ingest {
     /// and its lease closes.
     pub fn claim(self: &Arc<Self>, admission: Admission) -> Result<PublishLease, PublishRefusal> {
         let Admission { protocol, peer, stream: name, sources: template, policy, user } = admission;
-        let permit = self.per_address.try_acquire(peer.ip()).ok_or(PublishRefusal::TooManyFromAddress)?;
         let mut registry = self.lock();
         let current = registry.get(&name).cloned();
         match &current {
@@ -231,6 +230,15 @@ impl Ingest {
             None if registry.len() >= self.config.max_publishers => return Err(PublishRefusal::TooManyPublishers),
             _ => {}
         }
+        // A client that replaces its own address's publisher takes its place
+        // over: it adds none, and a camera that reconnects before its dead
+        // session is noticed is not refused for the one it replaces.
+        let inherits = current.as_ref().is_some_and(|current| current.address == per_ip::group(peer.ip()));
+        let fresh = if inherits {
+            None
+        } else {
+            Some(self.per_address.try_acquire(peer.ip()).ok_or(PublishRefusal::TooManyFromAddress)?)
+        };
         let (stream, created) = match self.hub.get(&name) {
             Some(stream) => (stream, false),
             None if policy == PublishPolicy::Any => {
@@ -255,6 +263,7 @@ impl Ingest {
         } else {
             current.as_ref().and_then(|current| current.made.clone())
         };
+        held.place = Mutex::new(fresh.or_else(|| current.as_ref().and_then(|current| current.give_place())));
         let held = Arc::new(held);
         registry.insert(name.clone(), held.clone());
         drop(registry);
@@ -268,7 +277,7 @@ impl Ingest {
             "publisher took the stream"
         );
         let sink = ProducerSink::new(slot.channel.clone());
-        Ok(PublishLease { ingest: self.clone(), held, slot, stream, sink, _permit: permit })
+        Ok(PublishLease { ingest: self.clone(), held, slot, stream, sink })
     }
 
     /// Puts a new source of its own, held by the client, in the place of the
@@ -325,6 +334,8 @@ impl Ingest {
             since: Instant::now(),
             transient,
             made: None,
+            address: per_ip::group(peer.ip()),
+            place: Mutex::new(None),
             cancel: CancellationToken::new(),
             reason: OnceLock::new(),
         };

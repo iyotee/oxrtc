@@ -280,6 +280,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "transport_header"
+path = "fuzz_targets/transport_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ws_frames"
 path = "fuzz_targets/ws_frames.rs"
 test = false

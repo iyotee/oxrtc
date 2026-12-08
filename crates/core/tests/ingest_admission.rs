@@ -49,6 +49,37 @@ async fn one_address_cannot_take_every_place() {
     assert!(ingest.open(&request("rtsp", "c4", "127.0.0.1:4")).is_ok());
 }
 
+/// A camera that reconnects before its dead session is noticed replaces its
+/// own publication: that adds none to what its address holds, as it adds none
+/// to the total.
+#[tokio::test(start_paused = true)]
+async fn an_address_at_its_bound_still_replaces_its_own_publisher() {
+    let hub = open_hub();
+    for n in 0..3 {
+        hub.upsert(&format!("c{n}"), &["publisher:"]).unwrap();
+    }
+    let config =
+        IngestConfig { max_per_address: 2, ..IngestConfig::default() }.with_policy("rtsp", PublishPolicy::Streams);
+    let ingest = Ingest::builder(hub.clone()).config(config).authorizer(Arc::new(anyone())).build();
+    let old = ingest.open(&request("rtsp", "c0", "127.0.0.1:1")).unwrap();
+    let other = ingest.open(&request("rtsp", "c1", "127.0.0.1:2")).unwrap();
+    let again = ingest.open(&request("rtsp", "c0", "127.0.0.1:3")).unwrap();
+    assert_eq!(old.close_reason(), Some(CloseReason::Overridden));
+    // The place went to the newcomer: the one it replaced holds none, and
+    // dropping it frees none.
+    let third = ingest.open(&request("rtsp", "c2", "127.0.0.1:4"));
+    assert_eq!(third.err(), Some(PublishRefusal::TooManyFromAddress));
+    drop(old);
+    let third = ingest.open(&request("rtsp", "c2", "127.0.0.1:5"));
+    assert_eq!(third.err(), Some(PublishRefusal::TooManyFromAddress));
+    drop(again);
+    assert!(ingest.open(&request("rtsp", "c2", "127.0.0.1:6")).is_ok());
+    // Another address replacing a publisher takes a place of its own.
+    let far = ingest.open(&request("rtsp", "c1", "127.0.0.2:7")).unwrap();
+    assert_eq!(other.close_reason(), Some(CloseReason::Overridden));
+    drop((other, far));
+}
+
 #[tokio::test(start_paused = true)]
 async fn creating_streams_is_bounded_by_the_hub_and_a_refusal_leaves_nothing_behind() {
     let limits = oxrtc_core::Limits { max_streams: 3, ..limits() };

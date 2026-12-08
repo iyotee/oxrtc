@@ -257,6 +257,7 @@ impl Walker {
                 "max_connections_per_ip" => {
                     rtsp.max_connections_per_ip = count(value, "rtsp.max_connections_per_ip")?;
                 }
+                "transports" => rtsp.transports = super::transports::transports(value, "rtsp.transports")?,
                 "tls_listen" => rtsp.tls.listen = optional(value, "rtsp.tls_listen")?,
                 "tls_cert" => rtsp.tls.cert = optional(value, "rtsp.tls_cert")?,
                 "tls_key" => rtsp.tls.key = optional(value, "rtsp.tls_key")?,

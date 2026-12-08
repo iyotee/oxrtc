@@ -1,15 +1,16 @@
 //! The local RTSP relay of oxrtc.
 //!
 //! [`RtspServer`] serves the streams of a [`Hub`] to RTSP readers (FFmpeg,
-//! OpenCV, a recorder) over RTP interleaved in the TCP connection, and accepts
+//! OpenCV, a recorder) over RTP interleaved in the TCP connection (`rtsp.transports`; `transport.rs`), and accepts
 //! publications (`ANNOUNCE`/`RECORD`) from oxrtc's own transcoders on
 //! one-time path tokens handed out by [`Publishers::register`].
 //!
 //! Reading: `DESCRIBE rtsp://host:port/<stream>?<want>` subscribes to the stream
 //! with the go2rtc query notation ([`oxrtc_core::Want::from_query`]), describes
 //! the tracks of the subscription (video first), and `PLAY` packetizes every
-//! frame to RTP (Motion JPEG as RFC 2435: `jpeg.rs`). UDP transports are answered `461 Unsupported Transport`, which
-//! makes FFmpeg fall back to TCP.
+//! frame to RTP (Motion JPEG as RFC 2435: `jpeg.rs`). The offer of a `Transport` header that
+//! is taken is the first, in the client's order, that `rtsp.transports` lists and this server runs;
+//! UDP offers are answered `461 Unsupported Transport`, which makes FFmpeg fall back to TCP.
 //!
 //! With [`RtspServerConfig::auth`] set, every reader authenticates (Digest or
 //! Basic, `auth.rs`): the operator's credential, or the one each publication
@@ -31,11 +32,13 @@ mod jpeg;
 mod outbox;
 mod pace;
 mod packetize;
+mod peer;
 mod publish;
 mod reader;
 mod recode;
 mod recorder;
 mod sdp;
+mod transport;
 mod wire;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
@@ -54,7 +57,9 @@ use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
 pub use auth::ReadAuth;
+pub use peer::{PeerInfo, Via};
 pub use publish::{PublishHandle, Publishers};
+pub use transport::LowerTransport;
 
 /// Default [`RtspServerConfig::max_connections_per_ip`]: half the total, so
 /// that one address never takes every slot, while the NVR alone on loopback
@@ -130,6 +135,12 @@ pub struct RtspServerConfig {
     pub trusted_proxies: TrustedProxies,
     /// How long a trusted proxy has for its header.
     pub proxy_header_timeout: Duration,
+    /// How the media of a session may travel (`rtsp.transports`, MediaMTX's
+    /// `rtspTransports`). A `SETUP` takes the first offer of the client's
+    /// `Transport` header, in its order, that this lists; when none is, it is
+    /// answered `461`. Only `Tcp` runs today: a set that names `Udp` or
+    /// `Multicast` still answers `461` to their offers until they do.
+    pub transports: Vec<LowerTransport>,
 }
 
 /// An RTSPS listener: where, and the certificate it serves.
@@ -159,6 +170,7 @@ impl Default for RtspServerConfig {
             tls_handshake_timeout: Duration::from_secs(5),
             trusted_proxies: TrustedProxies::default(),
             proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
+            transports: vec![LowerTransport::Tcp],
         }
     }
 }

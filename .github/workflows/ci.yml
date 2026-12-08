@@ -28,7 +28,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
-  # A test that needs FFmpeg, ffprobe, go2rtc, Python or the built oxrtc-exec
+  # A test that needs FFmpeg, ffprobe, go2rtc, MediaMTX, Python or the built oxrtc-exec
   # skips itself, and passes, where the program is absent; `cargo test` shows
   # nothing a passing test printed. Here a skip is a failure.
   OXRTC_NO_SKIP: "1"
@@ -37,6 +37,12 @@ env:
   GO2RTC_SHA256_LINUX_AMD64: "20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712"
   GO2RTC_SHA256_LINUX_ARM64: "af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763"
   GO2RTC_SHA256_WIN64_ZIP: "5b448fc90f15c925406d8da0984301985e385050222c1c2bbdf0a76fe4b1e9cb"
+  # MediaMTX is the other peer of the interoperability tests (the release's own
+  # checksums.sha256).
+  MEDIAMTX_VERSION: "1.21.3"
+  MEDIAMTX_SHA256_LINUX_AMD64: "0a2ea7eba96023631efa1bea7804823a9145b043b6646a8a05798d4ac24ed635"
+  MEDIAMTX_SHA256_LINUX_ARM64: "27f038237cb5f77a724f6afc58eca2798f2bc4edf9989895631a80eeb41a4fe2"
+  MEDIAMTX_SHA256_WIN64_ZIP: "b2f5246b07cb72961df03b8d5e8cad43dc657bcf3f49a87bb031bdf22721af74"
 
 jobs:
   fmt:
@@ -145,6 +151,19 @@ jobs:
             echo "OXRTC_FFPROBE=$(command -v ffprobe)"
           } >> "$GITHUB_ENV"
 
+      - name: MediaMTX (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          case "$(uname -m)" in
+            aarch64) asset=linux_arm64; sum="$MEDIAMTX_SHA256_LINUX_ARM64" ;;
+            *) asset=linux_amd64; sum="$MEDIAMTX_SHA256_LINUX_AMD64" ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz"             "https://github.com/bluenviron/mediamtx/releases/download/v${MEDIAMTX_VERSION}/mediamtx_v${MEDIAMTX_VERSION}_${asset}.tar.gz"
+          echo "${sum}  $RUNNER_TEMP/mediamtx.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/bin" mediamtx
+          echo "OXRTC_MEDIAMTX=$RUNNER_TEMP/bin/mediamtx" >> "$GITHUB_ENV"
+
       - name: FFmpeg and go2rtc (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -170,6 +189,19 @@ jobs:
           "OXRTC_FFMPEG=$tools/ffmpeg.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "OXRTC_FFPROBE=$tools/ffprobe.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: MediaMTX (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'mediamtx'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'mediamtx.zip'
+          Invoke-WebRequest -Uri "https://github.com/bluenviron/mediamtx/releases/download/v$env:MEDIAMTX_VERSION/mediamtx_v$($env:MEDIAMTX_VERSION)_windows_amd64.zip" -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MEDIAMTX_SHA256_WIN64_ZIP) { throw "mediamtx.zip: sha256 $hash" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          "OXRTC_MEDIAMTX=$(Join-Path $dir 'mediamtx.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # A wrong path above would fail every test that needs the binary
       # (OXRTC_NO_SKIP), a hundred times over: say it once, here, first.
       - name: The binaries are where the tests look
@@ -179,6 +211,7 @@ jobs:
           "$OXRTC_FFMPEG" -hide_banner -version
           "$OXRTC_FFPROBE" -hide_banner -version
           "$OXRTC_GO2RTC" -version
+          "$OXRTC_MEDIAMTX" --version
 
       - run: cargo test --workspace --no-fail-fast --locked
 
