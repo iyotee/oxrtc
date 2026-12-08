@@ -186,10 +186,14 @@ async fn mediamtx_answers_the_handshake_and_its_writer_is_read() {
     eprintln!("MediaMTX controls: {:?}", controls(&seen));
 }
 
-/// Waits until a reader of `url` gets pictures.
+/// Waits until a reader of `url` gets pictures. The video alone is mapped:
+/// where the sound is copied too, FFmpeg 7.1 goes on copying it after the last
+/// picture asked for, and a live stream has no end.
 async fn wait_for_frames(ff: &Path, url: &str) {
     let deadline = Instant::now() + common::TIMEOUT;
-    let args = ["-v", "error", "-rtsp_transport", "tcp", "-i", url, "-frames:v", "5", "-c", "copy", "-f", "null", "-"];
+    let input = ["-v", "error", "-rtsp_transport", "tcp", "-i", url];
+    let output = ["-map", "0:v", "-frames:v", "5", "-c", "copy", "-f", "null", "-"];
+    let args = [&input[..], &output[..]].concat();
     while !run(ff, &args, common::TIMEOUT).await.0 {
         assert!(Instant::now() < deadline, "{url} never gave a picture");
         tokio::time::sleep(Duration::from_millis(200)).await;
