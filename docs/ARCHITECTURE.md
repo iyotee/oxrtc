@@ -1232,6 +1232,27 @@ MediaMTX ones `#[ignore]`: CI has none). `crates/api`'s
 upgrade, where the tunnel is a byte stream under retina or the RTSP server
 (D82).
 
+## RTMP (`crates/rtmp`)
+
+`oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
+client both: the two ends share the wire, where RTSP's server and client share
+nothing. Today it is the wire alone, as state machines on bytes with no socket
+and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+
+| Module | What it does | Bounds |
+|---|---|---|
+| `handshake.rs`, `handshake/` | both ends of the handshake: the plain form of the 1.0 specification and Flash Player 9's, signed with HMAC-SHA256 (`digest.rs`); a server answers in the form it was sent | 3073 bytes read and 3073 written a side; version 3 only, RTMPE refused by name |
+| `chunk/reader.rs` | chunks to messages, from reads cut anywhere: header formats 0 to 3, ids of 1 to 3 bytes (2 to 65599), extended timestamps, Set Chunk Size and Abort applied | a message cap (longer ones read past), one budget for all partial messages, 64 chunk streams, chunk size 1 to 16 MiB, under 18 bytes left unread |
+| `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
+| `message.rs` | the message types and the control messages 1 to 6 | |
+| `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+
+The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
+state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and
+MediaMTX 1.21.3 on the other end, and `tests/captures.rs` reads again what the
+three were captured sending (`tests/fixtures/`).
+
 ## The documents and their tests (M5 F9)
 
 The operator's documents are held to the code by tests, so that a key, a

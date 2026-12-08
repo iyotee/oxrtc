@@ -1,0 +1,151 @@
+//! The fuzz targets' harnesses on stable, under proptest, and their committed
+//! seeds.
+
+use std::path::PathBuf;
+
+use bytes::Bytes;
+use proptest::prelude::*;
+
+use crate::chunk::ChunkWriter;
+use crate::fuzzing::{chunk_bytes, handshake_bytes};
+use crate::handshake::{ClientHandshake, Scheme};
+use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
+
+/// Cases per property: 1000 in `cargo test`, more with
+/// `OXRTC_PROPTEST_CASES=200000` (see `fuzz/README.md`).
+fn cases() -> u32 {
+    std::env::var("OXRTC_PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(1000)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn handshake_random_bytes(data in prop::collection::vec(any::<u8>(), 0..200)) {
+        prop_assert_eq!(handshake_bytes(&data), Ok(()));
+    }
+
+    /// A version byte, two packets and what follows them, whole or cut short.
+    #[test]
+    fn handshake_of_whole_handshakes(
+        choice in any::<u8>(),
+        version in prop::sample::select(vec![3u8, 3, 3, 3, 6, 0x47]),
+        packets in prop::collection::vec(any::<u8>(), 3072..3200),
+        cut in prop::option::of(0usize..3200),
+    ) {
+        let mut data = vec![choice, version];
+        data.extend_from_slice(&packets);
+        if let Some(cut) = cut {
+            data.truncate(cut);
+        }
+        prop_assert_eq!(handshake_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn chunks_of_any_bytes(data in prop::collection::vec(any::<u8>(), 0..3000)) {
+        let data = [&[0u8][..], &data].concat();
+        prop_assert_eq!(chunk_bytes(&data), Ok(()));
+    }
+
+    /// A real chunk stream with bytes changed and its end cut off.
+    #[test]
+    fn chunks_of_a_damaged_stream(
+        bounds in any::<[u8; 2]>(),
+        flips in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        let mut wire = session();
+        for (at, value) in flips {
+            let i = at.index(wire.len());
+            wire[i] = value;
+        }
+        wire.truncate(cut.index(wire.len() + 1));
+        let data = [&[0u8][..], &bounds, &wire].concat();
+        prop_assert_eq!(chunk_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn chunks_written_are_read_back(data in prop::collection::vec(any::<u8>(), 0..400)) {
+        let data = [&[1u8][..], &data].concat();
+        prop_assert_eq!(chunk_bytes(&data), Ok(()));
+    }
+}
+
+/// A short session as a publisher writes it: controls, a command, media.
+fn session() -> Vec<u8> {
+    let mut writer = ChunkWriter::default();
+    let mut wire = Vec::new();
+    let message = |id, timestamp, type_id, stream_id, payload: &[u8]| Message {
+        chunk_stream_id: id,
+        timestamp,
+        type_id,
+        stream_id,
+        payload: Bytes::copy_from_slice(payload),
+    };
+    writer.write(&Control::WindowAckSize(2_500_000).message(), &mut wire).unwrap();
+    writer.write(&message(3, 0, COMMAND_AMF0, 0, &[2; 200]), &mut wire).unwrap();
+    writer.set_chunk_size(64, &mut wire).unwrap();
+    for n in 0..4 {
+        writer.write(&message(6, n * 40, VIDEO, 1, &[9; 150]), &mut wire).unwrap();
+        writer.write(&message(4, n * 23, AUDIO, 1, &[8; 21]), &mut wire).unwrap();
+    }
+    writer.write(&message(320, 0x0100_0000, VIDEO, 1, &[7; 100]), &mut wire).unwrap();
+    writer.write(&Control::Abort(6).message(), &mut wire).unwrap();
+    let ping = Control::UserControl(UserControl::PingRequest(1));
+    writer.write(&ping.message(), &mut wire).unwrap();
+    let bandwidth = Control::SetPeerBandwidth { size: 1, limit: LimitType::Dynamic };
+    writer.write(&bandwidth.message(), &mut wire).unwrap();
+    wire
+}
+
+fn seed_dir(target: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target)
+}
+
+fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
+    let mut plain = vec![0u8];
+    ClientHandshake::plain(0, &mut plain).unwrap();
+    plain.extend_from_slice(&[0; 1536]);
+    let mut digest = vec![1u8];
+    ClientHandshake::digest(0, Scheme::DigestFirst, &mut digest).unwrap();
+    digest.extend_from_slice(&[0; 1536]);
+    let mut server = vec![8u8, 3];
+    server.extend_from_slice(&[0; 3072]);
+    let reading = [&[0u8, 255, 255][..], &session()].concat();
+    let script: Vec<u8> = (0..120u32).map(|i| (i * 37 % 251) as u8).collect();
+    let writing = [&[1u8, 16][..], &script].concat();
+    vec![
+        ("rtmp_handshake", "plain", plain),
+        ("rtmp_handshake", "digest", digest),
+        ("rtmp_handshake", "server", server),
+        ("rtmp_handshake", "rtmpe", vec![0, 6]),
+        ("rtmp_chunks", "session", reading),
+        ("rtmp_chunks", "script", writing),
+    ]
+}
+
+#[test]
+fn the_committed_seeds_pass() {
+    for (target, harness) in
+        [("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>), ("rtmp_chunks", chunk_bytes)]
+    {
+        let dir = seed_dir(target);
+        let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(!found.is_empty(), "no seed in {}", dir.display());
+        for seed in found {
+            assert_eq!(harness(&std::fs::read(&seed).unwrap()), Ok(()), "{}", seed.display());
+        }
+    }
+}
+
+/// Writes the seeds made here again (`cargo test -p oxrtc-rtmp --
+/// --ignored write_seeds`); the captured ones are `tests/fixtures`'.
+#[test]
+#[ignore = "writes fuzz/seeds"]
+fn write_seeds() {
+    for (target, name, data) in written_seeds() {
+        let dir = seed_dir(target);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), data).unwrap();
+    }
+}
