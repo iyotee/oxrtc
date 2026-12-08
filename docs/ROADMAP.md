@@ -548,7 +548,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] HKDNS2 The browser, the querier and the cache. WHAT: `crates/mdns/src/{browser,cache,iface,socket}.rs`
   - [ ] HKDNS3 The responder (RFC 6762 sections 6, 8, 9). WHAT: `crates/mdns/src/responder.rs`
   - [ ] HKDNS4 Configuration, wiring, the generic discovery routes. WHAT: an `mdns:` section (`crates/api/src/config/mdns.rs` and CONFIGURATION.md rows, which tests hold to the code): `enabled` …
-  - [ ] HKRTP1 The test rig: HomeKit peers on this PC. Scripts: (a) `hk_camera.py` - a HAP-python `Camera` accessory
+  - [ ] HKRTP1 The test rig: HomeKit peers on this PC. Scripts: (a) `hk_camera.py` - a HAP-python `Camera` accessory. **In progress** (`scripts/homekit/README.md`): `hk_camera.py` (streams, SRTP, snapshot, motion sensor), `mdns_probe.py` (browse/register/resolve) and `mdns_sniff.py` (raw UDP 5353 capture) are written and proven on loopback and the Hyper-V interface; `hk_controller.py` (pair-setup/pair-verify, the SRTP receiver, RTCP), `go2rtc_rig.py` and `capture_go2rtc.py` are not started - left for the next pass, since without a controller the camera's own SRTP path cannot be driven by a real HAP negotiation yet
   - [ ] HKRTP2 `crates/srtp`: SRTP and SRTCP. WHAT: create `crates/srtp` (`oxrtc-srtp`, helper crate, no workspace dependency)
   - [ ] HKRTP3 The SRTP endpoint: one UDP socket, sessions, RTCP. WHAT: `crates/srtp/src/{endpoint,session,rtcp}.rs`
   - [ ] HKRTP4 HomeKit's media plane: frames to and from RTP, timing. D12) so lip sync (W3) holds; frame loss accounting
