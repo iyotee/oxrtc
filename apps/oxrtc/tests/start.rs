@@ -170,6 +170,50 @@ async fn the_per_address_keys_limit_the_listeners() {
     assert!(app.shutdown().await);
 }
 
+/// D83: the total of each listener is the file's, not a fixed 256. With two
+/// connections in all, a third is closed on accept by the RTSP server, and
+/// waits on the API until a place is free, although its address may hold more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_total_connection_keys_limit_the_listeners() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let text = format!(
+        "api:\n  listen: \"{ANY}\"\n  username: \"u\"\n  password: \"p\"\n  max_connections: 2\n\
+         rtsp:\n  listen: \"{ANY}\"\n  max_connections: 2\nwebrtc:\n  listen: \"{ANY}\"\n"
+    );
+    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    let addrs = app.addresses();
+    let get: &[u8] = b"GET /api HTTP/1.1\r\nHost: x\r\nAuthorization: Basic dTpw\r\n\r\n";
+    let options: &[u8] = b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n";
+    let mut held = Vec::new();
+    for (addr, request) in [(addrs.api, get), (addrs.rtsp, options)] {
+        for _ in 0..2 {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            served(&mut stream, request).await;
+            held.push(stream);
+        }
+    }
+    let mut third = tokio::net::TcpStream::connect(addrs.rtsp).await.unwrap();
+    assert!(closed(&mut third).await, "a third RTSP connection was kept");
+    let mut third = tokio::net::TcpStream::connect(addrs.api).await.unwrap();
+    third.write_all(get).await.unwrap();
+    let mut buf = [0u8; 512];
+    let early = tokio::time::timeout(Duration::from_millis(500), third.read(&mut buf)).await;
+    assert!(early.is_err(), "a third API connection was answered over the total: {early:?}");
+    drop(held.remove(0));
+    let n = tokio::time::timeout(Duration::from_secs(5), third.read(&mut buf)).await.unwrap().unwrap();
+    assert!(n > 0 && buf[..n].windows(4).any(|w| w == b" 200"), "the freed place was not given to the waiting one");
+    assert!(app.shutdown().await);
+}
+
+/// Sends `request` and waits for its `200`.
+async fn served(stream: &mut tokio::net::TcpStream, request: &[u8]) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    stream.write_all(request).await.unwrap();
+    let mut buf = [0u8; 512];
+    let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await.unwrap().unwrap();
+    assert!(n > 0 && buf[..n].windows(4).any(|w| w == b" 200"), "{}", String::from_utf8_lossy(&buf[..n]));
+}
+
 #[tokio::test]
 async fn the_stream_limits_of_the_file_hold_in_the_running_server() {
     let text = format!(

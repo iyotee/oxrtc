@@ -12,23 +12,21 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::{Bytes, BytesMut};
-use oxrtc_core::{CancellationToken, Codec, ConsumerClass, ConsumerTag, Stream, Want};
+use oxrtc_core::{CancellationToken, Codec, ConsumerClass, Stream, Want};
 use oxrtc_mp4::HevcEntry;
 
+use super::open::{Asked, open};
 use super::playlist::{self, Kind, View};
 use super::session::Session;
 use super::window::Settings;
 use crate::ApiState;
-use crate::fmp4::container::{HlsMp4, Ts};
-use crate::fmp4::{FeedOf, Wish};
+use crate::fmp4::Wish;
 use crate::routes::{Fail, Query, Reply, text};
 
-/// go2rtc's names for these consumers, which `/api/streams` lists.
-pub const FMP4_KIND: &str = "hls/fmp4";
-/// The MPEG-TS one.
-pub const TS_KIND: &str = "hls/mpegts";
-
 const M3U8: &str = "application/vnd.apple.mpegurl";
+/// What an HLS query's share key starts with: a raw query holds no space, so
+/// it is no DASH query's key.
+const HLS_KEY: &str = "hls ";
 /// The longest the first playlist (or manifest) waits for something to list.
 const FIRST_WAIT: Duration = Duration::from_secs(10);
 /// The longest `init.mp4` waits for its segment (go2rtc's 3 s).
@@ -67,14 +65,6 @@ pub(crate) fn wish_of(raw: &str) -> Result<(Kind, Wish), String> {
     Ok((Kind::Ts, Wish { want, hevc: HevcEntry::Hvc1, receivers: None }))
 }
 
-/// What opening a session reads from its request (or its socket).
-pub(crate) struct Asked {
-    pub remote: Option<std::net::SocketAddr>,
-    pub agent: Option<String>,
-    pub shutdown: CancellationToken,
-    pub class: ConsumerClass,
-}
-
 /// The stream a request names, and what opening its session reads.
 fn asked(state: &ApiState, request: &Request) -> Result<(Arc<Stream>, Asked), Fail> {
     let query = Query::of(request.uri())?;
@@ -90,73 +80,18 @@ fn asked(state: &ApiState, request: &Request) -> Result<(Arc<Stream>, Asked), Fa
             .get::<crate::ws::Shutdown>()
             .map_or_else(CancellationToken::new, |s| s.0.clone()),
         class,
+        share: None,
     };
     Ok((stream, asked))
 }
 
-/// Opens a session of `kind` on `stream`, its feed running, and waits for
-/// its codecs (`wait` at most).
-pub(crate) async fn open(
-    state: &ApiState,
-    stream: Arc<Stream>,
-    asked: Asked,
-    kind: Kind,
-    wish: Wish,
-    settings: Settings,
-    wait: Duration,
-) -> Result<Arc<Session>, Fail> {
-    let remote = asked.remote;
-    let name = if kind == Kind::Fmp4 { FMP4_KIND } else { TS_KIND };
-    let mut tag = ConsumerTag::new(name).with_class(asked.class).pooled();
-    if let Some(remote) = remote {
-        tag = tag.with_remote(remote.to_string());
-    }
-    if let Some(agent) = &asked.agent {
-        tag = tag.with_user_agent(agent);
-    }
-    let stream_name = stream.name().to_owned();
-    let session = state
-        .hls
-        .open(remote, |id, permit| Session::new(id, kind, stream_name.clone(), permit, settings, state.hls.limits.idle))
-        .map_err(|e| text(StatusCode::SERVICE_UNAVAILABLE, e))?;
-    let shutdown = asked.shutdown;
-    let epoch_wall = SystemTime::now().checked_sub(state.hub.epoch().elapsed()).unwrap_or(SystemTime::UNIX_EPOCH);
-    let held = state.hub.output_memory().map(|b| b.hold());
-    let (hls, task, id) = (state.hls.clone(), session.clone(), session.id.clone());
-    match kind {
-        Kind::Fmp4 => {
-            let feed = FeedOf::<HlsMp4>::start(stream, wish, tag, "hls");
-            tokio::spawn(async move {
-                task.run(feed, epoch_wall, shutdown, held).await;
-                hls.remove(&id);
-            });
-        }
-        Kind::Ts => {
-            let feed = FeedOf::<Ts>::start(stream, wish, tag, "hls");
-            tokio::spawn(async move {
-                task.run(feed, epoch_wall, shutdown, held).await;
-                hls.remove(&id);
-            });
-        }
-    }
-    session.wait(wait, |s| s.codecs.is_some() || s.ended.is_some()).await;
-    if let Some(reason) = session.read(|s| if s.codecs.is_some() { None } else { Some(s.ended.clone()) }) {
-        state.hls.remove(&session.id);
-        let reason = reason.unwrap_or_else(|| "the stream gave no tracks in time".to_owned());
-        let fail = text(StatusCode::INTERNAL_SERVER_ERROR, reason);
-        tracing::warn!(stream = %session.stream, "api: hls failed: {}", fail.message());
-        return Err(fail);
-    }
-    tracing::debug!(stream = %session.stream, kind = name, "api: hls session started");
-    Ok(session)
-}
-
 /// `GET /api/stream.m3u8`: go2rtc's master playlist of a new session.
 pub(crate) async fn stream_m3u8(State(state): State<ApiState>, request: Request) -> Reply {
-    let (kind, wish) =
-        wish_of(request.uri().query().unwrap_or_default()).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
-    let (stream, asked) = asked(&state, &request)?;
+    let raw = request.uri().query().unwrap_or_default().to_owned();
+    let (kind, wish) = wish_of(&raw).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
+    let (stream, mut asked) = asked(&state, &request)?;
     drop(request);
+    asked.share = Some(format!("{HLS_KEY}{raw}"));
     let session = open(&state, stream, asked, kind, wish, Settings::hls(), OPEN_WAIT).await?;
     let codecs = session.read(|s| s.codecs.clone().unwrap_or_default());
     Ok(with_cors(playlist::master(&session.id, &codecs).into_response(), M3U8))
@@ -173,13 +108,12 @@ pub(crate) async fn stream_mpd(State(state): State<ApiState>, request: Request) 
         Some(session) => session,
         None => {
             let wish = crate::mp4::stream_wish(&key).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
-            let (stream, asked) = asked(&state, &request)?;
+            let (stream, mut asked) = asked(&state, &request)?;
             drop(request);
+            asked.share = Some(key);
             // DASH addresses a segment by its start: no first segment of its
             // own, which would start where the next one does.
-            let session = open(&state, stream, asked, Kind::Fmp4, wish, Settings::default(), OPEN_WAIT).await?;
-            state.hls.set_dash(key, &session.id);
-            session
+            open(&state, stream, asked, Kind::Fmp4, wish, Settings::default(), OPEN_WAIT).await?
         }
     };
     // dash.js starts its playhead its live delay behind the live edge, but

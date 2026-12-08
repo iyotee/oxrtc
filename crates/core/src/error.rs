@@ -77,6 +77,11 @@ pub enum SpecError {
     /// The driver refused the source.
     #[error("invalid source: {0}")]
     Invalid(String),
+    /// A well-formed option the driver does not do yet (`#transport=udp`
+    /// before the UDP client exists): said with what it is and where it lands,
+    /// so a file that names it fails loudly, never plays on something else.
+    #[error("unsupported source option: {0}")]
+    Unsupported(String),
 }
 
 /// Why a stream could not be created or replaced.

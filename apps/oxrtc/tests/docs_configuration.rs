@@ -113,10 +113,14 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
+        }
+        // `rtsp.client:` is a map of its own.
+        if warnings(&format!("rtsp:\n  client:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("rtsp.client.{literal}"));
         }
         if warnings(&format!("webrtc:\n  ice_servers:\n    - {literal}:\n")).is_empty() {
             keys.insert(format!("webrtc.ice_servers[].{literal}"));
@@ -155,7 +159,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 8, "{sections:?}");
+    assert_eq!(sections.len(), 9, "{sections:?}");
 }
 
 #[test]
@@ -191,6 +195,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.frame_ancestors", None),
         ("api.allow_unauthenticated", s(&api.allow_unauthenticated)),
         ("api.local_auth", s(&true)),
+        ("api.max_connections", s(&oxrtc_api::MAX_CONNECTIONS)),
         ("api.max_connections_per_ip", s(&oxrtc_api::MAX_CONNECTIONS_PER_IP)),
         ("api.max_streams", s(&limits.max_streams)),
         ("api.max_consumers_per_stream", s(&limits.max_consumers_per_stream)),
@@ -210,8 +215,10 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.username", None),
         ("rtsp.password", None),
         ("rtsp.local_auth", s(&rtsp.local_auth)),
+        ("rtsp.max_connections", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS)),
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
         ("rtsp.transports", s(&rtsp.transports)),
+        ("rtsp.client.transport", s(&rtsp.client.transport)),
         ("rtsp.queue_max_mib", s(&(limits.recorder_queue.max_bytes / MIB))),
         ("rtsp.queue_max_seconds", s(&limits.recorder_queue.max_age.as_secs())),
         ("webrtc.listen", s(&config::DEFAULT_WEBRTC_LISTEN)),
@@ -249,6 +256,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
         ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
         ("talk.takeover", s(&talk.takeover.as_str())),
+        ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
+        ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
     ])
 }

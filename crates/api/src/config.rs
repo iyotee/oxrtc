@@ -17,6 +17,8 @@ mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
+mod rtsp_client;
+mod sources;
 mod talk;
 mod transports;
 mod yaml;
@@ -27,6 +29,8 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
+pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use transports::{RtspTransport, RtspTransports};
 
@@ -102,6 +106,8 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `sources:` (oxrtc only): the sockets of the sources that listen.
+    pub sources: SourcesSection,
     /// `log:`.
     pub log: LogSection,
 }
@@ -119,6 +125,9 @@ pub struct ApiConfig {
     pub token: Option<String>,
     /// Explicit opt-in to an API without authentication.
     pub allow_unauthenticated: bool,
+    /// `api.max_connections` (oxrtc only, D83): connections held at once,
+    /// every address together; `None` is the server's default.
+    pub max_connections: Option<usize>,
     /// `api.max_connections_per_ip` (oxrtc only): connections one peer
     /// address keeps open at once; `None` is the server's default.
     pub max_connections_per_ip: Option<usize>,
@@ -196,6 +205,7 @@ impl Default for ApiConfig {
             password: None,
             token: None,
             allow_unauthenticated: false,
+            max_connections: None,
             max_connections_per_ip: None,
             origin: crate::OriginPolicy::SameHost,
             frame_ancestors: crate::Framing::SelfOnly,
@@ -230,6 +240,9 @@ pub struct RtspSection {
     /// loopback must give it too. `false` lets loopback in unchecked, which is
     /// what go2rtc 1.9.15 does (D24).
     pub local_auth: bool,
+    /// `rtsp.max_connections` (oxrtc only, D83): connections held at once,
+    /// every address together; `None` is the server's default.
+    pub max_connections: Option<usize>,
     /// `rtsp.max_connections_per_ip` (oxrtc only): connections one peer
     /// address holds at once; `None` is the server's default.
     pub max_connections_per_ip: Option<usize>,
@@ -246,6 +259,9 @@ pub struct RtspSection {
     /// media may travel; the first offer of a client's `Transport` header
     /// that this lists is taken, `461` when none is. Default `[tcp]`.
     pub transports: RtspTransports,
+    /// `rtsp.client:` (oxrtc only, F13C1): what a camera source does when
+    /// its URL says nothing.
+    pub client: RtspClientSection,
 }
 
 impl Default for RtspSection {
@@ -255,11 +271,13 @@ impl Default for RtspSection {
             username: None,
             password: None,
             local_auth: true,
+            max_connections: None,
             max_connections_per_ip: None,
             queue: QueueLimits::default(),
             tls: TlsSettings::default(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
             transports: RtspTransports::default(),
+            client: RtspClientSection::default(),
         }
     }
 }
@@ -271,11 +289,13 @@ impl fmt::Debug for RtspSection {
             .field("username", &self.username)
             .field("password", &secret(&self.password))
             .field("local_auth", &self.local_auth)
+            .field("max_connections", &self.max_connections)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("queue", &self.queue)
             .field("tls", &self.tls)
             .field("trusted_proxies", &self.trusted_proxies)
             .field("transports", &self.transports)
+            .field("client", &self.client)
             .finish()
     }
 }
@@ -408,6 +428,7 @@ impl fmt::Debug for ApiConfig {
             .field("password", &secret(&self.password))
             .field("token", &secret(&self.token))
             .field("allow_unauthenticated", &self.allow_unauthenticated)
+            .field("max_connections", &self.max_connections)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("origin", &self.origin)
             .field("frame_ancestors", &self.frame_ancestors)
@@ -469,6 +490,7 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("sources", &self.sources)
             .field("log", &self.log)
             .finish()
     }

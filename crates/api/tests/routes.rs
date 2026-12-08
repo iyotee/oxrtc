@@ -393,7 +393,8 @@ async fn request_deadlines() {
     let start = tokio::time::Instant::now();
     let reply = api.call(Method::GET, "/api/frame.jpeg?src=cam").await;
     assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT);
-    assert_eq!(start.elapsed().as_secs(), 10);
+    // 30 s for the keyframe of a source still starting, 10 s to encode it.
+    assert_eq!(start.elapsed().as_secs(), 40);
     let reply = api.send(Method::POST, "/api/webrtc?src=cam", b"v=0".to_vec(), Some(&basic(USER, PASS))).await;
     assert_eq!(reply.status, StatusCode::CREATED, "webrtc has 60 s");
 

@@ -71,6 +71,38 @@ async fn oxrtc_yaml_is_looked_for_before_go2rtc_yaml() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A go2rtc file that writes the RTSP client's options in go2rtc's spellings
+/// loads unchanged (F13C1, D74): every stream is made, and the only thing a
+/// camera that is not there says is that it cannot be reached.
+#[tokio::test]
+async fn a_go2rtc_file_with_the_rtsp_client_options_loads_unchanged() {
+    let dir = temp_dir("cli-rtsp-options");
+    let ports = Ports::free();
+    let spellings = [
+        ("tls_unchecked", "rtspx://admin:hunter2@127.0.0.1:9/x"),
+        ("tcp", "rtsp://admin:hunter2@127.0.0.1:9/x#transport=tcp"),
+        ("video", "rtsp://127.0.0.1:9/x#media=video"),
+        ("both", "rtsp://127.0.0.1:9/x#media=video,audio#backchannel=0#timeout=5"),
+        ("doorbell", "rtsps://127.0.0.1:9/x#backchannel=0#verify"),
+    ];
+    let listed: String = spellings.iter().map(|(name, src)| format!("  {name}:\n    - {src}\n")).collect();
+    let path = dir.join("go2rtc.yaml");
+    std::fs::write(&path, text(&ports, &listed)).unwrap();
+    let out = run(&["--check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let child = spawn(&dir, &[]);
+    wait_healthy(ports.api()).await;
+    let found = streams(ports.api()).await;
+    for (name, _) in spellings {
+        let sources = &found[name]["sources"];
+        assert_eq!(sources.as_array().map(Vec::len), Some(1), "{name}: {found}");
+        let said = sources[0].to_string();
+        assert!(!said.contains("hunter2") && !said.contains("unsupported"), "{name}: {said}");
+    }
+    stop(child);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn with_no_flag_and_no_default_file_it_says_what_to_do_and_exits_2() {
     let dir = temp_dir("cli-none");

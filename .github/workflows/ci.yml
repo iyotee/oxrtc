@@ -90,8 +90,24 @@ jobs:
             container: debian:trixie
           - os: windows-2025
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
+    # A job container may write its own network's settings: the first step turns
+    # IPv6 on on its interface. Three locks are on that write, each lifted by one
+    # option: no capability, /proc/sys mounted read-only, and the runner's
+    # AppArmor profile for containers. The seccomp profile stays.
+    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--cap-add NET_ADMIN --security-opt systempaths=unconfined --security-opt apparmor=unconfined"}}', matrix.container)) || '' }}
     steps:
+      # A job container's network is IPv4 only, and Docker 28 turns IPv6 off on
+      # each of its interfaces, whatever --sysctl says of "all" and "default":
+      # turned on from inside, so that the interface has the link-local address
+      # the IPv6 group and link-local tests of the UDP listener need (a skip is
+      # a failure here). No address after it is a failure here, said once.
+      - name: IPv6 on the container's interface
+        if: matrix.container
+        run: |
+          for conf in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > "$conf"; done
+          sleep 3
+          awk '$4 == "20" && $6 != "lo" { print; found = 1 } END { exit !found }' /proc/net/if_inet6
+
       # A bare image: what the runner itself already has. rustup is Debian's
       # package, and installs the toolchain rust-toolchain.toml pins.
       - name: Build tools and rustup (container)

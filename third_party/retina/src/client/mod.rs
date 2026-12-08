@@ -1749,6 +1749,13 @@ impl<S: State> Session<S> {
     pub fn tool(&self) -> Option<&Tool> {
         self.0.presentation.tool.as_ref()
     }
+
+    // oxrtc patch: the address of the server the session's RTSP connection
+    // reached (what a connector or a plain socket connected to), for the
+    // source's listing. None only while the session is being dropped.
+    pub fn peer_addr(&self) -> Option<std::net::SocketAddr> {
+        self.0.conn.as_ref().map(|conn| conn.inner.ctx().peer_addr)
+    }
 }
 
 impl Session<Described> {

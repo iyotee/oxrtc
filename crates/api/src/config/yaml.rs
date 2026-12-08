@@ -195,6 +195,7 @@ impl Walker {
                 "username" => api.username = optional(value, &path)?,
                 "password" => api.password = optional(value, &path)?,
                 "token" => api.token = optional(value, &path)?,
+                "max_connections" => api.max_connections = count(value, &path)?,
                 "max_connections_per_ip" => api.max_connections_per_ip = count(value, &path)?,
                 "origin" => api.origin = super::origins::origin(value, &path)?,
                 "frame_ancestors" => api.frame_ancestors = super::origins::frame_ancestors(value, &path)?,
@@ -252,6 +253,7 @@ impl Walker {
         for (key, value) in self.entries(mapping(value, "rtsp")?, "rtsp") {
             match key {
                 "listen" => rtsp.listen = scalar(value, "rtsp.listen")?.unwrap_or(rtsp.listen),
+                "max_connections" => rtsp.max_connections = count(value, "rtsp.max_connections")?,
                 "max_connections_per_ip" => {
                     rtsp.max_connections_per_ip = count(value, "rtsp.max_connections_per_ip")?;
                 }
@@ -272,6 +274,7 @@ impl Walker {
                         _ => return Err(invalid("rtsp.local_auth", "true or false")),
                     }
                 }
+                "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
@@ -279,6 +282,17 @@ impl Walker {
         rtsp.tls.warnings("rtsp", &mut self.warnings);
         rtsp_credential(&rtsp)?;
         Ok(rtsp)
+    }
+
+    /// `rtsp.client:`, a map of its own (F13C1).
+    fn rtsp_client(&mut self, value: &Value) -> Result<super::RtspClientSection, ConfigError> {
+        let mut client = super::RtspClientSection::default();
+        for (key, value) in self.entries(mapping(value, "rtsp.client")?, "rtsp.client") {
+            if !super::rtsp_client::key(&mut client, key, value, &format!("rtsp.client.{key}"))? {
+                self.warn_unknown("rtsp.client.", key);
+            }
+        }
+        Ok(client)
     }
 
     fn webrtc(&mut self, value: &Value) -> Result<WebRtcSection, ConfigError> {
@@ -406,6 +420,16 @@ impl Walker {
         Ok(talk)
     }
 
+    fn sources(&mut self, value: &Value) -> Result<super::SourcesSection, ConfigError> {
+        let mut sources = super::SourcesSection::default();
+        for (key, value) in self.entries(mapping(value, "sources")?, "sources") {
+            if !super::sources::key(&mut sources, key, value, &format!("sources.{key}"))? {
+                self.warn_unknown("sources.", key);
+            }
+        }
+        Ok(sources)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -435,6 +459,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
+            "sources" => config.sources = walker.sources(value)?,
             "log" => config.log = walker.log(value)?,
             other => walker.warn_unknown("", other),
         }

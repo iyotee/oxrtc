@@ -342,6 +342,18 @@ stream. retina asks the same connector for the fresh connections of a
 background TEARDOWN, so no plain socket is ever opened to a camera named
 `rtsps`. A certificate is not checked unless the source says `#verify`.
 
+**What a source says of itself** (F13C1, D74): `SourceDriver::detail` returns a
+`SourceDetail` (the peer's address, the protocol and transport in go2rtc's words,
+media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
+bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
+go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
+file's `rtsp.client.transport` is the default) without any I/O, and refuses what
+is not done yet naming its step; `rtspx://` is TLS never checked (the same
+connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of
+`third_party/retina`) is where the driver learns the address it is connected to.
+
 **Reconnecting to a camera** (D25, amended 2026-11-24): a new session waits for the TEARDOWN of the previous one (retina's `SessionGroup`): `SILENT_STALE_WAIT` (100 ms) while nothing is known of the camera, `MAX_STALE_WAIT` (1 s) once it has answered within a wait, and not at all once it has not (silent); a connection that fails after a wait shorter than the full one takes the full wait back (`crates/rtsp-client/src/stale.rs`).
 
 **Webcams** (`crates/http-client`, D19) enter as Motion JPEG: a driver per
@@ -613,6 +625,29 @@ none), and every picture carries a delay of 0 to 0: the browser shows each
 picture as soon as it is decoded instead of holding it for the sound. The
 answer still names one stream.
 
+**A source whose keyframes come late** (W8, D70). The hub reads how late each
+source's keyframes arrive (`core/src/keyframe_lateness.rs`, once per source
+however many watch it): each keyframe's arrival minus its time on the hub's
+timeline, less the least of that over the pictures of the next 2 s of the
+source's clock (a source that restarted shifts every picture alike and reads
+none), the last 4 keyframes kept for 60 s at most, one comparison per picture.
+A source that encodes another stream's pictures (an `ffmpeg:<stream>` with a
+video codec, `SourceDriver::remakes`) is read with that stream's keyframes too:
+the camera's late keyframe is a late picture of the encode, rarely one of its
+keyframes (`Subscription::keyframe_lateness`). While the latest was late by
+more than 300 ms a WebRTC session's pictures (`webrtc/src/lateness.rs`)
+carry `playout-delay` asking the browser to hold them as long, a whole 50 ms,
+at most `webrtc.stall_hold_ms` (500, the owner's answer of 2026-12-01): with
+lip sync on a floor (min the hold, max the browser's own 10 s, so the sound's
+hold still adds as always), with it off the hold to the hold in place of 0 to
+0. After the keyframes are on time again the pictures carry 0 for the
+browser to come down, and a source that never stalled carries nothing (lip
+sync on) or 0 to 0 (off) exactly as before W8. The answer accepts the
+extension whenever the offer names it (`negotiate.rs` `with_playout`), since
+the first stall is not known when it is written. The bench's W8 reads a
+synthetic camera through `bench/cams/stall_proxy.py`, which holds every
+keyframe and releases the pictures behind it at once, for all three servers.
+
 **H.265 on the camera's profile, tier and level** (`hevc.rs`, W7; D41, D44). The
 offer's codecs choose the source (`OfferedCodecs::want`: H.265 before H.264),
 and `parse_offer` keeps what each H.265 payload type receives as an
@@ -794,7 +829,7 @@ tables written in when it has none.
 | File | What |
 |---|---|
 | `mjpeg.rs` | `Pictures` (the stream's own JPEG, else its transcode; losses logged once per 10 s); `stream_mjpeg`: the slot (shared with the MP4 responses), the head once the first picture is there (or the server's stop), then a body of parts (`part`: go2rtc's part headers and `Content-Length`, the next delimiter after each picture) ended by its client, the server's stop, the stream's end or 75 s without a picture |
-| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB); `start` (D60): the latest keyframe by default, under the quick deadline (10 s), or with `start=next` the first one after the request (the stills subscribe with `Start::NextKeyframe`, 30 s at most for it, `NEXT_KEYFRAME_WAIT`, then 10 s to encode), never served from the cache, holding an MP4 response's slot and ended by the server's stop - so the route sits with the slow ones and keeps its own deadlines |
+| `snapshot.rs` | `frame.jpeg`: the query's shape (`width`/`w`, `height`/`h`, `rotate`) and `cache` (a Go duration, `go_duration`) read as go2rtc reads them, what cannot be read answered as go2rtc answers it (as if not given; a side past 7680 held to it) and handed to `unread.rs`; the picture made by the `Snapshotter` (the binary's FFmpeg stills, `crates/ffmpeg/src/stills.rs`: scaled then turned, a JPEG picture asked as it is passed on), kept for `cache` per stream and shape (`Stills`: 64 pictures, 32 MiB); `start` (D60): the latest keyframe by default, or with `start=next` the first one after the request (the stills subscribe with `Start::NextKeyframe`, 30 s at most for a keyframe in either case, `NEXT_KEYFRAME_WAIT`, then 10 s to encode: a source still starting has none yet), never served from the cache, holding an MP4 response's slot and ended by the server's stop - so the route sits with the slow ones and keeps its own deadline |
 | `unread.rs` | the query values `frame.jpeg` and `stream.mp4` set aside as go2rtc 1.9.15 sets them aside (`Ignored`: the parameter, its value, what was done instead), `whole` the one reading of a count as go2rtc's `Atoi` (a `+` taken; the sides and `duration`), `mp4_not_done` `stream.mp4`'s `rotate` and `scale`, which go2rtc reads and this server does not yet (F4), named in one warning per route at most once per 10 s with the requests it stands for (`Unread`, over the core's `Refusals`), the value quoted with escapes and cut at 64 characters (D2, D46 amended) |
 
 ## HLS and DASH (`crates/api/src/hls/`)
@@ -809,7 +844,8 @@ changes) for a blocking reload or a part asked early.
 | File | What |
 |---|---|
 | `hls/mod.rs` | `Hls`: the sessions by id (22 characters of base 62 from 16 random bytes), 64 and 16 per address, the requests waiting (`Slots`, 128 and 32 per address); `HlsLimits`, which the file's `hls:` section sets (`config/hls.rs`: `hls.max_sessions`, `max_sessions_per_ip`, `max_waiting`, `max_waiting_per_ip`, `max_wait_seconds`, `idle_seconds`, each over its default) |
-| `hls/routes.rs` | `stream.m3u8` (the query to fMP4 or MPEG-TS as go2rtc chooses, the session opened once its codecs are known, go2rtc's master playlist), `stream.mpd` (the manifest of the query's one DASH session, read again by every reload, its segments under `<BaseURL>hls/</BaseURL>`; a new session's first once its window holds a segment and 0.5 s of media, a reader that has read the newest segment once the next is complete; `suggestedPresentationDelay` two segments and 0.5 s), the session's routes (`playlist.m3u8` with `_HLS_msn`/`_HLS_part`, `init.mp4`, `segment.m4s`/`.ts` by `n=` or by start `t=`, a part as `segment.m4s`/`.ts` with `p=` (the name the playlists give it, D53: the WebRTC Camera card's Home Assistant proxy forwards no other) or under its older name `part.m4s`/`.ts`, `manifest.mpd`), read with the id alone, `Access-Control-Allow-Origin: *` |
+| `hls/open.rs` | a session opened and fed, or the one its query shares joined (`Hls::join_or_open`, one lock over the lookup and the registration, D81) |
+| `hls/routes.rs` | `stream.m3u8` (the query to fMP4 or MPEG-TS as go2rtc chooses, the session of the query opened by its first reader and joined by the rest, D81, once its codecs are known, go2rtc's master playlist), `stream.mpd` (the manifest of the query's one DASH session, read again by every reload, its segments under `<BaseURL>hls/</BaseURL>`; a new session's first once its window holds a segment and 0.5 s of media, a reader that has read the newest segment once the next is complete; `suggestedPresentationDelay` two segments and 0.5 s), the session's routes (`playlist.m3u8` with `_HLS_msn`/`_HLS_part`, `init.mp4`, `segment.m4s`/`.ts` by `n=` or by start `t=`, a part as `segment.m4s`/`.ts` with `p=` (the name the playlists give it, D53: the WebRTC Camera card's Home Assistant proxy forwards no other) or under its older name `part.m4s`/`.ts`, `manifest.mpd`), read with the id alone, `Access-Control-Allow-Origin: *` |
 | `hls/session.rs` | `Session`: the window, the init segment, the codecs, the timer that closes a stalled source's open part at its target (`seal_deadline`), the wall clock of its zero (the hub's epoch on the wall clock plus the first frame's time), `wait` for a condition under a bound, the newest segment read (`served`, `at_live_edge`), `run`: the feed into the window (the TS tables before a segment and before an independent part), the window evicted to the session's memory share (`Held`, D45), ended after its idle time (never while a request waits on it), its feed's failure or the server's stop |
 | `hls/window.rs` | `Window`: segments cut at a keyframe once 1 s long, parts at each keyframe and before a frame whose end would take the part past its target (`part_target`: 100 ms, or one picture of a camera slower than 10 a second, fixed once the first segment of the camera's own is complete), only the lead track's times cutting; an HLS session's first keyframe alone as segment 0 (`window_first.rs`); a part closed where its media ends after a gap, and at its target by the session's timer when the source stalls (`seal`, F6P), so that a segment lasts its parts, a keyframe late on the wire still starting its segment after the timer and taking the sound that came before it (F6P review); 7 segments, the memory share, never fewer than 2; the init segments its segments are read with (`init_segment`), the discontinuities that left it |
 | `hls/window_cut.rs` | where a frame cuts the window (`Window::cut`): a segment at a keyframe once the one before is 1 s long (30 s or 32 MiB without one), a part at a keyframe and before a frame that would pass the part target, only the lead track cutting; a keyframe after a part of sound alone (opened after the timer closed one) still cutting |
@@ -1520,9 +1556,12 @@ from many addresses, each under its per-address bound, used to hold all 256
 slots of the API or RTSP server until their timeouts while the next client
 waited in the accept queue or was closed on accept. The same holds for WHEP
 sessions: at `max_sessions`, a session whose peer has never been heard from and
-is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A silent
-connection's socket is closed at once, without the two-step close of an answer
-(`linger.rs`): it has no answer to protect, and its slot is back for the client.
+is at least 2 s old (`UNHEARD_MIN_AGE`) gives its place to a new offer. A stream
+at `max_consumers_per_stream` gives away such a session's consumer place too, to
+any newcomer, and else the oldest RTSP reader of the address that holds the most
+places (`oxrtc_core::eviction`). A silent connection's socket is closed at once,
+without the two-step close of an answer (`linger.rs`): it has no answer to
+protect, and its slot is back for the client.
 
 A WebSocket of `/api/ws` is a connection of the API's bounds and has its own
 on top (D39): 128 sockets and 64 per address, 64 KiB per message, 50
@@ -1562,6 +1601,28 @@ Where the servers listen beyond a plain port, and who a peer really is.
   harnesses of the two fuzz targets (`proxy_header`, `forwarded_headers`),
   `testing.rs` (feature `testing`, dev-dependencies only) a self-signed
   certificate and a client that trusts it.
+- **`crates/net`, datagram sockets (F14 RAWNET1, D71)**: `udp.rs` is
+  `UdpListener::bind(UdpSpec { addr, source, interface, rcvbuf_kib, reuse })`,
+  a bound, non-blocking socket (socket2 for the options tokio does not reach,
+  then `tokio::net::UdpSocket`) that hands out one datagram at a time
+  (`recv`, a 65536-byte buffer; empty, cut and other-sender datagrams are
+  counted in `UdpCounters` and left out), never sends, holds its port
+  exclusively unless it is a multicast group's, asks for
+  `sources.udp_read_buffer_kib` and reads back what the system granted;
+  `udp_bind.rs` picks what the socket is bound to (the address as written,
+  its scope id with it; a group's own address except on Windows, so that two
+  groups on one port never mix; the address of the interface asked for when
+  the spec's is unspecified), `udp_error.rs` is why a bind or a read failed;
+  `multicast.rs` is the host's interfaces (`if-addrs`, link-local addresses
+  included) and the membership of
+  a group: IPv4 on the interface the route to the group leaves from, on a
+  name, on an address or on every interface, source-specific
+  (`IP_ADD_SOURCE_MEMBERSHIP`) when a source is named, IPv6 by interface
+  index; `listeners.rs` is `ListenerRegistry`, the counted slots of
+  `sources.max_listeners` that a listening source holds for as long as its
+  socket. The `sources:` section (`crates/api/src/config/sources.rs`) reads
+  the two keys; the sources that use the layer (`rtp://`, `udp://`) come with
+  RAWNET2 and the RTSP client's and server's UDP transports.
 - **`crates/api`**: the listener is generic over where connections come from
   (`listener.rs`: a TCP port or a Unix socket) and over what they speak
   (`tls_io.rs`: a TLS connection whose handshake is driven by its first read

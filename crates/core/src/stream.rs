@@ -7,6 +7,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::SubscribeError;
+use crate::eviction::{self, Unheard};
 use crate::hub::Hub;
 use crate::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
 use crate::limits::Limits;
@@ -45,8 +46,11 @@ pub struct ConsumerTag {
     /// Whether a stream that is at its consumer cap may let this consumer go
     /// for a newcomer from an address that holds fewer ([`Self::evictable`]):
     /// a reader that can stop reading without the stream knowing (an RTSP
-    /// client), and ends when its [`crate::Subscription::evicted`] fires.
+    /// client), and ends when its [`crate::Subscription::eviction`] fires.
     pub evictable: bool,
+    /// A consumer whose peer has not been heard from may be let go by a full
+    /// stream ([`Self::until_heard`]).
+    pub unheard: Option<Unheard>,
 }
 
 /// Where a new consumer's media starts.
@@ -116,10 +120,18 @@ impl ConsumerTag {
             pooled: false,
             feeds_transcode: false,
             evictable: false,
+            unheard: None,
         }
     }
 
-    /// The same, a consumer that ends on [`crate::Subscription::evicted`] and may be let go when the stream is at
+    /// The same, a consumer that ends on [`crate::Subscription::eviction`] and whose place a full stream may give
+    /// to any newcomer while its peer is still waited for ([`Unheard`]).
+    pub fn until_heard(mut self, unheard: Unheard) -> Self {
+        self.unheard = Some(unheard);
+        self
+    }
+
+    /// The same, a consumer that ends on [`crate::Subscription::eviction`] and may be let go when the stream is at
     /// `max_consumers_per_stream` and a newcomer's address holds fewer consumers than the address that holds the
     /// most of them (X01: sixty-four RTSP readers that never read, from one address, held every place of the
     /// stream, and the next viewer and reader were refused).
@@ -178,51 +190,13 @@ pub(crate) struct ConsumerStats {
     pub(crate) dropped: AtomicU64,
 }
 
-struct ConsumerEntry {
+pub(crate) struct ConsumerEntry {
     id: u64,
-    tag: ConsumerTag,
+    pub(crate) tag: ConsumerTag,
     stats: Arc<ConsumerStats>,
-    talk: Option<Arc<TalkInfo>>,
+    pub(crate) talk: Option<Arc<TalkInfo>>,
     /// Cancelled when the stream lets this consumer go for a newcomer.
-    evict: CancellationToken,
-}
-
-/// The address of a consumer's `remote` ("ip:port" or "[ip]:port"), without its port.
-fn host_of(remote: &str) -> String {
-    remote.parse::<std::net::SocketAddr>().map_or_else(|_| remote.to_owned(), |addr| addr.ip().to_string())
-}
-
-/// Lets go of one evictable consumer for a newcomer `tag`, when the address that holds the most consumers of the
-/// stream holds more than the newcomer's address will (the newcomer counted): the oldest evictable consumer of
-/// that address. False when there is none (every address is within its share, or nothing may be let go): the
-/// stream is full for this newcomer.
-fn evict_for(consumers: &mut Vec<ConsumerEntry>, tag: &ConsumerTag) -> bool {
-    let mut per_host: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for consumer in consumers.iter() {
-        if let Some(remote) = &consumer.tag.remote {
-            *per_host.entry(host_of(remote)).or_default() += 1;
-        }
-    }
-    let mine = tag.remote.as_deref().map_or(0, |remote| per_host.get(&host_of(remote)).copied().unwrap_or(0));
-    let held = |host: &String| per_host.get(host).copied().unwrap_or(0);
-    let heaviest = consumers
-        .iter()
-        .filter(|c| c.tag.evictable)
-        .filter_map(|c| c.tag.remote.as_deref().map(host_of))
-        .max_by(|a, b| held(a).cmp(&held(b)).then_with(|| a.cmp(b)));
-    let Some(host) = heaviest else { return false };
-    if held(&host) <= mine + 1 {
-        return false;
-    }
-    let Some(index) = consumers
-        .iter()
-        .position(|c| c.tag.evictable && c.tag.remote.as_deref().map(host_of).as_deref() == Some(host.as_str()))
-    else {
-        return false;
-    };
-    let victim = consumers.remove(index);
-    victim.evict.cancel();
-    true
+    pub(crate) evict: CancellationToken,
 }
 
 /// One source of a stream: run by its driver, or an alias read through the
@@ -302,6 +276,24 @@ impl Stream {
     /// The stream's name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// How late the keyframes of its sources' pictures came, the latest of
+    /// them; zero for a source that is not running.
+    pub(crate) fn keyframe_lateness(&self) -> std::time::Duration {
+        self.sources()
+            .iter()
+            .filter_map(|source| match source {
+                Source::Slot(slot) => Some(slot.channel.keyframe_lateness()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// The stream `name` of the same hub.
+    pub(crate) fn sibling(&self, name: &str) -> Option<Arc<Stream>> {
+        self.hub.upgrade().and_then(|hub| hub.get(name))
     }
 
     /// Its sources, in order, as they are now.
@@ -403,7 +395,7 @@ impl Stream {
 
     fn register(self: &Arc<Self>, tag: ConsumerTag) -> Result<Registration, SubscribeError> {
         let mut consumers = self.consumers_lock();
-        if consumers.len() >= self.limits.max_consumers_per_stream && !evict_for(&mut consumers, &tag) {
+        if consumers.len() >= self.limits.max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag) {
             return Err(SubscribeError::TooManyConsumers);
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
@@ -539,6 +531,7 @@ impl Stream {
                 last_frame_age: None,
                 reads,
                 talk: None,
+                detail: None,
                 publisher: None,
             },
         }
@@ -572,6 +565,7 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         last_frame_age: slot.channel.last_frame().map(|at| at.elapsed()),
         reads: None,
         talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
+        detail: slot.detail(),
         publisher: slot.publisher().map(|publisher| publisher.snapshot()),
     }
 }

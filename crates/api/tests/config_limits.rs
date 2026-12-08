@@ -150,6 +150,24 @@ fn the_hls_limits_are_bounded() {
 }
 
 #[test]
+fn the_sources_keys_are_read_bounded_and_documented_with_the_others() {
+    let (config, said) = config::parse("sources:\n  udp_read_buffer_kib: 2048\n  max_listeners: 5\n").unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!((config.sources.udp_read_buffer_kib(), config.sources.max_listeners()), (2048, 5));
+    for key in config::SOURCES_KEYS {
+        let error = config::parse(&format!("sources:\n  {key}: \"x\"\n")).unwrap_err();
+        assert!(error.to_string().contains(&format!("sources.{key}")), "{error}");
+    }
+    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/COMPATIBILITY.md")).unwrap();
+    for key in config::SOURCES_KEYS {
+        assert!(
+            doc.contains(&format!("| `sources.{key}` |")),
+            "sources.{key} is not in COMPATIBILITY.md's table of keys"
+        );
+    }
+}
+
+#[test]
 fn every_hls_key_is_documented_with_the_others() {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/COMPATIBILITY.md")).unwrap();
     for key in config::HLS_KEYS {
