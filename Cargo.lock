@@ -1791,6 +1791,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-rtmp"
+version = "0.3.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "oxrtc-rtsp-client"
 version = "0.3.0"
 dependencies = [

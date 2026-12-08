@@ -1614,6 +1614,7 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-rawfmt",
+ "oxrtc-rtmp",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
@@ -1683,6 +1684,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-rtmp"
+version = "0.3.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -25,6 +25,7 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
+oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
@@ -325,6 +326,20 @@ bench = false
 [[bin]]
 name = "amf_values"
 path = "fuzz_targets/amf_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_handshake"
+path = "fuzz_targets/rtmp_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_chunks"
+path = "fuzz_targets/rtmp_chunks.rs"
 test = false
 doc = false
 bench = false

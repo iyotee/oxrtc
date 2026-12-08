@@ -10,6 +10,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::error::SpecError;
+use crate::secrets::{Within, redact_ambiguous, redact_secret_options, redact_stream_keys};
 
 /// Longest accepted source string.
 pub const MAX_SPEC_LEN: usize = 4096;
@@ -25,7 +26,8 @@ pub fn timeout_secs(value: &str) -> Option<u64> {
 }
 
 /// Query keys whose values are hidden by [`SourceSpec::redacted`].
-const SECRET_KEYS: [&str; 9] = ["password", "pass", "pwd", "passwd", "token", "secret", "key", "auth", "credential"];
+pub(crate) const SECRET_KEYS: [&str; 9] =
+    ["password", "pass", "pwd", "passwd", "token", "secret", "key", "auth", "credential"];
 
 /// A parsed source description.
 #[derive(Clone, PartialEq, Eq)]
@@ -120,9 +122,11 @@ impl SourceSpec {
         &self.raw
     }
 
-    /// The text with user information and secret query values replaced by `***`.
+    /// The text with user information, secret query values and options, and
+    /// the stream key of an RTMP address ([`crate::secrets`]) replaced by
+    /// `***`.
     pub fn redacted(&self) -> String {
-        redact(&self.raw)
+        redact_within(&self.raw, Within::Spec)
     }
 }
 
@@ -138,7 +142,9 @@ impl fmt::Debug for SourceSpec {
     }
 }
 
-/// Redacts every `scheme://userinfo@` and every secret query value in `raw`.
+/// Redacts every `scheme://userinfo@`, every secret query value and option,
+/// and every RTMP stream key ([`crate::secrets`]) in `raw`, a message or any
+/// other text.
 ///
 /// Over-redaction is accepted: the user information is everything between
 /// `://` and the last `@` before the next `://`, so a password holding a `/`,
@@ -146,7 +152,12 @@ impl fmt::Debug for SourceSpec {
 /// A `://` met before any `/` or `@` is still inside the user information
 /// (`rtsp://admin:ab://cd@cam`), so the segment runs on to the next one.
 pub fn redact(raw: &str) -> String {
+    redact_within(raw, Within::Text)
+}
+
+fn redact_within(raw: &str, within: Within) -> String {
     let raw = redact_header_values(raw);
+    let raw = redact_ambiguous(&raw, within);
     let raw = raw.as_str();
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -164,7 +175,8 @@ pub fn redact(raw: &str) -> String {
         }
     }
     out.push_str(rest);
-    redact_query_values(&out)
+    let out = redact_secret_options(&redact_query_values(&out), within);
+    redact_stream_keys(&out, within)
 }
 
 /// Hides the value of every `#header=Name: value` option (a credential, as a

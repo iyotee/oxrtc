@@ -20,6 +20,7 @@ oxrtc-flv = { path = "crates/flv", version = "0.3.0" }
 oxrtc-mp4 = { path = "crates/mp4", version = "0.3.0" }
 oxrtc-mpegts = { path = "crates/mpegts", version = "0.3.0" }
 oxrtc-rawfmt = { path = "crates/rawfmt", version = "0.3.0" }
+oxrtc-rtmp = { path = "crates/rtmp", version = "0.3.0" }
 
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false }
