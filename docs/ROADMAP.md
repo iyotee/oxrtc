@@ -133,7 +133,54 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
 ## M6 - Ingest and restream (both publish sides)
 
 - [ ] F10 RTMP: server (publish and play), client (pull, and push to RTMP/RTMPS services: `publish:` and `POST /api/streams?src=&dst=`), HTTP-FLV in and out; enhanced RTMP codecs
+  - [ ] FMT1 Create crates/flv (oxrtc-flv: no I/O, depends on oxrtc-core + bytes, forbid unsafe, workspace lints …)
+  - [ ] FMT2 FLV reader in crates/flv (header.rs, tag.rs, demux.rs, legacy.rs, config_record.rs): sans-I/O Demuxer::push(bytes) -> Tracks/TracksChanged/Frame/Metadata/End for reads of any …
+  - [ ] FMT3 The ingest primitive and the `publisher:` scheme for RTMP (the core's registry came with F13P1, D80: extend it)
+  - [ ] FMT4 FLV writer in crates/flv (mux.rs, script.rs, tagwriter.rs): Muxer::new(tracks, MuxOptions{rtmp, enhanced Off/Auto/On})
+  - [ ] FMT5 Enhanced RTMP/FLV v1+v2 tags both ways in crates/flv/enhanced.rs, written from the Veriskope spec (fetch it, cite sections): video ExHeader
+  - [ ] FMT6 GET /api/stream.flv in crates/api/src/flv.rs (own file) beside stream.mp4 in routes.rs
+  - [ ] FMT7 HTTP-FLV as a source: http(s)://host/live.flv. go2rtc sniffs FLV on http sources (pkg/magic/producer.go); MediaMTX has no HTTP-FLV
+  - [ ] SRV1 New crate crates/rtmp (oxrtc-rtmp, protocol crate: core, flv, net, bytes, tokio, tracing, thiserror, aws-lc-rs for HMAC-SHA256 - already in the graph - as a direct dependency; md-5 later …)
+  - [ ] SRV2 Crates/rtmp command.rs + session/server.rs: sans-I/O ServerSession::on_message -> Actions/Events (Connected, Publish, Play, ReceiveAudio/Video, Pause, Closed, Media, Metadata)
+  - [ ] SRV3 Crates/rtmp server.rs: RtmpServer::bind/run shaped like RtspServer (semaphore total, PerIpLimit with IPv6 /64, Refusals one warning per interval, TaskTracker, 2 s shutdown grace, nodelay)
+  - [ ] SRV4 Publishing in crates/rtmp server/publish.rs: on Publish resolve the stream (SRV2), authorise
+  - [ ] SRV5 Playing in crates/rtmp server/play.rs: on Play resolve (SRV2), authorise (SRV7), Want from the key's query as RTSP DESCRIBE, subscribe with …
+  - [ ] SRV6 RTMPS server. Fetch origin/main: if F26's server-side TLS loader exists, use it
+  - [ ] SRV7 Authentication, better than both: go2rtc's RTMP server has none; MediaMTX authorises publish/read per path from ?user=&pass= in the query
+  - [ ] SRV8 Operating the listener. Connection API as MediaMTX internal/api/api_rtmp.go
+  - [ ] SRV9 Close the server half. (1) Interop matrix in COMPATIBILITY.md 'RTMP' (client, version, publish/play, codecs, what was seen): FFmpeg 8.0.1 and CI's oldest line
+  - [ ] CLI1 Outbound pushes: go2rtc has the publish: map (string or list, applied 1 s after start) and POST /api/streams?src=&dst= (internal/streams/publish.go, api.go, streams.go) with a …
+  - [ ] CLI2 Crates/rtmp url.rs, client_tls.rs, challenge.rs. (1) RtmpUrl::parse for rtmp/rtmps/rtmpx (x = TLS never verified, go2rtc pkg/tcp/dial.go), user:pass@, host (name, IPv4, (IPv6)), port
+  - [ ] CLI3 Pull source: crates/rtmp source.rs + session/client.rs (client command layer, sans-I/O); RtmpFactory for rtmp/rtmps/rtmpx registered in apps/oxrtc/src/backends.rs
+  - [ ] CLI4 Codecs: legacy H.264+AAC for every service (YouTube REQUIRES AAC); H.265/AV1/VP9/Opus/FLAC only via E-RTMP when the SERVER's connect reply lists the FourCC, never guessed
+  - [ ] CLI5 Real services without a key: crates/rtmp/tests/services.rs with a scriptable server (SRV1/SRV2 session in server mode with deviations) reproducing: YouTube
+  - [ ] CLI6 Close the client half. Lifecycle: stream replaced with different sources keeps its pushes (they follow the name), removed ends them
+  - [ ] RB1 Other lanes add ingest scenarios (WHIP, SRT): add a generic top-level ingest: key now ({protocol: rtmp, cameras, per_camera, audio, suffix})
+  - [ ] RB2 Scenarios RM01-RM03 as files bench/scenarios/RM0N.yaml (status ready only after a smoke run). RM01 one RTMP publisher
+  - [ ] RB3 RM04 RTMP readers: N FFmpeg readers (-i rtmp://... -c copy -f null) of one camera served by go2rtc (rtmp.listen), MediaMTX (rtmp) and oxrtc (rtmp.listen), camera = the bench's …
+  - [ ] RB4 RM06 pushing a stream to an RTMP sink: go2rtc publish: and POST /api/streams?src=&dst= against oxrtc publish
+  - [ ] RB5 ROADMAP: the line 'Bench: RTMP, WHIP and SRT ingest to WebRTC and RTSP ... no lost row' gets this gap's part named (scenarios written and smoke-tested, the full run by the closing bench)
 - [ ] F11 WHIP ingest (`POST /api/webrtc?dst=`) and the browser as a camera (camera, microphone, screen)
+  - [ ] WHIPE1 The core's publisher source. If one exists, adopt it. Why: every source is a pulled SourceDriver (driver.rs: started on demand, stopped after idle_grace, retried)
+  - [ ] WHIPE2 WebRTC ingest: answer a publisher's offer and feed the hub. Build in crates/webrtc/src/ingest/. Egress files change only minimally
+  - [ ] WHIPE3 Media correctness of a publisher: time, sound, loss. (1) Date every track on the publisher's own clock from RTCP sender reports
+  - [ ] WHIPE4 Connectivity and life of a publisher session. The egress behaviour must not change
+  - [ ] WHIPE5 More codecs and simulcast. First coordinate with the codecs item (F30). Look in crates/core/src/media.rs for Codec::Vp8, Vp9, Av1, G722
+  - [ ] WHIPE6 Client-compatibility fixtures. Capture from each real WHIP client the exact HTTP request and SDP, kept in crates/webrtc/tests/fixtures/whip/
+  - [ ] WHIPR1 A PublisherAnswerer trait in crates/api/src/backend.rs and a stub in apps/oxrtc/src/backends.rs answering 501
+  - [ ] WHIPR2 Never use a caller's TURN server (relay abuse; THREAT_MODEL row). - Listed as protocol 'ws+udp'
+  - [ ] WHIPR3 MediaMTX's URL layout (crates/api/src/mediamtx_paths.rs). Measured on MediaMTX 1.21.3: - OPTIONS /<name>/whip answers 204 with Accept-Post application/sdp, Allow-Methods 'OPTIONS, …
+  - [ ] WHIPR4 What the operator sees. (1) /api/streams lists a publisher with go2rtc's fields exactly as measured on go2rtc 1.9.15 fed by Edge: - id, format_name 'webrtc', protocol 'http+udp' …
+  - [ ] WHIPR5 (1) Every reader reads a publisher stream like any source: WHEP, /api/ws, MSE, MP4, MJPEG, HLS/DASH, RTSP, frame.jpeg, preload
+  - [ ] WHIPW1 Files: crates/api/src/web/publish.html and publish.js. Plain HTML, CSS and JS written from the specification
+  - [ ] WHIPW2 Files in crates/api/src/web/ (webrtc.html, links.js, add.js, streams.js) and routes in web.rs
+  - [ ] WHIPW3 Browser and device coverage, measured and written down. Per browser record: - the codecs from RTCRtpSender.getCapabilities and which one the page picks - whether …
+  - [ ] WHIPW4 The closing pass for day-to-day browser-as-camera use. (1) Launch with every setting in the query (?dst=&video=<deviceId|facing>&audio=&codec=&bitrate=&autostart=1) for kiosk …
+  - [ ] WHIPQ1 The bench's publishing family PW, written and checked against the two references first. bench/ only, no Rust. Starts at once
+  - [ ] WHIPQ2 The real WHIP clients, installed and proven on the references. (1) A WHIP-capable FFmpeg. This PC's FFmpeg 8.0.1 (Chocolatey, gnutls) has no whip muxer ('Unknown format whip', measured)
+  - [ ] WHIPQ3 Hostile and endless publishers. Files: apps/oxrtc/tests/whip_hostile.rs and whip_soak.rs, plus the X01 hostile-suite entries if that tool exists
+  - [ ] WHIPQ4 Interop run of oxrtc with every real client, fixes, and the matrix in COMPATIBILITY.md. Run oxrtc on free ports (never 1984/8554/8555)
+  - [ ] WHIPQ5 Close the item. If a row looks lost for oxrtc (connect time above the references' about 0.55 s, CPU per publisher, latency, first frame, takeover time), profile and fix it now
 - [ ] F12 Two-way audio: the browser's microphone to the camera through RTSP backchannel (ONVIF Profile T), and `POST /api/streams?dst=&src=` to play a file or a stream on a camera. Four streams in parallel (plan: openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F12-TWOWAY.md`); MediaMTX has no two-way audio (its RTSP client skips the back channel medias), so go2rtc 1.9.15 is the whole reference
   - [x] F12A1 The contract in the core (stream A, lane twcore, done 2026-12-01, D66): `crates/core/src/talk*.rs` - `Talker` (a speaker a source driver reaches through `SourceDriver::talker()`, a session of its own, never the reading session), `TalkFormat`, `TalkFrame`, `TalkLine` (bounded in bytes and age, the sender never waits), `Stream::talkers()` / `talk_formats()` / `open_talk()` -> `TalkHandle` (the first source in the stream's order whose speaker takes a format the input can be; one line per source; `takeover=replace` by default, `refuse` optional), `Hub::set_talk_adapter` (a `OnceLock` as `set_h264_transcode`), `Limits::talk` and the `talk:` section (CONFIGURATION.md), consumer kind `talk/<origin>` in the listings, the conformance suite `oxrtc_core::talk_testing::conformance` (feature `testing`) with `FakeSpeaker`. Proven by `crates/core/tests/talk.rs` (31 tests, in-memory speakers, virtual time: every limit has a test that hits it) and the unit tests and proptests of `talk_tests.rs`, the `talk:` section's tests and `docs_configuration`; no network by design; full workspace 1640 passed, 0 failed, 4 ignored (OXRTC_GO2RTC set), clippy zero warnings. Not proven here (next steps): a real speaker (F12A3 runs the conformance suite on the RTSP talker), the adapter that converts sound (F12A2, `crates/talk`), the routes and the browser.
   - [ ] F12A2 `crates/talk` (oxrtc-talk): the `TalkAdapter` - Opus decode with loss concealment, G.711, L16, resampling, the jitter buffer, the pacer, packetization at the camera's ptime, the quirk profiles, levels, volume
@@ -145,7 +192,15 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F12B3 The web interface's Talk control, proven in real Edge with a fake capture device against the speaker fixture
   - [ ] F12B4 Quality and robustness of the microphone path: loss concealment, clock drift, DTX and silence hangover, mute, a replaced track, takeover, hang-up mid-sentence, and the latency measured
   - [x] F12C1 the audio player on FFmpeg (2026-12-01, D65): `AudioPlayer::play(PlayInput, PlayLimits, CancellationToken) -> PlayStream` of 20 ms frames of PCM (S16LE, mono, 8 to 48 kHz) in `crates/ffmpeg/src/play*.rs`; the input is classified before any process (`http`, `https`, `rtsp`, `rtsps`, or a file inside `talk.media_dirs`, canonicalised; `file:`, `concat:`, `pipe:`, `data:`, `subfile`, `lavfi`... refused by name, no control character, 4 KiB at most, private addresses refused in every spelling of the resolver when the policy says so, the authority read as FFmpeg's `av_url_split` reads it) and is the one argument after `-i`, under `-protocol_whitelist` (`file` for a file, the network protocols for a URL); `-re` for a file or an HTTP file, none for a live input, which is handed out as it is made into a ring of 200 ms (the oldest frame goes, counted) instead of a clock that would keep FFmpeg's start-up backlog for good; one process counted in `ffmpeg.max_processes` with the sources (`FfmpegFactory::audio_player`), `-t`, a byte cap, 20 s to the first sound, 10 s of silence, stderr redacted, killed on cancel or drop (also through Chocolatey's launcher), confined as the other drivers; a WAV that oxrtc reads itself is played with no FFmpeg (`ffmpeg.native_audio`). The API sees it as `AudioPlayback` and `PlaybackStream` (`crates/api/src/playback.rs`, `ApiState::with_playback`), which the binary implements (`Playback`, `apps/oxrtc/src/backends.rs`) with the error classes F12C2's routes answer (400, 403, 404, 503, 500). Proven on the real FFmpeg 8.0.1 (`crates/ffmpeg/tests/play.rs`, `play_wav.rs`, `play_safety.rs`): MP3, M4A, Ogg Opus, FLAC and WAV (8, 44.1, 48 kHz, mono, stereo) to their duration (2.85 to 3.15 s of 3) and tone (Goertzel over 0.85), an HTTP file with and without Range (a stand-in server; the M4A whose index is at its end is read by seeking), 30 s of sound take 29.979 to 29.982 s first frame to last in 5 runs at once (ratio 1.0000 to 1.0001; `cargo test -p oxrtc-ffmpeg --test play -- --ignored`), the sound of another stream of this server over RTSP, a cancel at 5 s that ends the stream in under 1.5 s with no FFmpeg left (looked at by command line, own processes), the same through the launcher and after a plain drop, 15 hostile file names played as the one argument they are, the refusal table (concat, lavfi, pipe, data, file, subfile, newline, 4 KiB, option-looking), a local playlist and an ffconcat script that cannot reach the network or another file, a remote playlist that cannot name a local file, a WAV that claims 4 GB cut at its duration (native and FFmpeg), a source that goes silent, the process cap, a secret kept out of the error. Fuzz: `play_input` (`crates/ffmpeg/src/fuzzing.rs`, `fuzz/fuzz_targets/play_input.rs`, 15 seeds) with three proptest twins. Not done (the rest of F12): the routes, the `talk.*` keys of the policy and the process-wide default (an empty `media_dirs`) are F12C2's, the talk adapter and the speakers F12A's; the live input's first sound comes 2.1 to 3 s after the connection on this loaded PC whatever probe flags FFmpeg is given (FFmpeg's start-up), and `-avioflags direct` stops it from reading an HTTP input at all, so it is not used
-  - [ ] F12C play and TTS (`POST /api/streams?dst=&src=`, `POST /api/ffmpeg`), F12D the RTSP server's backchannel, the speaker fixture, bench scenarios TW01-TW04, real clients and the closing: see the plan
+  - [ ] F12C2 POST /api/streams?dst=&src= like go2rtc (400 without dst/src, empty src stops, 404 neither a stream, 400 with reason for a refused source, 200 with the destination's StreamInfo, …)
+  - [ ] F12C3 HTTP engine: URL template with {text} {voice} {lang} percent-encoded, GET or POST JSON, headers from the file (token never logged), WAV/MP3/Ogg response decoded via the C1 player …
+  - [ ] F12C4 AAC frame 64 ms at 16k noted). open_talk's format choice learns the matrix (input x speaker format: native / FFmpeg / 'codecs not matched' listing both sides)
+  - [ ] F12C5 Web 'Play to camera' panel (crates/api/src/web/): choose a speaker stream, file (when media_dirs set), URL, text and voice, volume, Play/Stop, live state from GET /api/talk …
+  - [ ] F12D1 SETUP/PLAY/TEARDOWN, TCP interleaved and UDP, Basic and Digest, 551 mode, 453 mode, Reolink packet profile, stall mode, close-mid-talk mode
+  - [ ] F12D2 F13 edits this crate: new files only): a client that DESCRIBEs with Require: www.onvif.org/ver20/backchannel (standard, ONVIF 5.3.1) or go2rtc's ?backchannel=1 gets one extra …
+  - [ ] F12D3 Bench scenarios TW01 to TW04 for two-way audio
+  - [ ] F12D4 (2) go2rtc's own player script (video-rtc.js, webrtc.html served by go2rtc.exe, loaded into a page pointed at oxrtc's /api/ws) with media=video+audio+microphone: its code, our server
+  - [ ] F12D5 Closing: PARITY rows (RTSP backchannel, play on a camera, mic, TTS, RTSP server backchannel: done, proof named, what is not proven), README two-way row ('not yet
 - [ ] F13 RTSP in full: publication by any authenticated client, UDP and multicast transports (client and server), RTSPS server, `default_query`, several audio tracks, tunnels (WebSocket, HTTP), `rtspx`
   The plan: `docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F13-RTSP.md` of openIVR (32 steps in four streams: f13c client, f13s server read side, f13p publishing, f13t tunnels and SRTP).
   - [x] F13C1 RTSP client options and what a source says of itself (stream f13c, 2026-12-02, D74): `rtspx://` (go2rtc's TLS that is never checked, port 554 when none; `#verify` refused), `#transport=tcp|udp|multicast|auto|ws://` parsed (only tcp done: the others are `unsupported source option` naming F13C2, F13C3, F13C4, F13T2), `#media=video|audio|video,audio` (only those kinds are set up), `#backchannel=0` accepted and `=1` refused naming F12, the file's `rtsp.client.transport` (default `tcp`); a generic `SourceDetail` a driver reports (peer, protocol, transport, packets, lost, control packets, jitter), polled when a stream is listed, shown as go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets`, `jitter_ms` on a source (MediaMTX's static source has the same facts); retina patch 5, `Session::peer_addr`. Proven: go2rtc 1.9.15 as the camera (`#media=video` on a camera with sound gives one track, `#backchannel=0#transport=tcp` plays, the peer address and counters), the rtsps fake camera for `rtspx`, the API's producer fields, `source_spec` fuzz target with its proptest twin. Not done: the other transports (the steps above), the jitter (0 until C2)
@@ -155,11 +210,11 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F13C5 Camera compatibility: SDP and URL repair, redirects (retina hook)
   - [ ] F13C6 Every track of a camera: several audio and video tracks
   - [ ] F13C7 Range, Scale, certificate pin, absolute timestamps
-  - [ ] F13C8 MPEG-TS carried over RTSP (needs F14), demuxed
-  - [ ] F13C9 Bench RS05: an RTSP source over UDP, with and without loss
-  - [ ] F13S1 Server foundation: generic connection, typed Transport, rtsp.transports
+  - [ ] F13C8 MPEG-TS carried over RTSP (needs F14), demuxed. ORDER: needs F14's public MPEG-TS reader on origin/main (git log -- crates/mpegts; F14 makes the reader public)
+  - [ ] F13C9 Bench RS05: an RTSP source over UDP, with and without loss. RS05: one 1080p H.264 camera pulled by each contender with transport udp
+  - [ ] F13S1 Server foundation: generic connection, typed Transport, rtsp.transports. FIRST: git log origin/main for P6-EDGE's RTSPS listener or any generic-stream refactor of conn::serve
   - [ ] F13S2 Server UDP unicast readers on a shared socket pair
-  - [ ] F13S3 Server UDP publishers (RECORD over UDP)
+  - [ ] F13S3 Server UDP publishers (RECORD over UDP). ORDER: needs F13S2's mux (git log); do not write a second one
   - [ ] F13S4 Server multicast: one send for any number of readers
   - [ ] F13S5 Session semantics: PAUSE, Range, RTP-Info, redirect, Require
   - [ ] F13S6 Core: a consumer that takes several tracks of one kind
@@ -174,10 +229,10 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F13P6 Bench RS03 and RS06: publishing into the server
   - [x] F13T1 (2026-12-06), the tunnel codecs (D82): new `crates/rtsp-tunnel` (RTSP over WebSocket, frames and upgrade of both sides; the QuickTime HTTP tunnel's requests, its base64 body and the bounded table of half-open pairs), on bytes with no socket. Proven on RFC 6455's examples, on bytes captured from FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 (`scripts/capture_tunnels.py`, `tests/captures.rs`) and with those peers on the loopback (`tests/peers.rs`: FFmpeg's `-rtsp_transport http`, go2rtc's `#transport=ws://` and MediaMTX's `rtsp+ws://` and `rtsp+http://` sources reach `SETUP` through the server codecs, and the client codecs are answered by MediaMTX; the MediaMTX four are `#[ignore]`, CI having no MediaMTX, and passed here); fuzz targets `ws_frames`, `http_tunnel_head`, `base64_stream` with their proptest twins. Not yet: no client or server of oxrtc speaks a tunnel (F13T2, F13T3); the targets have not been run under libFuzzer (the workflow `fuzz.yml` is dispatched by hand; the proptest twins run in every `cargo test`).
   - [ ] F13T2 Client tunnels: rtsp+ws, rtsps+ws, rtsp+http, rtsps+http, #transport=ws://
-  - [ ] F13T3 Server tunnels on the RTSP port: WebSocket and HTTP
-  - [ ] F13T4 crates/srtp: SRTP and SRTCP (RFC 3711)
+  - [ ] F13T3 Server tunnels on the RTSP port: WebSocket and HTTP. ORDER: needs F13S1's generic connection (git log); if absent do F13T4 and F13T5 first
+  - [ ] F13T4 Crates/srtp: SRTP and SRTCP (RFC 3711). NEW crate crates/srtp for RTSP's secure RTP
   - [ ] F13T5 MIKEY key management in SDP (RFC 4567, RFC 3830)
-  - [ ] F13T6 Server SRTP: RTSPS with SRTP over UDP and multicast
+  - [ ] F13T6 Server SRTP: RTSPS with SRTP over UDP and multicast. ORDER: needs P6-EDGE's RTSPS listener
   - [ ] F13T7 Client SRTP over rtsps (retina patch)
   - [ ] F13T8 Bench RS07 and RS08: tunnelled and encrypted readers
 - [ ] F14 `crates/mpegts`: MPEG-TS writer and reader (fuzzed; the writer, and a reader for its tests and fuzz targets, came with F6 on 2026-11-24 - F14 makes that reader public, adds what sources send that the writer never writes: PES across packets with no PUSI in order, several programs, a PMT across packets, PES of unknown length for sound, discontinuities, PCR jumps, stream types beyond the writer's, and fuzzes it as a source); `stream.ts`, HTTP and TCP raw sources (MPEG-TS, FLV, H.264/H.265 bitstream, ADTS, WAV, Y4M with detection), MPEG-TS and RTP over UDP
@@ -185,43 +240,550 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [x] F14 TSDMX1 (2026-12-02), the public incremental MPEG-TS demuxer (D75): `crates/mpegts` `Demuxer::push(&[u8], &mut Vec<DemuxEvent>)` with `Limits` and `Counters` (`demux.rs`, `demux/sync.rs`, `demux/tables.rs`, `section.rs`, `program.rs`, `assemble.rs`, `continuity.rs`, `pes.rs`), the contract of SRT (F15), HLS as a source and every TS reader (ARCHITECTURE.md "The demuxer"): strides 188, 192 (M2TS) and 204 told apart by the sync byte (five in a row, three after a loss), lost sync found again, bytes in any pieces with the same events, transport errors and null packets dropped and counted, scrambled streams refused with a reason after a bounded run, a PAT with several programs, sections over several packets with CRC-32 checked, descriptors read, `select(First | Number(n))` and `programs()`, a PMT version change told again, PES reassembled with PTS and DTS (33 raw bits), continuity counters (a duplicate dropped, a gap a `Discontinuity` and the PES dropped, never delivered corrupt), PCR and random access; bounds a PES 32 MiB, 32 streams per program, 64 programs, a section 4096 bytes, 64 MiB held, each with a test that hits it. Proven on the real path: every PES of FFmpeg 8.0.1 streams (H.264 with B-frames + AAC, HEVC + Opus, the 192-byte M2TS layout, a 204-byte one, `-muxrate` null packets, `pat_pmt_at_frames`, two programs, two encodes joined) equals `ffprobe -show_packets` packet for packet in bytes, size and times, read whole, byte by byte and cut at every offset that matters (`crates/mpegts/tests/demux_ffmpeg.rs`, green on the ubuntu, windows and arm jobs of the public CI); fuzz target `mpegts_demux` and its proptest twin (`crates/mpegts/src/fuzzing/demux.rs`, seeds in `fuzz/seeds/mpegts_demux`, registered in `fuzz.yml`); THREAT_MODEL.md row "Hostile MPEG-TS"; D75 records the strides and resync against go2rtc 1.9.15 and MediaMTX 1.21.3 (both 188 only; measured: go2rtc answers 404 for 192, 204, a mid-packet start and text first, MediaMTX serves 188 and resyncs after noise, 204 is never ready and 192 gives no track). Not done: the fuzz target has not had a long campaign of its own (fuzz.yml runs it with the others); TSDMX2 (TsSource: tracks and frames from the PES), TSDMX3 (StreamMux), TSDMX4 (timing and B-frames), TSDMX5 (RTP MP2T) and TSDMX6 (robustness corpus and soak) follow; F14 stays open.
   - [x] RAWNET1 (2026-12-02), the UDP and multicast socket layer in `crates/net` (D71): `UdpListener` (socket2 for the options, tokio for the reads) with a sender filter (`source`, counted), an interface by name, address, `all` or the route's, IPv4 and IPv6 groups, source-specific membership, the receive buffer asked for before the bind and read back (a warning when short), a 64 KiB datagram buffer, a unicast port that is not shared (on Windows a listener on `0.0.0.0` can still lose one address's datagrams to a program of the host that binds it, as MediaMTX does: `SO_EXCLUSIVEADDRUSE` takes `unsafe`, which the workspace forbids - the owner's to decide, D71), counters, bind errors that name the port; `sources.udp_read_buffer_kib` and `sources.max_listeners` (a counted registry). Proven on real sockets (127.0.0.1:0, ::1, a multicast group on this PC's interface) and with FFmpeg 8.0.1 writing MPEG-TS to `udp://` (unicast, multicast, a stranger filtered out); a 20 Mbit/s burst counted against a small and the default buffer. The socket modules and their tests also run on a Debian 13 kernel (WSL2, a static binary): there they found, and the same step fixes, an IPv6 group listener taking other groups' and unicast datagrams of its port, link-local addresses refused for want of their scope id, and `if-addrs` hiding every link-local address. In CI a skipped UDP test is a failure, and the Debian job containers are started with IPv6 on their interface (all 43 pass with `OXRTC_NO_SKIP` in a `debian:trixie` container on an IPv4-only network; four fail without it); the `?interface=` text has the fuzz target `interface_text`. A burst of 1800 datagrams of 1400 bytes unread: 6 kept with 8 KiB, all 1800 with the default 4 MiB (Windows 11). Not done here: the listening source on top of it (RAWNET2), `rtp://`, the RTSP UDP transports (F13), the `rmem_max` cap of a stock Linux (the WSL2 kernel grants the whole ask)
   - [x] F14 TSOUT1 (2026-12-02), `GET /api/stream.aac` and the raw HTTP output helper (D76): `crates/api/src/rawout.rs` holds what the raw byte routes share (the request to a consumer, the response slot of `stream.mp4`'s bound, the `video`/`audio` filters, `RawBody`: a chunked body pulled as fast as the client reads, no buffer of its own, ended by `duration`, 75 s of silence, the server's stop or the client's going) and `stream.mp4` runs through it; `aac.rs` writes the stream's AAC track behind ADTS headers built by `oxrtc_core::aac::Adts` (the MPEG-TS writer's code moved there, one ADTS writer), `audio/aac`, `duration`, `filename`, `queue`, `start`; a stream with no AAC is `404` naming what it carries (go2rtc: `500`, empty body, measured), no AAC derived from G.711 or Opus (D76: `#audio=aac`). Proven: `crates/api/tests/stream_aac.rs` (fake source, bounds, slow reader, stop, silence), `apps/oxrtc/tests/stream_aac.rs` on the real path (FFmpeg 8.0.1 camera over RTSP and as the client with `-xerror`, every frame the camera's, ten readers, go2rtc 1.9.15 as the peer: same ADTS profile, head and first bytes in 4 ms against 188 ms), headless Edge plays it in an `<audio>` (first sound at 7.8 s on a 4 KB/s stream, go2rtc 8.3 s: Chrome's probe), `mp4_query` fuzz target extended to the shared reader. The RTSP tap the test compares with needs `-copyinkf` on FFmpeg 7.1 (the `debian:trixie` jobs; COMPATIBILITY.md "FFmpeg"). Not done: `stream.ts`, POST ingest, the bench rows TS01 to TS09 (TSOUT2 on)
+  - [ ] TSDMX2 Elementary streams to core tracks and frames: TsSource (crates/mpegts: es_read.rs, h26x_au.rs, aac_read.rs, source.rs; needs TSDMX1)
+  - [ ] TSDMX3 StreamMux, the streaming writer (crates/mpegts: mux.rs, mux_tests.rs; the existing Writer and HLS segment bytes do not change, tests/hls stay green)
+  - [ ] TSDMX4 Timing, lip sync and B-frames (crates/mpegts source side; touches crates/core/src/frame.rs additively and the writers in crates/api/src/fmp4 and crates/api/src/hls: fetch and …)
+  - [ ] TSDMX5 RTP carrying MPEG-TS, RFC 2250 (crates/mpegts: rtp.rs; needs TSDMX1)
+  - [ ] TSDMX6 Robustness corpus, budgets and soak for the whole crate (crates/mpegts/tests/chaos.rs, tests/corpus.rs; crates/mpegts/README)
+  - [ ] RAWF2 H.264 and H.265 bitstream reader (crates/rawfmt: annexb.rs, sps_timing.rs, bitstream.rs) (commits on `main`, not closed)
+  - [ ] RAWF3 ADTS, WAV and raw PCM readers (crates/rawfmt: adts.rs, wav_source.rs, pcm.rs)
+  - [ ] RAWF4 Build: a JPEG sequence splitter on top of oxrtc_core::jpeg
+  - [ ] RAWF5 Y4M as a source (crates/rawfmt: y4m.rs; crates/ffmpeg: new y4m.rs, no edits to other ffmpeg files beyond a mod line and a re-export)
+  - [ ] RAWF6 GET /api/stream.y4m for any stream (crates/api/src/y4m.rs new, crates/ffmpeg/src/y4m.rs gains the output side, route line in routes.rs, openapi.yaml, API.md, api_doc.rs, web/links.js row)
+  - [ ] RAWF7 Registry closing, MPEG-TS adapter, whole-chain fuzz and the raw formats chapter (crates/rawfmt: ts.rs, registry wiring, fuzzing.rs; needs TSDMX2 on origin/main) (commits on `main`, not closed)
+  - [ ] RAWNET2 Crates/rawnet (new protocol crate oxrtc-rawnet: core, net, depacketize, rawfmt, mpegts …)
+  - [ ] RAWNET3 Udp:// and udp+mpegts:// MPEG-TS over UDP (crates/rawnet: udp_source.rs, factory; needs TSDMX2 and RAWF1 on origin/main; RAWNET1 for the socket)
+  - [ ] RAWNET4 RTP carrying MPEG-TS and unix+mpegts:// (crates/rawnet: rtp_ts.rs, unix_source.rs; needs TSDMX5 and RAWNET2)
+  - [ ] RAWNET5 Tcp:// raw sources, client and listening (crates/rawnet: tcp_source.rs; needs RAWF1 to RAWF3)
+  - [ ] RAWNET6 The 200-OK-with-HTML case fails Unsupported without echoing the page
+  - [ ] RAWNET7 Operating listening sources: hold-open, API policy, hostile senders, soak
+  - [ ] TSOUT2 GET /api/stream.ts (crates/api/src/ts.rs; needs TSDMX3 StreamMux; if it is not on origin/main yet, do the route's tests, docs and web link first and wait - never write a second muxer)
+  - [ ] TSOUT3 Ingest: POST /api/stream.ts?dst=<stream> and POST /api/stream?dst=<stream>
+  - [ ] TSOUT4 Bench harness for pushed sources and scenarios TS01 and TS02
+  - [ ] TSOUT5 Scenarios TS03, TS04, TS07, TS08, TS09 (bench/scenarios; needs RAWNET2, RAWNET3, RAWNET5 and TSOUT4's harness)
+  - [ ] TSOUT6 Scenarios TS05 and TS06 and the output measurements (bench/scenarios; needs TSOUT1 to TSOUT3)
+  - [ ] TSOUT7 Closing of F14 (needs every other step on origin/main). Write and reconcile: COMPATIBILITY.md chapter "MPEG-TS, raw streams, UDP and RTP"
 - [ ] F15 SRT, publish and read
+  - [ ] Plan and steps: not written yet
 - [ ] F16 FFmpeg-backed sources (R12): files, devices (`ffmpeg:device?...`), `ffmpeg:virtual`, hardware encoders with their presets and `/api/ffmpeg/hardware`, `#video=mjpeg`, `#raw`, `#rotate`, `#drawtext`
   - [ ] Open defect, found on 2026-12-06 (F14 TSOUT1's proof): on FFmpeg 7.1 (Debian 13, so the `ffmpeg` Docker image and a Raspberry Pi on Debian 13) an `ffmpeg:` source that copies sound from an RTSP input of AAC (`#audio=copy`, or no codec named: `-c copy`, `crates/ffmpeg/src/args.rs` `codec_args` and the `(true, true)` arm of `plan`) carries no sound: 7.1 marks no AAC packet read over RTSP as a keyframe and a copy waits for one (COMPATIBILITY.md "FFmpeg"). To do: `-copyinkf:a` where sound is copied from RTSP, with a test on 7.1. go2rtc 1.9.15 writes the same `-c copy` (its templates, `args_tests.rs`), so its FFmpeg sources lose it too on 7.1 (the FFmpeg client's behaviour measured against go2rtc's server; a go2rtc `ffmpeg:` source was not run)
+  - [ ] FFIN1 Split args.rs and lay the types the other F16 streams plug into
+  - [ ] FFIN2 What the FFmpeg that runs can do: one capability probe, libavformat version, the -re burst (about 2 h; needs FFIN1). WHAT: new crates/ffmpeg/src/caps.rs
+  - [ ] FFIN3 The access policy: which files, devices and listeners an ffmpeg: source may touch, enforced in the plan and by Landlock (about 4 h; needs FFIN1)
+  - [ ] FFIN4 File inputs: ffmpeg:/media/clip.mp4, loops, seeks, finite files (about 4 h; needs FFIN1, FFIN2, FFIN3). go2rtc
+  - [ ] FFIN5 Ffmpeg:virtual test patterns and ffmpeg:tts (about 3 h; needs FFIN1, FFIN2)
+  - [ ] FFIN6 Devices on Windows (DirectShow): enumeration, modes, ffmpeg:device?video=..&audio=.. (about 4 h; needs FFIN1, FFIN2, FFIN3)
+  - [ ] FFIN7 Devices on Linux (V4L2, ALSA), macOS (AVFoundation) and screen grabbers (about 4 h; needs FFIN6)
+  - [ ] FFIN8 Network inputs beyond rtsp and http: rtmp, rtmps, srt, udp, tcp, rtp (about 3 h; needs FFIN3)
+  - [ ] FFHW1 Hardware probe: which engines and codecs this machine encodes with (about 3 h; independent of the other streams)
+  - [ ] FFHW2 Drawtext as a checked builder, not a pasted filter (about 3 h; an independent module, integrated by FFHW5)
+  - [ ] FFHW3 Hardware engines in the argument pipeline: #hardware, #hardware=<engine>, the template table, go2rtc's lines (about 4 h; needs FFIN1's FilterChain and FFHW1)
+  - [ ] FFHW4 Hardware that fails does not leave the camera black: fallback to software, session limits, a global switch (about 3 h; needs FFHW3)
+  - [ ] FFHW5 Drawtext in the pipeline, on software and hardware paths, proven in a browser (about 3 h; needs FFHW2, FFHW3 and FFIN1)
+  - [ ] FFHW6 The other video filters, and the even-size rule go2rtc breaks on (about 2-3 h; needs FFIN1 and FFHW3)
+  - [ ] FFHW7 Hardware and filters for the other FFmpeg users: frame.jpeg and stream.mjpeg (hardware, hw) and the H.265 to H.264 derived stream (about 3 h; needs FFHW3 and FFHW4)
+  - [ ] FFRAW1 The checked grammar for inline #raw= and #input= arguments, an independent module with its fuzz target (about 3-4 h)
+  - [ ] FFRAW2 Inline arguments in the plan, with go2rtc's lines as the test (about 3 h; needs FFRAW1 and FFIN1)
+  - [ ] FFRAW3 Raw video: GET /api/stream.y4m and the raw/ templates (about 3-4 h; independent of the inputs, needs FFIN1 only for #video=raw)
+  - [ ] FFRAW4 WHAT: (1) #audio=pcml(/rate): FFmpeg writes WAV (output/wav, -f wav -) to its standard output, read by the crate's own bounded WAV reader
+  - [ ] FFRAW5 Route (if not on origin/main): POST /api/ffmpeg with go2rtc's answers, behind api.allow_stream_changes and the same authentication, openapi.yaml, API.md
+  - [ ] FFRAW6 A run's life and its words: error classification, finite sources, the FFmpeg-version matrix (about 3-4 h; after FFRAW2 and FFIN4 when possible)
+  - [ ] FFAPI1 GET /api/ffmpeg/devices and GET /api/ffmpeg/hardware in go2rtc's shape, with the trait the binary implements
+  - [ ] FFAPI2 Two oxrtc-only routes the web interface needs: GET /api/ffmpeg/files and GET /api/ffmpeg (about 2-3 h; needs FFAPI1's trait)
+  - [ ] FFAPI3 The add page lists devices, hardware and files, and fills a stream's source on a click, proven in headless Edge (about 3 h; needs FFAPI1 and FFAPI2)
+  - [ ] FFAPI4 The bench: ffmpeg-sourced cameras in the harness and the scenarios FS01 to FS04, HW01, HW02, DT01
+  - [ ] FFAPI5 WHAT: apps/oxrtc/tests/go2rtc_ffmpeg_corpus.rs and a data file holding every ffmpeg: line of go2rtc's README files
+  - [ ] FFAPI6 WHAT: run FS01, FS02, FS03, HW01, HW02 and DT01 with --servers go2rtc,oxrtc,mediamtx, 6 repetitions, A B B A (bench/run.py), against go2rtc 1.9.15 (OXRTC_GO2RTC) and MediaMTX …
 - [ ] F17 `exec:`, `echo:`, `expr:` behind `exec.allow_paths` (off by default, never settable from the API unless the file says so)
 - [ ] F18 ONVIF: `onvif://` (profiles, stream and snapshot URIs), discovery (`/api/onvif`), and oxrtc's streams as an ONVIF device
+  - [ ] OVA1 XML and SOAP foundation (about 3 h; push the skeleton with the public signatures within the first hour: the other three streams code against it)
+  - [ ] OVA2 WS-Security UsernameToken and the device's clock (about 3 h; needs OVA1)
+  - [ ] OVA3 Typed Device, Media (ver10) and Media2 (ver20) messages
+  - [ ] OVA4 WS-Discovery messages and scopes (about 3 h; needs OVA1; ovdis waits on it)
+  - [ ] OVA5 Imaging, PTZ and Events messages (about 4 h; needs OVA1 and OVA3's conventions)
+  - [ ] OVB1 Camera-facing session: SOAP over HTTP(S), the authentication ladder, service discovery (about 4 h; needs OVA1/OVA2; the last part needs OVA3's GetServices/GetCapabilities parsers)
+  - [ ] OVB2 The onvif:// source (about 4 h; needs OVB1, OVA3)
+  - [ ] OVB3 Profile choice, an honest resolved URL, camera quirks (about 4 h; needs OVB2)
+  - [ ] OVB4 GET /api/onvif, the web ONVIF page, the hass: seam (about 4 h; needs OVB2, OVB3)
+  - [ ] OVB5 PTZ, imaging, device info and snapshot from the API and web (about 4 h; beyond both references: go2rtc and MediaMTX have no PTZ; needs OVB2, OVA5)
+  - [ ] OVB6 ONVIF events from cameras: motion, tamper, inputs (about 3 h; beyond both references; needs OVB5, OVA5)
+  - [ ] OVC1 The service core, identity, Device service (about 4 h; push crates/api/src/config_onvif.rs with every key family
+  - [ ] OVC2 Media services: Profile S and T from the real streams (about 4 h; needs OVC1, OVA3)
+  - [ ] OVC3 Authentication, listeners, limits (about 4 h; needs OVC1, OVA2)
+  - [ ] OVC4 Snapshot endpoint, stream-URI variants, clock and reverse-proxy cases (about 3 h; needs OVC2, OVC3)
+  - [ ] OVC5 The device's Events service (about 4 h; needs OVC3, OVA5; the forwarding half needs OVB6)
+  - [ ] OVC6 Virtual devices and the PTZ/imaging proxy (about 4 h; beyond both references; needs OVC2, OVC3, OVC5; the proxy needs OVB5)
+  - [ ] OVD1 WS-Discovery on the wire: multicast sockets and the Probe client (about 4 h; needs OVA4; until it lands write and test the socket layer with raw datagrams)
+  - [ ] OVD2 Oxrtc answers discovery: the WS-Discovery responder (about 4 h; beyond go2rtc, which never answers a Probe: measured, no 3702 socket; MediaMTX has no ONVIF; needs OVD1, OVC1/OVC3)
+  - [ ] OVD3 Bench fixtures, a load client, scenarios OV01, OV02, OV03 (about 4 h; independent of Rust until the runs; scenario files and unit tests pass first; real runs need OVB2, OVC3, OVD1/OVD2)
+  - [ ] OVD4 The real clients, as users meet them (about 4 h; needs OVC3, OVC2, OVB2, OVD1; OVD2/OVC5 for discovery and events)
+  - [ ] OVD5 Hostile peers and the soak (about 3 h; needs OVC3, OVB3, OVD2)
+  - [ ] OVD6 Closing: bench rounds, documents, review (about 4 h; last, after every other step is in main). THE BAR: no row lost, none tied behind, none without verdict because of oxrtc
+- [ ] N-HLS-SRC HLS and Low-Latency HLS as a source
+  - [ ] HSPL1 New crate crates/hls-playlist (oxrtc-hls-playlist: no I/O, depends on thiserror only …)
+  - [ ] HSPL2 Multivariant playlists, attribute lists, variables, codecs and variant selection in crates/hls-playlist (needs HSPL1), about 3-4 h
+  - [ ] HSPL3 Low-Latency HLS tags and the playlist window state machine in crates/hls-playlist (needs HSPL1), about 4 h
+  - [ ] HSPL4 URI handling and vendor quirks in crates/hls-playlist (needs HSPL1), about 2-3 h
+  - [ ] HSPL5 The playlist layer's oracles, traces and budgets (needs HSPL1-HSPL4), about 2-3 h
+  - [ ] HSFM1 New crate crates/hls-media (oxrtc-hls-media: no I/O; depends on oxrtc-core, oxrtc-mp4 for the constants and codec-string readers it can reuse, oxrtc-mpegts) and CMAF/fMP4 init …
+  - [ ] HSFM2 CMAF media fragments to frames in crates/hls-media (needs HSFM1), about 4 h
+  - [ ] HSFM3 The SegmentReader facade and the media clock in crates/hls-media (needs HSFM1, HSFM2; the TS, packed-audio and encryption arms plug in at HSFM4 to HSFM6), about 3-4 h
+  - [ ] HSFM4 A TS segment is the PAT and PMT, then PES packets, whole PES at its end: one TsSource per discontinuity run fed segment after segment
+  - [ ] HSFM5 Packed audio and the other segment kinds in crates/hls-media (needs HSFM3), about 2-3 h
+  - [ ] HSFM6 Decryption in crates/hls-media (needs HSFM3; the TS arm needs HSFM4), about 4 h
+  - [ ] HSFM7 Segment-layer corpus, budgets and soak (needs HSFM1 to HSFM6), about 3 h
+  - [ ] HSEN1 A general HTTP client in crates/http-client (new client.rs, edits fetch.rs minimally: it is the one shared file …)
+  - [ ] HSEN2 URL policy, SSRF guard and TLS controls for HLS (needs HSEN1, HSPL4), about 3 h
+  - [ ] HSEN3 The live and VOD engine (needs HSPL1-HSPL4, HSFM3, HSEN1, HSEN2; the TS and packed arms of HSFM4/5 and decryption of HSFM6 plug in as they land), about 4 h
+  - [ ] HSEN4 Release timing, live latency and the first picture (needs HSEN3), about 3-4 h. A segment arrives as a burst of 2 to 10 s of media
+  - [ ] HSEN5 Low-Latency HLS client (needs HSEN3 and HSPL3; HSEN4's pacer takes parts as they come), about 4 h
+  - [ ] HSEN6 Renditions, failover and optional ABR (needs HSEN3), about 3-4 h
+  - [ ] HSEN7 Driver, wiring, configuration, status and API (needs HSEN3; HSEN5 and HSEN6 plug in), about 3 h
+  - [ ] HSEN8 HTTP/2, gzip and connection economy (needs HSEN1; run it after HSEN5 so the cost is measured on LL-HLS), about 3-4 h
+  - [ ] HSEN9 Resilience, limits and lifecycle of the whole HLS source (needs HSEN3 to HSEN7), about 3 h
+  - [ ] HSPR1 The reference measurement matrix and the origin tool, about 4 h, first and independent (every other step reads its fixtures and its answers)
+  - [ ] HSPR2 The FFmpeg path for HLS today, proven and hardened (independent of the native engine), about 2-3 h. PARITY says 'HLS as a source: M6 (through the transcoder first, native later)'
+  - [ ] HSPR3 Bench harness for HLS origins and scenarios HS01 and HS02 (needs HSPR1's origin tool; the oxrtc column needs HSEN7, the references' columns can be run at once), about 4 h
+  - [ ] HSPR4 Scenarios HS03 (Low-Latency HLS) and HS04 (faults and recovery) and the request counter (needs HSPR3; the oxrtc column needs HSEN5), about 3-4 h
+  - [ ] HSPR5 Scenarios HS05 (scaling), HS06 (hostile and slow origins), HS07 (encrypted origin) and the soak recipe HS08 (needs HSPR3 and the engine through HSEN9), about 3-4 h
+  - [ ] HSPR6 Interoperability sweep against what a user points an HLS source at (needs HSEN7; HSEN5 and HSEN6 for the LL and rendition rows), about 3-4 h
+  - [ ] HSPR7 Bench the HLS source against go2rtc and MediaMTX: no row lost, tied behind or without verdict
+  - [ ] HSPR8 Documentation closure and audit (last; needs everything), about 2-3 h. Per-step docs landed with their code; this step proves they are complete and true
+- [ ] N-HTTP-INGEST A client pushes into a stream over HTTP (`dst=`)
+  - [ ] Plan and steps: not written yet
 - [ ] Bench: RTMP, WHIP and SRT ingest to WebRTC and RTSP (latency, CPU) against both references; no lost row
 
 ## M7 - Operations (MediaMTX's side)
 
 - [ ] F19 Recording (fMP4 and MPEG-TS segments, retention) and the playback API (list, get)
+  - [ ] F19S1 Build crates/recstore (oxrtc-recstore, core-free). (1) PathTemplate: parse/validate/encode/decode MediaMTX's variables %path %Y %m %d %H %M %S %f %z %s with its rules
+  - [ ] F19S2 Production fMP4 reader in oxrtc-mp4 (new public read.rs; the existing reader.rs is cfg(test))
+  - [ ] F19S3 Store, index and list semantics in oxrtc-recstore. Store over roots: SegmentInfo{path,start,duration,tracks_signature,stream_id,number,bytes,mtime} via S2, bounded parallel header …
+  - [ ] F19S4 Add M-JPEG writer entry mp4v+esds (OTI 0x6C, stream type 0x11, sync samples, size from the JPEG SOF); add READER side of ipcm+pcmC
+  - [ ] F19S5 Progressive MP4 builder in oxrtc-mp4 (progressive.rs): from S2's sample tables (possibly across several files) build ftyp + moov
+  - [ ] F19S6 MPEG-TS scan in crates/mpegts (new scan.rs). TsIndex::build(ReadAt): sync/resync (bounded), PAT/PMT, per-PES PTS/DTS, video random-access flags, PCR
+  - [ ] F19W1 Recorder engine and the record: / playback: config sections. Manager::reconcile(&Hub,&RecordSection) every second and on demand
+  - [ ] F19W2 FMP4 segments on disk (needs F19S1). FileSink: init = oxrtc-mp4's plus udta/mtxi spliced into moov (random 16-byte stream id per run, segment number, dts ns, wall ns), named from …
+  - [ ] F19W3 MPEG-TS segments on disk (needs W2). TsSink over oxrtc-mpegts: each segment starts with tables(), PES per frame, flush every part_ms (188 multiple), cut at video keyframe after …
+  - [ ] F19W4 Failure behaviour (needs W2), each with a test that fails first: source down 10 s then back (new run id, two spans in /api/recordings/list, nothing glued)
+  - [ ] F19W5 Crash safety and recovery at start (needs S2). Recovery scans the store at start: unclosed files (mvhd duration 0 or torn last part) not owned by this process are repaired …
+  - [ ] F19W6 Retention (needs S3). Cleaner every min(30 min, delete_after/2) as MediaMTX plus after each segment close and when free space is low: age by segment END (MediaMTX: START), …
+  - [ ] F19W7 Runtime control, events, status (needs F19P1's recordings/mod.rs and W2)
+  - [ ] F19W8 Codec coverage and parameter changes (needs S4, W2, W3). Table-driven record+playback suite: H.264 (baseline, high, 4K SPS), H.265 (Main, Main10), M-JPEG, each with AAC, Opus, …
+  - [ ] F19P1 OPTIONS 204 with Allow-Methods 'OPTIONS, GET', Allow-Headers Authorization, origin echoed with Vary only for playback.origin, reuse the D59 origin lists)
+  - [ ] F19P2 Catalog over the store (needs S3): oxrtc-playback::Catalog implements P1's trait. GET /api/recordings
+  - [ ] F19P3 Get in fMP4 (needs S2, S3). oxrtc-playback::get_fmp4: pick segments, read first init, start at the last keyframe at/before start
+  - [ ] F19P4 Format=mp4 progressive with ranges (needs S5). Content-Length known, Accept-Ranges bytes, 206 + Content-Range for one range
+  - [ ] F19P5 MPEG-TS playback (needs S6, P3). format=ts for MPEG-TS recordings
+  - [ ] F19P6 HLS VOD of a range (needs P3), stateless. GET /api/recordings/stream.m3u8?src=&start=&duration= and /api/recordings/hls/...: playlist computed from the store …
+  - [ ] F19P7 Stills, downloads, deletion (delete needs W6). GET /api/recordings/frame.jpeg?src=&time=&width=&height= via the same Snapshotter trait as live frame.jpeg
+  - [ ] F19P8 Limits and hostile clients, proven on the release build; no new feature
+  - [ ] F19B1 Bench plumbing. bench/servers/mediamtx.py and oxrtc.py gain a record option (scenario record: {format,segment_s,part_ms,delete_after_s,dir}) writing each server's own keys …
+  - [ ] F19B2 Scenarios REC1..REC5 and S02 (needs W2, P3): A B B A, >=3 reps, quiet machine
+  - [ ] F19B3 Recordings page in the web interface (needs W2, P2, P3): crates/api/src/web/recordings.html + recordings.js (D50 CSP, no inline script, D58 session): stream picker with live …
+  - [ ] F19B4 Interop with real readers, both directions (needs W2, W3, P3, S4)
+  - [ ] F19B5 Soak and hostile smoke, recording side (needs W6, P8). S02's 24 h run belongs to the closing bench
+  - [ ] F19B6 Consolidation (last): PARITY.md Recording and Playback rows
 - [ ] F20 Authentication v2 (R7): users with permissions per action and per path, by address, hashed passwords, an external HTTP check, JWT
+  - [ ] F20A1 Build crates/core/src/auth.rs + auth/ipnet.rs exactly as 3.2: Action
+  - [ ] F20A2 Build crates/auth/src/credential.rs + verify.rs: Secret::parse for plain (<=1024 B, user no ':'), sha256:<b64> (MediaMTX's, unsalted, warned once), argon2:<PHC> and bare …
+  - [ ] F20A3 Build crates/auth/src/{config,user,permission,pattern,engine}.rs and crates/api/src/config/auth.rs: the auth: section (method, users, roles, allow_anonymous...), keys documented …
+  - [ ] F20A4 Build crates/auth/src/{failures,cache,stats}.rs: Failures keyed by core::per_ip::group (IPv6 /64), window, per-address 5 and total 30 (D58's numbers) as auth.fail.*, ban 300 s …
+  - [ ] F20A5 Build crates/auth/src/{chain,reload,users_file}.rs: auth.method as a list (internal, jwt, http) chain
+  - [ ] F20X1 MediaMTX opens a transport per call), post_json(url, body, headers, timeout) and get(url, timeout), http/https only, <=3 redirects for GET (same origin or http->https), none for …
+  - [ ] F20X2 Build crates/auth/src/jwt/{token,alg,key,claims,verify}.rs: compact JWS (<=16 KiB, header <=1 KiB), RS256/384/512, PS256/384/512, ES256/384/512
+  - [ ] F20X3 Build crates/auth/src/jwt/jwks.rs: KeySet from a JWKS document
+  - [ ] F20X4 Build crates/auth/src/http_backend.rs: HttpBackend method posting MediaMTX's ten keys exactly
+  - [ ] F20X5 (1) crates/auth/src/links.rs: a signed read link is an HS256 JWT minted with auth.signing_key (random per start when unset: links die at restart, said): sub = minter, …
+  - [ ] F20H1 Replace the internals of crates/api/src/auth.rs by crates/api/src/authz/{extract,client_ip,mod}.rs: extract::credentials(headers, uri, protocol, query_token) reads Basic, Bearer …
+  - [ ] F20H2 Build crates/api/src/authz/{routes,table}.rs: the 3.4 table as data (method, pattern, Action, source of the name: query src/name, path parameter, body field, none) enforced …
+  - [ ] F20H3 In crates/api/src/login.rs and session.rs: POST /api/login takes {username,password} or {token} through the Authorizer
+  - [ ] F20H4 Routes in crates/api/src/auth_routes.rs (all need Api except whoami): GET /api/auth
+  - [ ] F20H5 Build crates/api/src/web/auth.html + script (oxrtc's own page …)
+  - [ ] F20P1 In crates/rtsp-server/src/{auth,conn,reader}.rs: ReadAuth becomes a Gate holding Arc<dyn Authorizer> plus the listener's internal principals
+  - [ ] F20P2 MediaMTX webrtcICEServers2 with username AUTH_SECRET and the secret as password makes per session a TURN user '<unix expiry 24 h ahead>:<20 random chars of a-z0-9>' and password …
+  - [ ] F20P3 (1) crates/auth feature testkit: a fixture config of seven principals
+  - [ ] F20P4 Extend bench/: scenario keys auth:{mode: none|plain|sha256|argon2} and per-group credentials; adapters write the mode's users into each contender
+  - [ ] F20P5 AU3 'HTTP backend': 40 readers (20 RTSP, 20 HLS) against a backend answering in 1, 20 and 200 ms, then a reconnect storm, then the backend down 20 s: backend calls per viewing …
+  - [ ] F20P6 Rewrite SECURITY.md 'What is open by default' and 'Before exposing it' around users and the ban table
+  - [ ] F20P7 Closing review of F20
 - [ ] F21 Prometheus metrics, the native control API v1 (streams, sessions listed and closed, configuration patched), a profiling endpoint off by default
+  - [ ] F21O1 The observatory contract in the core (about 3 h; WHAT: crates/core/src/observe/{mod,session,listener,metric,event}.rs + feature `conformance`
+  - [ ] F21O2 Crates/metrics: exposition writer, MediaMTX-compatible families, filters, cache (about 4 h). WHAT: new crate crates/metrics (oxrtc-metrics, depends on oxrtc-core only, no network)
+  - [ ] F21O3 The /metrics endpoint, its configuration and credential, hub and API collectors (about 4 h)
+  - [ ] F21O4 Process, runtime and host numbers (about 3 h). WHAT: crates/core/src/process_stats.rs (Linux /proc/self/{stat,status,limits,fd} text parsers in host_memory.rs style, fuzzed) + …
+  - [ ] F21O5 Collectors for what exists today: WebRTC sessions, HTTP readers, HLS, sources (about 4 h)
+  - [ ] F21O6 Aggregates: oxrtc_sessions{kind,state}, oxrtc_session_bytes_total{kind,direction}, kicks by kind. PROOF (real path): FFmpeg publishing to oxrtc over RTMP/RTSP/SRT/WHIP and reading back
+  - [ ] F21C1 Native API v1 foundation: authorization seam, pagination, errors, info, streams, listeners, limits (about 3 h; independent of F21O1)
+  - [ ] F21C2 WHAT: control_v1/{sessions,aliases}.rs + web/sessions.html/.js (D50 style, strict CSP). GET /api/v1/sessions?kind=&stream=&state=&remote=(CIDR ok)&user=&page=&per_page=
+  - [ ] F21C3 MediaMTX /v3 compatibility, runtime side (about 4 h; WHAT: crates/api/src/v3/{mod,paths,sessions,hls,shapes}.rs, key api.v3
+  - [ ] F21C4 Events (SSE), stats JSON, status page (about 3 h; WHAT: control_v1/{events,stats}.rs + web/status.html/.js. GET /api/v1/events
+  - [ ] F21C5 The rest of /v3: recordings, forwarding, users, JWKS, conformance table
+  - [ ] F21G1 Configuration through JSON: view and merge patch with a dry run (about 4 h; independent of the other streams). WHAT: crates/api/src/config_v1/{mod,view,patch,classify,audit}.rs
+  - [ ] F21G2 Live apply for the keys that can be live, with F22
+  - [ ] F21G3 Stream configuration CRUD, ETag/If-Match, history and rollback, validate (about 3 h). WHAT: config_v1/{streams,history}.rs
+  - [ ] F21G4 /v3/config compatibility with a MediaMTX key mapping table (about 4 h; F21G1-G3). WHAT: crates/api/src/v3_config/{mod,global,paths,keymap}.rs. Users routes are F21C5's
+  - [ ] F21G5 Migration: oxrtc --import-mediamtx converts a MediaMTX config (about 3 h)
+  - [ ] F21D1 Crates/diag: the span profiler and the pprof encoder (about 4 h; independent of the other streams). WHAT: new crate crates/diag
+  - [ ] F21D2 Profiling endpoints: /debug/pprof compatible routes, heap profile from memory accounts (about 3 h). WHAT: crates/api/src/debug_routes.rs + apps/oxrtc/src/diag.rs
+  - [ ] F21D3 Native sampling profiler on Linux/macOS, symbols for Windows (about 3 h)
+  - [ ] F21D4 /api/stack, task census, panic counter, support bundle (about 3 h). WHAT: crates/core/src/tasks.rs
+  - [ ] F21D5 Bench scenarios MET1, MET2, MET3, PRF1 (about 4 h; WHAT
+  - [ ] F21D6 The monitoring kit: dashboards, alert rules, docs page
 - [ ] F22 The configuration file watched and reloaded without dropping a reader; `${ENV:default}`, several `-c` files and inline overrides, a JSON schema, a log level per module, JSON logs
+  - [ ] F22LD1 Sources, merge and the new command line. WHAT: crates/api/src/config/{sources,merge,load}.rs: Source = File | Inline (YAML/JSON starting '{') | Override (key=value), classified as …
+  - [ ] F22LD2 ${NAME} and ${NAME:default} substitution, env: section, systemd credentials, secrets registry
+  - [ ] F22LD3 Validate, print, strict. WHAT: oxrtc --validate-conf (SOURCE...)
+  - [ ] F22LD4 Encrypted configuration, MediaMTX's format. WHAT: OXRTC_CONFKEY set => every FILE source is base64(24-byte nonce || NaCl crypto_secretbox XSalsa20-Poly1305 of the YAML), key = the …
+  - [ ] F22LD5 Service integration: systemd notify, --reload, --healthcheck, unit file
+  - [ ] F22KY1 The key registry held to the parser both ways; YAML 1.1 booleans; did-you-mean
+  - [ ] F22KY2 JSON Schema generated from the registry, served, committed, checked with a real editor
+  - [ ] F22KY3 Environment overrides OXRTC_<SECTION>_<KEY>. WHAT: config/overrides.rs: for each OXRTC_* variable
+  - [ ] F22KY4 The web configuration editor. WHAT: crates/api/src/web/config.js (today a textarea + POST /api/config?check): (1) ?check answers JSON on Accept: application/json {ok, …
+  - [ ] F22KY5 Consolidation of documents, parity rows, decisions, bench ids
+  - [ ] F22RL1 A reload (triggers Watch, Signal SIGHUP, Api, ApiConfig after POST|PATCH /api/config and the stream routes) loads+validates the candidate
+  - [ ] F22RL2 The file watcher. WHAT: reload/watch.rs when app.watch is true: POLLING, no dependency
+  - [ ] F22RL3 Live API settings. WHAT: crates/api/src/live.rs: Live<T> (Arc<RwLock<Arc<T>>>, poison tolerant) holding Settings{auth, permissions, ws_origin, framing, web_ui, reported_version}
+  - [ ] F22RL4 Live core, FFmpeg, RTSP and WebRTC settings (small additive setters in four crates)
+  - [ ] F22RL5 Listener rebind: bind new, swap, close old. A rebind to a wider address (127.0.0.1 -> 0.0.0.0) is the operator's, logged at warn as start does. Reference: go2rtc needs a restart
+  - [ ] F22RL6 Proof against the references, bench scenarios CF01-CF03, a soak. WHAT
+  - [ ] F22RL7 Sweep: classify every key other lanes added. A key that cannot change live stays Restart with the reason in its summary
+  - [ ] F22LG1 Restructure the log: module table, level per module, applied live
+  - [ ] F22LG2 Formats and time: text, colour, JSON. WHAT: log.format: ''
+  - [ ] F22LG3 Sinks: stderr, file with rotation and reopen. WHAT: log.output (go2rtc: stdout|stderr|file(:path)|'' memory only) and log.destinations
+  - [ ] F22LG4 Syslog: Unix socket, UDP, TCP; RFC 5424 and 3164. WHAT: crates/logsink/src/syslog.rs, destination 'syslog' with log.syslog_address
+  - [ ] F22LG5 Systemd journal destination. WHAT: log.destinations: (journald): the journal's native protocol (documented) over datagram socket /run/systemd/journal/socket
+  - [ ] F22LG6 Log API and web page; secrets scrubbed in every sink. WHAT: crates/api/src/log_routes.rs: GET /api/log keeps go2rtc's answer (whole ring, JSON lines) and gains oxrtc-only filters …
+  - [ ] F22LG7 Proof under load, bench scenarios LG01 and LG02. WHAT (bench/): scenario files LG01.yaml and LG02.yaml, new scenario keys log:{format,destinations,stdout: pipe-unread|file|null} …
 - [ ] F23 Web hooks on every event (an HTTP call), and command hooks behind the `exec` allow-list
+  - [ ] HKA1 First. Create crates/hooks (oxrtc-hooks, helper crate; add it to CLAUDE.md's helper-crate sentence)
+  - [ ] HKA2 Parallel with HKA1. crates/hooks select/template/url/config + crates/api/src/config/hooks.rs (parsed like hls.rs, errors name the key never the value), config_file.rs …
+  - [ ] HKA3 Delivery engine in crates/hooks (queue, deliver, retry, sign, transport, stats, engine) per PLAN 3.4/3.5: per-endpoint bounded …
+  - [ ] HKA4 Apps/oxrtc/src/hooks.rs (new, few lines in app.rs): build the engine after hub and listeners (server.started then stream.created per file stream), …
+  - [ ] HKB1 Starts on a trait and a fake. crates/api/src/hooks.rs + one line in routes.rs; HooksBackend trait in backend.rs
+  - [ ] HKB2 Web page crates/api/src/web/hooks.html + hooks.js + nav entry; tabs Endpoints, Deliveries, Catalogue, Test
+  - [ ] HKB3 Parser half starts at once. crates/hooks/src/translate.rs: translate_command(key,value) -> Hook(rule)|Unsupported(reason)
+  - [ ] HKB4 `POST /api/events`: an authenticated, bounded, rate-limited way to raise an event (`api.allow_events`, off by default)
+  - [ ] HKC1 Rs), HKA2, HKA3. crates/core/src/gate.rs (no I/O): SourceGate{before_start, after_stop, policy(stream)->{start_timeout, close_after}}, Hub::set_gate (OnceLock)
+  - [ ] HKC2 Stream.demand at demand 0->1, stream.undemand close_after after it returned to 0 (a reader returning inside close_after cancels it, as MediaMTX measured), …
+  - [ ] HKC3 Answer parser starts at once. crates/hooks/src/resolve.rs: SourceFactory for scheme resolve (late factory in apps/oxrtc/src/backends.rs): resolve:<name> names …
+  - [ ] HKC4 Declarative request sequences for hooks.resolvers.<n>.requests and gates before_start.requests: <=8 ordered requests (method, url, headers, body json/form/raw templates), expect …
+  - [ ] HKD1 Apps/oxrtc/tests/hooks_matrix.rs: table kind -> events -> emitter
+  - [ ] HKD2 Bench/hooks/matrix.py: one choreography (publisher, RTSP reader, RTMP reader if built, HLS reader, on-demand reader, timeout reader) …
+  - [ ] HKD3 Tools start at once. bench/hooks/hostile_sink.py
+  - [ ] HKD4 Bench/scenario.py layout hooks (sink, churn driver, wake server, rotating-token camera; keys validated, unit tests in bench/tests)
+  - [ ] HKD5 Last. docs/HOOKS.md complete (catalogue, variables, signature verification snippets Python/Node/Go run against a delivered request, examples Home Assistant webhook, …)
 - [ ] F24 Always-available streams (a placeholder while the source is away); renditions of one stream
+  - [ ] F24A1 Build crates/core/src/gap.rs with the contract types: Shape, GapCause, GapRequest, GapMaker, GapRun, GapFrame, GapConfig, GapError. Add Hub::set_gap_maker
+  - [ ] F24A2 Build the trigger controller in slot.rs/slot_gap.rs
+  - [ ] F24A3 Make the switch invisible in both directions. The slate's last frame finishes (MediaMTX measured gap 0.04 s) and live frames continue the timeline
+  - [ ] F24A4 Core extras. hold: Hub::set_gap keeps Slot::acquire guards (bounded 512) so the source stays connected with no reader, while the generator runs only with a reader
+  - [ ] F24A5 Real-path interplay with the binary: stream: aliases and the loopback RTSP relay read the slate
+  - [ ] F24G1 New crate crates/slate (oxrtc-slate: depends on core, audio and mp4 only, no network, no FFmpeg)
+  - [ ] F24G2 H.264 slate. sps.rs reads the camera's SPS with oxrtc_core::bits::BitReader
+  - [ ] F24G3 Dynamic text. GapRun::update redraws the elapsed-time line each second and cause changes as P pictures carrying only changed macroblocks as intra I_PCM
+  - [ ] F24G4 Motion JPEG slate. jpeg.rs: baseline JPEG encoder (4:2:0, annex K.3 tables already in oxrtc_core::jpeg, DC-only flat blocks, full text blocks), size from the …
+  - [ ] F24G5 H.265 slate: SPS reader with core::bits (Main 4:2:0 8-bit), VPS/SPS/PPS writers (camera's own when usable), IRAP picture of intra DC CUs with no …
+  - [ ] F24G6 Operator file slate. New crates/mp4/src/stbl.rs
+  - [ ] F24G7 Image slate through an ImageEncoder trait in oxrtc-slate that the binary fills with a bounded FFmpeg argv run
+  - [ ] F24G8 SlateMaker implementing GapMaker: supports/open over every shape
+  - [ ] F24P1 Types from A1. crates/api/src/config/always.rs: the always_available: section
+  - [ ] F24P2 Apps/oxrtc/src/gap.rs plus a few lines in app.rs: SlateMaker into Hub::set_gap_maker, FFmpeg-backed ImageEncoder, GapConfig applied at stream build …
+  - [ ] F24P3 Crates/api: sources().slate and stream available/online in /api/streams (streams.dot marks it)
+  - [ ] F24P4 Egress matrix with real readers, one measured table in COMPATIBILITY.md: RTSP (FFmpeg -xerror, DESCRIBE during an outage, in-band changes), …
+  - [ ] F24P5 MSE and hls.js through a shape change; MJPEG img; the web UI fallback chain
+  - [ ] F24P6 Adapters so other lanes plug in: StreamEvent to F23 hook names on_available/on_unavailable/on_online/on_offline with MediaMTX env equivalents
+  - [ ] F24B1 Bench/ plumbing, A B B A method, scoreboard unchanged: scenario key always in scenario.py (validated, tests)
+  - [ ] F24B2 The always-available scenarios say how the three servers differ, and are run once
+  - [ ] F24B3 HOSTILE tests in apps/oxrtc/tests/always_hostile.rs, ports 0: 500 viewers joining/leaving a slate (one generator, tasks flat)
+  - [ ] F24B4 Interop with the references as peers: oxrtc as a client of MediaMTX's slate
+  - [ ] F24B5 About 3-4 h plus the run, needs B2, B3, P4, G8. First sweep connect_ms (0,500,1000,2000,3000) and after_ms (0,250,500,1000) A B B A x3 on AA01, AA02, L03 and B01
+  - [ ] F24B6 Last. Consolidation: PARITY row 'Always-available streams' to yes with the section-6 rows where better
 - [ ] F25 Forwarding a stream to another server (RTSP, RTMP, SRT, WHIP); a stream of another oxrtc as a read replica
+  - [ ] Plan and steps: not written yet
 - [x] F26 TLS on every listener (HTTPS, RTSPS; RTMPS follows F10's RTMP server), a Unix socket, a base path, CORS. Done 2026-12-01 (EDGE lane, D62; report: openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/P6-EDGE.md`): HTTPS (`api.tls_listen`, `tls_cert`, `tls_key`), RTSPS (`rtsp.tls_listen` and its two keys), `api.unix_listen`, `api.base_path`, `api.trusted_proxies` (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) and `rtsp.trusted_proxies` (PROXY protocol 1 and 2); CORS was D54-D59. Proven on the real path 2026-12-02 (D62's table): curl with the CA, Edge 158 WHEP, the player's WebRTC/MSE over `wss`/HLS pages, `ffprobe` and `ffmpeg` on `rtsps://`, the stalled handshake (5.0 s on both listeners; go2rtc 5.0 s on HTTPS, MediaMTX 10.0 s and never on RTSPS), a bad key refused at start by name (go2rtc runs on with no HTTPS), `base_path`, plain HTTP on the TLS port answered `400` in Go servers' words, and a real nginx (Debian 13 on WSL2, `X-Forwarded-For` and `proxy_protocol on`) in front with three client addresses each held to its own failed-login count and listed with its own `remote_addr`; a forged header from an unlisted peer ignored. VLC 3.0.23 opens `rtsps://` from neither oxrtc nor MediaMTX. Not done: RTMPS (with the RTMP item), mTLS, certificate reload without a restart.
+- [ ] N-PATHS-REGEX MediaMTX's regular-expression paths with their defaults
+  - [ ] PC1 Names, patterns, templates (pure, push within 2 h; the other streams adopt it). Plan file section PC1 has the full text
+  - [ ] PC2 PathConf, pathDefaults and the immutable PathTable. Full text: plan section PC2
+  - [ ] PC3 Hub resolution: dynamic streams from a path conf, bounded, removed when idle. Full text: plan section PC3
+  - [ ] PC4 Per-path settings in force on the stream: on-demand family, maxReaders, path hold, hot update. Full text: plan section PC4
+  - [ ] PC5 Publisher paths: source publisher, overridePublisher, who may create a path (adopt the ingest seam, never write a second registry). Full text: plan section PC5
+  - [ ] PC6 Path events, hooks environment and the runtime snapshot (seam for F23 hooks, F19 recording, F25 forwarding, F21 metrics, the API). Full text: plan section PC6
+  - [ ] PF1 Full text: plan section PF1
+  - [ ] PF2 Wiring: paths: and streams: meet; new keys; validate flag. Full text: plan section PF2
+  - [ ] PF3 Full text: plan section PF3
+  - [ ] PF4 Full text: plan section PF4
+  - [ ] PF5 Persistence: the file edited in place by the path API, comments kept. Full text: plan section PF5
+  - [ ] PF6 Legacy per-path credentials and fail-closed security keys. GATED on F20 (authentication v2) on origin/main; until then only PF3's refusal applies and ROADMAP says the step waits
+  - [ ] PA1 Runtime paths: list/get with MediaMTX's fields and a path object on /api/streams. JSON model and goldens start at once; live part needs PC3 + PC6 (Hub::paths_snapshot)
+  - [ ] PA2 Path configuration CRUD and pathdefaults, MediaMTX semantics, applied live, optionally persisted. Full text: plan section PA2
+  - [ ] PA3 The dry run, the web interface page, the links. Full text: plan section PA3
+  - [ ] PA4 The /v3 surface: MediaMTX's control API for paths, served by oxrtc, proven by replaying a client. Full text: plan section PA4
+  - [ ] PE1 The differential rig: MediaMTX 1.21.3 as the oracle, goldens committed (starts at once). Full text: plan section PE1
+  - [ ] PE2 RTSP: names with slashes, query, answers, redirect, per-address creation
+  - [ ] PE3 HTTP routes: every src= route resolves paths; MediaMTX-style route tails; precedence. Full text: plan section PE3
+  - [ ] PE4 Aliases and transcodes through the resolver: stream:$G1 and ffmpeg:$G1 for any camera. Full text: plan section PE4
+  - [ ] PE5 Redirect and fallback beyond RTSP: measured on MediaMTX first, then served by every protocol. Full text: plan section PE5
+  - [ ] PE6 The bench: PX1-PX4, MediaMTX against oxrtc (go2rtc rows 'no pattern, explicit list'). Full text: plan section PE6
+  - [ ] PE7 Hostile clients and the soak: name floods, pattern abuse, an hour of churn; closes the THREAT_MODEL table and ticks the item. Full text: plan section PE7
+- [ ] R-ROBUST Network loss and delay, a 24 h soak and hostile clients as scenarios
+  - [ ] NT1 The netem lab in WSL2: a one-time setup and teardown of its own
+  - [ ] NT2 Implement the harness piece that shapes exactly one WebRTC viewer's traffic (2% loss, 300ms delay) inside the lab netns while the other viewers of the same scenario run unshaped …
+  - [ ] NT3 R03 smoke run against go2rtc, oxrtc and MediaMTX; BENCHMARKS.md says what is proven
+  - [ ] SK1 Confirm scenarios/S01.yaml (10 cameras, 10 viewers, 24h, decode_first:0, already status ready) runs end-to-end as a short smoke (--duration override) against each contender …
+  - [ ] SK2 S01 runbook: how a 24 h run is started and what it must show
+  - [ ] DX1 Leave the hostile-client scenario to X01, which is built
 - [ ] Bench: recording cost, start-up time, memory per stream, a thousand readers; no lost row
 
 ## M8 - Cameras and ecosystems
 
 - [ ] F27 HomeKit: cameras as a source, and oxrtc's streams exported to Apple Home
+  - [ ] HKHAP1 The `hap` crate, TLV8, setup codes. WHAT: create `crates/hap` (`oxrtc-hap`, helper crate: no dependency on oxrtc-core, a workspace member, `(workspace.dependencies)` line) and …
+  - [ ] HKHAP2 Crypto and the secure session. WHAT: `crates/hap/src/crypto/` and `session.rs`
+  - [ ] HKHAP3 HAP's HTTP over the session: transport for both roles. WHAT: `crates/hap/src/http/` and `transport/`
+  - [ ] HKHAP4 Pairing: setup, verify, resume, pairings. WHAT: `crates/hap/src/pairing/`, both roles on the HKHAP3 transport
+  - [ ] HKHAP5 The accessory database, the characteristics protocol, the camera TLVs. WHAT: `crates/hap/src/model/`, `characteristics.rs`, `camera/`
+  - [ ] HKHAP6 Accessory builders and the accessory server kit. WHAT: `crates/hap/src/builders/` and `server.rs`
+  - [ ] HKDNS1 `crates/mdns`: the DNS message codec. WHAT: create `crates/mdns` (`oxrtc-mdns`, helper crate, no workspace dependency, a little tokio and socket2 later) and push its skeleton in …
+  - [ ] HKDNS2 The browser, the querier and the cache. WHAT: `crates/mdns/src/{browser,cache,iface,socket}.rs`
+  - [ ] HKDNS3 The responder (RFC 6762 sections 6, 8, 9). WHAT: `crates/mdns/src/responder.rs`
+  - [ ] HKDNS4 Configuration, wiring, the generic discovery routes. WHAT: an `mdns:` section (`crates/api/src/config/mdns.rs` and CONFIGURATION.md rows, which tests hold to the code): `enabled` …
+  - [ ] HKRTP1 The test rig: HomeKit peers on this PC. Scripts: (a) `hk_camera.py` - a HAP-python `Camera` accessory
+  - [ ] HKRTP2 `crates/srtp`: SRTP and SRTCP. WHAT: create `crates/srtp` (`oxrtc-srtp`, helper crate, no workspace dependency)
+  - [ ] HKRTP3 The SRTP endpoint: one UDP socket, sessions, RTCP. WHAT: `crates/srtp/src/{endpoint,session,rtcp}.rs`
+  - [ ] HKRTP4 HomeKit's media plane: frames to and from RTP, timing. D12) so lip sync (W3) holds; frame loss accounting
+  - [ ] HKRTP5 AAC-ELD and the sound HomeKit cameras send. WHAT: HomeKit cameras that are not Opus (the Aqara Camera Hub G3 go2rtc's README names) send AAC-ELD, HAP codec type 2, RTP …
+  - [ ] HKAPP1 The contract: crate skeleton, specs, configuration, state, measurements
+  - [ ] HKAPP2 API routes, discovery list, setup QR and the web pages, on a fake backend. WHAT: `crates/api/src/homekit.rs`
+  - [ ] HKAPP3 The source: `homekit://` and pairing (oxrtc as the controller)
+  - [ ] HKAPP4 The export: an oxrtc stream as a HomeKit camera (oxrtc as the accessory), media passed through. WHAT: `crates/homekit/src/export/`
+  - [ ] HKAPP5 Fit the media to the controller (better than go2rtc's pass-through). WHAT: `crates/homekit/src/export/fit.rs`
+  - [ ] HKAPP6 Proxy mode and bridge mode. Fix what go2rtc's proxy gets wrong: its unbuffered response channel (`p.res <- res` blocks forever once the controller has gone), a new camera …
+  - [ ] HKAPP7 Events, motion, doorbell, privacy, pairings management. WHAT: `crates/homekit/src/export/events.rs` and API routes in `crates/api/src/homekit.rs`: (1) MotionSensor and Doorbell …
+  - [ ] HKAPP8 HomeKit Secure Video, gated and off by default. Scrypted and Homebridge do
+  - [ ] HKAPP9 Bench scenarios, the user guide, closure. WHAT: bench scenarios in `bench/scenarios/` in the existing method
 - [ ] F28 Vendor protocols, one by one, each with a recorded session as its test: Tapo and Vigi, DVR-IP, Kasa, Doorbird, ISAPI and multitrans audio, Bubble and ESeeCloud, GoPro; the cloud families decided each on its own
+  - [ ] tpl1 Create crates/tplink (oxrtc-tplink; deps oxrtc-core and oxrtc-net only) and the Tapo/Vigi session layer as a library, not yet a scheme: HTTP/1.1 POST /stream on :8800, Digest …
+  - [ ] tpl2 Register tapo and vigi and make them play: decrypted parts are MPEG-TS (H.264 0x1B, G.711 types 0x90 and the PCMU/16000 0x91 that go2rtc re-encodes to PCMA 8k) into an incremental …
+  - [ ] tpl3 Add kasa://user:base64pw@host:19443/https/stream/mixed (KC200, KC401, KC420WS, KD110, EC71): HTTPS with no verification by default (#verify to check), HTTP/1.0+chunked quirk
+  - [ ] tpl4 Create crates/gopro (oxrtc-gopro) and gopro://<ip> (HERO9-12, USB 172.2X.1YZ.51 or Wi-Fi): HTTP control on :8080 (/gopro/webcam/stop, start, status), MPEG-TS over UDP on a socket …
+  - [ ] tpl5 Two-way audio for tapo/vigi (C-TALK; vendor TalkSession first if the core trait is absent): second session {talk mode aec} (second connection if the video one holds the first), …
+  - [ ] tpl6 Add multitrans://user:pass@host(:554) (TP-Link China two-way audio, send-only): MULTITRANS request line over TCP, 401 Digest challenge (no qop), X-Client-UUID, JSON talk request …
+  - [ ] tpl7 Close the tplink/gopro crates: every bound hit by a test, timeouts on every await, error-class table with a test per status, redaction (SEC-005 extended), THREAT_MODEL rows, a …
+  - [ ] tpl8 Bench V01: examples/fake_tapo, fake_kasa, fake_gopro serve the synthetic camera (frame code, real-time H.264+G.711); layout: vendor plumbing of C-BENCH if absent
+  - [ ] dvr1 Create crates/dvr (oxrtc-dvr) and the DVR-IP wire layer as a library: TCP :34567, 20-byte header (0xFF, session, seq, command, length LE), JSON bodies ending 0x0A 0x00, login 1000 …
+  - [ ] dvr2 Register dvrip and make it play: Annex-B to AVCC, H.264 (codes 0x02/0x12) and H.265 (0x03/0x13/0x43/0x53, VPS/SPS/PPS from the first keyframe), fps from the header for timestamps …
+  - [ ] dvr3 DVR-IP discovery GET /api/dvrip and the finder contract C-FIND (create crates/api/src/finders.rs, openapi entry, web finders.js section on the add page if absent): UDP broadcast …
+  - [ ] dvr4 DVR-IP two-way audio (C-TALK): source dvrip://...?backchannel=1, OPTalk Claim 1434/Start 1430 G711_ALAW, OPTalkData 1432 packets
+  - [ ] dvr5 Add bubble://user:pass@host(:34567)/bubble/live?ch=0&stream=0: HTTP GET answered with a ~1 KiB XML (streamN name .265 = H.265), 0xAA-framed binary protocol
+  - [ ] dvr6 Add eseecloud://user:pass@host:80/livestream/12: HTTP GET whose body starts with an SDP-like head ended by CRLFCRLF (m=video H264/H265, m=audio G711), then $-framed packets …
+  - [ ] dvr7 Create crates/intercom (oxrtc-intercom): isapi://user:pass@host(:80)/
+  - [ ] dvr8 Close the DVR and intercom protocols: bounds, redaction, threat model, decisions and documents; say what no real device has proven
+  - [ ] dvr9 Bench V02: examples/fake_dvrip, fake_bubble, fake_eseecloud on the C-BENCH vendor layout
+  - [ ] cld1 Create crates/rest (oxrtc-rest, a third helper crate beside net and depacketize, recorded in DECISIONS) and oxrtc-core secrets.rs: bounded HTTPS client for vendor REST …
+  - [ ] cld2 Add crates/net/src/ws.rs (C-WS: bounded WebSocket client over oxrtc-net with tokio-tungstenite client_async, already in the graph) and crates/fmp4ws with ivideon:<id>/<n>: GET …
+  - [ ] cld3 Add flussonic:wss://host/... (MSE-over-WebSocket): first text message JSON {tracks:({content,id,payload=init segment})}, client sends 'resume', binary fMP4 fragments per track id
+  - [ ] cld4 Proof: against oxrtc's own WHEP, MediaMTX 1.21.3 and go2rtc as answering peers, and headless Edge; fuzz answer_sdp + twin. Plan: step cld4
+  - [ ] cld5 Create crates/ring and the account half of ring:?refresh_token=&device_id=&camera_id=(&snapshot): OAuth at oauth.ring.com
+  - [ ] cld6 Proof: fake signalling plus a str0m camera peer to a WHEP viewer in headless Edge. Reference pkg/ring/ws.go, client.go. Plan: step cld6
+  - [ ] cld7 Create crates/nest and nest:?client_id=&client_secret=&refresh_token=&project_id=&device_id=(&protocols=RTSP): Google OAuth refresh, SDM devices list, GenerateWebRtcStream …
+  - [ ] cld8 Create crates/yandex and yandex:?x_token=&device_id=(&snapshot(=h=540)): passport x_token login with cookie jar, quasar devices list, CSRF scan, POST create-room {protocol: whip}, …
+  - [ ] cld9 Close the cloud stream: finder pages for Ring, Nest, Yandex, GoPro and DVR-IP share web/finders.js, THREAT_MODEL rows per crate, DECISIONS (go2rtc measured on each point), docs, …
+  - [ ] mq1 Create crates/mqtt (oxrtc-mqtt, shared by Tuya and Roborock): MQTT 3.1.1 client over TCP or TLS
+  - [ ] mq2 Create crates/roborock and its IoT layer: roborock://<mqtt host:port>?u=&s=&k=&did=&key=&pin=, MQTT login derived from MD5(u:k) and MD5(s:k) slices, messages framed …
+  - [ ] mq3 Create crates/tuya, Cloud API half: tuya://openapi.tuyaus.com?device_id=&uid=&client_id=&client_secret=(&resolution=hd|sd): HMAC-SHA256 request signing per Tuya's documented …
+  - [ ] mq4 Tuya Smart API and finder: POST /api/login/token returns a token and RSA public key, password MD5-hex then RSA PKCS#1 v1.5 encrypted
+  - [ ] mq5 Tuya live (H.264): MQTT signalling frames ({header{type,from,to,sub_dev_id,sessionid,moto_id,tid}, msg{mode webrtc, sdp, stream_type, auth, datachannel_enable, token ICE …)
+  - [ ] mq6 Tuya H.265 cameras and speaker: datachannel_enable true, JSON control messages (codec, start, recv, complete) naming video and audio SSRCs, RTP carried as binary data channel …
+  - [ ] mq7 Roborock camera session: over the mq2 RPC, get_homesec_connect_status (stop other clients, 5 tries), start_camera_preview {client_id, quality HD, password MD5 of pin}, …
+  - [ ] mq8 Close the MQTT stream (tuya, roborock): bounds, redaction, threat model, documents, bench V04
+  - [ ] tk1 Create crates/tutk (oxrtc-tutk) lowest layer of Throughtek IOTC over UDP: the 'Charlie' packet obfuscation
+  - [ ] tk2 Oxrtc-tutk reliable transport: channel 0 commands (IOCtrl retransmitted each second up to 5 times until acked), channel 1 frames, sequence/ack, reorder window 64, reassembly of …
+  - [ ] tk3 Oxrtc-tutk AV layer: packet headers (28 or 36 bytes by frame type 0x08/0x09/0x0d/0x00/0x04/0x01/0x05), channels 0x05 I-video, 0x07 P-video, 0x03 audio, reassembly by FrameNo with …
+  - [ ] tk4 Minimal DTLS 1.2 PSK client in crates/tutk/src/dtls (written from RFC 6347, 5246, 7905, 5489, 4279): record layer with epoch, 48-bit sequence, replay window, handshake fragmentation
+  - [ ] tk5 Finish DTLS for real networks and join it to the session: flight timers 300 ms doubling to 4 s with a 15 s handshake deadline, HelloVerifyRequest, MTU 1200, alerts to errors …
+  - [ ] tk6 Create crates/wyze, cloud half: wyze: config section {email:{api_id, api_key, password or md5:triple-hash}}, login at auth-prod.api.wyze.com (Apikey/Keyid, triple MD5) with MFA …
+  - [ ] tk7 Register wyze: wyze://<ip>?uid=&enr=&mac=&model=&dtls=true(&subtype=hd|sd) over the tk5 session: AV login, HL protocol K10000 auth with audio encoder list, K10001 challenge, …
+  - [ ] tk8 Wyze intercom (C-TALK): K10010 media type 3 enables the speaker channel, the camera opens a second DTLS association as client (we serve), audio AV frames with the camera's …
+  - [ ] tk9 Close the tutk stream: bounds, timeouts, redaction, THREAT_MODEL (UDP P2P, custom DTLS, accounts), DECISIONS
+  - [ ] xm1 Create crates/xiaomi (oxrtc-xiaomi) pure primitives with vectors and fuzz: NaCl box shared key (X25519 then HSalsa20, hand-written, NaCl vectors), ChaCha20 command/media cipher …
+  - [ ] xm2 CS2 P2P transport: UDP 32108 handshake (LAN search 0xF1 0x30, punch 0x41, ready 0x42 UDP / 0x43 TCP with 0x68 magic and 1 s ping), DRW 0xD0 data on four logical channels
+  - [ ] xm3 Register xiaomi for the resolved form …
+  - [ ] xm4 Xiaomi cloud account: xiaomi: config {user id: token}, serviceLogin/serviceLoginAuth2 dance (uppercase MD5 password hash, _sign/qs/callback), captcha image and code, two-step …
+  - [ ] xm5 Resolution of xiaomi://<userid>:<region>@<ip>?did=&model= at each connection: /v2/device/miss_get_vendor with an ephemeral X25519 key and support_vendors TUTK_CS2_MTP
+  - [ ] xm6 Legacy Xiaomi and miss over TUTK (uses oxrtc-tutk tk1-tk3, soft dependency; do xm7 and xm8 first if it has not landed): models Dafang, Xiaofang, Mijia, Xiaobai, Aqara G2, IMILAB A1
+  - [ ] xm7 Xiaomi two-way audio (C-TALK): speaker start 0x106/0x107, speaker codec by model
+  - [ ] xm8 Close the xiaomi crate: bounds and timeouts, per-scheme redaction, THREAT_MODEL (cloud account, UDP P2P, ChaCha20 stream without MAC, captcha), DECISIONS
 - [ ] F29 WebRTC as a source: WHEP, go2rtc's WebSocket, the vendor signallings
+  - [ ] WP1 C-PEER contract and first loopback pull. (1) crates/core/src/peer.rs + peer_tests.rs, no I/O, the shape F28 section 2 fixed: PeerConnector::open
+  - [ ] WP2 Media in. (1) Codec table PeerCodec<->core Codec in one place: offer H.264 (packetization-mode 1) and H.265, Opus (stereo, useinbandfec), PCMA, PCMU, in the core's PREFERENCE …
+  - [ ] WP3 ICE and addresses of a client. (1) Full ICE both roles; host candidates by go2rtc's filter vocabulary: webrtc.pull_interfaces, pull_ips, pull_networks (udp4,udp6,tcp4,tcp6), …
+  - [ ] WP4 Pulls through firewalls. (1) ICE-TCP ACTIVE (RFC 6544, RFC 4571 framing as crates/webrtc/src/tcp.rs does passively): connect to the remote's tcp passive candidates
+  - [ ] WP5 Sending side of a pulled session. (1) A sendonly audio line in the offer when the dialect asks
+  - [ ] WP6 Resilience, limits, hostile peers. (1) Error classes: signalling 401/403 Auth, 404 Declined, 429/503 Busy, ICE not connected within pull_handshake_timeout
+  - [ ] WP7 Cost of a pulled session and the first picture. (2) Remove avoidable costs found: payloads stay Bytes from the socket buffer to the sink (no per-packet copy), one allocation per …
+  - [ ] WP8 The codecs str0m carries and the core may not yet: VP8, VP9, AV1, G.722 (str0m 0.25 has enable_vp8/vp9/av1/g722)
+  - [ ] WH1 Source layer. (1) Schemes webrtc: (go2rtc: a URL after the colon …)
+  - [ ] WH2 WHEP in full as a client, equal to MediaMTX's and better. HTTP helper first: bounded HTTP/1.1 client over crates/net
+  - [ ] WH3 Creality and Milestone, go2rtc's two HTTP vendor dialects. CREALITY (#format=creality, webrtc:http://printer:8000/call/webrtc_local): offer sent as base64 of JSON {type: offer, …
+  - [ ] WH4 Own address and what the API says of a pull. (1) OWN-ORIGIN ALIAS (D14's rule for RTSP): webrtc:http://127.0.0.1:<own api port>/api/webrtc?src=<name>, the ws form …
+  - [ ] WH5 A pulled stream through every output, and the lifecycle. (1) On demand and held: first reader starts the pull, last leaves and idle_grace later the session is DELETEd
+  - [ ] WS1 WebSocket client and signalling envelopes. (1) C-WS (F28 section 2): crates/net/src/ws.rs - connect over crates/net TCP/TLS to ws:// and wss://
+  - [ ] WS2 Go2rtc's WebSocket dialect as a client: webrtc:ws(s)://host/api/ws?src=<stream>
+  - [ ] WS3 Amazon Kinesis Video Streams WebRTC, viewer role, URL given as go2rtc takes it: …
+  - [ ] WS4 Kinesis native: oxrtc signs and discovers by itself, which go2rtc cannot (its README says to compute the URL with an echo: script; CLAUDE.md forbids a shell)
+  - [ ] WS5 SwitchBot and OpenIPC. SWITCHBOT (webrtc:wss://...#format=switchbot#resolution=hd|sd|auto#play_type=<n>#client_id=#ice_servers=(...)): Kinesis signalling with another offer …
+  - [ ] WS6 Wyze through docker-wyze-bridge, and closing of the signalling family
+  - [ ] WQ1 Bench plumbing for pulled sources, runnable on go2rtc and MediaMTX before oxrtc has the feature
+  - [ ] WQ2 Scenario files, method A B B A, 3+ passes, quiet machine, release build
+  - [ ] WQ3 UDP impairment tool for WebRTC on Windows (no netem). A WebRTC pair needs both directions: the upstream's candidate in the answer is rewritten to the relay's port by a small …
+  - [ ] WQ4 Real-peer matrix, part one. Chromium launched with --disable-features=WebRtcHideLocalIpsWithMdns so candidates are plain IPs (str0m cannot resolve mDNS, counted by WP3)
+  - [ ] WQ5 Hostile upstreams and soak at system level. (1) The full binary with 16 pulled sources and a scripted hostile upstream set
+  - [ ] WQ6 Closing and review. Documents: SOURCES.md (a 'webrtc: whep: wheps:' section: grammar, every fragment with default and range, every dialect with an example docs_examples.rs starts, …)
 - [ ] F30 Codecs: AV1, VP9, VP8, MPEG-4 and MPEG-1/2 video carried; G.722, G.726, MP3, AC-3, LPCM; data tracks (KLV)
+  - [ ] CDC1 Vocabulary + helper crate. In crates/core/src/media.rs add MediaKind::Data (MediaKind::ALL stays video+audio; add WITH_DATA)
+  - [ ] CDC2 Seams and ratchets. Make three streams add FILES, not arms of the same match
+  - [ ] CDC3 Docs/CODECS.md and the test that holds it. Two further tables, go2rtc 1.9.15 and MediaMTX 1.21.3, same rows, each cell measured on the binary (version + the file explaining it)
+  - [ ] CDC4 Data tracks in the core. Want gains data: MediaWant (default Skip so no egress that does not ask sees a data track)
+  - [ ] CDC5 Video fallback for every picture a reader cannot decode. Generalise the H.265-to-H.264 derived transcode of D57
+  - [ ] CDC6 Audio fallback: sound the reader cannot take becomes Opus, shared
+  - [ ] CDC7 Generic RTP pass-through: any media a camera sends relays over RTSP
+  - [ ] CDC8 Bench cameras for every codec and scenario plumbing. WEB1/MPG1/AUD1 fixtures when present
+  - [ ] CDC9 Matrix audit on the merged tree. Fix or list every red cell with its size
+  - [ ] CDC10 Closing bench of F30. Run CD01-CD09 (CD01-03 VP8/VP9/AV1 WebRTC; CD04 VP9/AV1 HLS fMP4 with hls.js; CD05 MPEG-4/MPEG-2 + MP2/MP3 readers and viewer …)
+  - [ ] WEB1 Measure VP8, VP9, AV1 on the references, keep fixtures. FFmpeg 8.0.1 (libvpx, libvpx-vp9, libaom-av1 present) makes 10 s clips with the bench frame code: VP8
+  - [ ] WEB2 Bitstream parsers crates/codec/src/{vp8,vp9,av1}.rs. Total functions, no unwrap/indexing, bounded loops, files under 400 lines
+  - [ ] WEB3 RTP in: VP8, VP9, AV1 depacketizers + RTSP source rows. VP8 RFC 7741: descriptor X,N,S,PID, I,L,T,K, 7/15-bit PictureID, TL0PICIDX; frame = packets up to marker; keyframe from frame tag
+  - [ ] WEB4 RTP out: VP8, VP9, AV1 packetizers, SDP, RTSP readers. VP8 RFC 7741 (X=1, 15-bit PictureID incrementing per frame, S on first packet, marker on last)
+  - [ ] WEB5 WebRTC out for VP8, VP9, AV1, proven in headless Edge. OfferedCodecs parses the offer's VP8, VP9 (profile-id 0 and 2) and AV1 (profile, level-idx, tier) payload types
+  - [ ] WEB6 FMP4, MSE, stream.mp4, HLS for VP8, VP9, AV1. Sample entries 'vp08'+'vpcC', 'vp09'+'vpcC', 'av01'+'av1C' (WEB2 builders) via visual_entry
+  - [ ] WEB7 FFmpeg both ways for the new picture codecs. (1) ffmpeg: transcodes TO them: templates vp8 ('-c:v libvpx -deadline realtime -cpu-used 8 -g 50 -auto-alt-ref 0 -b:v 2M'), vp9
+  - [ ] WEB8 Bench rows CD01-CD04 and CD09, hostile inputs, soak. Scenarios bench/scenarios/CD01.yaml (VP8 camera, 1 WebRTC viewer: first_frame, latency, cpu, rss, freezes, frames presented), …
+  - [ ] WEB9 Close the web-video stream. Fetch and merge origin/main; re-run every real-path proof of WEB3-WEB8 (scripts kept in the work folder, one command each) on the merged release build …
+  - [ ] MPG1 Measure the MPEG codecs, AC-3 and KLV on the references, keep fixtures. FFmpeg 8.0.1 makes clips with the bench frame code of mpeg4 (with/without -bf 2), mpeg2video
+  - [ ] MPG2 Parsers in crates/codec: mpeg4v.rs, mpeg12v.rs, mpa.rs, ac3.rs, latm.rs, klv.rs. Files < 400 lines, total functions, bounded loops
+  - [ ] MPG3 RTP in: MP4V-ES, MPV, MPA, AC3/EAC3, MP4A-LATM. RFC 3016 MP4V-ES: a VOP spans packets to the marker, config in fmtp config=<hex> + profile-level-id, VOL kept in band ahead of …
+  - [ ] MPG4 RTP out for the MPEG codecs. MP4V-ES (RFC 3016: split at start codes where possible, marker on a VOP's last packet; fmtp profile-level-id and config=<hex> from CodecParams::Mpeg4Video)
+  - [ ] MPG5 FMP4, MSE, stream.mp4, HLS for the MPEG codecs. Sample entries as MediaMTX's recorder writes them (internal/recorder/format_fmp4.go, measured in MPG1): 'mp4v'+esds
+  - [ ] MPG6 MPEG-TS stream types for the MPEG codecs and KLV, writer and reader
+  - [ ] MPG7 KLV and data tracks end to end. Codec::Klv on MediaKind::Data. IN: RTSP m=application a=rtpmap:96 smpte336m/90000
+  - [ ] MPG8 Fallbacks for MPEG sources and the ffmpeg templates. Prove and tune the derived H.264 for sources no browser decodes (MPEG-4 Part 2, MPEG-1/2 video): add encoder sizing from …
+  - [ ] MPG9 Bench rows CD05 and CD07, hostile inputs, close the MPEG stream
+  - [ ] AUD1 Measure G.722, G.726, LPCM and FLAC on the references, keep fixtures. FLAC has no RTP payloader (it reaches oxrtc by FLV/RTMP F10, MP4, HLS: make .flac, .mp4, .flv fixtures)
+  - [ ] AUD2 G.722 end to end with a bit-exact decoder. RTP: retina depacketizes g722 as simple audio at the RFC 3551 clock 8000 (third_party/retina/src/codec/mod.rs:912): rtsp-client row …
+  - [ ] AUD3 G.726 at 16, 24, 32, 40 kbit/s: bit-exact codec, both packings, native fallback
+  - [ ] AUD4 LPCM family: L8, L16, L24, little-endian sources, rtpmap-less payloads. Codec::L8, L16 (exists, big-endian), L24 end to end
+  - [ ] AUD5 FLAC as a carried codec. Codec::Flac + CodecParams::Flac{streaminfo}. FLAC has no RTP payload (FFmpeg none; CRC-16 optional) to validate and date frames
+  - [ ] AUD6 Native audio graph, templates for every audio codec, AAC family audit. OutputCodec gains G726 and L24 (G722 exists)
+  - [ ] AUD7 Bench row CD06, hostile audio, close the audio stream. HOSTILE (each: bound, test that hits it, fuzz seed, THREAT_MODEL row): G.726 payloads of 1 byte and 64 KiB, endless 0xFF …
 - [ ] F31 Native V4L2 and ALSA, the Raspberry Pi camera
+  - [ ] LAB1 The shell every device source plugs into (about 3 h; New crate crates/devices
+  - [ ] LAB2 The WSL2 device lab (about 4 h; proof steps of the other streams need it)
+  - [ ] LAB3 The routes (about 3 h; needs LAB1; against fakes first). crates/api/src/device_routes.rs: GET /api/v4l2 and /api/alsa in go2rtc's exact JSON shape {sources:({name,info,url})}
+  - [ ] LAB4 The web interface (about 3 h; needs LAB3). Add page buttons V4L2, ALSA and Raspberry Pi fed by /api/devices
+  - [ ] LAB5 Bench scenarios DV01-DV07 and a harness for servers running in the WSL2 Debian (about 4 h; needs LAB2). WSL runner in bench/servers
+  - [ ] LAB6 CI, containers and the host side (about 3 h; jobs need V4L3/ALS3)
+  - [ ] LAB7 The go2rtc corpus and the documents made whole (about 3 h; after V4L5, ALS4, RPI5; merge origin/main first)
+  - [ ] LAB8 Where go2rtc's native V4L2 wins on MJPEG CPU, optimise the helper's pipe copy
+  - [ ] V4L1 V4L2 vocabulary with no I/O (about 3 h; independent; runs on Windows)
+  - [ ] V4L2 The confined device helper apps/oxrtc-dev (about 4 h; Why: v4l/v4l2r need libclang, alsa needs libasound, workspace forbids unsafe …)
+  - [ ] V4L3 Capture of compressed formats and the v4l2: source (about 4 h; needs V4L1, V4L2, LAB1; proof needs LAB2)
+  - [ ] V4L4 Raw cameras reach a browser (about 4 h; needs V4L3; touches crates/ffmpeg after F16's FFIN1)
+  - [ ] V4L5 Modes, controls and the listing (about 4 h; needs V4L3). Helper/driver: ENUM_FMT, ENUM_FRAMESIZES (discrete, stepwise, continuous), ENUM_FRAMEINTERVALS (fractions), one open per …
+  - [ ] V4L6 Timestamps, errors, exclusivity and the device's life (about 3 h; needs V4L3)
+  - [ ] V4L7 V4L2 against the references and on real hardware (about 3 h; needs V4L5, V4L6). Results into COMPATIBILITY, PARITY, decisions
+  - [ ] V4L8 Limits and hostility (about 3 h; needs V4L6). A test hits every bound: devices.max_open, queue_frames drop-oldest, api.max_frame_mib, helper --max-message, buffers 2..16 and 64 …
+  - [ ] ALS1 ALSA vocabulary with no I/O (about 3 h; independent; runs on Windows)
+  - [ ] ALS2 The ALSA engine in the helper (about 4 h; needs V4L2 pushed and ALS1; proof needs LAB2)
+  - [ ] ALS3 The alsa: capture source (about 3 h; needs ALS2, LAB1). Driver in crates/devices/src/alsa/driver.rs: declared() audio L16 at the asked rate
+  - [ ] ALS4 ALSA listing, stable names, card capabilities (about 3 h; needs ALS2; LAB3 serves routes)
+  - [ ] ALS5 ALSA playback: a speaker as a talk sink for F12 (about 3 h; needs ALS2 and F12A1's oxrtc_core::Talker on origin/main; local trait until then)
+  - [ ] ALS6 One camera, one microphone, one clock (about 3 h; needs ALS3 and V4L6). A stream lists v4l2:... and alsa:... as two sources
+  - [ ] ALS7 ALSA controls (about 3 h; needs ALS4). Helper alsa controls mode on /dev/snd/controlCn in src/sys/alsa.rs
+  - [ ] RPI1 The Pi camera's parameter model and rpicam-vid's argument vector (about 3 h; independent; Engine = system rpicam-vid from an argument vector
+  - [ ] RPI2 Selection by id, model or auto; one camera one source (second refused naming the first); best sensor mode for the asked size/rate
+  - [ ] RPI3 MediaMTX reference: camera_arm_.go (embedded mtxrpicam in /dev/shm, pipes, 'd'/'e' messages)
+  - [ ] RPI4 From rpicam-vid stdout to frames (about 4 h; needs RPI3, LAB1). H.264: access-unit splitter
+  - [ ] RPI5 Codec choice and encoders (about 3 h; needs RPI4). MediaMTX auto = hardwareH264 when /dev/video11 reports card bcm2835-codec else softwareH264, mjpeg for secondaries, profile main …
+  - [ ] RPI6 Live parameters, secondary stream, several cameras, text overlay (about 4 h; needs RPI5). MediaMTX applies a changed brightness/AWB/AF etc
+  - [ ] RPI7 Running on a Pi (about 3 h; independent of the code steps). MediaMTX: 1-rpi Docker image with --privileged --tmpfs /dev/shm:exec -v /run/udev:/run/udev:ro, camera works with …
+  - [ ] RPI8 MediaMTX 1.21.3 linux_arm64 on the same camera one at a time: CPU, first picture, bitrate, latency, live brightness change, secondary; DV07 rows A B B A three passes
+- [ ] N-HASS The `hass:` source, `/api/hass` and the RTSPtoWebRTC route
+  - [ ] HASAPI1 Crate, config, WebSocket client, stand-in Home Assistant. CONFIGURATION.md rows. apps/oxrtc/src/hass.rs registers scheme hass (LateFactory pattern); crates/hass/src/driver.rs HassDriver
+  - [ ] HASAPI2 TLS, Supervisor, tokens, ban-safe reconnect. (1) wss:// via crates/net TLS (#tls or url https): certificate VERIFIED by default, #insecure/hass.verify:false with a warning per …
+  - [ ] HASAPI3 WebRTC from a Home Assistant camera, current protocol (mode webrtc). HA 2026.11.3 exchange (components/camera/webrtc.py): camera/capabilities must list web_rtc
+  - [ ] HASAPI4 Legacy protocol and mode choice. (1) Legacy exchange go2rtc speaks, for HA up to the release HASRIG1 finds (about 2024.10): camera/web_rtc_offer {entity_id, offer} -> {answer}
+  - [ ] HASAPI5 Other ways to read a HA camera: Motion JPEG, snapshots, HLS. HASIMP2 builds it first if absent - check origin/main, do not build a second)
+  - [ ] HASIMP1 Readers of HA's files and camera adapters. Only these files are read (the rig's marketplace.repositories is 4.8 MB); bounds 32 MiB file, 4096 entries, 1 MiB entry, JSON depth 32
+  - [ ] HASIMP2 Index, name resolution and static hass:<name>. HassIndex implements StaticSources (HASAPI1's seam.rs) and this step adds to HASAPI1's driver.rs the one match arm that runs a Found …
+  - [ ] HASIMP3 Cameras written in HA's YAML. HA takes the LAST space-separated word of input as stream source, components/ffmpeg/camera.py:69
+  - [ ] HASIMP4 Entries that become other sources: HomeKit, ONVIF, vendor accounts. GO2RTC: hass.go 136-180, 160; its /api/hass shows the homekit URL with the private key in clear (line 82)
+  - [ ] HASIMP5 GET /api/hass and the web interface's Home Assistant page. Route GET /api/hass in go2rtc's shape {"sources":({name, info, url, location?})}
+  - [ ] HASSHM1 RTSPtoWeb API on oxrtc's routes: stream management and WebRTC exchange
+  - [ ] HASSHM2 RTSPtoWebRTC protocol, ephemeral streams, rest of the family. (1) deepch/RTSPtoWebRTC http.go (MIT, read not copied): POST /stream with form url + sdp64 -> JSON {"sdp64":<base64 …
+  - [ ] HASSHM3 The real client of the shim: an older Home Assistant end to end. Same page against go2rtc 1.9.15 (decision table with both first-picture times)
+  - [ ] HASRIG1 Home Assistant rig, measurements of go2rtc and MediaMTX against a current HA, and the fact-fixing decision. HA stopped at the end of each run by our own PID
+  - [ ] HASRIG2 Bench rows HA01 and HA03 for the hass source. HA01: cold first frame of a viewer of a hass: stream (L03 method: 20 viewers 8 s apart through headless Edge WHEP), first frame, …
+  - [ ] HASRIG3 Bench row for the RTSPtoWeb shim: HA02, and shim performance. C-BENCH hooks (HASRIG2 may have created them)
+  - [ ] HASRIG4 (1) docs/HOME_ASSISTANT.md (new): every way HA and oxrtc meet as measured - go2rtc integration and WebRTC Camera/Advanced Camera cards (M5), generic camera on oxrtc RTSP, hass: …
+- [ ] N-WYOMING A Home Assistant voice satellite (Wyoming)
+  - [ ] Plan and steps: not written yet
 
 ## M9 - Distribution
 
 - [x] F32 Docker images for every architecture, with and without FFmpeg, built by one script as the release archives are (done 2026-12-01, D64): `Dockerfile` unpacks the release archive of the image's architecture after reading its checksum from `SHA256SUMS` (`plain` on distroless, user 65532, and `ffmpeg` on Debian 13 with FFmpeg 7.1; bases by digest; `/config/oxrtc.yaml`; ports 1984, 8554, 8555 tcp and udp documented), `release.yml` builds both for linux/amd64, arm64 and arm/v7, runs each on its architecture (`scripts/smoke_image.py`, the two ARM under qemu-user: --version, GET /api 200 and 401, an RTSP DESCRIBE of a camera, FFmpeg present or absent) before pushing to `ghcr.io/iyotee/oxrtc` on a `v*` tag, and signs them by digest. Proven by dry run 46744182356 (all six smoke jobs green). Run on this PC (2026-12-01, the WSL2 Debian 13 with Docker 26.1.5, both images built from the dry run's archives): `scripts/smoke_image.py` passes on the plain and the ffmpeg image (user 65532, GET /api 200 and 401, DESCRIBE answered), and headless Edge 158 plays a camera served by the plain image through WebRTC (320x240, connected, 194 pictures in 12 s) and MSE and by the ffmpeg image through WebRTC; the first attempt found that a container whose media port is published on another host port (`-p 46974:8555`) advertised its ICE-TCP candidate at 8555, so a `webrtc.candidates` address with its own port is now advertised at that port for TCP as for UDP (go2rtc does both; candidates.rs a_configured_address_with_its_own_port_is_advertised_for_tcp_at_that_port). Not done: a `linux/arm/v6` image (no glibc for ARMv6 hf in any distribution: the archive and the unit serve a Pi Zero), the push to GHCR (a tag does it)
 - [ ] F33 The Home Assistant add-on repository, and the page that points Home Assistant's own integration at oxrtc
+  - [ ] Plan and steps: not written yet
 - [x] F34 More targets: Linux armv7, armv6, i386, macOS (Intel, ARM), Windows ARM (done 2026-12-01, D64): `linux-armv7`, `linux-armv6`, `linux-386` (zig; aws-lc-sys and libopus build through it, R15 stands), `windows-386`, `windows-arm64`, `macos-arm64`, `macos-amd64` (macOS 11 and later; not notarized), each binary's headers read for machine, libraries and floor; ten archives in dry run 46744182356. Not done: FreeBSD (compiles through zig, fails at link: sysinfo calls libkvm and libprocstat; needs a sysroot and a FreeBSD machine to run it), mipsel (tier 3 Rust target) - both listed for the owner
 - [x] F35 Run at boot: a systemd unit, a Windows service; signed releases (done 2026-12-01, D64): `packaging/systemd/oxrtc.service` in the Linux archives (DynamicUser, ProtectSystem=strict, NoNewPrivileges, a system call filter, the configuration as a credential), `oxrtc service install|uninstall|start|stop|run` on Windows (`windows-service`, LocalService, delayed start at boot, restart after a failure, the configuration checked at install, a 10 MiB log), every archive and image signed keylessly with Sigstore (`cosign verify-blob` on real assets of the dry run: Verified OK) and attested by GitHub, no path of the builder in a binary (checked on every build). Run on this PC: the unit from the Linux archive started in the WSL2 Debian 13 under systemd 257 (active; GET /api 200 and 401; the process runs as a dynamic user, not root; the camera answers an RTSP DESCRIBE; an FFmpeg transcode runs inside its sandbox) and `systemd-analyze security oxrtc.service` reports an overall exposure of 1.5 OK (what it still lists is what a network server needs: Internet and local sockets, the host's network). Not yet run on this PC: the Windows service (`scripts/service_proof.py`, from an administrator prompt, the shell here is not elevated; its start mode is read, no reboot of the owner's PC is done)
 
 ## M10 - Media over QUIC
 
 - [ ] F36 Publish and read over Media over QUIC (WebTransport), as MediaMTX does
+  - [ ] MQW1 BUILD crates/moq (bytes+thiserror only, no tokio, no core): version.rs
+  - [ ] MQW2 Control messages of drafts 17-23
+  - [ ] MQW3 Draft 16, the bidirectional control stream
+  - [ ] MQW4 The MoQ data plane
+  - [ ] MQW5 Session state machines, client and server roles
+  - [ ] MQW6 The requests MediaMTX lacks
+  - [ ] MQW7 Live interop and conformance corpus at every version
+  - [ ] MQN1 Transport decision, connection abstraction, certificates. SPIKE (1 h, scratch crate): quinn 0.11.12
+  - [ ] MQN2 The listener: one UDP socket for WebTransport and native QUIC
+  - [ ] MQN3 Client side: dial QUIC and WebTransport, TLS modes, pinning
+  - [ ] MQN4 Pages listener: TLS HTTP/2 + HTTP/1.1, /fingerprint, /token, CSP
+  - [ ] MQN5 Robustness and the congestion choice, measured
+  - [ ] MQM1 MSF catalog and the codec parameters of a stream
+  - [ ] MQM2 LOC objects out: frames, groups, timestamps
+  - [ ] MQM3 LOC objects in: validation, keyframes, reorder, timestamps. Output to the core ProducerSink through the IngestPort trait defined in MQM4
+  - [ ] MQM4 Hub bridges MoqEgress and MoqIngress
+  - [ ] MQM5 Codecs beyond the core's eight, CMSF packaging, timelines
+  - [ ] MQA1 Bench harness for MoQ + MediaMTX's numbers to beat. Files: bench/ + docs/BENCHMARKS.md
+  - [ ] MQA2 Browser reader, proven against MediaMTX as the server. Creates crates/moq-server (oxrtc-moq-server) holding web assets crates/moq-server/web/
+  - [ ] MQA3 Browser publisher (camera, microphone, screen), proven against MediaMTX
+  - [ ] MQA4 Server core: sessions on the hub, the read path
+  - [ ] MQA5 Wiring: the moq: section, auth, limits, the pages listener
+  - [ ] MQA6 Publish path: PUBLISH into the hub
+  - [ ] MQA7 Client side: the moqt:// source and the MoQ destination
+  - [ ] MQA8 API, metrics, hooks, discovery and the documentation sweep
+  - [ ] MQA9 Closing bench: run, read, fix, tick. A row lost or tied behind is explained BEFORE it is changed (unfair contender or real defect), fixed in the open
+
+## Before announcing the repository
+
+- [ ] CI green on every job: the IPv6 group tests of `crates/net` (`udp::tests::groups`) fail
+  in the `debian:trixie` containers, and `crates/webrtc/tests/mic.rs`
+  (`a_page_that_sends_faster_than_real_time_loses_the_excess`) fails on Windows (2026-12-08)
+- [ ] `CONTRIBUTING.md`, `CHANGELOG.md`, issue and pull request templates, and the supported
+  versions in `docs/SECURITY.md`
+- [ ] The two tests that default to one machine's go2rtc path use `PATH`, or skip
+- [ ] The fuzz seed that holds a private network address uses a documentation address
+- [ ] retina's licence files beside `third_party/retina`
+- [ ] `.gitignore` refuses private keys and certificates
+- [ ] README's quick start saves the configuration where the command looks for it
+- [ ] No document points at a private repository: reports cited by path become summaries
+- [ ] The repository's topics and description
+- [ ] The README says what oxrtc does not do yet, and claims no browser it was not run on
+  (Safari, iOS and Android need hardware)
+- [ ] A second reading of every item built since 2026-12-01 that has had none
 
 ## Later (R = roadmap items)
 
@@ -278,6 +840,8 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
 - [x] R35 (done 2026-11-16, D25; to measure on the owner's cameras in phase D, and in the bench) Phase B's one loss on a hot path, L03 cold start (2.97 s against go2rtc's 2.49 s), was the stale-session wait of `crates/rtsp-client/src/driver.rs` (`MAX_STALE_WAIT`, 1 s): offers more than 2 s after the source stopped read 2067 ms on both servers, earlier ones paid about 700 ms more on the WHEP answer and 1.2 s on the first frame, because the bench's camera is a go2rtc, which never answers TEARDOWN, so the wait always ran to its bound. Done: the wait is learned per source (`crates/rtsp-client/src/stale.rs`, `StaleWait`). A source whose pending TEARDOWN did not end within the full `MAX_STALE_WAIT` is silent, and its next waits are `SILENT_STALE_WAIT` (100 ms); a TEARDOWN that ends within the wait, long or short, makes the source wait in full again, and so does a connection that fails after a shortened wait (the camera may have refused for want of the old session's end). retina's rule is untouched (its `SessionGroup` still tracks the stale sessions, a discovered live555 session, which cannot end within the bound, is still waited for at the same bound while the source is not yet silent, and takes the source for silent after it). Pinned by `a_refusal_after_the_short_wait_makes_the_retry_wait_in_full` (the refusal path of the driver; review), `a_camera_that_never_answers_teardown_costs_the_stale_wait_once` (failed before: every later viewer waited 1.0 s; renamed `..._costs_the_short_wait_once` when D25 was amended on 2026-11-24, M4 fix round 1: the first wait is now the short one and a silent camera waits nothing), `a_camera_that_answers_teardown_is_never_waited_for` and the unit tests of `stale.rs`. Not done: the bench was not run in this phase, so the L03 gain is expected (about 1 s on 19 of the 20 offers) and not measured; the owner's cameras' TEARDOWN answers (live555 ones in particular) are still to be measured in phase D, and a camera that answers TEARDOWN only after more than 1 s is taken for silent until a wait sees an answer within 100 ms; the first offer after a silent camera's session pays the full second once per source and per process
 - R50 A browser's old session after oxrtc restarts: the browser decides, oxrtc stays silent (opened 2026-11-22 by the owner, settled by source reading the same day). Home Assistant's player restarts only on `iceConnectionState` "failed", and after an oxrtc restart Edge freezes with it "disconnected" forever (openIVR's HA-review, measured). No answer of the restarted server can change that: Blink turns libwebrtc's ICE "failed" into "disconnected" on purpose (`third_party/blink/renderer/modules/peerconnection/rtc_ice_transport.cc:220-227`, `RTCIceTransport::OnStateChanged`, "MONKEY PATCH" for crbug.com/957487, Chromium `3848135777`, still on main `bf33727663`), and `connectionState` is the only "failed" a Chromium page gets (15 s: `p2p_constants.h:98-103`, `connection.cc:1051-1058`). The fix is in the player (restart on `connectionState` "failed" too), proposed upstream to home-assistant/frontend. Why the STUN 400 tried on 2026-11-22 did nothing: libwebrtc drops an error response without a valid MESSAGE-INTEGRITY under the session's ICE password before reading its code (`connection.cc:536-548`); signed, a 400 or 403 fails the pair at its next check (`connection.cc:1606-1636`). Firefox fails no pair on any STUN error, signed or not (nICEr `stun_client_ctx.cpp:468-477`, `stun_proc.cpp:228-280`); its 29 s is the consent timeout (`ice_component.cpp:1585-1620`). Kept as it is, and to pin with a test: a datagram from an unknown route is dropped and nothing is sent back (`crates/webrtc/src/registry.rs:354-358`) - anything non-STUN to an old browser (junk, a plain-text DTLS alert, RTP) counts as media and REVIVES its timed-out pair (`connection.cc:488-510`, `:1330-1375`). Optional, only if Chromium's 15 s is judged too slow once HA reacts to `connectionState`: make each session's ICE password recoverable by the next process (HMAC of a persistent secret and a long random ufrag; first check str0m lets oxrtc set its own credentials - oxrtc only reads them today, `registry.rs:83`) and answer a check for an unknown ufrag with a 400 signed in the request's integrity format plus FINGERPRINT; pass = Edge `connectionState` "failed" in 3 s or less over 3 runs (15 s today), Firefox unchanged. Full notes, every file:line: openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/stun-fail-fast.md`
 - R51 Two walkers of a JPEG's header segments (found by the F5 review, 2026-11-24; not merged). `oxrtc_core::jpeg::header` (`crates/core/src/jpeg.rs`, F5: a picture's size and whether it carries Huffman tables, for `with_huffman_tables`) and the RTSP server's `jpeg::parse` (`crates/rtsp-server/src/jpeg.rs:85`, R41: the quantization and Huffman tables, the frame header and the restart interval a picture is packetized with) walk the same segments from the start of image to the first scan, and differ on malformed input: a start of image inside the header is refused by the first and skipped by the second, a segment length under 2 refused by the first and read as an empty segment by the second. No reader sees the difference today (a picture `header` cannot read is passed on as it came, tables included or not, and the RTSP packetizer reads it with its own walk), so the RTSP egress's behaviour was not changed in a review; the merge is one segment iterator in `oxrtc_core::jpeg` that both read, with the stricter rule (ITU-T T.81 B.1.1: a length counts its own two bytes), its fuzz targets `jpeg_split` and `jpeg_frame` run again.
+- R52 To consider later (2026-12-07): no external libraries. Two projects of our own to
+  replace retina and the other patched dependency (`third_party/`: retina, h264-reader).
 
 ## Acceptance criteria
 
