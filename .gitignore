@@ -3,6 +3,7 @@ target/
 /bench/results/
 /bench/media/
 /bench/.bench-hook
+/bench/.bench-hook.off
 *.pcap
 # cargo-cyclonedx writes them beside each manifest; scripts/release_local.py moves them out
 /apps/*/*.cdx.json
