@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use oxrtc_api::config::{Config, QueueLimits, RtspTransport};
 use oxrtc_api::{ApiState, Auth, ServeLimits};
-use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, QueueBudget};
+use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, PushOrigin, QueueBudget};
 use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
@@ -119,6 +119,26 @@ fn add_streams(hub: &Hub, config: &Config) {
     tracing::info!(added, configured = config.streams.len(), "streams: configured");
 }
 
+/// Starts every push of `publish:` (D87). One of a stream that does not exist
+/// waits for it, which is said; a refused one - a scheme nothing pushes to, a
+/// bad address, a bound reached - is logged with its reason and skipped.
+fn add_pushes(hub: &Hub, config: &Config) {
+    for (name, destinations) in &config.publish.pushes {
+        for destination in destinations {
+            match hub.add_push(name, destination, PushOrigin::Configured) {
+                Ok(_) if hub.get(name).is_none() => {
+                    tracing::warn!(stream = %name, "publish: no such stream yet: the push waits for it");
+                }
+                Ok(_) => {}
+                Err(refusal) => {
+                    let reason = oxrtc_core::spec::redact(&refusal.to_string());
+                    tracing::warn!(stream = %name, "publish: refused: {reason}");
+                }
+            }
+        }
+    }
+}
+
 /// The RTSP server's settings: `rtsp.listen` and the oxrtc-only limits.
 fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
     let defaults = RtspServerConfig::default();
@@ -217,6 +237,7 @@ fn hub_limits(config: &Config) -> Limits {
         live_queue: queue_budget(config.webrtc.queue, defaults.live_queue),
         recorder_queue: queue_budget(config.rtsp.queue, defaults.recorder_queue),
         talk: config.talk.limits(),
+        push: config.publish.limits(),
         ..defaults
     }
 }
@@ -391,6 +412,7 @@ impl App {
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
         add_streams(&hub, config);
+        add_pushes(&hub, config);
 
         let tasks = TaskTracker::new();
         tasks.spawn(crate::memory::refresh(output_memory, cancel.child_token()));
