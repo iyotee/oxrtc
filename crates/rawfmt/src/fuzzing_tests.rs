@@ -54,6 +54,23 @@ proptest! {
         prop_assert_eq!(sniff_bytes(&data), Ok(()));
     }
 
+    /// Lines a multipart head is made of, in any order, cut at every byte.
+    #[test]
+    fn multipart_like_heads_keep_the_sniffers_invariants(
+        lines in prop::collection::vec(
+            prop::sample::select(vec![
+                "--", "-", "a", "b", " ", "=", ":", "?", "\"", "\r", "\n", "\r\n", "Content-Type: image/jpeg", "X-A: 1",
+            ]),
+            0..40,
+        )
+    ) {
+        // A first byte of 0: the harness cuts after every byte.
+        let data = [&b"\0"[..], lines.concat().as_bytes()].concat();
+        prop_assert_eq!(sniff_bytes(&data), Ok(()));
+        let named = [&b"\0--a b"[..], b"\r\n", lines.concat().as_bytes()].concat();
+        prop_assert_eq!(sniff_bytes(&named), Ok(()));
+    }
+
     /// A long text a server answers with is never a format.
     #[test]
     fn long_ascii_text_is_not_a_format(text in "[ -~\\n]{200,2000}") {

@@ -342,6 +342,18 @@ stream. retina asks the same connector for the fresh connections of a
 background TEARDOWN, so no plain socket is ever opened to a camera named
 `rtsps`. A certificate is not checked unless the source says `#verify`.
 
+**What a source says of itself** (F13C1, D74): `SourceDriver::detail` returns a
+`SourceDetail` (the peer's address, the protocol and transport in go2rtc's words,
+media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
+bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
+go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
+file's `rtsp.client.transport` is the default) without any I/O, and refuses what
+is not done yet naming its step; `rtspx://` is TLS never checked (the same
+connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of
+`third_party/retina`) is where the driver learns the address it is connected to.
+
 **Reconnecting to a camera** (D25, amended 2026-11-24): a new session waits for the TEARDOWN of the previous one (retina's `SessionGroup`): `SILENT_STALE_WAIT` (100 ms) while nothing is known of the camera, `MAX_STALE_WAIT` (1 s) once it has answered within a wait, and not at all once it has not (silent); a connection that fails after a wait shorter than the full one takes the full wait back (`crates/rtsp-client/src/stale.rs`).
 
 **Webcams** (`crates/http-client`, D19) enter as Motion JPEG: a driver per

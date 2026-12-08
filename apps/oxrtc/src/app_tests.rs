@@ -181,3 +181,16 @@ fn the_h264_transcode_is_sized_by_the_camera_s_picture() {
     assert_eq!(h264_transcode_source("cam", Some(&TrackInfo::video(Codec::H265))), "ffmpeg:cam#video=h264");
     assert_eq!(h264_transcode_source("cam", None), "ffmpeg:cam#video=h264");
 }
+
+#[test]
+fn the_file_and_the_rtsp_client_name_the_same_transports() {
+    use oxrtc_rtsp_client::ClientTransport;
+    // The file's list (the API crate knows no RTSP client) is the client's own.
+    assert_eq!(oxrtc_api::config::RTSP_CLIENT_TRANSPORTS, ClientTransport::CHOICES);
+    for name in ClientTransport::CHOICES {
+        let (config, said) = oxrtc_api::config::parse(&format!("rtsp:\n  client:\n    transport: {name}\n")).unwrap();
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(ClientTransport::parse(&config.rtsp.client.transport).map(ClientTransport::as_str), Some(name));
+    }
+    assert_eq!(ClientTransport::default().as_str(), oxrtc_api::config::RtspClientSection::default().transport);
+}

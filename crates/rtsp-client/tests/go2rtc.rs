@@ -1,7 +1,7 @@
 //! The driver against a real RTSP server: go2rtc serving FFmpeg's test
-//! pattern, on free ports, with RTSP authentication on. Skipped (and passed)
-//! when go2rtc or FFmpeg is absent; the paths come from `OXRTC_GO2RTC` and
-//! `OXRTC_FFMPEG`.
+//! pattern, on free ports, with RTSP authentication on. Skipped when go2rtc or
+//! FFmpeg is absent (a failure where `OXRTC_NO_SKIP` is set, as in CI);
+//! go2rtc is `OXRTC_GO2RTC`, else the one on `PATH`, and FFmpeg `OXRTC_FFMPEG`.
 // Test code: a failed expectation is a panic by design.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -16,7 +16,6 @@ use oxrtc_core::frame::{NalUnits, h264_is_keyframe, h264_nal_type, h265_is_keyfr
 use oxrtc_core::{Codec, CodecParams, ConsumerTag, Event, MediaKind, Stream, Subscription, TrackInfo, Want};
 use tokio::process::{Child, Command};
 
-const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 
 /// A directory of its own for one go2rtc: named after the process and a count
@@ -79,16 +78,35 @@ impl Go2rtc {
     }
 
     async fn start() -> Option<Self> {
-        let go2rtc = std::env::var("OXRTC_GO2RTC").unwrap_or_else(|_| DEFAULT_GO2RTC.into());
+        Self::start_with(false).await
+    }
+
+    /// `with_sound`: the stream `sound` is a file of H.264 and A-law, made
+    /// with FFmpeg, so that the camera has both kinds of media.
+    async fn start_with(with_sound: bool) -> Option<Self> {
+        let go2rtc = std::env::var_os("OXRTC_GO2RTC").map_or_else(|| common::on_path("go2rtc"), PathBuf::from);
         let ffmpeg = std::env::var("OXRTC_FFMPEG").unwrap_or_else(|_| DEFAULT_FFMPEG.into());
-        for bin in [&go2rtc, &ffmpeg] {
-            if !std::path::Path::new(bin).is_file() {
-                eprintln!("skipping: {bin} not found (set OXRTC_GO2RTC / OXRTC_FFMPEG)");
+        for bin in [go2rtc.as_path(), std::path::Path::new(&ffmpeg)] {
+            if !bin.is_file() {
+                common::skip(&format!("{} not found (set OXRTC_GO2RTC / OXRTC_FFMPEG)", bin.display()));
                 return None;
             }
         }
         let [api, rtsp, webrtc, srtp] = [(); 4].map(|()| common::free_port());
         let dir = fresh_dir();
+        if with_sound {
+            let made = Command::new(&ffmpeg)
+                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25"])
+                .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000", "-t", "120"])
+                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "25", "-c:a", "pcm_alaw", "-ac", "1"])
+                .arg("sound.mkv")
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .status()
+                .await
+                .unwrap();
+            assert!(made.success(), "ffmpeg could not make the camera's file");
+        }
         let config = format!(
             "api:\n  listen: \"127.0.0.1:{api}\"\n\
              rtsp:\n  listen: \"127.0.0.1:{rtsp}\"\n  username: \"user\"\n  password: \"p@ss\"\n\
@@ -97,7 +115,8 @@ impl Go2rtc {
              ffmpeg:\n  bin: \"{ffmpeg}\"\n\
              streams:\n\
              \x20 h264: \"ffmpeg:virtual?video=testsrc&size=720#video=h264\"\n\
-             \x20 h265: \"ffmpeg:virtual?video=testsrc&size=720#video=h265\"\n"
+             \x20 h265: \"ffmpeg:virtual?video=testsrc&size=720#video=h265\"\n\
+             \x20 sound: \"ffmpeg:sound.mkv#video=copy#audio=copy\"\n"
         );
         let path = dir.join("go2rtc.yaml");
         std::fs::write(&path, config).unwrap();
@@ -121,7 +140,12 @@ impl Go2rtc {
     }
 
     fn url(&self, userinfo: &str, path: &str) -> String {
-        format!("rtsp://{userinfo}127.0.0.1:{}/{path}#timeout=10", self.rtsp_port)
+        self.url_with(userinfo, path, "")
+    }
+
+    /// With more fragments of the source after `#timeout=10`.
+    fn url_with(&self, userinfo: &str, path: &str, fragments: &str) -> String {
+        format!("rtsp://{userinfo}127.0.0.1:{}/{path}#timeout=10{fragments}", self.rtsp_port)
     }
 }
 
@@ -225,6 +249,71 @@ async fn go2rtc_lets_loopback_clients_in_whatever_the_password() {
     let camera = hub.upsert("cam", &[go2rtc.url("user:wrong@", "h264")]).unwrap();
     let mut sub = subscribe(&camera, &Want::from_query("video").unwrap()).await;
     check_video(&mut sub, Codec::H264, 5).await;
+    drop(sub);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    go2rtc.stop().await;
+}
+
+/// The kinds of the tracks the stream announces once its media flows, and the
+/// subscription that keeps the source up.
+async fn tracks_of(stream: &Arc<Stream>, want: &Want) -> (Vec<MediaKind>, Subscription) {
+    let mut sub = subscribe(stream, want).await;
+    let Event::Tracks(tracks) = next(&mut sub).await else { panic!("first event is not Tracks") };
+    // Media flows: the packets are counted on the connection.
+    let mut frames = 0;
+    while frames < 20 {
+        if let Event::Frame { .. } = next(&mut sub).await {
+            frames += 1;
+        }
+    }
+    (tracks.iter().map(|t| t.kind).collect(), sub)
+}
+
+/// `#media=` sets up only the kinds it names, on a camera that has both, and
+/// the source says where and how it is connected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn media_picks_the_kinds_of_a_camera_with_sound() {
+    let Some(go2rtc) = Go2rtc::start_with(true).await else { return };
+    let hub = common::hub(vec![]);
+    let both = hub.upsert("both", &[go2rtc.url("user:p%40ss@", "sound")]).unwrap();
+    let (kinds, _held) = tracks_of(&both, &Want::all()).await;
+    assert_eq!(kinds, [MediaKind::Video, MediaKind::Audio]);
+    let detail = both.snapshot().sources[0].detail.clone().expect("a running source says where it is connected");
+    assert_eq!(detail.peer, Some(format!("127.0.0.1:{}", go2rtc.rtsp_port)));
+    assert_eq!((detail.protocol.as_deref(), detail.transport.as_deref()), (Some("rtsp+tcp"), Some("tcp")));
+    assert!(detail.packets >= 20, "{detail:?}");
+    assert_eq!(detail.lost, 0, "{detail:?}");
+
+    for (fragment, kinds) in [
+        ("#media=video", vec![MediaKind::Video]),
+        ("#media=audio", vec![MediaKind::Audio]),
+        ("#media=video,audio", vec![MediaKind::Video, MediaKind::Audio]),
+    ] {
+        let name = format!("c{}", fragment.len());
+        let stream = hub.upsert(&name, &[go2rtc.url_with("user:p%40ss@", "sound", fragment)]).unwrap();
+        assert_eq!(tracks_of(&stream, &Want::all()).await.0, kinds, "{fragment}");
+    }
+    drop(hub);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    go2rtc.stop().await;
+}
+
+/// go2rtc files carry `#backchannel=0` for doorbells that choke on the
+/// request for a speaker, and `#transport=tcp`: both play, and what the source
+/// says of itself does not carry a credential.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn go2rtc_s_own_spellings_play_and_no_credential_is_listed() {
+    let Some(go2rtc) = Go2rtc::start().await else { return };
+    let hub = common::hub(vec![]);
+    let camera = hub
+        .upsert("cam", &[go2rtc.url_with("user:p%40ss@", "h264", "#backchannel=0#transport=tcp#media=video")])
+        .unwrap();
+    let mut sub = subscribe(&camera, &Want::from_query("video").unwrap()).await;
+    check_video(&mut sub, Codec::H264, 10).await;
+    let source = &camera.snapshot().sources[0];
+    let shown = format!("{source:?}");
+    assert!(!shown.contains("p@ss") && !shown.contains("p%40ss") && !shown.contains("user:"), "{shown}");
+    assert!(source.detail.is_some());
     drop(sub);
     tokio::time::sleep(Duration::from_millis(500)).await;
     go2rtc.stop().await;

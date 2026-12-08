@@ -3,7 +3,25 @@ target/
 /bench/results/
 /bench/media/
 /bench/.bench-hook
+/bench/.bench-hook.off
 *.pcap
 # cargo-cyclonedx writes them beside each manifest; scripts/release_local.py moves them out
 /apps/*/*.cdx.json
 /bench/clients/node_modules/
+# private keys and certificates (api.tls_cert, tls_key) never enter the repository;
+# a test generates its own or carries it as text in its source
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.p8
+*.pk8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+id_rsa
+id_ecdsa
+id_ed25519

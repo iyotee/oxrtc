@@ -172,7 +172,17 @@ async fn drive(
         if !rtc.is_alive() {
             return;
         }
-        let wait = tokio::time::Instant::from_std(timeout.max(Instant::now()));
+        // str0m has work due at once (it takes one queued packet a call): done
+        // now, not at the timer's next tick, which on Windows is up to 15.6 ms
+        // away and would send a burst no faster than a few times real time.
+        if timeout <= Instant::now() {
+            if rtc.handle_input(Input::Timeout(Instant::now())).is_err() {
+                return;
+            }
+            tokio::task::yield_now().await;
+            continue;
+        }
+        let wait = tokio::time::Instant::from_std(timeout);
         tokio::select! {
             command = commands.recv() => match command {
                 Some(Command::Say(say)) => {

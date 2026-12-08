@@ -23,7 +23,14 @@ use tokio::process::{Child, Command};
 
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 const DEFAULT_FFPROBE: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe";
-const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
+
+/// The `name` program `PATH` holds, else the bare name, which is no file: the
+/// caller says what is missing.
+fn on_path(name: &str) -> PathBuf {
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|dir| dir.join(&exe)).find(|p| p.is_file()).unwrap_or_else(|| exe.into())
+}
 
 /// Says why a test skips itself (a program it needs is not on this machine),
 /// and fails it instead where `OXRTC_NO_SKIP` is set, as CI sets it: a skipped
@@ -48,7 +55,7 @@ impl Tools {
         let tools = Self {
             ffmpeg: path("OXRTC_FFMPEG", DEFAULT_FFMPEG),
             ffprobe: path("OXRTC_FFPROBE", DEFAULT_FFPROBE),
-            go2rtc: path("OXRTC_GO2RTC", DEFAULT_GO2RTC),
+            go2rtc: std::env::var_os("OXRTC_GO2RTC").map_or_else(|| on_path("go2rtc"), PathBuf::from),
         };
         for bin in [&tools.ffmpeg, &tools.ffprobe, &tools.go2rtc] {
             if !bin.is_file() {

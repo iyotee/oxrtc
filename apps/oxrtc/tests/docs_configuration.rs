@@ -118,6 +118,10 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
                 keys.insert(format!("{section}.{literal}"));
             }
         }
+        // `rtsp.client:` is a map of its own.
+        if warnings(&format!("rtsp:\n  client:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("rtsp.client.{literal}"));
+        }
         if warnings(&format!("webrtc:\n  ice_servers:\n    - {literal}:\n")).is_empty() {
             keys.insert(format!("webrtc.ice_servers[].{literal}"));
         }
@@ -213,6 +217,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.local_auth", s(&rtsp.local_auth)),
         ("rtsp.max_connections", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS)),
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
+        ("rtsp.client.transport", s(&rtsp.client.transport)),
         ("rtsp.queue_max_mib", s(&(limits.recorder_queue.max_bytes / MIB))),
         ("rtsp.queue_max_seconds", s(&limits.recorder_queue.max_age.as_secs())),
         ("webrtc.listen", s(&config::DEFAULT_WEBRTC_LISTEN)),

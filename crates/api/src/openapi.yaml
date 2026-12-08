@@ -67,7 +67,7 @@ components:
       name: src
       in: query
       required: true
-      description: A source (rtsp://, rtsps://, http(s)://, ffmpeg:, stream:); credentials are never shown back.
+      description: A source (rtsp://, rtsps://, rtspx://, http(s)://, ffmpeg:, stream:); credentials are never shown back.
       schema: { type: string, maxLength: 4096 }
     video:
       name: video
@@ -120,6 +120,8 @@ components:
             properties:
               url: { type: string, description: The source, redacted. }
               format_name: { type: string }
+              protocol: { type: string, examples: [rtsp+tcp], description: "The protocol and how it is carried, go2rtc's words; written for a connected source that says it." }
+              remote_addr: { type: string, examples: ["192.168.1.10:554"], description: The address the source is connected to. }
               medias: { type: array, items: { type: string }, examples: [["video, recvonly, H264"]] }
               receivers: { type: array, items: { type: object } }
               bytes_recv: { type: integer }
@@ -143,6 +145,11 @@ components:
             type: object
             properties:
               url: { type: string }
+              transport: { type: string, enum: [tcp, udp, multicast, ws], description: "oxrtc only: how a connected camera's media is carried." }
+              rtp_packets: { type: integer, description: "oxrtc only: media packets received on the current connection." }
+              rtp_lost: { type: integer, description: "oxrtc only: packets its sequence numbers say were lost on the current connection." }
+              rtcp_packets: { type: integer, description: "oxrtc only: control (RTCP) packets received on the current connection, each packet of a compound one." }
+              jitter_ms: { type: integer, description: "oxrtc only: interarrival jitter in milliseconds; 0 where the transport does not measure it." }
               state: { type: string, enum: [idle, connecting, running, retrying, failed, publishing] }
               publisher:
                 type: object

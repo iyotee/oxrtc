@@ -43,9 +43,10 @@ it; reopened on the first request).
 | Source | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | RTSP over TCP, Digest/Basic | yes | yes | done | - |
-| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes (`sourceFingerprint` pins a certificate) | done (`#verify`, `#insecure`, `#fingerprint=sha256:` as MediaMTX's pin, D67); `rtspx` alias | M6 |
+| RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes (`sourceFingerprint` pins a certificate) | done (`#verify`, `#insecure`, `#fingerprint=sha256:` as MediaMTX's pin, D67; `rtspx://` since F13C1, D74) | M6 |
 | RTSP source options: `#media=video\|audio`, `#timeout` | yes | no (`rtspTransport`, `rtspAnyPort`, no track choice) | done (`#media`, D67; `#timeout`) | - |
-| RTSP options `#backchannel=0`, `#transport=` | yes | `rtspTransport` | not done: ignored (F12, F13) | M6 |
+| RTSP client options: `#transport`, `#media`, `#backchannel=0`, a file default `rtsp.client.transport` | `transport`, `media`, `backchannel` fragments | `rtspTransport` per path | done as options (F13C1, D74): `tcp`, `#media`, `#backchannel=0` play, the other transports are refused naming the step that brings them (F13C2-C4, F13T2) | F13 |
+| What a source says of itself: protocol, peer address, transport, packet and loss counters in `/api/streams` | `protocol`, `remote_addr` on a producer | `/v3/paths/static-sources/get/<name>`: peer, transport, bytes, RTP and RTCP packets, lost, in error, jitter | done (F13C1, D74): `protocol`, `remote_addr`, and oxrtc's `transport`, `bytes`, `rtp_packets`, `rtp_lost`, `rtcp_packets`, `rejected`, `jitter_ms` (0 until F13C2) | F13 |
 | HTTP source options: `#header=Name: value`, `https` certificate pin | `#header` (several); no pin | no | done (`#header` up to 8, redacted, dropped across origins; `#fingerprint`, D67) | - |
 | A stream's sources changed while it plays (`PUT`/`PATCH` `/api/streams`, a reloaded file) | consumers kept (measured, D67) | readers kept where it can (hot reload) | done: same stream, readers kept, a source in both lists keeps running (D67) | - |
 | Home Assistant's mirrored/turned camera (`#raw=-vf hflip` and the three others it writes) | runs the text as FFmpeg arguments | - | done: built-in filter chains, no free argument (D67, D6 narrowed) | - |
@@ -208,7 +209,7 @@ configuration file names what it may do.
 
 ## The bench (the other half of the goal)
 
-Scoreboard of the full bench of 2026-11-24 to 2026-11-30 (round 2; openIVR `results_bench/`,
+Scoreboard of the full bench of 2026-11-24 to 2026-11-30 (round 2;
 go2rtc 1.9.15, oxrtc 0.2.0 at `7ccd91f`, MediaMTX 1.21.3, six repetitions A B B A,
 oxrtc in its default mode, every transcode held to the same bitrate, the owner's NVR stopped):
 the D29 count **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict**; the
@@ -236,7 +237,7 @@ lost to tied; RC5's freezes, L01's sound concealed and B06's frames dropped from
 tied. B03's tree RSS mean and RC5's two recorder rates went from tied to lost, B04's frames
 presented from tied to tied behind.
 
-M4 fix round 2 (2026-11-30, the report in openIVR's `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-fix-2.md`):
+M4 fix round 2 (2026-11-30):
 **RC4's webcam rows** had two causes. oxrtc's first transcode of a webcam nothing held was told the rate of
 the webcam's first three gaps, which its connection opens at half its rate (the owner's camera_5: 95, 65 and
 35 ms, 15.4 a second of its 30), and coded twice the bits it was given for as long as it ran (3529 kbit/s of
@@ -258,7 +259,7 @@ clock; RC5 in live mode read again on 0.3.0, 6 repetitions A B B A: camera_1 14.
 14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). RC4 and the default-mode RC5 are measured again by the same
 session (see ROADMAP.md, P1 BENCHFIX, for what is finished).
 
-The full bench of 2026-11-23 (round 1; openIVR `results_bench/history/2026-11-23/`,
+The full bench of 2026-11-23 (round 1;
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
 oxrtc in its default mode): the D29 count **352 rows, 106 won, 185 tied, 4 tied
 behind, 16 lost, 41 without verdict**; the stress rows apart (B05, B06; D35) 26: 14
@@ -285,7 +286,7 @@ rows lost or tied behind, go2rtc / oxrtc / MediaMTX (mean +/- the 95 % half-widt
 | B05 (stress) | freezes (browser) | 65.6 / 69.3 / 53.8 | tied behind, outside the count |
 | B06 (stress) | frames dropped (browser) | 966.4 / 967.5 / 936.1 | tied behind, outside the count |
 
-M4 fix round 1 (2026-11-24, the report in openIVR's `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-fix-1.md`):
+M4 fix round 1 (2026-11-24):
 **L03** was one offer of twenty (offer 5: go2rtc 115 ms, oxrtc 4910), its answer held a
 second by the stale-session wait, which missed the keyframe go2rtc caught; fixed (D25
 amended) and tied, oxrtc lowest. **B03's memory row** has two causes (the M4 fix round 1 review, full-length
@@ -306,7 +307,7 @@ open. **The webcams' CPU rows**: x264 told the camera's rate (D36) codes 2 to 10
 go2rtc's bits; a lead by code alone, measured offline, is x264's sliced threads (a third
 of a 704x480 encode's CPU), not taken yet.
 
-M4 optimisation pass (2026-11-24, D49, the report in openIVR's `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-opt.md`):
+M4 optimisation pass (2026-11-24, D49):
 every CPU and memory row of the real case oxrtc did not win was its FFmpeg children's, and the largest cost inside them was
 x264's sliced threads (24 on this 16-thread PC, a third to two fifths of a transcode's CPU). x264 is now given two threads
 when no template says a count. **B02** (`--reps 3 --order abba`): tree CPU 67.3 +/- 11.2 % of a core against 99.8 and
