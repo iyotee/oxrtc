@@ -778,10 +778,10 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
 - [ ] The fuzz seed that holds a private network address uses a documentation address
 - [x] retina's licence files beside `third_party/retina`
 - [x] `.gitignore` refuses private keys and certificates
-- [ ] README's quick start saves the configuration where the command looks for it
+- [x] README's quick start saves the configuration where the command looks for it
 - [ ] No document points at a private repository: reports cited by path become summaries
 - [x] The repository's topics and description
-- [ ] The README says what oxrtc does not do yet, and claims no browser it was not run on
+- [x] The README says what oxrtc does not do yet, and claims no browser it was not run on
   (Safari, iOS and Android need hardware)
 - [ ] A second reading of every item built since 2026-12-01 that has had none
 
