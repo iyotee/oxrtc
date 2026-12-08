@@ -1065,8 +1065,8 @@ Two synthetic cameras from go2rtc 1.9.15 as RTSP servers: `cam1` H.264 High
 over as `ffmpeg:rtsp://...`); `cam2` H.265 Main 1280x720 with AAC, as an
 **ffmpeg** camera (handed over as `rtsp://...`). Every view read each second
 through the shadow roots (`<video>` size, time, frames; the peer connection's
-SDP and `getStats`). The CLIENTS report in openIVR's `docs/plans` has the
-scripts and every number.
+SDP and `getStats`). The table gives what each client did; the scripts that
+read it are not published here.
 
 | Client (version) | What | oxrtc | go2rtc 1.9.15 |
 |---|---|---|---|

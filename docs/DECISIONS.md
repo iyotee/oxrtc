@@ -4204,7 +4204,7 @@ of a core by default against 31.4 +/- 1.8 with two, RSS 154.0 against 147.1 MiB,
 machine's (on Windows, 16 logical CPUs, the same transcode alternated three times: 77.9 +/- 23.2 % of a
 core by default against 38.2 +/- 1.1 with two, 171.8 against 113.2 MiB, 4.18 +/- 1.22 against 5.88 +/-
 0.39 ms a frame); on a four-core Pi two threads would cost and save about nothing, if an x86 stand-in
-speaks for an ARM board (openIVR `docs/plans/handoff-2026-11-15/oxrtc-programme/M4-opt-review.md`).
+speaks for an ARM board (no ARM board was measured).
 
 ## D50 - The web interface: oxrtc's own pages, embedded, behind the API's credential under a strict policy, a player that detects what the browser can do (2026-11-30)
 
@@ -5187,8 +5187,7 @@ key oxrtc's releases do not have yet.
 ## D61 - How the bench reads and judges five rows it had wrong or left open (2026-12-01)
 
 Bench round 2 ended with rows lost, tied behind or without a verdict that
-came from the bench, not from oxrtc (P1 BENCHFIX; the report is openIVR's
-`docs/plans/handoff-2026-11-15/oxrtc-programme/P1-BENCHFIX.md`). The owner's
+came from the bench, not from oxrtc (P1 BENCHFIX). The owner's
 bar (D28, D29): no row lost, none tied behind and none without a verdict
 because of oxrtc. Neither go2rtc nor MediaMTX has a bench; these are this
 repository's rules, and each says what it moved. Every figure below is read
