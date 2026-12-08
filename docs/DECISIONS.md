@@ -6781,3 +6781,107 @@ operator with CPU to spare writes `-threads 1` in `ffmpeg.rtsp`. Changes if: B07
 and B03, before and after, alternated on a quiet machine, win the memory rows and
 lose no other, with a saturated run that loses no picture (a count chosen by the
 machine's load at the start would be one way).
+
+## D85 - FLV and its AMF values are a format crate; AMF3 is read, AMF0 is written (2026-12-08)
+
+FLV is what RTMP's media messages and HTTP-FLV both carry, and both the protocol
+crate of RTMP and the API need it, so it is a helper crate, `crates/flv`
+(`oxrtc-flv`, no I/O, on the core alone, no new dependency), as `crates/mp4` and
+`crates/mpegts` are (F10, FMT1).
+
+**AMF3.** A client that asks for `objectEncoding: 3` may send its commands as
+AMF3 messages (RTMP types 17 and 15: a zero byte, then AMF0, where a value may
+switch to AMF3 with the marker `0x11`). Measured on 2026-12-08 with a
+hand-written `connect` carrying `objectEncoding: 3`, then `createStream`, against
+the RTMP listeners of the two references:
+
+| `connect` sent as | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| AMF0, type 20 | answered | answered (`objectEncoding: 0`) |
+| type 17, AMF0 inside | no answer in 3 s | closes: `invalid message type: 17` |
+| type 17, an AMF3 object | no answer in 3 s | closes: `invalid message type: 17` |
+| type 20, an AMF3 object | no answer in 3 s | closes: `unsupported marker 0x11` |
+
+oxrtc reads all four (the RTMP session of F10 is to hand a type 17 or 15 body to
+`read_amf3_message`), and always writes AMF0, which every peer reads and which
+both references write. An externalizable AMF3 object is refused: its layout is
+its class's own code, not in the message.
+
+**The values.** AMF3's integer reads as a number, its arrays as AMF0's two array
+kinds where they are one of them, its anonymous object as an object: a command
+reads the same whichever encoding its sender chose. Text that is not UTF-8 is
+replaced character by character instead of refusing the message (go2rtc keeps
+the bytes). go2rtc 1.9.15's reader (`pkg/flv/amf`) knows number, boolean,
+string, object, null and ECMA array: not the strict array that MediaMTX's own
+`connect` carries (`fourCcList`), nor a date, a long string or a reference.
+
+**Bounds** (`Limits`): nesting 8, 1,024 members a container, 64 KiB a string
+(AMF0's long strings up to the caller's cap), 4,096 values a message, 1,024
+entries a reference table, 256 KiB of text repeated by references, a reference
+charged as the value it repeats (depth included) and refused when it names a
+container still being read. A message over a bound is refused whole. go2rtc's
+reader bounds nothing but the input's length.
+
+## D86 - The RTMP wire: both handshakes, a chunk stream bounded whatever the peer says, and headers every peer reads (2026-12-08)
+
+F10 (SRV1): `crates/rtmp` (`oxrtc-rtmp`) holds the wire of RTMP for the server
+and the client both, as state machines on bytes. What the others do, measured
+on 2026-12-08 on go2rtc 1.9.15, MediaMTX 1.21.3 and FFmpeg 8.0.1
+(`crates/rtmp/tests/ffmpeg.rs`, `references.rs`; the captured connections are
+`tests/fixtures/`, read again by `captures.rs`):
+
+| | handshake sent or answered | chunk size | control messages before the media | header formats seen | `flashVer` |
+|---|---|---|---|---|---|
+| FFmpeg publishing | signed (Flash Player 9) | 4096 | Set Chunk Size | 0 1 2 3 | `FMLE/3.0 (compatible; Lavf62.3.100)` |
+| FFmpeg playing | signed | 128 | Window Ack Size 2 500 000, Set Buffer Length (stream 1, 3000 ms) | 0 1 3 | `LNX 9,0,124,2` |
+| go2rtc as client | plain | 4096 | Set Chunk Size | 0 only | `FMLE/3.0 (compatible; FMSc/1.0)` |
+| go2rtc as server | plain, even to a signed `C1` (version 0) | 4096 | Set Chunk Size | 0 only | |
+| MediaMTX as client (`source:`) | plain | 65536 | Window Ack Size 2 500 000, Set Peer Bandwidth (dynamic), Set Chunk Size, Set Buffer Length (stream 0, 100 ms) | 0 1 | `LNX 9,0,124,2` |
+| MediaMTX as server | plain, even to a signed `C1` (version 0) | 65536 | Window Ack Size, Set Peer Bandwidth, Set Chunk Size, Stream Is Recorded, Stream Begin | 0 1 2 3 | |
+
+Also measured: FFmpeg 8.0.1 signs its `C1`, checks neither `S1` nor `S2` (a
+server that breaks either digest is published to all the same) and sends `S1`
+back as its `C2`; the two published keys stand byte for byte in its binary. A
+`connect` on chunk stream 320 is answered by neither go2rtc nor MediaMTX
+("extended chunk stream IDs are not supported (yet)"). A `connect` with a
+Window Acknowledgement Size between two of its chunks, which the specification
+allows, is answered by MediaMTX and not by go2rtc. Read in go2rtc's source and
+not measured (`pkg/rtmp/conn.go`): it writes timestamps of 24 bits only (4 hours
+40 minutes), and a message that starts with a format 3 header keeps the time of
+the one before.
+
+**Decision.**
+
+1. *One crate* for server, client, pull source and push: they share the wire.
+2. *Version 3 only.* RTMPE and its variants (6, 8, 9) are refused by that
+   name; neither reference speaks them.
+3. *The handshake is answered in the form it was sent*: signed
+   (HMAC-SHA256, either place of the digest block) when `C1`'s digest verifies,
+   which neither reference does, plain otherwise, with `S2` the exact echo of
+   `C1`. A `C2` or `S2` that does not verify is reported and never refused:
+   FFmpeg's `C2` is the plain echo, and the keys are public. A client starts
+   plain, may ask for the signed form (the retry after a refusal is the pull
+   source's), and takes a plain answer to it.
+4. *The reader is bounded whatever the peer says*: ids to 65599 but 64 of them
+   at most; a message over the caller's cap (the frame bound, 8 MiB by default) is
+   read past chunk by chunk, counted, and the connection goes on; the partial
+   messages of a connection share one byte budget; Set Chunk Size from 1 to
+   16 MiB (a message cannot be longer), anything else closes; under 18 bytes of
+   input are ever left unread. A format 1 header first on a stream is taken
+   (message stream 0), formats 2 and 3 first are refused, a new header on an
+   unfinished message drops it. A format 3 header that starts a message adds
+   the last difference again (after a format 0 header, its time: 1.0
+   specification 5.3.1.2.4), as FFmpeg writes it.
+5. *The writer writes what all three read*: each message whole (go2rtc);
+   format 0 first, then formats 1 and 2, which save 4 to 8 bytes a message
+   against go2rtc's format 0 for everything and which FFmpeg (the same packets,
+   times and checksums as from the file), go2rtc and MediaMTX read right;
+   format 3 for further chunks only, never to start a message (go2rtc's
+   clock); extended timestamps, on the further chunks too, past 24 bits. Chunk
+   size 4096 is announced, what OBS and go2rtc send (MediaMTX: 65536; the
+   server of SRV3 may follow it if a measurement asks). Ids stay under 64.
+6. *No new package*: HMAC-SHA256 and the random bytes are `aws-lc-rs`, which
+   the TLS and DTLS stacks bring.
+
+Changes if: a camera or service needs RTMPE, or one is found that does not read
+a compressed header.

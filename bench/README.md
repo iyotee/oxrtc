@@ -57,13 +57,17 @@ python -m unittest discover -s bench/tests
 |---|---|
 | `cams/media.py` | builds each camera profile's media once (cached in `bench/media/`, git-ignored): `testsrc2` with the 12-bit frame code, a flash and a beep each second, main **and** substream in one Matroska file, exactly 4096 frames so a loop does not break the code |
 | `cams/publisher.py` | the camera server (a go2rtc of its own on free ports, distinct from the server under test) and ONE FFmpeg per camera pushing main + substream from one demuxer (`-c copy`, real-time, looping); `calibrate()` reads the emitter's clock off the camera server |
+| `cams/ingest.py` | cameras that publish INTO the server under test (`ingest:`): one FFmpeg a camera, the same demuxer feeding the camera server (the emitter's clock) and, `-c copy`, each of the camera's publications; started once the server is healthy, started again when it ends (counted), stopped by its own handle |
+| `ingest_keys.py`, `ingest_run.py`, `ingest_rows.py` | the keys `ingest`, `rtmp`, `flv`, `push` and their bounds; a run's publishers, the wait for each publication at the server's output and its RTMP and HTTP-FLV readers; their rows in the tables (see "Publication and RTMP") |
 | `cams/stall_proxy.py` | a TCP proxy between the camera server and the contenders of a scenario with `stall:` (W8): each H.264 keyframe is found in the interleaved RTP and held `keyframe_ms` with every byte behind it, then released at once, in order, as a link that was held up delivers; a SETUP that is not TCP is answered 461 so that no reader goes round it by UDP |
-| `servers/*.py` | one adapter per contender: config generator, start, stop, health, WHEP/RTSP URLs, preload |
+| `servers/*.py` | one adapter per contender: config generator, start, stop, health, WHEP/RTSP/RTMP/HTTP-FLV URLs, preload; `oxrtc_probe.py` asks the oxrtc binary under test what it serves of RTMP and FLV |
 | `clients/whep_probe.mjs` | headless Edge viewers (one browser process per probe; a real scenario's group with `browsers: N` runs N probes at once, each with its own copy of the group's viewers, in tiles of `tile_px` at 16:9 on a 1920x1080 page): WHEP offer/answer, frame code read per presented frame (`requestVideoFrameCallback`), `getStats()` each second (picture and sound: jitter buffers, the sound's concealed, removed and inserted samples, each track's `estimatedPlayoutTimestamp`), first frame decomposed (answer, ICE, track, frame). `clients/browser.py` turns the readings of the run's second half into `lip_sync`: the sound and the picture held by the browser, what the browser adds to the picture's delay to wait for the sound (its target beyond what the network asks), and how far the sound is behind the picture (the picture's playout timestamp minus the sound's, by the server's own clocks); and `av_offset_ms`, the same lag that no server's dating can move: the probe hears the camera's beep through Web Audio (a `MediaStreamAudioSourceNode` on the received sound, onsets on the page's clock by `getOutputTimestamp`) and pairs each onset with the displayed frame whose code starts a second (the flash), within 400 ms. Its absolute value carries the measuring path's own latency (about 80 ms in headless Edge for every contender): compare it between contenders |
 | `clients/stream_probe.mjs`, `stream_check.py` | one headless Edge whose player sets `video.srcObject = event.streams[0]` at EVERY track event, against each server (`python bench/stream_check.py --servers go2rtc,oxrtc,mediamtx`): passes when both track events name one stream and the `<video>` has a picture; also records the answer's `msid` lines, how long the browser held each presented picture (from its last packet to its display: the wait for the sound included) the browser's audio and video jitter buffers every 100 ms for 3 s, then every second (roadmap W1), how far the sound is behind the picture for the viewer and when the browser started to hold the picture for the sound (W1b: a browser synchronises only once it has a sender report of each track and then moves the picture a little each second, so the default 12 s shows no hold: `--seconds 60` or more does). `--camera-audio none` is a camera with no microphone, `--player own` the player that adds every track to a stream of its own; the header extensions the browser offered and the answer kept are recorded too (`offerExtmap`, the answer's `a=extmap` lines). `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, for this probe and for `run.py` alike |
 | `clients/framecode.js` | the probe's decoder - the JavaScript twin of `framecode.py`, checked against it by the tests |
 | `clients/rtsp_reader.py` | ffprobe readers over TCP: the packets of the first video stream stamped with when they arrived, or the frames decoded (`frames: true`) |
 | `clients/hostile.py`, `hostile_wire.py`, `families/hostile.py`, `hostile_attacks.py` | X01's misbehaving clients: connections held or dripped a byte at a time, oversized requests (an HTTP header, an RTSP request, a WHEP offer, a WebSocket message of 1 MiB), bursts of valid openings (WHEP offers left unfinished, RTSP PLAYs that never read), from 127.0.0.2 and up, never from the normal viewer's 127.0.0.1; loopback only (a non-loopback host is refused), every count, size, rate and time capped. The driver runs the phases of the scenario file one after the other, each with a fresh normal viewer, and keeps the figures a phase gives (`family_rows_x01.py` turns them into rows) |
+| `clients/rtmp_reader.py` | RTMP and HTTP-FLV readers: the RTSP reader's ffprobe with another input, or `ffmpeg -c copy -f null` counted by its `-progress` reports; both give the time to the first packet |
+| `clients/first_keyframe.py` | a raw RTSP reader that says when the server's output first described a stream and first delivered the start of a keyframe (H.264, H.265) |
 | `clients/arrivals.py` | the arrival stamps of a reader's packets and the window of wall clock its rate is read in (see "How the measurements work") |
 | `clients/preload.py` | holds a stream open: the server's preload API, or an RTSP reader where there is none |
 | `family_run.py`, `families/*.py` | the family scenarios (H, M, J, O: a scenario file with `family: {kind: ...}`): the same camera side as the WebRTC rows, then one driver a kind (`hls`, `hls_cold`, `hls_readers`, `mse`, `mse_cold`, `mp4`, `mjpeg`, `snapshot`, `start`, `idle`, `swarm`) that runs its readers against the server under test and records what it saw in `record["family"]`; `family_rows.py` turns those into the tables' rows. A contender with no such output (MediaMTX: MSE, MP4, MJPEG, snapshots) has no run, its cells say why |
@@ -114,6 +118,42 @@ python -m unittest discover -s bench/tests
 | O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |
 | O03 | ready | a thousand RTSP readers of one stream: CPU, RSS, pictures delivered in one window for all readers, packets lost, readers that could not play |
 | X01 | ready | misbehaving clients (stress rows, outside the D29 count): 2000 idle connections and 200 slow requests on each listener, 1 MiB requests (HTTP header, RTSP DESCRIBE and SETUP, WHEP offer, WebSocket message), 60 s bursts of valid WHEP offers and RTSP PLAYs, each with a normal viewer (headless Edge WHEP + an RTSP reader) that must still be served; the server tree's RSS, CPU, handles and threads before, during and after. The attacker is `clients/hostile.py` (127.0.0.2 and up, loopback only, every count, size, rate and time capped). oxrtc runs at its default limits for it (`options: default_limits`) |
+
+## Publication and RTMP
+
+A scenario may have cameras that publish into the server under test and consumers
+that speak RTMP or HTTP-FLV (keys in `ingest_keys.py`):
+
+```yaml
+ingest:                      # these cameras push; the server does not pull them
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: aac}   # aac | pcma | opus | none
+rtmp:                        # RTMP readers of the server under test
+  - {cameras: all, per_camera: 1, tool: ffprobe}                # or tool: ffmpeg
+flv:                         # the same over GET /api/stream.flv
+  - {cameras: [1]}
+```
+
+- A publication's stream is `camera_N` (then `camera_N-2`, ...): go2rtc and oxrtc
+  take a publisher on a stream with no source, MediaMTX on its `all_others` path.
+  `webrtc` and `rtsp` groups read it by the same name.
+- The run records, from the publisher's start (FFmpeg's own start included, the
+  same for every server), `live_ms` (the stream described on the server's RTSP
+  port) and `first_frame_ms` (the start of a keyframe delivered there), and the
+  publisher's restarts. The measured window begins once every publication showed.
+  Latency is read against the emitter's clock off the camera server, which the
+  same FFmpeg feeds.
+- A reader's `first_packet_ms` holds FFmpeg's own opening of a live stream, 1.4 to
+  2.6 s on this machine against go2rtc and MediaMTX whatever the probing options
+  (2026-12-08): it is no server's time alone, and a row that needs the server's
+  uses `clients/first_keyframe.py`'s way.
+- A contender that cannot do what a scenario needs has no run of it, with the
+  reason in `session.json`: MediaMTX has no HTTP-FLV; the oxrtc binary is tried
+  once per scenario that needs RTMP or FLV (`servers/oxrtc_probe.py`: a listener,
+  a publication that reaches RTSP, a picture read back, `/api/stream.flv` in its
+  OpenAPI description). The RTMP listener is tried rather than `/api/schemes`,
+  whose `rtmp` is the pull source and lands apart from the server.
+- `push:` (the server pushes to a sink) is validated and not driven yet: a
+  scenario that has it is skipped for every contender.
 
 ## How the measurements work
 

@@ -189,6 +189,11 @@ impl Wire {
         }
     }
 
+    /// Bytes written by hand.
+    pub async fn raw(&mut self, bytes: &[u8]) {
+        self.socket.write_all(bytes).await.unwrap();
+    }
+
     pub async fn send(&mut self, message: &Message) -> bool {
         let mut out = Vec::new();
         self.writer.write(message, &mut out).unwrap();

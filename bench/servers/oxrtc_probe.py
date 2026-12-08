@@ -1,0 +1,79 @@
+"""What the oxrtc binary under test serves of RTMP and FLV, asked of the binary itself (F10).
+
+The harness is written before oxrtc's RTMP (F10's server, client and FLV steps land one at a time), and a
+session must say "oxrtc has no run, and why" instead of failing every run. So one short-lived instance of the
+binary is started and tried as the scenarios will use it:
+
+- `flv`: `/api/stream.flv` is in its OpenAPI description (a test holds that file to the routes both ways);
+- `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
+  then described on its RTSP port;
+- `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
+
+The listener is tried rather than `/api/schemes` alone: the scheme `rtmp` is the pull source's (F10's client
+half), which lands apart from the listener.
+"""
+
+from __future__ import annotations
+
+import functools
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from common import Child, binary, wait_until
+from families.start import describe_ok, listening
+
+STREAM = "probe"
+#: The longest the probe waits for the publication to show, or for one picture of it.
+WAIT_S = 10.0
+
+
+def _publisher_argv(ffmpeg: str, url: str) -> list[str]:
+    return [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi",
+            "-i", "testsrc2=size=64x64:rate=10", "-t", "30", "-c:v", "libx264", "-preset", "ultrafast",
+            "-g", "10", "-pix_fmt", "yuv420p", "-f", "flv", url]
+
+
+def _reads_a_picture(ffmpeg: str, url: str) -> bool:
+    argv = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-rw_timeout", str(int(WAIT_S * 1e6)),
+            "-i", url, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=WAIT_S + 2, check=False).returncode == 0  # noqa: S603
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+@functools.lru_cache(maxsize=4)
+def missing(server_cls) -> dict[str, str]:
+    """feature -> why this binary has no run of a scenario that needs it (empty: it has them all)."""
+    workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-"))
+    server = server_cls(workdir, [], rtmp=True, ingest={STREAM: "rtmp"})
+    publisher = None
+    try:
+        server.start({"copy"})
+        out: dict[str, str] = {}
+        status, description = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/openapi.yaml")
+        if status != 200 or b"/api/stream.flv:" not in description:
+            out["flv"] = "this oxrtc binary has no /api/stream.flv yet"
+        if not listening(server.rtmp_port):
+            why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
+            return {**out, "rtmp-ingest": why, "rtmp-play": why}
+        ffmpeg = binary("ffmpeg") or "ffmpeg"
+        publisher = Child("probe-publisher", _publisher_argv(ffmpeg, server.rtmp_url(STREAM)),
+                          workdir / "publisher.log").start()
+        wait_until(lambda: describe_ok(server.rtsp_port, STREAM, 2.0) or not publisher.alive(), WAIT_S)
+        if not describe_ok(server.rtsp_port, STREAM, 2.0):
+            why = "this oxrtc binary does not take an RTMP publication"
+            return {**out, "rtmp-ingest": why, "rtmp-play": f"{why}, so its RTMP play could not be tried"}
+        if not _reads_a_picture(ffmpeg, server.rtmp_url(STREAM)):
+            out["rtmp-play"] = "this oxrtc binary does not serve a stream over RTMP"
+        return out
+    except (OSError, RuntimeError) as err:
+        why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
+        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play"), why)
+    finally:
+        if publisher is not None:
+            publisher.stop()
+        server.stop()
+        shutil.rmtree(workdir, ignore_errors=True)

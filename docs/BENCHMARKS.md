@@ -165,6 +165,11 @@ bench/
   results/         raw output (git-ignored)
 ```
 
+Since 2026-12-08 the harness also drives cameras that **publish into** the server
+under test and RTMP and HTTP-FLV readers of it (`bench/README.md`, "Publication
+and RTMP"). No scenario uses it yet: the RTMP ones are listed here when each has
+run once.
+
 It reuses what the live bench of 2026-11-09 proved: one publisher process per
 camera emitting main and substream together (two processes start apart and skew
 every comparison), the calibration of the emitter's clock, the frame-code reader

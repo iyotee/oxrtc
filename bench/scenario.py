@@ -31,6 +31,9 @@ recording stream). `queries` are tried in order until one is not answered
                                          in one burst, as the owner's XM cameras send them (W8): the contenders
                                          read the cameras through cams/stall_proxy.py
 
+    ingest, rtmp, flv, push               cameras that publish into the server under test, and RTMP and
+                                          HTTP-FLV readers of it (ingest_keys.py says each)
+
 `cameras` in a group is `all` or a list of camera numbers (1-based).
 """
 
@@ -44,12 +47,14 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import ingest_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
 
 SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
-            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall"}
+            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
+            *ingest_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
@@ -222,6 +227,7 @@ def validate(data: dict) -> None:
         camera_list(fault, count)
         if fault.get("down_s", 0) <= 0 or fault.get("at_s", -1) < 0:
             raise ScenarioError("a fault has at_s >= 0 and down_s > 0")
+    viewers += ingest_keys.validate(data, count, camera_list, SUFFIXES, MAX_VIEWERS, ScenarioError)
     if viewers > MAX_VIEWERS:
         raise ScenarioError(f"{viewers} consumers: more than {MAX_VIEWERS}")
 

@@ -57,6 +57,10 @@ class RtspReader:
     _stopping: threading.Event = field(default_factory=threading.Event, repr=False)
     _supervisor: threading.Thread | None = field(default=None, repr=False)
 
+    def input_args(self) -> list[str]:
+        """The input options of the URL (rtmp_reader.py's differ)."""
+        return ["-rtsp_transport", "tcp", "-timeout", "10000000"]
+
     def argv(self, ffprobe: str, seconds: float | None = None) -> list[str]:
         # Packets are counted on every track (no decoding: the sound costs the
         # reader nothing), so that the result names the tracks the stream
@@ -71,7 +75,7 @@ class RtspReader:
         select = ["-select_streams", "v:0"] if self.frames else []
         span = (seconds or self.seconds) + (0.0 if self.frames else SKIP_S + MARGIN_S)
         return [
-            ffprobe, "-v", "error", "-rtsp_transport", "tcp", "-timeout", "10000000",
+            ffprobe, "-v", "error", *self.input_args(),
             *select, "-read_intervals", f"%+{span:g}",
             count, "-show_entries", entry, "-of", "json", self.url,
         ]

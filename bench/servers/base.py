@@ -56,6 +56,12 @@ class Server:
     outputs: bool = False
     #: The scenario's own settings for the server under test (family scenarios): `hls_sessions`, `rtsp_max`.
     options: dict = field(default_factory=dict)
+    #: The streams that are published INTO the server (name -> protocol; ingest_keys.py), set before it is
+    #: started: the adapter configures them to take a publisher instead of pulling a camera.
+    ingest: dict[str, str] = field(default_factory=dict)
+    #: The scenario publishes or reads over RTMP: the adapter opens its RTMP listener.
+    rtmp: bool = False
+    rtmp_port: int = field(default_factory=free_port)
 
     name = "base"
     binary_name = "base"
@@ -132,6 +138,30 @@ class Server:
         `mse` (the player page of go2rtc's own, over /api/ws), `mp4`, `mjpeg`, `jpeg`."""
         return None
 
+    # -- publication and RTMP (ingest_keys.py) --------------------------------
+    #: Why a server cannot do a feature at all (`rtmp-ingest`, `rtmp-play`, `flv`): feature -> reason.
+    without: ClassVar[dict[str, str]] = {
+        "rtmp-ingest": "the adapter has no RTMP",
+        "rtmp-play": "the adapter has no RTMP",
+        "flv": "the adapter has no HTTP-FLV",
+    }
+
+    @classmethod
+    def lacks(cls, feature: str) -> str | None:
+        """Why this server has no run of a scenario that needs `feature`, or None."""
+        return cls.without.get(feature)
+
+    def rtmp_url(self, stream: str) -> str | None:
+        """Where `stream` is published to and read from over RTMP, or None."""
+        return None
+
+    def flv_url(self, stream: str) -> str | None:
+        """The HTTP-FLV address of `stream`, or None (its credentials: auth_header)."""
+        return None
+
+    def ingest_url(self, protocol: str, stream: str) -> str | None:
+        return self.rtmp_url(stream) if protocol == "rtmp" else None
+
     # -- lifecycle -----------------------------------------------------------
     def config_text(self, wants: set[str]) -> str:
         raise NotImplementedError
@@ -207,7 +237,8 @@ class Server:
             "version": self.version(),
             "tested_adapter": self.tested,
             "provenance": self.provenance,
-            "ports": {"api": self.api_port, "rtsp": self.rtsp_port, "webrtc": self.webrtc_port},
+            "ports": {"api": self.api_port, "rtsp": self.rtsp_port, "webrtc": self.webrtc_port,
+                      **({"rtmp": self.rtmp_port} if self.rtmp else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
         }
 
