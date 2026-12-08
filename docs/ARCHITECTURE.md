@@ -632,10 +632,12 @@ answer still names one stream.
 
 **A source whose keyframes come late** (W8, D70). The hub reads how late each
 source's keyframes arrive (`core/src/keyframe_lateness.rs`, once per source
-however many watch it): each keyframe's arrival minus its time on the hub's
-timeline, less the least of that over the pictures of the next 2 s of the
-source's clock (a source that restarted shifts every picture alike and reads
-none), the last 4 keyframes kept for 60 s at most, one comparison per picture.
+however many watch it): each picture's arrival minus its time on the hub's
+timeline, a keyframe late by what that is greater than both the picture's
+before it and the least over the pictures of the next 2 s of the source's
+clock (a source that restarted shifts every picture alike and reads none, and
+so does what is sent faster than real time on a new connection), the last 4
+keyframes kept for 60 s at most, one comparison per picture.
 A source that encodes another stream's pictures (an `ffmpeg:<stream>` with a
 video codec, `SourceDriver::remakes`) is read with that stream's keyframes too:
 the camera's late keyframe is a late picture of the encode, rarely one of its

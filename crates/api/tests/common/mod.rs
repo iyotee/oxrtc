@@ -447,6 +447,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/streams?name=x&src=fake:x"),
     ("POST", "/api/streams?src=x&dst=y"),
     ("GET", "/api/streams.dot"),
+    ("GET", "/api/publish"),
+    ("DELETE", "/api/publish?src=x&dst=y"),
     ("GET", "/api/config"),
     ("POST", "/api/config"),
     ("PATCH", "/api/config"),

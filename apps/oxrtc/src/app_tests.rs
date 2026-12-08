@@ -100,6 +100,8 @@ rtsp:
   queue_max_seconds: 20
 webrtc:
   queue_max_seconds: 1
+publish:
+  max_total: 3
 ",
     )
     .unwrap();
@@ -116,6 +118,7 @@ webrtc:
         recorder_queue: QueueBudget { max_bytes: 64 << 20, max_age: Duration::from_secs(20) },
         // A part left out keeps its default.
         live_queue: QueueBudget { max_age: Duration::from_secs(1), ..defaults.live_queue },
+        push: oxrtc_core::PushLimits { max_total: 3, ..defaults.push },
         ..defaults.clone()
     };
     assert_eq!(limits, expected);
@@ -201,4 +204,48 @@ fn the_file_and_the_rtsp_client_name_the_same_transports() {
         assert_eq!(ClientTransport::parse(&config.rtsp.client.transport).map(ClientTransport::as_str), Some(name));
     }
     assert_eq!(ClientTransport::default().as_str(), oxrtc_api::config::RtspClientSection::default().transport);
+}
+
+/// A pusher that holds its destination until it is stopped.
+struct Holds;
+
+impl oxrtc_core::PushDriver for Holds {
+    fn schemes(&self) -> &[&'static str] {
+        &["to"]
+    }
+
+    fn run(
+        self: Arc<Self>,
+        session: oxrtc_core::PushSession,
+    ) -> oxrtc_core::BoxFuture<'static, Result<(), oxrtc_core::PushError>> {
+        Box::pin(async move {
+            session.cancelled().cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_pushes_of_the_file_start_and_one_refused_stops_no_other() {
+    let (config, said) = oxrtc_api::config::parse(
+        "streams:
+  porch:
+publish:
+  porch: [\"to://a.example/k1\", \"nothing://a.example/k2\", \"not-an-address\"]
+  later: \"to://a.example/k3\"
+",
+    )
+    .unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    let mut drivers = Drivers::new();
+    drivers.register_push(Arc::new(Holds));
+    let hub = Hub::new(drivers, hub_limits(&config));
+    add_streams(&hub, &config);
+    add_pushes(&hub, &config);
+    let pushes = hub.pushes();
+    let listed: Vec<(&str, &str, bool)> =
+        pushes.iter().map(|p| (p.stream.as_str(), p.url.as_str(), p.configured)).collect();
+    assert_eq!(listed, [("porch", "to://a.example/k1", true), ("later", "to://a.example/k3", true)]);
+    assert_eq!(pushes[1].state, oxrtc_core::PushState::Waiting, "its stream does not exist yet");
+    hub.shutdown();
 }

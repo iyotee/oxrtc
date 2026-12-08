@@ -131,6 +131,24 @@ fn a_source_that_restarted_is_not_read_as_a_stall() {
 }
 
 #[test]
+fn what_is_sent_at_once_on_connection_is_not_a_stall() {
+    // The owner's cameras, and FFmpeg, on a new connection: seconds of
+    // pictures sent several times faster than real time, so that each one is
+    // less late than the one before. Read against the pictures after it
+    // alone, a keyframe of that burst was a second and a half late and every
+    // viewer was held at every start (bench RC5, 2026-12-08).
+    let start = Instant::now();
+    let mut late = KeyframeLateness::new(CLOCK);
+    for n in 0..600u32 {
+        // Two seconds of pictures at four times real time, then real time.
+        let arrived = if n < 50 { FRAME * n / 4 } else { FRAME * n - FRAME * 150 / 4 };
+        let at = start + arrived;
+        late.saw(i64::from(n) * STEP_TICKS, at, n % 25 == 0);
+        assert!(ms(late.worst(at)) < 1, "picture {n}: {:?}", late.worst(at));
+    }
+}
+
+#[test]
 fn a_keyframe_that_goes_back_in_time_is_ignored_and_odd_times_do_not_overflow() {
     let start = Instant::now();
     let mut late = KeyframeLateness::new(0);
