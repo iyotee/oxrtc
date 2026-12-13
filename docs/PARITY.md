@@ -274,8 +274,11 @@ recorder stream (the bench's FFmpeg copy republisher) dates pictures back by abo
 dates per run and camera, none under go2rtc and oxrtc): 2571-2573 packets in its run with the fewest, as oxrtc's
 2571-2591, and 2597-2668 with 135-302; a reader counted on the wall clock is the fix, made by P1 BENCHFIX (D61: the packets that arrived in a window of wall
 clock; RC5 in live mode read again on 0.3.0, 6 repetitions A B B A: camera_1 14.26 / 14.29 / 14.31 and camera_2 14.28 /
-14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). RC4 and the default-mode RC5 are measured again by the same
-session (see ROADMAP.md, P1 BENCHFIX, for what is finished).
+14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). The default mode, read again the same way (17 of 18 runs; the
+machine was shared with other lanes' builds, so the runs that began at 90 % CPU or more give no figure, D61 rule 9):
+camera_1 14.6 +/- 0.5 (n=4) / 14.2 +/- 0.3 (n=5) / 14.0 +/- 0.9 (n=5) and camera_2 14.5 +/- 0.6 / 14.3 +/- 0.1 / 14.1 +/- 0.9,
+ties. Those are conditions the owner's bar does not call a quiet machine: they stand as ties, not as the final figures
+(RC4 and B07 of the same lane ran under the same conditions; see ROADMAP.md, P1 BENCHFIX, for what is finished).
 
 The full bench of 2026-11-23 (round 1;
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,
