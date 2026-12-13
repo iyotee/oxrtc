@@ -214,6 +214,42 @@ fn tree_with_stream(current: &str, name: &str, sources: Option<&[String]>) -> Re
         .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "configuration cannot be written"))
 }
 
+/// Writes `<namespace>.<key>` of the configuration file at `path` (a vendor
+/// cloud's rotated credential, `crate::token_store::FileTokenStore`, F28
+/// cld1, D89): every other line kept, comments included
+/// (`config_patch::patch_section_value`); a `<namespace>:` that is not a
+/// block map, or that does not exist as a block map yet, is written from the
+/// parsed tree instead, never destroying a file this cannot understand. No
+/// permission check here: the caller only reaches this once
+/// `api.allow_config_write` already held (unlike [`persist_stream`], this is
+/// not called from the HTTP API, so it has no [`Fail`] to answer with).
+pub(crate) fn write_token(path: &Path, namespace: &str, key: &str, value: &str) -> std::io::Result<()> {
+    let current = std::fs::read_to_string(path)?;
+    let next = crate::config_patch::patch_section_value(&current, namespace, key, value)
+        .unwrap_or_else(|| tree_with_section_value(&current, namespace, key, value));
+    replace(path, &next)
+}
+
+/// `current` written again from its tree with `namespace.key` set (its
+/// comments lost): when the text itself could not be edited. Never changes
+/// anything when `current` is not a map at all - a vendor's credential is
+/// not worth risking the rest of the file over.
+fn tree_with_section_value(current: &str, namespace: &str, key: &str, value: &str) -> String {
+    let mut tree: Value = serde_norway::from_str(current).unwrap_or(Value::Null);
+    if tree.is_null() {
+        tree = Value::Mapping(serde_norway::Mapping::new());
+    }
+    let Value::Mapping(root) = &mut tree else { return current.to_owned() };
+    let entry = root.entry(Value::from(namespace)).or_insert_with(|| Value::Mapping(serde_norway::Mapping::new()));
+    if !matches!(entry, Value::Mapping(_)) {
+        *entry = Value::Mapping(serde_norway::Mapping::new());
+    }
+    if let Value::Mapping(map) = entry {
+        *map = crate::config_patch::with_value(std::mem::take(map), key, value);
+    }
+    serde_norway::to_string(&tree).unwrap_or_else(|_| current.to_owned())
+}
+
 /// go2rtc's merge: maps key by key, anything else (lists included) replaced.
 pub(crate) fn merge(into: &mut Value, change: Value) {
     match (into, change) {
@@ -293,5 +329,36 @@ mod tests {
         merge(&mut tree, change);
         let expected: Value = serde_norway::from_str("a: {b: 1, c: [3], e: 2}\nd: {f: 1}\n").unwrap_or(Value::Null);
         assert_eq!(tree, expected);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn write_token_edits_the_file_in_place_and_adds_the_section_once() {
+        let dir = std::env::temp_dir().join(format!("oxrtc-write-token-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, "api:\n  token: t\n").unwrap();
+        write_token(&path, "wyze", "api_key", "k-1").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "api:\n  token: t\nwyze:\n  api_key: \"k-1\"\n");
+        write_token(&path, "wyze", "refresh_token", "r-1").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("  api_key: \"k-1\"\n  refresh_token: \"r-1\"\n"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn write_token_falls_back_to_the_tree_when_the_section_is_not_a_block_map() {
+        let dir = std::env::temp_dir().join(format!("oxrtc-write-token-tree-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, "wyze: {api_key: k}\n").unwrap();
+        write_token(&path, "wyze", "refresh_token", "r-1").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let tree: Value = serde_norway::from_str(&text).unwrap();
+        assert_eq!(tree["wyze"]["api_key"].as_str(), Some("k"));
+        assert_eq!(tree["wyze"]["refresh_token"].as_str(), Some("r-1"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

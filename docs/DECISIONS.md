@@ -6929,3 +6929,103 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D89 - A third helper crate for a vendor's REST calls, and a token store that is namespace/key, not the plan's one file (2026-12-08)
+
+F28 cld1 (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F28-VENDORS.md`,
+stream cloud: Ivideon, Flussonic, Ring, Nest, Yandex and the vendors after
+them). Two things, both plumbing nothing in this build calls yet (soft
+dependency: the first vendor crate to need either is cld2's `oxrtc-fmp4ws` and
+cld5's `oxrtc-ring`).
+
+**`oxrtc-rest`.** go2rtc 1.9.15 (source read at `refs/go2rtc`, Go 1.26) builds
+a bare `http.Client{Timeout: ...}` in every vendor package (`pkg/ring/api.go`,
+`pkg/wyze/cloud.go`, `pkg/nest/api.go`, `pkg/tuya/cloud_api.go`,
+`pkg/roborock/api.go`...; none sets `CheckRedirect`; only Tuya's, Yandex's and the `expr` helper's
+clients set a `Jar`, Go's `net/http/cookiejar` with no bound):
+Go's default redirect policy (ten followed; `Authorization`, `Cookie` and
+`WWW-Authenticate` dropped only when the destination is another *domain*, so
+kept on another port of the same host), no response body cap (the nest and
+roborock clients allow 5000 s), no per-client limit on requests in flight. MediaMTX
+1.21.3 has no cloud vendor to compare against.
+
+1. *A third exception to "a protocol crate never depends on another"*
+   (`CLAUDE.md`; `crates/net` and `crates/depacketize` are the other two): a
+   vendor crate (Ring, Ivideon...) is itself a protocol crate (a source
+   scheme), so it cannot depend on `oxrtc-http-client` (the `http://`/`https://`
+   camera source, a protocol crate too) without breaking that rule. `oxrtc-rest`
+   is built on `oxrtc-net` alone (TCP connect, `Tls` with certificate
+   verification always on — unlike a camera's `#insecure`, a vendor's cloud API
+   is never offered one) and `hyper`'s HTTP/1.1.
+2. *Same-origin redirects keep `Authorization` and cookies; a cross-origin one
+   (scheme, host or port differs, RFC 6454) drops both, the body and the
+   caller's headers, and the rest of the chain sends no cookie either*: this
+   is stricter than Go's default, which keeps credentials on another port of
+   the same host. Five followed (Go: ten), the sixth refused; a loop (an
+   address already visited) refused too. 301/302 on a POST and 303 become a
+   `GET` (RFC 9110 section 15.4.4).
+3. *A bounded cookie jar* (64 cookies, 4 KiB each, oldest dropped first),
+   parsed to a simplified RFC 6265: `Domain`, `Path`, `Secure`, `Max-Age` over
+   `Expires` (go2rtc's jar: Go's, unbounded, no `Secure`-over-plain check
+beyond what Go does). No public-suffix list (nor does `cookiejar.New(nil)`) — every host here is the operator's
+   `vendors.<name>.base_url` or a vendor's own fixed constant, never a page an
+   arbitrary third party runs, so the usual reason for one (a cookie set for
+   `.com` reaching every site under it) does not apply.
+4. *A body cap* (1 MiB default), a per-request deadline that covers the head
+   *and the whole body* (a body that is dripped for ever is a timeout, a test
+   of `crates/rest/tests/tls_proof.rs`) and a per-client in-flight limit, none
+   of which go2rtc's clients have: a vendor's cloud
+   is public infrastructure outside this server's control, so the same
+   "nothing is unbounded" rule a camera source gets applies to it too.
+5. *`User-Agent: oxrtc/<version>` by default*, overridable per request for a
+   vendor that refuses it (none identified yet; recorded per vendor crate when
+   one does, not here).
+
+**The token store is namespace/key, under the vendor's own top-level
+section — not `crates/core/src/secrets.rs`.** The plan names the trait's
+home `secrets.rs`; that file already holds an unrelated contract added after
+the plan was written (`crate::secrets::scrub`, hiding an RTMP stream key in a
+log line — part of the F10 RTMP work). Conflating "a value that must never be
+printed" with "a value a vendor driver must be able to read back" under one
+file name would make either harder to find. The trait (`TokenStore`,
+`TokenStoreError`, `MemoryTokenStore`) lives in
+`crates/core/src/token_store.rs` instead; `docs/ROADMAP.md` notes the plan's
+file name against cld1 so a reader does not go looking for it there.
+
+The binary's implementation (`crates/api/src/token_store.rs`,
+`FileTokenStore`) writes `<namespace>.<key>` as a scalar under the file's own
+top-level section named `namespace` (`wyze:`, `xiaomi:`, `ring:`... exactly
+as go2rtc names each), reusing the same comment-preserving line patch
+`persist_stream` uses for `streams:`
+(`crates/api/src/config_patch.rs::patch_section_value`, generalised from
+`patch_stream` to any top-level section and a single scalar key), falling
+back to a parsed-tree rewrite when the section is not a block map this can
+edit in place. A key that would read back as a number or a boolean (go2rtc's `xiaomi:`
+is keyed by a numeric user id) is written quoted, and a hand-written number key
+is replaced, never kept beside the string one; found by the real-binary test,
+which saw the comments of the file lost to the tree rewrite that bare
+`1234567:` forced. A value is always kept in memory for the life of the process
+(`get` answers from there first), whether or not it reached disk:
+`TokenStoreError::NotPersisted` only says a restart will lose it, as the plan
+asks ("the vendor keeps the rotated token in memory and logs once"; the
+logging is the future caller's, `TokenStore` itself only reports the
+`Result`). A vendor's own namespace is refused outright (also
+`NotPersisted`, nothing written) when it collides with one of this build's
+existing top-level sections (`api`, `streams`, `vendors`...): a vendor crate
+that ever passed one by mistake must not be able to corrupt the server's own
+configuration.
+
+**`vendors.<name>.base_url` (C-ENDPOINT) is its own section, read-only to
+every vendor driver, never the token store's concern.** It overrides the
+built-in API host a vendor uses; it is documented and parsed in
+`crates/api/src/config/vendors.rs` and `docs/CONFIGURATION.md`. The two
+sections (`vendors:` for the host override, `<name>:` for the token store's
+own credentials) are deliberately not the same key: a host override is
+public, reviewable configuration an operator sets by hand; a token is a
+secret this server itself writes and rotates. Merging them would mean every
+read of one risks exposing the other's shape.
+
+Changes if: a vendor needs a host override this server itself must read back
+(none does: a base URL is used, never stored); or a future vendor's account
+section needs more structure than one flat map of scalar keys (go2rtc's own
+vendor sections, read as a reference, are exactly that).
