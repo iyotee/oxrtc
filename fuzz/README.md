@@ -55,9 +55,7 @@ dated nightly is named on the command line.
 
 The harnesses live in the crates (`crates/rtsp-server/src/fuzzing.rs`,
 `crates/http-client/src/fuzzing.rs`, `crates/webrtc/src/fuzzing.rs`,
-`crates/audio/src/fuzzing.rs`, `crates/mp4/src/fuzzing.rs`, `crates/mpegts/src/fuzzing.rs`, `crates/ffmpeg/src/fuzzing.rs`, `crates/rtsp-tunnel/src/fuzzing.rs`, `crates/rtmp/src/fuzzing.rs`, `crates/recstore/src/fuzzing.rs`, `crates/flv/src/fuzzing.rs` and `crates/api/src/fuzzing.rs`, behind the `fuzzing` feature) and return an error naming the invariant that broke:
-=======
-`crates/audio/src/fuzzing.rs`, `crates/mp4/src/fuzzing.rs`, `crates/mpegts/src/fuzzing.rs`, `crates/ffmpeg/src/fuzzing.rs`, `crates/rtsp-tunnel/src/fuzzing.rs`, `crates/rtmp/src/fuzzing.rs`, `crates/flv/src/fuzzing.rs`, `crates/wsd/src/fuzzing.rs` and `crates/api/src/fuzzing.rs`, behind the `fuzzing` feature) and return an error naming the invariant that broke:
+`crates/audio/src/fuzzing.rs`, `crates/mp4/src/fuzzing.rs`, `crates/mpegts/src/fuzzing.rs`, `crates/ffmpeg/src/fuzzing.rs`, `crates/rtsp-tunnel/src/fuzzing.rs`, `crates/rtmp/src/fuzzing.rs`, `crates/recstore/src/fuzzing.rs`, `crates/flv/src/fuzzing.rs`, `crates/wsd/src/fuzzing.rs` and `crates/api/src/fuzzing.rs`, behind the `fuzzing` feature) and return an error naming the invariant that broke:
 the read loop's buffer bound, no stall with a full buffer, the same messages
 whatever the read size, our own response parsing back with its `CSeq`,
 tracks read back as they were described, frames out as they went in. A panic
