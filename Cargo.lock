@@ -1815,6 +1815,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "oxrtc-rtmp"
 version = "0.3.0"
 dependencies = [
