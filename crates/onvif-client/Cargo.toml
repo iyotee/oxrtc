@@ -1,0 +1,25 @@
+[package]
+name = "oxrtc-onvif-client"
+description = "ONVIF device client for oxrtc: the camera-facing SOAP session, its authentication ladder and service discovery."
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.96"
+repository = "https://github.com/iyotee/oxrtc"
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-net.workspace = true
+bytes = "1.12"
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net", "sync"] }
+url = "2.5"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "io-util", "sync"] }
+
+[lints]
+workspace = true

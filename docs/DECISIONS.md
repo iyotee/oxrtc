@@ -6929,3 +6929,42 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D95 - ONVIF device transport: short deadlines, a capped answer, one upgrade redirect (2026-12-08)
+
+`crates/onvif-client`, `OVB1`: the SOAP over HTTP(S) session to one device, the
+part that does not need the typed messages of `OVA1`-`OVA3`.
+
+Measured on go2rtc 1.9.15's own ONVIF client (`pkg/onvif/client.go`; MediaMTX
+1.21.3 has none - it is not an ONVIF client at all, so it sets no comparison
+here):
+
+| | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| Per-request timeout | `http.Client{Timeout: time.Second * 5000}` (line 185): a stalling device holds the call for 83 minutes | connect 5 s, whole exchange 15 s |
+| Answer size | `io.ReadAll(res.Body)` (line 196): unbounded, whatever the device sends | capped at 1 MiB; past it the exchange is refused and nothing already read is kept |
+| Redirects | no `CheckRedirect` set: Go's default client follows up to 10, to any host, keeping the request method and (unless the target cross-origin check inside `net/http` strips it) the `Authorization` header | exactly one followed, a same-host upgrade from `http` to `https`; a redirect to another host, or a second one of any kind, is refused as a hostile answer |
+| Requests admitted per device at once | none found (no semaphore, no queue) | 4; a 5th caller is told the device is busy at once rather than queued without bound |
+
+**Decision.**
+
+1. *Minutes, not tens of minutes, and not open-ended*: a 5 s connect and a 15 s
+   total exchange, in line with the other oxrtc camera clients' deadlines
+   (`SOURCES.md`), not go2rtc's 5000 s which treats a camera's control channel
+   as able to wait forever.
+2. *A capped answer*: 1 MiB, the plan's own figure (`PLAN-F18-ONVIF.md`
+   section 3) and far past any ONVIF SOAP envelope a real device sends,
+   against go2rtc's unbounded read of whatever a device, or whatever answers
+   on its address, sends back.
+3. *One upgrade, never a cross-host hop*: an ONVIF device redirecting its own
+   client to another host is not a thing a real device does; it is what a
+   compromised or spoofed one would do to turn an authenticated ONVIF request
+   into a request against a host the operator never named. go2rtc's default
+   `net/http` behaviour would follow it.
+4. *An admission limit where go2rtc has none*: a device that stalls should not
+   let an unbounded number of callers (profile lookups, a PTZ move, a status
+   poll) each open their own queue against it; a 5th caller fails fast instead.
+
+Changes if: a real device needs more than 15 s for one legitimate exchange (no
+such device found while building `OVB1`), or `OVA1`-`OVA3` land and the
+authentication ladder on top needs its own deadlines.

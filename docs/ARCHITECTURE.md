@@ -444,6 +444,29 @@ drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
 
+**ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
+in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
+services: `SoapTransport` reuses one connection per device, sends one
+envelope at a time (`http.rs`), and bounds a device the way a hostile peer
+is bounded elsewhere in oxrtc rather than a well-behaved one that merely
+failed - a connect is given `CONNECT_TIMEOUT` (5 s), a whole exchange
+`TOTAL_TIMEOUT` (15 s: go2rtc's `pkg/onvif/client.go` sets its `http.Client`
+timeout to `time.Second * 5000`, which lets a stalling device hold a source
+for 83 minutes), an answer is read only up to `MAX_BODY_BYTES` (1 MiB), and
+at most `MAX_IN_FLIGHT` (4) callers are admitted per device at a time, a
+later one told the device is busy rather than queued without bound. Exactly
+one redirect is ever followed: a same-host upgrade from `http` to `https`;
+a redirect to another host, or a second redirect of any kind, is refused as
+a hostile answer, not retried. The authentication ladder
+(`GetSystemDateAndTime`, WS-Security `PasswordDigest`, HTTP Digest/Basic,
+`PasswordText`) and service discovery (`GetServices`/`GetCapabilities`, the
+XAddr host-rewrite for a camera behind NAT) are not in this crate yet: they
+need the typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not
+landed (`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
+protocol crate, even where the connection glue duplicates a few lines of
+theirs.
+
 ## WebRTC: the paths to a viewer
 
 `crates/webrtc` answers each offer with every path it has, and str0m's ICE
