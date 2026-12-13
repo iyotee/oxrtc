@@ -1815,6 +1815,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-recstore"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-rtmp"
 version = "0.3.0"
 dependencies = [
@@ -1915,6 +1926,19 @@ dependencies = [
  "proptest",
  "socket2 0.6.5",
  "str0m",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-wsd"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "oxrtc-net",
+ "proptest",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
