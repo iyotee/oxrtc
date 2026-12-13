@@ -5893,7 +5893,7 @@ default moves for anyone (MediaMTX's `automatic` is a value the file may choose,
 this step; `udp`, `multicast`, `auto` and `ws://` are well formed and answer `SpecError::Unsupported`
 (`unsupported source option`) naming F13C2, F13C4, F13C3 and F13T2, so a source never plays on another
 transport than the one it names, and each later step flips one on. Any other value is `invalid`, naming the
-choices; a WebSocket address is bounded (the same URL checks as any source) and shown redacted.
+choices; a WebSocket address is bounded (the same URL checks as any source) and shown redacted. Review of 2026-12-13: a file whose `rtsp.client.transport` is one of those (the default of every camera) stops the start naming the step, as `rtsp.transports` does, where the first version let the server start with every camera refused one by one in the log.
 
 **3. `#media=video|audio|video,audio`** is D67's core option (go2rtc's `media` filter): this driver sets up
 only the kinds it names, so the camera is never asked for a track the source does not take.
@@ -5909,7 +5909,7 @@ packets, jitter in ms), polled when a stream is listed, a cheap read of what the
 to 64 characters and replaces control characters (`SourceDetail::bounded`); nothing in it is a URL, so no
 credential can be in it. The RTSP driver fills it from the connected session (retina patch 5:
 `Session::peer_addr`; the packet and loss counters are the sequence-number accounting of the interleaved
-stream, jitter is 0 until UDP measures it, F13C2). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
+stream, jitter is the RFC 3550 interarrival figure of the media, measured over TCP too: MediaMTX 1.21.3 reports one for a source it reads over TCP, 672 clock units on a 90 kHz stream, review of 2026-12-13). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
 `remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost`,
 `rtcp_packets` and `jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
 `remoteAddr`, `transport`, the RTP packets received, lost and in error and the jitter of a static source (table

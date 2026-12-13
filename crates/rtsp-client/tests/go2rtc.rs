@@ -283,6 +283,10 @@ async fn media_picks_the_kinds_of_a_camera_with_sound() {
     assert_eq!((detail.protocol.as_deref(), detail.transport.as_deref()), (Some("rtsp+tcp"), Some("tcp")));
     assert!(detail.packets >= 20, "{detail:?}");
     assert_eq!(detail.lost, 0, "{detail:?}");
+    // MediaMTX 1.21.3 measures the jitter of a source read over TCP too (672
+    // clock units on 90 kHz, measured against this same go2rtc): a figure above
+    // zero from real packets, and nowhere near the seconds a clock mix-up gives.
+    assert!((1..5_000_000).contains(&detail.jitter_us), "{detail:?}");
 
     for (fragment, kinds) in [
         ("#media=video", vec![MediaKind::Video]),
