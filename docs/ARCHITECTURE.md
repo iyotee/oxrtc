@@ -1613,6 +1613,31 @@ that FFmpeg runs unconfined and outlives a killed oxrtc, and starts FFmpeg
 directly. A set-user-ID launcher of FFmpeg (snap's) cannot run under
 no-new-privileges: use the distribution's FFmpeg or a static build.
 
+**The hardware probe** (`crates/ffmpeg/src/hardware/`, F16 FFHW1). Which video
+encoders this machine's FFmpeg can really use is found by trying, as go2rtc
+does (`internal/ffmpeg/hardware/hardware_*.go`): one second of `testsrc2`
+through the engine's encoder to the null muxer, FFmpeg's exit code the
+verdict. `engine.rs` holds the ten engines (go2rtc's `software`, `vaapi`,
+`v4l2m2m`, `cuda`, `dxva2`, `videotoolbox`, `rkmpp`, and oxrtc's `qsv`, `amf`
+and `mf`), the three codecs (`h264`, `h265`, `mjpeg`) and the probe lines per
+platform - go2rtc's constants word for word, in its order, oxrtc's rows after -
+with the order `#hardware` with no value will try them in (cuda, then dxva2 or
+vaapi; v4l2m2m then rkmpp on ARM; videotoolbox). `run.rs` runs one probe: the
+operator's `ffmpeg.bin` through the same `Launch` as every FFmpeg (confined on
+Linux, in a job object on Windows), killed with its children at the limit (20 s;
+go2rtc waits for ever), its error output read to 8 KiB and the rest dropped so
+FFmpeg is never held on a full pipe, the reason the first four lines redacted
+and cut to 200 bytes (FFmpeg prints the cause first). `probe.rs` is
+`HardwareProbe`: at most two probes at once from a permit pool of its own (not
+`ffmpeg.max_processes`), an encoder `ffmpeg -encoders` does not list answered
+`ERROR` without starting a process, the answer kept 5 minutes (30 s when a probe
+was killed: a busy machine is not a verdict), one probe shared by every caller
+that arrives while it runs (a refresh joins it), the whole run cancelled with
+its caller. H.265 is probed and chosen like the others (go2rtc skips it in its
+automatic choice, "temporary disable probe for H265"). The probe is not
+reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
+(FFAPI1) are built on it.
+
 ## Listeners: limits and deadlines
 
 Every listener (the API, the RTSP server, the ICE-TCP listener) and the WHEP
