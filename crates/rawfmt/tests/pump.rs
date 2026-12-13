@@ -301,3 +301,12 @@ async fn cancelling_stops_the_pump_even_while_it_sleeps_to_pace() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(outcome.lock().unwrap().is_none() || outcome.lock().unwrap().clone().unwrap().is_ok());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_timeout_of_a_whole_age_means_never_and_does_not_overflow_the_clock() {
+    // Duration::MAX added to an Instant panics; a spec built from an operator's `#timeout=` may say it.
+    let spec = PumpSpec { probe: Duration::MAX, stall: Duration::MAX, ..PumpSpec::default() };
+    let (result, pump) = run_to_end(vec![h264()], spec, Stub::new).await;
+    assert_eq!(result, Err(SourceError::Ended));
+    assert_eq!(pump.counters().stats().format, Some(Format::H264));
+}
