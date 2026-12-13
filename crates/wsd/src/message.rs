@@ -43,6 +43,7 @@ const NS_ENVELOPE: &str = "http://www.w3.org/2003/05/soap-envelope";
 const NS_ADDRESSING: &str = "http://schemas.xmlsoap.org/ws/2004/08/addressing";
 const NS_DISCOVERY: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery";
 const NS_DEVICE: &str = "http://www.onvif.org/ver10/network/wsdl";
+const NS_DEVICE_SERVICE: &str = "http://www.onvif.org/ver10/device/wsdl";
 const DISCOVERY_TO: &str = "urn:schemas-xmlsoap-org:ws:2005:04:discovery";
 const PROBE_ACTION: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe";
 
@@ -121,7 +122,7 @@ pub fn build_probe(message_id: &str, types: &[&str], scopes: &[&str]) -> Vec<u8>
     body.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     let _ = write!(
         body,
-        r#"<e:Envelope xmlns:e="{NS_ENVELOPE}" xmlns:w="{NS_ADDRESSING}" xmlns:d="{NS_DISCOVERY}" xmlns:dn="{NS_DEVICE}">"#
+        r#"<e:Envelope xmlns:e="{NS_ENVELOPE}" xmlns:w="{NS_ADDRESSING}" xmlns:d="{NS_DISCOVERY}" xmlns:dn="{NS_DEVICE}" xmlns:tds="{NS_DEVICE_SERVICE}">"#
     );
     body.push_str("<e:Header>");
     let _ = write!(body, "<w:MessageID>{id}</w:MessageID>");

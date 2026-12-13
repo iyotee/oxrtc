@@ -32,11 +32,22 @@ pub enum ProbeError {
 /// What [`Probe::run`] is asked to do.
 #[derive(Debug, Clone)]
 pub struct ProbeSpec {
-    /// The `d:Types` filter (go2rtc's own client has none: it accepts any
-    /// datagram whose text contains the word `onvif`, which lets a printer
-    /// or an NVR through too). Empty matches everything, as an empty
-    /// `Probe` does in the spec.
+    /// The `d:Types` the `Probe` itself carries. WS-Discovery makes them a
+    /// conjunction (a device answers only if it advertises EVERY one), so the
+    /// default is none, which asks everything, as go2rtc's and Home
+    /// Assistant's own probes do (measured on the real client: a `Probe` for
+    /// `dn:NetworkVideoTransmitter tds:Device` was answered with an empty
+    /// `ProbeMatches` by a device that advertises the first type only).
+    /// Which answers are kept is [`ProbeSpec::onvif_only`], not this.
     pub types: Vec<String>,
+    /// Keep only what is an ONVIF device: it advertises the
+    /// `NetworkVideoTransmitter` type or an `onvif://www.onvif.org/...`
+    /// scope. go2rtc's own client accepts any datagram whose text contains
+    /// the word `onvif`, and the probe's group is shared with printers and
+    /// NVRs that answer an empty `Probe` too. The type is compared by its
+    /// local name: its prefix is the answering device's choice (Home
+    /// Assistant's `WSDiscovery` invents a random one).
+    pub onvif_only: bool,
     /// The `d:Scopes` filter.
     pub scopes: Vec<String>,
     /// Which interface(s) to send from and, when [`ProbeSpec::listen_for_hello`]
@@ -62,8 +73,9 @@ pub struct ProbeSpec {
 impl Default for ProbeSpec {
     fn default() -> Self {
         Self {
-            types: vec!["dn:NetworkVideoTransmitter".to_string(), "tds:Device".to_string()],
+            types: Vec::new(),
             scopes: Vec::new(),
+            onvif_only: true,
             interface: Interface::All,
             window: Duration::from_secs(5),
             quiet_after: Duration::from_millis(1500),
@@ -159,7 +171,7 @@ impl Probe {
                 () = quiet, if !collector.is_empty() => break,
                 received = rx.recv() => {
                     let Some(received) = received else { break };
-                    fold_in(&mut collector, &received, &message_id, spec.listen_for_hello);
+                    fold_in(&mut collector, &received, &message_id, spec);
                 }
             }
         }
@@ -177,7 +189,20 @@ async fn read_sender_loop(sender: Arc<MulticastSender>, tx: mpsc::Sender<crate::
     }
 }
 
-fn fold_in(collector: &mut Collector, received: &crate::socket::Received, message_id: &str, listen_for_hello: bool) {
+/// Whether a match is an ONVIF device by what it says about itself.
+pub(crate) fn is_onvif(raw: &message::RawMatch) -> bool {
+    const ONVIF_SCOPE: &str = "onvif://www.onvif.org/";
+    raw.scopes.iter().any(|s| s.starts_with(ONVIF_SCOPE))
+        || raw.types.iter().any(|t| t.rsplit(':').next() == Some("NetworkVideoTransmitter"))
+}
+
+pub(crate) fn fold_in(
+    collector: &mut Collector,
+    received: &crate::socket::Received,
+    message_id: &str,
+    spec: &ProbeSpec,
+) {
+    let listen_for_hello = spec.listen_for_hello;
     let parsed = message::parse_envelope(&received.data);
     match &parsed.relates_to {
         // Not our probe's answer: a stale repeat of an earlier run, or a
@@ -188,6 +213,9 @@ fn fold_in(collector: &mut Collector, received: &crate::socket::Received, messag
     }
     let scope = link_local_scope(received.from.ip());
     for raw in &parsed.matches {
+        if spec.onvif_only && !is_onvif(raw) {
+            continue;
+        }
         collector.add(raw, received.from, scope);
     }
 }

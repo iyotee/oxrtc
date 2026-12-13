@@ -165,3 +165,11 @@ fn a_match_hidden_only_inside_a_sibling_tag_name_is_not_confused_with_it() {
     let parsed = parse_envelope(&wire);
     assert_eq!(parsed.matches[0].xaddrs, vec!["http://right/onvif"]);
 }
+
+#[test]
+fn a_probe_declares_every_prefix_a_type_can_use() {
+    let wire =
+        String::from_utf8(build_probe("urn:uuid:m", &["dn:NetworkVideoTransmitter", "tds:Device"], &[])).unwrap();
+    assert!(wire.contains("xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\""));
+    assert!(wire.contains("xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\""));
+}

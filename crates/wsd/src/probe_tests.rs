@@ -158,3 +158,47 @@ async fn two_fixture_devices_are_both_found() {
 
     assert_eq!(devices.len(), 2);
 }
+
+fn answer_from(spec: &ProbeSpec, types: &str, scopes: &str) -> Vec<DiscoveredDevice> {
+    let body = format!(
+        r#"<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+        <e:Header><w:RelatesTo>urn:uuid:mine</w:RelatesTo></e:Header>
+        <e:Body><d:ProbeMatches><d:ProbeMatch>
+            <w:EndpointReference><w:Address>urn:uuid:x</w:Address></w:EndpointReference>
+            <d:Types>{types}</d:Types><d:Scopes>{scopes}</d:Scopes>
+            <d:XAddrs>http://192.0.2.7/x</d:XAddrs>
+        </d:ProbeMatch></d:ProbeMatches></e:Body></e:Envelope>"#
+    );
+    let received = crate::socket::Received { data: body.into_bytes(), from: "192.0.2.7:3702".parse().unwrap() };
+    let mut collector = Collector::new();
+    fold_in(&mut collector, &received, "urn:uuid:mine", spec);
+    collector.into_devices()
+}
+
+#[test]
+fn the_default_probe_asks_for_no_type_because_types_are_a_conjunction() {
+    assert!(ProbeSpec::default().types.is_empty());
+    let wire = message::build_probe("urn:uuid:m", &[], &[]);
+    assert!(!String::from_utf8(wire).unwrap().contains("<d:Types>"));
+}
+
+#[test]
+fn a_device_that_advertises_the_type_under_any_prefix_is_kept() {
+    // What Home Assistant's WSDiscovery 2.1.2 sends: an invented prefix.
+    let found = answer_from(&ProbeSpec::default(), "lKRQfAxOOG:NetworkVideoTransmitter", "");
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_device_with_an_onvif_scope_is_kept_whatever_its_types() {
+    let found = answer_from(&ProbeSpec::default(), "tds:Device", "onvif://www.onvif.org/name/Cam");
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_printer_answering_an_empty_probe_is_not_an_onvif_device() {
+    let spec = ProbeSpec::default();
+    assert!(answer_from(&spec, "wsdp:Device pri:PrinterServiceType", "").is_empty());
+    let any = ProbeSpec { onvif_only: false, ..ProbeSpec::default() };
+    assert_eq!(answer_from(&any, "wsdp:Device", "").len(), 1);
+}

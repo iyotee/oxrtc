@@ -6997,15 +6997,33 @@ interfaces, never the LAN):
    that found what it is going to find stop before the full `window`
    elapses, while a `window` up to 30 s still catches a slow LAN. go2rtc's
    fixed 5.0 s is neither adjustable nor ever shorter.
-6. *IPv4 required, IPv6 a bonus*: a host with no IPv6 multicast route (every
-   proof on this programme's Hyper-V-only interfaces) still gets a working
-   IPv4 probe; go2rtc has neither.
+6. *The Probe goes out over IPv4 only; the Hello listener also joins
+   `ff02::c` when the host has an IPv6 route* (a host without one, as every
+   proof on this programme's Hyper-V-only interfaces, still gets a working
+   IPv4 probe). Sending a Probe to `ff02::c` per interface is not done: go2rtc
+   does neither, and it is listed in `ROADMAP.md` as not done.
 7. *What a discovery may do: list, never connect.* A found device is a
    `DiscoveredDevice` the operator or `GET /api/onvif` reads; nothing here
    opens a stream from one, because the answers are unauthenticated UDP
    (`THREAT_MODEL.md`'s new row): anyone on the probed interfaces can claim
    any `XAddrs`.
-8. *Bounds* (shared with the collector and the fuzz harness): 1024 devices,
+8. *The Probe asks for no type; what is kept is an ONVIF device.* WS-Discovery
+   makes the `Types` of a Probe a conjunction. The first draft sent
+   `dn:NetworkVideoTransmitter tds:Device` and the real client proved it
+   wrong: Home Assistant's `WSDiscovery` 2.1.2, publishing a service that
+   advertises the first type only, answered it with an empty `ProbeMatches`
+   (measured 2026-12-13, WSL1 on this PC's Hyper-V interface), and the same
+   draft declared no `xmlns:tds` for the second type. go2rtc 1.9.15 sends
+   an empty `d:Types` (read in `pkg/onvif/helpers.go`), as does Home
+   Assistant's own search. oxrtc sends none too (a `ProbeSpec::types` is still
+   there for a caller that wants a conjunction, and every prefix a type can use
+   is declared), and keeps an answer only when `onvif_only` (default true) finds
+   the type `NetworkVideoTransmitter` under any prefix (the prefix is the
+   device's choice: `WSDiscovery` invents a random one) or an
+   `onvif://www.onvif.org/` scope. go2rtc keeps any datagram whose text contains
+   the word `onvif`; a WS-Print device (`wsdp:Device`, no ONVIF scope) answering
+   the same empty Probe is therefore not listed as a camera.
+9. *Bounds* (shared with the collector and the fuzz harness): 1024 devices,
    64 KiB a datagram, 64 `ProbeMatch`/`Hello` elements read per envelope, 16
    tokens kept per `Types`/`Scopes`/`XAddrs` list.
 
