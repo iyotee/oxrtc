@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::tools::{copied_frames, encode, ffmpeg, run, skip};
+use common::tools::{copied_frames, encode, ffmpeg, run, skip, try_copied_frames};
 use common::{Clip, Factory, config, hub, start};
 use oxrtc_core::{Codec, Hub};
 use tokio::process::{Child, Command};
@@ -137,17 +137,19 @@ async fn go2rtc_pulls_a_stream_of_this_server() {
     // seconds are its start, not what it relays) and leaves it with the last
     // one: who reads this server is asked while go2rtc's reader still plays.
     let (mut frames, mut errors, mut ours) = (0, String::new(), false);
-    for _ in 0..3 {
+    for _ in 0..5 {
         let url = go2rtc.url("cam");
-        let reading = tokio::spawn(async move { copied_frames(&url, Some("tcp"), 3).await });
+        let reading = tokio::spawn(async move { try_copied_frames(&url, Some("tcp"), 3).await });
         while !reading.is_finished() {
             ours |= is_read_over_rtsp(&hub);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        (frames, errors) = reading.await.unwrap();
+        // A refusal is a relay whose source has not connected yet: ask again.
+        (frames, errors) = reading.await.unwrap().unwrap_or_else(|refused| (0, refused));
         if frames >= RELAYED_FRAMES {
             break;
         }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
     assert!(frames >= RELAYED_FRAMES, "only {frames} frames through go2rtc: {errors}");
     assert!(ours, "go2rtc was never an RTSP consumer of the stream");
@@ -178,10 +180,13 @@ async fn mediamtx_pulls(transport: &str) {
     let mut frames = 0;
     let mut errors = String::new();
     for _ in 0..5 {
-        (frames, errors) = copied_frames(&mediamtx.url("cam"), Some("tcp"), 3).await;
+        // A `404` is a path whose source has not connected yet: ask again.
+        (frames, errors) =
+            try_copied_frames(&mediamtx.url("cam"), Some("tcp"), 3).await.unwrap_or_else(|refused| (0, refused));
         if frames >= RELAYED_FRAMES {
             break;
         }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
     assert!(frames >= RELAYED_FRAMES, "only {frames} frames through MediaMTX ({transport}): {errors}");
     // `sourceOnDemand: false`: MediaMTX keeps its source with no reader left.
