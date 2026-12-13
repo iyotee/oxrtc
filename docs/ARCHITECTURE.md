@@ -375,7 +375,7 @@ background TEARDOWN, so no plain socket is ever opened to a camera named
 media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
-`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source (`crates/rtsp-client/src/jitter.rs`: the RFC 3550 interarrival jitter of each set-up stream, the mean of them, over TCP as over UDP). `crates/rtsp-client/src/options.rs`
 reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
 file's `rtsp.client.transport` is the default) without any I/O, and refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
@@ -1154,7 +1154,8 @@ is not retried), a reader's error ends the source after the units it made. With
 finite file served over HTTP plays at its own speed; a live source is never
 delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 `PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
-peak held, the format) are what `GET /api/streams` reports.
+peak held, the format) are what `GET /api/streams` will report: no source runs
+the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
 | File | What |
 |---|---|
@@ -1239,7 +1240,9 @@ PES in progress, is counted and told as a `Discontinuity` on each followed
 stream; transport errors dropped; null packets skipped; the PAT with several
 programs (program 0, the network, is never one) and every PMT, over several
 packets, CRC checked, `current_next` honoured, versions followed (`select`:
-`Selection::First` or `Number(n)`, `programs()` lists them all); a PES put
+`Selection::First` or `Number(n)`, `programs()` lists them all; First is the
+first listed program, or the first listed one whose PMT has been read when
+the first one's has not come in 32 PAT sections, kept once chosen); a PES put
 back together from the packet with the start flag: closed at the next start when
 it declared no length, as soon as its declared length is reached otherwise
 (given once the next packet shows the alignment held, so that a byte lost in

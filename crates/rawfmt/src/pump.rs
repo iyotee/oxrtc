@@ -26,6 +26,9 @@ use crate::sniff::{Sniff, sniff, sniff_at_end};
 
 /// Bytes read at a time.
 pub const READ_BYTES: usize = 64 * 1024;
+/// The farthest a timeout is set: a spec that says `Duration::MAX` means "never"
+/// and must not panic on the clock's overflow (30 days is never for a source).
+const FAR: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How far media may run ahead of the wall clock when pacing.
 pub const DEFAULT_LEAD: Duration = Duration::from_secs(1);
 
@@ -67,6 +70,11 @@ impl Default for PumpSpec {
 pub struct Pump {
     registry: Arc<Registry>,
     counters: Arc<PumpCounters>,
+}
+
+/// `at` plus `by`, never past [`FAR`] and never an overflow.
+fn after(at: Instant, by: Duration) -> Instant {
+    at + by.min(FAR)
 }
 
 fn read_error(error: &std::io::Error) -> SourceError {
@@ -190,8 +198,8 @@ impl Pump {
             }
             let room = READ_BYTES.min(spec.probe_bytes.saturating_sub(head.len())).min(buf.len());
             let deadline = match first_byte {
-                Some(at) => at + spec.probe,
-                None => started + spec.stall,
+                Some(at) => after(at, spec.probe),
+                None => after(started, spec.stall),
             };
             let slot = buf.get_mut(..room).unwrap_or_default();
             let n = tokio::select! {
@@ -267,7 +275,7 @@ impl<'a> Session<'a> {
 
     /// When the source has stalled: its stall timeout after its last frame.
     fn deadline(&self) -> Instant {
-        self.last_frame + self.stall
+        after(self.last_frame, self.stall)
     }
 
     /// Gives the reader bytes and publishes what it makes. `false` when cancelled.

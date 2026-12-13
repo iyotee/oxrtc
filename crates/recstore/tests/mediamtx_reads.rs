@@ -20,7 +20,7 @@ fn mediamtx() -> Option<PathBuf> {
     }
     let why = format!("OXRTC_MEDIAMTX is not a file: {}", path.display());
     assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
-    eprintln!("skipped: {why}");
+    eprintln!("SKIP: {why}");
     None
 }
 
