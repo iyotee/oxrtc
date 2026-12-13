@@ -149,6 +149,14 @@ difference is reported, not hidden.
 - **Delivery**: `getStats()` each second - frames decoded/dropped, jitter
   buffer delay, packets lost; RTSP readers count frames with `ffprobe`.
 - **Recovery**: time from the source's return to the next frame in the browser.
+- **Recording** (F19B1, PLAN-F19-REC.md; rows land with REC1 to REC5 and S02 in F19B2):
+  files and bytes written, the delay before the first segment appears, the error between a
+  segment's measured and asked length, bytes written per bit the source emits (near 1 is a
+  straight copy), and the durability lag - how far the newest byte on disk trails the wall
+  clock, polled every 100 ms while the run records (`bench/durability.py`). Three contenders:
+  MediaMTX's own recorder, oxrtc's (`record:`/`playback:`, once landed), and `go2rtc_ffmpeg`
+  (`bench/servers/ffmpeg_seg.py`) - an FFmpeg segment muxer on go2rtc's RTSP output, how a
+  go2rtc user records in practice, go2rtc itself having none.
 
 ## Harness (`bench/`)
 

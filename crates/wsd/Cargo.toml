@@ -1,0 +1,36 @@
+[package]
+name = "oxrtc-wsd"
+description = "WS-Discovery over UDP multicast: the Probe client an onvif:// source can drive, and (OVD2) the responder oxrtc answers with. No XML parser: oxrtc-onvif's typed messages land in OVA4 and this crate moves onto them then; until it does, a small bounded reader and writer of its own carry the handful of elements WS-Discovery needs."
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.96"
+repository = "https://github.com/iyotee/oxrtc"
+
+[features]
+# The harness of the `wsd_datagram` fuzz target (`fuzz/`). Never enabled by
+# a build of the server.
+fuzzing = []
+
+[dependencies]
+# The receiving side (joining the group on every interface, SO_REUSEADDR) is
+# not rewritten here: oxrtc-net's UdpListener already does it
+# (host_interfaces, select_v4, select_v6, Interface are all its public API).
+oxrtc-net = { path = "../net" }
+tokio = { version = "1.54", default-features = false, features = ["time", "net", "rt", "sync"] }
+# The send side only: picking the interface a multicast datagram leaves from
+# (IP_MULTICAST_IF) is a socket option tokio does not reach, and oxrtc-net has
+# no sender-side helper yet (its own doc comment: "the listener never
+# sends"). socket2 is already in the graph through oxrtc-net and oxrtc-webrtc;
+# no crate is added.
+socket2 = { version = "0.6", features = ["all"] }
+fastrand.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt-multi-thread", "net"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

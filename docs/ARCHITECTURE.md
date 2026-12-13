@@ -83,6 +83,17 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
+contract of a recording, with no I/O of its own and no dependency on the
+core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
+%S %f %z %s`, its rules and bounds), encodes and decodes a segment's path,
+and escapes a stream name only where the target platform's file system
+would read the part of the path it makes as something else (`.`, `..`, a
+trailing dot, a device name, two names one case apart); `Mtxi` reads and
+writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
+tree within bounds, never following a link below the root. F19 W2's `FileSink`
+is to write the segments this crate names ("Recording" is to follow).
+
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
@@ -101,6 +112,14 @@ by namespace and key, no I/O); the binary's implementation is
 `crates/api/src/token_store.rs` (`FileTokenStore`, written through the
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
+
+`crates/tplink` (`oxrtc-tplink`, F28 tpl1) is a ninth: the Tapo and Vigi
+session layer (Digest, the Key-Exchange header's AES-128-CBC key and IV, a
+bounded multipart-with-headers reader for the device's parts), on `oxrtc-core`
+and `oxrtc-net` alone, no dependency on MPEG-TS or the ingest registry. It is
+not yet an ingress crate: tpl2 registers `tapo://` and `vigi://` as
+`SourceFactory`s over an incremental MPEG-TS demuxer (C-TS) and wires it into
+the shape above ("Tapo and Vigi" below).
 
 ## The core (`crates/core`)
 
@@ -1127,7 +1146,8 @@ is not retried), a reader's error ends the source after the units it made. With
 finite file served over HTTP plays at its own speed; a live source is never
 delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 `PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
-peak held, the format) are what `GET /api/streams` reports.
+peak held, the format) are what `GET /api/streams` will report: no source runs
+the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
 | File | What |
 |---|---|
@@ -1482,6 +1502,65 @@ stays listed until media is sent again.
 **Bounds.** 8 pushes of one stream and 64 in all (`PushLimits`); the same
 destination for the same stream twice is one push; a destination is a
 `SourceSpec` (4096 bytes, no control character).
+
+## ONVIF discovery: the WS-Discovery client (`crates/wsd`, F18 OVD1, D102)
+
+The first piece of the ONVIF gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F18-ONVIF.md`):
+a protocol crate that finds cameras on the LAN with the OASIS WS-Discovery
+1.1 `Probe`/`ProbeMatches` exchange ONVIF's Core discovery chapter uses. The
+responder half (oxrtc answering a `Probe`, D102's `OVD2`), the typed
+messages of the planned `oxrtc-onvif` helper crate (`OVA4`), and the `onvif`
+scheme's source and device (`crates/onvif-client`, `crates/onvif-server`,
+`OVB`/`OVC`) are later steps of the same gap; `crates/wsd` does not depend
+on them, or on each other protocol crate, as `CLAUDE.md` asks.
+
+| File | What it holds |
+|---|---|
+| `socket.rs` | `DiscoveryListener` (the receiving side, built on `oxrtc-net`'s `UdpListener` with `Interface::All`: no second multicast-join implementation), `MulticastSender` (the sending side `oxrtc-net` has none of: a socket bound to one interface's own address with `IP_MULTICAST_IF`, TTL and loopback delivery set through `socket2`), `sending_addresses_v4`/`sending_interfaces_v6` (the same interface selection `oxrtc-net::select_v4`/`select_v6` give a listener, reused for where to send from) |
+| `message.rs` | A small, bounded reader and writer of the handful of WS-Discovery elements the client needs (`Probe`, `ProbeMatches`, `Hello`, `Bye`): not a validating XML parser, written because this step runs before `OVA4`'s typed messages land, and meant to be replaced by them |
+| `collector.rs` | `Collector`/`DiscoveredDevice`: merges answers by endpoint reference or by a shared `XAddrs`, fixes an `http://0.0.0.0/...` `XAddrs` to the sender's address (the bug go2rtc's own client has for exactly that string), keeps every `XAddrs` of a multi-address camera (go2rtc keeps one and breaks), 1024 devices at most |
+| `probe.rs` | `Probe::run(ProbeSpec)`: sends on every selected interface 3 times with a jittered 50-250 ms gap (the OASIS repeat schedule), reads every sender's own unicast port and, when asked, the multicast group for `Hello`, drops any answer whose `RelatesTo` is not the sent `Probe`'s own `MessageID` |
+| `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through `message.rs` and `collector.rs` the way the read loop does |
+
+**Reused, not rewritten.** `oxrtc-net`'s `UdpListener` already joins a
+multicast group on every up, non-loopback interface with the `SO_REUSEADDR`
+handling port 3702 needs (it is shared with the host's own discovery
+services): `DiscoveryListener` is built on it rather than a second
+implementation of the same join logic. Only the send side — picking the
+interface a multicast datagram leaves from (`IP_MULTICAST_IF`), which a
+bound local address alone does not guarantee on every system — is new.
+
+**What a discovery may do: list, never connect.** The answers are
+unauthenticated UDP (`THREAT_MODEL.md`): a `DiscoveredDevice` is read text
+for the operator or `GET /api/onvif` (`OVB4`, not yet wired), and nothing in
+this crate opens a stream, a socket or a request from one.
+
+## Tapo and Vigi (`crates/tplink`, F28 tpl1)
+
+A library, not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
+into `apps/oxrtc`). One raw TCP connection per session (`oxrtc_net::connect`;
+no hyper, the wire is one request-response pair at a time), written and read
+by hand:
+
+| Module | What it holds |
+|---|---|
+| `config` | A session's typed configuration: host, port, brand (Tapo/Vigi), credentials, channel, subtype, device id, timeout |
+| `digest` | The admin-account password a camera's challenge selects (the cloud-password MD5/SHA-256 hash, Vigi's XOR-table password encoding), and the CVE-2022-37255 unprovisioned-camera default key |
+| `aes_cbc` | AES-128-CBC over the `aes` crate's block cipher, by hand (the IV restored before every part); a strict PKCS7 unpad that refuses a pad of `0`, over the block size, or over the plaintext's own length - go2rtc's own decrypter indexes the last byte unchecked |
+| `headers` | A bounded `key: value` header-block parser, shared below |
+| `head` | A bounded HTTP/1.1 response head reader: status line and headers, no body |
+| `multipart` | A bounded multipart-with-headers reader for the device's stream parts (256 KiB a part, 8 KiB headers, 16 header lines, 4 parts buffered) |
+| `request` | The JSON session request this crate sends (`preview`/`channels`/`resolutions`), and the `session_id` read back without a JSON parser |
+| `session` | Dials, authenticates (Digest, `www-authenticate`'s `encrypt_type` choosing MD5 or SHA-256), derives the key/IV from the `Key-Exchange` header, and lets a caller open the preview stream and read decrypted parts |
+| `fuzzing` | The harness of `multipart` and `aes_cbc` for `fuzz/fuzz_targets/tapo_stream.rs` and its proptest twin |
+
+Proven against a hand-written mock of a camera's wire side
+(`session_tests.rs`: the challenge, the 200 answer, decrypted parts),
+exercising the real key/IV derivation and the real Digest exchange over a
+real `TcpListener`. Not yet proven against the Rust fake camera tpl1's own
+plan asks for (`src/fake/`, feature `fake`) or against go2rtc 1.9.15's own
+client reading it (`tests/go2rtc_oracle.rs`): neither is built yet, and
+`docs/ROADMAP.md` F28/tpl1 says so.
 
 ## Processes
 

@@ -25,13 +25,16 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
+oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
+oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
 oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
-oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
+oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
+oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
 # so the fuzzers exercise the code that ships.
@@ -341,6 +344,34 @@ bench = false
 [[bin]]
 name = "rtmp_chunks"
 path = "fuzz_targets/rtmp_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recstore_name"
+path = "fuzz_targets/recstore_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recstore_mtxi"
+path = "fuzz_targets/recstore_mtxi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tapo_stream"
+path = "fuzz_targets/tapo_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsd_datagram"
+path = "fuzz_targets/wsd_datagram.rs"
 test = false
 doc = false
 bench = false

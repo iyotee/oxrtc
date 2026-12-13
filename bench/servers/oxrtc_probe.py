@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import record_keys
 from common import Child, binary, wait_until
 from families.start import describe_ok, listening
 
@@ -44,11 +45,16 @@ def _reads_a_picture(ffmpeg: str, url: str) -> bool:
         return False
 
 
+#: record.part_ms short enough that a probe of a few seconds sees a segment file appear
+#: (F19B1): the segment itself, never a part, is a file of its own (3.2).
+_PROBE_RECORD = {**record_keys.DEFAULTS, "part_ms": 100}
+
+
 @functools.lru_cache(maxsize=4)
 def missing(server_cls) -> dict[str, str]:
     """feature -> why this binary has no run of a scenario that needs it (empty: it has them all)."""
     workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-"))
-    server = server_cls(workdir, [], rtmp=True, ingest={STREAM: "rtmp"})
+    server = server_cls(workdir, [], rtmp=True, ingest={STREAM: "rtmp"}, record=_PROBE_RECORD)
     publisher = None
     try:
         server.start({"copy"})
@@ -58,22 +64,36 @@ def missing(server_cls) -> dict[str, str]:
             out["flv"] = "this oxrtc binary has no /api/stream.flv yet"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
-            return {**out, "rtmp-ingest": why, "rtmp-play": why}
+            return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
+                    "playback": "this oxrtc binary opens no RTMP listener, so there is nothing to record"}
         ffmpeg = binary("ffmpeg") or "ffmpeg"
         publisher = Child("probe-publisher", _publisher_argv(ffmpeg, server.rtmp_url(STREAM)),
                           workdir / "publisher.log").start()
         wait_until(lambda: describe_ok(server.rtsp_port, STREAM, 2.0) or not publisher.alive(), WAIT_S)
         if not describe_ok(server.rtsp_port, STREAM, 2.0):
             why = "this oxrtc binary does not take an RTMP publication"
-            return {**out, "rtmp-ingest": why, "rtmp-play": f"{why}, so its RTMP play could not be tried"}
+            return {**out, "rtmp-ingest": why, "rtmp-play": f"{why}, so its RTMP play could not be tried",
+                    "record": f"{why}, so recording it could not be tried",
+                    "playback": f"{why}, so recording it could not be tried"}
         if not _reads_a_picture(ffmpeg, server.rtmp_url(STREAM)):
             out["rtmp-play"] = "this oxrtc binary does not serve a stream over RTMP"
+        if not wait_until(lambda: _has_segment(server.record_dir()), WAIT_S):
+            why = "this oxrtc binary does not write record: yet (crates/record is not wired into App::config, W2)"
+            out["record"] = why
+            out["playback"] = f"{why}, so there is nothing to read back"
+        elif server.request("GET", f"http://127.0.0.1:{server.playback_port}/list?path={STREAM}")[0] == 0:
+            out["playback"] = "this oxrtc binary opens no playback.listen yet (P3)"
         return out
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
-        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play"), why)
+        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback"), why)
     finally:
         if publisher is not None:
             publisher.stop()
         server.stop()
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _has_segment(record_dir: Path) -> bool:
+    """A recorded segment (any file) exists anywhere under `record_dir` yet."""
+    return record_dir.is_dir() and any(record_dir.rglob("*.*"))
