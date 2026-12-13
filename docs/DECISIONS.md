@@ -6374,8 +6374,9 @@ layout, a paced sender feeds go2rtc 1.9.15 over HTTP and MediaMTX 1.21.3 over
 
 - go2rtc 1.9.15 (`pkg/mpegts/demuxer.go`): packets of 188 bytes only, the sync
   byte checked on each packet and the first wrong one an error that ends the
-  read (`mpegts: wrong sync byte`); the first PMT only; no counters; one PES of
-  latency. Measured: 192-byte (M2TS) and 204-byte (Reed-Solomon) streams, a
+  read (`mpegts: wrong sync byte`); one PMT only (`readPAT` overwrites its PMT
+  PID with each program it reads, so the last program the PAT lists is the one
+  followed); no counters; one PES of latency. Measured: 192-byte (M2TS) and 204-byte (Reed-Solomon) streams, a
   stream that starts in the middle of a packet and one that starts with text
   (an HTTP error page, say) all end in `404`, no track ever announced.
 - MediaMTX 1.21.3 (`internal/staticsources/mpegts`, bluenviron/mediacommon's
@@ -6414,13 +6415,31 @@ layout, a paced sender feeds go2rtc 1.9.15 over HTTP and MediaMTX 1.21.3 over
 streams the references read, from the same bytes; the resync of MediaMTX.
 Better: the two layouts neither reads (192 and 204), every program listed and
 selectable (`Selection::First` or `Number(n)`, a PMT version change tells the
-streams again) where go2rtc reads the first PMT only, text refused where go2rtc accepts anything that starts with `G`, and
+streams again) where go2rtc follows one PMT it cannot be told to change, text refused where go2rtc accepts anything that starts with `G`, and
 counters on every drop, which neither has. Proof on the real path: the
 PES of FFmpeg 8.0.1 streams (H.264 with B-frames + AAC, HEVC + Opus, the
 192-byte layout, a 204-byte one, `-muxrate` padding, `pat_pmt_at_frames`, two
 programs, two encodes joined) equal `ffprobe -show_packets` packet for packet
 in bytes, size and times, read whole, in single bytes and cut in two at every
 offset that matters (`crates/mpegts/tests/demux_ffmpeg.rs`).
+
+**Review of 2026-12-13 (two fixes, each with a test that failed before).**
+(a) `Selection::First` waited for the first listed program's PMT for ever: a
+capture of a multiplex that lacks that service's tables (a PAT listing programs
+1 and 2, the PMT of 2 only) gave nothing at all, where go2rtc (the last PAT
+entry) and MediaMTX (the first PMT read) both play program 2. First is now the
+first listed program, unless its PMT has not come in 32 PAT sections (3.2 s at
+a PAT every 100 ms, far over a PMT's repeat of at most 500 ms); then the
+first listed one whose PMT has been read, kept once chosen, so that a PMT
+arriving late does not move the stream. `select(Number(n))` never waits.
+(b) go2rtc 1.9.15's own `GET /api/stream.ts` (measured: its PAT and PMT
+packets are filled with `0x00`, not the standard's `0xFF`) read as two bad
+sections per read; an all-zero rest of a packet after a section is stuffing
+now (no table starts with it: `section_syntax_indicator` would be clear), and
+that stream (H.264 + AAC, 6 s) reads with `bad_sections` 0 and every byte of
+it given as ffprobe counts it (the 73 video PES are ffprobe's 73 packets,
+111,661 bytes; the 19 audio PES carry the 25,347 bytes of its 132 ADTS
+packets), the same in single bytes, 1316-byte reads and whole.
 
 **Measurement note.** The go2rtc run of a plain 188-byte stream gave no track
 within 25 s in this harness in three of three runs (its producer was listed
