@@ -6929,3 +6929,66 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D102 - WS-Discovery client: every interface, a repeated and checked Probe, found devices only listed (2026-12-08)
+
+F18 OVD1: `crates/wsd`'s `Probe` client (`socket.rs`, `probe.rs`). No
+responder yet (`OVD2`); this is the client side only.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, this PC's Hyper-V
+interfaces, never the LAN):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Sends a Probe at all | yes, `GET /api/onvif`: one Probe, `udp4`, the default interface only | no ONVIF in any role (`PLAN-F18-ONVIF.md` section 1.3): unsupported by the reference |
+| Repeat | none (the OASIS UDP schedule asks 3, jittered) | - |
+| Interfaces joined to send and listen on | the default route's only; a responder on a Hyper-V-only interface such as this plan's proofs is never heard | - |
+| `RelatesTo` checked against the Probe's own `MessageID` | no: any datagram whose text contains `onvif` is accepted, from anywhere, answering anything | - |
+| Window | a fixed 5.0 s, no early exit once something answers | - |
+| `XAddrs` with more than one address | keeps the whole string as one URL: a two-address camera's answer breaks | - |
+| `0.0.0.0` in an `XAddrs` | not fixed to the sender | - |
+| Binds `udp4` only | yes (no IPv6 group) | - |
+| Answers a `Probe` itself (the responder) | never: its sockets are the API, RTSP and WebRTC ports only, never 3702 (measured 2026-12-01) | no ONVIF |
+
+**Decision.**
+
+1. *Every up, non-loopback interface by default* (`Interface::All`, already
+   `oxrtc-net`'s own enum: no interface concept of this crate's own), not the
+   one interface a route happens to pick: a camera or a `WSDiscovery`
+   responder on a Hyper-V, VPN or otherwise non-default interface is found.
+   An operator may still name one or a few (`onvif.client.discovery_interfaces`,
+   left to `OVB4`/`OVC1`'s config wiring: this step is the socket and client
+   layer only).
+2. *The OASIS repeat schedule, not one send*: 3 Probes per interface,
+   50-250 ms jittered gaps, as Home Assistant's `WSDiscovery` client also
+   does (`config_flow.py`).
+3. *`RelatesTo` is checked against the sent `MessageID`, always*: an answer
+   that does not match is a stale repeat or a spoofed datagram, dropped
+   before it reaches the collector. go2rtc's own client takes anything that
+   merely contains the word `onvif` (section 1.2), which is also how a
+   printer or a third-party NVR answering the same multicast group gets
+   added as if it were a camera.
+4. *Every `XAddrs` kept, not the first*, and `http://0.0.0.0/...`-style
+   addresses are rewritten to the sender's (`collector::fix_xaddr`): go2rtc's
+   own `DiscoveryStreamingDevices` keeps the raw string whole and breaks on
+   exactly the two-address and `0.0.0.0` cases this fixes.
+5. *A window with early exit, not a fixed wait*: `quiet_after` lets a probe
+   that found what it is going to find stop before the full `window`
+   elapses, while a `window` up to 30 s still catches a slow LAN. go2rtc's
+   fixed 5.0 s is neither adjustable nor ever shorter.
+6. *IPv4 required, IPv6 a bonus*: a host with no IPv6 multicast route (every
+   proof on this programme's Hyper-V-only interfaces) still gets a working
+   IPv4 probe; go2rtc has neither.
+7. *What a discovery may do: list, never connect.* A found device is a
+   `DiscoveredDevice` the operator or `GET /api/onvif` reads; nothing here
+   opens a stream from one, because the answers are unauthenticated UDP
+   (`THREAT_MODEL.md`'s new row): anyone on the probed interfaces can claim
+   any `XAddrs`.
+8. *Bounds* (shared with the collector and the fuzz harness): 1024 devices,
+   64 KiB a datagram, 64 `ProbeMatch`/`Hello` elements read per envelope, 16
+   tokens kept per `Types`/`Scopes`/`XAddrs` list.
+
+Changes if: `OVA4`'s typed WS-Discovery messages land and this crate's own
+bounded reader/writer (`message.rs`) is replaced by them; or an operator
+asks for a `wsd.interfaces`-style override before `OVC1`'s config section
+reaches this crate.

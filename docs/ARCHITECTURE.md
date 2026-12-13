@@ -1468,6 +1468,38 @@ stays listed until media is sent again.
 destination for the same stream twice is one push; a destination is a
 `SourceSpec` (4096 bytes, no control character).
 
+## ONVIF discovery: the WS-Discovery client (`crates/wsd`, F18 OVD1, D102)
+
+The first piece of the ONVIF gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F18-ONVIF.md`):
+a protocol crate that finds cameras on the LAN with the OASIS WS-Discovery
+1.1 `Probe`/`ProbeMatches` exchange ONVIF's Core discovery chapter uses. The
+responder half (oxrtc answering a `Probe`, D102's `OVD2`), the typed
+messages of the planned `oxrtc-onvif` helper crate (`OVA4`), and the `onvif`
+scheme's source and device (`crates/onvif-client`, `crates/onvif-server`,
+`OVB`/`OVC`) are later steps of the same gap; `crates/wsd` does not depend
+on them, or on each other protocol crate, as `CLAUDE.md` asks.
+
+| File | What it holds |
+|---|---|
+| `socket.rs` | `DiscoveryListener` (the receiving side, built on `oxrtc-net`'s `UdpListener` with `Interface::All`: no second multicast-join implementation), `MulticastSender` (the sending side `oxrtc-net` has none of: a socket bound to one interface's own address with `IP_MULTICAST_IF`, TTL and loopback delivery set through `socket2`), `sending_addresses_v4`/`sending_interfaces_v6` (the same interface selection `oxrtc-net::select_v4`/`select_v6` give a listener, reused for where to send from) |
+| `message.rs` | A small, bounded reader and writer of the handful of WS-Discovery elements the client needs (`Probe`, `ProbeMatches`, `Hello`, `Bye`): not a validating XML parser, written because this step runs before `OVA4`'s typed messages land, and meant to be replaced by them |
+| `collector.rs` | `Collector`/`DiscoveredDevice`: merges answers by endpoint reference or by a shared `XAddrs`, fixes an `http://0.0.0.0/...` `XAddrs` to the sender's address (the bug go2rtc's own client has for exactly that string), keeps every `XAddrs` of a multi-address camera (go2rtc keeps one and breaks), 1024 devices at most |
+| `probe.rs` | `Probe::run(ProbeSpec)`: sends on every selected interface 3 times with a jittered 50-250 ms gap (the OASIS repeat schedule), reads every sender's own unicast port and, when asked, the multicast group for `Hello`, drops any answer whose `RelatesTo` is not the sent `Probe`'s own `MessageID` |
+| `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through `message.rs` and `collector.rs` the way the read loop does |
+
+**Reused, not rewritten.** `oxrtc-net`'s `UdpListener` already joins a
+multicast group on every up, non-loopback interface with the `SO_REUSEADDR`
+handling port 3702 needs (it is shared with the host's own discovery
+services): `DiscoveryListener` is built on it rather than a second
+implementation of the same join logic. Only the send side — picking the
+interface a multicast datagram leaves from (`IP_MULTICAST_IF`), which a
+bound local address alone does not guarantee on every system — is new.
+
+**What a discovery may do: list, never connect.** The answers are
+unauthenticated UDP (`THREAT_MODEL.md`): a `DiscoveredDevice` is read text
+for the operator or `GET /api/onvif` (`OVB4`, not yet wired), and nothing in
+this crate opens a stream, a socket or a request from one.
+
 ## Processes
 
 One process. FFmpeg runs as child processes only when a transcode or a still
