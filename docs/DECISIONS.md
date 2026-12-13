@@ -6907,6 +6907,68 @@ the one before.
 Changes if: a camera or service needs RTMPE, or one is found that does not read
 a compressed header.
 
+## D88 - Recordings on disk are MediaMTX's, and a stream name is escaped only where the file system would read it as something else (2026-12-08)
+
+**Decided.** oxrtc's recordings use MediaMTX's on-disk contract, so that each
+server reads the other's tree and an operator can move either way without
+converting: the `recordPath` template (`%path %Y %m %d %H %M %S %f %z %s`,
+MediaMTX's default and its rules) and the 52-byte `moov/udta/mtxi` box that
+says which run a segment belongs to and its number in it. `oxrtc-recstore`
+holds both, and the walk of a recording tree.
+
+**What the others do, measured.** go2rtc 1.9.15 records nothing (F19's plan,
+grep of its sources). MediaMTX 1.21.3, run on this contract:
+
+- `recordPath` without `%path`: it exits, "'recordPath' must contain %path";
+  with `%path` alone: "must contain either %s or %Y %m %d %H %M %S"; with
+  `playback: yes` and no `%f`: "'recordPath' must contain %f"; without `%z`:
+  a warning at the first recording. oxrtc holds the same rules.
+- On Windows 11, five publishers at once to `CON`, `cam.`, `Cam`, `cam` and
+  `nul.x`: the streams `cam.`, `Cam` and `cam` all wrote into one directory,
+  `rec/cam/`, three recordings of three streams side by side, which its
+  playback then lists as one stream's. `CON` and `nul.x` were made as
+  directories (Windows 11 allows it under a full path; Windows 10 and Server
+  read them as devices).
+
+**Where oxrtc differs, and each is more.**
+
+- A name is written as MediaMTX writes it, except where the file system would
+  read the part of the path it makes as something else: `.` and `..`
+  everywhere (MediaMTX refuses them as path names), a trailing dot or a device
+  name on Windows. It is then written `~`-escaped (`~~~` for `..`, `~cam~` for
+  `cam.`, `~CON`), which no stream name can be, and read back as the stream.
+- Two streams whose names differ only in case are told apart where the file
+  system has no case: refused by name (`case_clash`) and found on disk
+  (`case_twin`), instead of sharing a directory.
+- `%s` is written on ten digits. A board with no clock battery starts in
+  1970; MediaMTX reads back ten digits only, so what it writes then is
+  never listed or deleted by itself (read in its source, not run: this
+  machine's clock was not set back). MediaMTX lists oxrtc's padded names
+  (tested).
+- A file name is read only whole: MediaMTX's expression is not anchored, so
+  `segment.mp4.part` is a segment to it.
+- A date that does not exist (month 13, 30 February) is no segment, where Go
+  normalises it into another day.
+- A `record.path` whose root is no real directory is refused at validation,
+  not written into: `//` alone misreads on Windows as the start of a share's
+  name, and a share's name is not complete (no directory) until a second part
+  of the path names it too (`\\x\y`); a root checked with one part pushed onto
+  it reads as a plain directory either way, so the check pushes two, as a
+  template's own parts do, before it is believed (found by the property tests:
+  a template of `//%path/%s` made a path `PathTemplate::encode` itself swore
+  was under its root, and was not). MediaMTX takes `//` as the operator's
+  directory, called from its own one, same as a single `/`.
+- Below the template's first variable: no `.` or `..` part, one `%path` in a
+  part, 8 parts at most (MediaMTX has no bound; its default has 2), 16
+  variables (its default has 9), 512 bytes.
+
+**The walk** looks 8 parts deep and at a million entries, never follows a
+symbolic link or a junction below the root, and counts what it passes over.
+MediaMTX walks without bound.
+
+**Not done here.** Nothing reads a segment's media (F19S2), indexes or lists
+(F19S3) or writes (F19W2); the configuration keys are F19W1's.
+
 ## D87 - Outbound pushes: one supervised registry, a consumer once its destination takes it, listed and stoppable, its key hidden (2026-12-08)
 
 F10 CLI1: the registry, `publish:` and the routes. No protocol takes a push yet;
@@ -6989,6 +7051,87 @@ here):
 Changes if: a real device needs more than 15 s for one legitimate exchange (no
 such device found while building `OVB1`), or `OVA1`-`OVA3` land and the
 authentication ladder on top needs its own deadlines.
+
+## D102 - WS-Discovery client: every interface, a repeated and checked Probe, found devices only listed (2026-12-08)
+
+F18 OVD1: `crates/wsd`'s `Probe` client (`socket.rs`, `probe.rs`). No
+responder yet (`OVD2`); this is the client side only.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, this PC's Hyper-V
+interfaces, never the LAN):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Sends a Probe at all | yes, `GET /api/onvif`: one Probe, `udp4`, the default interface only | no ONVIF in any role (`PLAN-F18-ONVIF.md` section 1.3): unsupported by the reference |
+| Repeat | none (the OASIS UDP schedule asks 3, jittered) | - |
+| Interfaces joined to send and listen on | the default route's only; a responder on a Hyper-V-only interface such as this plan's proofs is never heard | - |
+| `RelatesTo` checked against the Probe's own `MessageID` | no: any datagram whose text contains `onvif` is accepted, from anywhere, answering anything | - |
+| Window | a fixed 5.0 s, no early exit once something answers | - |
+| `XAddrs` with more than one address | keeps the whole string as one URL: a two-address camera's answer breaks | - |
+| `0.0.0.0` in an `XAddrs` | not fixed to the sender | - |
+| Binds `udp4` only | yes (no IPv6 group) | - |
+| Answers a `Probe` itself (the responder) | never: its sockets are the API, RTSP and WebRTC ports only, never 3702 (measured 2026-12-01) | no ONVIF |
+
+**Decision.**
+
+1. *Every up, non-loopback interface by default* (`Interface::All`, already
+   `oxrtc-net`'s own enum: no interface concept of this crate's own), not the
+   one interface a route happens to pick: a camera or a `WSDiscovery`
+   responder on a Hyper-V, VPN or otherwise non-default interface is found.
+   An operator may still name one or a few (`onvif.client.discovery_interfaces`,
+   left to `OVB4`/`OVC1`'s config wiring: this step is the socket and client
+   layer only).
+2. *The OASIS repeat schedule, not one send*: 3 Probes per interface,
+   50-250 ms jittered gaps, as Home Assistant's `WSDiscovery` client also
+   does (`config_flow.py`).
+3. *`RelatesTo` is checked against the sent `MessageID`, always*: an answer
+   that does not match is a stale repeat or a spoofed datagram, dropped
+   before it reaches the collector. go2rtc's own client takes anything that
+   merely contains the word `onvif` (section 1.2), which is also how a
+   printer or a third-party NVR answering the same multicast group gets
+   added as if it were a camera.
+4. *Every `XAddrs` kept, not the first*, and `http://0.0.0.0/...`-style
+   addresses are rewritten to the sender's (`collector::fix_xaddr`): go2rtc's
+   own `DiscoveryStreamingDevices` keeps the raw string whole and breaks on
+   exactly the two-address and `0.0.0.0` cases this fixes.
+5. *A window with early exit, not a fixed wait*: `quiet_after` lets a probe
+   that found what it is going to find stop before the full `window`
+   elapses, while a `window` up to 30 s still catches a slow LAN. go2rtc's
+   fixed 5.0 s is neither adjustable nor ever shorter.
+6. *The Probe goes out over IPv4 only; the Hello listener also joins
+   `ff02::c` when the host has an IPv6 route* (a host without one, as every
+   proof on this programme's Hyper-V-only interfaces, still gets a working
+   IPv4 probe). Sending a Probe to `ff02::c` per interface is not done: go2rtc
+   does neither, and it is listed in `ROADMAP.md` as not done.
+7. *What a discovery may do: list, never connect.* A found device is a
+   `DiscoveredDevice` the operator or `GET /api/onvif` reads; nothing here
+   opens a stream from one, because the answers are unauthenticated UDP
+   (`THREAT_MODEL.md`'s new row): anyone on the probed interfaces can claim
+   any `XAddrs`.
+8. *The Probe asks for no type; what is kept is an ONVIF device.* WS-Discovery
+   makes the `Types` of a Probe a conjunction. The first draft sent
+   `dn:NetworkVideoTransmitter tds:Device` and the real client proved it
+   wrong: Home Assistant's `WSDiscovery` 2.1.2, publishing a service that
+   advertises the first type only, answered it with an empty `ProbeMatches`
+   (measured 2026-12-13, WSL1 on this PC's Hyper-V interface), and the same
+   draft declared no `xmlns:tds` for the second type. go2rtc 1.9.15 sends
+   an empty `d:Types` (read in `pkg/onvif/helpers.go`), as does Home
+   Assistant's own search. oxrtc sends none too (a `ProbeSpec::types` is still
+   there for a caller that wants a conjunction, and every prefix a type can use
+   is declared), and keeps an answer only when `onvif_only` (default true) finds
+   the type `NetworkVideoTransmitter` under any prefix (the prefix is the
+   device's choice: `WSDiscovery` invents a random one) or an
+   `onvif://www.onvif.org/` scope. go2rtc keeps any datagram whose text contains
+   the word `onvif`; a WS-Print device (`wsdp:Device`, no ONVIF scope) answering
+   the same empty Probe is therefore not listed as a camera.
+9. *Bounds* (shared with the collector and the fuzz harness): 1024 devices,
+   64 KiB a datagram, 64 `ProbeMatch`/`Hello` elements read per envelope, 16
+   tokens kept per `Types`/`Scopes`/`XAddrs` list.
+
+Changes if: `OVA4`'s typed WS-Discovery messages land and this crate's own
+bounded reader/writer (`message.rs`) is replaced by them; or an operator
+asks for a `wsd.interfaces`-style override before `OVC1`'s config section
+reaches this crate.
 
 ## D96 - Tapo/Vigi session layer: a strict unpad, and the default key only on the camera's own word (2026-12-08)
 
