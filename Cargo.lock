@@ -1786,6 +1786,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-client"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "oxrtc-core",
+ "oxrtc-net",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
@@ -1795,7 +1810,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
 ]
 

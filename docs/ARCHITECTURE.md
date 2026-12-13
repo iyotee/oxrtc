@@ -375,7 +375,7 @@ background TEARDOWN, so no plain socket is ever opened to a camera named
 media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
-`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source (`crates/rtsp-client/src/jitter.rs`: the RFC 3550 interarrival jitter of each set-up stream, the mean of them, over TCP as over UDP). `crates/rtsp-client/src/options.rs`
 reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
 file's `rtsp.client.transport` is the default) without any I/O, and refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
@@ -462,6 +462,29 @@ timeline, not from when the last packet left. A first frame the reader's queue
 drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
+
+**ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
+in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
+services: `SoapTransport` reuses one connection per device, sends one
+envelope at a time (`http.rs`), and bounds a device the way a hostile peer
+is bounded elsewhere in oxrtc rather than a well-behaved one that merely
+failed - a connect is given `CONNECT_TIMEOUT` (5 s), a whole exchange
+`TOTAL_TIMEOUT` (15 s: go2rtc's `pkg/onvif/client.go` sets its `http.Client`
+timeout to `time.Second * 5000`, which lets a stalling device hold a source
+for 83 minutes), an answer is read only up to `MAX_BODY_BYTES` (1 MiB), and
+at most `MAX_IN_FLIGHT` (4) callers are admitted per device at a time, a
+later one told the device is busy rather than queued without bound. Exactly
+one redirect is ever followed: a same-host upgrade from `http` to `https`;
+a redirect to another host, or a second redirect of any kind, is refused as
+a hostile answer, not retried. The authentication ladder
+(`GetSystemDateAndTime`, WS-Security `PasswordDigest`, HTTP Digest/Basic,
+`PasswordText`) and service discovery (`GetServices`/`GetCapabilities`, the
+XAddr host-rewrite for a camera behind NAT) are not in this crate yet: they
+need the typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not
+landed (`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
+protocol crate, even where the connection glue duplicates a few lines of
+theirs.
 
 ## WebRTC: the paths to a viewer
 
@@ -1131,7 +1154,8 @@ is not retried), a reader's error ends the source after the units it made. With
 finite file served over HTTP plays at its own speed; a live source is never
 delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 `PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
-peak held, the format) are what `GET /api/streams` reports.
+peak held, the format) are what `GET /api/streams` will report: no source runs
+the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
 | File | What |
 |---|---|
@@ -1216,7 +1240,9 @@ PES in progress, is counted and told as a `Discontinuity` on each followed
 stream; transport errors dropped; null packets skipped; the PAT with several
 programs (program 0, the network, is never one) and every PMT, over several
 packets, CRC checked, `current_next` honoured, versions followed (`select`:
-`Selection::First` or `Number(n)`, `programs()` lists them all); a PES put
+`Selection::First` or `Number(n)`, `programs()` lists them all; First is the
+first listed program, or the first listed one whose PMT has been read when
+the first one's has not come in 32 PAT sections, kept once chosen); a PES put
 back together from the packet with the start flag: closed at the next start when
 it declared no length, as soon as its declared length is reached otherwise
 (given once the next packet shows the alignment held, so that a byte lost in
