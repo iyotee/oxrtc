@@ -1885,6 +1885,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-tplink"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "http-auth",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-net",
+ "proptest",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [

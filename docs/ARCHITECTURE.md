@@ -87,6 +87,14 @@ and RTMP" below).
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
 
+`crates/tplink` (`oxrtc-tplink`, F28 tpl1) is a ninth: the Tapo and Vigi
+session layer (Digest, the Key-Exchange header's AES-128-CBC key and IV, a
+bounded multipart-with-headers reader for the device's parts), on `oxrtc-core`
+and `oxrtc-net` alone, no dependency on MPEG-TS or the ingest registry. It is
+not yet an ingress crate: tpl2 registers `tapo://` and `vigi://` as
+`SourceFactory`s over an incremental MPEG-TS demuxer (C-TS) and wires it into
+the shape above ("Tapo and Vigi" below).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
@@ -1499,6 +1507,33 @@ bound local address alone does not guarantee on every system — is new.
 unauthenticated UDP (`THREAT_MODEL.md`): a `DiscoveredDevice` is read text
 for the operator or `GET /api/onvif` (`OVB4`, not yet wired), and nothing in
 this crate opens a stream, a socket or a request from one.
+
+## Tapo and Vigi (`crates/tplink`, F28 tpl1)
+
+A library, not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
+into `apps/oxrtc`). One raw TCP connection per session (`oxrtc_net::connect`;
+no hyper, the wire is one request-response pair at a time), written and read
+by hand:
+
+| Module | What it holds |
+|---|---|
+| `config` | A session's typed configuration: host, port, brand (Tapo/Vigi), credentials, channel, subtype, device id, timeout |
+| `digest` | The admin-account password a camera's challenge selects (the cloud-password MD5/SHA-256 hash, Vigi's XOR-table password encoding), and the CVE-2022-37255 unprovisioned-camera default key |
+| `aes_cbc` | AES-128-CBC over the `aes` crate's block cipher, by hand (the IV restored before every part); a strict PKCS7 unpad that refuses a pad of `0`, over the block size, or over the plaintext's own length - go2rtc's own decrypter indexes the last byte unchecked |
+| `headers` | A bounded `key: value` header-block parser, shared below |
+| `head` | A bounded HTTP/1.1 response head reader: status line and headers, no body |
+| `multipart` | A bounded multipart-with-headers reader for the device's stream parts (256 KiB a part, 8 KiB headers, 16 header lines, 4 parts buffered) |
+| `request` | The JSON session request this crate sends (`preview`/`channels`/`resolutions`), and the `session_id` read back without a JSON parser |
+| `session` | Dials, authenticates (Digest, `www-authenticate`'s `encrypt_type` choosing MD5 or SHA-256), derives the key/IV from the `Key-Exchange` header, and lets a caller open the preview stream and read decrypted parts |
+| `fuzzing` | The harness of `multipart` and `aes_cbc` for `fuzz/fuzz_targets/tapo_stream.rs` and its proptest twin |
+
+Proven against a hand-written mock of a camera's wire side
+(`session_tests.rs`: the challenge, the 200 answer, decrypted parts),
+exercising the real key/IV derivation and the real Digest exchange over a
+real `TcpListener`. Not yet proven against the Rust fake camera tpl1's own
+plan asks for (`src/fake/`, feature `fake`) or against go2rtc 1.9.15's own
+client reading it (`tests/go2rtc_oracle.rs`): neither is built yet, and
+`docs/ROADMAP.md` F28/tpl1 says so.
 
 ## Processes
 
