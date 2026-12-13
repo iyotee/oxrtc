@@ -58,6 +58,7 @@ python -m unittest discover -s bench/tests
 | `cams/media.py` | builds each camera profile's media once (cached in `bench/media/`, git-ignored): `testsrc2` with the 12-bit frame code, a flash and a beep each second, main **and** substream in one Matroska file, exactly 4096 frames so a loop does not break the code |
 | `cams/publisher.py` | the camera server (a go2rtc of its own on free ports, distinct from the server under test) and ONE FFmpeg per camera pushing main + substream from one demuxer (`-c copy`, real-time, looping); `calibrate()` reads the emitter's clock off the camera server |
 | `cams/ingest.py` | cameras that publish INTO the server under test (`ingest:`): one FFmpeg a camera, the same demuxer feeding the camera server (the emitter's clock) and, `-c copy`, each of the camera's publications; started once the server is healthy, started again when it ends (counted), stopped by its own handle |
+| `whip_keys.py`, `whip_run.py`, `cams/whip_capture.py`, `clients/whip_publisher.mjs`, `whip_hooks.js`, `whip_browser.py` | cameras that a BROWSER publishes by WHIP (PW1-PW4): the keys `client`, `codec`, `bitrate_kbps`, `fault` of an `ingest:` group with `protocol: whip`; the fake camera and microphone files a headless Edge shows (the camera's own picture and its beep, decoded to Y4M: 5.7 GB, cached in `bench/media/`); the Edge that holds the group's publishers and the three files it talks to the run through; what it measured and the emitter's clock read off its own screen; the run's start and finish of it (see "Browser publishers (WHIP)") |
 | `ingest_keys.py`, `ingest_run.py`, `ingest_rows.py` | the keys `ingest`, `rtmp`, `flv`, `push` and their bounds; a run's publishers, the wait for each publication at the server's output and its RTMP and HTTP-FLV readers; their rows in the tables (see "Publication and RTMP") |
 | `record_keys.py` | the keys `record`, `playback` and their bounds (see "Recording and playback") |
 | `servers/ffmpeg_seg.py` | the `go2rtc_ffmpeg` contender: go2rtc's own RTSP output recorded by an FFmpeg segment muxer, as a go2rtc user records (go2rtc has no recorder of its own) |
@@ -122,6 +123,11 @@ python -m unittest discover -s bench/tests
 | O02 | ready | resident memory of an idle server with 0, 10 and 100 configured streams |
 | O03 | ready | a thousand RTSP readers of one stream: CPU, RSS, pictures delivered in one window for all readers, packets lost, readers that could not play |
 | X01 | ready | misbehaving clients (stress rows, outside the D29 count): 2000 idle connections and 200 slow requests on each listener, 1 MiB requests (HTTP header, RTSP DESCRIBE and SETUP, WHEP offer, WebSocket message), 60 s bursts of valid WHEP offers and RTSP PLAYs, each with a normal viewer (headless Edge WHEP + an RTSP reader) that must still be served; the server tree's RSS, CPU, handles and threads before, during and after. The attacker is `clients/hostile.py` (127.0.0.2 and up, loopback only, every count, size, rate and time capped). oxrtc runs at its default limits for it (`options: default_limits`) |
+| PW1 | ready | **a browser camera by WHIP**: one headless Edge publishes the camera's file (1280x720, 25 a second, a keyframe a second, Opus) to the server's own WHIP address, H.264 pinned and held to 2500 kbit/s, one WHEP viewer: connect time (POST to connected), first frame, glass-to-glass latency read against the publisher's own screen, the rate the browser actually sent, the server tree's CPU and RSS (and per publisher) |
+| PW2 | ready | ten browser cameras (one Edge, ten connections), ten WebRTC viewers, ten RTSP readers: B04's method with the cameras publishing |
+| PW3 | ready | the publisher leaves for 10 s (its session DELETEd and closed) and returns on the same stream: from its new POST to the viewer's next NEW picture (R01's method; the viewer reconnects as openIVR's does) |
+| PW4 | ready | the browser as a camera through each server's OWN publish page (go2rtc `webrtc.html?dst=`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned: connect time from the page's own offer, first frame, latency, CPU. A contender with no such page has no run, said in the session |
+| PW4U | ready | PW4 with the codec left to the browser and the page: what each server answers (Edge sends VP8 to a server that follows the offer's order, AV1 from MediaMTX's page) |
 
 ## Publication and RTMP
 
@@ -158,6 +164,75 @@ flv:                         # the same over GET /api/stream.flv
   whose `rtmp` is the pull source and lands apart from the server.
 - `push:` (the server pushes to a sink) is validated and not driven yet: a
   scenario that has it is skipped for every contender.
+
+## Browser publishers (WHIP)
+
+A camera that a browser publishes is an `ingest:` group with `protocol: whip` (keys in `whip_keys.py`): it takes the
+road RTMP's cameras take - an empty stream on every contender (go2rtc `camera_N:`, MediaMTX's `all_others`, oxrtc's
+D80), the same WHEP viewers and RTSP readers by the same names, the same rows - and `ingest_rows.py` adds the WHIP
+ones (connect time, the answer's time, the rate sent, the tree's CPU and RSS per publisher, the recovery after a
+leave).
+
+```yaml
+ingest:
+  - {protocol: whip, client: edge, codec: h264, bitrate_kbps: 2500, cameras: all, audio: opus,
+     fault: {at_s: 20, down_s: 10, delete: true}}      # fault: the publisher leaves and returns (client edge only)
+```
+
+- **`client: edge`** (default): one headless Edge a group (`clients/whip_publisher.mjs`, Playwright from openIVR's
+  `node_modules` as the WHEP probe's). The camera and the microphone are files (`--use-file-for-fake-video-capture`,
+  `--use-file-for-fake-audio-capture`; `cams/whip_capture.py`): the profile's own main stream decoded to Y4M, so
+  the 12-bit frame code, the flash and the beep are the synthetic cameras' (the audio file is one second, looped). One
+  `getUserMedia` serves the group, so every publisher shows the same picture at the same instant. The Edge posts its
+  offer to the contender's WHIP address (`server.publish_url`: go2rtc `/api/webrtc?dst=<stream>`, MediaMTX
+  `/<stream>/whip`, oxrtc go2rtc's), once ICE gathering is done (non-trickle, as the WHEP probe's), and holds the session
+  until the run ends (DELETE of its resource then). The flags the Edge needs, measured: `--allow-loopback-in-peer-connection`
+  and `--disable-features=WebRtcHideLocalIpsWithMdns`, or a server on 127.0.0.1 stays "connecting".
+- **`client: page`**: the contender's own publish page, opened in the same Edge and driven as a person would
+  (`server.publish_page`): go2rtc's `webrtc.html?dst=<stream>&media=camera+microphone` starts by itself; MediaMTX's
+  `/<stream>/publish` has its devices, its codec list (H264 chosen when the group pins it), its bitrate, frame rate and
+  size filled in and its button pressed. A contender with no page has no run (`whip-page`; oxrtc is asked: its
+  `/webrtc.html` must read `dst`).
+- **`client: ffmpeg`**: FFmpeg's `-f whip` through the camera's own FFmpeg, as RTMP's cameras are published (the
+  same demuxer feeds the camera server, so the emitter's clock is read there). It needs a build with the muxer,
+  named by `OXRTC_FFMPEG_WHIP` (this machine's FFmpeg 8.0.1 has none; WHIPQ2 installs one): without it the
+  scenario has no run on any contender, and says why. Its sound is made Opus at 48 kHz in two channels, the
+  muxer's. Not run yet.
+- **Equal bits.** `whip_hooks.js` sets the codec preference to H.264 before an offer is made (`codec: h264`) and holds
+  the video sender to `bitrate_kbps` once the answer is applied: one ceiling for every contender. A browser's
+  encoder also follows the bandwidth the server lets it estimate (transport-wide feedback, REMB), so what it
+  ACTUALLY sent is recorded each second (`whip.publishers.camN.video`: codec, picture size, rate, pictures a second,
+  encoder, why it was held back, keyframe requests) and is a row (information). Measured in the smoke runs: the
+  same Edge sent 30 kbit/s at 320x180, 300 kbit/s at 480 px and 1500 kbit/s at 1280x720 to go2rtc (which gives no
+  feedback to speak of) and 1700-1990 kbit/s to MediaMTX, with OpenH264 for some of ten publishers and the D3D12
+  hardware encoder for others. So the tree's CPU and RSS per publisher are judged as the transcode rows are
+  (`equal_bits.left_out_of`, used by `ingest_rows.unequal_publishers`): a run whose publishers sent under 80 % of
+  what the contenders' medians reached (at most `bitrate_kbps`), or over 125 % of `bitrate_kbps`, or nothing that was read, is left out of the CPU rows and the row says which
+  runs and why; the rate row stays whole.
+- **The emitter's clock** is the publisher's own screen. A browser's camera is not on the camera server, so L01's way
+  of reading the clock does not exist: the hooks keep a clone of the camera track in a hidden `<video>` and read
+  the frame code of every picture it presents with the wall clock (`whip_browser.emitter_clock`: the smallest
+  bound of `wall - n x frame`, as `cams/publisher.calibrate` does). The browser's screen is a frame or two
+  behind its camera, the same for every contender: a latency read this way is short by that, never different
+  between servers. Viewers' pictures are read in another browser on the same wall clock (`clock_skew_ms`).
+- **Connect time** is from the POST of the offer to the connection (the bench's own page) or from the page's own
+  `setLocalDescription` (a contender's page: it posts when it likes). The browser's own start-up (its camera, 1 to 3 s)
+  is outside it. Because go2rtc registers `/api/webrtc` only when its WebRTC listener opens, seconds after its
+  API answers on a busy machine, the run waits for `server.publish_ready()` (go2rtc: its WebRTC port accepts a
+  TCP connection) before the browser starts: a 404 "page not found" is what the first POST gets otherwise.
+- **The three files** (`clients/whip_browser.py`): `status.json` (written by the browser: publishers connected and
+  failed, each one's POST and connection times), `go.json` (the run writes the measured window's start: a fault's
+  `at_s` counts from it), `stop` (the run writes it at the end: the browser DELETEs its sessions, closes and writes
+  `out.json`). No signal crosses a Windows process boundary. The run reads `out.json` after the server's samples
+  stop, so the browser's ending is not the server's load.
+- A fault (PW3): the publisher's session is DELETEd (`delete: true`) and closed `at_s` seconds into the window, the
+  browser stays away `down_s` seconds, and posts a new offer to the same stream (up to ten tries, a second apart:
+  a publisher retries). `delete: false` leaves the DELETE out: the old session is still there when the new one
+  arrives, a takeover. The recovery row is from that new POST to the viewer's next NEW picture (`run.recovery_ms`),
+  of the viewer of that camera only.
+- Not done here, and said: the Edge's own CPU is not in any figure (a separate process), FFmpeg's WHIP muxer
+  (above), OBS and GStreamer (WHIPQ2), Safari and a phone. The smoke runs of 2026-12-13 were made on a machine at
+  100 % CPU from other builds: connect times of 5 to 36 s and a session that dropped once are that load, never figures.
 
 ## Recording and playback
 
