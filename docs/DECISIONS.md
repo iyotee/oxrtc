@@ -5289,6 +5289,27 @@ equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is a
 RTSP reader, since MediaMTX has no preload API (the reader costs it a real
 consumer, as the report has always said). Both modes of oxrtc run against it.
 
+**9. A run that began on a saturated machine gives no figure (review of this
+entry, 2026-12-13).** The sessions that carry rules 1 to 8 ran while the other
+lanes compiled: the quiet-machine hook's acquire timed out after 30 minutes behind
+their cargo commands ("a hook that fails is printed and the run goes on unlocked",
+`quiet.py`) and the run went on. The run file keeps what the machine was doing
+just before it (`background.machine_cpu_pct`); bench round 2 had no run begin above
+60 % in its 348 runs, these sessions had ten at 90 or more (RC5 default's go2rtc r4,
+MediaMTX r6 and oxrtc r6, RC4's MediaMTX r6, B07's go2rtc r1, MediaMTX r2 and oxrtc
+r1, B07 live's go2rtc r5, MediaMTX r1 and oxrtc r2). A saturated start made MediaMTX's three RC5 recorders read
+0.0, 1.1 and 0.07 a second, which the reading by wall clock (rule 1) took at its
+word and averaged in (camera_2: 11.9 +/- 5.6), while oxrtc's r6, begun at 100 % as
+well, was an error and left out: one fault, two treatments. `work.run_error`, the
+one definition behind `tables.run_error`, now says "no figure" for any run whose
+background reading is 90 % or more, for every contender and every row, with the
+reading in the cell's reason (`SATURATED_PCT`). Over the regenerated sessions it moved
+four rows from tied to won for oxrtc (RC5 camera_2's first frame, RC5's first frame
+and server process CPU per delivered frame over all cameras, B07's FFmpeg children's
+RSS while every transcode runs) and one from won to tied (RC5's server tree RSS mean);
+no loss. The rows the bench publishes for a session remain those of its valid runs: a
+session that loses runs to this rule says so in its cells ("1 of 6 runs gave none").
+
 ## D67 - A stream's sources change in place, a source's own options (`#media`, `#header`, `#fingerprint`), and Home Assistant's mirrored camera (2026-12-01)
 
 Three things the pre-opening audit found go2rtc or MediaMTX doing and oxrtc not: a stream whose sources

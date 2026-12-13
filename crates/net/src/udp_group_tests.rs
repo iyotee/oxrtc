@@ -57,15 +57,19 @@ async fn a_multicast_group_is_joined_on_the_interface_of_an_address() {
 
 #[tokio::test]
 async fn the_default_interface_is_the_one_a_dial_to_the_group_uses() {
-    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
-    let (listener, _) = on_group(Interface::Default, None).await;
-    // The route picks one address of this host; where it is the interface the
-    // sender uses, the datagram arrives.
+    if multicast_interface().is_none() {
+        return skip("no multicast-capable interface");
+    }
+    let (mut listener, target) = on_group(Interface::Default, None).await;
     let joined: Vec<String> = listener.joined().to_vec();
     assert_eq!(joined.len(), 1, "{joined:?}");
     let table = host_interfaces().unwrap();
     assert!(table.iter().any(|e| e.ip.to_string() == joined[0]), "{joined:?} is an address of this host");
-    let _ = host;
+    // What the route picked is where a sender of this host leaves from: the
+    // datagram it sends from there arrives (the join was not merely accepted).
+    let routed: Ipv4Addr = joined[0].parse().unwrap();
+    multicast_sender(routed).send_to(b"routed", &SockAddr::from(target)).unwrap();
+    assert_eq!(next(&mut listener).await.0, b"routed");
 }
 
 #[tokio::test]
@@ -253,4 +257,31 @@ async fn a_link_local_address_is_bound_with_its_scope_and_read() {
     let target = SocketAddr::V6(SocketAddrV6::new(host, listener.local_addr().port(), 0, index));
     sender.send_to(b"link", &SockAddr::from(target)).unwrap();
     assert_eq!(next(&mut listener).await.0, b"link");
+}
+
+/// A datagram sent straight to the host at a group's port, not to the group:
+/// where the socket is bound to the group (Linux and the BSDs) it never comes;
+/// on Windows, which cannot bind a group, it does, and `source` is what keeps
+/// it out. The documents (D71, THREAT_MODEL) say both; this holds them to it.
+#[tokio::test]
+async fn a_datagram_sent_straight_to_the_host_reaches_a_group_listener_only_on_windows() {
+    let Some(host) = multicast_interface() else { return skip("no multicast-capable interface") };
+    let interface = Interface::Addr(IpAddr::V4(host));
+    let (mut open, target) = on_group(interface.clone(), None).await;
+    let straight = SocketAddr::new(IpAddr::V4(host), target.port());
+    sender_at(IpAddr::V4(host)).await.send_to(b"straight", straight).await.unwrap();
+    let got = timeout(Duration::from_millis(700), open.recv()).await;
+    if cfg!(windows) {
+        assert_eq!(got.expect("Windows gives it to the group's listener").unwrap().data, b"straight");
+    } else {
+        assert!(got.is_err(), "a socket bound to its group takes the group's datagrams alone");
+    }
+
+    // With a source other than the sender, it is dropped and counted there.
+    let wanted = Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 77)));
+    let (mut filtered, target) = on_group(interface, wanted).await;
+    let straight = SocketAddr::new(IpAddr::V4(host), target.port());
+    sender_at(IpAddr::V4(host)).await.send_to(b"straight", straight).await.unwrap();
+    assert!(timeout(Duration::from_millis(700), filtered.recv()).await.is_err(), "nothing is taken");
+    assert_eq!(filtered.stats().filtered, u64::from(cfg!(windows)), "{:?}", filtered.stats());
 }
