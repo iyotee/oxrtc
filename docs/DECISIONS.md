@@ -6427,7 +6427,11 @@ offset that matters (`crates/mpegts/tests/demux_ffmpeg.rs`).
 (a) `Selection::First` waited for the first listed program's PMT for ever: a
 capture of a multiplex that lacks that service's tables (a PAT listing programs
 1 and 2, the PMT of 2 only) gave nothing at all, where go2rtc (the last PAT
-entry) and MediaMTX (the first PMT read) both play program 2. First is now the
+entry) and MediaMTX (the first PMT read) both play the program that has one
+(measured on the binaries with `refs_strides.py`'s servers and readers: an
+FFmpeg 8.0.1 H.264 + AAC stream whose PAT is rewritten to list program 7, with
+no PMT anywhere, before program 1: both announce `video:h264` and `audio:aac`
+and MediaMTX serves 74 pictures in the window). First is now the
 first listed program, unless its PMT has not come in 32 PAT sections (3.2 s at
 a PAT every 100 ms, far over a PMT's repeat of at most 500 ms); then the
 first listed one whose PMT has been read, kept once chosen, so that a PMT
