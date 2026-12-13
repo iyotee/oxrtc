@@ -43,6 +43,17 @@ async fn streams(api: std::net::SocketAddr) -> serde_json::Value {
     Request::new("GET", "/api/streams").auth(API_USER, API_PASS).send(api).await.json()
 }
 
+/// A connection cut before an answer is "not yet" for a launch's wait, not a
+/// failure of the test that waits.
+#[tokio::test]
+async fn a_cut_connection_is_no_answer() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
+    assert!(Request::new("GET", "/api").try_send(addr).await.is_none());
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn with_no_flag_a_go2rtc_yaml_in_the_working_directory_is_run() {
     let dir = temp_dir("cli-default");

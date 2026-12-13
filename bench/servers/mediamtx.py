@@ -217,6 +217,20 @@ class Mediamtx(Server):
             paths["all_others"] = {}
         return paths
 
+    def _record_defaults(self) -> dict:
+        """`pathDefaults.record*` (F19B1): the run's `record:` applied to every path (mediamtx.yml's
+        own key names, held to by docs/COMPATIBILITY.md's "From MediaMTX" table)."""
+        rec = self.record
+        template = str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())
+        return {
+            "record": True,
+            "recordPath": template,
+            "recordFormat": rec["format"],
+            "recordPartDuration": f"{rec['part_ms']}ms",
+            "recordSegmentDuration": f"{rec['segment_s']}s",
+            "recordDeleteAfter": f"{rec['delete_after_s']}s",
+        }
+
     def config(self, wants: set[str]) -> dict:
         return {
             "logLevel": "info",
@@ -255,6 +269,9 @@ class Mediamtx(Server):
             "webrtcAdditionalHosts": ["127.0.0.1"],
             # No STUN, as for go2rtc: a public STUN server is not the server's speed.
             "webrtcICEServers2": [],
+            "playback": bool(self.record or self.playback),
+            **({"playbackAddress": f"127.0.0.1:{self.playback_port}"} if self.record or self.playback else {}),
+            **({"pathDefaults": self._record_defaults()} if self.record else {}),
             "paths": self.paths(wants),
         }
 

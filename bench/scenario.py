@@ -33,6 +33,11 @@ recording stream). `queries` are tried in order until one is not answered
 
     ingest, rtmp, flv, push               cameras that publish into the server under test, and RTMP and
                                           HTTP-FLV readers of it (ingest_keys.py says each)
+    record: {...}, playback: bool         recording turned on for the run, and the playback listener
+                                          (record_keys.py says each; REC1-REC5, S02, PLAN-F19-REC.md)
+    smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
+                                          published: left out of `--scenarios all` and of the published-ids
+                                          test (test_stats.py); run it by name to prove something, nothing more
 
 `cameras` in a group is `all` or a list of camera numbers (1-based).
 """
@@ -48,13 +53,14 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ingest_keys  # noqa: E402
+import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
 
 SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
-            *ingest_keys.KEYS}
+            "smoke_only", *ingest_keys.KEYS, *record_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
@@ -86,6 +92,12 @@ def load(scenario_id: str) -> dict:
 
 def all_ids() -> list[str]:
     return sorted(p.stem for p in SCENARIOS.glob("*.yaml"))
+
+
+def published_ids() -> list[str]:
+    """`all_ids()` minus the ones marked `smoke_only: true`: every id a session run with
+    `--scenarios all` measures, or docs/BENCHMARKS.md lists a row for."""
+    return sorted(sid for sid in all_ids() if not load(sid).get("smoke_only"))
 
 
 def profile(data: dict) -> Profile:
@@ -187,6 +199,9 @@ def validate(data: dict) -> None:
             raise ScenarioError(f"stall is {{keyframe_ms: 1..{MAX_STALL_MS}}}")
         if layout(data) != "plain" or data.get("faults"):
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
+    record_keys.validate(data, ScenarioError)
+    if "smoke_only" in data and not isinstance(data["smoke_only"], bool):
+        raise ScenarioError("smoke_only must be true or false")
     if layout(data) not in LAYOUTS:
         raise ScenarioError(f"layout must be one of {sorted(LAYOUTS)}")
     ids = real_ids(data)
@@ -234,3 +249,13 @@ def validate(data: dict) -> None:
 
 def wants(data: dict) -> set[str]:
     return {"copy"} | {g.get("want", "copy") for g in data.get("webrtc") or []}
+
+
+def record(data: dict) -> dict | None:
+    """The run's normalized `record:` settings, or None (record_keys.py)."""
+    return record_keys.record(data)
+
+
+def playback(data: dict) -> bool:
+    """Whether the playback listener is on for this run (record_keys.py)."""
+    return record_keys.playback(data)
