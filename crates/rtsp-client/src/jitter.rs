@@ -126,6 +126,26 @@ mod tests {
         assert_eq!(jitter.micros(), 0);
     }
 
+    proptest::proptest! {
+        /// Whatever a camera sends (any timestamps, any clock rate, any gaps),
+        /// the figure is finite and never above the discontinuity bound: J
+        /// moves a sixteenth of the way toward a difference of at most 5 s.
+        #[test]
+        fn any_packets_give_a_bounded_figure(
+            rate in 1_u32..=u32::MAX,
+            packets in proptest::collection::vec((0_u64..20_000, proptest::num::i64::ANY), 0..200),
+        ) {
+            let rate = NonZeroU32::new(rate).unwrap();
+            let mut jitter = Jitter::default();
+            let mut at = Instant::now();
+            for (gap_ms, timestamp) in packets {
+                at += Duration::from_millis(gap_ms);
+                jitter.packet(at, timestamp, rate);
+                proptest::prop_assert!(jitter.micros() <= 5_000_000, "{}", jitter.micros());
+            }
+        }
+    }
+
     #[test]
     fn an_extreme_timestamp_cannot_overflow_or_produce_a_nonsense_figure() {
         let mut jitter = Jitter::default();
