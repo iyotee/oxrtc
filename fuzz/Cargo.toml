@@ -31,6 +31,7 @@ oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
+oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -355,6 +356,13 @@ bench = false
 [[bin]]
 name = "recstore_mtxi"
 path = "fuzz_targets/recstore_mtxi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tapo_stream"
+path = "fuzz_targets/tapo_stream.rs"
 test = false
 doc = false
 bench = false

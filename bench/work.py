@@ -41,8 +41,18 @@ def oxrtc_mode(run: dict) -> str:
 
 # -- what was delivered -------------------------------------------------------------
 
+#: A run that began with the machine this busy (`background.machine_cpu_pct`, read just before it) measured the
+#: job that shared it, not the contenders. Bench round 2 had no run beginning above 60 %; the sessions of
+#: P1 BENCHFIX, whose quiet-machine acquire timed out behind other lanes' compilers, had eight above 90.
+SATURATED_PCT = 90.0
+
+
 def run_error(run: dict) -> str | None:
+    """Why a run gives no figure to any row (None: it does): it failed, or it began on a saturated machine."""
     if run.get("status") == "ok":
+        busy = (run.get("background") or {}).get("machine_cpu_pct")
+        if isinstance(busy, (int, float)) and busy >= SATURATED_PCT:
+            return f"the machine was saturated when the run began ({busy:g} % CPU: another job shared it)"
         return None
     return (run.get("error") or "the run failed").replace("\n", " ")[:160]
 

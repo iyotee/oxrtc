@@ -50,6 +50,7 @@ dated nightly is named on the command line.
 | `rtmp_chunks` | any bytes as an RTMP chunk stream under small bounds, whole and cut: the same messages and error, never more than the budget held nor a message over the cap, under 18 bytes left unread; and messages and chunk size changes made from the bytes, written and read back as they were; its proptest twins are `chunks_of_any_bytes`, `chunks_of_a_damaged_stream` and `chunks_written_are_read_back` | `oxrtc_rtmp::fuzzing::chunk_bytes` |
 | `recstore_name` | a template text, a stream name and a time from any bytes (D88): a template is refused or makes paths; a path made is under the root, each of its parts one the platform reads as itself, and is read back as the same stream and time; whatever is read from any path is a stream name; its proptest twins are `random_bytes_keep_the_name_invariants` and `plausible_templates_keep_the_name_invariants` | `oxrtc_recstore::fuzzing::recstore_name` |
 | `recstore_mtxi` | any bytes as the 52-byte `mtxi` box and as the start of a segment file (D88): a box read is written back as it was, one found is in the bytes, and a box written inside `moov/udta` is found; its proptest twins are `random_bytes_keep_the_box_invariants` and `box_trees_keep_the_box_invariants` | `oxrtc_recstore::fuzzing::recstore_mtxi` |
+| `tapo_stream` | a Tapo/Vigi camera's `--device-stream-boundary--` parts and their AES-128-CBC decrypt (F28 tpl1), cut at a chosen read size, drained as a real caller would: the reader's headers, part-body and buffered-parts bounds hold at any cut, and decrypt never grows the buffer it was given nor panics on a bad pad; its proptest twins are `random_streams`, `plausible_streams` and `fuzzer_entry` | `oxrtc_tplink::fuzzing::tapo_stream_bytes` |
 
 The harnesses live in the crates (`crates/rtsp-server/src/fuzzing.rs`,
 `crates/http-client/src/fuzzing.rs`, `crates/webrtc/src/fuzzing.rs`,
@@ -89,9 +90,9 @@ on Linux.
 
 The same harnesses run under proptest in `cargo test`
 (`crates/rtsp-server/src/fuzzing_tests.rs`, `crates/http-client/src/fuzzing_tests.rs`,
-`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/flv/src/fuzzing_tests.rs`, `crates/rtmp/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
+`crates/audio/src/fuzzing_tests.rs`, `crates/mp4/src/fuzzing_tests.rs`, `crates/mpegts/src/fuzzing_tests.rs`, `crates/rawfmt/src/fuzzing_tests.rs`, `crates/flv/src/fuzzing_tests.rs`, `crates/rtmp/src/fuzzing_tests.rs`, `crates/tplink/src/fuzzing_tests.rs`, `crates/webrtc/tests/offer_props.rs`), with generators close enough to valid
 input to get past the first check, and `fuzz_seeds_replay` passes every seed of
-the six `oxrtc-rtsp-server` targets and of `multipart` through its harness
+the six `oxrtc-rtsp-server` targets and of `multipart` and `tapo_stream` through its harness
 (`the_committed_seeds_pass` those of `mp4_reader` and `mp4_writer`, of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` in `oxrtc-mpegts` and of `raw_sniff` in `oxrtc-rawfmt`, which
 `write_seeds`, an ignored test of each of these crates, writes again; and of
 `amf_values` in `oxrtc-flv`, bytes captured from real peers). A longer run:
