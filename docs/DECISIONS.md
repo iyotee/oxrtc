@@ -6059,7 +6059,8 @@ MPEG-TS; a JPEG behind junk only as `FF D8 FF DB` within 4096 bytes.
    more), `probe` 1 s from the first byte, `stall` (10 s) while none has come
    and after the last frame. The pump holds one 64 KiB read and what its
    reader says it holds; counters (bytes, frames, resyncs, errors, skipped
-   bytes, clock jumps, peak held, the format) are `GET /api/streams`'s.
+   bytes, clock jumps, peak held, the format) are what `GET /api/streams` will
+   report once a source runs the pump (none does yet).
 5. *Pacing is a spec, not a guess:* `pacing` keeps media from running more
    than 1 s ahead of the wall clock, so a finite file served over HTTP plays
    at its own speed; a live source is never delayed. A clock that steps 10 s

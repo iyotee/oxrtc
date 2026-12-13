@@ -1112,7 +1112,8 @@ is not retried), a reader's error ends the source after the units it made. With
 finite file served over HTTP plays at its own speed; a live source is never
 delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 `PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
-peak held, the format) are what `GET /api/streams` reports.
+peak held, the format) are what `GET /api/streams` will report: no source runs
+the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
 | File | What |
 |---|---|
