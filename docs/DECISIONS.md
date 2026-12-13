@@ -6950,3 +6950,48 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D96 - Tapo/Vigi session layer: a strict unpad, and the default key only on the camera's own word (2026-12-08)
+
+F28 tpl1: `crates/tplink`, a library (Digest, the Key-Exchange header's
+AES-128-CBC key and IV, a bounded multipart reader), not yet a registered
+scheme.
+
+Read from go2rtc 1.9.15's source (`pkg/tapo/client.go`,
+`internal/tapo/tapo.go`), not yet measured against a running instance: tpl1's
+own proof (a Rust fake camera behind the `fake` feature, and
+`tests/go2rtc_oracle.rs` reading it with go2rtc's real client) is not built in
+this step, and is tracked open in `docs/ROADMAP.md` F28/tpl1.
+
+1. *A strict PKCS7 unpad.* go2rtc's `newDectypter` removes padding by reading
+   the last byte and slicing `plaintext[:n-padSize]` with no bound check on
+   `padSize`: a part whose last byte is, say, `200` reads 200 bytes before the
+   slice start, which panics once the part is shorter than that (Go's
+   `b[-N:]` form), or if the buffer happens to be long enough, silently keeps
+   bytes of an earlier part as "plaintext". `aes_cbc::decrypt_cbc` refuses a
+   pad byte of `0`, over the block size (16), or over the ciphertext's own
+   length, turning a short or corrupt part into a `Protocol` error for the
+   caller instead of a panic or a cross-part leak. Equal or better: a
+   malformed part can only end that one session, never crash it or hand the
+   caller bytes it did not write.
+2. *The CVE-2022-37255 default key, on the camera's own word only.* A camera
+   that was never provisioned answers the Key-Exchange header with
+   `username="none"` and accepts TP-Link's fixed default password instead of
+   a derived one (publicly disclosed, go2rtc follows it unconditionally
+   whenever the header is absent a username it recognises). `session::open`
+   takes this path only when the camera's own header names `"none"`
+   explicitly - never as a fallback for a header `between` could not parse -
+   and logs a warning each time (`tracing::warn!`), so a source silently
+   talking to an unprovisioned camera under its factory key is visible in the
+   log, where go2rtc is silent. Equal: both read the key off the same wire
+   signal; better: oxrtc says so.
+3. *No new crate for the admin-password derivation.* `http_auth` (already in
+   the graph via `oxrtc-http-client`) answers the Digest challenge itself;
+   `md-5`, `sha2` and `aes` (already direct edges of other crates) are the
+   only new direct edges of this crate, each used for exactly the hash or
+   cipher go2rtc's own wire expects, not a general-purpose crypto surface.
+
+Changes if: a Tapo, Vigi, Kasa or GoPro device becomes available to this
+programme (owner question, tpl7's "real device limit") and its behaviour
+disagrees with go2rtc's source as read here; or tpl2's go2rtc oracle finds
+this crate's own bytes do not interoperate with go2rtc's real client.
