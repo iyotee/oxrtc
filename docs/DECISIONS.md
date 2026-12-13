@@ -7162,3 +7162,50 @@ Changes if: a Tapo, Vigi, Kasa or GoPro device becomes available to this
 programme (owner question, tpl7's "real device limit") and its behaviour
 disagrees with go2rtc's source as read here; or tpl2's go2rtc oracle finds
 this crate's own bytes do not interoperate with go2rtc's real client.
+
+## D105 - WHIP publishers in the bench: an `ingest` protocol, a browser's own screen as the emitter's clock, and CPU rows judged at the rate sent (2026-12-13)
+
+F11 WHIPQ1: the publishing family PW (PW1-PW4, PW4U), written and smoke-tested against go2rtc 1.9.15 and MediaMTX
+1.21.3 before any oxrtc code exists to answer it. `bench/` only.
+
+Measured on both references with headless Edge 158 as the publisher (Windows, loopback, a machine other lanes kept at
+90-100 % CPU, so these are behaviours, never figures):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Address | `POST /api/webrtc?dst=<stream>` | `POST /<stream>/whip` |
+| Registered | only when its WebRTC listener opens, seconds after the API answers: the first POST gets `404 page not found` | at once; `OPTIONS` answers 204 |
+| Answer | `201`, `Location` relative, no ETag | `201`, `Location` an absolute path, `ETag`, `ID`, `Accept-Patch` |
+| `DELETE` of the resource | `200`, the stream is free | accepted |
+| Stream before the first picture | RTSP `DESCRIBE` answers `streams: unknown error` until the first RTP arrives (the first keyframe came 4.3 s after the POST) | the path is online with the tracks that sent a packet in `webrtcTrackGatherTimeout` (2 s): ten publishers on a busy machine gave `1 track (Opus)`, no picture, for the RTSP readers |
+| What Edge was left sending | 30 kbit/s at 320x180, 300-440 kbit/s at 480 px, 1500-2100 kbit/s at 960-1280 px, from one run to the next, OpenH264 for some of ten publishers and the D3D12 encoder for others | 1700-2000 kbit/s at 640-960 px, the D3D12 encoder |
+| Its own page | `webrtc.html?dst=<stream>&media=camera+microphone` starts by itself | `/<stream>/publish`: a device list, `#video-codec`, bitrate, frame rate and size to fill, a button; it opens a connection that never offers before the one that does |
+| Its page with the codec left to the browser (PW4U) | H.264 (the page's list puts it first) | Edge 158 chose AV1, software libaom at 1280 px, 1200 kbit/s: a reader of that stream needs AV1 |
+| A publisher that leaves 10 s and returns | the viewer's WebRTC session stayed up without a picture: no recovery in the run (one loaded run) | the WebRTC viewer was closed and reconnected five times, 38.8 s on that machine |
+
+**Decision.**
+
+1. *A browser that publishes is an `ingest:` group with `protocol: whip`*, not the `whip:` key and `layout: publish`
+   the plan sketched. The road RTMP's cameras take (an empty stream on each contender, WHEP viewers and RTSP readers
+   by the same names, `ingest_rows.py`) is the one these cameras need; a second layout would have copied it. The keys
+   are `client` (`edge`, `page`, `ffmpeg`), `codec` (`h264`, `any`), `bitrate_kbps` and `fault`.
+2. *The camera is a file.* `--use-file-for-fake-video-capture` reads the profile's own main stream decoded to Y4M
+   (5.7 GB for 4096 frames at 1280x720, built once, git-ignored), so the 12-bit frame code and the beep are the
+   synthetic cameras'. The emitter's clock is read on the publisher's own screen (a hidden `<video>` of a clone of the
+   track, read with `requestVideoFrameCallback`) and calibrated as the camera server's is. It is a frame or two behind
+   the camera, the same for every contender, so latency rows compare and do not claim an absolute figure.
+3. *A rate is held, not equal.* `setCodecPreferences` pins H.264 and the sender is capped at `bitrate_kbps`, but a
+   browser sends what the server's feedback lets it estimate, and the references differ (table). What was sent is
+   recorded each second and is a row; the tree's CPU and RSS per publisher are judged with `equal_bits`' rule (a run
+   under 80 % of what the contenders reached or over 125 % of the ask is left out and named), so a server is never
+   given a cheaper row for having starved its publisher. The unpinned run (PW4U) keeps the rate row beside every other.
+4. *A publisher's absence is an event of its camera.* PW3's `fault: {at_s, down_s, delete}` is orchestrated in the
+   browser from the run's `t0`, recorded as a camera event `{cameras, down_wall_ms, up_wall_ms, publisher: true}`, and
+   a viewer's recovery reads the events of its own camera only (it read every event before).
+5. *No run is not a loss.* A contender without a WHIP address or page (oxrtc, until WHIPE2/WHIPW2) has no run, with the
+   reason (`whip-ingest`, `whip-page`); `client: ffmpeg` has none without `OXRTC_FFMPEG_WHIP` (WHIPQ2). A reference that
+   gave no picture is an error row with its cause, never a verdict for the other.
+
+Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both references (it then carries PW1-PW3's
+CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
+unreadable on a quiet machine.

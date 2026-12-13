@@ -43,6 +43,7 @@ import ingest_run  # noqa: E402
 import real  # noqa: E402
 import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
+import whip_run  # noqa: E402
 from cams import media  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
 from cams.stall_proxy import StallProxy  # noqa: E402
@@ -124,6 +125,8 @@ class Run:
         self._stall: StallProxy | None = None
         #: The cameras that publish into the server under test (ingest_run.Feed), and that server.
         self._feeds: dict[int, ingest_run.Feed] = {}
+        #: The Edge a group of browser publishers lives in (whip_run.py), one a group.
+        self.browsers: list = []
         self._server = None
         self.events: list[dict] = []
         self._e0: dict[str, float | None] = {}
@@ -209,7 +212,8 @@ class Run:
                                      channel=os.environ.get("OXRTC_BROWSER_CHANNEL", "msedge")).start()
             faults = threading.Thread(target=self._faults, args=(t0, cam_server, media_path), daemon=True)
             faults.start()
-            raw = probe.wait() if probe else {}
+            whip_run.go(self.browsers, t0 * 1000)
+            raw = probe.wait(grace=150 if self.browsers else 60) if probe else {}
             if not probe:
                 time.sleep(max(0.0, self.duration - (time.time() - t0)))
             self._halt.set()
@@ -222,6 +226,7 @@ class Run:
             record["preloads"] = [p.stop() for p in preloads]
             record["samples"] = sampler.stop()
             sampler = None
+            whip_run.finish(self, record)  # after the samples: its browser's ending is not the server's load
             if durability_sampler is not None:
                 record["record_durability"] = durability_sampler.stop()
                 durability_sampler = None
@@ -294,6 +299,8 @@ class Run:
         out: dict = {}
         threads = []
         for cam in self._decoded_cameras()[:8]:  # bounded: latency is read on a few cameras
+            if cam in self._feeds and self._feeds[cam].browser:
+                continue  # a browser's camera is not on the camera server: whip_run.finish reads its clock
             main, sub = stream_names(cam)
 
             def job(cam=cam, sub=sub):
@@ -376,8 +383,10 @@ class Run:
 
     def _recovery(self, viewer: dict) -> list[float | None]:
         frames = viewer.get("frames") or []
+        camera = int((viewer.get("label") or "cam0").split("-")[0][3:] or 0)
+        # a viewer reads the outages of ITS camera (a publisher that leaves is one camera's)
         return [recovery_ms(frames, event["down_wall_ms"], event["up_wall_ms"])
-                for event in self.events if "up_wall_ms" in event]
+                for event in self.events if "up_wall_ms" in event and camera in (event.get("cameras") or [camera])]
 
 
 #: Codes presented this long before the outage are the frozen picture's: a

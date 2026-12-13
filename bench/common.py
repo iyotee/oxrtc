@@ -27,6 +27,9 @@ RESULTS = BENCH / "results"
 
 DEFAULT_BINARIES = {
     "ffmpeg": ("OXRTC_FFMPEG", "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe"),
+    # A build with the `whip` muxer (WHIPQ2); this machine's FFmpeg has none. Named by the environment only:
+    # never searched for on PATH, never a default path.
+    "ffmpeg_whip": ("OXRTC_FFMPEG_WHIP", "ffmpeg-whip-is-not-installed"),
     "ffprobe": ("OXRTC_FFPROBE", "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe"),
     "go2rtc": ("OXRTC_GO2RTC", str(REPO.parent / "bench-bin" / "go2rtc-1.9.15" / ("go2rtc.exe" if os.name == "nt" else "go2rtc"))),
     "oxrtc": ("OXRTC_BIN", str(REPO / "target" / "release" / ("oxrtc.exe" if os.name == "nt" else "oxrtc"))),
