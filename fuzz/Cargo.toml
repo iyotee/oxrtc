@@ -33,6 +33,7 @@ oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
+oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
 # so the fuzzers exercise the code that ships.
@@ -363,6 +364,13 @@ bench = false
 [[bin]]
 name = "tapo_stream"
 path = "fuzz_targets/tapo_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsd_datagram"
+path = "fuzz_targets/wsd_datagram.rs"
 test = false
 doc = false
 bench = false
