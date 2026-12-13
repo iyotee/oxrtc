@@ -6958,10 +6958,10 @@ AES-128-CBC key and IV, a bounded multipart reader), not yet a registered
 scheme.
 
 Read from go2rtc 1.9.15's source (`pkg/tapo/client.go`,
-`internal/tapo/tapo.go`), not yet measured against a running instance: tpl1's
-own proof (a Rust fake camera behind the `fake` feature, and
-`tests/go2rtc_oracle.rs` reading it with go2rtc's real client) is not built in
-this step, and is tracked open in `docs/ROADMAP.md` F28/tpl1.
+`internal/tapo/tapo.go`) and measured on its binary: `tests/go2rtc_oracle.rs`
+runs it as a client of the Rust fake camera (`src/fake/`, feature `fake`).
+MediaMTX 1.21.3 has no Tapo or Vigi source at all: no verdict, the cause
+stated.
 
 1. *A strict PKCS7 unpad.* go2rtc's `newDectypter` removes padding by reading
    the last byte and slicing `plaintext[:n-padSize]` with no bound check on
@@ -6971,9 +6971,16 @@ this step, and is tracked open in `docs/ROADMAP.md` F28/tpl1.
    bytes of an earlier part as "plaintext". `aes_cbc::decrypt_cbc` refuses a
    pad byte of `0`, over the block size (16), or over the ciphertext's own
    length, turning a short or corrupt part into a `Protocol` error for the
-   caller instead of a panic or a cross-part leak. Equal or better: a
-   malformed part can only end that one session, never crash it or hand the
-   caller bytes it did not write.
+   caller instead of a panic or a cross-part leak. Measured on go2rtc
+   1.9.15 (oracle test `a_bad_pad_is_a_protocol_error_here_and_what_it_is_to_go2rtc_is_logged`):
+   the fake sent it a 112-byte part whose last plaintext byte was 255, and
+   go2rtc died with a Go panic (slice bounds out of range in `newDectypter`'s
+   decrypt, goroutine of `streams.(*Producer).worker`), exit status 2: the
+   whole gateway and every other stream with it, from one malformed part (or
+   one hostile device on the camera's port). oxrtc's session returns a
+   `Protocol` error for that part and the supervisor retries. Equal or better:
+   a malformed part can only end that one session, never crash the process or
+   hand the caller bytes it did not write.
 2. *The CVE-2022-37255 default key, on the camera's own word only.* A camera
    that was never provisioned answers the Key-Exchange header with
    `username="none"` and accepts TP-Link's fixed default password instead of

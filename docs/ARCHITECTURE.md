@@ -1478,7 +1478,7 @@ destination for the same stream twice is one push; a destination is a
 
 ## Tapo and Vigi (`crates/tplink`, F28 tpl1)
 
-A library, not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
+A library (plus its fake camera), not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
 into `apps/oxrtc`). One raw TCP connection per session (`oxrtc_net::connect`;
 no hyper, the wire is one request-response pair at a time), written and read
 by hand:
@@ -1494,14 +1494,20 @@ by hand:
 | `request` | The JSON session request this crate sends (`preview`/`channels`/`resolutions`), and the `session_id` read back without a JSON parser |
 | `session` | Dials, authenticates (Digest, `www-authenticate`'s `encrypt_type` choosing MD5 or SHA-256), derives the key/IV from the `Key-Exchange` header, and lets a caller open the preview stream and read decrypted parts |
 | `fuzzing` | The harness of `multipart` and `aes_cbc` for `fuzz/fuzz_targets/tapo_stream.rs` and its proptest twin |
+| `fake` | A Tapo/Vigi camera in Rust (feature `fake`, and this crate's own tests; never in a server build): Digest (the challenge with `opaque` and `encrypt_type`, the answer checked from the RFC), the `Key-Exchange` header, the client's JSON part, and the parts of a canned MPEG-TS encrypted under the exchange's key, in Go's four-dash multipart framing; it can refuse, go unprovisioned (`username="none"`), write a chosen padding byte or close after N parts |
 
-Proven against a hand-written mock of a camera's wire side
-(`session_tests.rs`: the challenge, the 200 answer, decrypted parts),
-exercising the real key/IV derivation and the real Digest exchange over a
-real `TcpListener`. Not yet proven against the Rust fake camera tpl1's own
-plan asks for (`src/fake/`, feature `fake`) or against go2rtc 1.9.15's own
-client reading it (`tests/go2rtc_oracle.rs`): neither is built yet, and
-`docs/ROADMAP.md` F28/tpl1 says so.
+Proven two ways. `session_tests.rs` plays a camera's wire side by hand over a
+real `TcpListener` (the challenge, the 200 answer, decrypted parts, the error
+classes). `tests/go2rtc_oracle.rs` runs the Rust fake camera against a client
+written for real cameras: go2rtc 1.9.15 dials `tapo://` (cloud password MD5 and
+SHA-256, `admin:<HASH>`, the unprovisioned default key, `?channel=`,
+`?subtype=`, `?deviceId=`) and `vigi://` sources on it and FFmpeg reads what
+go2rtc serves over RTSP (H.264 320x240, 30 frames decoded); then this crate's
+session reads the same fake in every form and gets the canned MPEG-TS back byte
+for byte. The oracle found nothing wrong in the session's wire; it measured
+what go2rtc does with a bad pad (D96). The only camera-side facts not proven
+against a real device are the ones no device was available for (the ROADMAP's
+"real device limit").
 
 ## Processes
 

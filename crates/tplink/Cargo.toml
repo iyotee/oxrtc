@@ -11,6 +11,9 @@ repository.workspace = true
 # Exposes the `fuzzing` harness to the cargo-fuzz target in `fuzz/`. Never
 # enabled by a build of the server.
 fuzzing = []
+# A Tapo/Vigi camera in Rust (`oxrtc_tplink::fake`), for the oracle test and
+# for the scheme built on this crate. Never enabled by a build of the server.
+fake = ["tokio/rt"]
 
 [dependencies]
 oxrtc-core.workspace = true
@@ -34,7 +37,9 @@ aes = "0.9"
 http-auth = "0.1.10"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util"] }
+# This crate with its own `fake` feature: what `tests/go2rtc_oracle.rs` builds on.
+oxrtc-tplink = { path = ".", features = ["fake"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "process"] }
 proptest.workspace = true
 
 [lints]
