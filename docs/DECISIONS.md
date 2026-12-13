@@ -6885,3 +6885,65 @@ the one before.
 
 Changes if: a camera or service needs RTMPE, or one is found that does not read
 a compressed header.
+
+## D88 - Recordings on disk are MediaMTX's, and a stream name is escaped only where the file system would read it as something else (2026-12-08)
+
+**Decided.** oxrtc's recordings use MediaMTX's on-disk contract, so that each
+server reads the other's tree and an operator can move either way without
+converting: the `recordPath` template (`%path %Y %m %d %H %M %S %f %z %s`,
+MediaMTX's default and its rules) and the 52-byte `moov/udta/mtxi` box that
+says which run a segment belongs to and its number in it. `oxrtc-recstore`
+holds both, and the walk of a recording tree.
+
+**What the others do, measured.** go2rtc 1.9.15 records nothing (F19's plan,
+grep of its sources). MediaMTX 1.21.3, run on this contract:
+
+- `recordPath` without `%path`: it exits, "'recordPath' must contain %path";
+  with `%path` alone: "must contain either %s or %Y %m %d %H %M %S"; with
+  `playback: yes` and no `%f`: "'recordPath' must contain %f"; without `%z`:
+  a warning at the first recording. oxrtc holds the same rules.
+- On Windows 11, five publishers at once to `CON`, `cam.`, `Cam`, `cam` and
+  `nul.x`: the streams `cam.`, `Cam` and `cam` all wrote into one directory,
+  `rec/cam/`, three recordings of three streams side by side, which its
+  playback then lists as one stream's. `CON` and `nul.x` were made as
+  directories (Windows 11 allows it under a full path; Windows 10 and Server
+  read them as devices).
+
+**Where oxrtc differs, and each is more.**
+
+- A name is written as MediaMTX writes it, except where the file system would
+  read the part of the path it makes as something else: `.` and `..`
+  everywhere (MediaMTX refuses them as path names), a trailing dot or a device
+  name on Windows. It is then written `~`-escaped (`~~~` for `..`, `~cam~` for
+  `cam.`, `~CON`), which no stream name can be, and read back as the stream.
+- Two streams whose names differ only in case are told apart where the file
+  system has no case: refused by name (`case_clash`) and found on disk
+  (`case_twin`), instead of sharing a directory.
+- `%s` is written on ten digits. A board with no clock battery starts in
+  1970; MediaMTX reads back ten digits only, so what it writes then is
+  never listed or deleted by itself (read in its source, not run: this
+  machine's clock was not set back). MediaMTX lists oxrtc's padded names
+  (tested).
+- A file name is read only whole: MediaMTX's expression is not anchored, so
+  `segment.mp4.part` is a segment to it.
+- A date that does not exist (month 13, 30 February) is no segment, where Go
+  normalises it into another day.
+- A `record.path` whose root is no real directory is refused at validation,
+  not written into: `//` alone misreads on Windows as the start of a share's
+  name, and a share's name is not complete (no directory) until a second part
+  of the path names it too (`\\x\y`); a root checked with one part pushed onto
+  it reads as a plain directory either way, so the check pushes two, as a
+  template's own parts do, before it is believed (found by the property tests:
+  a template of `//%path/%s` made a path `PathTemplate::encode` itself swore
+  was under its root, and was not). MediaMTX takes `//` as the operator's
+  directory, called from its own one, same as a single `/`.
+- Below the template's first variable: no `.` or `..` part, one `%path` in a
+  part, 8 parts at most (MediaMTX has no bound; its default has 2), 16
+  variables (its default has 9), 512 bytes.
+
+**The walk** looks 8 parts deep and at a million entries, never follows a
+symbolic link or a junction below the root, and counts what it passes over.
+MediaMTX walks without bound.
+
+**Not done here.** Nothing reads a segment's media (F19S2), indexes or lists
+(F19S3) or writes (F19W2); the configuration keys are F19W1's.

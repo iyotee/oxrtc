@@ -83,6 +83,17 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a ninth: the on-disk
+contract of a recording, with no I/O of its own and no dependency on the
+core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
+%S %f %z %s`, its rules and bounds), encodes and decodes a segment's path,
+and escapes a stream name only where the target platform's file system
+would read the part of the path it makes as something else (`.`, `..`, a
+trailing dot, a device name, two names one case apart); `Mtxi` reads and
+writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
+tree within bounds, never following a link below the root. F19 W2's `FileSink`
+is to write the segments this crate names ("Recording" is to follow).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
