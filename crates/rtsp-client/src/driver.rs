@@ -20,6 +20,7 @@ use retina::client::{
 use tracing::{debug, warn};
 
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
+use crate::jitter::Jitter;
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
@@ -38,6 +39,19 @@ struct Lane {
     stream: usize,
     codec: Codec,
     depacketizer: TrackDepacketizer,
+    /// The interarrival jitter of this stream's packets.
+    jitter: Jitter,
+}
+
+/// The jitter of the session, in microseconds: the mean of the streams that
+/// have a figure (MediaMTX's `inboundRTPPacketsJitter` is the mean of its
+/// media's), zero while none has.
+fn mean_jitter_micros(lanes: &[Lane]) -> u64 {
+    let (sum, count) = lanes
+        .iter()
+        .filter(|lane| lane.jitter.measured())
+        .fold((0_u64, 0_u64), |(sum, count), lane| (sum.saturating_add(lane.jitter.micros()), count + 1));
+    sum.checked_div(count).unwrap_or(0)
 }
 
 /// Runs one camera.
@@ -61,6 +75,8 @@ pub(crate) struct RtspDriver {
     packets: AtomicU64,
     lost: AtomicU64,
     rtcp: AtomicU64,
+    /// The interarrival jitter of the current session, in microseconds.
+    jitter_us: AtomicU64,
 }
 
 /// Clears what a session said of itself when it ends, however it ends.
@@ -89,6 +105,7 @@ impl RtspDriver {
             packets: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             rtcp: AtomicU64::new(0),
+            jitter_us: AtomicU64::new(0),
         }
     }
 
@@ -97,6 +114,7 @@ impl RtspDriver {
         self.packets.store(0, Ordering::Relaxed);
         self.lost.store(0, Ordering::Relaxed);
         self.rtcp.store(0, Ordering::Relaxed);
+        self.jitter_us.store(0, Ordering::Relaxed);
         *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = peer;
         Said(self)
     }
@@ -189,7 +207,7 @@ impl RtspDriver {
             let depacketizer = depacketizer_of(session.streams().get(index), codec, max_frame)?;
             let options = SetupOptions::default().transport(Transport::default());
             match self.step("SETUP", session.setup(index, options)).await {
-                Ok(()) => set_up.push(Lane { stream: index, codec, depacketizer }),
+                Ok(()) => set_up.push(Lane { stream: index, codec, depacketizer, jitter: Jitter::default() }),
                 // A camera that refuses its microphone still has pictures. Only
                 // a refusal the camera answered: after a timeout or a broken
                 // connection the next answer may be the late SETUP's.
@@ -248,6 +266,11 @@ impl RtspDriver {
                 Some(Ok(_)) => continue,
             };
             let Some(index) = lanes.iter().position(|lane| lane.stream == packet.stream_id()) else { continue };
+            if let Some(lane) = lanes.get_mut(index) {
+                let timestamp = packet.timestamp();
+                lane.jitter.packet(packet.ctx().received(), timestamp.timestamp(), timestamp.clock_rate());
+            }
+            self.jitter_us.store(mean_jitter_micros(&lanes), Ordering::Relaxed);
             let Some(lane) = lanes.get_mut(index) else { continue };
             frames.clear();
             // A packet that does not depacketize (or an access unit over the
@@ -329,8 +352,7 @@ impl SourceDriver for RtspDriver {
             packets: self.packets.load(Ordering::Relaxed),
             lost: self.lost.load(Ordering::Relaxed),
             control_packets: self.rtcp.load(Ordering::Relaxed),
-            // Measured from C2, over UDP.
-            jitter_ms: 0,
+            jitter_us: self.jitter_us.load(Ordering::Relaxed),
         })
     }
 

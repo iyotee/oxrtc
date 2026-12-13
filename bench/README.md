@@ -45,7 +45,9 @@ quiet machine (`quiet.py`): `OXRTC_BENCH_HOOK`, or the first line of
 `bench/.bench-hook` (local, git-ignored), is a command run as `<hook> acquire <run>`
 before each run - it returns once the machine is quiet - and `<hook> release <run>`
 after it, whatever its outcome. With no hook, runs start at once; a hook that fails is
-printed and the run goes on unlocked. Unit tests:
+printed and the run goes on unlocked - the run file keeps the machine's CPU just before it
+(`background.machine_cpu_pct`) and the tables give no figure for a run that began at 90 %
+or more (`work.SATURATED_PCT`, D61 rule 9). Unit tests:
 
 ```sh
 python -m unittest discover -s bench/tests
