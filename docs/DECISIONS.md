@@ -8695,3 +8695,61 @@ Proven on the real path (`crates/slate/tests/audio_ffmpeg.rs`, FFmpeg 8.0.1, `-x
 L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II and III; Opus mono and stereo and AAC at all 13 sampling indices
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
+
+## D139 - What a user's password is kept as: the forms a `pass:` takes, the bounds on a hash, and a gate on the hashing work (F20A2, 2026-12-14)
+
+`crates/auth` (`oxrtc-auth`) holds the engine of authentication v2 (F20); this is its credential layer: `Secret`, read
+from a `pass:` line, made by `oxrtc auth hash` and checked by `Verifier`. What the references do, measured on the
+binaries with `scripts/auth_credentials_mtx.py` (MediaMTX 1.21.3 started alone, one user with the `api` permission, its
+API asked with a right and a wrong password): go2rtc 1.9.15 keeps one plain `api.username`/`password` pair and has no
+hashed form (plan section 2). MediaMTX 1.21.3 reads a plain password only from `A-Z a-z 0-9` and ``! $ ( ) * + . ; < = > [ ] ^ _ - , { } @ # &``
+(a space, a `:` and an accented letter are refused at start with `credential contains unsupported characters`), with no
+length limit (1025 bytes starts and matches); `sha256:<base64>` (the unsalted hash; the padded form matches, the
+unpadded one starts and never matches, a 5-byte value starts and never matches); `argon2:<PHC>` for Argon2id and Argon2i
+(both match, two lanes too; Argon2d starts and never matches; a line asking for 4 GiB starts, with no bound); no
+`bcrypt:` and no `ha1:` (both read as plain and refused for their characters); a bare `$argon2id$...` is a plain
+password to it. It started with the line `oxrtc auth hash` printed, for sha256 and for Argon2id at the default, at its own
+documented m=4096 t=3 p=1 and at m=64 t=1 p=1: 200 for the password, 401 for a wrong one, each.
+
+What oxrtc does, and why it is the same or better:
+
+- **Every form MediaMTX has, and its lines both ways.** `sha256:<base64>` and `argon2:<PHC>` are read as MediaMTX reads
+  them and the lines `oxrtc auth hash` prints are read by MediaMTX (measured, above); the PHC lines of
+  `cryptography` 50 (m=4096 t=3 p=1, and two lanes), `openssl dgst -sha256 | openssl base64`, RFC-style Argon2id from the
+  reference implementation (`password`/`somesalt`, m=65536 t=2) and bcrypt `$2a$`, `$2b$` (Python bcrypt 5.0) and `$2y$`
+  verify (tests). `sha256:` is accepted with a warning at start (the engine's, F20A3): unsalted, so a leaked file is
+  reversed by a table.
+- **More.** `argon2:` may be left off (`$argon2id$...`, `$argon2i$...`), bcrypt is read (`bcrypt:` or bare `$2a$`, `$2b$`,
+  `$2y$`: htpasswd's and every web framework's), `ha1:<32 hex>` and `ha1-sha256:<64 hex>` keep the Digest key of
+  `user:oxrtc:password`, so RTSP Digest works for a user whose password is not kept (MediaMTX refuses to start with Digest
+  and a hashed user), and `file:<path>` reads the line from a file once (Docker and Kubernetes secrets; a trailing newline
+  trimmed, at most 1 KiB, never nested). A password is any characters but control ones, up to 1024 bytes, spaces, colons
+  and accents included (MediaMTX's class has none of them); `plain:` in front says "literally", for a password that starts
+  like a form.
+- **Refused where MediaMTX starts and never matches.** Argon2d (the variant whose memory access leaks through timing), an
+  unpadded-or-short `sha256:` value that is not 32 bytes, a malformed PHC string, a salt under 8 bytes, bcrypt that is not a
+  60-character `$2a$`, `$2b$`, `$2y$` hash of cost 4 to 31: each is an error naming the form, at the time the file is read,
+  rather than a user nobody can log in as. The unpadded `sha256:` form MediaMTX does not match is accepted here and matches.
+- **Bounds on what a line may ask.** Argon2 memory above `auth.argon2_max_memory_kib` (64 MiB), above ten passes or
+  eight lanes, bcrypt above cost 14: refused when read, by reading the numbers; a configuration file or a users file
+  cannot make every login take seconds or gigabytes (MediaMTX has no bound: its 4 GiB line starts). `oxrtc auth hash`
+  refuses what the same bounds would, and makes Argon2id at m=19456 t=2 p=1 (OWASP's floor) and bcrypt at cost 12.
+- **A gate on the hashing work.** Argon2 and bcrypt run on the blocking pool behind `min(cpus / 2, 4)` permits; a caller
+  with none within 2 s is told `Busy` (the engine of F20A3 turns it into `Unavailable`, 503, so a flood of logins cannot take
+  every core or `permits x 64 MiB` of memory), the permit stays with the blocking job when its caller goes away, and a
+  password over 1024 bytes is `NoMatch` before any hashing. The cheap kinds are compared in constant time (both sides
+  hashed first, so the length does not show); an unknown user is checked against `costliest_dummy`, a hash of a password
+  nobody knows with the work factor of the costliest configured secret.
+- **The password never rides an argument.** `oxrtc auth hash` reads it at the terminal twice without echo (`rpassword`)
+  or one line from standard input, prints the line, and never quotes a password or a `file:` path in an error; a word
+  that is no flag is refused without being echoed (a password typed where it must not be).
+- **Dependencies** (each justified; `cargo deny check` licenses, bans and sources pass; its advisories fail on
+  `ecdsa 0.17.0` and yanked `serde 1.0.229`, str0m's and unrelated): `argon2` 0.5.3 (RustCrypto, Argon2 verify and make,
+  no default features beyond `alloc` and `password-hash`; brings `password-hash`, `blake2`; MIT OR Apache-2.0 - nothing else
+  in the graph does Argon2 and writing it is the one thing worse than a dependency), `bcrypt` 0.17.1 (MIT, with `blowfish`,
+  `cipher`, `inout`, `byteorder`: htpasswd and imports), `rpassword` 7.5.5 (Apache-2.0, the terminal without echo, the
+  platform calls inside the crate and `rtoolbox`; `unsafe` stays forbidden in ours), and `md-5`, `sha2`, `subtle`,
+  `base64`, `getrandom` already in the lock.
+- **Not here.** No secret is zeroed on drop (a plain password is held in memory as long as its user is: `zeroize` would
+  be one more crate for a secret the process holds in many other places); the users, permissions and patterns, the
+  `auth:` section and the `Authorizer` come with F20A3, the failure table and the cache of verified passwords with F20A4.

@@ -73,6 +73,19 @@ frames on the core's `ProducerSink`. It depends on the core and on tokio's
 depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
+`crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication
+engine's pure parts, with no socket and no dependency on a protocol crate, which
+the API and the binary use and the protocol crates do not. Its first modules
+are `credential.rs` (`Secret`: what a user's `pass:` is kept as and how a line
+is read, with the bounds on a hash's work), `hashing.rs` (the lines
+`oxrtc auth hash` prints, the Digest keys and the dummy an unknown user is
+checked against) and `verify.rs` (`Verifier`: constant-time checks for the
+cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
+`min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
+harness of the `auth_credential` target. The users, permissions, patterns, the
+`auth:` section and the `Authorizer` that A3 builds on them come after; D139
+holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
