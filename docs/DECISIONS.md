@@ -7255,3 +7255,36 @@ Measured on both references with headless Edge 158 as the publisher (Windows, lo
 Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both references (it then carries PW1-PW3's
 CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
 unreadable on a quiet machine.
+
+## D107 - ONVIF device authentication: HTTP Digest/Basic as a layer of the ladder, announced addresses trusted only on the user's host (2026-12-14)
+
+`crates/onvif-client`, `OVB1`, second part: what of the ladder and of service
+discovery does not need the typed messages of `OVA1`-`OVA3`.
+
+Measured by reading go2rtc 1.9.15's `pkg/onvif/client.go` and `helpers.go`
+(MediaMTX 1.21.3 is not an ONVIF client and sets no comparison):
+
+| | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| HTTP-level authentication | none: `Request` posts with no `Authorization`; a camera that asks for HTTP Digest or Basic (Hikvision and Dahua variants ask for both layers) answers `401` and the call fails with "wrong response 401" | HTTP Digest (MD5, SHA-256) and Basic through `http-auth`, Digest preferred, the answered challenge kept, a stale nonce answered once, a refused credential `Auth` after one retry |
+| Address a camera announces (`XAddr`) | the host and port are always the user's (`baseURL := "http://" + u.Host`), only the path of the announced address is kept; the scheme is always `http`, so a camera that is https-only cannot be reached | a same-host address is used as announced (its own port and scheme: Reolink and Axis announce a media service on another port, which go2rtc cannot reach); a different host (`0.0.0.0`, loopback, private, link-local, foreign) is replaced by the user's scheme, host and port, path and query kept; credentials and fragment inside it are dropped |
+
+**Decision.**
+
+1. *HTTP authentication belongs below the SOAP layer*: a `401` carrying a
+   challenge is answered before any envelope is read, and a `401` without one
+   (or with a scheme nobody here speaks) is returned as an answer, not an
+   error, so that the ladder can try WS-Security next. A camera that wants
+   both layers is answered at both.
+2. *At most one retry per request*: a refused credential is `Auth` after the
+   second `401`, never a loop; the ladder's backoff (`SOURCES.md`, 30 s to 10
+   min) is what spaces further attempts, so a wrong password cannot lock the
+   camera's account faster than that.
+3. *The user's host is the only host called*: the SSRF class of any URL
+   oxrtc connects to. The same-host exception is a strict superset of what go2rtc
+   can reach and costs nothing, since the host is one the operator already
+   named.
+
+Changes if: a camera is found that announces a service on a second host that
+the operator did name (a separate media server), which would need the rule to
+take a list of trusted hosts.
