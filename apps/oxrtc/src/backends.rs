@@ -147,6 +147,24 @@ pub fn ice_servers(servers: &[IceServer]) -> Vec<oxrtc_webrtc::IceServer> {
         .collect()
 }
 
+/// What every pulled WebRTC session starts from (F29): the servers of
+/// `webrtc.ice_servers`, which a source's own `#ice_servers=` adds to.
+pub fn pull_defaults(servers: &[IceServer]) -> oxrtc_core::PeerConfig {
+    let ice_servers = servers
+        .iter()
+        .map(|s| {
+            let server = oxrtc_core::IceServer::new(s.urls.clone());
+            match (&s.username, &s.credential) {
+                (Some(user), Some(credential)) => {
+                    server.with_credential(user.clone(), oxrtc_core::Secret::new(credential.clone()))
+                }
+                _ => server,
+            }
+        })
+        .collect();
+    oxrtc_core::PeerConfig { ice_servers, ..oxrtc_core::PeerConfig::default() }
+}
+
 impl WebRtcAnswerer for Answerer {
     fn set_ice_servers(&self, servers: Vec<IceServer>) -> IceSummary {
         let kept = self.0.set_ice_servers(&ice_servers(&servers));

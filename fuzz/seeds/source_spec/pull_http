@@ -1,0 +1,1 @@
+webrtc:http://user:pass@192.168.1.61:1984/api/webrtc?src=hall#token=abc#header=X-Site: north#trickle=0#media=video

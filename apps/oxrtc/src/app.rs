@@ -13,11 +13,14 @@ use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
+use oxrtc_webrtc::source::{NoEngine, PullFactory};
 use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers};
+use crate::backends::{
+    Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers, pull_defaults,
+};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -313,6 +316,12 @@ impl App {
         let http = HttpFactory::new(HttpClientConfig::default());
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
+        // Pulled WebRTC sources (F29): `webrtc:`, `whep://` and `wheps://`.
+        // The client engine (WP1b) is not wired yet: the sources are read and
+        // checked, and say so when they run.
+        drivers.register(Arc::new(
+            PullFactory::new(Arc::new(NoEngine)).with_defaults(pull_defaults(&config.webrtc.ice_servers)),
+        ));
         let hub = Hub::new(drivers, hub_limits(config));
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);

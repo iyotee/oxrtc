@@ -58,7 +58,7 @@ it; reopened on the first request).
 | HLS as a source | yes (poor, by its own word) | yes | no | M6 (through the transcoder first, native later) |
 | RTMP pull | yes | yes | no | M6 |
 | SRT pull | no | yes | no | M6 |
-| WebRTC pull (WHEP, go2rtc WebSocket, vendor signalling: Kinesis, OpenIPC, Creality, SwitchBot, Wyze bridge) | yes | WHEP | no | M6 (WHEP, go2rtc WS), M8 (vendor) |
+| WebRTC pull (WHEP, go2rtc WebSocket, vendor signalling: Kinesis, OpenIPC, Creality, SwitchBot, Wyze bridge) | yes | WHEP | partly: the three spellings, every fragment and the driver are read and listed (F29 WH1, D103); no signalling and no media engine yet | M6 (WHEP, go2rtc WS), M8 (vendor) |
 | Media over QUIC pull | no | yes | no | M10 |
 | ONVIF (`onvif://`: profiles, stream URI, snapshot URI; discovery) | yes | no | no | M6 |
 | FFmpeg: any input it reads (files, HLS, devices), transcoding, hardware encoders | yes | through hooks | partial: transcodes of a stream or an RTSP URL to H.264, Opus and Motion JPEG (`#video=mjpeg` alone, on FFmpeg's standard output, D46), templates, `#input=`; no file, device, hardware, `#raw` | M6 (R12) |
