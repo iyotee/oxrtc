@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+mod app;
 mod check;
 mod edge;
 mod hls;
+pub mod key_paths;
 mod layers;
 mod origins;
 mod output_memory;
@@ -24,14 +26,17 @@ mod talk;
 mod transports;
 mod yaml;
 
+pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
-pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
+pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
 pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
+/// The merged document a reload compares by key path ([`LoadedTree::tree`]).
+pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use transports::{RtspTransport, RtspTransports};
@@ -114,6 +119,8 @@ pub struct Config {
     pub sources: SourcesSection,
     /// `log:`.
     pub log: LogSection,
+    /// `app:` (oxrtc only): the process and its configuration.
+    pub app: AppSection,
 }
 
 /// `api:`.
@@ -497,6 +504,7 @@ impl fmt::Debug for Config {
             .field("talk", &self.talk)
             .field("sources", &self.sources)
             .field("log", &self.log)
+            .field("app", &self.app)
             .finish()
     }
 }

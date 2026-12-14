@@ -34,7 +34,14 @@ pub struct Permissions {
 
 impl Default for Permissions {
     fn default() -> Self {
-        Self { stream_changes: true, config_read: false, config_write: false, restart: false, exit: false, reload: false }
+        Self {
+            stream_changes: true,
+            config_read: false,
+            config_write: false,
+            restart: false,
+            exit: false,
+            reload: false,
+        }
     }
 }
 
@@ -69,14 +76,8 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 6] = [
-    "allow_stream_changes",
-    "allow_config_read",
-    "allow_config_write",
-    "allow_restart",
-    "allow_exit",
-    "allow_reload",
-];
+pub const PERMISSION_KEYS: [&str; 6] =
+    ["allow_stream_changes", "allow_config_read", "allow_config_write", "allow_restart", "allow_exit", "allow_reload"];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
 pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {

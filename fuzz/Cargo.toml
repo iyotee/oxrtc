@@ -243,6 +243,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "reload_plan"
+path = "fuzz_targets/reload_plan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "web_headers"
 path = "fuzz_targets/web_headers.rs"
 test = false

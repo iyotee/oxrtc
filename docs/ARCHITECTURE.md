@@ -1012,6 +1012,74 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
 
+## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
+
+`POST /api/reload`, SIGHUP on Unix (and the watcher of F22RL2, once it lands)
+ask one task - `reload::serve`, one per running `App`, started by
+`supervisor.rs` next to the server and ended before it - to read the
+configuration again. The API side is `crates/api/src/reload_routes.rs`: a
+`ReloadHandle` holding the sending end of a channel of one, a one-at-a-time
+flag (`409`), the time the last reload started (`429` with `Retry-After`
+inside `app.reload_min_interval_ms`) and the ring of the last 16 reports
+that `GET /api/reload` answers from; the engine never reaches back into the
+API crate's state, and the API crate never sees the engine's types - the
+report (`ReloadReport`) is the whole interface.
+
+| File | What it holds |
+|---|---|
+| `reload/mod.rs` | the contract: `Component`, `Prepared`, `Change`, `Applied`, `Refusal`, `Trigger` |
+| `reload/engine.rs` | `Engine::run`: load and validate the candidate, diff by key path, ask each component, report |
+| `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
+| `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
+| `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
+| `reload/serve.rs` | the task: the channel, SIGHUP, the log line, the report ring |
+
+**The candidate** is read by `config::load_layers_tree` (every `-c` piece merged as a
+start merges them, with the merged tree kept beside the typed `Config`), then
+checked as a start checks it: `Auth::from_config` and `check::check_config` (the
+listen addresses, the certificates, the transport this build does not do yet -
+the function `--check` already ran, now shared). A candidate that fails any of it
+changes nothing and is reported under the component `load`.
+
+**The unit of change is the key path** in the merged tree, never the typed
+`Config`: a mapping key is a dotted step, a list is one leaf. The engine keeps
+the tree of the last candidate accepted (what the next is diffed against to find
+who is asked), the tree the process started with (what an unclaimed key is
+compared with, so that it stays "pending restart" in every report until the
+file says what the server started with again) and, per component, the
+`Config` it last committed against.
+
+### Contracts for other lanes
+
+A part of the server that can take a change live implements `Component` and is
+registered in `supervisor.rs` (`engine.register(Box::new(..))`):
+
+- `prefixes()` lists the key paths it answers for (`&["streams"]`,
+  `&["log.level"]`): a changed path equal to one, or under one at a `.`, is
+  its own. The first registered component to claim a path has it alone; a path
+  nobody claims is pending restart, never ignored and never half applied. A
+  section a lane adds needs no code in the engine, only its component's
+  prefixes.
+- `prepare(&Change)` validates and builds; it has no visible effect, it is cheap
+  when nothing moved for it, and it is safe to call again with the same
+  candidate. `Change.old` is the configuration the component last committed
+  against (the file's side of the delta - never the running state), `Change.new`
+  the candidate, `Change.keys` the changed paths under its prefixes (its prefixes
+  themselves on a retry). `Err` keeps the component exactly as it was.
+- `Prepared::commit` makes it visible and cannot fail as a whole. A part
+  refused (a stream no driver takes) is returned in `Applied.refused` with its
+  key and a reason, the rest takes effect, and `Applied.baseline` says what the
+  component is now at when that is short of the candidate (a refused stream
+  stays at its old entry). A component whose last prepare or commit was
+  refused is asked again at the next reload whether or not the file changed.
+- Idempotence is the component's: `Hub::upsert` with the sources a stream already
+  has changes nothing, which is why the API writing the file and then a reload
+  reading it does not flicker; F10's publish diff and F19's recording manager
+  register against this the same way.
+
+Errors reach the report through `oxrtc_core::spec::redact`; a report names key
+paths and never a value.
+
 ## The web interface (`crates/api/src/web.rs`, `crates/api/src/web/`, M5 F8)
 
 oxrtc's own pages, written for it (go2rtc's were read for what an operator

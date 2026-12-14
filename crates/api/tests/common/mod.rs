@@ -456,6 +456,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/log"),
     ("POST", "/api/restart"),
     ("POST", "/api/exit?code=0"),
+    ("POST", "/api/reload"),
+    ("GET", "/api/reload"),
     ("DELETE", "/api/streams?src=x"),
     ("GET", "/api/preload"),
     ("PUT", "/api/preload?src=x"),

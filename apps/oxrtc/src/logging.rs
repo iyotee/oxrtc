@@ -255,6 +255,26 @@ impl LogHandle {
 
     /// Applies `log.level`. An unknown name keeps `info` and says so.
     pub fn set_level(&self, text: &str) {
+        self.level_setter().set_level(text);
+    }
+
+    /// A handle that changes the level from elsewhere (the reload engine's
+    /// `log.level` component keeps one for the life of the server).
+    pub fn level_setter(&self) -> LevelSetter {
+        LevelSetter { reload: self.reload.clone() }
+    }
+}
+
+/// What changes the installed logger's level: [`LogHandle::set_level`], on
+/// its own, cloneable and `'static`.
+#[derive(Clone)]
+pub struct LevelSetter {
+    reload: reload::Handle<Targets, Registry>,
+}
+
+impl LevelSetter {
+    /// Applies `log.level`. An unknown name keeps `info` and says so.
+    pub fn set_level(&self, text: &str) {
         let level = parse_level(text);
         let applied = level.unwrap_or(LevelFilter::INFO);
         if let Err(error) = self.reload.reload(targets(applied)) {

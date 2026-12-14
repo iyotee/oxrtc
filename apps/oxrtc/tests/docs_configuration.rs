@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log", "app"] {
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -171,7 +171,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 10, "{sections:?}");
+    assert_eq!(sections.len(), 11, "{sections:?}");
 }
 
 #[test]
@@ -274,6 +274,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
+        ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
     ])
 }
 

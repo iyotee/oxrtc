@@ -164,7 +164,7 @@ it; reopened on the first request).
 | `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | no | M7 |
 | Several `-c` files and inline overrides | yes | no | no | M7 |
 | JSON schema for editors | yes | no | no | M7 |
-| Reload without dropping readers | through the API | yes (file watched) | through the API (`PUT /api/streams`) | M7 (file watched) |
+| Reload without dropping readers | through the API | yes (file watched), but any change to the log level, the API or the path manager recreates every path, and a file that does not parse exits | in progress: `POST /api/reload` and SIGHUP read the file again and apply `streams:` (file to file, readers of an unchanged stream untouched) and `log.level` live, per component, with a report of key paths; a bad file changes nothing; every other key is named pending restart (D109); also through the API (`PUT /api/streams`). Not yet: the file watched on its own (F22RL2), the other keys live (F22RL3 to F22RL5), the proof against the references (F22RL6) | M7 (file watched, F22RL2 to F22RL7) |
 | Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | one level, go2rtc's format | M7 |
 | Authentication: users, per-action and per-path permissions, by address | one user for the API, one for RTSP | yes (internal, hashed passwords, HTTP, JWT) | one user or token for the API, one for RTSP; **never open by default, loopback included** | M7 (R7) |
 | Recording to disk (fMP4, MPEG-TS), retention | no (`stream.mp4?duration=`) | yes | no | M7 |

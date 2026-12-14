@@ -63,18 +63,25 @@ from the parser, and parses every example of this page.
 ## Reloading
 
 `POST /api/reload[?check]` (`api.allow_reload`, off by default) and SIGHUP on
-Unix read the configuration file again and apply what changed, per key path,
-without stopping anything a change does not touch (go2rtc has neither: its
-"restart" is `syscall.Exec`, unsupported on Windows; MediaMTX's `applyConf`
-recreates every stream path on almost any change - a log level included,
-measured). `GET /api/reload` answers the most recent report without
-starting one; the last 16 are kept. The watcher that reloads on its own
-when the file changes (`app.watch`), and the live settings and listener
-rebinding below, are later steps of this same gap (`docs/plans/
-handoff-2026-11-15/oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL2` to
-`F22RL7`); until they land every key but `streams:` is **pending restart**
-when it changes - named in the report and in `GET /api`, never half
-applied.
+Unix read the configuration again - every `-c` piece, merged as a start
+merges them - and apply what changed, per key path, without stopping
+anything a change does not touch (go2rtc has neither: its "restart" is
+`syscall.Exec`, unsupported on Windows; MediaMTX's `applyConf` recreates
+every stream path on almost any change - a log level included, measured by
+the plan of this gap). `GET /api/reload` answers the most recent report
+without starting one (`?history`: the last 16); `GET /api` carries it as
+`reload` where the API lets a client reload. The watcher that reloads on its
+own when the file changes, and the live settings and listener rebinding, are
+later steps of this same gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/
+PLAN-F22-CONFIG.md`, `F22RL2` to `F22RL7`).
+
+What a reload applies today, and what waits:
+
+| Keys | Class | What happens |
+|---|---|---|
+| `streams.*` | applied | the file's delta, below |
+| `log.level` | applied | the logger's level changes at once; a level the logger does not know is refused (a start would warn and use `info`) and the running level stays |
+| every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
 
@@ -82,6 +89,7 @@ A report:
 {
   "at": 1764600000000,
   "trigger": "api",
+  "check": false,
   "ok": true,
   "elapsed_ms": 4,
   "applied": ["streams.garden"],
@@ -92,25 +100,34 @@ A report:
 }
 ```
 
+- Key paths are dotted mapping keys; a list is one leaf (`streams.garden`
+  changes when any of its sources does). A report never carries a value.
 - `streams:` is file to file, never running to file: a name added or whose
   sources changed is upserted (`PUT /api/streams`'s own `Hub::upsert`: the
   same entry again changes nothing, so a stream the API already moved to
-  the file's value is untouched); a name gone from the file, that the file
-  held before, is removed; a stream the API added and the file never held
-  is never touched.
-- A component's own failure (a bad source, a limit) is named in `failed`
-  with its keys and a redacted reason; the others still commit, and the
-  failing one is tried again at the next reload, whether or not the file
-  changed again, until it succeeds.
-- A file that cannot even be read or parsed, or that would leave the API
-  with no credential, changes **nothing**: `ok` is `false`, the running
-  server goes on exactly as it was (MediaMTX exits on the same file,
-  measured; go2rtc never re-reads its file at all).
+  the file's value is untouched, and the stream's consumers go on); a name
+  gone from the file, that the file held before, is removed; a stream the
+  API added and the file never held is never touched; a stream the API
+  replaced is not put back unless the file's own entry changes.
+- A part refused (a source no driver takes, a name that is not one, a
+  limit, an alias cycle) is named in `failed` with its key and a redacted
+  reason; the others still take effect, and the refused one is tried again
+  at the next reload, whether or not the file changed again, until it
+  succeeds. `ok` is `false` while anything is in `failed`.
+- A file that cannot be read or parsed, that would leave the API with no
+  credential, or that a start would refuse (a listen address that is none, a
+  certificate that does not load, a transport this build does not do yet)
+  changes **nothing**: `failed` names `load`, the running server goes on
+  exactly as it was (MediaMTX exits on a garbage save, measured by the plan
+  of this gap; go2rtc never reads its file again).
+- `?check` runs everything but the commit: `applied` then lists what would
+  be, and a later real reload sees the whole change.
 - At most one reload runs at a time (a second while one is in flight is
-  `409`) and at most one per `app.reload_min_interval_ms` (not a real key
-  yet: `api.allow_reload`'s route throttles at a fixed 1000 ms until `app:`
-  parses, tracked in `docs/ROADMAP.md`, F22-CONFIG); a reload asked too
-  soon is `429` with `Retry-After`.
+  `409`) and at most one per `app.reload_min_interval_ms` (`429` with
+  `Retry-After`). SIGHUP and the route share one task: they never run
+  together.
+- The log has one line per reload, key paths only: `reload (api): applied
+  [streams.garden] pending restart [api.listen] in 4 ms`.
 
 ## A complete file
 
@@ -480,6 +497,20 @@ sources:
 ```yaml
 log:
   level: debug
+```
+
+## `app:` - the process and its configuration
+
+oxrtc only. go2rtc 1.9.15 has no such section; MediaMTX 1.21.3 reloads its
+file on any change with no limit on how often.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `app.reload_min_interval_ms` | milliseconds | `1000` | 0 to 3600000 | at most one reload runs per interval: `POST /api/reload` asked sooner is answered `429` with `Retry-After`. Read at start (a change of it waits for a restart). `0` turns the limit off; the one-at-a-time rule (`409`) stays. SIGHUP is not counted: a signal is the operator's own hand on the process |
+
+```yaml
+app:
+  reload_min_interval_ms: 5000
 ```
 
 ## Not read: go2rtc's other keys

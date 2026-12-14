@@ -7306,3 +7306,50 @@ piece of code is proven against both; the page itself is proven by a proxy that 
 Changes if: oxrtc's own ingest answers a complete offer differently from the references so that the
 page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
 (WHIPW4).
+
+## D109 - Reload: per component, file to file, a bad file changes nothing, an unclaimed key waits for a restart (2026-12-14)
+
+F22 RL1: `POST /api/reload` and SIGHUP read the configuration again and apply what changed. What the references do, from the
+plan of this gap (`PLAN-F22-CONFIG.md`, the probes of its planner on the two binaries, not run again here; the proof of
+RL6 measures them again on the bench): go2rtc 1.9.15 reads its file once; its only "reload" is `POST /api/restart`, which
+replaces the process with `syscall.Exec` (unsupported on Windows, where the call does nothing) and drops every reader.
+MediaMTX 1.21.3 watches its file and, on a change, `applyConf` keeps a path when `pathConfCanBeUpdated` and recreates it
+otherwise - and any change to the log level, the API, the metrics or the path manager's inputs recreates every path (a log
+level changed, every reader of every path dropped, measured); a file that does not parse makes it exit.
+
+**Chosen.**
+
+- **The unit of change is the key path** in the merged tree (`config::key_paths`), never the typed `Config`: a section
+  another lane adds needs no code in the engine. A list is one leaf; a key that holds a dot is quoted (`streams."cam.1"`),
+  so two leaves never share a path (the fuzz target `reload_plan` holds the diff to "applying the changed paths to the old
+  leaves gives the new ones" and every changed path to exactly one group).
+- **A component per part of the server** (`Component`/`Prepared`): it claims paths by prefix, validates and builds in
+  `prepare` with no visible effect, makes it visible in `commit`. A refusal of the whole (`prepare` fails) keeps the
+  component as it was; a refusal of a part (one stream no driver takes) is reported with its key and the rest takes effect;
+  either way the component is asked again at the next reload, because what it last committed against did not move to the
+  candidate. Where MediaMTX closes everything that might care, oxrtc touches the keys that changed and nothing else.
+- **`streams:` is file to file**, never running to file: the delta is between the file this component last committed
+  against and the candidate, and an unchanged entry is not even handed to `Hub::upsert` (which is itself a no-op for the
+  same sources). A stream the API added and the file never held is therefore never touched, and one the API replaced is
+  put back only when the file's own entry moves. `PUT /api/streams` and a reload are the same `Hub::upsert`: one source of
+  truth, the stream's consumers go on.
+- **A bad file changes nothing**: the candidate is read as a start reads it (`load_layers_tree`, `Auth::from_config`,
+  `check::check_config` - the listen addresses, the certificates, the transport this build does not do - one function shared
+  with `--check`), and one that fails is a report with `failed: [load]` while the server goes on exactly as it was.
+  MediaMTX exits on the same file; go2rtc never reads it again. A running camera gateway that dies on a typo in a save is
+  worse than one that says no.
+- **An unclaimed key is "pending restart"**, in every report until the file says again what the server started with (the
+  comparison is against the tree the process started with, not the last reload, so the second save of the same bad edit does
+  not make it disappear), never half applied and never silently ignored. Every key but `streams.*` and `log.level` is
+  unclaimed today; `F22RL3` to `F22RL5` and the sweep `F22RL7` claim the rest by registering components.
+- **`log.level` is the first live key**, refused when the logger does not know the level (a start warns and uses `info`; a
+  reload that silently picks another level is worse than one that keeps the running level and names why).
+- **The report names key paths and never a value**, and passes every error through `redact`; the last 16 are kept
+  (`GET /api/reload`, `?history`). `POST /api/reload` is off by default (`api.allow_reload`, D48's rule), one at a time (`409`)
+  and at most one per `app.reload_min_interval_ms` (`429` with `Retry-After`; default 1000, read at start); SIGHUP is the
+  operator's own hand and shares the task but not the interval.
+- **`?check`** runs everything but the commit and keeps nothing: not the tree, not the file stamps, not a retry.
+
+Changes if: the registry (`F22KY1`) lands and classifies keys itself (the components then register against its classes
+instead of prefixes); the watcher (`F22RL2`) needs the interval to coalesce its bursts differently; a component needs to
+veto another's commit (none does today: each owns a disjoint set of paths).

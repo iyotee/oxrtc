@@ -5,12 +5,14 @@
 //! service (`service.rs`) - both end up cancelling one token.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use oxrtc_api::Command as ApiCommand;
-use oxrtc_api::config::Layer;
+use oxrtc_api::config::{Layer, LoadedTree};
 use oxrtc_core::CancellationToken;
 
 use crate::logging::LogHandle;
+use crate::reload::{self, Engine, LogComponent, StreamsComponent};
 use crate::{App, Launch, VERSION};
 
 /// Runs the server until `stop` is cancelled, or until `POST /api/exit`; `POST
@@ -28,17 +30,30 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
     // One command at a time: a second while the first is acted on waits.
     let (commands, mut received) = tokio::sync::mpsc::channel(1);
     // The configuration the running server started from, once one has.
-    let mut ran: Option<oxrtc_api::config::Config> = None;
+    let mut ran: Option<LoadedTree> = None;
     let mut announced = false;
     loop {
-        let launch =
-            || Launch { config_path: path.clone(), logs: Some(logs.memory()), commands: Some(commands.clone()) };
-        let started_from_file = match oxrtc_api::config::load_layers(layers) {
-            Ok(config) => start(config, logs, launch()).await,
+        // One reload task per running server: it reads this channel, and
+        // `POST /api/reload` (which the app builds from the sending end)
+        // writes to it.
+        let (ask, asks) = tokio::sync::mpsc::channel(1);
+        let launch = || Launch {
+            config_path: path.clone(),
+            logs: Some(logs.memory()),
+            commands: Some(commands.clone()),
+            reload: Some(ask.clone()),
+        };
+        let started_from_file = match oxrtc_api::config::load_layers_tree(layers) {
+            Ok(loaded) => {
+                for warning in &loaded.warnings {
+                    tracing::warn!("config: {warning}");
+                }
+                start(loaded, logs, launch()).await
+            }
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
         };
-        let (config, app) = match (started_from_file, ran.take()) {
+        let (loaded, app) = match (started_from_file, ran.take()) {
             (Ok(started), _) => started,
             (Err(error), None) => {
                 tracing::error!("{error}");
@@ -55,7 +70,15 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
                 }
             }
         };
-        ran = Some(config);
+        let reloading = CancellationToken::new();
+        let reload_task = app.reload_handle().map(|handle| {
+            let mut engine = Engine::new(layers.to_vec(), &loaded);
+            engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
+            let level = logs.level_setter();
+            engine.register(Box::new(LogComponent::new(Arc::new(move |text| level.set_level(text)))));
+            tokio::spawn(reload::serve(engine, asks, handle, reloading.clone()))
+        });
+        ran = Some(loaded);
         if !announced {
             announced = true;
             started();
@@ -65,6 +88,10 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             command = received.recv() => command,
         };
         tracing::info!("stopping");
+        reloading.cancel();
+        if let Some(task) = reload_task {
+            let _ = task.await;
+        }
         app.shutdown().await;
         tracing::info!("stopped");
         match command {
@@ -86,14 +113,10 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
 
 /// Starts the server from `config`, its log level first; the configuration
 /// is handed back with the running server.
-async fn start(
-    config: oxrtc_api::config::Config,
-    logs: &LogHandle,
-    launch: Launch,
-) -> Result<(oxrtc_api::config::Config, App), String> {
-    logs.set_level(&config.log.level);
-    match App::start_with(&config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
-        Ok(app) => Ok((config, app)),
+async fn start(loaded: LoadedTree, logs: &LogHandle, launch: Launch) -> Result<(LoadedTree, App), String> {
+    logs.set_level(&loaded.config.log.level);
+    match App::start_with(&loaded.config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
+        Ok(app) => Ok((loaded, app)),
         Err(error) => Err(error.to_string()),
     }
 }

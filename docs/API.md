@@ -174,16 +174,20 @@ process ends with `N`.
 ### `POST /api/reload`
 
 **`api.allow_reload`** (`403` otherwise; `501` where the binary wired no
-reload task). `?check`: everything below runs but nothing commits. The file
-is read and validated first (the same check `POST /api/restart` makes): one
-that would leave the API unusable, or that cannot even be read or parsed,
-changes nothing and the report says so (`ok: false`). Otherwise `200
-application/json`, the report, awaited up to 30 s:
+reload task). The configuration is read again (every `-c` piece) and what
+changed is applied per component, without stopping anything a change does not
+touch ([CONFIGURATION.md](CONFIGURATION.md#reloading) says which keys apply
+and which wait for a restart). `?check`: everything runs but nothing commits.
+The candidate is read and validated first, as a start validates it: one that
+cannot be parsed, that would leave the API unusable or that a start would
+refuse changes nothing, and the report says so (`ok: false`, `failed` names
+`load`). `200 application/json`, the report, awaited up to 30 s:
 
 ```json
 {
   "at": 1764600000000,
   "trigger": "api",
+  "check": false,
   "ok": true,
   "elapsed_ms": 4,
   "applied": ["streams.garden"],
@@ -194,21 +198,24 @@ application/json`, the report, awaited up to 30 s:
 }
 ```
 
-`trigger` is `"api"`, `"signal"` (SIGHUP on Unix), `"watch"` or
-`"api-config"` (the last two reserved for later steps of this gap, not sent
-yet). `applied` and `pending_restart` are key paths, never a value; a path
-no component claims yet is `pending_restart` (today, everything but
-`streams.*`: see [CONFIGURATION.md](CONFIGURATION.md#reloading)). `failed`
-names the component, its keys and a redacted reason; it is retried at the
-next reload regardless. One reload at a time (`409` for a second while one
-runs) and at most one a second (`429` with `Retry-After` otherwise). go2rtc
-has no such route (its "restart" replaces the process, unsupported on
+`trigger` is `"api"` or `"signal"` (SIGHUP on Unix; the reload it starts is
+kept for `GET /api/reload` like any other). `applied` and `pending_restart`
+are key paths, never a value: `pending_restart` is every key the file says
+differently from what the server started with and that nothing applies live.
+`failed` names the component (`streams`, `log`, or `load`), its keys and a
+redacted reason; a refused part is retried at the next reload regardless.
+`ok` is `false` while `failed` is not empty, and the others still took
+effect. One reload at a time (`409` for a second while one runs) and at most
+one per `app.reload_min_interval_ms` (`429` with `Retry-After` otherwise).
+go2rtc has no such route (its "restart" replaces the process, unsupported on
 Windows); MediaMTX's hot reload recreates every path on almost any change.
 
 ### `GET /api/reload`
 
 **`api.allow_reload`**. The most recent report above, or `null` before the
-first reload ran; never starts one itself. The last 16 are kept.
+first reload ran; `?history` answers the kept ones (the last 16), oldest
+first. Never starts a reload. `GET /api` carries the most recent one as
+`reload` where the API lets a client reload.
 
 ### `POST /api/login`
 

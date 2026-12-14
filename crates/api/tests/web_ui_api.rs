@@ -39,19 +39,25 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
     // command channel (restart and exit could not be done).
     assert_eq!(
         shown["allow"],
-        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false})
+        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false})
     );
     assert_eq!(shown["log"], false);
 
     let (commands, _receiver) = tokio::sync::mpsc::channel(1);
-    let everything =
-        Permissions { stream_changes: false, config_read: false, config_write: true, restart: true, exit: true };
+    let everything = Permissions {
+        stream_changes: false,
+        config_read: false,
+        config_write: true,
+        restart: true,
+        exit: true,
+        reload: false,
+    };
     let api =
         Api::build(|s| s.with_permissions(everything).with_commands(commands).with_logs(Arc::new(LogRing::default())));
     let shown = api.call(Method::GET, "/api").await.json();
     assert_eq!(
         shown["allow"],
-        serde_json::json!({"stream_changes": false, "config_read": true, "config_write": true, "restart": true, "exit": true}),
+        serde_json::json!({"stream_changes": false, "config_read": true, "config_write": true, "restart": true, "exit": true, "reload": false}),
         "config_write reads the file too"
     );
     assert_eq!(shown["log"], true);

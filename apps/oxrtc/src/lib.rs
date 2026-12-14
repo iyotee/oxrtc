@@ -20,6 +20,7 @@ pub mod log_memory;
 pub mod log_writer;
 pub mod logging;
 mod memory;
+pub mod reload;
 #[cfg(windows)]
 pub mod service;
 pub mod supervisor;

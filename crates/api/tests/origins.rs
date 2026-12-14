@@ -19,7 +19,7 @@ const OTHER: &[u8] = b"http://evil.example";
 const HOST: &[u8] = b"127.0.0.1:1984";
 
 fn allow_all() -> Permissions {
-    Permissions { stream_changes: true, config_read: true, config_write: true, restart: true, exit: true }
+    Permissions { stream_changes: true, config_read: true, config_write: true, restart: true, exit: true, reload: true }
 }
 
 fn listing() -> OriginPolicy {

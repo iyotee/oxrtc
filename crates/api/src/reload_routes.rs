@@ -21,10 +21,7 @@ use crate::routes::{Query, Reply, json, text};
 use crate::streams::forbidden;
 
 /// Default `app.reload_min_interval_ms` (PLAN-F22-CONFIG.md 4.5): at most
-/// one `POST /api/reload` answers per interval, the rest `429`. `app.*` is
-/// not parsed yet (`cfgld`/`cfgky`, F22LD/F22KY); kept equal to
-/// `oxrtc::reload::DEFAULT_MIN_RELOAD_INTERVAL` by a test until one of them
-/// lands and this throttle reads the configured value instead.
+/// one `POST /api/reload` runs per interval, the rest are answered `429`.
 pub const DEFAULT_MIN_RELOAD_INTERVAL: Duration = Duration::from_millis(1000);
 
 /// How long `POST /api/reload` waits for the engine's report (4.2's "the
@@ -38,11 +35,11 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// refusal in this crate is).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ReloadFailure {
-    /// [`crate's `Component::name`](https://docs.rs) of the engine - a
-    /// plain string here, so this crate need not depend on the engine's
-    /// trait to describe one.
+    /// The component's name (`streams`, `log`), or `load` when the candidate
+    /// itself was refused: a plain string here, so that this crate need not
+    /// know the engine's trait.
     pub component: String,
-    /// The key paths asked about.
+    /// The key paths it was asked about, or the one it refused.
     pub keys: Vec<String>,
     /// Why, redacted.
     pub error: String,
@@ -66,16 +63,19 @@ pub struct ReloadReport {
     /// `"signal"`, `"api"`, `"watch"` or `"api-config"`
     /// (`oxrtc::reload::Trigger`).
     pub trigger: String,
-    /// Whether the candidate was loaded and validated at all (a component's
-    /// own failure does not turn this false: it is reported in `failed`,
-    /// and the others still committed).
+    /// `?check`: nothing was committed; `applied` lists what would be.
+    pub check: bool,
+    /// Whether nothing failed: the candidate loaded and every component
+    /// took its share. A component's refusal is in `failed` and the others
+    /// still took effect.
     pub ok: bool,
     /// How long the attempt took.
     pub elapsed_ms: u64,
     /// The key paths some component applied.
     pub applied: Vec<String>,
-    /// The key paths that changed and that nothing (yet) applies live:
-    /// named, never silently applied halfway.
+    /// The key paths the file says differently from what the server started
+    /// with, and that nothing applies live: they wait for a restart, named,
+    /// never applied halfway.
     pub pending_restart: Vec<String>,
     /// Which components refused, and why.
     pub failed: Vec<ReloadFailure>,
@@ -109,8 +109,7 @@ pub struct ReloadHandle {
     min_interval: Duration,
 }
 
-/// At most this many reports kept (mirrors `oxrtc::reload::REPORTS_KEPT`; a
-/// test holds the two together).
+/// At most this many reports kept.
 pub const REPORTS_KEPT: usize = 16;
 
 impl ReloadHandle {
@@ -138,8 +137,14 @@ impl ReloadHandle {
         }
     }
 
-    fn last(&self) -> Option<ReloadReport> {
+    /// The most recent report, if a reload ran yet.
+    pub fn last(&self) -> Option<ReloadReport> {
         self.reports.lock().unwrap_or_else(|e| e.into_inner()).back().cloned()
+    }
+
+    /// The kept reports, oldest first.
+    pub fn history(&self) -> Vec<ReloadReport> {
+        self.reports.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
     }
 }
 
@@ -193,15 +198,19 @@ pub(crate) async fn reload(State(state): State<ApiState>, uri: Uri) -> Reply {
     }
 }
 
-/// `GET /api/reload`: the most recent report, without starting one (go2rtc
-/// has no equivalent; MediaMTX has no report at all, 4.3's PROOF).
-pub(crate) async fn reload_status(State(state): State<ApiState>) -> Reply {
+/// `GET /api/reload`: the most recent report (`null` before the first
+/// reload), or with `?history` the kept ones, oldest first, without starting
+/// anything (go2rtc has no equivalent; MediaMTX keeps no report at all).
+pub(crate) async fn reload_status(State(state): State<ApiState>, uri: Uri) -> Reply {
     if !state.permissions.reload {
         return Err(forbidden("allow_reload"));
     }
     let Some(handle) = state.reloader.clone() else {
         return Err(text(StatusCode::NOT_IMPLEMENTED, "this server cannot be reloaded"));
     };
+    if Query::of(&uri)?.has("history") {
+        return Ok(json(&handle.history()));
+    }
     Ok(json(&handle.last()))
 }
 
