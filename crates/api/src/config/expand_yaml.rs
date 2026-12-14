@@ -92,7 +92,7 @@ fn needs_quote(scalar: &str, flow: bool) -> bool {
         || scalar.starts_with("...")
         || scalar == "<<"
         || [": ", ":\t", " #", "\t#"].iter().any(|bad| scalar.contains(bad))
-        || (flow && scalar.contains([',', '[', ']', '{', '}']))
+        || (flow && (scalar.contains([',', '[', ']', '{', '}', ':']) || matches!(first, '-' | '?')))
 }
 
 impl<F> Walk<'_, F>

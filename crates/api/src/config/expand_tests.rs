@@ -309,3 +309,14 @@ fn a_multibyte_text_survives() {
     assert_eq!(field(&tree, "n").as_str(), Some("éßü"));
     assert_eq!(field(&tree, "m").as_str(), Some("xßé"));
 }
+
+/// Found by the fuzz harness: `[0:?, z]` is not a flow sequence of two
+/// scalars to YAML, so a colon in a value quotes it in a flow collection.
+#[test]
+fn a_colon_in_a_value_is_quoted_in_a_flow_collection() {
+    for value in ["0:?", "a:b", "rtsp://h:554/x", "?!", "-x"] {
+        let tree = parsed(&expanded("k: [${V}, z]\nm: {a: ${V}}\n", &[("V", value)]));
+        assert_eq!(field(&tree, "k").get(0).and_then(Value::as_str), Some(value), "{value}");
+        assert_eq!(field(field(&tree, "m"), "a").as_str(), Some(value), "{value}");
+    }
+}

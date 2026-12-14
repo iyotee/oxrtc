@@ -34,7 +34,9 @@ mod yaml;
 pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
-pub use expand::{Context as ExpandContext, Expanded, MAX_EXPRESSIONS, expand};
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) use expand::expression_at;
+pub use expand::{Context as ExpandContext, Expanded, MAX_EXPANDED_BYTES, MAX_EXPRESSIONS, expand};
 pub use hass::{
     HASS_KEYS, HASS_MODES, HassSection, MAX_HASS_CONNECTIONS, MAX_HASS_ENTITIES, MAX_HASS_MESSAGE_MIB,
     MAX_HASS_REFRESH_S, MAX_HASS_SESSIONS, MAX_HASS_TIMEOUT_MS,
