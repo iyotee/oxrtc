@@ -1678,6 +1678,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-diag"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "oxrtc-exec"
 version = "0.3.0"
 dependencies = [
@@ -1798,13 +1810,18 @@ dependencies = [
 name = "oxrtc-onvif-client"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "http",
+ "http-auth",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "proptest",
+ "sha2 0.10.9",
  "tokio",
  "url",
 ]
@@ -1846,6 +1863,27 @@ dependencies = [
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1947,6 +1985,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "proptest",
+ "serde_json",
  "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",

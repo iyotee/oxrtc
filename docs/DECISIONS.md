@@ -3791,6 +3791,26 @@ probed: failed before, pictures 56 to 105 one tick apart), and `gaps.rs`
 `one_track_s_gap_while_another_goes_on_is_kept`, `a_slow_camera_s_pictures_keep_their_times` and
 `a_track_late_from_inside_a_closed_gap_opens_it_again`, which failed before.
 
+**Amended 2026-12-13 (CI fix): "from inside the gap" is not a distance from its end.** The same test
+failed on the public CI on two runners (ubuntu arm 2026-12-08, 50 pictures one tick apart; ubuntu x86
+Debian, 50 pictures on one instant) and on this PC in 1 run of 5 once the machine was busy. Cause, read
+with a trace of the gap's closings on the real path (go2rtc 1.9.15 as the camera, FFmpeg 8.0.1 publishing
+H.264 and AAC whose frames `noise` drops 2 s in 10): FFmpeg's interleaver holds the pictures back while
+the sound is missing - the newest picture seen when the sound came back was 0.9 to 2.1 s behind it in the
+runs read - so the sound's first frame closes what looks like a stall, and the pictures come after it. The
+rule "a frame more than the bound before the closing frame reopens the gap" is exact for a lag of 1.05 s
+or more and for one under 1 s (nothing closes), and wrong for a lag of 0.96 to 1.01 s: the first picture
+is a few ms short of the bound inside the gap, it is not reopened, and every picture of the next 2 s is
+written at the one before it (50 on one instant). A real run landed there in two of ten. The rule is now
+about the frame, not a distance: **a frame of a track that goes on from its own last frame (within
+`GAP_STEPS` of its track's steps) and comes before the frame that closed the gap shows the source was not
+silent there**, whatever the lag; a frame that is a track's first since a real stall (its own gap over
+the bound) still leaves the gap closed, and the distance rule stays as the second way in. Proven by
+`gaps.rs` `pictures_held_back_by_about_the_bound_keep_their_times` (every lag from 0 to 4 s in 10 ms
+steps, three jitters: failed before, `[(5000, 5s), (5040, 5s)]` at 970 ms) and
+`a_first_frame_after_a_stall_just_before_the_closing_one_leaves_it_closed`, and on the real path by
+`a_camera_whose_sound_drops_out_keeps_its_pictures_in_time` run repeatedly (ROADMAP, CI fix).
+
 **Amended 2026-11-30 (F6P review): the first Low-Latency MPEG-TS playlist of a camera with sound starts
 hls.js where the sound is.** hls.js 1.7.4 builds its buffers from the first parts it reads, and a TS part
 names no track it holds no frame of (its remuxer writes an init segment of the tracks it has samples of,
@@ -7037,6 +7057,180 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
+## D101 - A `-c key.sub=value` key may quote a segment that itself holds a dot (2026-12-08)
+
+F22LD1 (configuration loading). D63 gave oxrtc go2rtc's `-c key.sub=value`
+grammar (`crates/api/src/config/layers.rs` `Layer::of_argument`): the left
+part splits on every `.`, so `streams.cam.1=rtsp://h/x` sets the three-deep
+path `streams.cam.1`, not the stream named `cam.1` - there is no way to spell
+a dotted stream name on the command line at all, go2rtc included (measured:
+go2rtc's own `config.go` splits the same way, unconditionally, with no quoting
+of any kind; MediaMTX has no `key.sub=value` to compare).
+
+**Decision.** A segment of the left part may be wrapped in double quotes, and
+a quoted segment's own dots do not split it: `streams."cam.1"=rtsp://h/x` sets
+`streams.cam.1` as the two keys `streams` and `cam.1`, the stream the operator
+named. The grammar stays strict rather than permissive about the rest: a quote
+that does not close (`streams."cam=x`) or that does not start a segment
+(`a"b".c=x`) is refused outright (a clear error, naming the key, never the
+value) rather than read some way or other; a quoted segment on its own with no
+further key (`"cam.1"=x`) is still too shallow (2 to 8 keys, as every
+`key.sub=value` is). `layers.rs` `split_dotted` is the one place this grammar
+lives; `Layer::of_argument` calls it instead of a bare `.split('.')`.
+
+Changes if: a future stream (F22KY3's `OXRTC_<SECTION>_<KEY>` overrides, which
+have no quoting need since an environment variable name cannot hold a dot at
+all) turns out to need the same escaping and finds `split_dotted` worth
+sharing rather than reimplementing.
+
+
+## D89 - A third helper crate for a vendor's REST calls, and a token store that is namespace/key, not the plan's one file (2026-12-08)
+
+F28 cld1 (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F28-VENDORS.md`,
+stream cloud: Ivideon, Flussonic, Ring, Nest, Yandex and the vendors after
+them). Two things, both plumbing nothing in this build calls yet (soft
+dependency: the first vendor crate to need either is cld2's `oxrtc-fmp4ws` and
+cld5's `oxrtc-ring`).
+
+**`oxrtc-rest`.** go2rtc 1.9.15 (source read at `refs/go2rtc`, Go 1.26) builds
+a bare `http.Client{Timeout: ...}` in every vendor package (`pkg/ring/api.go`,
+`pkg/wyze/cloud.go`, `pkg/nest/api.go`, `pkg/tuya/cloud_api.go`,
+`pkg/roborock/api.go`...; none sets `CheckRedirect`; only Tuya's, Yandex's and the `expr` helper's
+clients set a `Jar`, Go's `net/http/cookiejar` with no bound):
+Go's default redirect policy (ten followed; `Authorization`, `Cookie` and
+`WWW-Authenticate` dropped only when the destination is another *domain*, so
+kept on another port of the same host), no response body cap (the nest and
+roborock clients allow 5000 s), no per-client limit on requests in flight. MediaMTX
+1.21.3 has no cloud vendor to compare against.
+
+1. *A third exception to "a protocol crate never depends on another"*
+   (`CLAUDE.md`; `crates/net` and `crates/depacketize` are the other two): a
+   vendor crate (Ring, Ivideon...) is itself a protocol crate (a source
+   scheme), so it cannot depend on `oxrtc-http-client` (the `http://`/`https://`
+   camera source, a protocol crate too) without breaking that rule. `oxrtc-rest`
+   is built on `oxrtc-net` alone (TCP connect, `Tls` with certificate
+   verification always on — unlike a camera's `#insecure`, a vendor's cloud API
+   is never offered one) and `hyper`'s HTTP/1.1.
+2. *Same-origin redirects keep `Authorization` and cookies; a cross-origin one
+   (scheme, host or port differs, RFC 6454) drops both, the body and the
+   caller's headers, and the rest of the chain sends no cookie either*: this
+   is stricter than Go's default, which keeps credentials on another port of
+   the same host. Five followed (Go: ten), the sixth refused; a loop (an
+   address already visited) refused too. 301/302 on a POST and 303 become a
+   `GET` (RFC 9110 section 15.4.4).
+3. *A bounded cookie jar* (64 cookies, 4 KiB each, oldest dropped first),
+   parsed to a simplified RFC 6265: `Domain`, `Path`, `Secure`, `Max-Age` over
+   `Expires` (go2rtc's jar: Go's, unbounded, no `Secure`-over-plain check
+beyond what Go does). No public-suffix list (nor does `cookiejar.New(nil)`) — every host here is the operator's
+   `vendors.<name>.base_url` or a vendor's own fixed constant, never a page an
+   arbitrary third party runs, so the usual reason for one (a cookie set for
+   `.com` reaching every site under it) does not apply.
+4. *A body cap* (1 MiB default), a per-request deadline that covers the head
+   *and the whole body* (a body that is dripped for ever is a timeout, a test
+   of `crates/rest/tests/tls_proof.rs`) and a per-client in-flight limit, none
+   of which go2rtc's clients have: a vendor's cloud
+   is public infrastructure outside this server's control, so the same
+   "nothing is unbounded" rule a camera source gets applies to it too.
+5. *`User-Agent: oxrtc/<version>` by default*, overridable per request for a
+   vendor that refuses it (none identified yet; recorded per vendor crate when
+   one does, not here).
+
+**The token store is namespace/key, under the vendor's own top-level
+section — not `crates/core/src/secrets.rs`.** The plan names the trait's
+home `secrets.rs`; that file already holds an unrelated contract added after
+the plan was written (`crate::secrets::scrub`, hiding an RTMP stream key in a
+log line — part of the F10 RTMP work). Conflating "a value that must never be
+printed" with "a value a vendor driver must be able to read back" under one
+file name would make either harder to find. The trait (`TokenStore`,
+`TokenStoreError`, `MemoryTokenStore`) lives in
+`crates/core/src/token_store.rs` instead; `docs/ROADMAP.md` notes the plan's
+file name against cld1 so a reader does not go looking for it there.
+
+The binary's implementation (`crates/api/src/token_store.rs`,
+`FileTokenStore`) writes `<namespace>.<key>` as a scalar under the file's own
+top-level section named `namespace` (`wyze:`, `xiaomi:`, `ring:`... exactly
+as go2rtc names each), reusing the same comment-preserving line patch
+`persist_stream` uses for `streams:`
+(`crates/api/src/config_patch.rs::patch_section_value`, generalised from
+`patch_stream` to any top-level section and a single scalar key), falling
+back to a parsed-tree rewrite when the section is not a block map this can
+edit in place. A key that would read back as a number or a boolean (go2rtc's `xiaomi:`
+is keyed by a numeric user id) is written quoted, and a hand-written number key
+is replaced, never kept beside the string one; found by the real-binary test,
+which saw the comments of the file lost to the tree rewrite that bare
+`1234567:` forced. A value is always kept in memory for the life of the process
+(`get` answers from there first), whether or not it reached disk:
+`TokenStoreError::NotPersisted` only says a restart will lose it, as the plan
+asks ("the vendor keeps the rotated token in memory and logs once"; the
+logging is the future caller's, `TokenStore` itself only reports the
+`Result`). A vendor's own namespace is refused outright (also
+`NotPersisted`, nothing written) when it collides with one of this build's
+existing top-level sections (`api`, `streams`, `vendors`...): a vendor crate
+that ever passed one by mistake must not be able to corrupt the server's own
+configuration.
+
+**`vendors.<name>.base_url` (C-ENDPOINT) is its own section, read-only to
+every vendor driver, never the token store's concern.** It overrides the
+built-in API host a vendor uses; it is documented and parsed in
+`crates/api/src/config/vendors.rs` and `docs/CONFIGURATION.md`. The two
+sections (`vendors:` for the host override, `<name>:` for the token store's
+own credentials) are deliberately not the same key: a host override is
+public, reviewable configuration an operator sets by hand; a token is a
+secret this server itself writes and rotates. Merging them would mean every
+read of one risks exposing the other's shape.
+
+Changes if: a vendor needs a host override this server itself must read back
+(none does: a base URL is used, never stored); or a future vendor's account
+section needs more structure than one flat map of scalar keys (go2rtc's own
+vendor sections, read as a reference, are exactly that).
+
+
+## D108 - Profiling: spans first, a hand-written pprof encoder, one capture at a time, off costs one atomic load (2026-12-14)
+
+F21 D1: `crates/diag`. The endpoints that expose it are F21D2.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, loopback, `pprof: yes`
+for MediaMTX):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| A profiler | none: `/debug/pprof/` is `404` | Go's `net/http/pprof` on its own listener (`pprofAddress`, off unless `pprof: yes`): `/debug/pprof/` index, `profile`, `heap`, `allocs`, `goroutine`, `threadcreate`, `block`, `mutex`, `trace`, `cmdline` all `200` |
+| A CPU profile | none | `profile?seconds=2` answered after 2.0 s, 1,407 bytes, gzip (`1f8b`), read by `go tool pprof` |
+| What it shows | `/api/stack`: `Total: 5, Skipped: 5`, a text, one line a goroutine, no timing | a Go runtime profile: functions, line numbers, allocation sites |
+| `cmdline` | none | the program **and its arguments**, NUL-separated (the configuration path here; a password given as an argument would be shown) |
+| A credential | none: the stack is answered to anyone who reaches the API | none of its own; the default lets loopback profile with no credential |
+| Bounded | no | no capture limit: any number at once, any `seconds` |
+
+**Decision.**
+
+1. *Spans before a sampler.* A sampling profiler needs signals or thread
+   suspension, which is `unsafe`, which the workspace forbids; Windows has no
+   safe one at all. A hot path marked with `prof_span!` is timed exactly, on
+   every platform, with no `unsafe`; a native sampler for Linux and macOS
+   behind a feature is F21D3. What a span profile cannot do (see inside a
+   function nobody marked) is said, not hidden.
+2. *Off costs one atomic load.* While no capture runs the filter answers every
+   call site `Interest::never` and `tracing` caches it in the call site;
+   starting and ending a capture rebuild that cache. The shortcut
+   (`filter_fn` reading the flag) caches its first answer forever and records
+   nothing from any site reached before the capture: the test
+   `a_site_reached_before_the_capture_is_recorded_by_it` pins it.
+3. *Own time, not total.* The table keeps the time a span stayed entered
+   (children included); the encoders write each path's own time, so a flame
+   graph and pprof's `flat` are right and the parent is not counted twice.
+4. *pprof written by hand*, uncompressed, from the published `.proto` (no
+   protobuf dependency): `go tool pprof` reads it, an independent protobuf
+   decoder agrees, a structural checker written apart from the encoder is the
+   fuzz target's oracle. Gzip comes only if another dependency brings it.
+5. *One capture at a time, bounded memory*: a second start is `Busy`;
+   4,096 paths a thread and one counted overflow row; a span name is a
+   `'static` literal, so no request data reaches a profile (MediaMTX's
+   `cmdline` shows arguments; oxrtc's will show the program name only).
+6. *The crate has no socket.* The 60 s cap, the credential of its own and the
+   routes are F21D2; until then nothing can start a capture.
+
+Changes if: a safe sampler becomes possible on Windows, or the span sites
+cost measurably more than the bench's noise while off (the PRF1 row).
 ## D95 - ONVIF device transport: short deadlines, a capped answer, one upgrade redirect (2026-12-08)
 
 `crates/onvif-client`, `OVB1`: the SOAP over HTTP(S) session to one device, the
@@ -7256,6 +7450,47 @@ Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both 
 CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
 unreadable on a quiet machine.
 
+## D110 - The default configuration search, `OXRTC_CONFIG`, and a missing `-c` file is a warning (2026-12-14)
+
+F22LD1 (configuration loading), second slice after D101. Measured on the
+reference binaries and their sources, not remembered:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| no `-c` | `go2rtc.yaml` of the working directory, else its defaults | `rtsp-simple-server.yml`, `mediamtx.yml` of the working directory, then on Unix `/usr/local/etc`, `/usr/etc`, `/etc/mediamtx`; none found: defaults (`conf.go loadFromFile`) | `oxrtc.yaml`, `go2rtc.yaml` of the working directory | `OXRTC_CONFIG`, else `oxrtc.yaml` of the working directory, beside the executable, then on Unix `/usr/local/etc`, `/usr/etc`, `/etc/oxrtc`, else `go2rtc.yaml` of the working directory |
+| environment variable naming the file | none | none (`MTX_CONFKEY` is a key, not a path) | none | `OXRTC_CONFIG`, split as `PATH` is |
+| an explicit file that does not exist | skipped without a word; the line `config path=` still names the first (run: `go2rtc -c missing.yaml` starts on its defaults and writes nothing) | an error (`os.ReadFile`) | an error | a warning naming the source number and path, the file skipped; an error when nothing at all was read |
+
+**Decision.** (1) The default search is the union: MediaMTX's system places
+(same order), the working directory first as both do, and the directory of the
+executable, which neither has and a Windows service or a double click needs (its
+working directory is `System32` or wherever the shortcut points); go2rtc's
+`go2rtc.yaml` stays last and only in the working directory, so that a go2rtc
+directory runs unchanged. (2) `OXRTC_CONFIG` names the files of a run with no
+`-c`, split with the platform's own `PATH` separator (`std::env::split_paths`),
+at most 16, so that a container sets one variable and no argument; any `-c`
+replaces it, as it replaces the search. (3) A missing file among several sources
+is skipped with a warning (go2rtc's behaviour, made audible: go2rtc says nothing),
+because the reason it matters is the container started from `-c key=value` and no
+file. Where every source is a missing file the first one's path is the error: the
+alternative, a start from nothing, would end in "the API needs a credential",
+which hides the typo in a path - go2rtc starts open on port 1984 there, which
+oxrtc will not do (an API with no credential needs `allow_unauthenticated`, set on purpose). A file that exists
+and fails to parse names `source N (path)`, `inline` or the dotted key of a
+`key.sub=value`, never its value (go2rtc names nothing).
+
+Limits: the file that is the first `-c` stays the target of `/api/config` and of
+the streams routes' persistence even when it does not exist, and those writes
+read it first, so `PUT /api/streams` on a missing file answers "stream set, file
+not written" (go2rtc creates the file). Fixing that needs the write-time check
+(`Auth::from_config` on the file's own text) to run on the merged configuration
+instead, because the credential of such a container is in a `-c key=value` and
+not in the file; that belongs with the `Loaded` pipeline (F22 plan 4.2), not here.
+
+Changes if: the owner wants the unauthenticated defaults go2rtc and MediaMTX run
+on when there is no file, or a source that comes from a file's own content
+(`include:`), which the plan forbids by design.
+
 ## D106 - The browser as a camera: oxrtc's own publish page, one WHIP client proven against both references, no endpoint to choose (2026-12-13)
 
 F11, WHIPW1. go2rtc ships `webrtc.html?dst=` (its WebSocket dialect, `media=camera+microphone` and
@@ -7371,3 +7606,64 @@ one component's debug without all; neither says a misspelt module.
 
 Changes if: a later step (F22LG2 to F22LG7) needs a per-sink level (a file at
 debug and a console at warn), which this table does not model.
+## D111 - WebRTC as a client: one contract in the core, str0m underneath, no public server (2026-12-14)
+
+F29-WEBRTCSRC, WP1. oxrtc 0.3.0 answers WebRTC viewers and takes media from no WebRTC peer. go2rtc
+1.9.15 (`webrtc:` source) and MediaMTX 1.21.3 (`whep://`, `wheps://`) both pull; so do the vendor
+bridges every lane after this one needs (F28's Ring, Nest, Yandex, Tuya, Roborock; Home Assistant's
+`hass:`). Measured on the reference binaries on 2026-12-01 (the plan's section 3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (this decision) |
+|---|---|---|---|
+| Pull over the loopback address | does not: the producer starts, delivers nothing and is retried 30 s later (its client API has no loopback filter) | pulls from MediaMTX on 127.0.0.1 | pulls when the signalling host is loopback |
+| STUN servers used by a pull | Cloudflare and Google by default | none by default; the answerer's `Link` headers | none by default (the owner's rule); `webrtc.ice_servers`, a vendor's list or the answerer's |
+| Timeouts | none | gather 5 s, handshake 10 s, tracks 2 s | the same three, as `PeerTimeouts` |
+| Sessions at once | not capped | not capped | 16 (`webrtc.max_pull_sessions`, F28's number), the 17th `Busy` naming the key |
+| Keyframe request | none on a pull | first PLI 2 s after reading starts | at connect (WP2) |
+
+**Chosen.** The contract is `crates/core/src/peer.rs` (no I/O, the shape F28's section 2 fixed with
+one change: `open` is synchronous, because it only reserves a place and builds a socket; the
+network starts at `offer` or `accept_offer`): either role of the SDP exchange on one session type,
+a bounded candidate stream with an end marker (so go2rtc's complete-offer signalling and MediaMTX's
+trickle share one code path), one optional data channel, a `Talker` for the speaker, and a
+`PeerError` whose six classes are `SourceError`'s, so a pulled session fails and is retried like an
+RTSP one. `FakePeer` (feature `testing`) follows a script and keeps the real engine's bounds, so the
+source layer's tests mean something before the engine exists. The engine is str0m 0.25 in a client
+role on one UDP socket per session (never the server's shared one); this decision is completed by
+WP1's engine and the measurement of str0m's own depacketized frames against `oxrtc-depacketize`.
+
+Changes if: the engine's measurement shows str0m's frames cost more than the depacketizer's (the
+frames' route is then the other one, the contract unchanged).
+
+## D107 - ONVIF device authentication: HTTP Digest/Basic as a layer of the ladder, announced addresses trusted only on the user's host (2026-12-14)
+
+`crates/onvif-client`, `OVB1`, second part: what of the ladder and of service
+discovery does not need the typed messages of `OVA1`-`OVA3`.
+
+Measured by reading go2rtc 1.9.15's `pkg/onvif/client.go` and `helpers.go`
+(MediaMTX 1.21.3 is not an ONVIF client and sets no comparison):
+
+| | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| HTTP-level authentication | none: `Request` posts with no `Authorization`; a camera that asks for HTTP Digest or Basic (Hikvision and Dahua variants ask for both layers) answers `401` and the call fails with "wrong response 401" | HTTP Digest (MD5, SHA-256) and Basic through `http-auth`, Digest preferred, the answered challenge kept, a stale nonce answered once, a refused credential `Auth` after one retry |
+| Address a camera announces (`XAddr`) | the host and port are always the user's (`baseURL := "http://" + u.Host`), only the path of the announced address is kept; the scheme is always `http`, so a camera that is https-only cannot be reached | a same-host address is used as announced (its own port and scheme: Reolink and Axis announce a media service on another port, which go2rtc cannot reach); a different host (`0.0.0.0`, loopback, private, link-local, foreign) is replaced by the user's scheme, host and port, path and query kept; credentials and fragment inside it are dropped |
+
+**Decision.**
+
+1. *HTTP authentication belongs below the SOAP layer*: a `401` carrying a
+   challenge is answered before any envelope is read, and a `401` without one
+   (or with a scheme nobody here speaks) is returned as an answer, not an
+   error, so that the ladder can try WS-Security next. A camera that wants
+   both layers is answered at both.
+2. *At most one retry per request*: a refused credential is `Auth` after the
+   second `401`, never a loop; the ladder's backoff (`SOURCES.md`, 30 s to 10
+   min) is what spaces further attempts, so a wrong password cannot lock the
+   camera's account faster than that.
+3. *The user's host is the only host called*: the SSRF class of any URL
+   oxrtc connects to. The same-host exception is a strict superset of what go2rtc
+   can reach and costs nothing, since the host is one the operator already
+   named.
+
+Changes if: a camera is found that announces a service on a second host that
+the operator did name (a separate media server), which would need the rule to
+take a list of trusted hosts.
