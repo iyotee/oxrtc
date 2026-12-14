@@ -1,0 +1,121 @@
+{
+ "auth": {
+  "type": "auth_ok"
+ },
+ "ha_version": "2026.11.3",
+ "steps": [
+  {
+   "name": "offer camera.probe",
+   "received": [
+    {
+     "dt_ms": 18,
+     "message": {
+      "id": 1,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    },
+    {
+     "dt_ms": 19,
+     "message": {
+      "event": {
+       "session_id": "01M9T9MS00D6XKTPA45TJP249V",
+       "type": "session"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    },
+    {
+     "dt_ms": 480,
+     "message": {
+      "event": {
+       "answer": "v=0\r\no=- 7956987191633815238 1797252605 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=msid-semantic:WMS *\r\na=fingerprint:sha-256 0C:FE:B8:D0:2F:53:9A:33:EA:FF:AD:42:17:95:7B:AD:46:17:23:7B:93:AD:19:58:BF:77:8B:37:C1:BC:63:16\r\na=group:BUNDLE 0 1 2\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:0\r\na=ice-ufrag:DaXvoDIMvLVBQHEQ\r\na=ice-pwd:xjbmDxYNnEvehjPIZYYdQVAZUsgzsXEh\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\na=rtcp-fb:102 nack\r\na=rtcp-fb:102 nack pli\r\na=ssrc:2515010644 cname:go2rtc\r\na=ssrc:2515010644 msid:go2rtc go2rtc-video\r\na=ssrc:2515010644 mslabel:go2rtc\r\na=ssrc:2515010644 label:go2rtc-video\r\na=msid:go2rtc go2rtc-video\r\na=sendonly\r\na=candidate:1546788644 1 udp 1694498815 198.51.100.1 34877 typ srflx raddr 198.51.100.2 rport 53343 ufrag DaXvoDIMvLVBQHEQ generation 0\r\na=candidate:1546788644 1 udp 1694498815 198.51.100.1 34878 typ srflx raddr 198.51.100.2 rport 53344 ufrag DaXvoDIMvLVBQHEQ generation 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 8\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:1\r\na=ice-ufrag:DaXvoDIMvLVBQHEQ\r\na=ice-pwd:xjbmDxYNnEvehjPIZYYdQVAZUsgzsXEh\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:8 PCMA/8000\r\na=ssrc:587103520 cname:go2rtc\r\na=ssrc:587103520 msid:go2rtc go2rtc-audio\r\na=ssrc:587103520 mslabel:go2rtc\r\na=ssrc:587103520 label:go2rtc-audio\r\na=msid:go2rtc go2rtc-audio\r\na=sendonly\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=setup:active\r\na=mid:2\r\na=sendrecv\r\na=sctp-port:5000\r\na=max-message-size:1073741823\r\na=ice-ufrag:DaXvoDIMvLVBQHEQ\r\na=ice-pwd:xjbmDxYNnEvehjPIZYYdQVAZUsgzsXEh\r\n",
+       "type": "answer"
+      },
+      "id": 1,
+      "type": "event"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.probe",
+    "id": 1,
+    "offer": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0 1 2\na=msid-semantic: WMS\nm=video 9 UDP/TLS/RTP/SAVPF 102\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=ice-options:trickle\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:0\na=recvonly\na=rtcp-mux\na=rtpmap:102 H264/90000\na=rtcp-fb:102 nack\na=rtcp-fb:102 nack pli\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\nm=audio 9 UDP/TLS/RTP/SAVPF 111 8\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:1\na=recvonly\na=rtcp-mux\na=rtpmap:111 opus/48000/2\na=fmtp:111 minptime=10;useinbandfec=1\na=rtpmap:8 PCMA/8000\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:2\na=sctp-port:5000\na=max-message-size:262144\n",
+    "type": "camera/webrtc/offer"
+   }
+  },
+  {
+   "name": "candidate camera.probe",
+   "received": [
+    {
+     "dt_ms": 18,
+     "message": {
+      "id": 2,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "candidate": {
+     "candidate": "candidate:1 1 udp 2113937151 192.0.2.1 54321 typ host generation 0",
+     "sdpMLineIndex": 0,
+     "sdpMid": "0"
+    },
+    "entity_id": "camera.probe",
+    "id": 2,
+    "session_id": "01M9T9MS00D6XKTPA45TJP249V",
+    "type": "camera/webrtc/candidate"
+   }
+  },
+  {
+   "name": "offer camera.nothere",
+   "received": [
+    {
+     "dt_ms": 1,
+     "message": {
+      "error": {
+       "code": "home_assistant_error",
+       "message": "Camera not found"
+      },
+      "id": 3,
+      "success": false,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.nothere",
+    "id": 3,
+    "offer": "v=0\no=- 4611731400430051336 2 IN IP4 127.0.0.1\ns=-\nt=0 0\na=group:BUNDLE 0 1 2\na=msid-semantic: WMS\nm=video 9 UDP/TLS/RTP/SAVPF 102\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=ice-options:trickle\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:0\na=recvonly\na=rtcp-mux\na=rtpmap:102 H264/90000\na=rtcp-fb:102 nack\na=rtcp-fb:102 nack pli\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\nm=audio 9 UDP/TLS/RTP/SAVPF 111 8\nc=IN IP4 0.0.0.0\na=rtcp:9 IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:1\na=recvonly\na=rtcp-mux\na=rtpmap:111 opus/48000/2\na=fmtp:111 minptime=10;useinbandfec=1\na=rtpmap:8 PCMA/8000\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=ice-ufrag:rigU\na=ice-pwd:rigrigrigrigrigrigrigrig\na=fingerprint:sha-256 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86\na=setup:actpass\na=mid:2\na=sctp-port:5000\na=max-message-size:262144\n",
+    "type": "camera/webrtc/offer"
+   }
+  },
+  {
+   "name": "offer unknown entity, a bad body",
+   "received": [
+    {
+     "dt_ms": 4,
+     "message": {
+      "error": {
+       "code": "invalid_format",
+       "message": "expected str at 'offer'. Got 7"
+      },
+      "id": 4,
+      "success": false,
+      "type": "result"
+     }
+    }
+   ],
+   "sent": {
+    "entity_id": "camera.probe",
+    "id": 4,
+    "offer": 7,
+    "type": "camera/webrtc/offer"
+   }
+  }
+ ]
+}
