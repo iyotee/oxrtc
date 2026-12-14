@@ -306,6 +306,7 @@ impl Walker {
                 "max_sessions_per_ip" => {
                     webrtc.max_sessions_per_ip = count(value, "webrtc.max_sessions_per_ip")?;
                 }
+                "max_pull_sessions" => webrtc.max_pull_sessions = count(value, "webrtc.max_pull_sessions")?,
                 "lip_sync" => {
                     webrtc.lip_sync = match value {
                         Value::Bool(b) => *b,
