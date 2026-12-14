@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_rows  # noqa: E402
 from stats import Interval, fmt, mean_ci  # noqa: E402
 
 #: (key, label, unit, lower is better)
@@ -50,6 +51,8 @@ METRICS = [
     ("rtmp_per_s", "RTMP reader packets", "per s", False),
     ("flv_first_packet_ms", "HTTP-FLV reader: first packet", "ms", True),
     ("flv_per_s", "HTTP-FLV reader packets", "per s", False),
+    # Always-available streams (always_rows.py): what a viewer and a reader saw across the camera's outages.
+    *[(key, f"Outage: {label}", unit, lower) for key, label, unit, lower, _digits in always_rows.ROWS],
     ("background_cpu", "Machine CPU before the run", "%", None),
     ("machine_cpu", "Machine CPU during the run", "%", None),
 ]
@@ -73,6 +76,7 @@ def run_metrics(record: dict) -> dict:
     rtmp, flv = record.get("rtmp_readers") or [], record.get("flv_readers") or []
     whip = list(((record.get("whip") or {}).get("publishers") or {}).values())
     return {
+        **always_rows.values(record),
         "whip_connect_ms": _mean([w.get("connect_ms") for w in whip]),
         "whip_answer_ms": _mean([w.get("answer_ms") for w in whip]),
         "whip_send_kbps": _mean([(w.get("video") or {}).get("send_kbps") for w in whip]),

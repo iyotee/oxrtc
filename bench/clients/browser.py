@@ -37,6 +37,9 @@ class Viewer:
     # Reconnect as openIVR's live view does (whep_probe.mjs, RECONNECT): for a
     # server that closes its viewers' sessions when the source drops.
     reconnect: bool = False
+    # Each presented picture is also read as `camera`, `slate` or `other` (framecode.classify_rgba): scenarios
+    # with `always:` (F24B1).
+    classify: bool = False
 
     def job(self) -> dict:
         return {
@@ -44,7 +47,7 @@ class Viewer:
             "referenceWidth": self.reference_width, "decode": self.decode,
             "cycles": self.cycles, "holdAfterFirstFrameMs": self.hold_after_first_frame_ms,
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
-            "reconnect": self.reconnect,
+            "reconnect": self.reconnect, "classify": self.classify,
         }
 
 

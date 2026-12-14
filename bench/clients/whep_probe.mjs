@@ -3,7 +3,7 @@
 // Usage: node whep_probe.mjs <job.json> <out.json>
 //
 // job.json: { origin, channel, seconds, viewers: [{ label, url, headers, referenceWidth,
-//             decode, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
+//             decode, classify, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
 //       maxFramesPerViewer, tileWidth? }
 //
 // Per viewer: a recvonly RTCPeerConnection (video + audio), its offer POSTed to
@@ -15,6 +15,8 @@
 // to the first presented frame. With `cycles`, the viewer connects, waits for
 // its first frame, holds `holdAfterFirstFrameMs`, closes, and starts again.
 // With `reconnect`, a lost session is replaced as openIVR's live view does.
+// With `classify` (with `decode`), each presented frame also says what it is: c(amera), s(late), d(ark slate) or o(ther)
+// (framecode.js classifyRgba); a session lost on its own is a `resets` entry, an error of the <video> a `videoErrors` one.
 //
 // The page is served at <origin>/__bench_probe__.html by Playwright's router
 // (never by the server under test), so the WHEP POST is same-origin. Playwright
@@ -115,8 +117,11 @@ const pageMain = async job => {
     }
     ctx.drawImage(video, 0, 0, band.width, band.height, 0, 0, band.width, band.height)
     const px = ctx.getImageData(0, 0, band.width, band.height).data
+    lastKind = fc.classifyRgba(px, band.width, vw, referenceWidth)
     return fc.decodeRgba(px, band.width, vw, referenceWidth)
   }
+  // What the last picture read was (framecode.js classifyRgba): 'camera', 'slate' or 'other'.
+  let lastKind = 'other'
 
   const statsOf = async pc => {
     const report = await pc.getStats()
@@ -205,11 +210,30 @@ const pageMain = async job => {
         }
         if (record.frames.length < maxFrames) {
           const idx = spec.decode ? readCode(video, spec.referenceWidth) : -1
-          record.frames.push([Math.round(wall(now) * 10) / 10, idx, meta.presentedFrames])
+          const frame = [Math.round(wall(now) * 10) / 10, idx, meta.presentedFrames]
+          // `classify` (F24B1, scenarios with `always:`): a fourth entry says what the picture is - c(amera),
+          // s(late) or o(ther) - so that a run can tell the camera's pictures from a slate's.
+          if (spec.classify && spec.decode) frame.push(lastKind[0])
+          record.frames.push(frame)
         }
         if (!record.closed) video.requestVideoFrameCallback(onFrame)
       }
       video.requestVideoFrameCallback(onFrame)
+    })
+    // A session that is lost without this probe closing it (F24B1: the viewers of an always-available run
+    // never reconnect, so each loss is a `reset`; MediaMTX ends a session whose source drops, 'closed: terminated').
+    let lost = false
+    const lose = why => {
+      if (lost || record.closed) return
+      lost = true
+      record.resets.push({ at: wall(performance.now()), why })
+    }
+    pc.addEventListener('connectionstatechange', () => {
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) lose(pc.connectionState)
+    })
+    // A decoder that gives up reaches the page as an error of the <video> element.
+    video.addEventListener('error', () => {
+      record.videoErrors.push({ at: wall(performance.now()), code: video.error ? video.error.code : null })
     })
     pc.ontrack = ev => {
       if (!video.srcObject) video.srcObject = ev.streams[0] || new MediaStream([ev.track])
@@ -260,7 +284,7 @@ const pageMain = async job => {
   }
 
   const runViewer = async spec => {
-    const record = { label: spec.label, attempts: [], frames: [], stats: [], closed: false,
+    const record = { label: spec.label, attempts: [], frames: [], stats: [], closed: false, resets: [], videoErrors: [],
       // the readings of getStats(), bounded for a run of hours (clients/ticks.js)
       ticks: globalThis.benchTicks.createTickKeeper(job.maxStatsTicks || 3600) }
     result.viewers.push(record)
