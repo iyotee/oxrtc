@@ -191,6 +191,9 @@ webrtc:
   max_sessions: 300
   max_sessions_per_ip: 3
   max_pull_sessions: 4
+  pull_stun_timeout_ms: 1500
+  pull_handshake_timeout_ms: 20000
+  pull_tracks_timeout_ms: 700
 ffmpeg:
   max_processes: 48
   max_memory_mib: 1536
@@ -203,6 +206,10 @@ ffmpeg:
     assert_eq!(cfg.rtsp.max_connections_per_ip, Some(20));
     assert_eq!(cfg.webrtc.max_sessions_per_ip, Some(3));
     assert_eq!(cfg.webrtc.max_pull_sessions, Some(4));
+    assert_eq!(
+        (cfg.webrtc.pull_stun_timeout_ms, cfg.webrtc.pull_handshake_timeout_ms, cfg.webrtc.pull_tracks_timeout_ms),
+        (Some(1500), Some(20_000), Some(700))
+    );
     // A limit, not a template named max_processes.
     assert_eq!(cfg.ffmpeg.max_processes, Some(48));
     assert_eq!(cfg.ffmpeg.max_memory_mib, Some(1536));
@@ -217,6 +224,10 @@ ffmpeg:
     assert_eq!((cfg.api.max_connections_per_ip, cfg.rtsp.max_connections_per_ip), (None, None));
     assert_eq!((cfg.webrtc.max_sessions, cfg.webrtc.max_sessions_per_ip), (None, None));
     assert_eq!(cfg.webrtc.max_pull_sessions, None);
+    assert_eq!(
+        (cfg.webrtc.pull_stun_timeout_ms, cfg.webrtc.pull_handshake_timeout_ms, cfg.webrtc.pull_tracks_timeout_ms),
+        (None, None, None)
+    );
     assert_eq!((cfg.ffmpeg.max_processes, cfg.ffmpeg.max_memory_mib), (None, None));
     for bad in [
         "api:
@@ -243,6 +254,25 @@ ffmpeg:
     ] {
         let error = config::parse(bad).unwrap_err();
         assert!(matches!(error, ConfigError::Invalid(ref why) if why.contains("at least 1")), "{bad}: {error}");
+    }
+}
+
+/// F29 WH1b: the three phase timeouts of a pulled session are milliseconds
+/// from 1 to ten minutes, and a value outside that names its key and bound.
+#[test]
+fn the_pull_timeouts_are_bounded_and_name_their_key() {
+    for (key, value) in [
+        ("pull_stun_timeout_ms", "0"),
+        ("pull_handshake_timeout_ms", "600001"),
+        ("pull_tracks_timeout_ms", "soon"),
+        ("pull_tracks_timeout_ms", "-3"),
+        ("pull_stun_timeout_ms", "2.5"),
+    ] {
+        let error = config::parse(&format!("webrtc:\n  {key}: {value}\n")).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::Invalid(ref why) if why.contains(&format!("webrtc.{key}")) && why.contains("600000")),
+            "{key}: {value}: {error}"
+        );
     }
 }
 

@@ -112,7 +112,7 @@ impl AudioHttp for WavBodies {
 }
 
 /// `POST /api/webrtc` answered by the WebRTC server.
-pub struct Answerer(pub Arc<WebRtcServer>);
+pub struct Answerer(pub Arc<WebRtcServer>, pub oxrtc_webrtc::source::PullDefaults);
 
 /// The API's view of a WHEP failure. Every reason reaches the caller's
 /// answer body (and openIVR's log), so a URL in it is redacted.
@@ -147,8 +147,50 @@ pub fn ice_servers(servers: &[IceServer]) -> Vec<oxrtc_webrtc::IceServer> {
         .collect()
 }
 
+/// What every pulled WebRTC session starts from (F29): the servers of
+/// `webrtc.ice_servers`, which a source's own `#ice_servers=` adds to, and
+/// the three `webrtc.pull_*_timeout_ms` a source's `#stun_timeout=`,
+/// `#handshake_timeout=` and `#tracks_timeout=` override.
+pub fn pull_defaults(section: &oxrtc_api::config::WebRtcSection) -> oxrtc_core::PeerConfig {
+    let mut config = oxrtc_core::PeerConfig {
+        ice_servers: pull_ice_servers(&section.ice_servers),
+        ..oxrtc_core::PeerConfig::default()
+    };
+    let timeouts = &mut config.timeouts;
+    for (key, slot) in [
+        (section.pull_stun_timeout_ms, &mut timeouts.stun_gather),
+        (section.pull_handshake_timeout_ms, &mut timeouts.handshake),
+        (section.pull_tracks_timeout_ms, &mut timeouts.tracks_gather),
+    ] {
+        if let Some(ms) = key {
+            *slot = std::time::Duration::from_millis(ms);
+        }
+    }
+    config
+}
+
+/// The servers of the configuration as the pulled sessions' engine reads
+/// them.
+fn pull_ice_servers(servers: &[IceServer]) -> Vec<oxrtc_core::IceServer> {
+    servers
+        .iter()
+        .map(|s| {
+            let server = oxrtc_core::IceServer::new(s.urls.clone());
+            match (&s.username, &s.credential) {
+                (Some(user), Some(credential)) => {
+                    server.with_credential(user.clone(), oxrtc_core::Secret::new(credential.clone()))
+                }
+                _ => server,
+            }
+        })
+        .collect()
+}
+
 impl WebRtcAnswerer for Answerer {
     fn set_ice_servers(&self, servers: Vec<IceServer>) -> IceSummary {
+        // The sessions this server opens as a client follow the same list
+        // (D22): the next one started, and each reconnection, reads it.
+        self.1.set_ice_servers(pull_ice_servers(&servers));
         let kept = self.0.set_ice_servers(&ice_servers(&servers));
         IceSummary { turn: kept.turn, stun: kept.stun }
     }

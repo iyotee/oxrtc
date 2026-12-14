@@ -92,6 +92,22 @@ pub(super) fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigErro
     }
 }
 
+/// The longest `webrtc.pull_*_timeout_ms` takes: ten minutes.
+const MAX_PULL_TIMEOUT_MS: u64 = 600_000;
+
+/// A pulled session's phase timeout in milliseconds, from 1 to ten minutes,
+/// or `None` for an empty value (the default).
+fn pull_timeout(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
+    let expected = || invalid(path, &format!("a whole number of milliseconds from 1 to {MAX_PULL_TIMEOUT_MS}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => {
+            n.as_u64().filter(|ms| (1..=MAX_PULL_TIMEOUT_MS).contains(ms)).map(Some).ok_or_else(expected)
+        }
+        _ => Err(expected()),
+    }
+}
+
 /// The longest `webrtc.max_sound_late_ms` takes: a minute.
 const MAX_SOUND_LATE_MS: u64 = 60_000;
 
@@ -325,6 +341,15 @@ impl Walker {
                     webrtc.max_sessions_per_ip = count(value, "webrtc.max_sessions_per_ip")?;
                 }
                 "max_pull_sessions" => webrtc.max_pull_sessions = count(value, "webrtc.max_pull_sessions")?,
+                "pull_stun_timeout_ms" => {
+                    webrtc.pull_stun_timeout_ms = pull_timeout(value, "webrtc.pull_stun_timeout_ms")?;
+                }
+                "pull_handshake_timeout_ms" => {
+                    webrtc.pull_handshake_timeout_ms = pull_timeout(value, "webrtc.pull_handshake_timeout_ms")?;
+                }
+                "pull_tracks_timeout_ms" => {
+                    webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
+                }
                 "lip_sync" => {
                     webrtc.lip_sync = match value {
                         Value::Bool(b) => *b,

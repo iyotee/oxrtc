@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `publisher`, `rtsp`, `rtsps`, `rtspx`, `stream`. A source with any other scheme is refused
+`https`, `publisher`, `rtsp`, `rtsps`, `rtspx`, `stream`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -26,6 +26,7 @@ media path of each scheme is proven by the tests the table names.
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
+| `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar and the driver are built, the signalling of each dialect is not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
 
 A source's options follow it as `#key=value` fragments, go2rtc's notation
 (`rtsp://cam/stream#timeout=15`). A credential is written in the URL
@@ -142,6 +143,68 @@ streams:
   yard_video: "stream:yard_src?video"
   yard: ["rtsp://127.0.0.1:8554/yard_src?video#timeout=20", "ffmpeg:yard_src#audio=opus"]
 ```
+
+## `webrtc:`, `whep://` and `wheps://` - a WebRTC peer
+
+A stream pulled from a peer that speaks WebRTC: a go2rtc or a MediaMTX on
+another machine, a camera with its own WHEP endpoint, later a vendor's cloud
+(D103). Two spellings, go2rtc's and MediaMTX's:
+
+| Source | What it is |
+|---|---|
+| `webrtc:http://host:1984/api/webrtc?src=hall`, `webrtc:https://...` | WHEP over HTTP, go2rtc's spelling |
+| `whep://host:8889/hall/whep`, `wheps://host/hall/whep` | WHEP over HTTP and over TLS, MediaMTX's spelling |
+| `webrtc:ws://host:1984/api/ws?src=hall`, `webrtc:wss://...` | go2rtc's own WebSocket signalling |
+| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis`, `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
+
+**What is built, and what is not.** The address, every fragment below, the
+credentials' redaction, the driver (one run is one session, closed at the peer
+when the source stops, listed with go2rtc's `protocol` word `http+udp` or
+`ws+udp`) and the dialect registry are in this build; a source with any of the
+spellings is accepted, checked, and listed. The media engine is built
+(`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the signalling of each dialect is the next step of the F29 programme
+([ROADMAP.md](ROADMAP.md)): until then a pulled source fails when it runs with
+`unsupported: the whep signalling is built by step WH2 of F29 and is not in this build`,
+never played as something else. A `#format=` whose
+dialect is not built is refused when the source is read, naming the step that
+brings it: go2rtc plays an unknown `#format` as the plain dialect.
+
+| Fragment | Default | What it does |
+|---|---|---|
+| `#format=<name>` | none | the vendor dialect, for the transport the address names (`milestone` on a `ws://` address is refused, as `kinesis` on `http://`); not on `whep://` |
+| `#token=<bearer>` | none | sent as `Authorization: Bearer` (MediaMTX's `whepBearerToken`); printable ASCII, 1024 bytes at most; refused beside an `Authorization` `#header` |
+| `#header=Name: value` | none | as for `http://` (above): at most 8, sent to the signalling's own origin only |
+| `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: no frame for this long ends the session and starts another |
+| `#insecure` | off | does not check the signalling's certificate (`https`, `wss`, `wheps`); refused beside `#fingerprint` |
+| `#fingerprint=sha256:<hex>` | none | pins the signalling's certificate by its SHA-256 digest (MediaMTX's `sourceFingerprint`), as for `rtsps` |
+| `#dtls_fingerprint=sha256:<hex>` | none | the one certificate the peer's DTLS may present |
+| `#stun_timeout=N`, `#handshake_timeout=N`, `#tracks_timeout=N` | 5, 10, 2 | MediaMTX's three timeouts, in whole seconds 1 to 120: how long a reflexive candidate may take to gather, how long ICE and DTLS may take to connect, how long the tracks may take to be known. go2rtc has none. The defaults are `webrtc.pull_stun_timeout_ms`, `pull_handshake_timeout_ms` and `pull_tracks_timeout_ms` (CONFIGURATION.md) |
+| `#trickle=auto\|0\|1` | `auto` | `0` sends a complete offer (go2rtc's way), `1` sends it at once and trickles (MediaMTX's), `auto` is the dialect's own |
+| `#ice=all\|relay` | `all` | `relay` only dials through a TURN server: the peer's own address is never used |
+| `#candidates=strict\|any` | `strict` | `strict` admits only the candidates whose address class the signalling host's own allows (a public peer cannot make this server probe a private address); `any` admits all |
+| `#media=video\|audio\|video,audio` | both | as for `rtsp://` |
+| `#codecs=<list>` | all | restricts the codecs offered: `h264`, `h265`, `opus`, `pcma`, `pcmu`; refused when with `#media` it leaves nothing to pull |
+| `#ice_servers=<json>` | none | this source's own servers, after `webrtc.ice_servers`: `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
+| `#client_id=<id>` | none | the identity a signalling service asks for |
+
+An unknown fragment is refused naming the ones the source reads, and a value
+is never quoted in a refusal (a token, a header and a TURN credential are
+values). No public STUN or TURN server is ever added: the servers are
+`webrtc.ice_servers`, the source's own and, for WHEP, the answerer's.
+
+```yaml
+streams:
+  door: "whep://192.168.1.60:8889/door/whep#token=secret-bearer"
+  lobby: "wheps://mtx.example.net/lobby/whep#fingerprint=sha256:0f4b9a1c2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbccdd0"
+  yard: "webrtc:http://192.168.1.61:1984/api/webrtc?src=yard#media=video#timeout=30"
+  gate: "webrtc:ws://192.168.1.61:1984/api/ws?src=gate#ice=relay#ice_servers=[{\"urls\":\"turn:turn.example.net:3478\",\"username\":\"u\",\"credential\":\"c\"}]"
+```
+
+The signalling address and the options are an SSRF vector for whoever may
+`PUT /api/streams`: the same gate as every scheme (`api.allow_stream_changes`),
+and the address's credential, `#token`, `#header` values and `#ice_servers` are
+written `***` by the API, the log and the web interface ([SECURITY.md](SECURITY.md),
+[THREAT_MODEL.md](THREAT_MODEL.md)).
 
 ## `ffmpeg:` - transcodes
 
@@ -289,7 +352,7 @@ WebSocket for each request and never times one out; the table is in [D128](DECIS
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and
 multicast, RTSP over WebSocket or HTTP, a camera's backchannel
-(two-way audio), RTMP, SRT, HLS and WebRTC (WHEP) as inputs, ONVIF, FFmpeg's
+(two-way audio), RTMP, SRT and HLS as inputs, a pulled WebRTC source's signalling and engine (above), ONVIF, FFmpeg's
 files, devices and hardware encoders, a test pattern, HomeKit, the vendor
 and cloud protocols (Tapo, DVR-IP, Nest, Ring...), and the raw HTTP and TCP
 formats (FLV, MPEG-TS, ADTS, WAV, Y4M). `exec:`, `echo:` and `expr:` stay

@@ -38,6 +38,23 @@ fn the_pull_connector_follows_webrtc_max_pull_sessions() {
 }
 
 #[test]
+fn the_pull_timeouts_follow_their_webrtc_keys() {
+    use std::time::Duration;
+    let unset = pull_defaults(&Config::default().webrtc).timeouts;
+    assert_eq!(unset, oxrtc_core::PeerTimeouts::default());
+    let (configured, _) = oxrtc_api::config::parse(
+        "webrtc:\n  pull_stun_timeout_ms: 1500\n  pull_handshake_timeout_ms: 20000\n  pull_tracks_timeout_ms: 700\n",
+    )
+    .unwrap();
+    let timeouts = pull_defaults(&configured.webrtc).timeouts;
+    assert_eq!(timeouts.stun_gather, Duration::from_millis(1500));
+    assert_eq!(timeouts.handshake, Duration::from_millis(20_000));
+    assert_eq!(timeouts.tracks_gather, Duration::from_millis(700));
+    // The tcp_after phase is not one of the three keys.
+    assert_eq!(timeouts.tcp_after, oxrtc_core::PeerTimeouts::default().tcp_after);
+}
+
+#[test]
 fn the_rtsp_transports_reach_the_rtsp_server() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     assert_eq!(rtsp_config(&Config::default(), addr).transports, vec![LowerTransport::Tcp]);

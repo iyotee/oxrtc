@@ -1711,6 +1711,19 @@ filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 
+## WebRTC as a source: the source layer (`crates/webrtc/src/source`, F29 WH1, D103)
+
+The layer between a source's text and the engine of the contract above. The
+binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
+
+| File | What it holds |
+|---|---|
+| `spec.rs` | the grammar: the address read once into a `PullOptions` (token, headers, pins, the three timeouts, trickle, ICE policy, candidate admission, media and codecs, ICE servers, client id) and the dialect it picks; an unknown fragment refused naming the ones read, `offer_media()` the lines an offer asks for in the core's codec order |
+| `dialect.rs` | `Dialect` (connects: opens the session on the connector and runs its exchange), `DialectSession` (the media engine underneath, `close` at the peer, `ended`), `Signalled` (the usual one), `DialectRegistry` keyed by `DialectKey` (the address's transport and `#format=`), `Pending` stand-ins for the dialects whose steps are not built |
+| `driver.rs`, `detail.rs` | `PullDriver`: one run is one session, the config built from the connector's defaults and the source's own, the handshake bounded, closed at the peer within 2 s on a stop and from a task when the hub drops a stalled run, listed as go2rtc's `http+udp` / `ws+udp` |
+| `ice.rs` | `#ice_servers=<json>`, bounded, never quoting a value |
+| `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
+
 ## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
@@ -2421,6 +2434,21 @@ The contract HSFM2 and HSFM3 build on: an `Init` has 1 to 8 tracks; a track the 
 which the first keyframe completes: `Entry::in_band`); the NAL length size of each video track is kept
 (`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
 HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
+
+## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
+
+`fetch.rs` reads a webcam: one URL, one request after another. A source that reads many URLs (an HLS
+playlist, its keys, initialisation sections and segments, from one origin or several) uses `Client`
+(`HttpFactory::client(spec, ClientOptions, Option<UrlCheck>)`), one per source.
+
+| File | Holds |
+|---|---|
+| `client.rs` | `Client` and `Request`: `get(url, request)` with redirects (5), the Digest/Basic answer kept for the next paths, `Authorization`, `#header=` and the cookie sent to the source's origin only, `Range`, `If-None-Match`, `If-Modified-Since`, the `UrlCheck` hook (HSEN2's SSRF policy), the status to `SourceError` mapping, counters (`Stats`) |
+| `pool.rs` | `Budget` (the process-wide connection budget), per-origin (4) and per-source (8) permits held until a body is read or dropped, the idle connections kept for 30 s |
+| `reply.rs` | `Reply` (status, `Head`, body read with `chunk()` or `bytes()`), `Kind` (the byte cap and default deadline of a playlist, key, init or segment), the stall timeout and deadline, `drain` of a response nobody wants |
+| `ranges.rs` | `ByteRange`, `parse_content_range`, the slicer that cuts a part out of a `200` |
+| `cookies.rs` | the jar |
+| `fuzzing/hls.rs` | the harness of the `hls_http_head` fuzz target |
 
 ## Releases
 
