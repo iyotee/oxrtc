@@ -105,6 +105,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hls_http_head"
+path = "fuzz_targets/hls_http_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "whep_offer"
 path = "fuzz_targets/whep_offer.rs"
 test = false
