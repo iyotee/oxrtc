@@ -30,7 +30,8 @@ AFTER = {"endlist": 14.0, "stall": 14.0, "vod": 14.0, "outage503": 22.0}
 def _why(r: dict) -> str:
     if r.get("error"):
         return r["error"][:90]
-    notes = [n for n in r.get("log_notes", []) if "request" not in n.lower()[:12]]
+    # go2rtc answers "unsupported scheme: ffmpeg:..." to every DESCRIBE while its FFmpeg has not published yet: noise
+    notes = [n for n in r.get("log_notes", []) if "unsupported scheme: ffmpeg:" not in n and "dial cons=0" not in n]
     if notes:
         return notes[0][:110].replace("|", "/")
     err = r.get("readback", {}).get("stderr", "")
@@ -44,7 +45,8 @@ def tracks(r: dict) -> str:
     out = []
     for s in streams:
         if s.get("codec_type") == "video":
-            out.append(f"{s.get('codec_name')} {s.get('width')}x{s.get('height')}")
+            pix = s.get("pix_fmt", "yuv420p")
+            out.append(f"{s.get('codec_name')} {s.get('width')}x{s.get('height')}" + ("" if pix == "yuv420p" else f" {pix}"))
         elif s.get("codec_type") == "audio":
             out.append(f"{s.get('codec_name')} {s.get('sample_rate', '?')} Hz")
         else:
