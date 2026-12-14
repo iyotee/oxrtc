@@ -167,6 +167,20 @@ class Server:
         """The HTTP-FLV address of `stream`, or None (its credentials: auth_header)."""
         return None
 
+    # -- cameras pulled over WebRTC (pull_keys.py) ---------------------------------
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        """Why this contender cannot read a camera server's WebRTC in this `dialect` (`whep`, `ws`) from this
+        `upstream` (`go2rtc`, `mediamtx`), or None. 'Unsupported by the reference' is said with its cause."""
+        return f"the {cls.name} adapter has no WebRTC source"
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """The source line that makes this contender pull camera-server stream `stream` over WebRTC: the
+        signalling is at `host:port` (the camera server's API for a go2rtc upstream, its WebRTC HTTP listener for
+        a MediaMTX one). Only asked when `pull_unsupported` is None."""
+        raise NotImplementedError(f"{cls.name} has no WebRTC source")
+
     def ingest_url(self, protocol: str, stream: str) -> str | None:
         if protocol == "whip":
             return self.publish_url(stream)

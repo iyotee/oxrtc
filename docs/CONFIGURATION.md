@@ -6,7 +6,13 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
-    oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
+    oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+
+On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
+console, in a process group of its own, and writes no log (`oxrtc service` is the way
+to run it for good). The daemon inherits the parent's handles, so a script that
+reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
+(`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
@@ -136,6 +142,7 @@ log:
 | `api.allow_config_write` | true/false | `false` | | `POST` and `PATCH /api/config` write the file (and its read answers), and `PUT`/`DELETE /api/streams` write their change into it. What the API may do (`api.allow_*`, `api.allow_unauthenticated`, `rtsp.local_auth`) and the whole `ffmpeg:` section are never changed through it |
 | `api.allow_restart` | true/false | `false` | | `POST /api/restart` answers: the file is read again and every listener restarted in the same process |
 | `api.allow_exit` | true/false | `false` | | `POST /api/exit?code=N` answers and the process ends with `N` |
+| `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 
