@@ -209,3 +209,23 @@ main.login { max-width: 28rem; }
 main.login form { max-width: none; }
 main.login fieldset.modes { display: grid; gap: 0.35rem; }
 header.top .logout { margin-left: auto; }
+
+/* The publish page (browser as a camera) */
+.publish-grid { display: grid; grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.publish-controls { display: flex; flex-direction: column; gap: 0.75rem; }
+.publish-controls .field { display: flex; flex-direction: column; gap: 0.2rem; margin: 0.4rem 0; }
+.publish-controls fieldset { padding: 0.25rem 0.75rem 0.5rem; }
+.publish-controls .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.4rem 0.75rem; align-items: end; padding-top: 0.5rem; }
+.publish-controls .row, .publish-live .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; }
+.publish-live { display: flex; flex-direction: column; gap: 0.6rem; }
+.publish-live video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius); aspect-ratio: 16 / 9; object-fit: contain; }
+.numbers { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0; }
+.numbers dt { color: var(--muted); }
+.numbers dd { margin: 0; }
+body.compact header.top, body.compact footer.server, body.compact h1, body.compact .skip { display: none; }
+body.compact main { padding: 0.5rem; }
+body.compact .publish-controls details { display: none; }
+@media (max-width: 40rem) {
+  .publish-grid { grid-template-columns: minmax(0, 1fr); }
+  .publish-controls .settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
