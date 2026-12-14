@@ -1,0 +1,41 @@
+{
+  "id": "sel-empty-name",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A pattern that matches the empty string; the name of `rtsp://host/` is the empty name.",
+  "file": "paths:\n  ~.*:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: cannot be empty ()",
+        "[API] invalid name"
+      ]
+    },
+    "a": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~.*",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}

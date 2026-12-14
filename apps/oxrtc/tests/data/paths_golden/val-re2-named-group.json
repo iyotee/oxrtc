@@ -1,0 +1,13 @@
+{
+  "id": "val-re2-named-group",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4"
+  ],
+  "note": "`(?P<n>..)` is accepted.",
+  "file": "paths:\n  ~^(?P<n>cam)$: {}\n",
+  "validate": {
+    "accepted": true
+  }
+}

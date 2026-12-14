@@ -1,0 +1,14 @@
+{
+  "id": "val-bad-regex",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "A pattern that does not compile is refused with the pattern in the message.",
+  "file": "paths:\n  ~^cam((\\d+$: {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid regular expression: ^cam((\\d+$"
+  }
+}

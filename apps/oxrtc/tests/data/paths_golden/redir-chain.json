@@ -1,0 +1,35 @@
+{
+  "id": "redir-chain",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M13"
+  ],
+  "note": "A redirect to a path that is itself a redirect is not followed by the server.",
+  "file": "paths:\n  a:\n    source: redirect\n    sourceRedirect: /b\n  b:\n    source: redirect\n    sourceRedirect: /cam1\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "a": {
+      "outcome": {
+        "class": "redirect",
+        "describe": {
+          "status": 302,
+          "location": "rtsp://127.0.0.1:*/b"
+        }
+      },
+      "conf_name": "a"
+    },
+    "b": {
+      "outcome": {
+        "class": "redirect",
+        "describe": {
+          "status": 302,
+          "location": "rtsp://127.0.0.1:*/cam1"
+        }
+      },
+      "conf_name": "b"
+    }
+  }
+}

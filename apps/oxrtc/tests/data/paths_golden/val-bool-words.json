@@ -1,0 +1,13 @@
+{
+  "id": "val-bool-words",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M3"
+  ],
+  "note": "yes, no, on, off, true and false in any case are booleans.",
+  "file": "paths:\n  a: {source: \"rtsp://127.0.0.2:9/a\", sourceOnDemand: YES}\n  b: {source: \"rtsp://127.0.0.2:9/b\", sourceOnDemand: Off}\n  c: {source: \"rtsp://127.0.0.2:9/c\", sourceOnDemand: True}\n",
+  "validate": {
+    "accepted": true
+  }
+}

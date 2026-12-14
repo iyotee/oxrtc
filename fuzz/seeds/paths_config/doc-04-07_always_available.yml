@@ -1,0 +1,7 @@
+paths:
+  mypath:
+    alwaysAvailable: true
+    alwaysAvailableRecorded: false
+    record: true
+    alwaysAvailableTracks:
+      - codec: H264

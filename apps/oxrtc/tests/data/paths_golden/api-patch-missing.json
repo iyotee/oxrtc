@@ -1,0 +1,27 @@
+{
+  "id": "api-patch-missing",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "Patching a path that does not exist is 404; replacing one creates it (200).",
+  "file": "paths:\n  cam1: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 404,
+      "status": "error",
+      "error": "path not found"
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "status": "ok"
+    }
+  ]
+}
