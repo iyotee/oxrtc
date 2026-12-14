@@ -16,7 +16,7 @@ fuzzing = []
 # The receiving side (joining the group on every interface, SO_REUSEADDR) is
 # not rewritten here: oxrtc-net's UdpListener already does it
 # (host_interfaces, select_v4, select_v6, Interface are all its public API).
-oxrtc-net = { path = "../net" }
+oxrtc-net.workspace = true
 tokio = { version = "1.54", default-features = false, features = ["time", "net", "rt", "sync"] }
 # The send side only: picking the interface a multicast datagram leaves from
 # (IP_MULTICAST_IF) is a socket option tokio does not reach, and oxrtc-net has

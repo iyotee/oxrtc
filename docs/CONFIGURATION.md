@@ -417,6 +417,38 @@ sources:
   max_listeners: 16
 ```
 
+## `vendors:` - a cloud vendor's API base URL
+
+The *only* place a cloud vendor driver (Ring, Wyze, Xiaomi, Ivideon,
+Flussonic...) reads an override of its built-in API host from (C-ENDPOINT,
+D89): never a source's own URL fragment, so that a stored account's token can
+never be sent to a host an API caller named on the fly by giving a source a
+different host than the file's. go2rtc 1.9.15 and MediaMTX 1.21.3 have no
+such section: each vendor's host is a constant in the code
+(`pkg/ring/api.go`'s `ringUrl`...). Most installations never set this; it
+exists for a vendor's own staging host, and for the fake cloud this build's
+tests run against.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `vendors.<name>.base_url` | string | — | an `http://` or `https://` URL with a host, at most 2048 bytes, no whitespace | overrides the built-in API host the driver named `<name>` (`ring`, `wyze`, `xiaomi`...) uses, for every request it makes. Unset: the driver's own default. A value that is not such a URL stops the start (it is never quoted in the error) |
+
+```yaml
+vendors:
+  ring:
+    base_url: https://ring.fixture.test   # a test fixture, never the real cloud
+```
+
+A vendor driver also keeps the credentials it rotates (an OAuth refresh token, a
+session value) under a top-level section of its own, written by the server
+itself when `api.allow_config_write` is on (`ring:`, `nest:`, `yandex:`,
+`wyze:`, `xiaomi:`; D89): `<section>.<key>: "<value>"`, every other line of the
+file kept, comments included. Those sections are accepted silently at start
+(they are not unknown keys) and are never read back through `/api/config` by
+a vendor name an API caller chose; with `api.allow_config_write` off, or no
+file, the value lives in memory until the next restart. The values are
+plaintext, as go2rtc keeps them: restrict the file's permissions.
+
 ## `log:`
 
 | Key | Type | Default | Range | What it does |
