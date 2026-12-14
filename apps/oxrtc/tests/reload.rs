@@ -185,7 +185,12 @@ struct Reader {
 
 #[derive(Default)]
 struct Seen {
+    /// Progress reports in which the frame count or the media time moved.
     frames: u64,
+    count: u64,
+    media_us: i64,
+    /// The first progress lines, for a failure message.
+    raw: String,
     last_advance: Option<Instant>,
     longest_stall: Duration,
     /// What FFmpeg said on its error output (a reader that never gets a frame says why).
@@ -222,16 +227,33 @@ impl Reader {
         tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let Some(count) = line.strip_prefix("frame=").and_then(|n| n.trim().parse::<u64>().ok()) else {
-                    continue;
-                };
                 let mut seen = sink.lock().unwrap();
-                if count > seen.frames {
+                // The frame counter of a stream copy is not the same on every
+                // FFmpeg release (the CI's Ubuntu 24.04 has 6.1, and a reader
+                // there showed no frame in 60 s): the media time written
+                // (`out_time_us`) is what moves on all of them.
+                if seen.raw.len() < 600 {
+                    seen.raw.push_str(&line);
+                    seen.raw.push(' ');
+                }
+                let moved = if let Some(count) = line.strip_prefix("frame=").and_then(|n| n.trim().parse::<u64>().ok())
+                {
+                    let moved = count > seen.count;
+                    seen.count = seen.count.max(count);
+                    moved
+                } else if let Some(us) = line.strip_prefix("out_time_us=").and_then(|n| n.trim().parse::<i64>().ok()) {
+                    let moved = us > seen.media_us;
+                    seen.media_us = seen.media_us.max(us);
+                    moved
+                } else {
+                    false
+                };
+                if moved {
                     let now = Instant::now();
                     if let Some(before) = seen.last_advance {
                         seen.longest_stall = seen.longest_stall.max(now - before);
                     }
-                    seen.frames = count;
+                    seen.frames += 1;
                     seen.last_advance = Some(now);
                 }
             }
@@ -259,11 +281,13 @@ impl Reader {
         let before = self.frames();
         let deadline = Instant::now() + within;
         while self.frames() < before + 10 {
-            assert!(
-                Instant::now() < deadline,
-                "{what}: the reader stopped at frame {before}; FFmpeg said: {}",
-                self.seen.lock().unwrap().said
-            );
+            if Instant::now() >= deadline {
+                let seen = self.seen.lock().unwrap();
+                panic!(
+                    "{what}: the reader stopped at report {before}; FFmpeg said: {}; its first progress: {}",
+                    seen.said, seen.raw
+                );
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
