@@ -33,14 +33,17 @@ impl Drop for Go2rtc {
     }
 }
 
+/// Says why a test skips itself, and fails it where `OXRTC_NO_SKIP` is set (as
+/// in CI): a skipped test passes and prints nothing.
+fn skip(why: &str) {
+    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
+    eprintln!("SKIP: {why}");
+}
+
 fn go2rtc_binary() -> Option<PathBuf> {
     let found = std::env::var_os("OXRTC_GO2RTC").map(PathBuf::from).filter(|path| path.is_file());
     if found.is_none() {
-        assert!(
-            std::env::var_os("OXRTC_NO_SKIP").is_none(),
-            "OXRTC_GO2RTC not found: a skip is a failure where OXRTC_NO_SKIP is set"
-        );
-        eprintln!("SKIP: OXRTC_GO2RTC not found");
+        skip("OXRTC_GO2RTC not found");
     }
     found
 }
