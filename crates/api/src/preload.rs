@@ -146,6 +146,11 @@ impl Preloads {
         }
     }
 
+    /// The bound given to [`Self::new`] (F21C1's `/api/v1/limits`).
+    pub(crate) fn max(&self) -> usize {
+        self.max
+    }
+
     /// Number of preloaded streams, starting or held.
     pub(crate) fn len(&self) -> usize {
         self.lock().len()

@@ -19,7 +19,14 @@ use oxrtc_core::Codec;
 const HOST: &[u8] = b"127.0.0.1:1984";
 
 fn allow_all() -> Permissions {
-    Permissions { stream_changes: true, config_read: true, config_write: true, restart: true, exit: true }
+    Permissions {
+        stream_changes: true,
+        config_read: true,
+        config_write: true,
+        restart: true,
+        exit: true,
+        allow_kick: true,
+    }
 }
 
 async fn from(api: &Api, method: Method, uri: &str, origin: Option<&[u8]>, site: Option<&[u8]>) -> Reply {

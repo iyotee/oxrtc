@@ -1809,6 +1809,7 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "serde_json",
  "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",

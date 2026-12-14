@@ -7459,6 +7459,76 @@ Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both 
 CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
 unreadable on a quiet machine.
 
+## D99 - The native control API v1: one authorization seam, MediaMTX's error shape, pages bounded at 1,000, a restart neither reference has (2026-12-14)
+
+F21C1, first step of the control stream. The control API had go2rtc's routes (`/api/streams`, `/api`, `/api/config`,
+...) and nothing of its own: no bounded list, no limits view, no way to reconnect one stream's sources, no single place
+that decides whether a caller may end something.
+
+Measured on the reference binaries (MediaMTX 1.21.3 on 2026-12-14 with an FFmpeg publisher and one RTSP reader on free
+loopback ports; go2rtc 1.9.15 measured by the F21 planner on 2026-12-01):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| A list of streams | `GET /api/streams`: one JSON object keyed by name, never paged | `GET /v3/paths/list`: `{itemCount, pageCount, items}`, `page` (from 0) and `itemsPerPage` |
+| Bound on a page | none (all of them) | none: `itemsPerPage=1000000` answered `200` with every item; `itemsPerPage=0` is `400 invalid items per page` |
+| A bad value | n/a | `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\": invalid syntax"}`: the value is echoed back |
+| A page past the end | n/a | `200` with `items: []` |
+| One path/stream | `GET /api/streams?src=`, a source's `url` shown whole (a password in an `exec:` line too) | `GET /v3/paths/get/<name>`: `name, confName, ready, readyTime, available, availableTime, online, onlineTime, source{type,id}, tracks, tracks2[{codec,codecProps{width,height,profile,level}}], readers[{type,id}], inboundBytes, outboundBytes, inboundFramesInError` (+ deprecated `bytesReceived`, `bytesSent`) |
+| An unknown name | `404` text | `404 {"status":"error","error":"path not found"}` |
+| Info | `GET /api`: `config_path, host, revision, rtsp, version` | `GET /v3/info`: `{version, started}` |
+| What bounds a server | nothing listed | nothing listed |
+| Reconnect one stream's sources | `DELETE /api/streams` ends every reader | none |
+
+**Decision.**
+
+1. *oxrtc's own namespace, `/api/v1`, beside go2rtc's `/api` and (F21C3) MediaMTX's `/v3`.* go2rtc's routes stay for
+   its clients (Home Assistant, openIVR); `/v3` is served so that a MediaMTX dashboard or script works by changing a
+   port; `/api/v1` is what oxrtc is free to do better, and the other two are then views of the same data rather than
+   two implementations.
+2. *Errors are MediaMTX's shape* (`{"status":"error","error":"..."}`, redacted like every message), so that a client
+   written for one reads the other; it is **better** where it matters: a refusal names the parameter (`page is
+   invalid`) and never repeats the value (MediaMTX's `parsing "abc"` echoes what a caller sent into a log or a page).
+3. *Pages: `page` from 0 as MediaMTX; `per_page` 100 by default and 1 to 1,000.* MediaMTX takes up to 2^31-1 (measured:
+   a million answered whole): an unbounded page is a way to make one request cost what listing everything costs. A
+   larger value is refused, not clamped, so a client that depends on a wider page knows it was not answered as asked.
+   A page past the end is empty, not an error (MediaMTX's own).
+4. *A stream's three states are MediaMTX's* (`ready`: a source delivers tracks now; `available`: one has and may
+   again; `online`: it exists), plus what its `tracks2` carries in `snake_case` and flat (`width`, `height`, `profile`
+   and `level` in MediaMTX's words for H.264, read from the track's own SPS by the code that already sizes the
+   transcode, plus the RFC 6381 `codec_string`), `source` (type and place), the bytes in and out and the frames in
+   error. Not yet, and named in the ROADMAP: MediaMTX's `readyTime`, `availableTime`, `onlineTime` (the hub does not
+   date a stream's states) and `readers[{type,id}]` (they need the sessions registry of F21O1/F21C2 for an id that
+   means something). Sources' URLs are redacted by the same function as every other route.
+5. *One authorization seam, `control_v1::authz`.* `Action {Read, Kick, ConfigRead, ConfigWrite, Metrics, Profile}`
+   and one call per route. Today it reads the `api.allow_*` keys; F20 (users, permissions per action and path) replaces
+   its body without touching a route. Neither reference has such a seam: MediaMTX's internal users are matched route
+   by route in `internal/auth`, go2rtc has one credential.
+6. *`api.allow_kick`* (default `true`) gates `restart`, `kick` and F21C2's session kick. It is no more power than
+   `DELETE /api/streams`, which is on by default too; the others (`allow_config_*`, `allow_restart`, `allow_exit`)
+   stay off by default. Every route that ends something is also held to **30 a second per address** (an IPv6 /64 as
+   one, `429` past it, at most 4,096 addresses counted): neither reference limits it, and a script stuck in a loop
+   must not make a stream flicker.
+7. *`POST /api/v1/streams/{name}/restart`*, which neither reference has: the hub replaces the stream's running sources
+   by fresh ones with the same drivers and specs (the mechanism a `publisher:` client leaving already uses), so its
+   readers stay and take the new run's next keyframe, and the camera that rebooted is reached without waiting for
+   its stall timeout. An alias restarts nothing of its own.
+8. *`GET /api/v1/limits`* lists every bound the API and the hub enforce, with the use where the server counts one: the
+   "everything bounded" view neither reference has. *`GET /api/v1/listeners`* lists, for now, the pools the API crate
+   itself bounds (websocket, MP4, HLS); the RTSP, RTMP, SRT and WebRTC listeners join it through the core's
+   `ListenerSource` (F21O1), because only the binary knows them.
+9. *`POST /api/v1/streams/{name}/kick`* answers `501` until F21O1's `Stream::kick` lands: a route that appears with
+   its backing and not before.
+
+Proof: `crates/api/tests/control_v1.rs` (pagination bounds, 10,000 streams in pages, refusals that never echo, the
+authorization key, the rate), `crates/api/src/control_v1/*` unit tests, fuzz target `control_query`,
+`apps/oxrtc/tests/control_v1.rs` (go2rtc and FFmpeg as camera, an RTSP and an HTTP FFmpeg reader, a restart that
+leaves both reading), and the table in `docs/COMPATIBILITY.md` comparing a MediaMTX path item with oxrtc's field by
+field.
+
+Changes if: F20 changes what an action is (the seam is the contract), a MediaMTX release changes `/v3/paths`, or the
+sessions registry (F21O1) gives readers ids that deserve to be shown here.
+
 ## D110 - The default configuration search, `OXRTC_CONFIG`, and a missing `-c` file is a warning (2026-12-14)
 
 F22LD1 (configuration loading), second slice after D101. Measured on the

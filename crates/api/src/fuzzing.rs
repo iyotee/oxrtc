@@ -8,6 +8,10 @@ use oxrtc_core::{Codec, MediaKind, MediaWant, Want};
 use crate::ws::message::{self, Dialect, Incoming, Outgoing};
 use crate::ws::mse;
 
+#[path = "fuzzing_control.rs"]
+mod control_harness;
+pub use control_harness::control_query;
+
 #[path = "fuzzing_login.rs"]
 mod login_harness;
 pub use login_harness::login_request;
