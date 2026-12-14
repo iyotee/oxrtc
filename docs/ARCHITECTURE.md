@@ -1419,6 +1419,18 @@ third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
 
+## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
+
+A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a
+WebRTC **client** engine; the core holds only its contract, with no I/O, so the
+source layer (F29 `whep`, `wsig`) and the vendor lanes (F28) code against one
+type before and without the engine (`crates/webrtc/src/client`).
+
+| File | What it holds |
+|---|---|
+| `peer.rs` | `PeerConnector::open(PeerConfig, ProducerSink, CancellationToken)` (reserves one of `webrtc.max_pull_sessions`, 16, `PeerError::Busy` naming the key past it); `PeerSession`: `offer(&[PeerMedia])`, `accept_offer(sdp)` (the answerer role), `accept_answer(sdp)`, `remote_candidate(line)`, `local_candidates()` (a bounded stream ending in `LocalCandidate::End`), `connected()`, `audio_out()` (a `Talker`), `data_channel()`, `stats()`; `PeerConfig` (ICE servers, `all`/`relay`, the three MediaMTX timeouts, UDP port range, address filters, bitrate cap); `PeerError`, whose six classes map one to one onto `SourceError` |
+| `peer_testing.rs` | feature `testing`: `FakePeer`, a scripted connector that keeps the real one's cap, SDP and candidate bounds and role rule |
+
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
 Every source so far is something oxrtc dials. A client that dials oxrtc and
