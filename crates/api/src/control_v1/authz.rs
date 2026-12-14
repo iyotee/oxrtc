@@ -9,14 +9,20 @@
 //! this enum and this one call per route are the whole contract with it
 //! (R7 of `docs/ROADMAP.md`, per-stream permissions).
 
+use std::net::IpAddr;
+use std::time::Instant;
+
 use axum::http::StatusCode;
-use axum::response::Response;
 
 use crate::ApiState;
 
 /// What a route asks permission for. `Read` never names a stream: a list or
 /// a single item is always allowed once authenticated, as `GET /api/streams`
 /// is today. The others match one `api.allow_*` key.
+// `ConfigRead`, `ConfigWrite`, `Metrics` and `Profile` are asked by routes of
+// the steps that follow (F21G1, F21O3, F21D2): the seam names them now so that
+// F20 maps its actions once.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     /// A list or a single item.
@@ -43,7 +49,7 @@ pub(crate) enum Action {
 /// `403` to answer, MediaMTX's error shape, naming the key that would allow
 /// it (as [`crate::streams::forbidden`] does for the go2rtc-compatible
 /// routes).
-pub(crate) fn allow(state: &ApiState, action: Action) -> Result<(), Response> {
+pub(crate) fn allow(state: &ApiState, action: Action) -> Result<(), super::V1Error> {
     let (allowed, key) = match action {
         Action::Read | Action::Metrics | Action::Profile => (true, ""),
         Action::Kick => (state.permissions.allow_kick, "allow_kick"),
@@ -58,6 +64,22 @@ pub(crate) fn allow(state: &ApiState, action: Action) -> Result<(), Response> {
             format!("disabled by configuration: set api.{key}: true in the file to allow it"),
         ))
     }
+}
+
+/// The rate of the routes that end something, per address
+/// ([`super::rate::PER_SECOND`] a second, an IPv6 /64 as one): `429` past it.
+/// Asked after [`allow`] has said yes to [`Action::Kick`], by every route that
+/// does it; `peer` is the address the request is counted under (a trusted
+/// proxy's client, not the proxy).
+pub(crate) fn pace(state: &ApiState, peer: Option<IpAddr>) -> Result<(), super::V1Error> {
+    let group = crate::session::address_group(peer);
+    if state.kicks.allow(group, Instant::now()) {
+        return Ok(());
+    }
+    Err(super::fail(
+        StatusCode::TOO_MANY_REQUESTS,
+        format!("too many requests: at most {} a second from one address", super::rate::PER_SECOND),
+    ))
 }
 
 #[cfg(test)]
@@ -82,6 +104,18 @@ mod tests {
     }
 
     #[test]
+    fn the_31st_kick_in_a_second_from_one_address_is_a_429() {
+        let state = state_with(Permissions::default());
+        let peer = Some("10.1.2.3".parse().unwrap());
+        for _ in 0..crate::control_v1::rate::PER_SECOND {
+            assert!(pace(&state, peer).is_ok());
+        }
+        let Err(response) = pace(&state, peer) else { panic!("the rate must refuse") };
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(pace(&state, Some("10.1.2.4".parse().unwrap())).is_ok(), "another address is counted apart");
+    }
+
+    #[test]
     fn kick_and_config_follow_their_own_key() {
         let on = state_with(Permissions { allow_kick: true, config_read: true, ..Permissions::default() });
         assert!(allow(&on, Action::Kick).is_ok());
@@ -89,6 +123,6 @@ mod tests {
         let off = state_with(Permissions { allow_kick: false, ..Permissions::default() });
         let Err(response) = allow(&off, Action::Kick) else { panic!("kick must be refused") };
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert!(matches!(allow(&off, Action::ConfigWrite), Err(_)));
+        assert!(allow(&off, Action::ConfigWrite).is_err());
     }
 }

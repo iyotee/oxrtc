@@ -28,7 +28,7 @@ fn limit_used(name: &'static str, value: usize, used: usize) -> LimitItem {
 }
 
 /// `GET /api/v1/limits`.
-pub(crate) async fn list(State(state): State<ApiState>) -> Result<Response, Response> {
+pub(crate) async fn list(State(state): State<ApiState>) -> Result<Response, super::V1Error> {
     authz::allow(&state, Action::Read)?;
     let core = state.hub.limits();
     let items = vec![

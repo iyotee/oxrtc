@@ -162,6 +162,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/webrtc/ice", put(crate::ice::put_ice_servers))
         .route("/api/webrtc/{id}", patch(crate::resource::patch).delete(crate::resource::delete))
         .route("/api/ws", get(crate::ws::upgrade))
+        // The native control API (F21C1, D99).
+        .merge(crate::control_v1::router())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))

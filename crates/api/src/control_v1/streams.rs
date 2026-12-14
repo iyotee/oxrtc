@@ -4,8 +4,8 @@
 //! (MediaMTX's `ready`/`available`/`online`, `defs/api_path.go`), its
 //! sources and their tracks, its consumers counted by kind.
 
-use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri};
+use axum::extract::{Path, Request, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use oxrtc_core::info::{SourceState, StreamSnapshot};
 use serde::Serialize;
@@ -24,10 +24,29 @@ struct StreamItem {
     /// consumers or aliases waiting); `online`, neither, yet it exists.
     state: &'static str,
     sources: Vec<SourceItem>,
-    tracks: Vec<TrackItem>,
+    tracks: Vec<super::tracks::TrackItem>,
     /// Consumers counted by kind (`webrtc`, `rtsp`, `preload`...), MediaMTX
     /// has no such count, go2rtc's `GET /api/streams` lists each instead.
     consumers: std::collections::BTreeMap<String, usize>,
+    /// The source delivering now: its kind (its URL's scheme: `rtsp`,
+    /// `publisher`, `ffmpeg`...) and its place in `sources`; MediaMTX's
+    /// `source` (`type`, `id`). None while no source runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<RunningSource>,
+    /// Bytes the sources delivered (MediaMTX's `inboundBytes`) and the
+    /// consumers were written (`outboundBytes`), since the stream was made.
+    inbound_bytes: u64,
+    outbound_bytes: u64,
+    /// Frames the sources refused as malformed or oversized
+    /// (`inboundFramesInError`).
+    inbound_frames_in_error: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct RunningSource {
+    #[serde(rename = "type")]
+    kind: String,
+    index: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,19 +61,9 @@ struct SourceItem {
     last_frame_age_ms: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
-struct TrackItem {
-    kind: &'static str,
-    codec: &'static str,
-    clock_rate: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sample_rate: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channels: Option<u16>,
-}
-
 fn state_of(snapshot: &StreamSnapshot) -> &'static str {
-    let running_now = snapshot.sources.iter().any(|s| matches!(s.state, SourceState::Running | SourceState::Publishing));
+    let running_now =
+        snapshot.sources.iter().any(|s| matches!(s.state, SourceState::Running | SourceState::Publishing));
     if running_now {
         return "ready";
     }
@@ -77,30 +86,37 @@ fn item(snapshot: StreamSnapshot) -> StreamItem {
             last_frame_age_ms: s.last_frame_age.map(|a| u64::try_from(a.as_millis()).unwrap_or(u64::MAX)),
         })
         .collect();
-    let tracks = snapshot
-        .sources
-        .iter()
-        .flat_map(|s| s.tracks.iter())
-        .map(|t| {
-            let audio = t.kind == oxrtc_core::MediaKind::Audio;
-            TrackItem {
-                kind: t.kind.as_str(),
-                codec: t.codec.as_str(),
-                clock_rate: t.clock_rate,
-                sample_rate: audio.then_some(t.clock_rate).filter(|r| *r != 0),
-                channels: audio.then_some(t.channels).filter(|c| *c != 0),
-            }
-        })
-        .collect();
+    let tracks = snapshot.sources.iter().flat_map(|s| s.tracks.iter()).map(super::tracks::item).collect();
     let mut consumers = std::collections::BTreeMap::new();
     for consumer in &snapshot.consumers {
         *consumers.entry(consumer.kind.clone()).or_insert(0usize) += 1;
     }
-    StreamItem { name: snapshot.name.clone(), state, sources, tracks, consumers }
+    let source = snapshot
+        .sources
+        .iter()
+        .position(|s| matches!(s.state, SourceState::Running | SourceState::Publishing))
+        .and_then(|index| {
+            let url = &snapshot.sources.get(index)?.url;
+            Some(RunningSource {
+                kind: url.split_once(':').map_or(url.as_str(), |(scheme, _)| scheme).to_owned(),
+                index,
+            })
+        });
+    StreamItem {
+        name: snapshot.name.clone(),
+        state,
+        sources,
+        tracks,
+        consumers,
+        source,
+        inbound_bytes: snapshot.sources.iter().map(|s| s.bytes).sum(),
+        outbound_bytes: snapshot.consumers.iter().map(|c| c.bytes).sum(),
+        inbound_frames_in_error: snapshot.sources.iter().map(|s| s.rejected).sum(),
+    }
 }
 
 /// `GET /api/v1/streams?page=&per_page=`.
-pub(crate) async fn list(State(state): State<ApiState>, uri: Uri) -> Result<Response, Response> {
+pub(crate) async fn list(State(state): State<ApiState>, uri: axum::http::Uri) -> Result<Response, super::V1Error> {
     authz::allow(&state, Action::Read)?;
     let query = Query::of(&uri).map_err(|e| super::fail(StatusCode::BAD_REQUEST, e.message()))?;
     let page = Page::of(&query)?;
@@ -118,7 +134,7 @@ pub(crate) async fn list(State(state): State<ApiState>, uri: Uri) -> Result<Resp
 }
 
 /// `GET /api/v1/streams/{name}`.
-pub(crate) async fn get(State(state): State<ApiState>, Path(name): Path<String>) -> Result<Response, Response> {
+pub(crate) async fn get(State(state): State<ApiState>, Path(name): Path<String>) -> Result<Response, super::V1Error> {
     authz::allow(&state, Action::Read)?;
     let stream = state.hub.get(&name).ok_or_else(|| super::fail(StatusCode::NOT_FOUND, "unknown stream"))?;
     Ok(super::ok(&item(stream.snapshot())))
@@ -126,12 +142,17 @@ pub(crate) async fn get(State(state): State<ApiState>, Path(name): Path<String>)
 
 /// `POST /api/v1/streams/{name}/restart`: stops its running sources so the
 /// hub starts each again at its next demand ([`oxrtc_core::Hub::restart`]) -
-/// useful after a camera's reboot; neither reference has it. Never gated on
-/// `allow_kick` (it does not end a viewer, unlike `kick`): a stream that
-/// stays `allow_stream_changes`'s default refusal for `PUT`/`PATCH`/`DELETE`
-/// is still worth reconnecting through this route, so it asks only `Read`.
-pub(crate) async fn restart(State(state): State<ApiState>, Path(name): Path<String>) -> Result<Response, Response> {
-    authz::allow(&state, Action::Read)?;
+/// useful after a camera's reboot; neither reference has it. Gated on
+/// `api.allow_kick` like `kick`: both interrupt what a viewer is watching
+/// (readers keep their place across a restart, but the picture pauses until
+/// the new run's next keyframe).
+pub(crate) async fn restart(
+    State(state): State<ApiState>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Result<Response, super::V1Error> {
+    authz::allow(&state, Action::Kick)?;
+    authz::pace(&state, crate::mp4::remote(request.extensions()).map(|a| a.ip()))?;
     match state.hub.restart(&name) {
         Some(restarted) => {
             tracing::info!(stream = %name, restarted, "api: v1 stream restart");
@@ -145,9 +166,15 @@ pub(crate) async fn restart(State(state): State<ApiState>, Path(name): Path<Stri
 /// MediaMTX's `kind` names. Answers `501` until `oxrtc_core::Stream::kick`
 /// (F21O1) lands: a fresh `Hub::restart` would displace sources, not
 /// consumers.
-pub(crate) async fn kick(State(state): State<ApiState>, Path(name): Path<String>, uri: Uri) -> Result<Response, Response> {
+pub(crate) async fn kick(
+    State(state): State<ApiState>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Result<Response, super::V1Error> {
     authz::allow(&state, Action::Kick)?;
-    let query = Query::of(&uri).map_err(|e| super::fail(StatusCode::BAD_REQUEST, e.message()))?;
+    authz::pace(&state, crate::mp4::remote(request.extensions()).map(|a| a.ip()))?;
+    let uri = request.uri();
+    let query = Query::of(uri).map_err(|e| super::fail(StatusCode::BAD_REQUEST, e.message()))?;
     if state.hub.get(&name).is_none() {
         return Err(super::fail(StatusCode::NOT_FOUND, "unknown stream"));
     }
@@ -159,7 +186,7 @@ pub(crate) async fn kick(State(state): State<ApiState>, Path(name): Path<String>
 mod tests {
     use oxrtc_core::info::{ConsumerSnapshot, SourceSnapshot};
     use oxrtc_core::queue::ConsumerClass;
-    use oxrtc_core::{Codec, MediaKind, TrackInfo};
+    use oxrtc_core::{Codec, TrackInfo};
 
     use super::*;
 
@@ -234,19 +261,25 @@ mod tests {
     }
 
     #[test]
-    fn audio_tracks_carry_sample_rate_and_channels_video_does_not() {
-        let snapshot = StreamSnapshot {
-            name: "a".into(),
-            sources: vec![source(
-                SourceState::Running,
-                vec![TrackInfo::video(Codec::H265), TrackInfo::audio(Codec::Opus, 48_000, 2)],
-            )],
-            consumers: vec![],
-        };
-        let item = item(snapshot);
-        assert_eq!(item.tracks[0].kind, MediaKind::Video.as_str());
-        assert_eq!(item.tracks[0].sample_rate, None);
-        assert_eq!(item.tracks[1].sample_rate, Some(48_000));
-        assert_eq!(item.tracks[1].channels, Some(2));
+    fn bytes_frames_in_error_and_the_running_source_are_summed_as_mediamtx_does() {
+        let mut idle = source(SourceState::Idle, vec![]);
+        idle.url = "fake:spare".into();
+        idle.bytes = 5;
+        let mut running = source(SourceState::Running, vec![TrackInfo::video(Codec::H264)]);
+        running.url = "rtsp://***@cam/stream".into();
+        running.bytes = 1_000;
+        running.rejected = 3;
+        let mut a = consumer("rtsp");
+        a.bytes = 400;
+        let mut b = consumer("webrtc");
+        b.bytes = 50;
+        let snapshot = StreamSnapshot { name: "a".into(), sources: vec![idle, running], consumers: vec![a, b] };
+        let json = serde_json::to_value(item(snapshot)).unwrap();
+        assert_eq!(json["source"], serde_json::json!({"type": "rtsp", "index": 1}));
+        assert_eq!(json["inbound_bytes"], 1_005);
+        assert_eq!(json["outbound_bytes"], 450);
+        assert_eq!(json["inbound_frames_in_error"], 3);
+        let none = serde_json::to_value(item(StreamSnapshot { name: "a".into(), sources: vec![], consumers: vec![] }));
+        assert!(none.unwrap().get("source").is_none(), "no source runs, none is named");
     }
 }

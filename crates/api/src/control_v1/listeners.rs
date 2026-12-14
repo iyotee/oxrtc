@@ -23,7 +23,7 @@ struct ListenerItem {
 }
 
 /// `GET /api/v1/listeners`.
-pub(crate) async fn list(State(state): State<ApiState>) -> Result<Response, Response> {
+pub(crate) async fn list(State(state): State<ApiState>) -> Result<Response, super::V1Error> {
     authz::allow(&state, Action::Read)?;
     let items = vec![
         ListenerItem {

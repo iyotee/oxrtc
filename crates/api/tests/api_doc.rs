@@ -49,13 +49,22 @@ async fn described(api: &Api) -> BTreeSet<(String, String)> {
     found
 }
 
+/// A `ROUTES` entry of the native v1 API (`/api/v1/streams/x/restart`) as the
+/// page spells it (`/api/v1/streams/{name}/restart`).
+fn v1_template(path: &str) -> String {
+    match path.strip_prefix("/api/v1/streams/") {
+        Some(rest) => format!("/api/v1/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest)),
+        None => path.to_owned(),
+    }
+}
+
 /// The router's routes, as `tests/openapi.rs` reads them: `ROUTES`, the
 /// HLS session's (read with its id) and the description itself.
 fn routed() -> BTreeSet<(String, String)> {
     let mut found: BTreeSet<(String, String)> = ROUTES
         .iter()
         .filter(|(_, uri)| uri.starts_with("/api"))
-        .map(|(method, uri)| (method.to_ascii_lowercase(), uri.split('?').next().unwrap().to_owned()))
+        .map(|(method, uri)| (method.to_ascii_lowercase(), v1_template(uri.split('?').next().unwrap())))
         .collect();
     for path in [
         "/api/hls/playlist.m3u8",
@@ -101,7 +110,7 @@ async fn every_route_the_router_serves_is_on_the_page() {
 async fn every_operation_on_the_page_is_answered() {
     let api = Api::new();
     for (method, path) in documented(&page()) {
-        let path = path.replace("{id}", "abc");
+        let path = path.replace("{id}", "abc").replace("{name}", "abc");
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let reply = api.call(method.clone(), &path).await;
         assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");

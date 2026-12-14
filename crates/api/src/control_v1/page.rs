@@ -6,7 +6,6 @@
 //! what listing everything costs).
 
 use axum::http::StatusCode;
-use axum::response::Response;
 use serde::Serialize;
 
 use crate::routes::Query;
@@ -25,14 +24,31 @@ pub(crate) struct Page {
     pub(crate) per_page: usize,
 }
 
+/// A refused parameter: only its name, never the value it was given (a
+/// refusal that echoed the value would reflect whatever a caller sent into a
+/// log or a page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Invalid(pub(crate) &'static str);
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is invalid", self.0)
+    }
+}
+
 impl Page {
     /// Reads `page` and `per_page` from the query; a refusal names the
     /// parameter, not the value (MediaMTX answers the same `400` either way).
-    pub(crate) fn of(query: &Query) -> Result<Self, Response> {
-        let page = parse(query, "page", 0, usize::MAX)?;
+    pub(crate) fn of(query: &Query) -> Result<Self, super::V1Error> {
+        Self::parse(query).map_err(|invalid| super::fail(StatusCode::BAD_REQUEST, invalid.to_string()))
+    }
+
+    /// [`Self::of`] without the answer: the parameter that was refused.
+    pub(crate) fn parse(query: &Query) -> Result<Self, Invalid> {
+        let page = number(query, "page", 0, usize::MAX)?;
         let per_page = match query.first("per_page") {
             None => DEFAULT_PER_PAGE,
-            Some(_) => parse(query, "per_page", 1, MAX_PER_PAGE)?,
+            Some(_) => number(query, "per_page", 1, MAX_PER_PAGE)?,
         };
         Ok(Self { page, per_page })
     }
@@ -44,7 +60,7 @@ impl Page {
         let page_count = item_count.div_ceil(self.per_page).max(1);
         let start = self.page.saturating_mul(self.per_page).min(item_count);
         let end = start.saturating_add(self.per_page).min(item_count);
-        (&items[start..end], Listing { page_count, item_count })
+        (items.get(start..end).unwrap_or_default(), Listing { page_count, item_count })
     }
 }
 
@@ -55,14 +71,9 @@ pub(crate) struct Listing {
     pub(crate) item_count: usize,
 }
 
-fn parse(query: &Query, name: &str, min: usize, max: usize) -> Result<usize, Response> {
+fn number(query: &Query, name: &'static str, min: usize, max: usize) -> Result<usize, Invalid> {
     let Some(raw) = query.first(name) else { return Ok(min) };
-    let value = raw
-        .parse::<usize>()
-        .ok()
-        .filter(|v| *v >= min && *v <= max)
-        .ok_or_else(|| super::fail(StatusCode::BAD_REQUEST, format!("{name} is invalid")))?;
-    Ok(value)
+    raw.parse::<usize>().ok().filter(|v| *v >= min && *v <= max).ok_or(Invalid(name))
 }
 
 #[cfg(test)]
@@ -107,8 +118,11 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_value_names_the_parameter() {
-        let err = Page::of(&query("/x?page=-1")).unwrap_err();
-        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    fn a_malformed_value_names_the_parameter_and_never_the_value() {
+        let err = Page::parse(&query("/x?page=-1")).unwrap_err();
+        assert_eq!(err, Invalid("page"));
+        assert_eq!(err.to_string(), "page is invalid");
+        let response = Page::of(&query("/x?per_page=abc")).unwrap_err();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }

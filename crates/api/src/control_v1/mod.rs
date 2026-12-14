@@ -22,7 +22,9 @@ pub(crate) mod info;
 pub(crate) mod limits;
 pub(crate) mod listeners;
 pub(crate) mod page;
+pub(crate) mod rate;
 pub(crate) mod streams;
+pub(crate) mod tracks;
 
 use axum::Router;
 use axum::body::Body;
@@ -47,23 +49,46 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/api/v1/limits", get(limits::list))
 }
 
-/// A v1 answer that failed: MediaMTX's shape, redacted, never cached.
-pub(crate) fn fail(status: StatusCode, message: impl AsRef<str>) -> Response {
-    #[derive(Serialize)]
-    struct ErrorBody<'a> {
-        status: &'static str,
-        error: &'a str,
+/// A v1 answer that failed: MediaMTX's shape, redacted, never cached. Small
+/// on purpose (a status and the message): a handler returns it as the `Err`
+/// of its `Result`, and a whole [`Response`] there would make every `Ok` as
+/// large.
+#[derive(Debug)]
+pub(crate) struct V1Error {
+    status: StatusCode,
+    message: String,
+}
+
+impl V1Error {
+    /// What it answers with (the unit tests and the fuzz harness read it).
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
     }
-    let message = oxrtc_core::spec::redact(message.as_ref());
-    let body = serde_json::to_vec(&ErrorBody { status: "error", error: &message }).unwrap_or_default();
-    written(status, body)
+}
+
+impl IntoResponse for V1Error {
+    fn into_response(self) -> Response {
+        #[derive(Serialize)]
+        struct ErrorBody<'a> {
+            status: &'static str,
+            error: &'a str,
+        }
+        let body = serde_json::to_vec(&ErrorBody { status: "error", error: &self.message }).unwrap_or_default();
+        written(self.status, body)
+    }
+}
+
+/// A failure to answer with: `message` redacted as every message of this API.
+pub(crate) fn fail(status: StatusCode, message: impl AsRef<str>) -> V1Error {
+    V1Error { status, message: oxrtc_core::spec::redact(message.as_ref()) }
 }
 
 /// A v1 answer that succeeded: `value` as JSON, never cached.
 pub(crate) fn ok<T: Serialize>(value: &T) -> Response {
     match serde_json::to_vec(value) {
         Ok(body) => written(StatusCode::OK, body),
-        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "serialization failed"),
+        Err(_) => fail(StatusCode::INTERNAL_SERVER_ERROR, "serialization failed").into_response(),
     }
 }
 

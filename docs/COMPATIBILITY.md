@@ -1496,3 +1496,26 @@ written once and redacted by `app/core/redact.py` like a camera's).
 | `run_all.py` kills stale processes by image name on Windows (`ffmpeg.exe`, `go2rtc.exe`) and by project ownership elsewhere | `run_all.py:405-460, 985-995` | add `oxrtc.exe` (and `oxrtc-exec`) to both. Done in openIVR `v2026.11.16.5`: `taskkill /IM oxrtc.exe` beside `ffmpeg.exe` and `go2rtc.exe` (`WINDOWS_STALE_IMAGES`, `kill_windows_images()`), and `is_stale_project_process` recognises a process whose image starts with `go2rtc` or `oxrtc` (`oxrtc.exe`, `oxrtc-exec`) when it belongs to the checkout; pinned to the backend's list by `test_the_list_agrees_with_the_one_the_backend_reads`. The taskkill is by image name, as go2rtc's was, so it also reaches an oxrtc of another checkout or of a bench | ok (R37) |
 | `/health` reports `checks.go2rtc`, and the updater warns when it is `false` | `main.py:1363`, `updater/runner.py:69` | a key named after go2rtc: a rename is a change of both sides, otherwise nothing | ok |
 | The first run of a new executable on Windows: Windows Defender Firewall asks, per program path, whether `oxrtc.exe` may listen (the rule go2rtc has is `go2rtc.exe`'s, at its path; the owner's machine holds one such rule per copy that ever listened). An unanswered prompt on a machine that starts the NVR at logon leaves the WebRTC port (`webrtc.listen`, TCP and UDP) closed to every other device on the LAN, while a browser on the same machine still plays: the phone and the other PCs lose the live view and nothing in either log says why | `go2rtc_manager.py:1846` (`webrtc.listen`), `install.py` (no firewall step) | nothing in oxrtc can answer it: a rule is the installer's (`netsh advfirewall firewall add rule name="oxrtc" dir=in action=allow program=<bin\oxrtc.exe> enable=yes profile=private,public`, administrator) or the operator's click | **R40** |
+
+## Native control API v1 against MediaMTX's `/v3/paths` (F21C1, D99)
+
+A path item of MediaMTX 1.21.3 (`GET /v3/paths/get/cam`, an FFmpeg publisher and one RTSP reader, measured 2026-12-14)
+and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 has no equivalent route (its
+`GET /api/streams` is one unbounded object per name).
+
+| MediaMTX `/v3/paths/get` | oxrtc `/api/v1/streams/{name}` | |
+|---|---|---|
+| `name` | `name` | same |
+| `confName` | none | oxrtc has no path patterns yet (F24) |
+| `ready`, `available`, `online` (booleans) | `state`: `ready`, `available` or `online`, the three in one word | the same three-way split |
+| `readyTime`, `availableTime`, `onlineTime` | none | **missing**: the hub does not date a stream's states (ROADMAP F21C1) |
+| `source{type,id}` (`rtspSession`, `rtspSource`...) | `source{type,index}`: the URL's scheme and its place in `sources` | no id until the sessions registry (F21O1) |
+| `tracks` (`["H264"]`) | `tracks[].codec` | |
+| `tracks2[].codec`, `codecProps{width,height,profile,level}` | `tracks[]`: `codec`, `codec_string`, `width`, `height`, `profile`, `level`; sound: `sample_rate`, `channels` | same words (`Baseline`, `3`); read from the SPS |
+| `readers[{type,id}]` | `consumers{kind: count}` | **missing**: ids wait for F21C2 |
+| `inboundBytes`, `outboundBytes`, `inboundFramesInError` | `inbound_bytes`, `outbound_bytes`, `inbound_frames_in_error` | |
+| `bytesReceived`, `bytesSent` (deprecated duplicates) | none | not copied |
+| a list: `{itemCount, pageCount, items}`, `page`, `itemsPerPage` | `{item_count, page_count, items}`, `page`, `per_page` | MediaMTX unbounded (a million answered whole), oxrtc 1 to 1,000 and refused above |
+| `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\"..."}` | `400 {"status":"error","error":"page is invalid"}` | oxrtc never echoes the value |
+| `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
+| `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |

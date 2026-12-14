@@ -257,6 +257,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "control_query"
+path = "fuzz_targets/control_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
 test = false
