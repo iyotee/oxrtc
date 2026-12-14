@@ -6,7 +6,13 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
-    oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
+    oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+
+On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
+console, in a process group of its own, and writes no log (`oxrtc service` is the way
+to run it for good). The daemon inherits the parent's handles, so a script that
+reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
+(`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8

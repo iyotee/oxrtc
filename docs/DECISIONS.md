@@ -7603,3 +7603,51 @@ Measured by reading go2rtc 1.9.15's `pkg/onvif/client.go` and `helpers.go`
 Changes if: a camera is found that announces a service on a second host that
 the operator did name (a separate media server), which would need the rule to
 take a list of trusted hosts.
+
+## D112 - `-d` runs on Windows too: a detached child in a process group of its own, reversing D63's refusal (2026-12-14)
+
+F22LD1. D63 matched go2rtc's `-d` on Windows, "Daemon mode is not supported on
+Windows" and exit 1, "on purpose". Measured on go2rtc 1.9.15 (`go2rtc.exe -d`
+prints that line and exits 1 before binding anything; `internal/app/app.go:49-52`
+reads the same) and on MediaMTX 1.21.3 (no daemon flag at all: its answer is a
+service). The F22 plan, which the owner approved, asks for the opposite on this
+one row ("go2rtc refuses on Windows: better"), and his standing rule of
+2026-11-23 is "the same as the others or better": a refusal is the lesser
+behaviour, not a thing to match. D63's reason was to copy go2rtc's output for
+scripts that grep it; no script greps for a refusal.
+
+**Decision.** `-d` on Windows starts the same executable again with the same
+arguments, `OXRTC_DAEMON_CHILD=1` in its environment (the marker that tells the
+child it is one, as on Unix), standard streams on the null device, and the
+creation flags `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS` through
+`CommandExt::creation_flags` (no `unsafe`): no console, so closing the window of
+the parent does not end it, and the console's Ctrl+C and Ctrl+Break are not sent
+to it. It prints go2rtc's line, `Running in daemon mode with PID: N`, and exits
+0. On a system that has neither (`apart` returns false) the message is "Daemon
+mode is not supported on this system". The child writes no log (null streams, as
+go2rtc's on Unix); the operator who wants one runs the service
+(`oxrtc service install -log FILE`, D64), which Windows has and Unix does not.
+
+Limits, found by running it: Windows has no `close_fds`. `CreateProcess` is called
+with handle inheritance on, so the daemon inherits every inheritable handle of
+the process that started it, standard output's pipe included even though the
+child's own standard streams are the null device; the one safe way around it
+(`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, `CommandExt::raw_attribute`) is unstable in
+the toolchain in use and the workspace forbids `unsafe` for the other one
+(`SetHandleInformation`). Measured: `oxrtc -d -c a.yaml | cat` prints the PID line
+and then does not return until the daemon stops; `oxrtc -d -c a.yaml > out.txt`
+returns in under a second. A console (the way `-d` is used) and a file are fine;
+a script that captures the output of `oxrtc -d` through a pipe must redirect it
+(`> NUL`) or read the PID from a file. Documented in CONFIGURATION.md. Unix has
+the same shape only for a descriptor without close-on-exec, which std never
+leaves behind.
+
+Not done: a Windows daemon is not supervised (it is not a service: nothing
+restarts it after a crash or a logoff, and a logoff ends processes of the
+session unless the operator runs it from Task Scheduler or as a service);
+the service (D64) is the right way to run oxrtc on Windows for good. The Unix side is not rerun here: this machine's WSL cannot be started (`HCS_E_HYPERV_NOT_INSTALLED`), so
+the Unix path keeps its existing test (`cfg(unix)`, run by the Linux CI job) and the plan's WSL1 run is still to do; its code moved into the shared `detach()` with the same
+`process_group(0)` call.
+
+Changes if: the owner prefers go2rtc's refusal back (one `apart` returning false).
+
