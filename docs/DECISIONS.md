@@ -8426,3 +8426,54 @@ source is woken again before each run; `restart` sleeps the old run and wakes th
 starting go2rtc, the RTSP, WHEP and MP4 readers, the references on the same stand-in) belongs to the hooks half of HKC1.
 
 Changes if: the cap or the per-stream policy have to be per source, or a reload has to move a wait in progress.
+
+## D133 - The MPEG bitstream parsers: what they read, what they refuse, and where they differ from the plan (F30-CODECS, MPG2, 2026-12-14)
+
+MPG2 puts the parsers of MPEG-4 Part 2, MPEG-1/2 video, MPEG audio, AC-3, E-AC-3, LATM and KLV into `crates/codec`
+(`mpeg4v`, `mpeg12v`, `mpa`, `ac3`, `latm`, `klv`; `startcode` is the one scanner of `00 00 01 xx` both video parsers
+use). They are pure functions over bytes, total and bounded, and every `CodecParams` they build passed the core's
+constructor. Each was checked on the MPG1 fixtures against FFmpeg 8.0.1's `ffprobe` (`crates/codec/tests/mpeg_oracle.rs`):
+size, level, extradata size, the picture type and key flag of every picture in display order, the interlace flags, the
+frame length of every audio frame, `bit_rate`, the `dec3` data rate, the CRC of every AC-3 and E-AC-3 frame, the RTP
+packets of an FFmpeg LATM stream against the ADTS access units of the same clip, and the checksum of every KLV unit of the
+two transport streams. What the references do here (measured in D119 and read in their sources): go2rtc 1.9.15 has no
+parser of any of these (its MPEG-TS demuxer takes H.264, H.265, AAC, Opus and Tapo's PCMA/PCMU, `pkg/mpegts/demuxer.go`);
+MediaMTX 1.21.3 reads them through gortsplib's formats and its `tscodecs`, refreshes the MPEG-4 Video config from the stream
+(D119) and has no E-AC-3. oxrtc reads the same headers and more (the extension, the picture coding
+extension's interlace flags, E-AC-3), so every later step (MPG3 to MPG8) works from facts instead of from a name.
+
+**Where this differs from the plan, and why.**
+
+- The ST 0601 checksum (tag 1) is a **running 16-bit sum** (each byte added to the high half at even positions and to the
+  low half at odd ones), not a CRC-16 as the plan says: the ST says so and the 60 units of the two fixtures agree with
+  it. `Packet::checksum` returns `None` for any other label and `Some(false)` for a bad sum;
+  the packet is kept either way and the scan counts it.
+- A **key picture** of MPEG-1/2 is an I picture (what FFmpeg flags `key_frame`), the plan's "with a sequence header" is
+  kept apart as `Picture::sequence_before`: a stream may repeat its sequence header only every few GOPs, and a decoder
+  that has the header already can start at any I picture.
+- **MPEG-4 time**: a B-VOP is dated from the base of the reference before the last one and a GOV header sets the base
+  (`Timeline`); without the GOV the pictures of the B-VOP clip came out of order after the first group (the first run of
+  the test against ffprobe showed it). The dates are in the layer's own ticks; they equal ffprobe's pts on both clips (with and without B-VOPs).
+- **LATM**: one program, one layer, `allStreamsSameTimeFraming`, `frameLengthType` 0 and a program-config-free
+  `AudioSpecificConfig` are read; `audioMuxVersionA`, several layers and the CELP/HVXC shapes are
+  `LatmError::Unsupported` (the shape every AAC encoder writes is the only one a camera sends). The payload is
+  extracted at any bit offset, which `cpresent=1` needs. The ASC length is walked by the parser because version 0 does
+  not say it; an implicit SBR signal (`0x2B7`) is followed.
+- **E-AC-3**: `bsmod` is read only when the frame has no mixing metadata (its block has a shape of its own), else
+  `dec3` says 0 and `Eac3Frame::bsmod` is `None`; `chan_loc` of a dependent substream is the channel map's bits from
+  Lc/Rc to LFE2 in the map's order. FFmpeg's encoder writes no dependent substream, so that last field is
+  checked for its structure, not against a reference stream; MPG3 re-checks it on the first one a real source sends.
+- **MPEG audio** is re-synchronised on a header followed by three consistent ones (fewer at the end of the data), looking
+  at most 64 KiB in; right after a frame the next header is taken as it stands when it agrees with the last one, so one
+  garbled byte costs one frame, not the next three. An `Xing`/`Info` frame and an ID3v2 tag are skipped (the frame
+  sizes and count equal ffprobe's on all six files, the MP3 VBR one included).
+
+**Bounds.** Start-code scans end with the input; the pictures, VOPs, frames and KLV packets of one call are capped
+(4096, 4096, 8192, 4096); a KLV value is read to 64 KiB, a configuration to the core's 1024 bytes, a modulo time base
+to 1024 ones; none of these depends on a length the input declares. The fuzz target `codec_mpeg_headers` (every
+parser on arbitrary bytes, the invariants above, `dac3` read back to its fields) has its proptest twins and replays its
+ten seeds (FFmpeg's own streams) in `cargo test`.
+
+Changes if: a camera sends a LATM or MPEG-2 shape the fixtures did not have (the parsers answer `None` or
+`Unsupported`, so it shows as a refused stream, not a wrong picture), or MPG3 finds a dependent E-AC-3 substream whose
+`chan_loc` differs from what is written here.

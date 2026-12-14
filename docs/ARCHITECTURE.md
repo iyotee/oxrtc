@@ -140,12 +140,15 @@ the shape above ("Tapo and Vigi" below).
 `crates/depacketize` and `crates/rest`: the bitstream parsers of the codecs, pure
 functions over bytes. It depends on `oxrtc-core` and `bytes` only, does no I/O, and
 holds one module per codec (`vp8`, `vp9`, `av1`, `mpeg4v`, `mpeg12v`, `mpa`, `ac3`,
-`latm`, `klv`, `flac`), each empty until the step of F30 that owns it (WEB2, MPG2,
-AUD5) fills it, so that the three codec streams add files to the crate and never
+`latm`, `klv`, `flac`), each empty until the step of F30 that owns it fills it (WEB2, AUD5;
+MPG2 has filled `mpeg4v`, `mpeg12v`, `mpa`, `ac3`, `latm` and `klv`, D133, with `startcode` as the
+one scanner of the two video parsers), so that the three codec streams add files to the crate and never
 lines to a shared one. Its rules are the workspace's, stated in its crate doc: total
 (no panic on any bytes), bounded (every loop), honest (`None` or an error for what
 it does not understand). `fuzzing.rs` is the harness of the `codec_params` fuzz
 target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
+`fuzzing_mpeg.rs` is the harness of `codec_mpeg_headers`: every MPEG parser on arbitrary bytes (D133).
+The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/tests/mpeg_oracle.rs`).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
