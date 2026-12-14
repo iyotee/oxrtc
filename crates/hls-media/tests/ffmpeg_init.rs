@@ -11,18 +11,8 @@ use oxrtc_core::aac::AudioConfig;
 use oxrtc_core::{Codec, CodecParams, MediaKind};
 use oxrtc_hls_media::{Entry, Init};
 
-const FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
-const FFPROBE: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe";
-
-fn tool(var: &str, default: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var(var).unwrap_or_else(|_| default.to_owned()));
-    if path.is_file() {
-        return Some(path);
-    }
-    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{} not found: a skip is a failure here", path.display());
-    eprintln!("SKIP: {} not found (set {var})", path.display());
-    None
-}
+#[path = "../../rtsp-server/tests/common/tools.rs"]
+mod tools;
 
 fn run(program: &Path, args: &[&str]) -> Vec<u8> {
     run_in(program, args, Path::new("."))
@@ -257,7 +247,7 @@ fn aac_config(ffmpeg: &Path, file: &Path, stream: usize, config: &[u8], name: &s
 
 #[test]
 fn ffmpeg_fragmented_mp4_inits_read_as_ffprobe_says() {
-    let (Some(ffmpeg), Some(ffprobe)) = (tool("OXRTC_FFMPEG", FFMPEG), tool("OXRTC_FFPROBE", FFPROBE)) else { return };
+    let (Some(ffmpeg), Some(ffprobe)) = (tools::ffmpeg(), tools::ffprobe()) else { return };
     for case in CASES {
         let out = dir(case.name);
         encode(&ffmpeg, case, &out, false);
@@ -267,7 +257,7 @@ fn ffmpeg_fragmented_mp4_inits_read_as_ffprobe_says() {
 
 #[test]
 fn ffmpeg_hls_fmp4_init_segments_read_as_ffprobe_says() {
-    let (Some(ffmpeg), Some(ffprobe)) = (tool("OXRTC_FFMPEG", FFMPEG), tool("OXRTC_FFPROBE", FFPROBE)) else { return };
+    let (Some(ffmpeg), Some(ffprobe)) = (tools::ffmpeg(), tools::ffprobe()) else { return };
     for case in CASES.iter().filter(|c| matches!(c.name, "h264_aac_stereo_48k" | "h265_hvc1_opus" | "aac_only")) {
         let out = dir(&format!("hls_{}", case.name));
         encode(&ffmpeg, case, &out, true);
