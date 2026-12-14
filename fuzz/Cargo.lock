@@ -1679,6 +1679,7 @@ dependencies = [
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
+ "oxrtc-slate",
  "oxrtc-tplink",
  "oxrtc-webrtc",
  "oxrtc-wsd",
@@ -1861,6 +1862,17 @@ version = "0.3.0"
 dependencies = [
  "base64",
  "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-slate"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "oxrtc-mp4",
  "thiserror 2.0.21",
 ]
 

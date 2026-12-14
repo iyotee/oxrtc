@@ -1,0 +1,35 @@
+id: AA01
+title: Always-available continuity - the camera is cut for 10 s, then 60 s, and the viewers never reconnect
+measures: [always-available]
+status: not-implemented
+reason: >
+  oxrtc's always_available section is not on origin/main yet (F24 core A4 and the section P1/P2: PLAN-F24-ALWAYS.md);
+  the harness is ready (F24B1) and F24B2 flips this to ready once its smoke run passes. MediaMTX's alwaysAvailable and
+  go2rtc's freeze run today.
+notes: >
+  One 1920x1080 H.264 camera at 25 fps, a keyframe a second, with A-law sound. One WebRTC viewer in headless Edge and
+  one FFmpeg RTSP reader read it and NEVER reconnect (R01's viewer reconnects as openIVR's live view does: this one
+  must show what the server does without a client's help). The camera is cut at 15 s for 10 s and at 50 s for 60 s
+  (R01's mechanism). Measured, for each outage: the camera's stop to the first slate picture, the camera's return to
+  its first new picture, the slate pictures shown, the longest wait for a new picture, decoder errors and the
+  connections lost (0 expected), by the viewer; the packets received during the outage, the longest gap and whether it
+  ended, by the reader.
+  Contenders: oxrtc (always_available, the grey background), MediaMTX (alwaysAvailable with the tracks of the
+  camera's profile: H264 and G711 8000 mono; its own default slate, which is dark and read as `dark`), go2rtc (no
+  feature: the last picture stays and that freeze is the row), and oxrtc without the section
+  (OXRTC_BENCH_ALWAYS_AVAILABLE=0). MediaMTX closes a session whose source drops (R01's notes), and go2rtc and
+  oxrtc keep it: with `always:` MediaMTX should not close it either, and the figure `connection_resets` says
+  whether it did (F24B2 measures it). The slate is not a camera picture: the frame code is not on it, so
+  glass-to-glass latency is never read across a slate.
+duration_s: 150
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+always: {cameras: all}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: false}
+rtsp:
+  - {cameras: all, per_camera: 1}
+faults:
+  - {at_s: 15, cameras: all, down_s: 10}
+  - {at_s: 50, cameras: all, down_s: 60}

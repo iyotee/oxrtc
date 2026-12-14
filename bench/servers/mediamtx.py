@@ -91,6 +91,7 @@ class Mediamtx(Server):
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
     layouts = frozenset({"plain", "openivr", "real"})
+    always_mode = "alwaysAvailable: the camera's path as a static source, on demand off, its tracks from the camera's profile"
     without = {"flv": "MediaMTX has no HTTP-FLV"}
 
     def rtmp_url(self, stream: str) -> str | None:
@@ -224,6 +225,7 @@ class Mediamtx(Server):
                     ),
                     "runOnDemandRestart": True,
                 }
+        self._always(paths)
         if self.ingest:
             # A published stream has no source path of its own: MediaMTX's catch-all takes the publisher
             # (and the camera's substream is not pulled either).
@@ -232,6 +234,24 @@ class Mediamtx(Server):
                 paths.pop(f"{name}_sub", None)
             paths["all_others"] = {}
         return paths
+
+    def _always(self, paths: dict[str, dict]) -> None:
+        """`alwaysAvailable` on the paths a scenario's `always:` names (F24B1): MediaMTX refuses it beside
+        `sourceOnDemand`, so the source is connected all the time; its tracks are the camera's profile's (a source
+        whose tracks differ from the declared ones is refused: measured, PLAN-F24-ALWAYS.md 2.1) or, with a file, the
+        clip's (`alwaysAvailableFile` excludes the track list)."""
+        if not self.always:
+            return
+        for name in self.always["streams"]:
+            path = paths.get(name)
+            if path is None:
+                raise ValueError(f"mediamtx adapter: always-available stream {name!r} is not one of the paths")
+            path.pop("sourceOnDemand", None)
+            path["alwaysAvailable"] = True
+            if self.always["file"]:
+                path["alwaysAvailableFile"] = Path(self.always["file"]).as_posix()
+            else:
+                path["alwaysAvailableTracks"] = [dict(t) for t in self.always["tracks"]]
 
     def _record_defaults(self) -> dict:
         """`pathDefaults.record*` (F19B1): the run's `record:` applied to every path (mediamtx.yml's

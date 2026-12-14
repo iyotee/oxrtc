@@ -8602,3 +8602,52 @@ ten seeds (FFmpeg's own streams) in `cargo test`.
 Changes if: a camera sends a LATM or MPEG-2 shape the fixtures did not have (the parsers answer `None` or
 `Unsupported`, so it shows as a refused stream, not a wrong picture), or MPG3 finds a dependent E-AC-3 substream whose
 `chan_loc` differs from what is written here.
+
+## D135 - The slate's text raster and sound generators: an original font, silence written by hand, and where each codec's floor is (F24 G1, 2026-12-14)
+
+`crates/slate` (`oxrtc-slate`) holds what an always-available stream shows and plays while its source is away; this is
+its first step: the text raster and the silent sound. It depends on the core, `oxrtc-audio` (without libopus) and
+`oxrtc-mp4`, and on no network and no FFmpeg. What go2rtc 1.9.15 does: nothing (a stream with no source answers
+errors; there is no placeholder). What MediaMTX 1.21.3 does (plan section 2.1, measured on the binary): a fixed
+1920x1080 H.264 picture whatever the tracks say, with no text; silence as AAC-LC 48 kHz stereo 13-byte frames at 46.9 a
+second and Opus 3-byte frames at 50 a second, written by a goroutine per track; G.711 and L16 sound only through a file
+(`codec information not found` otherwise). What oxrtc does, and why it is the same or better:
+
+- **An original font.** `font.rs` is a 7 x 9 cell of this project's own drawing (printable ASCII, the Latin-1 letters,
+  `¡ ¿ ° · « » ± µ × ÷`; typographic quotes and dashes map to their ASCII look-alikes; anything else is `?`): capitals 6
+  rows high, small letters 5, a 2-row mark above any letter, so `é` is `e` plus the one acute everywhere. A test holds
+  every drawn character distinct and inside its cell. MediaMTX's slate has no text at all; oxrtc's can say which stream,
+  since when, and why.
+- **Bounds.** Text at most 256 bytes after expansion (a template read to 1 KiB), at most 4 lines, scale 1 to 16, a canvas
+  of 16 to 8192 x 4320 checked before the planes are allocated, padded to whole macroblocks with background; every
+  pixel write is bounds-checked. The fuzz target `slate_text` and its proptest twins hold these.
+- **Opus silence without libopus.** The packet is the table of contents of CELT, fullband, 20 ms (`F8` mono, `FC`
+  stereo) and the two bytes `FF FE` that code the CELT silence flag (RFC 6716 3.1 and 4.3.2): three bytes, as
+  MediaMTX's, with no C library in this crate (the plan had the encoder produce it; libopus is a CMake build and
+  encodes the same silence). FFmpeg 8.0.1's decoder gives exactly 0, mono and stereo.
+- **AAC-LC silence for every channel configuration 1 to 7**, written from ISO/IEC 14496-3 4.4.2: each element with
+  `max_sfb` 0 (no section, scale factor or spectral data), `ID_END`; 4 bytes mono, 6 stereo, up to 24 for 7.1. MediaMTX
+  writes 13 bytes of stereo; the shorter block is also exactly 0 under FFmpeg, at every sampling index and for
+  configurations 1 to 7.
+- **G.711, L8, L16, L24**: the codes of zero (`0xFF`, `0x80`, zero bytes); **A-law has no zero**: its smallest level is
+  8 of 32768 (`0xD5` decodes to +8 in both this crate's decoder and FFmpeg's), a constant -72 dBFS offset, the best
+  A-law can do (a test holds it equal to the minimum of all 256 codes). **G.722**: every byte `0xFF`, which holds both
+  ADPCM predictors at rest: a decoder at rest or mid-stream gives samples of at most 3, then 2 (FFmpeg: at most 3);
+  this crate's own encoder fed zeros does not settle to constant bytes (measured: its decoded output reaches 4), so the
+  constant code is both cheaper and quieter.
+- **Cadence.** The sound's natural frame (20 ms, 1024 samples), not ten buffers a second as MediaMTX writes; a frame
+  is built once and shared, so a track costs a reference count per frame. `poll` skips ahead after a pause of more than
+  a second instead of bursting.
+- **MPEG audio layers II and III** (`audio_mpeg.rs`): a frame header and zeros (a layer III frame with zero side
+  information has no granule data, a layer II frame with zero bit allocations no sub-band samples), 128 kbit/s (64 for
+  the low sampling frequencies), the padding bit 0 so every frame is the same bytes; MPEG-1, MPEG-2 and MPEG-2.5 rates,
+  mono and stereo, on the 90 kHz clock of RFC 2250. FFmpeg decodes each of 11 combinations to exactly 0.
+- **Not made** (`audio::supports`): MPEG audio layer I, AC-3, E-AC-3, FLAC (each frame carries its own number and CRCs, so
+  no frame can be shared), G.726 and the pass-through names; the maker's
+  fallback (`GapMaker::supports`) gives such a slate no sound or the nearest made codec. Each needs a frame writer
+  (an AC-3 syncframe has CRCs and a bit allocation; FLAC a frame header per rate) and a test against FFmpeg first.
+
+Proven on the real path (`crates/slate/tests/audio_ffmpeg.rs`, FFmpeg 8.0.1, `-xerror`): G.711 A-law and mu-law, L8,
+L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II and III; Opus mono and stereo and AAC at all 13 sampling indices
+and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
+floors above.
