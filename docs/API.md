@@ -251,7 +251,7 @@ alone until it connects, then `format_name`, `protocol` and
 `mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
 `probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
 and `dropped`, and a `sources` list with **every** source, running or not,
-its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`), its
+its `state` (`idle`, `connecting`, `waking` - held while the stream's gate wakes what it reads, no failure counted -, `running`, `retrying`, `failed`, `publishing`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
 `rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of

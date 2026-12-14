@@ -15,6 +15,12 @@ pub enum SourceState {
         /// Failed attempts so far.
         attempt: u32,
     },
+    /// Waiting for the gate of its stream to wake what it reads
+    /// ([`crate::gate`]): not a failure, and the attempt has not started.
+    Waking {
+        /// Failed attempts so far.
+        attempt: u32,
+    },
     /// Delivering media.
     Running,
     /// A client publishes into it ([`crate::Ingest`]): its media is the
@@ -40,6 +46,7 @@ impl SourceState {
         match self {
             Self::Idle => "idle",
             Self::Connecting { .. } => "connecting",
+            Self::Waking { .. } => "waking",
             Self::Running => "running",
             Self::Publishing => "publishing",
             Self::Retrying { .. } => "retrying",

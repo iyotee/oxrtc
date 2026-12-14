@@ -375,6 +375,17 @@ impl Stream {
         self.hub.upgrade()
     }
 
+    /// How long a reader waits for this stream's tracks, and how long in all
+    /// while a source of it is still starting: the limits' pair, or the
+    /// gate's start timeout for both ([`crate::gate`]).
+    pub(crate) fn track_timeouts(&self) -> (std::time::Duration, std::time::Duration) {
+        let start = self.hub().and_then(|hub| hub.gate_policy(&self.name)).and_then(|policy| policy.start_timeout);
+        match start {
+            Some(timeout) => (timeout, timeout),
+            None => (self.limits.probe_timeout, self.limits.first_track_timeout),
+        }
+    }
+
     /// Its aliases, with each one's position.
     pub(crate) fn aliases(&self) -> Vec<(usize, Alias)> {
         aliases_of(&self.sources())
@@ -444,7 +455,7 @@ impl Stream {
     /// call whenever one source delivered.
     pub async fn subscribe(self: &Arc<Self>, want: &Want, tag: ConsumerTag) -> Result<Subscription, SubscribeError> {
         let registration = self.register(tag.clone())?;
-        let deadline = Instant::now() + self.limits.probe_timeout;
+        let deadline = Instant::now() + self.track_timeouts().0;
         let picks = self.select(want, tag.feeds_transcode, deadline).await?;
         Ok(Subscription::new(self.clone(), picks, registration, deadline, tag))
     }
@@ -452,7 +463,7 @@ impl Stream {
     /// Holds the sources `want` selects open, without reading them.
     pub async fn preload(self: &Arc<Self>, want: &Want) -> Result<Preload, SubscribeError> {
         let registration = self.register(ConsumerTag::new("preload"))?;
-        let picks = self.select(want, false, Instant::now() + self.limits.probe_timeout).await?;
+        let picks = self.select(want, false, Instant::now() + self.track_timeouts().0).await?;
         Ok(Preload { _picks: picks, _registration: registration })
     }
 
