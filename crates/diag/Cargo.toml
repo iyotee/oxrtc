@@ -1,0 +1,26 @@
+[package]
+name = "oxrtc-diag"
+description = "The span profiler and the pprof encoder of oxrtc (F21D1): busy time per span path, read back as pprof's profile.proto, collapsed stacks and a plain top table. No network I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`): the pprof encoder on an
+# arbitrary table. Never enabled by a build of the server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

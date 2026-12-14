@@ -49,6 +49,8 @@ pub mod media;
 pub mod memory;
 pub mod per_ip;
 pub mod picture_rate;
+/// The `prof_span!` macro the profiler reads (F21D1): see [`prof`].
+pub mod prof;
 pub mod publisher;
 pub mod push;
 mod push_registry;
