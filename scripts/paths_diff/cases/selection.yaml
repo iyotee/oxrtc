@@ -1,0 +1,126 @@
+# Which entry a name selects (M1) and what a name that fits none, or is not a name, is answered.
+# Every source points at a camera path that exists, so a selected entry shows up as a request to the camera.
+cases:
+  - id: sel-exact-before-regex
+    facts: [M1]
+    note: An exact name wins over a pattern that also matches it.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: [cam1, cam2, nothere/x]
+    play: true
+
+  - id: sel-regex-byte-order
+    facts: [M1]
+    note: Patterns are tried in the byte order of their configured names, whatever the order of the file.
+    paths:
+      '~cam1': {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      '~^cam': {source: "rtsp://{camera}/camera/1", sourceOnDemand: true}
+      '~^c': {source: "rtsp://{camera}/camera/2", sourceOnDemand: true}
+    names: [cam1, xcam1]
+
+  - id: sel-regex-unanchored
+    facts: [M1]
+    note: A pattern is not anchored; `~cam` matches `xcamx`. A name must still be a valid path name.
+    paths:
+      '~cam': {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: [xcamx, cam, xcax]
+
+  - id: sel-all-others-last
+    facts: [M1]
+    note: all_others catches what no other entry matches and is tried last, even written first.
+    paths:
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [cam2, zzz]
+
+  - id: sel-all-others-between
+    facts: [M1]
+    note: all_others written between a plain name and a pattern; the plain name and the pattern still come first.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+      '~^camera/(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [cam1, camera/2, other]
+
+  - id: sel-alias-all
+    facts: [M1, M2]
+    note: "`all` is an alias of all_others; the entry is reported under the name it was written with."
+    paths:
+      all: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: [anything]
+
+  - id: sel-alias-regex-dotstar
+    facts: [M1, M2]
+    note: "`~^.*$` is the third spelling of all_others."
+    paths:
+      '~^.*$': {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: [anything]
+
+  - id: sel-two-aliases-refused
+    facts: [M2]
+    note: all_others and all in one file are refused with the words of the aliases.
+    paths:
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+      all: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+
+  - id: sel-not-configured
+    facts: [M1]
+    note: With no pattern and no all_others, a name that is not a path is refused with 400 and the words in the log only.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    names: [nothere, cam, cam1x, a/b]
+
+  - id: sel-nested-names
+    facts: [M1]
+    note: A name with slashes is a path name; an exact slash name and a pattern over slash names.
+    paths:
+      a/b: {source: "rtsp://{camera}/a/b", sourceOnDemand: true}
+      '~^live/(.+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [a/b, a, live/1, live/2/extra]
+
+  - id: sel-case-sensitive
+    facts: [M1]
+    note: Names are case-sensitive and not normalised.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      '~^CAM(\d)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    names: [cam1, CAM1, Cam1, CAM2]
+
+  - id: sel-slash-forms
+    facts: [M1]
+    note: A trailing slash, a double slash and a leading double slash are not the name; the answers are recorded.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: ["cam1/", "//cam1", "/cam1", "cam1//", "a//b"]
+
+  - id: sel-dot-segments
+    facts: [M1]
+    note: A dot segment is refused by the name grammar even when a pattern would match it.
+    paths:
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: ["a/../cam1", "./cam1", "a/./b", "..", "a..b", ".hidden"]
+
+  - id: sel-name-length
+    facts: [M1]
+    note: MediaMTX sets no length limit of its own on a name; 256 and 257 bytes are recorded.
+    paths:
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names:
+      - {repeat: a, count: 256}
+      - {repeat: a, count: 257}
+
+  - id: sel-empty-name
+    facts: [M1]
+    note: A pattern that matches the empty string; the name of `rtsp://host/` is the empty name.
+    paths:
+      '~.*': {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: ["", "a"]
+
+  - id: sel-name-characters
+    facts: [M1]
+    note: Characters outside `[0-9a-zA-Z_-/.]`, and percent-encoded ones, with a pattern that would accept anything.
+    paths:
+      all_others: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    names: ["a%20b", "a%2Fb", "%63am1", "x:y", "caf%C3%A9", "a+b", "a~b", "a@b"]

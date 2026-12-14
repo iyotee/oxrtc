@@ -1,0 +1,13 @@
+{
+  "id": "val-duration-day-unit",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M3"
+  ],
+  "note": "A duration accepts the unit `d` and minutes and hours.",
+  "file": "paths:\n  a: {sourceOnDemandCloseAfter: 1d}\n  b: {sourceOnDemandCloseAfter: 90m}\n  c: {sourceOnDemandCloseAfter: 10s}\n",
+  "validate": {
+    "accepted": true
+  }
+}

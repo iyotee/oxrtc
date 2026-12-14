@@ -2300,6 +2300,25 @@ Tokio multi-threaded runtime. Locks are `std::sync` and never held across an
 supervisor, a WebRTC session, an RTSP connection. Shutdown cancels the root
 token, closes the hub, and waits for the tasks with a deadline.
 
+## The paths differential rig (`scripts/paths_diff/`, N-PATHS-REGEX PE1)
+
+MediaMTX 1.21.3 is the oracle for oxrtc's paths: the rig runs every case of `cases/*.yaml` against a MediaMTX gateway
+in front of a camera server and records what it did as one JSON golden per case in
+`apps/oxrtc/tests/data/paths_golden/`; CI never needs MediaMTX. `scripts/paths_diff/README.md` is the operator's page.
+
+| Piece | Role |
+|---|---|
+| `model.py` | the case format and its refusals (a typo in a case is an error), `{camera}` substitution, the golden's stable text |
+| `rtsp.py` | a small RTSP client over interleaved TCP: `Reader` (DESCRIBE, SETUP, PLAY, held open, frames counted) and `Publisher` (ANNOUNCE, SETUP, RECORD) report what the server answered, `Location` included |
+| `gateway.py` | one MediaMTX process: probed loopback ports, every other protocol off, atomic configuration writes, its control API, `--validate-conf`, its log reduced to the lines that are verdicts and masked |
+| `camera.py` | the camera server (a second MediaMTX fed by FFmpeg copying `scripts/smoke_camera.h264`) and the requests it was asked, which is where `$G1` and `$MTX_QUERY` become visible |
+| `runner.py`, `targets.py` | one case against one target (`MediamtxTarget`; oxrtc's follows the paths API): validate, start, probe each name, run the actions, stop |
+| `record.py`, `diff.py`, `compare.py` | record the goldens (`--check` for drift); diff oxrtc against them, an expected difference written in the case with its decision number and an unexplained one failing |
+
+`apps/oxrtc/tests/paths_golden.rs` holds the goldens to their shape in CI (a count, the M-facts pinned, an outcome class
+per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
+goes once PC1, PC2 and PF1 are on `main`.
+
 ## Releases
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it

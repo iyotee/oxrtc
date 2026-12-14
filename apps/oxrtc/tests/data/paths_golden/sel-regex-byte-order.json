@@ -1,0 +1,41 @@
+{
+  "id": "sel-regex-byte-order",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "Patterns are tried in the byte order of their configured names, whatever the order of the file.",
+  "file": "paths:\n  ~cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n  ~^cam:\n    source: rtsp://{camera}/camera/1\n    sourceOnDemand: true\n  ~^c:\n    source: rtsp://{camera}/camera/2\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^c",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    },
+    "xcam1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~cam1",
+      "captures": [
+        "DESCRIBE /cam1",
+        "SETUP /cam1/trackID=0"
+      ]
+    }
+  }
+}
