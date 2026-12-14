@@ -22,7 +22,7 @@ media path of each scheme is proven by the tests the table names.
 |---|---|---|
 | `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
-| `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://`, `rtsp://...#transport=ws://...` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes, go2rtc's "RTSP over WebSocket"), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
+| `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes; go2rtc's "RTSP over WebSocket" is `rtsp://...#transport=ws://...`, below), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
 | `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |

@@ -1,8 +1,9 @@
 //! The tunnels against the reference servers: MediaMTX 1.21.3 serves both on
 //! its RTSP port, go2rtc 1.9.15 speaks the WebSocket one as a client (and has
 //! no server side, so the tunnel front stands in for a camera that has one).
-//! Each test skips itself when its peer is missing, and fails where
-//! `OXRTC_NO_SKIP` is set (`OXRTC_GO2RTC`, `OXRTC_MEDIAMTX`, `OXRTC_FFMPEG`).
+//! The go2rtc ones skip themselves when it is missing, and fail where
+//! `OXRTC_NO_SKIP` is set (`OXRTC_GO2RTC`, `OXRTC_FFMPEG`); the MediaMTX one is `#[ignore]`d, as
+//! `rtsp-tunnel`'s: CI has none (`OXRTC_MEDIAMTX`).
 // Test code: a failed expectation is a panic by design.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -29,7 +30,9 @@ async fn plays(source: &str) {
 }
 
 /// MediaMTX answers both tunnels on its RTSP port (measured 2026-12-01, and again here).
+/// CI has no MediaMTX: run with `OXRTC_MEDIAMTX=<binary> cargo test -p oxrtc-rtsp-client --test peers -- --ignored`.
 #[tokio::test]
+#[ignore = "needs OXRTC_MEDIAMTX"]
 async fn mediamtx_serves_both_tunnels_and_both_play() {
     let Some(mediamtx) = MediaMtx::start().await else { return };
     for scheme in ["rtsp+ws", "rtsp+http"] {
