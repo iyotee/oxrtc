@@ -18,6 +18,7 @@ pub mod hass;
 pub mod listen;
 pub mod logging;
 mod memory;
+pub mod onvif;
 pub mod reload;
 #[cfg(windows)]
 pub mod service;

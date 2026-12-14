@@ -1628,6 +1628,7 @@ dependencies = [
  "oxrtc-logsink",
  "oxrtc-mp4",
  "oxrtc-net",
+ "oxrtc-onvif-client",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-webrtc",
@@ -1897,6 +1898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "proptest",
+ "sha1 0.10.7",
+ "subtle",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-onvif-client"
 version = "0.3.0"
 dependencies = [
@@ -1910,9 +1923,11 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "percent-encoding",
  "proptest",
  "sha2 0.10.9",
  "tokio",
+ "tracing",
  "url",
 ]
 

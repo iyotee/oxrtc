@@ -29,6 +29,7 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-onvif = { path = "../crates/onvif", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
@@ -40,6 +41,7 @@ oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
+oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -497,6 +499,27 @@ bench = false
 [[bin]]
 name = "slate_text"
 path = "fuzz_targets/slate_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_source_spec"
+path = "fuzz_targets/onvif_source_spec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "soap_xml"
+path = "fuzz_targets/soap_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsse_token"
+path = "fuzz_targets/wsse_token.rs"
 test = false
 doc = false
 bench = false

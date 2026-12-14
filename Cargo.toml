@@ -24,6 +24,7 @@ oxrtc-mpegts = { path = "crates/mpegts", version = "0.3.0" }
 oxrtc-recstore = { path = "crates/recstore", version = "0.3.0" }
 oxrtc-rawfmt = { path = "crates/rawfmt", version = "0.3.0" }
 oxrtc-rtmp = { path = "crates/rtmp", version = "0.3.0" }
+oxrtc-onvif = { path = "crates/onvif", version = "0.3.0" }
 oxrtc-rest = { path = "crates/rest", version = "0.3.0" }
 oxrtc-codec = { path = "crates/codec", version = "0.3.0" }
 oxrtc-hooks = { path = "crates/hooks", version = "0.3.0" }
