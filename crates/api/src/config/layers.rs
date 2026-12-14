@@ -158,8 +158,36 @@ pub(super) fn read_text(path: &Path) -> Result<String, ConfigError> {
     Ok(text)
 }
 
+impl Layer {
+    /// What names the piece in a message: the path of a file, `inline` for a
+    /// document, the dotted key of a `key.sub=value` (never its value, which
+    /// may be a password).
+    fn describe(&self) -> String {
+        match self {
+            Self::File(path) => path.display().to_string(),
+            Self::Inline(_) => "inline".to_owned(),
+            Self::Set { path, .. } => path.join("."),
+        }
+    }
+}
+
+/// `error` of the piece `number` (counted from 1), as one that names it: a
+/// file that exists and does not parse says which of the `-c` it is.
+fn of_source(number: usize, layer: &Layer, error: ConfigError) -> ConfigError {
+    let place = format!("source {number} ({})", layer.describe());
+    match error {
+        ConfigError::Yaml(text) => ConfigError::Yaml(format!("{place}: {text}")),
+        ConfigError::Invalid(text) => ConfigError::Invalid(format!("{place}: {text}")),
+        other => other,
+    }
+}
+
 /// The configuration the pieces make together, the warnings logged. One file
-/// is read as it is.
+/// is read as it is. A file that does not exist is a warning and is skipped
+/// (go2rtc skips it too: a container starts with its configuration given by
+/// `-c key=value` and no file) unless nothing else was read, in which case
+/// the missing file is the error: a start from no configuration at all would
+/// only complain of a credential, and the path is what the operator needs.
 pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
     if let [Layer::File(path)] = layers {
         return super::load(path);
@@ -168,8 +196,23 @@ pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
         return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
     }
     let mut tree = Value::Mapping(Mapping::new());
-    for layer in layers {
-        crate::config_file::merge(&mut tree, layer.tree()?);
+    let mut missing: Option<ConfigError> = None;
+    let mut read_any = false;
+    for (index, layer) in layers.iter().enumerate() {
+        match layer.tree() {
+            Ok(piece) => {
+                crate::config_file::merge(&mut tree, piece);
+                read_any = true;
+            }
+            Err(ConfigError::Io { path, source }) if source.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!("config: source {} ({}) does not exist, skipped", index + 1, path.display());
+                missing.get_or_insert(ConfigError::Io { path, source });
+            }
+            Err(error) => return Err(of_source(index + 1, layer, error)),
+        }
+    }
+    if let (false, Some(error)) = (read_any, missing) {
+        return Err(error);
     }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
@@ -279,8 +322,32 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_an_error_naming_the_path() {
-        let error = load_layers(&[Layer::File("definitely/not/here.yaml".into()), Layer::Inline("{}".into())]);
-        assert!(error.err().is_some_and(|e| e.to_string().contains("not")));
+    fn a_missing_file_is_skipped_when_something_else_was_read() {
+        // go2rtc skips a file that does not exist: a container started with
+        // its configuration on the command line has none.
+        let layers = [Layer::File("definitely/not/here.yaml".into()), of("api.allow_unauthenticated=true")];
+        let config = load_layers(&layers).unwrap();
+        assert!(config.api.allow_unauthenticated);
+    }
+
+    #[test]
+    fn nothing_read_at_all_is_an_error_naming_the_path() {
+        for layers in [
+            vec![Layer::File("definitely/not/here.yaml".into())],
+            vec![Layer::File("definitely/not/here.yaml".into()), Layer::File("nor/here.yaml".into())],
+        ] {
+            let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(shown.contains("definitely") && shown.contains("here.yaml"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_piece_that_does_not_parse_names_its_number_and_never_its_value() {
+        let layers = [of("api.allow_unauthenticated=true"), Layer::Inline("{a: [secret-token".into())];
+        let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(shown.contains("source 2 (inline)"), "{shown}");
+        let layers = [Layer::Inline("{}".into()), Layer::Inline("[1]".into())];
+        let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(shown.contains("source 2 (inline)") && shown.contains("map"), "{shown}");
     }
 }
