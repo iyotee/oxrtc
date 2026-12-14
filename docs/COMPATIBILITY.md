@@ -230,7 +230,7 @@ took the answer with it.
   (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`),
   `error` (why the last attempt failed, redacted, until a run delivers media
   again), `failures`, `last_frame_age_ms`, `frames`, `bytes`, `rejected`,
-  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is 0 until the UDP transport measures it). go2rtc shows a source that keeps failing as nothing at all. An
+  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is the RFC 3550 interarrival jitter in milliseconds, measured over TCP as MediaMTX does). go2rtc shows a source that keeps failing as nothing at all. An
   alias also carries `reads`, the stream it names: its other fields are then
   the source it reads there, and as a producer it lists the tracks it passes.
   A source the server runs for the stream, not one of its own - the Motion
@@ -344,6 +344,28 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
 `webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+
+`/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
+oxrtc's own page, from the WHIP specification and not from the references'
+pages (MediaMTX's `/<path>/publish` and go2rtc's `webrtc.html?dst=`). It takes a
+camera, a microphone, a screen (with its sound) or the screen's sound mixed with
+the microphone, with the width, height, frame rate, facing mode, three audio
+switches, a codec (H.264 first, then H.265 where the browser sends it, VP9, AV1,
+VP8; Opus first) and a bit rate cap through `setParameters`, and sends them by
+WHIP to this server's `api/webrtc?dst=` only (no field names another address: a
+page that published anywhere would be a relay). Measured in Edge 158 with its
+fake devices against go2rtc 1.9.15 and MediaMTX 1.21.3 with the same script
+(`crates/api/tests/browser/whip_publisher.mjs`): connected, bytes growing, the
+codec named by `getStats()`, a cap that holds, the session deleted by Stop and by
+closing the page, and a session the server ended dialled again with the same
+stream. The only page whose `Permissions-Policy` grants `camera`, `microphone`
+and `display-capture` (to itself); on every other page they stay `()`. A page of
+another site that frames it needs `api.frame_ancestors` and an
+`allow="camera; microphone; display-capture"`. On a page the browser calls
+insecure (http on a name other than localhost) it says so and offers no Start.
+Not done here: the page speaks WHIP to the endpoint of the server that serves
+it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
+is the one `POST /api/webrtc?dst=` gives today).
 
 ## RTSP server (`rtsp.listen`)
 

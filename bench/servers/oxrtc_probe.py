@@ -5,6 +5,9 @@ session must say "oxrtc has no run, and why" instead of failing every run. So on
 binary is started and tried as the scenarios will use it:
 
 - `flv`: `/api/stream.flv` is in its OpenAPI description (a test holds that file to the routes both ways);
+- `whip-ingest`: `/api/webrtc` takes `dst` (WHIP: the OpenAPI description of the route says so);
+- `whip-page`: `GET /webrtc.html?dst=...` is a page that reads `dst` (go2rtc's publish page, which a browser camera
+  is published through; PW4);
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -50,6 +53,21 @@ def _reads_a_picture(ffmpeg: str, url: str) -> bool:
 _PROBE_RECORD = {**record_keys.DEFAULTS, "part_ms": 100}
 
 
+def describes_whip(description: bytes) -> bool:
+    """Whether the OpenAPI description gives `POST /api/webrtc` a `dst` (the stream a publisher's offer is for)."""
+    text = description.decode("utf-8", "replace")
+    head, sep, rest = text.partition("\n  /api/webrtc:")
+    if not sep:
+        return False
+    block = rest.split("\n  /", 1)[0]
+    return "parameters/dst" in block or "name: dst" in block
+
+
+def is_publish_page(status: int, body: bytes) -> bool:
+    """Whether `GET /webrtc.html` answered with a page that reads the `dst` query (a browser camera's page)."""
+    return status == 200 and b"dst" in body
+
+
 @functools.lru_cache(maxsize=4)
 def missing(server_cls) -> dict[str, str]:
     """feature -> why this binary has no run of a scenario that needs it (empty: it has them all)."""
@@ -62,6 +80,11 @@ def missing(server_cls) -> dict[str, str]:
         status, description = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/openapi.yaml")
         if status != 200 or b"/api/stream.flv:" not in description:
             out["flv"] = "this oxrtc binary has no /api/stream.flv yet"
+        if not describes_whip(description):
+            out["whip-ingest"] = "this oxrtc binary has no WHIP yet (/api/webrtc has no dst in its OpenAPI description)"
+        page = server.request("GET", f"http://127.0.0.1:{server.api_port}/webrtc.html?dst={STREAM}")
+        if not is_publish_page(*page):
+            out["whip-page"] = "this oxrtc binary serves no publish page yet (/webrtc.html does not read dst)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
             return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
@@ -86,7 +109,7 @@ def missing(server_cls) -> dict[str, str]:
         return out
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
-        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback"), why)
+        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page"), why)
     finally:
         if publisher is not None:
             publisher.stop()

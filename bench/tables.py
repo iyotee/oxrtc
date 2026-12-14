@@ -76,10 +76,9 @@ def _mean(values):
     return sum(values) / len(values) if values else None
 
 
-def run_error(run: dict) -> str | None:
-    if run.get("status") == "ok":
-        return None
-    return (run.get("error") or "the run failed").replace("\n", " ")[:160]
+#: One definition of "this run gave no figure", shared with work.py (it was written twice).
+SATURATED_PCT = work.SATURATED_PCT
+run_error = work.run_error
 
 
 # -- extractors: run -> (value, reason) -------------------------------------
@@ -218,7 +217,7 @@ def source_rates(rc1: dict[str, list[dict]]) -> dict[str, float | None]:
     for runs in rc1.values():
         per_camera: dict[str, list[float]] = defaultdict(list)
         for run in runs:
-            if run.get("status") != "ok":
+            if run_error(run):
                 continue
             for name, entry in (run.get("per_camera") or {}).items():
                 if entry.get("recorder_fps"):

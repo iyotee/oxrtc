@@ -1625,11 +1625,14 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-rawfmt",
+ "oxrtc-recstore",
  "oxrtc-rtmp",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
+ "oxrtc-tplink",
  "oxrtc-webrtc",
+ "oxrtc-wsd",
 ]
 
 [[package]]
@@ -1689,12 +1692,18 @@ dependencies = [
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
- "bytes",
  "oxrtc-core",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-recstore"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1754,6 +1763,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-tplink"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "http-auth",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-net",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
@@ -1765,6 +1790,18 @@ dependencies = [
  "oxrtc-core",
  "socket2 0.6.5",
  "str0m",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-wsd"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "oxrtc-net",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
