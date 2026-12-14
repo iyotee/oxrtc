@@ -290,7 +290,7 @@ components:
               rtp_lost: { type: integer, description: "oxrtc only: packets its sequence numbers say were lost on the current connection." }
               rtcp_packets: { type: integer, description: "oxrtc only: control (RTCP) packets received on the current connection, each packet of a compound one." }
               jitter_ms: { type: number, description: "oxrtc only: interarrival jitter (RFC 3550) of the media in milliseconds, to the microsecond; 0 until two packets have come." }
-              state: { type: string, enum: [idle, connecting, running, retrying, failed, publishing] }
+              state: { type: string, enum: [idle, connecting, waking, running, retrying, failed, publishing] }
               publisher:
                 type: object
                 description: "oxrtc only: the client that publishes into the source (state publishing), taken through the ingest registry"
