@@ -7917,3 +7917,66 @@ workspace may use, beside `crates/net`, `crates/depacketize` and `crates/rest`: 
 `oxrtc-core` and `bytes` only, no I/O, no new dependency (`cargo deny` is unchanged). One empty module
 per codec (`vp8 vp9 av1 mpeg4v mpeg12v mpa ac3 latm klv flac`) so that the three codec streams add files.
 Its `codec_params` fuzz target feeds any bytes to the parameter constructors and to `Codec::parse`.
+
+## D118 - Telephony and PCM codecs: what the references do, and the rows oxrtc holds (F30 AUD1, 2026-12-14)
+
+F30-CODECS, stream cdaud, step AUD1 (measurement only: no production code). The owner's rule of 2026-11-23 and D28/D29
+say oxrtc does what go2rtc 1.9.15 and MediaMTX 1.21.3 do, or better. AUD2 to AUD7 build G.722, G.726, LPCM and FLAC; before
+they do, the references were measured on the same signal (a deterministic two-second bed with a 1 kHz beep each second,
+`bench/audio_refs/signal.py`), in 59 cases, FFmpeg 8.0.1 as the camera (RTSP over TCP), the reference as camera server,
+then read back by FFmpeg, by their other outputs and by headless Edge 158. The numbers and the per-row evidence are in
+docs/COMPATIBILITY.md ("Telephony and PCM codecs") and in `crates/depacketize/tests/data/audio/results.json`; the
+camera's RTP and a window of each reference's (the input of AUD2 to AUD4's depacketizer tests, sample-exact against the
+PCM kept next to it) are in the same folder.
+
+What the references do, in one line each (MediaMTX / go2rtc):
+
+- G.722: relays and Edge plays it / loses it (static type 9 has no case in `UnmarshalCodec`: no audio media for a reader).
+- G.726 (both packings): relays the bytes, no decoder / lists it by name, nothing reads it.
+- L16: relays, a browser gets it only if its offer carries `L16` (Edge's does not) / converts to PCMA 8 kHz mono for
+  WebRTC, FLAC for MP4 and MSE (wrong header at 48 kHz stereo: 96 kHz mono).
+- L24, Speex, AMR-NB, Vorbis: relays, no browser path / lists them, nothing reads them.
+- Dynamic type with no `rtpmap` (FFmpeg `pcm_s16le`, `pcm_u8`): refuses the ANNOUNCE / guesses from `b=AS`, wrongly
+  for 8-bit and for the stereo/mono ambiguities, and **dies** on a `b=AS` outside its table (clock rate 0 then
+  `makeslice: len out of range` in `pkg/pcm/pcm.go:43` when a WebRTC viewer connects).
+- FLAC: only through FLV/RTMP and HLS fMP4, no RTSP, no browser / none of its five ways works.
+
+What oxrtc does, row by row (each is at least the better reference, and where a reference has a hole oxrtc fills it):
+
+1. **G.722** is carried under both spellings of its type: the static type 9 with no `rtpmap` and a dynamic `G722/8000`
+   (clock 8000 although the sample rate is 16000: RFC 3551), relayed unchanged to RTSP readers and passed through to a
+   WebRTC viewer that offers it (MediaMTX's behaviour, Edge decodes it); a viewer that does not offer it gets Opus from
+   the native decoder (AUD2), which neither reference gives. go2rtc's loss of type 9 is not copied.
+2. **G.726** is carried with the name the camera used (`AAL2-G726-xx` big-endian, `G726-xx` little-endian), relayed
+   unchanged (MediaMTX) and decoded natively for browsers, MP4 and MSE (nothing in either reference does).
+3. **LPCM**: L8, L16 and L24 are carried big-endian. A little-endian source (`PCM` rtpmap, or a dynamic type with a
+   `b=AS`) is byte-swapped at ingest and carried as L16: the core never carries a little-endian codec (go2rtc swaps in
+   its RTSP consumer instead and keeps a second name, `PCML`, in the core). The `b=AS` table is go2rtc's (128, 256,
+   384, 512, 705, 768, 1411, 1536), it applies only to a dynamic type without `rtpmap` (as go2rtc), and **a `b=AS`
+   outside the table, or no `b=AS`, refuses that track with a log line and keeps the others**: a clock rate of 0 is
+   never created (it killed go2rtc three times in this measurement, on two distinct values, 64 and 352). The ambiguity the table
+   cannot resolve (`b=AS:128` is 8 kHz 16-bit mono and also 16 kHz 8-bit mono, which is what `pcm_u8` sends) is
+   written down in COMPATIBILITY.md as a source quirk and not guessed further; AUD4 tests it with the corpus.
+4. **WebRTC**: str0m 0.25 carries no L16 (record: MediaMTX's `audio/L16` answers are the only L16 on the wire, and only
+   when the browser asks). So oxrtc gives every viewer Opus at the source's rate up to 48 kHz stereo from the native
+   graph: Edge hears every row of the table (MediaMTX: G.711, G.722 and six of the eight L16 rows, only after the offer is
+   edited; go2rtc: G.711 and L16 only, always PCMA 8 kHz mono), at the price of one Opus encode per session that the bench measures (AUD5).
+5. **MP4 and MSE**: FLAC for the whole PCM family and for G.711, G.722 and G.726 decoded to PCM, the sample rate and the
+   channel count of the source in the header (go2rtc's 48 kHz stereo is declared as 96 kHz mono, measured: a defect
+   that is not copied; AUD4's test decodes the output with FFmpeg and compares the samples), 24 bits kept (go2rtc 16
+   only). MediaMTX has no MP4 or MSE audio path at all for these.
+6. **FLAC** enters through FLV/RTMP (F10), MP4 and HLS fMP4 (MediaMTX takes the first and the third, go2rtc none) and
+   leaves as FLAC in MP4, MSE, HLS fMP4 and as RTMP/FLV `fLaC`; no RTP payload exists, so RTSP and WebRTC get it
+   decoded (PCM, Opus). Fixtures of the four containers are kept in `crates/depacketize/tests/data/audio/flac/`.
+
+Fixtures: a case whose source exceeds 64 kB/s keeps 0.5 s (camera) and 0.25 s (relay windows) of RTP so the repository
+holds 7 MB, the shorter cases are whole (`bench/audio_refs/fixtures.py`). The 20 ms variants exist because FFmpeg
+fills a packet to about 1000 bytes (250 ms of G.726 at 32 kbit/s, 62 ms of 16-bit 8 kHz PCM; only G.722 is 20 ms), which
+a depacketizer test must not be the only shape of: 12 cases repeat G.726, L16, L24, little-endian and 8-bit PCM with
+20 ms packets.
+
+Not measured, and said: a real camera of these families (none on this PC: owner question 5 of PLAN-F30); go2rtc's `#audio=` templates for these codecs (AUD7 measures the transcode graph, not this step);
+Safari and Firefox decoders (the browser here is Edge 158 only, and Chrome shares its decoders).
+
+Changes if: a go2rtc or MediaMTX release names static type 9 or accepts an ANNOUNCE with no `rtpmap` (their rows then
+tie, and the corpus above is measured again with `python bench/audio_refs/run.py --redo`), or str0m gains L16.
