@@ -439,6 +439,20 @@ impl Walker {
         Ok(sources)
     }
 
+    fn vendors(&mut self, value: &Value) -> Result<super::VendorsSection, ConfigError> {
+        let mut vendors = super::VendorsSection::default();
+        for (name, value) in self.entries(mapping(value, "vendors")?, "vendors") {
+            let mut vendor = super::vendors::VendorConfig::default();
+            for (key, value) in self.entries(mapping(value, &format!("vendors.{name}"))?, &format!("vendors.{name}")) {
+                if !super::vendors::key(&mut vendor, key, value, &format!("vendors.{name}.{key}"))? {
+                    self.warn_unknown(&format!("vendors.{name}."), key);
+                }
+            }
+            vendors.insert(name.to_owned(), vendor);
+        }
+        Ok(vendors)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -470,7 +484,9 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
             "sources" => config.sources = walker.sources(value)?,
+            "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
+            other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }
     }

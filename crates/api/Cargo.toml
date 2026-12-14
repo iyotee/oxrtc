@@ -20,7 +20,7 @@ oxrtc-net.workspace = true
 futures-util.workspace = true
 # `ws`: go2rtc's WebSocket API (`/api/ws`, F2). It brings tokio-tungstenite,
 # the WebSocket implementation axum's own upgrade is written over (D39).
-axum = { version = "0.8.4", default-features = false, features = ["http1", "tokio", "ws"] }
+axum = { version = "0.8.4", default-features = false, features = ["http1", "matched-path", "tokio", "ws"] }
 # Calls the router behind `api.base_path` (already in the graph through axum).
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6.6", default-features = false, features = ["timeout", "limit"] }
@@ -54,6 +54,9 @@ oxrtc-mp4 = { workspace = true, features = ["fuzzing"] }
 # Its test reader of transport streams, to read back HLS's MPEG-TS segments.
 oxrtc-mpegts = { workspace = true, features = ["fuzzing"] }
 proptest.workspace = true
+# The profiler the span sites are read by (F21D1): the proof that the API's
+# outermost layer and the core's hot paths show up in a capture.
+oxrtc-diag.workspace = true
 tempfile = "3"
 # The WebSocket client of the `/api/ws` tests (already in the graph through
 # axum's `ws`).

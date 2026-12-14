@@ -30,6 +30,7 @@ pub mod fuzzing;
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod fuzzing_tests;
+pub mod intern;
 pub mod layer;
 pub mod pprof;
 pub mod table;

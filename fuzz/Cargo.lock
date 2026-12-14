@@ -1626,6 +1626,7 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-rawfmt",
  "oxrtc-recstore",
+ "oxrtc-rest",
  "oxrtc-rtmp",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
@@ -1704,6 +1705,26 @@ version = "0.3.0"
 dependencies = [
  "jiff",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

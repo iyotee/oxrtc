@@ -3,22 +3,43 @@
 oxrtc reads one YAML file, named on the command line:
 
     oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
-    oxrtc                           # no flag: oxrtc.yaml, else go2rtc.yaml, of the working directory
+    oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
     oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
-keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
-key by key, anything else, lists included, replaced by the later one) and read
-as one document; the first file is the one `/api/config` and the streams routes
-read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
+sets the stream named `cam.1`, which a bare `streams.cam.1` could not spell (it
+would read as the two keys `cam` and `1`). The pieces are merged in order the way
+`PATCH /api/config` merges (maps key by key, anything else, lists included,
+replaced by the later one) and read as one document; the first file is the one
+`/api/config` and the streams routes read and write. `--check` (MediaMTX's
+`--validate-conf`, which is accepted as
 well) reads the file as a start would - a key that is wrong names itself and
 never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
-and no `-c` with neither default file present, exit 2.
+and no `-c` with no file found by the search below, exit 2.
+
+With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
+is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
+first `oxrtc.yaml` that exists in the working directory, beside the executable
+(a service or a double click has no useful working directory), then on Linux in
+`/usr/local/etc`, `/usr/etc` and `/etc/oxrtc` (MediaMTX's three places, in its order), else
+`go2rtc.yaml` of the working directory, so that a go2rtc directory runs
+unchanged. Nothing found is exit 2 and the message lists every place looked in
+(MediaMTX runs on its defaults then; oxrtc cannot, its API needs a credential).
+Any `-c` replaces the search and `OXRTC_CONFIG` both.
+
+A `-c` that names a file which does not exist is a warning (`config: source 2
+(/etc/x.yaml) does not exist, skipped`) and the file is skipped, as go2rtc skips
+it: a container started from `-c api.token=...` has no file. When nothing at all
+was read - every source is a missing file - the first missing path is the error,
+since a start from no configuration would only complain of a credential. A file
+that exists and does not parse is an error that says which source it is
+(`source 2 (/etc/x.yaml): ...`), never the value of a key.
 
 The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
 as far as its keys are listed here, and go2rtc, which ignores keys it does not
@@ -416,6 +437,38 @@ sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
 ```
+
+## `vendors:` - a cloud vendor's API base URL
+
+The *only* place a cloud vendor driver (Ring, Wyze, Xiaomi, Ivideon,
+Flussonic...) reads an override of its built-in API host from (C-ENDPOINT,
+D89): never a source's own URL fragment, so that a stored account's token can
+never be sent to a host an API caller named on the fly by giving a source a
+different host than the file's. go2rtc 1.9.15 and MediaMTX 1.21.3 have no
+such section: each vendor's host is a constant in the code
+(`pkg/ring/api.go`'s `ringUrl`...). Most installations never set this; it
+exists for a vendor's own staging host, and for the fake cloud this build's
+tests run against.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `vendors.<name>.base_url` | string | — | an `http://` or `https://` URL with a host, at most 2048 bytes, no whitespace | overrides the built-in API host the driver named `<name>` (`ring`, `wyze`, `xiaomi`...) uses, for every request it makes. Unset: the driver's own default. A value that is not such a URL stops the start (it is never quoted in the error) |
+
+```yaml
+vendors:
+  ring:
+    base_url: https://ring.fixture.test   # a test fixture, never the real cloud
+```
+
+A vendor driver also keeps the credentials it rotates (an OAuth refresh token, a
+session value) under a top-level section of its own, written by the server
+itself when `api.allow_config_write` is on (`ring:`, `nest:`, `yandex:`,
+`wyze:`, `xiaomi:`; D89): `<section>.<key>: "<value>"`, every other line of the
+file kept, comments included. Those sections are accepted silently at start
+(they are not unknown keys) and are never read back through `/api/config` by
+a vendor name an API caller chose; with `api.allow_config_write` off, or no
+file, the value lives in memory until the next restart. The values are
+plaintext, as go2rtc keeps them: restrict the file's permissions.
 
 ## `log:`
 
