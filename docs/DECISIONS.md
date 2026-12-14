@@ -7037,7 +7037,7 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
-## D108 - Profiling: spans first, a hand-written pprof encoder, one capture at a time, off costs one atomic load (2026-12-14)
+## D108 - Profiling: spans first, a hand-written pprof encoder, one capture at a time, off costs nanoseconds (2026-12-14)
 
 F21 D1: `crates/diag`. The endpoints that expose it are F21D2.
 
@@ -7061,9 +7061,14 @@ for MediaMTX):
    every platform, with no `unsafe`; a native sampler for Linux and macOS
    behind a feature is F21D3. What a span profile cannot do (see inside a
    function nobody marked) is said, not hidden.
-2. *Off costs one atomic load.* While no capture runs the filter answers every
+2. *Off costs nanoseconds.* While no capture runs the filter answers every
    call site `Interest::never` and `tracing` caches it in the call site;
-   starting and ending a capture rebuild that cache. The shortcut
+   starting and ending a capture rebuild that cache. Measured on this PC in a
+   release build (`crates/diag/tests/cost.rs`, best of five, 2 million spans
+   each): a hot function with a `prof_span!` costs 4 to 9 ns more than the
+   same function bare while profiling is off, and the same after a capture
+   ended; while a capture runs a span costs 1.2 to 1.4 µs (12 µs in a debug
+   build), paid only for the seconds of a capture. The shortcut
    (`filter_fn` reading the flag) caches its first answer forever and records
    nothing from any site reached before the capture: the test
    `a_site_reached_before_the_capture_is_recorded_by_it` pins it.
@@ -7074,11 +7079,14 @@ for MediaMTX):
    protobuf dependency): `go tool pprof` reads it, an independent protobuf
    decoder agrees, a structural checker written apart from the encoder is the
    fuzz target's oracle. Gzip comes only if another dependency brings it.
-5. *One capture at a time, bounded memory*: a second start is `Busy`;
+5. *The API's span is named by the route template*:
+   `api_request:/api/hls/{name}/{file}`, never
+   the path (a client could make a thousand names), `<unmatched>` for none.
+6. *One capture at a time, bounded memory*: a second start is `Busy`;
    4,096 paths a thread and one counted overflow row; a span name is a
    `'static` literal, so no request data reaches a profile (MediaMTX's
    `cmdline` shows arguments; oxrtc's will show the program name only).
-6. *The crate has no socket.* The 60 s cap, the credential of its own and the
+7. *The crate has no socket.* The 60 s cap, the credential of its own and the
    routes are F21D2; until then nothing can start a capture.
 
 Changes if: a safe sampler becomes possible on Windows, or the span sites

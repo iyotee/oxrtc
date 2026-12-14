@@ -48,6 +48,7 @@ mod mp4;
 pub mod origins;
 mod playback;
 mod preload;
+mod profiling;
 mod publish;
 mod rawout;
 mod resource;

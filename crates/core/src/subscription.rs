@@ -335,6 +335,7 @@ impl Subscription {
     }
 
     fn handle(&mut self, input: u64, item: Result<Item, u64>) {
+        let _profiled = crate::prof_span!("subscription_deliver");
         match item {
             Err(lost) => {
                 self.registration.stats.dropped.fetch_add(lost, Ordering::Relaxed);

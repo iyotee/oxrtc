@@ -6,11 +6,11 @@
 //! keeps this layer's own `on_new_span`/`on_enter`/`on_exit`/`on_close` from
 //! running at all for a span it refuses.
 //!
-//! "Profiling off costs one atomic load" is kept the way `tracing` offers
+//! "Profiling off costs next to nothing" is kept the way `tracing` offers
 //! it: while no capture runs, the filter answers every call site
 //! [`Interest::never`], which `tracing` caches in the call site itself, so
-//! a disabled `prof_span!` is that one cached load and nothing else (no
-//! dispatcher, no filter call). A cached answer cannot follow a flag that
+//! a disabled `prof_span!` is that cached check and nothing else (no
+//! dispatcher, no filter call: 4 to 9 ns in a release build, `tests/cost.rs`). A cached answer cannot follow a flag that
 //! changes at run time by itself, so [`crate::capture::start`] and the end
 //! of a capture call `tracing::callsite::rebuild_interest_cache`, which
 //! asks every call site again (a few microseconds per call site, twice per
@@ -34,6 +34,25 @@ use tracing_subscriber::registry::LookupSpan;
 /// The span path from the root to this span, cached once in its extensions
 /// (ancestors never change, so this is computed only at span creation).
 struct PathKey(Arc<[&'static str]>);
+
+/// The name this span has in a path: its own, or `name:route`.
+struct Component(&'static str);
+
+/// Reads the `route` field of a span at its creation.
+struct RouteVisitor {
+    name: &'static str,
+    named: Option<&'static str>,
+}
+
+impl tracing::field::Visit for RouteVisitor {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "route" {
+            self.named = Some(crate::intern::name_with_route(self.name, value));
+        }
+    }
+
+    fn record_debug(&mut self, _field: &tracing::field::Field, _value: &dyn std::fmt::Debug) {}
+}
 
 /// Busy time accumulated across every enter/exit pair of one span, until it
 /// closes. `depth` counts nested enters of the same span (a recursive
@@ -85,17 +104,24 @@ impl<S> Layer<S> for ProfLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
-    fn on_new_span(&self, _attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
         let Some(span) = ctx.span(id) else { return };
+        // A span with a `route` field is named `name:route` (see `intern`).
+        let mut route = RouteVisitor { name: span.name(), named: None };
+        attrs.record(&mut route);
+        let own = route.named.unwrap_or_else(|| span.name());
         // Only PROF_TARGET ancestors: an unrelated span that happens to be a
         // parent (an HTTP request span, say) never joins the path.
         let mut path: Vec<&'static str> = span
             .scope()
+            .skip(1)
             .filter(|ancestor| ancestor.metadata().target() == PROF_TARGET)
-            .map(|ancestor| ancestor.name())
+            .map(|ancestor| ancestor.extensions().get::<Component>().map_or_else(|| ancestor.name(), |c| c.0))
             .collect();
         path.reverse();
+        path.push(own);
         let mut extensions = span.extensions_mut();
+        extensions.insert(Component(own));
         extensions.insert(PathKey(Arc::from(path)));
         extensions.insert(Timings::default());
     }
@@ -230,6 +256,25 @@ mod tests {
             let guard = crate::capture::start().expect("a third capture starts");
             let (table, _) = guard.stop();
             assert!(table.is_empty(), "a span run after the capture ended is not counted in the next");
+        });
+    }
+
+    #[test]
+    fn a_route_field_names_the_span_and_its_children_inherit_it() {
+        let _exclusive = EXCLUSIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        with_capturing_subscriber(|| {
+            let guard = crate::capture::start().expect("no capture is running");
+            {
+                let request = oxrtc_core::prof_span_of!("layer_test_request", route = "/api/streams").entered();
+                let _inner = oxrtc_core::prof_span!("layer_test_inner");
+                drop(request);
+            }
+            let (table, _) = guard.stop();
+            assert_eq!(total_of(&table, &["layer_test_request:/api/streams"]).map(|e| e.count), Some(1));
+            assert_eq!(
+                total_of(&table, &["layer_test_request:/api/streams", "layer_test_inner"]).map(|e| e.count),
+                Some(1)
+            );
         });
     }
 

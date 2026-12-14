@@ -5,8 +5,9 @@
 //! names the `tracing` target every profiled call site shares, so the
 //! profiler's layer can select exactly these spans and nothing else.
 //!
-//! [`prof_span!`] costs the disabled-callsite check (one atomic load inside
-//! the layer's filter) when no capture is running: see `oxrtc_diag::layer`.
+//! [`prof_span!`] costs `tracing`'s cached call-site check (a couple of
+//! atomic loads, no subscriber called: 4 to 9 ns measured in a release
+//! build) when no capture is running: see `oxrtc_diag::layer`.
 //! Why spans and not a sampler first: a sampling profiler needs signals or
 //! thread suspension (unsafe), which this workspace forbids; a native
 //! sampler for Linux and macOS, behind a feature, is F21D3.
@@ -35,12 +36,40 @@ pub use tracing as __tracing;
 #[macro_export]
 macro_rules! prof_span {
     ($name:literal) => {
+        $crate::prof_span_of!($name).entered()
+    };
+}
+
+/// Creates (without entering) the span of [`prof_span!`], for a future that
+/// is polled many times: `future.instrument($crate::prof_span_of!("name"))`
+/// counts only the time the future is being polled, never its waits.
+///
+/// With `route = <&str>` the span is named `name:route` in a profile (the
+/// API's outermost layer names the route template of the request it serves).
+/// A route must come from a bounded set chosen in the source - never from
+/// request data - because every distinct one is a distinct profile path: the
+/// profiler keeps at most 512 and counts the rest under the plain name.
+///
+/// ```
+/// let span = oxrtc_core::prof_span_of!("request", route = "/api/streams");
+/// drop(span);
+/// ```
+#[macro_export]
+macro_rules! prof_span_of {
+    ($name:literal) => {
         $crate::prof::__tracing::span!(
             target: $crate::prof::PROF_TARGET,
             $crate::prof::__tracing::Level::TRACE,
             $name
         )
-        .entered()
+    };
+    ($name:literal, route = $route:expr) => {
+        $crate::prof::__tracing::span!(
+            target: $crate::prof::PROF_TARGET,
+            $crate::prof::__tracing::Level::TRACE,
+            $name,
+            route = $route
+        )
     };
 }
 
