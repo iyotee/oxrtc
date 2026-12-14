@@ -184,3 +184,37 @@ async fn too_many_headers_are_refused_before_any_connection() {
     let e = connect("ws://127.0.0.1:1/", &options, &tls()).await.unwrap_err();
     assert!(matches!(e, WsError::Url(_)), "{e:?}");
 }
+
+#[tokio::test]
+async fn wss_checks_the_certificate_and_an_unverified_one_is_a_choice() {
+    let identity = crate::testing::identity(&["localhost"]);
+    let server = crate::ServerTls::from_pem(identity.cert_pem.as_bytes(), identity.key_pem.as_bytes(), &[]).unwrap();
+    let (l, port) = listener().await;
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = l.accept().await else { return };
+            let acceptor = server.acceptor();
+            tokio::spawn(async move {
+                let Ok(secured) = acceptor.accept(tcp).await else { return };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(secured).await else { return };
+                while let Some(Ok(m)) = ws.next().await {
+                    if m.is_text() {
+                        let _ = ws.send(m).await;
+                    }
+                }
+            });
+        }
+    });
+    let url = format!("wss://localhost:{port}/api/websocket");
+    // Trusted through the extra roots: works, and echoes.
+    let trusted = Tls::new(vec![identity.cert_der.clone()]);
+    let mut ws = connect(&url, &WsOptions::default(), &trusted).await.unwrap();
+    ws.send_text("over tls".into()).await.unwrap();
+    assert_eq!(ws.recv().await.unwrap(), Some(WsMessage::Text("over tls".into())));
+    // Not trusted: refused, with a sentence about the certificate.
+    let e = connect(&url, &WsOptions::default(), &Tls::new(Vec::new())).await.unwrap_err();
+    assert!(matches!(e, WsError::Tls(_)), "{e:?}");
+    // Not verified: the caller's choice (`#insecure`), and it works.
+    let options = WsOptions { verify: false, ..WsOptions::default() };
+    assert!(connect(&url, &options, &Tls::new(Vec::new())).await.is_ok());
+}

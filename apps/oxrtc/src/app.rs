@@ -322,6 +322,8 @@ impl App {
         let http = HttpFactory::new(HttpClientConfig::default());
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
+        // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
+        drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
         let hub = Hub::new(drivers, hub_limits(config));
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);

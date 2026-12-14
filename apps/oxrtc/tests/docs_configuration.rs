@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
             if section == "log"
@@ -183,7 +183,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 11, "{sections:?}");
+    assert_eq!(sections.len(), 12, "{sections:?}");
 }
 
 #[test]
@@ -207,6 +207,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp = RtspSection::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
@@ -273,6 +274,15 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.max_waiting_per_ip", s(&hls.max_waiting_per_ip)),
         ("hls.max_wait_seconds", s(&hls.max_wait.as_secs())),
         ("hls.idle_seconds", s(&hls.idle.as_secs())),
+        ("hass.verify", s(&hass.verify)),
+        ("hass.mode", Some("auto".to_owned())),
+        ("hass.refresh_s", s(&oxrtc_hass::settings::DEFAULT_REFRESH.as_secs())),
+        ("hass.max_connections", s(&hass.max_connections)),
+        ("hass.max_sessions", s(&hass.max_sessions)),
+        ("hass.connect_timeout_ms", s(&hass.connect_timeout.as_millis())),
+        ("hass.command_timeout_ms", s(&hass.command_timeout.as_millis())),
+        ("hass.max_message_mib", s(&(hass.max_message >> 20))),
+        ("hass.supervisor", s(&hass.supervisor)),
         ("talk.max_lines", s(&talk.max_total)),
         ("talk.queue_kib", s(&(talk.queue.max_bytes / 1024))),
         ("talk.queue_ms", s(&talk.queue.max_age.as_millis())),
