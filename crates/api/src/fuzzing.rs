@@ -28,6 +28,10 @@ pub use origins_harness::origins;
 mod reload_harness;
 pub use reload_harness::reload_plan;
 
+#[path = "fuzzing_expand.rs"]
+mod expand_harness;
+pub use expand_harness::config_expand;
+
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
 /// no `a=` and no line end, an `mse` codec list makes a wish of known codecs

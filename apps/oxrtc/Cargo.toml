@@ -17,6 +17,7 @@ oxrtc-core.workspace = true
 # `pem_roots`: the certificates of `hass.ca_file`.
 oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
+oxrtc-auth = { path = "../../crates/auth" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
 oxrtc-hass = { path = "../../crates/hass" }
 oxrtc-http-client = { path = "../../crates/http-client" }
@@ -40,6 +41,9 @@ log = { version = "0.4.35", features = ["std"] }
 # do not depend on what retina asks for.
 jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 thiserror = "2"
+# The password of `oxrtc auth hash`, typed without echo (F20A2): the one place a
+# terminal is read, safe code on our side (the platform calls are inside the crate).
+rpassword = "7"
 
 # The physical memory the output budget is sized from where there is no
 # /proc/meminfo (Windows, macOS: D45). Already in the graph as the tests'

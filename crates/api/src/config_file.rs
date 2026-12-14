@@ -165,7 +165,7 @@ pub(crate) async fn persist_stream(state: &ApiState, name: &str, sources: Option
 
 /// The streams `text` holds, by name; `None` when it does not parse.
 fn streams_after(text: &str) -> Option<std::collections::BTreeMap<String, Vec<String>>> {
-    config::parse(text).ok().map(|(c, _)| c.streams.into_iter().collect())
+    config::parse_file_text(text).ok().map(|(c, _)| c.streams.into_iter().collect())
 }
 
 /// What `current`'s streams are once `name` is set or removed.
@@ -282,9 +282,9 @@ fn check(current: &str, new: &str) -> Result<(), Fail> {
     }
     // An error names a key, never a value (config::yaml); YAML's own may
     // quote a line, which `text` redacts.
-    let (config, _) = config::parse(new).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (config, _) = config::parse_file_text(new).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?;
     Auth::from_config(&config.api).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?;
-    let (before, _) = config::parse(current)
+    let (before, _) = config::parse_file_text(current)
         .map_err(|_| text(StatusCode::CONFLICT, "the file on disk does not parse: fix it by hand"))?;
     if protected(&before) != protected(&config) {
         return Err(text(

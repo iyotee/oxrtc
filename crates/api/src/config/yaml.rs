@@ -525,6 +525,11 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "app" => config.app = walker.app(value)?,
+            // The names for `${NAME}` (expand.rs reads them from the raw text,
+            // before the file is parsed): here the shape is all that is held.
+            "env" => {
+                mapping(value, "env")?;
+            }
             other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }
