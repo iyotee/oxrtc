@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Wea
 
 use tokio::time::Instant;
 
-use crate::driver::{Drivers, FactoryCtx};
+use crate::driver::{Drivers, FactoryCtx, SourceDriver};
 use crate::error::{HubError, SpecError};
 use crate::limits::Limits;
 use crate::media::MediaKind;
@@ -36,6 +36,9 @@ pub struct Hub {
     /// What makes the slate of a stream whose source is away, once the
     /// application set it ([`crate::gap`]); never set, there is none.
     gap_maker: std::sync::OnceLock<Arc<dyn crate::gap::GapMaker>>,
+    /// What is asked before a source starts and said after it stopped, once
+    /// the application set it ([`crate::gate`]); never set, there is none.
+    gate: std::sync::OnceLock<Arc<dyn crate::gate::SourceGate>>,
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
@@ -72,6 +75,7 @@ impl Hub {
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
             gap_maker: std::sync::OnceLock::new(),
+            gate: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
             pushers: crate::push_registry::Pushers::default(),
             appeared: tokio::sync::watch::Sender::new(0),
@@ -82,6 +86,30 @@ impl Hub {
     /// ignored and returns `false` ([`crate::h264_transcode`]).
     pub fn set_h264_transcode(&self, source: crate::h264_transcode::TranscodeSource) -> bool {
         self.h264_transcode.set(source).is_ok()
+    }
+
+    /// Sets the gate of the sources, once: a later call is ignored and returns
+    /// `false`. Set it before the streams are made: a source built earlier is
+    /// not gated ([`crate::gate`]).
+    pub fn set_gate(&self, gate: Arc<dyn crate::gate::SourceGate>) -> bool {
+        self.gate.set(gate).is_ok()
+    }
+
+    /// What the gate changes for `stream`, when it has one and the stream is
+    /// gated.
+    pub(crate) fn gate_policy(&self, stream: &str) -> Option<crate::gate::GatePolicy> {
+        self.gate.get().map(|gate| gate.policy(stream)).filter(|policy| policy.gated)
+    }
+
+    /// A slot for source `index` of `stream`, tied to the gate when there is
+    /// one.
+    fn slot(&self, stream: &str, index: usize, spec: SourceSpec, driver: Arc<dyn SourceDriver>) -> Arc<Slot> {
+        let link = self.gate.get().map(|gate| crate::gate::GateLink::new(gate.clone(), stream, index, spec.target()));
+        let slot = Slot::new(spec, driver, &self.limits, self.epoch);
+        if let Some(link) = link {
+            slot.bind_gate(link);
+        }
+        slot
     }
 
     /// What makes a stream's H.264 transcode, when one was set.
@@ -201,13 +229,14 @@ impl Hub {
         let mut reusable = existing.as_ref().map(|stream| stream.sources().to_vec()).unwrap_or_default();
         let mut sources: Vec<Source> = built
             .into_iter()
-            .map(|(spec, driver)| match driver.alias() {
+            .enumerate()
+            .map(|(index, (spec, driver))| match driver.alias() {
                 Some(alias) => Source::Alias { spec, alias: alias.clone() },
                 None => {
                     let at = reusable.iter().position(|old| matches!(old, Source::Slot(slot) if slot.spec == spec));
                     match at.map(|at| reusable.remove(at)) {
                         Some(kept @ Source::Slot(_)) => kept,
-                        _ => Source::Slot(Slot::new(spec, driver, &self.limits, self.epoch)),
+                        _ => Source::Slot(self.slot(name, index, spec, driver)),
                     }
                 }
             })
@@ -261,10 +290,11 @@ impl Hub {
         let mut restarted = 0usize;
         let next: Vec<Source> = current
             .iter()
-            .map(|source| match source {
+            .enumerate()
+            .map(|(index, source)| match source {
                 Source::Slot(slot) => {
                     restarted += 1;
-                    Source::Slot(Slot::new(slot.spec.clone(), slot.driver(), &self.limits, self.epoch))
+                    Source::Slot(self.slot(name, index, slot.spec.clone(), slot.driver()))
                 }
                 other @ Source::Alias { .. } => other.clone(),
             })
