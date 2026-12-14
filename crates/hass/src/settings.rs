@@ -17,6 +17,8 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_millis(10_000);
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_millis(15_000);
 /// The largest message taken, in MiB (`hass.max_message_mib`).
 pub const DEFAULT_MAX_MESSAGE_MIB: usize = 16;
+/// How often the camera listing is read again (`hass.refresh_s`).
+pub const DEFAULT_REFRESH: Duration = Duration::from_secs(60);
 /// Commands in flight on one connection at most (not a key: a bound of the client).
 pub const MAX_PENDING: usize = 64;
 /// Subscriptions on one connection at most (not a key).

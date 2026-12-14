@@ -7,6 +7,7 @@
 //! | [`spec`] | The three spellings of a `hass:` source and their fragments, every refusal named |
 //! | [`settings`] | The bounds and the trust a client runs with (what `hass:` in the configuration becomes) |
 //! | [`error`] | [`HassError`], and how each failure maps to a `SourceError` class |
+//! | [`files`] | Home Assistant's own `.storage` files and the camera adapters (HASIMP1): bytes in, [`files::Candidate`]s out, no network |
 //! | [`ws`] | Home Assistant's framing (`conn`) and the command multiplexer (`mux`) over `oxrtc_net::ws` |
 //! | [`api`] | Typed calls: ping, `camera/capabilities`, the camera listing, unsubscribe |
 //! | [`pool`] | One shared connection per instance, reference counted, closed 30 s after its last user |
@@ -24,10 +25,18 @@ pub mod error;
 /// A Home Assistant in Rust, for the proofs (`fake` feature).
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+pub mod files;
 pub mod pool;
 pub mod settings;
 pub mod spec;
 pub mod ws;
+
+/// The harnesses of the `hass_storage` and `hass_entries` fuzz targets.
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing;
+
+#[cfg(test)]
+mod fuzzing_tests;
 
 pub use error::HassError;
 pub use settings::Settings;

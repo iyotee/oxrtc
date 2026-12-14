@@ -414,6 +414,50 @@ talk:
   takeover: refuse
 ```
 
+## `hass:` - Home Assistant
+
+The Home Assistant instance the `hass:` sources talk to, and the bounds of the
+client ([SOURCES.md](SOURCES.md) has the spellings). go2rtc 1.9.15 reads only
+`hass: {config: <Home Assistant config directory>}` (read here as it is) and
+its client has no timeout, no ping, no TLS and one connection per request;
+MediaMTX 1.21.3 has nothing of the kind. Here one connection per instance is
+shared by every source, opened with the first and closed 30 seconds after the
+last, over `ws://` and `wss://`. A wrong token is one attempt, never a storm:
+Home Assistant bans an address after wrong logins (`http: ip_ban_enabled`), so
+the source backs off slowly on a refused token. An error names the key and
+never its value; the token is never printed, logged or listed.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS) |
+| `hass.url` | string | none | `http://` or `https://`, no user, query or fragment | the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket` |
+| `hass.token` | string | none | up to 4096 characters | a long-lived access token (Home Assistant profile, "Long-lived access tokens"); sent only to the host of `hass.url` |
+| `hass.token_file` | path | none | a file | the token read from a file, so that the configuration holds none |
+| `hass.supervisor` | bool | `false` | `true`, `false` | reach Home Assistant through the Supervisor, as the add-on does (the token is the add-on's own); read now, served by the Supervisor step of N-HASS (a warning says so) |
+| `hass.verify` | bool | `true` | `true`, `false` | check the certificate of an `https://` instance; a source's `#insecure` turns it off for that source |
+| `hass.ca_file` | path | none | a PEM file | certificates trusted besides the system's (a Home Assistant with its own authority) |
+| `hass.mode` | string | `auto` | `auto`, `webrtc`, `hls`, `mjpeg`, `snapshot` | how a camera is fetched when the source has no `#mode=` |
+| `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often the camera listing is read again |
+| `hass.max_connections` | count | `4` | 1 to 64 | Home Assistant instances connected at once, one connection each |
+| `hass.max_sessions` | count | `16` | 1 to 256 | WebRTC sessions through Home Assistant at once, every source together |
+| `hass.connect_timeout_ms` | milliseconds | `10000` | 1 to 120000 | the connect, the TLS handshake, the upgrade and the login together |
+| `hass.command_timeout_ms` | milliseconds | `15000` | 1 to 120000 | how long a command waits for its answer |
+| `hass.max_message_mib` | MiB | `16` | 1 to 256 | the largest message taken from Home Assistant; a larger one ends the connection |
+| `hass.entities` | map | empty | up to 512 names | a camera's name and the source that serves it (each a valid source, at most 4096 characters) |
+
+The client also holds bounds that are not keys: 64 commands in flight and 16
+subscriptions on a connection, a ping every 30 seconds on a quiet connection
+and the connection ended when its pong is 10 seconds late.
+
+```yaml
+hass:
+  url: http://homeassistant.local:8123
+  token_file: /run/secrets/ha_token
+  max_connections: 2
+streams:
+  porch: hass:camera.porch
+```
+
 ## `sources:` - sockets of the sources that listen
 
 Sources that wait for a sender to push at a port (the raw UDP and RTP sources
@@ -526,4 +570,4 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
 | `log.format`, `log.output`, `log.time` | not read yet: standard output, one text format |
-| `preload:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
+| `preload:`, `rtmp:`, `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |

@@ -8049,6 +8049,65 @@ Safari and Firefox decoders (the browser here is Edge 158 only, and Chrome share
 Changes if: a go2rtc or MediaMTX release names static type 9 or accepts an ANNOUNCE with no `rtpmap` (their rows then
 tie, and the corpus above is measured again with `python bench/audio_refs/run.py --redo`), or str0m gains L16.
 
+## D124 - Home Assistant's files: which are read, how, and what each camera domain becomes (N-HASS HASIMP1, 2026-12-14)
+
+**Context.** `hass:<name>` (PARITY row 66) starts from what Home Assistant keeps on disk. go2rtc 1.9.15
+(`internal/hass/hass.go`, `importConfig`) reads `.storage/core.config_entries` only, keys its map by the
+entry's *title*, and imports four things: the `generic` camera's `options.stream_source` as it stands,
+`homekit_controller`, `roborock` and `onvif`. MediaMTX has nothing. Measured on the reference binary
+(`crates/hass/tests/go2rtc_oracle.rs`, the same file served as a Home Assistant directory, `GET /api/hass`):
+
+| Entry | go2rtc 1.9.15 | oxrtc (`crates/hass/src/files`) |
+|---|---|---|
+| `generic`, `stream_source` `rtsp://10.0.0.5/s1`, `username` and `password` set | `location` `rtsp://10.0.0.5/s1` (the login ignored: the camera answers 401) | `rtsp://user:pw@10.0.0.5/s1`, as Home Assistant's `stream_source` does when the URL has none (`generic/camera.py` 193-213) |
+| `generic`, `stream_source` a Jinja template | the template text as a "location" nobody can open | a camera only Home Assistant can serve (`NeedsLive`), the text never repeated |
+| `generic`, `still_image_url` only | listed with an empty location | a snapshot source, `#interval` from the entry's `framerate` |
+| `generic`, `rtsp_transport`, `verify_ssl` | dropped | `#transport=tcp\|udp\|multicast` for an RTSP address, `#insecure` for a TLS one |
+| `mjpeg` (an entry domain of 2026.11), `foscam` | not listed | listed, address built as the integration builds it |
+| `reolink`, `hikvision`, ... (20 integrations whose address is computed at run time) | not listed | listed as `NeedsLive`, with the reason, for the live API of HASAPI |
+| YAML cameras | not read | HASIMP3 |
+
+**Decision.**
+
+1. *Three files, by name, never others.* `core.config_entries`, `core.entity_registry` (only `camera.*`
+   entities are kept: the other entities of a large home are looked at and dropped) and `core.device_registry`
+   (a camera's friendly name is often on its device). `StorageFile` has three variants and no path argument:
+   nothing else of `.storage` can be opened by this crate (the reference installation's `marketplace.repositories`
+   is 4.8 MB and holds nothing a camera needs).
+2. *Bounded, streaming.* 32 MiB a file, 4096 config entries, 4096 camera entities, 65 536 devices, 1 MiB a
+   record (a bigger one is skipped, the rest is read), 262 144 records looked at in one array, JSON depth 32
+   (checked on the bytes before anything is built). Arrays are walked record by record, so a file of sixteen
+   million one-byte records costs time, not memory. Unknown fields are ignored; a field of the wrong type is no
+   value and does not cost its record; an unknown storage version is warned about once and read as version 1.
+   A file that is not complete JSON (Home Assistant replaces files by rename; a copy or share can show half of
+   one) is read once more after a short delay. An error names the file and a position, never a byte of it.
+3. *Table driven adapters, each verified in Home Assistant's own source.* One file per static domain
+   (`generic`, `mjpeg`, `foscam`), each citing the `camera.py` lines it was read from and tested on the entry
+   shape the integration stores; the integrations whose `stream_source` comes from a device answer, a cloud
+   account or a coordinator are one table (`live.rs`) with the line of each. A domain that is in neither table
+   but owns a `camera.*` entity is listed as needing the live API; one that owns none is not a camera. The
+   2026.11 migration moved `rtsp_transport`, `verify_ssl`, `framerate` and `authentication` of the generic
+   camera into `options.advanced` (the plan's text said `options`): both places are read, `advanced` first.
+4. *Secrets.* A static source is an `oxrtc_core::spec::SourceSpec`, whose `Debug` and `Display` are redacted and
+   whose `expose()` is the single place the text leaves; a `ConfigEntry`'s `Debug` prints key counts, not values.
+   `hass_storage` and `hass_entries` (fuzz) assert that neither shows a stored value.
+5. *Percent-encoding.* foscam encodes the login as Python's `quote` does, except that `/` is encoded too (a user
+   name holding one breaks the address Home Assistant itself builds).
+6. *RTSP transport.* Home Assistant's `rtsp_transport` is passed on as `#transport=` (`udp_multicast` becomes
+   `multicast`). The RTSP client reads `udp` and `multicast` as options and refuses them until they land (a
+   source never plays on another transport than the one it names); `http` (RTSP tunnelled in HTTP) has no source
+   spelling and the camera is reported unusable with that reason.
+
+**Why this is the same or better.** Every entry go2rtc reads is read to the same name and address; what it
+drops silently (the login, the transport, TLS verification, mjpeg, foscam, the YAML) is carried or says why it
+cannot be, and what it prints in clear (a template, a password in a URL) never leaves a redacting type.
+
+**Not done here, said.** The index and the name resolution (HASIMP2), YAML (HASIMP3), `homekit_controller`,
+`onvif` as a source and `roborock` (HASIMP4: `onvif` is a live camera until then), the route and the page
+(HASIMP5). No `mjpeg` or `foscam` entry was created through the real Home Assistant's config flow: the real
+`generic` entry of the rig's `.storage` is the fixture, the other two shapes are cited from the
+integrations' source (ROADMAP HASIMP1).
+
 ## D119 - The MPEG codecs and KLV: what the references do, and what oxrtc does about each (2026-12-14)
 
 F30-CODECS, MPG1. Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 with FFmpeg 8.0.1 clips that carry the bench frame code
@@ -8078,3 +8137,147 @@ own browser context, because a refusal on one path must not cancel the others.
 
 Changes if: a reference release names the missing codecs (go2rtc's `GetKind`, MediaMTX's HLS muxer), or MediaMTX adds an
 E-AC-3 format: the rows above are re-measured by `python bench/mpeg/matrix.py` and `docs.py --update` in one command.
+
+## D126 - What a Home Assistant source is: three paths, the facts of Home Assistant 2026.11.3, and what the references do (N-HASS HASRIG1, 2026-12-14)
+
+N-HASS, HASRIG1. Measured on a real Home Assistant 2026.11.3 (WSL1, `scripts/hass/`: `start.sh` and `stop.sh`, README there)
+with go2rtc 1.9.15 and MediaMTX 1.21.3, and on the wheels of 30 Home Assistant releases read from PyPI (sha256 checked,
+deleted after reading: `scripts/hass/releases.py`). Every figure below is a command of that folder: `measure_go2rtc.py`,
+`measure_mediamtx.py`, `releases.py`, `record_fixtures.py`. Nothing here comes from a real device: the cameras are the bench's
+synthetic ones, the credentials and the HomeKit key of the measurements are made up.
+
+**What "a Home Assistant source" is.** Three paths, which the plan builds as three streams of work and which fail
+independently, so none of them may stand in for another:
+
+1. **Static files** (`hass:<name>` read from Home Assistant's `.storage`, and its YAML): no network, no token; a camera
+   Home Assistant knows an address for (a generic RTSP camera, an ONVIF or HomeKit entry) becomes that address.
+2. **The live API** (`hass://host:port?entity_id=camera.x`, the websocket): the only way into a camera that has no address
+   to hand out (Nest, Ring, Matter and every cloud camera: native WebRTC providers in 2026.11.3).
+3. **The RTSPtoWeb / RTSPtoWebRTC shim** (`/streams`, `/stream/<id>/...`, `POST /stream`): what Home Assistant's
+   `rtsp_to_webrtc` integration (and any program that speaks that protocol) calls on a server it is pointed at.
+
+**The facts (Home Assistant 2026.11.3, each re-checked on the rig).**
+
+| fact | measured |
+|---|---|
+| `camera/web_rtc_offer` (what go2rtc 1.9.15's `hass://` sends) | **gone**: Home Assistant answers `Received unknown command: camera/web_rtc_offer`. Last release that has it: 2024.10.4 (2024-10-25; 2024.10.0 too); first without: **2024.11.0 (2024-11-06)**, which has `camera/webrtc/offer` and `camera/capabilities` instead |
+| `rtsp_to_webrtc` integration | shipped through **2025.5.3** (2025-05-23); first release without it: **2025.6.0 (2025-06-11)**; none of the 19 later releases read has it |
+| `frontend_stream_type` state attribute (go2rtc 1.9.15's `GetWebRTCEntities`, add-on only) | present through 2025.5.3, absent from 2025.6.0 (the camera's `camera/capabilities` `frontend_stream_types` replaced it) |
+| the current exchange | `camera/capabilities` -> `{frontend_stream_types: ["web_rtc","hls"], two_way_audio}` (a cloud camera: `["web_rtc"]` only; a missing entity: `home_assistant_error "Camera not found"`); `camera/webrtc/get_client_config` -> `{configuration: {iceServers: [stun.home-assistant.io:3478 and :80]}, dataChannel?}`; `camera/webrtc/offer` -> result `null`, then events `session`, `answer`, `candidate`...; `camera/webrtc/candidate` -> result `null`; `camera/stream` -> `{url: "/api/hls/<token>/master_playlist.m3u8"}`. Recorded as `crates/hass/tests/fixtures/real_*.json` (tokens and this PC's addresses replaced) |
+| errors | a camera without WebRTC: `webrtc_offer_failed` / `webrtc_candidate_failed` / `webrtc_get_client_config_failed` "Camera does not support WebRTC"; a missing entity: `home_assistant_error "Camera not found"` (`start_stream_failed` for `camera/stream`); a bad body: `invalid_format "expected str at 'offer'"`; `subscribe_entities` of a missing entity: success and an empty event |
+| time to the answer | a native camera (the rig's probe, which forwards the offer to a WHEP address): **480 ms**; a camera read through Home Assistant's own go2rtc integration: **2.8 s**, the answer arriving with server-reflexive candidates (go2rtc 1.9.15 as the provider, STUN servers left to its defaults) |
+| Home Assistant's `go2rtc` integration and the server's version | it refuses a server that does not report a version in [1.9.13, 2.0.0): with an oxrtc 0.2.0 binary (`api.reported_version` unset then) it stayed in `setup_retry`: `The go2rtc server version is not supported, server version '0.2.0' not >= 1.9.13 and < 2.0.0`; with oxrtc 0.3.0 (reports `1.9.15+oxrtc.0.3.0`) the integration registers as the WebRTC provider of every RTSP camera and the same offer is answered in **1.9 s** (go2rtc 1.9.15 as the provider: 2.8 s; one run each, a cold stream, a shared PC: not a bench figure, HA01 measures it) |
+| a data channel | the probe camera names `dataChannel: "oxrtc-probe"` in its client configuration and the browser-shaped offer's `m=application` reached it (its log: `data_channel_offered true`): the Nest, Ring and Matter path of `camera/webrtc.py`, with no cloud account |
+| a generic camera's name | derived from the host: the entry is titled `127_0_0_1` and its entity `camera.127_0_0_1` until renamed |
+| the YAML `http:` block | Home Assistant 2026.x moves it into storage as a **pending** config, and reverts to the stable one **with a restart five minutes later** unless `http/config/promote` is sent: a rig, and any program that starts a Home Assistant and keeps it, must promote it (the rig does) |
+
+**What go2rtc 1.9.15 does (measured against that Home Assistant).**
+
+| what | go2rtc |
+|---|---|
+| `hass://127.0.0.1:<port>?entity_id=camera.probe&token=...` (a WebRTC camera), `camera.cam1` (an RTSP camera) and `camera.nothere` | all three fail the same way: Home Assistant logs the unknown command, go2rtc logs `streams: hass: wrong response`, the RTSP DESCRIBE of the stream is `404 Not Found`; time from the request to the failure 311 to 1871 ms over four runs on a shared PC. The missing entity is indistinguishable from the others: the error never names the entity |
+| `GET /api/streams` after the dials | **the long-lived access token in clear** in every producer URL (`hass://...?token=<token>&entity_id=...`), to any caller of an API that has no authentication by default |
+| `GET /api/hass` over the rig's `.storage` (two made-up entries added) | 200, rows in the plan's shape, and `location`: the generic entry's `stream_source` **with its password** and the HomeKit entry's URL **with the client private key** (`client_private=<key><public>`), to any caller; titles derived from the host (`127_0_0_1`) |
+| the shim | `GET /static` and `GET /streams` answer `{"status":1,"payload":{}}` always (the list is never filled); `POST /stream/<id>/add` 200 and replaces a stream of that name; `GET /stream/<id>/info`, `POST .../edit` and `POST .../delete` answer **500 `SetRemoteDescription called with no ice-ufrag`** (they fall into the WebRTC branch); `POST /stream` answers 307 to `/stream/`, which answers 400 with an empty body to a form post: the plan's "resets the connection" was **not reproduced** by a raw client (the library `rtsp-to-webrtc` 0.6.1 settles it in HASSHM2/3) |
+
+**What MediaMTX 1.21.3 does.** Nothing: its control API has 91 route patterns in the source and none names Home Assistant, hass
+or RTSPtoWeb; on the running binary `/streams`, `/static`, `/stream/x/add`, `/stream`, `/api/hass`, `/api/streams`, `/v3/hass`,
+`/v3/homeassistant` and `/v3/rtsptoweb` all answer 404 (the routes that exist, `/v3/info` and `/v3/paths/list`, answer 200). Its
+README and the sources have no Home Assistant text; Home Assistant reaches it as it reaches any RTSP server, a generic camera
+whose stream source is its RTSP address (the integration's own design; not a MediaMTX feature, not re-measured here).
+
+**What oxrtc does, and why it is the same or better.**
+
+- Path 2 speaks the **current** protocol (the table above), with the trickle in both directions, the client configuration of
+  Home Assistant (ICE servers, the data channel) and the browser-shaped offer's data channel kept; the legacy command is
+  sent only to a Home Assistant whose `camera/capabilities` answers `unknown_command` (the releases up to 2024.10.x): the one window in which go2rtc 1.9.15's `hass://` worked is a window oxrtc also serves, and every release
+  after it is one go2rtc cannot read at all. A missing entity is named in the error. Same on that window, better beyond it.
+- Path 1 reads the files with the credentials merged the way Home Assistant's own integration does, redacts them in
+  `/api/hass` and in every log (go2rtc echoes them), and finds a camera by title, entity id, registry name, unique id or entry id.
+- Path 3 answers every route of the protocol for real on the streams it made, refuses an id that is not its own (go2rtc
+  replaces the operator's stream with the same name, and answers 500 to three of its own routes).
+- The token never appears in `/api/streams`, `/api/hass`, a log or an error (a test greps for a planted one).
+- The measurements stay re-runnable: `scripts/hass/` starts and stops the rig in two commands, and the fixtures are
+  re-recorded by one (`record_fixtures.py`), so a Home Assistant release that moves the protocol again is found by running
+  them, not by a user.
+
+Changes if: Home Assistant removes or renames `camera/capabilities` or `camera/webrtc/*` (the fixtures change in one command and
+the tests that read them say which message moved), or go2rtc ships a release whose `hass://` speaks the current protocol
+(re-run `measure_go2rtc.py`; the table above is then rewritten, not deleted).
+
+## D127 - Web hooks, one catalogue of events, and no command hooks (F23 HKA1, 2026-12-14)
+
+**What MediaMTX 1.21.3 does** (read from `internal/hooks/*.go`, `conf/path.go` 352-372 and 1000-1030, `core/path.go`, and measured on the
+binary: PLAN-F23-HOOKS section 2.1). Thirteen hook keys (`runOnInit`, `runOnDemand`, `runOnUnDemand`, `runOnAvailable`,
+`runOnUnavailable`, `runOnOnline`, `runOnOffline`, `runOnRead`, `runOnUnread`, `runOnConnect`, `runOnDisconnect`,
+`runOnRecordSegmentCreate`, `runOnRecordSegmentComplete`; `runOnReady` and `runOnNotReady` are deprecated spellings). Every value is a
+command: split with shell quoting, run as one process per event with the event in `MTX_*` environment variables (the query is
+`url.QueryEscape`d, raw and credential-bearing), no timeout, no retry (a `*Restart` flag restarts a failing command after 5 s),
+no limit on processes (a viewer that opens ten HLS sessions a second starts ten a second). The control API can set every
+`runOn*` key: whoever holds the API runs commands on the host. A hook exists for nothing outside streams, readers, connections
+and recording: no source failure, no authentication failure, no configuration change. HLS, WebRTC and MoQ fire no connection hook.
+
+**What go2rtc 1.9.15 does.** No hook at all. `echo:`, `expr:` and `exec:` are source schemes, not notifications.
+
+**What oxrtc does.** A hook is a web request, configured in the file only (the API cannot change it), and the catalogue is
+`crates/hooks/src/kind.rs`: 37 names (`docs/HOOKS.md`), a name never renamed, only added. All thirteen of MediaMTX's hooks have an
+event; 24 events (source failure and recovery, publishers, authentication, limits, recording errors, configuration, two-way audio,
+ONVIF, a caller's own `external.<name>`) have none there. Each event has a 32-hex id from the operating system's random source,
+stable across retries, a per-process `seq` and a boot id; `data` is capped at 16 KiB and says when it was cut; `data` holds
+no credential (MediaMTX's raw query is not passed). `crates/hooks/src/mediamtx.rs` is the table of MediaMTX's hooks, their
+variables and their type strings, so a migration and a template engine read one source. No command is run, split or logged
+beyond its first word: command hooks are not built (the owner's rule: no shell).
+
+**Why this is the same or better.** Every MediaMTX hook has an event with at least its information (reader type, source type,
+connection type in MediaMTX's own spelling); a web request needs no process, so the cost of a burst is a queued request with
+bounds (HKA3), not a fork; and a receiver gets what a command cannot give it: an idempotency key, a signature (Standard
+Webhooks, HKA3) and a retry. Not done here and why: the delivery, the `hooks:` section and the wiring are HKA2 to HKA4; the core's
+emission waits for F21O1's bus, and no second bus is built.
+
+Changes if: the owner allows command hooks (then they are a separate, allow-listed kind and the catalogue is unchanged), or MediaMTX
+adds a hook key (the table in `mediamtx.rs` and the count in `docs/HOOKS.md` are tested to agree).
+
+## D128 - One shared, bounded WebSocket connection per Home Assistant instance, and its errors as SourceError classes (N-HASS HASAPI1, 2026-12-14)
+
+**Decision.** The `hass:` source talks to Home Assistant over its WebSocket API (`/api/websocket`) through one connection per
+instance (address, certificate check and token), shared by every source of that instance, reference counted, opened by the first
+lease and closed 30 s after the last (`crates/hass/src/pool.rs`). The connection is bounded the way every outbound client of this
+server is: one budget (`hass.connect_timeout_ms`, 10 s) for the TCP connect, the TLS handshake, the upgrade and the login; the upgrade
+answer read up to 64 KiB; no redirect followed (a 3XX is `Unsupported`, so the stored token never leaves the host it was given for);
+64 commands in flight and 16 subscriptions, an answer within `hass.command_timeout_ms` (15 s), a message and a frame over
+`hass.max_message_mib` (16) ending the connection, Home Assistant's own `ping` after 30 s of quiet and the connection ended when its
+`pong` is 10 s late. The camera list is one `subscribe_entities` with an include of the `camera` domain, its first event read and the
+subscription ended; `camera/capabilities` says what a camera serves. A failure becomes the class the hub already knows: a wrong token
+(`auth_invalid`, or HTTP 401/403 when Home Assistant has banned the address after wrong logins, `http: ip_ban_enabled`) is `Auth` so the
+slow authentication backoff applies, a refusal or a lost connection is retryable, Home Assistant starting (5XX, 429) is `Busy`, an
+unknown or switched-off camera is `Declined`, a redirect or a spec that cannot work is `Unsupported`. The WebSocket client is
+`crates/net/src/ws.rs` (contract C-WS), on tokio-tungstenite's handshake and framing, already in the graph through `/api/ws`: no new crate.
+
+**What go2rtc 1.9.15 does** (read in `pkg/hass/api.go`, `client.go` and `internal/hass/hass.go` of the reference tree; the plan's own runs
+and HASRIG1's measurements are in D126): a gorilla `DefaultDialer` per call: no connect or handshake timeout, no ping, no limit on
+a message or on commands in flight, `ws://` only (no TLS, no certificate check), the token in the URL of the spec, one new WebSocket
+per request, no class of error (a wrong token and a refused connection are the same string), no protection against Home Assistant's
+IP ban. **What MediaMTX 1.21.3 does:** nothing (no Home Assistant, hass, supervisor or ingress in its sources or its API).
+
+**Why this is the same or better.** Every row go2rtc has, this has: the same two spellings (`hass://host:port?entity_id=&token=`,
+`hass://supervisor?...`) and the `hass: {config:}` key read as it is. Better on the connection: a connection is made once for many
+sources instead of once per request, it times out, pings, is bounded in every dimension, verifies its certificate over `wss://`, never
+sends a token to a host the operator did not name, and a wrong token costs exactly one attempt per slow-backoff period (proved against the
+stand-in's ban: three wrong logins ban the address, and the fourth, right, login is a 403 mapped to `Auth`, not retried in a storm).
+Better on what it learns: the camera list does not depend on a state attribute Home Assistant 2026.11 no longer sets; and an
+unknown camera says so (Home Assistant answers `home_assistant_error` with "Camera not found", read in `components/camera/helper.py`;
+this maps it to `Declined`, which backs off, rather than to a connection failure).
+
+**Measured here.** The stand-in Home Assistant (`oxrtc_hass::fake`) is a real WebSocket server speaking the framing read in
+`components/websocket_api` of 2026.11.3; 100 cameras list through one subscription; 500 concurrent commands are answered or refused
+with `Limit`, none lost, and the 65th in flight is refused at once (`ws::mux` tests); a lost pong ends a connection in under a second at
+test timings; a 200 KiB answer over a 64 KiB cap ends the connection with `TooLarge`; three sources of two instances open two
+connections. The real Home Assistant check is HASRIG1's rig (`scripts/hass/`); what it showed is in the report of this step.
+
+**Not done here and why.** The stream modes (WebRTC, the legacy protocol, HLS, MJPEG, snapshots) are HASAPI3 to 5: until they land a
+`hass:` source ends with "no stream mode yet" (`Unsupported`). The Supervisor spelling is refused with a named reason until HASAPI5
+(it needs `SUPERVISOR_TOKEN` and the proxy address, which no Home Assistant here can prove). Reconnection pacing beyond the hub's own
+backoff (a jittered, ban-aware reconnect) is HASAPI2.
+
+Changes if: Home Assistant adds a batch or a pagination to the entity subscription (the listing reads only its first event), or the
+Supervisor proxy needs more than one connection per instance.

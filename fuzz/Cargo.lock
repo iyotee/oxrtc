@@ -1629,6 +1629,7 @@ dependencies = [
  "oxrtc-diag",
  "oxrtc-ffmpeg",
  "oxrtc-flv",
+ "oxrtc-hass",
  "oxrtc-http-client",
  "oxrtc-mp4",
  "oxrtc-mpegts",
@@ -1643,6 +1644,20 @@ dependencies = [
  "oxrtc-tplink",
  "oxrtc-webrtc",
  "oxrtc-wsd",
+]
+
+[[package]]
+name = "oxrtc-hass"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "oxrtc-net",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
