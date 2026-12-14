@@ -245,15 +245,6 @@ ffmpeg:
         "webrtc:
   max_sessions: 0
 ",
-        "webrtc:
-  pull_stun_timeout_ms: 0
-",
-        "webrtc:
-  pull_handshake_timeout_ms: 600001
-",
-        "webrtc:
-  pull_tracks_timeout_ms: soon
-",
         "ffmpeg:
   max_processes: 0
 ",
@@ -263,6 +254,25 @@ ffmpeg:
     ] {
         let error = config::parse(bad).unwrap_err();
         assert!(matches!(error, ConfigError::Invalid(ref why) if why.contains("at least 1")), "{bad}: {error}");
+    }
+}
+
+/// F29 WH1b: the three phase timeouts of a pulled session are milliseconds
+/// from 1 to ten minutes, and a value outside that names its key and bound.
+#[test]
+fn the_pull_timeouts_are_bounded_and_name_their_key() {
+    for (key, value) in [
+        ("pull_stun_timeout_ms", "0"),
+        ("pull_handshake_timeout_ms", "600001"),
+        ("pull_tracks_timeout_ms", "soon"),
+        ("pull_tracks_timeout_ms", "-3"),
+        ("pull_stun_timeout_ms", "2.5"),
+    ] {
+        let error = config::parse(&format!("webrtc:\n  {key}: {value}\n")).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::Invalid(ref why) if why.contains(&format!("webrtc.{key}")) && why.contains("600000")),
+            "{key}: {value}: {error}"
+        );
     }
 }
 
