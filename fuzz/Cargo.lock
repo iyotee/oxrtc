@@ -1546,6 +1546,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-codec"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+]
+
+[[package]]
 name = "oxrtc-core"
 version = "0.3.0"
 dependencies = [
@@ -1616,6 +1624,7 @@ dependencies = [
  "libfuzzer-sys",
  "oxrtc-api",
  "oxrtc-audio",
+ "oxrtc-codec",
  "oxrtc-core",
  "oxrtc-diag",
  "oxrtc-ffmpeg",
@@ -1679,6 +1688,7 @@ dependencies = [
 name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
+ "futures-util",
  "if-addrs",
  "rustls",
  "rustls-native-certs",
@@ -1686,6 +1696,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
 ]
 

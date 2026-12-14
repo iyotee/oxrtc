@@ -159,6 +159,8 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
         let families: &[&str] = match kind {
             MediaKind::Video => &["avc1", "avc3", "hvc1", "hev1"],
             MediaKind::Audio => &["mp4a.40", "opus", "flac"],
+            // A codec list names no data track.
+            MediaKind::Data => &[],
         };
         let lower = codecs.to_ascii_lowercase();
         if named && !families.iter().any(|f| lower.contains(f)) {

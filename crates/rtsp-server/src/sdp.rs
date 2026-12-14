@@ -7,16 +7,38 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use oxrtc_core::{Codec, CodecParams, MediaKind, TrackInfo};
+use oxrtc_core::{Codec, CodecParams, G726Packing, MediaKind, TrackInfo};
 use sdp_types::{AddrType, Attribute, Connection, Media, NetType, Origin, Session, Time};
 
 use crate::packetize::payload_type;
 use oxrtc_depacketize::DepacketizerSpec;
 
 /// Whether a track of this codec can be published into this server (`ANNOUNCE`):
-/// the server sends Motion JPEG to its readers, and nothing publishes it.
+/// the server sends Motion JPEG to its readers, and nothing publishes it. The
+/// codecs F30 CDC1 named are refused here (a 415 at `ANNOUNCE`, as before) until
+/// the step that carries each one flips its line: F13's matrix, WEB, MPG, AUD, CDC7.
 pub(crate) fn publishable(codec: Codec) -> bool {
-    !matches!(codec, Codec::Jpeg)
+    match codec {
+        Codec::H264 | Codec::H265 | Codec::Opus | Codec::Pcma | Codec::Pcmu | Codec::Aac | Codec::L16 => true,
+        Codec::Jpeg => false,
+        Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => false,
+    }
 }
 
 /// The control attribute of track `index`, and what `SETUP` URLs end with.
@@ -47,6 +69,35 @@ fn rtpmap(track: &TrackInfo) -> String {
         Codec::Pcma | Codec::Pcmu => format!("{}/{rate}/{ch}", track.codec.as_str().to_ascii_uppercase()),
         Codec::L16 => format!("L16/{rate}/{ch}"),
         Codec::Aac => format!("mpeg4-generic/{rate}/{ch}"),
+        // The names of F30 CDC1's codecs, as RFC 3551, 4175-era and the later payload formats spell them.
+        Codec::Vp8 => format!("VP8/{rate}"),
+        Codec::Vp9 => format!("VP9/{rate}"),
+        Codec::Av1 => format!("AV1/{rate}"),
+        Codec::Mpeg4Video => format!("MP4V-ES/{rate}"),
+        Codec::Mpeg12Video => format!("MPV/{rate}"),
+        Codec::G722 => format!("G722/{rate}"),
+        Codec::G726 => match track.params {
+            CodecParams::G726 { bits, packing: G726Packing::Aal2 } => {
+                format!("AAL2-G726-{}/{rate}", u32::from(bits) * 8)
+            }
+            CodecParams::G726 { bits, packing: G726Packing::Rfc3551 } => format!("G726-{}/{rate}", u32::from(bits) * 8),
+            _ => format!("G726-32/{rate}"),
+        },
+        Codec::MpegAudio => format!("MPA/{rate}"),
+        Codec::Ac3 => format!("AC3/{rate}/{ch}"),
+        Codec::Eac3 => format!("EAC3/{rate}/{ch}"),
+        Codec::Flac => format!("FLAC/{rate}/{ch}"),
+        Codec::L8 => format!("L8/{rate}/{ch}"),
+        Codec::L24 => format!("L24/{rate}/{ch}"),
+        Codec::Klv => format!("smpte336m/{rate}"),
+        Codec::PassVideo | Codec::PassData => match &track.params {
+            CodecParams::Pass { encoding, .. } => format!("{encoding}/{rate}"),
+            _ => format!("{}/{rate}", track.codec.as_str()),
+        },
+        Codec::PassAudio => match &track.params {
+            CodecParams::Pass { encoding, .. } => format!("{encoding}/{rate}/{ch}"),
+            _ => format!("{}/{rate}/{ch}", track.codec.as_str()),
+        },
     }
 }
 
@@ -258,6 +309,8 @@ fn announced(media: &Media) -> Option<Announced> {
     let info = match kind {
         MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
         MediaKind::Audio => TrackInfo::audio(codec, clock, channels.map_or(1, NonZeroU16::get)),
+        // Nothing publishes a data track yet (`publishable` refuses them above).
+        MediaKind::Data => return None,
     };
     let control = media.attributes.iter().find(|a| a.attribute == "control").and_then(|a| a.value.clone());
     let spec = DepacketizerSpec { media: media.media.clone(), encoding, clock_rate, channels, fmtp: prefixed("fmtp") };

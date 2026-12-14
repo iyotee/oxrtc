@@ -1,0 +1,408 @@
+{
+ "format": 1,
+ "clip": "mp3_cbr_48k_st",
+ "note": "MPEG-1 Layer III CBR 48 kHz",
+ "ffmpeg_codec": "mp3",
+ "stream": {
+  "index": 0,
+  "codec_name": "mp3",
+  "codec_long_name": "MP3 (MPEG audio layer 3)",
+  "codec_type": "audio",
+  "codec_tag_string": "[0][0][0][0]",
+  "codec_tag": "0x0000",
+  "sample_fmt": "fltp",
+  "sample_rate": "48000",
+  "channels": 2,
+  "channel_layout": "stereo",
+  "bits_per_sample": 0,
+  "initial_padding": 0,
+  "r_frame_rate": "0/0",
+  "avg_frame_rate": "0/0",
+  "time_base": "1/14112000",
+  "start_pts": 155526,
+  "start_time": "0.011021",
+  "duration_ts": 14224896,
+  "duration": "1.008000",
+  "bit_rate": "128000"
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 155526,
+   "pkt_dts": 155526,
+   "nb_samples": 623,
+   "channels": 2,
+   "pts_time": "0.011021"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 338688,
+   "pkt_dts": 338688,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.024000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 677376,
+   "pkt_dts": 677376,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.048000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 1016064,
+   "pkt_dts": 1016064,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.072000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 1354752,
+   "pkt_dts": 1354752,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.096000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 1693440,
+   "pkt_dts": 1693440,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.120000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 2032128,
+   "pkt_dts": 2032128,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.144000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 2370816,
+   "pkt_dts": 2370816,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.168000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 2709504,
+   "pkt_dts": 2709504,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.192000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 3048192,
+   "pkt_dts": 3048192,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.216000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 3386880,
+   "pkt_dts": 3386880,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.240000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 3725568,
+   "pkt_dts": 3725568,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.264000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 4064256,
+   "pkt_dts": 4064256,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.288000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 4402944,
+   "pkt_dts": 4402944,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.312000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 4741632,
+   "pkt_dts": 4741632,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.336000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 5080320,
+   "pkt_dts": 5080320,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.360000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 5419008,
+   "pkt_dts": 5419008,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.384000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 5757696,
+   "pkt_dts": 5757696,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.408000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 6096384,
+   "pkt_dts": 6096384,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.432000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 6435072,
+   "pkt_dts": 6435072,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.456000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 6773760,
+   "pkt_dts": 6773760,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.480000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 7112448,
+   "pkt_dts": 7112448,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.504000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 7451136,
+   "pkt_dts": 7451136,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.528000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 7789824,
+   "pkt_dts": 7789824,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.552000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 8128512,
+   "pkt_dts": 8128512,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.576000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 8467200,
+   "pkt_dts": 8467200,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.600000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 8805888,
+   "pkt_dts": 8805888,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.624000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 9144576,
+   "pkt_dts": 9144576,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.648000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 9483264,
+   "pkt_dts": 9483264,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.672000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 9821952,
+   "pkt_dts": 9821952,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.696000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 10160640,
+   "pkt_dts": 10160640,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.720000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 10499328,
+   "pkt_dts": 10499328,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.744000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 10838016,
+   "pkt_dts": 10838016,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.768000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 11176704,
+   "pkt_dts": 11176704,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.792000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 11515392,
+   "pkt_dts": 11515392,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.816000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 11854080,
+   "pkt_dts": 11854080,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.840000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 12192768,
+   "pkt_dts": 12192768,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.864000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 12531456,
+   "pkt_dts": 12531456,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.888000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 12870144,
+   "pkt_dts": 12870144,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.912000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 13208832,
+   "pkt_dts": 13208832,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.936000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 13547520,
+   "pkt_dts": 13547520,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.960000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "384",
+   "pts": 13886208,
+   "pkt_dts": 13886208,
+   "nb_samples": 1152,
+   "channels": 2,
+   "pts_time": "0.984000"
+  }
+ ]
+}

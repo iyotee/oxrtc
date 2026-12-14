@@ -19,7 +19,27 @@ pub(crate) fn rtc_codec(codec: Codec) -> Option<RtcCodec> {
         Codec::Opus => RtcCodec::Opus,
         Codec::Pcma => RtcCodec::PCMA,
         Codec::Pcmu => RtcCodec::PCMU,
-        Codec::Jpeg | Codec::Aac | Codec::L16 => return None,
+        // Named by F30 CDC1; a WebRTC peer carries them from the step of the lane that owns each (WEB8, AUD).
+        Codec::Jpeg
+        | Codec::Aac
+        | Codec::L16
+        | Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => return None,
     })
 }
 
@@ -46,7 +66,26 @@ pub(crate) fn config_for(codecs: &[Codec]) -> RtcConfig {
             Codec::Opus => config.enable_opus(true, false),
             Codec::Pcma => config.enable_pcma(true, false),
             Codec::Pcmu => config.enable_pcmu(true, false),
-            Codec::Jpeg | Codec::Aac | Codec::L16 => config,
+            Codec::Jpeg
+            | Codec::Aac
+            | Codec::L16
+            | Codec::Vp8
+            | Codec::Vp9
+            | Codec::Av1
+            | Codec::Mpeg4Video
+            | Codec::Mpeg12Video
+            | Codec::G722
+            | Codec::G726
+            | Codec::MpegAudio
+            | Codec::Ac3
+            | Codec::Eac3
+            | Codec::Flac
+            | Codec::L8
+            | Codec::L24
+            | Codec::Klv
+            | Codec::PassVideo
+            | Codec::PassAudio
+            | Codec::PassData => config,
         };
     }
     config
