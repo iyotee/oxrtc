@@ -26,7 +26,7 @@ media path of each scheme is proven by the tests the table names.
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
-| `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar and the driver are built, the signalling and the media engine are not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
+| `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar and the driver are built, the signalling of each dialect is not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
 
 A source's options follow it as `#key=value` fragments, go2rtc's notation
 (`rtsp://cam/stream#timeout=15`). A credential is written in the URL
@@ -161,11 +161,11 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 credentials' redaction, the driver (one run is one session, closed at the peer
 when the source stops, listed with go2rtc's `protocol` word `http+udp` or
 `ws+udp`) and the dialect registry are in this build; a source with any of the
-spellings is accepted, checked, and listed. The signalling of each dialect and
-the media engine that takes the frames are the next steps of the F29 programme
+spellings is accepted, checked, and listed. The media engine is built
+(`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the signalling of each dialect is the next step of the F29 programme
 ([ROADMAP.md](ROADMAP.md)): until then a pulled source fails when it runs with
-`unsupported: ... (F29 WP1b)` or `the whep signalling is built by step WH2`,
-retried on the backoff, never played as something else. A `#format=` whose
+`unsupported: the whep signalling is built by step WH2 of F29 and is not in this build`,
+never played as something else. A `#format=` whose
 dialect is not built is refused when the source is read, naming the step that
 brings it: go2rtc plays an unknown `#format` as the plain dialect.
 

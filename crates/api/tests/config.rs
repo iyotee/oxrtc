@@ -190,6 +190,7 @@ rtsp:
 webrtc:
   max_sessions: 300
   max_sessions_per_ip: 3
+  max_pull_sessions: 4
 ffmpeg:
   max_processes: 48
   max_memory_mib: 1536
@@ -201,6 +202,7 @@ ffmpeg:
     assert_eq!(cfg.api.max_connections_per_ip, Some(10));
     assert_eq!(cfg.rtsp.max_connections_per_ip, Some(20));
     assert_eq!(cfg.webrtc.max_sessions_per_ip, Some(3));
+    assert_eq!(cfg.webrtc.max_pull_sessions, Some(4));
     // A limit, not a template named max_processes.
     assert_eq!(cfg.ffmpeg.max_processes, Some(48));
     assert_eq!(cfg.ffmpeg.max_memory_mib, Some(1536));
@@ -214,6 +216,7 @@ ffmpeg:
     .unwrap();
     assert_eq!((cfg.api.max_connections_per_ip, cfg.rtsp.max_connections_per_ip), (None, None));
     assert_eq!((cfg.webrtc.max_sessions, cfg.webrtc.max_sessions_per_ip), (None, None));
+    assert_eq!(cfg.webrtc.max_pull_sessions, None);
     assert_eq!((cfg.ffmpeg.max_processes, cfg.ffmpeg.max_memory_mib), (None, None));
     for bad in [
         "api:

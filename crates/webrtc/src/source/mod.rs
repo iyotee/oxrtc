@@ -18,7 +18,6 @@ mod detail;
 pub mod dialect;
 pub mod driver;
 pub mod ice;
-mod no_engine;
 pub mod spec;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -31,7 +30,6 @@ pub use dialect::{
     CLOSE_BOUND, Dialect, DialectKey, DialectRegistry, DialectRequest, DialectSession, Pending, Signalled, Signalling,
 };
 pub use driver::PullDriver;
-pub use no_engine::NoEngine;
 pub use spec::{Admission, COMMON_FRAGMENTS, PullOptions, Trickle};
 
 /// The schemes of a pulled source.
