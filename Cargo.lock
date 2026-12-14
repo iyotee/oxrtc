@@ -1739,6 +1739,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-hass"
+version = "0.3.0"
+dependencies = [
+ "futures-util",
+ "oxrtc-core",
+ "oxrtc-hass",
+ "oxrtc-net",
+ "proptest",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-http-client"
 version = "0.3.0"
 dependencies = [
