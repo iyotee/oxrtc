@@ -14,7 +14,8 @@ use crate::target::{self, Defaults, Target};
 /// A password that no refusal, no listing and no debug text may repeat.
 const SECRET: &str = "hunter2zz";
 
-const SCHEMES: [&str; 4] = ["rtsp", "rtsps", "rtspx", "rtsq"];
+const SCHEMES: [&str; 9] =
+    ["rtsp", "rtsps", "rtspx", "rtsq", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http", "rtsp+ftp"];
 
 /// Any text as the options of a camera source, once as a whole spec and once
 /// after a URL with a password, for each scheme this client reads and each
@@ -23,7 +24,7 @@ const SCHEMES: [&str; 4] = ["rtsp", "rtsps", "rtspx", "rtsq"];
 /// Read, a source is a camera or our own relay or is refused with a message
 /// that is bounded and never repeats the password; a camera's stall timeout is
 /// within `#timeout`'s range, its URL carries no user information, `#verify`
-/// is only ever on for an `rtsps` camera, `rtspx` is TLS with the scheme
+/// is only ever on for a camera with TLS under it, a tunnel has a host and a target, `rtspx` is TLS with the scheme
 /// `rtsps` once read, and only a transport this client does is accepted.
 pub fn camera_source(data: &[u8]) -> Result<(), String> {
     let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
@@ -31,8 +32,12 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
     if let Ok(spec) = SourceSpec::parse(text) {
         let _ = target::parse(&spec, &[8554], defaults(ClientTransport::Tcp));
     }
-    for scheme in SCHEMES {
-        let raw = format!("{scheme}://user:{SECRET}@camera.example:554/live#{text}");
+    // Each scheme with a password in its URL, and go2rtc's tunnel with one in the tunnel's.
+    let mut sources: Vec<String> =
+        SCHEMES.iter().map(|scheme| format!("{scheme}://user:{SECRET}@camera.example:554/live#{text}")).collect();
+    sources.push(format!("rtsp://camera.example/live#transport=ws://admin:{SECRET}@tunnel.example:8080/ws?k=1#{text}"));
+    sources.push(format!("rtsp://camera.example/live#transport=wss://admin:{SECRET}@tunnel.example/ws#{text}"));
+    for raw in sources {
         let Ok(spec) = SourceSpec::parse(&raw) else { continue };
         for transport in [ClientTransport::Tcp, ClientTransport::Udp, ClientTransport::Multicast, ClientTransport::Auto]
         {
@@ -47,8 +52,21 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
                     if !(1..=3600).contains(&camera.stall_timeout.as_secs()) {
                         return Err(format!("a stall timeout of {:?}", camera.stall_timeout));
                     }
-                    if camera.verify && camera.scheme != "rtsps" {
-                        return Err(format!("#verify on for a {} source", camera.scheme));
+                    if camera.verify && !camera.uses_tls() {
+                        return Err(format!("#verify on for a {} source with no TLS", camera.scheme));
+                    }
+                    if let Some(tunnel) = &camera.tunnel {
+                        if tunnel.host.is_empty() || !tunnel.target.starts_with('/') || tunnel.port == 0 {
+                            return Err(format!(
+                                "a tunnel to {:?} port {} asking {:?}",
+                                tunnel.host, tunnel.port, tunnel.target
+                            ));
+                        }
+                        let secure = spec.base().starts_with("rtsps+")
+                            || spec.fragment("transport").is_some_and(|t| t.starts_with("wss://"));
+                        if tunnel.tls != secure {
+                            return Err(format!("a tunnel whose TLS is {} for {raw:?}", tunnel.tls));
+                        }
                     }
                     if camera.tls != matches!(camera.scheme, "rtsps" | "rtspx") {
                         return Err(format!("tls is {} for {}", camera.tls, camera.scheme));

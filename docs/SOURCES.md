@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `publisher`, `rtsp`, `rtsps`, `rtspx`, `stream`. A source with any other scheme is refused
+`https`, `publisher`, `rtsp`, `rtsp+http`, `rtsp+ws`, `rtsps`, `rtsps+http`, `rtsps+ws`, `rtspx`, `stream`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -22,6 +22,7 @@ media path of each scheme is proven by the tests the table names.
 |---|---|---|
 | `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
+| `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://`, `rtsp://...#transport=ws://...` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes, go2rtc's "RTSP over WebSocket"), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
 | `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
@@ -40,7 +41,7 @@ A source's options follow it as `#key=value` fragments, go2rtc's notation
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: a ceiling, since a camera that has shown its cadence is restarted after four times its longest gap between two frames (at least 10 s) |
 | `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
 | `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
-| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp`, `multicast`, `auto` (MediaMTX's `automatic`) and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. Any other value is refused naming the choices |
+| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default), or `ws://[user:pass@]host[:port]/path` / `wss://...`, go2rtc's "RTSP over WebSocket" (below). `udp`, `multicast` and `auto` (MediaMTX's `automatic`) are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. Any other value is refused naming the choices |
 | `#backchannel=` | `0` | `0` (or `false`) is accepted and changes nothing: go2rtc files carry it for doorbells (Dahua, Amcrest) that choke on the request for their speaker, and oxrtc never makes it. `1` is refused naming the step that brings the camera's speaker (F12) |
 | `#fingerprint=sha256:<hex>` | none | `rtsps` only (D67): the one certificate the camera may present, named by the SHA-256 digest of its DER (what `openssl x509 -noout -fingerprint -sha256` prints, with or without `sha256:`, upper or lower case, with or without the colons). The chain and the name are not looked at, so a camera's self-signed certificate is pinned, and the handshake's signatures are checked (the pin names a certificate anyone can read; a camera whose key rustls will not verify, a 1024-bit RSA one, is still read with no option at all). Another certificate ends the connection before a request is sent, and `sources[].error` says the digest it sent. Refused beside `#verify` or `#insecure`, and on `rtsp`. MediaMTX's `sourceFingerprint` is the same pin; go2rtc has none |
 | `#media=video\|audio\|video,audio` | `video,audio` | the tracks of the camera this source takes (D67, go2rtc's option): `#media=audio` sets up the camera's sound and never asks for its picture, `#media=video` the reverse. A camera with none of the kind named is a source that fails with the reason (`no audio stream in a codec oxrtc carries (#media=audio)`). On a stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`; written beside a query it is refused |
@@ -58,6 +59,42 @@ streams:
   porch_checked: "rtsps://admin:secret@camera.example.net:322/stream1#verify"
   porch_x: "rtspx://admin:secret@192.168.1.102:8322/stream1"
   doorbell: "rtsp://admin:secret@192.168.1.103/ch0#backchannel=0#transport=tcp#media=video"
+```
+
+### Tunnels: `rtsp+ws://`, `rtsp+http://` and `#transport=ws://`
+
+Some cameras and gateways can be reached only through port 80 or 443, or
+through a proxy that lets HTTP through and nothing else. RTSP then travels inside
+another protocol, the whole connection (the interleaved RTP included) as the
+tunnel's payload:
+
+| Written | The tunnel | Asks for |
+|---|---|---|
+| `rtsp+ws://host[:port]/path`, `rtsps+ws://...` | a WebSocket (RFC 6455), subprotocol `rtsp.onvif.org` as MediaMTX's and the ONVIF streaming specification's | `GET /`, as gortsplib asks |
+| `rtsp+http://host[:port]/path`, `rtsps+http://...` | Apple's QuickTime tunnel (FFmpeg's `-rtsp_transport http`): a `GET` carries the camera's bytes, a `POST` with the same `x-sessioncookie` ours in base64 | `GET` and `POST` of the URL's path |
+| `rtsp://host/path#transport=ws://[user:pass@]host[:port]/path`, `wss://...` | go2rtc's: the WebSocket is at an address of its own (an Axis or Dahua camera's `/rtspoverwebsocket`), the RTSP URL is what is spoken inside it; subprotocol `binary`, as Axis asks | the address as written |
+
+The default port of `rtsp+ws` and `rtsp+http` is 554 and of `rtsps+...` 322, as the
+URL schemes they carry; the one of `ws://` is 80 and of `wss://` 443. `rtsps+...` and
+`wss://` put TLS under the tunnel: `#verify`, `#insecure` and `#fingerprint=` mean what they do for
+`rtsps://` (`wss://` to a name checks the certificate unless `#insecure` says no, as
+go2rtc's `https`; to an address it does not). The media goes over TCP inside the
+tunnel, so `#transport` can say only `tcp` on the four schemes; `#transport=ws://`
+is for a plain `rtsp://` source, since the tunnel's own scheme says whether it is TLS.
+
+Credentials: a URL's user information is the RTSP login and also what the tunnel's own
+HTTP answers a `401` with (Digest when the server offers it, Basic otherwise); in `#transport=ws://user:pass@...`
+it is the WebSocket's alone, separate from the RTSP URL's. A password is **never sent before the server
+asks for it**, and nothing but a challenge makes it leave. A redirect is never followed: the
+tunnel goes to the host the source names and to no other. A tunnel that breaks is a reconnection like any
+source's. Every place a source is shown (`/api/streams`, logs, errors) hides both logins.
+
+```yaml
+streams:
+  gateway: "rtsp+ws://admin:secret@192.168.1.110:8554/cam1"
+  gateway_tls: "rtsps+ws://admin:secret@gateway.example.net/cam1"
+  fridge: "rtsp+http://192.168.1.111:8080/cam2#timeout=20"
+  axis: "rtsp://root:pass@192.168.1.112/axis-media/media.amp#transport=ws://root:pass@192.168.1.112/rtspoverwebsocket"
 ```
 
 What a source says of itself: `GET /api/streams` lists, for a source that is

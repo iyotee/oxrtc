@@ -76,7 +76,9 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
-the RTSP server both ("RTSP tunnels" below; neither uses it yet: F13T2, F13T3).
+the RTSP server both ("RTSP tunnels" below). The client reads through it
+(`rtsp-client/src/tunnel.rs`, F13T2); the server does not yet (F13T3). Its two
+`pump` modules (feature `io`) are the only part that meets a connection.
 
 `crates/flv` (`oxrtc-flv`, F10, FMT1) is an eighth: FLV, the format RTMP
 messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
@@ -462,6 +464,18 @@ four fifths of the source's stall timeout, and hands retina the secured
 stream. retina asks the same connector for the fresh connections of a
 background TEARDOWN, so no plain socket is ever opened to a camera named
 `rtsps`. A certificate is not checked unless the source says `#verify`.
+
+**Tunnels** (F13T2, D134): the same hook carries a source whose RTSP goes
+through a WebSocket or an HTTP tunnel. `crates/rtsp-client/src/tunnel.rs` is the
+connector: it dials the tunnel's host (over `tls.rs`'s connection for `rtsps+...`
+and `wss`), asks for the tunnel with `oxrtc-rtsp-tunnel`'s codecs, answers a `401`
+once from the URL's user information (Digest when offered, Basic else, never
+before it is asked), refuses a redirect, and hands retina the end of a pipe that
+`rtsp-tunnel`'s pumps feed. `target.rs` decides without any I/O which tunnel a
+source asks for: the four schemes `rtsp+ws`, `rtsps+ws`, `rtsp+http`,
+`rtsps+http` (the WebSocket on `/`, the HTTP tunnel on the URL's path), or
+`rtsp://...#transport=ws://[user:pass@]host[:port]/path` (go2rtc's, the
+subprotocol `binary`).
 
 **What a source says of itself** (F13C1, D74): `SourceDriver::detail` returns a
 `SourceDetail` (the peer's address, the protocol and transport in go2rtc's words,
@@ -1468,10 +1482,15 @@ and its proptest twin.
 | `quicktime.rs` | the `GET` and `POST` of the HTTP tunnel joined by `x-sessioncookie`, both sides | a cookie of 128 characters |
 | `base64_stream.rs` | the `POST`'s endless body, padded between one request and the next | 3 characters held |
 | `table.rs` | the halves a server holds until the other one comes, from the same address | 256 in all, 8 per address, 10 s |
+| `pump.rs` | feature `io` (F13T2): a WebSocket tunnel run over a connection, the RTSP side an in-memory pipe of 64 KiB each way; one task decodes, answers pings with the latest pong only, pings a quiet line every 30 s, closes with a status code in both directions, ends with either side. A client masks every frame with a fresh key from the system's random source | 16 KiB a read |
+| `pump_http.rs` | feature `io` (F13T2): the QuickTime tunnel the same way, `client` (the `GET`'s bytes raw, each write encoded on its own into the `POST`) and `server` (the opposite) | 16 KiB a read |
 | `fuzzing.rs` | the harnesses of `ws_frames`, `http_tunnel_head` and `base64_stream` | |
 
-The caller owns the sockets, gives the random bytes (the upgrade's key, the
-session cookie, the masking keys) and the time. `tests/captures.rs` reads what
+The codec modules leave the sockets, the clock and the random bytes (the
+upgrade's key, the session cookie, the masking keys) to the caller; `pump` and
+`pump_http`, which the client and the servers share, take a connection that has
+been upgraded and own it from there, drawing the masking keys themselves.
+`tests/captures.rs` reads what
 FFmpeg 8.0.1, MediaMTX 1.21.3 and go2rtc 1.9.15 were captured sending
 (`tests/data/*.bin`, made by `scripts/capture_tunnels.py`), and `tests/peers.rs`
 has the same programs reach `SETUP` through the codecs on the loopback (the

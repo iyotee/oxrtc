@@ -2,6 +2,8 @@
 #![allow(dead_code, missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 pub mod camera;
+pub mod front;
+pub mod peers;
 pub mod tls;
 
 use std::path::PathBuf;

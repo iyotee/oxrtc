@@ -140,7 +140,7 @@ go2rtc publishes its own on its web site; its server answers `404` here.
 ### `GET /api/schemes`
 
 The schemes a source may have here, sorted: `200`
-`["ffmpeg", "http", "https", "rtsp", "rtsps", "rtspx", "stream"]`. Home Assistant
+`["ffmpeg", "http", "https", "rtsp", "rtsp+http", "rtsp+ws", "rtsps", "rtsps+http", "rtsps+ws", "rtspx", "stream"]`. Home Assistant
 hands a camera over only when its source's scheme is listed.
 
 ### `GET /api/log`

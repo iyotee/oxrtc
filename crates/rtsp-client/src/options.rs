@@ -128,9 +128,7 @@ pub(crate) fn transport(spec: &SourceSpec, default: ClientTransport) -> Result<T
             ))),
             None => Ok(choice),
         },
-        Transport::WebSocket(_) => Err(SpecError::Unsupported(
-            "#transport=ws:// is not done yet (step F13T2); this client reads over TCP".into(),
-        )),
+        Transport::WebSocket(_) => Ok(choice),
     }
 }
 
@@ -174,8 +172,6 @@ mod tests {
             ("rtsp://c/x#transport=auto", "F13C3"),
             ("rtsp://c/x#transport=automatic", "F13C3"),
             ("rtsp://c/x#transport=multicast", "F13C4"),
-            ("rtsp://c/x#transport=ws://h/p", "F13T2"),
-            ("rtsp://c/x#transport=wss://h/p?k=1", "F13T2"),
         ] {
             let Err(SpecError::Unsupported(why)) = transport(&spec(raw), ClientTransport::Tcp) else { panic!("{raw}") };
             assert!(why.contains(step), "{raw}: {why}");
@@ -184,6 +180,13 @@ mod tests {
         let Err(SpecError::Unsupported(why)) = transport(&spec("rtsp://c/x"), ClientTransport::Udp) else { panic!() };
         assert!(why.contains("F13C2"), "{why}");
         assert_eq!(transport(&spec("rtsp://c/x#transport=tcp"), ClientTransport::Udp).unwrap().name(), "tcp");
+    }
+
+    #[test]
+    fn a_websocket_address_is_a_transport() {
+        for good in ["rtsp://c/x#transport=ws://h/p", "rtsp://c/x#transport=wss://u:p@h:8443/p?k=1"] {
+            assert_eq!(transport(&spec(good), ClientTransport::Tcp).unwrap().name(), "ws", "{good}");
+        }
     }
 
     #[test]

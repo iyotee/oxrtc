@@ -12,6 +12,8 @@ use retina::client::Credentials;
 use url::Url;
 
 use crate::options::{self, ClientTransport, Transport};
+use crate::tls::host_of;
+use crate::tunnel::{Kind, PROTOCOL_BINARY, PROTOCOL_ONVIF, TunnelTarget};
 
 /// Port used when an `rtsp://` URL names none (RFC 2326).
 pub const DEFAULT_RTSP_PORT: u16 = 554;
@@ -65,6 +67,22 @@ pub(crate) struct CameraTarget {
     pub(crate) pin: Option<Fingerprint>,
     /// `#media=`: the media of the camera this source takes (D67).
     pub(crate) media: MediaFilter,
+    /// The tunnel the whole RTSP connection goes through (`rtsp+ws://`,
+    /// `rtsps+http://`, `#transport=ws://`), when there is one.
+    pub(crate) tunnel: Option<TunnelTarget>,
+}
+
+impl CameraTarget {
+    /// Whether a TLS connection is opened for this source, under RTSP or under
+    /// its tunnel.
+    pub(crate) fn uses_tls(&self) -> bool {
+        self.tls || self.tunnel.as_ref().is_some_and(|t| t.tls)
+    }
+
+    /// How the media is carried, in a listing: `tcp`, or the tunnel's name.
+    pub(crate) fn transport_name(&self) -> &'static str {
+        self.tunnel.as_ref().map_or_else(|| self.transport.name(), TunnelTarget::name)
+    }
 }
 
 impl fmt::Debug for CameraTarget {
@@ -82,6 +100,7 @@ impl fmt::Debug for CameraTarget {
             .field("transport", &self.transport)
             .field("pin", &self.pin)
             .field("media", &self.media)
+            .field("tunnel", &self.tunnel)
             .finish()
     }
 }
@@ -131,21 +150,96 @@ fn verification(spec: &SourceSpec, scheme: &str) -> Result<(bool, Option<Fingerp
     Ok((verify, pin))
 }
 
-/// Classifies `spec` (scheme `rtsp`, `rtsps` or `rtspx`).
+/// The user information of `url`, percent-decoded and checked: what a
+/// credential may be before it is written into a header.
+fn credentials(url: &Url) -> Result<Option<Credentials>, SpecError> {
+    if url.username().is_empty() && url.password().is_none() {
+        return Ok(None);
+    }
+    let username = decode(url.username(), "user name")?;
+    // retina writes the user name as is into a Digest `Authorization`
+    // header and unwraps the result: a control or non-ASCII character
+    // (`%0D%0A`, `%C3%A9`) would panic the session, or inject a header.
+    if !username.bytes().all(|b| matches!(b, 0x20..=0x7E)) || username.contains('"') {
+        return Err(invalid("the user name of the source must be printable ASCII without '\"'"));
+    }
+    let password = decode(url.password().unwrap_or_default(), "password")?;
+    Ok(Some(Credentials { username, password }))
+}
+
+/// How a source says its RTSP is tunnelled by its scheme: MediaMTX's names.
+/// The RTSP family it is, TLS or not, the default port and the tunnel.
+fn tunnel_scheme(scheme: &str) -> Option<(&'static str, Kind)> {
+    let ws = Kind::WebSocket { protocol: PROTOCOL_ONVIF };
+    Some(match scheme {
+        "rtsp+ws" => ("rtsp", ws),
+        "rtsps+ws" => ("rtsps", ws),
+        "rtsp+http" => ("rtsp", Kind::Http),
+        "rtsps+http" => ("rtsps", Kind::Http),
+        _ => return None,
+    })
+}
+
+/// `#transport=` of a source whose scheme already names a tunnel: the media goes
+/// over TCP, inside it, whatever else is written.
+fn tunnel_transport(spec: &SourceSpec, scheme: &str) -> Result<(), SpecError> {
+    match spec.fragment("transport") {
+        None => Ok(()),
+        Some(value) if ClientTransport::parse(value) == Some(ClientTransport::Tcp) => Ok(()),
+        Some(value) if value.starts_with("ws://") || value.starts_with("wss://") => {
+            Err(invalid(format!("{scheme}:// is a tunnel already: #transport=ws:// is for a plain rtsp:// source")))
+        }
+        Some(_) => Err(invalid(format!(
+            "{scheme}:// carries the media over TCP, inside its tunnel: #transport can say only tcp"
+        ))),
+    }
+}
+
+/// The tunnel `#transport=ws://[user:pass@]host[:port]/path` names (go2rtc's):
+/// where the WebSocket is dialled and what it is asked.
+fn websocket_target(url: &Url) -> Result<TunnelTarget, SpecError> {
+    let tls = url.scheme() == "wss";
+    let host = host_of(url).map_err(invalid)?;
+    let port = url.port().unwrap_or(if tls { 443 } else { 80 });
+    let mut target = url.path().to_owned();
+    if target.is_empty() {
+        target.push('/');
+    }
+    if let Some(query) = url.query() {
+        target.push('?');
+        target.push_str(query);
+    }
+    Ok(TunnelTarget {
+        kind: Kind::WebSocket { protocol: PROTOCOL_BINARY },
+        tls,
+        host,
+        port,
+        target,
+        creds: credentials(url)?,
+    })
+}
+
+/// Classifies `spec` (scheme `rtsp`, `rtsps`, `rtspx`, or one of the four tunnels).
 pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Defaults) -> Result<Target, SpecError> {
     // The url crate's messages never quote the input, so they cannot leak a password.
     let mut url = Url::parse(spec.base()).map_err(|e| invalid(format!("not a URL: {e}")))?;
-    let (tls, scheme, tls_port) = match url.scheme() {
-        "rtsp" => (false, "rtsp", DEFAULT_RTSP_PORT),
-        "rtsps" => (true, "rtsps", DEFAULT_RTSPS_PORT),
+    let by_scheme = tunnel_scheme(url.scheme());
+    let written = url.scheme().to_owned();
+    let (tls, scheme, tls_port) = match (url.scheme(), by_scheme) {
+        (_, Some(("rtsps", _))) => (true, "rtsps", DEFAULT_RTSPS_PORT),
+        (_, Some((_, _))) => (false, "rtsp", DEFAULT_RTSP_PORT),
+        ("rtsp", None) => (false, "rtsp", DEFAULT_RTSP_PORT),
+        ("rtsps", None) => (true, "rtsps", DEFAULT_RTSPS_PORT),
         // go2rtc's: TLS that is never verified, on 554 when no port is named.
-        "rtspx" => (true, "rtspx", DEFAULT_RTSP_PORT),
-        other => return Err(invalid(format!("scheme {other:?} is not RTSP"))),
+        ("rtspx", None) => (true, "rtspx", DEFAULT_RTSP_PORT),
+        (other, None) => return Err(invalid(format!("scheme {other:?} is not RTSP"))),
     };
     let host = url.host_str().filter(|h| !h.is_empty()).ok_or_else(|| invalid("the URL has no host"))?;
     let port = url.port().unwrap_or(DEFAULT_RTSP_PORT);
     let media = spec.media_filter()?;
-    if !tls && is_loopback_host(host) && loopback_ports.contains(&port) {
+    let ws_address = spec.fragment("transport").is_some_and(|v| v.starts_with("ws://") || v.starts_with("wss://"));
+    // A tunnel to this very server is a tunnel, not an alias of its stream.
+    if !tls && by_scheme.is_none() && !ws_address && is_loopback_host(host) && loopback_ports.contains(&port) {
         let name = url.path().strip_prefix('/').unwrap_or(url.path()).to_owned();
         let mut query = url.query().unwrap_or_default().to_owned();
         // `#media=audio` of a stream of this server is the query `audio`
@@ -163,28 +257,60 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         return Ok(Target::Loopback { name, query });
     }
     let stall_timeout = spec.timeout(defaults.stall_timeout)?;
-    let (verify, pin) = verification(spec, scheme)?;
-    let transport = options::transport(spec, defaults.transport)?;
     options::backchannel(spec)?;
-    let creds = if url.username().is_empty() && url.password().is_none() {
-        None
-    } else {
-        let username = decode(url.username(), "user name")?;
-        // retina writes the user name as is into a Digest `Authorization`
-        // header and unwraps the result: a control or non-ASCII character
-        // (`%0D%0A`, `%C3%A9`) would panic the session, or inject a header.
-        if !username.bytes().all(|b| matches!(b, 0x20..=0x7E)) || username.contains('"') {
-            return Err(invalid("the user name of the source must be printable ASCII without '\"'"));
+    let creds = credentials(&url)?;
+    // The tunnel, when there is one, and how the media is carried inside it.
+    let (transport, tunnel) = match by_scheme {
+        Some((_, kind)) => {
+            tunnel_transport(spec, &written)?;
+            let host = host_of(&url).map_err(invalid)?;
+            // gortsplib asks a WebSocket for `/`, whatever the stream's path.
+            let target = match kind {
+                Kind::WebSocket { .. } => "/".to_owned(),
+                Kind::Http => {
+                    let path = if url.path().is_empty() { "/" } else { url.path() };
+                    url.query().map_or_else(|| path.to_owned(), |q| format!("{path}?{q}"))
+                }
+            };
+            let tunnel =
+                TunnelTarget { kind, tls, host, port: url.port().unwrap_or(tls_port), target, creds: creds.clone() };
+            (Transport::Rtp(ClientTransport::Tcp), Some(tunnel))
         }
-        let password = decode(url.password().unwrap_or_default(), "password")?;
-        url.set_username("").map_err(|()| invalid("cannot remove the user name from the URL"))?;
-        url.set_password(None).map_err(|()| invalid("cannot remove the password from the URL"))?;
-        Some(Credentials { username, password })
+        None => match options::transport(spec, defaults.transport)? {
+            Transport::WebSocket(address) => {
+                if scheme != "rtsp" {
+                    return Err(invalid(format!(
+                        "#transport=ws:// is for an rtsp:// source, not {scheme}://: the tunnel's own scheme (ws or wss) says whether it is TLS"
+                    )));
+                }
+                let tunnel = websocket_target(&address)?;
+                (Transport::Rtp(ClientTransport::Tcp), Some(tunnel))
+            }
+            other => (other, None),
+        },
     };
+    // `#verify`, `#insecure` and `#fingerprint` are about the TLS of the source:
+    // rtsps's, or the tunnel's when it is wss.
+    let tls_scheme = if tunnel.as_ref().is_some_and(|t| t.tls) { "rtsps" } else { scheme };
+    let (mut verify, pin) = verification(spec, tls_scheme)?;
+    if let Some(tunnel) = tunnel.as_ref().filter(|t| t.tls && by_scheme.is_none()) {
+        // As go2rtc's https: a certificate is checked when the server is named, not
+        // when it is an address, which no authority signs; `#insecure` says no.
+        let named = tunnel.host.parse::<IpAddr>().is_err();
+        verify = verify || (named && !spec.flag("insecure") && pin.is_none());
+    }
     if scheme == "rtspx" {
         // go2rtc asks for TLS under the name rtsps once connected: the request
         // line, and a camera's own check of it, say rtsps.
         url.set_scheme("rtsps").map_err(|()| invalid("cannot name the TLS scheme in the URL"))?;
+    }
+    // retina is handed the URL of the RTSP family the source is, with no user information.
+    if by_scheme.is_some() {
+        url.set_scheme(scheme).map_err(|()| invalid("cannot name the RTSP scheme in the URL"))?;
+    }
+    if creds.is_some() {
+        url.set_username("").map_err(|()| invalid("cannot remove the user name from the URL"))?;
+        url.set_password(None).map_err(|()| invalid("cannot remove the password from the URL"))?;
     }
     Ok(Target::Camera(Box::new(CameraTarget {
         url,
@@ -197,6 +323,7 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         transport,
         pin,
         media,
+        tunnel,
     })))
 }
 
