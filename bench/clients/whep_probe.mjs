@@ -396,8 +396,10 @@ try {
 } catch (e) {
   output.error = String(e).slice(0, 500)
 } finally {
+  // written before the browser closes: a close can take 15-30 s on a loaded machine, and a run that gives up on a
+  // slow process must still find what was measured
+  writeFileSync(outPath, JSON.stringify(output))
+  const frames = (output.viewers || []).reduce((n, v) => n + v.frames.length, 0)
+  console.log(`viewers ${(output.viewers || []).length} frames ${frames} error ${output.error}`)
   await browser.close()
 }
-writeFileSync(outPath, JSON.stringify(output))
-const frames = (output.viewers || []).reduce((n, v) => n + v.frames.length, 0)
-console.log(`viewers ${(output.viewers || []).length} frames ${frames} error ${output.error}`)

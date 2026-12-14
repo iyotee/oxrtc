@@ -271,6 +271,16 @@ impl App {
             // D7: an open API is an explicit opt-in, and a logged one.
             tracing::warn!("api: no credentials (api.allow_unauthenticated: true): every caller controls the server");
         }
+        // A default no source could be read with stops the start, as
+        // `rtsp.transports` does: not a server that is up with every camera
+        // refused one by one (a file may not run with a transport missing).
+        let client_transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
+        if let Some(step) = client_transport.pending() {
+            return Err(StartError::Config(format!(
+                "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
+                client_transport.as_str()
+            )));
+        }
         // The certificates first: a bad key stops the start, naming the key.
         let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
         let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
@@ -360,7 +370,7 @@ impl App {
         // The factories, now that the RTSP server's port and tokens exist.
         let rtsp_client = RtspClientConfig {
             loopback_ports: vec![addrs.rtsp.port()],
-            transport: ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default(),
+            transport: client_transport,
             ..RtspClientConfig::default()
         };
         let ffmpeg_defaults = FfmpegConfig::default();

@@ -5289,6 +5289,27 @@ equal bitrate) and the sound to Opus; the recorder's hold of `camera_N_rec` is a
 RTSP reader, since MediaMTX has no preload API (the reader costs it a real
 consumer, as the report has always said). Both modes of oxrtc run against it.
 
+**9. A run that began on a saturated machine gives no figure (review of this
+entry, 2026-12-13).** The sessions that carry rules 1 to 8 ran while the other
+lanes compiled: the quiet-machine hook's acquire timed out after 30 minutes behind
+their cargo commands ("a hook that fails is printed and the run goes on unlocked",
+`quiet.py`) and the run went on. The run file keeps what the machine was doing
+just before it (`background.machine_cpu_pct`); bench round 2 had no run begin above
+60 % in its 348 runs, these sessions had ten at 90 or more (RC5 default's go2rtc r4,
+MediaMTX r6 and oxrtc r6, RC4's MediaMTX r6, B07's go2rtc r1, MediaMTX r2 and oxrtc
+r1, B07 live's go2rtc r5, MediaMTX r1 and oxrtc r2). A saturated start made MediaMTX's three RC5 recorders read
+0.0, 1.1 and 0.07 a second, which the reading by wall clock (rule 1) took at its
+word and averaged in (camera_2: 11.9 +/- 5.6), while oxrtc's r6, begun at 100 % as
+well, was an error and left out: one fault, two treatments. `work.run_error`, the
+one definition behind `tables.run_error`, now says "no figure" for any run whose
+background reading is 90 % or more, for every contender and every row, with the
+reading in the cell's reason (`SATURATED_PCT`). Over the regenerated sessions it moved
+four rows from tied to won for oxrtc (RC5 camera_2's first frame, RC5's first frame
+and server process CPU per delivered frame over all cameras, B07's FFmpeg children's
+RSS while every transcode runs) and one from won to tied (RC5's server tree RSS mean);
+no loss. The rows the bench publishes for a session remain those of its valid runs: a
+session that loses runs to this rule says so in its cells ("1 of 6 runs gave none").
+
 ## D67 - A stream's sources change in place, a source's own options (`#media`, `#header`, `#fingerprint`), and Home Assistant's mirrored camera (2026-12-01)
 
 Three things the pre-opening audit found go2rtc or MediaMTX doing and oxrtc not: a stream whose sources
@@ -5872,7 +5893,7 @@ default moves for anyone (MediaMTX's `automatic` is a value the file may choose,
 this step; `udp`, `multicast`, `auto` and `ws://` are well formed and answer `SpecError::Unsupported`
 (`unsupported source option`) naming F13C2, F13C4, F13C3 and F13T2, so a source never plays on another
 transport than the one it names, and each later step flips one on. Any other value is `invalid`, naming the
-choices; a WebSocket address is bounded (the same URL checks as any source) and shown redacted.
+choices; a WebSocket address is bounded (the same URL checks as any source) and shown redacted. Review of 2026-12-13: a file whose `rtsp.client.transport` is one of those (the default of every camera) stops the start naming the step, as `rtsp.transports` does, where the first version let the server start with every camera refused one by one in the log.
 
 **3. `#media=video|audio|video,audio`** is D67's core option (go2rtc's `media` filter): this driver sets up
 only the kinds it names, so the camera is never asked for a track the source does not take.
@@ -5888,7 +5909,7 @@ packets, jitter in ms), polled when a stream is listed, a cheap read of what the
 to 64 characters and replaces control characters (`SourceDetail::bounded`); nothing in it is a URL, so no
 credential can be in it. The RTSP driver fills it from the connected session (retina patch 5:
 `Session::peer_addr`; the packet and loss counters are the sequence-number accounting of the interleaved
-stream, jitter is 0 until UDP measures it, F13C2). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
+stream, jitter is the RFC 3550 interarrival figure of the media, measured over TCP too: MediaMTX 1.21.3 reports one for a source it reads over TCP, 672 clock units on a 90 kHz stream, review of 2026-12-13). `/api/streams` shows go2rtc's `protocol` (`rtsp+tcp`) and
 `remote_addr` on a connected producer, and oxrtc's `transport`, `rtp_packets`, `rtp_lost`,
 `rtcp_packets` and `jitter_ms` on `sources[]`. go2rtc's producers carry `protocol` and `remote_addr`; MediaMTX reports
 `remoteAddr`, `transport`, the RTP packets received, lost and in error and the jitter of a static source (table
@@ -6059,7 +6080,8 @@ MPEG-TS; a JPEG behind junk only as `FF D8 FF DB` within 4096 bytes.
    more), `probe` 1 s from the first byte, `stall` (10 s) while none has come
    and after the last frame. The pump holds one 64 KiB read and what its
    reader says it holds; counters (bytes, frames, resyncs, errors, skipped
-   bytes, clock jumps, peak held, the format) are `GET /api/streams`'s.
+   bytes, clock jumps, peak held, the format) are what `GET /api/streams` will
+   report once a source runs the pump (none does yet).
 5. *Pacing is a spec, not a guess:* `pacing` keeps media from running more
    than 1 s ahead of the wall clock, so a finite file served over HTTP plays
    at its own speed; a live source is never delayed. A clock that steps 10 s
@@ -6374,8 +6396,9 @@ layout, a paced sender feeds go2rtc 1.9.15 over HTTP and MediaMTX 1.21.3 over
 
 - go2rtc 1.9.15 (`pkg/mpegts/demuxer.go`): packets of 188 bytes only, the sync
   byte checked on each packet and the first wrong one an error that ends the
-  read (`mpegts: wrong sync byte`); the first PMT only; no counters; one PES of
-  latency. Measured: 192-byte (M2TS) and 204-byte (Reed-Solomon) streams, a
+  read (`mpegts: wrong sync byte`); one PMT only (`readPAT` overwrites its PMT
+  PID with each program it reads, so the last program the PAT lists is the one
+  followed); no counters; one PES of latency. Measured: 192-byte (M2TS) and 204-byte (Reed-Solomon) streams, a
   stream that starts in the middle of a packet and one that starts with text
   (an HTTP error page, say) all end in `404`, no track ever announced.
 - MediaMTX 1.21.3 (`internal/staticsources/mpegts`, bluenviron/mediacommon's
@@ -6414,13 +6437,35 @@ layout, a paced sender feeds go2rtc 1.9.15 over HTTP and MediaMTX 1.21.3 over
 streams the references read, from the same bytes; the resync of MediaMTX.
 Better: the two layouts neither reads (192 and 204), every program listed and
 selectable (`Selection::First` or `Number(n)`, a PMT version change tells the
-streams again) where go2rtc reads the first PMT only, text refused where go2rtc accepts anything that starts with `G`, and
+streams again) where go2rtc follows one PMT it cannot be told to change, text refused where go2rtc accepts anything that starts with `G`, and
 counters on every drop, which neither has. Proof on the real path: the
 PES of FFmpeg 8.0.1 streams (H.264 with B-frames + AAC, HEVC + Opus, the
 192-byte layout, a 204-byte one, `-muxrate` padding, `pat_pmt_at_frames`, two
 programs, two encodes joined) equal `ffprobe -show_packets` packet for packet
 in bytes, size and times, read whole, in single bytes and cut in two at every
 offset that matters (`crates/mpegts/tests/demux_ffmpeg.rs`).
+
+**Review of 2026-12-13 (two fixes, each with a test that failed before).**
+(a) `Selection::First` waited for the first listed program's PMT for ever: a
+capture of a multiplex that lacks that service's tables (a PAT listing programs
+1 and 2, the PMT of 2 only) gave nothing at all, where go2rtc (the last PAT
+entry) and MediaMTX (the first PMT read) both play the program that has one
+(measured on the binaries with `refs_strides.py`'s servers and readers: an
+FFmpeg 8.0.1 H.264 + AAC stream whose PAT is rewritten to list program 7, with
+no PMT anywhere, before program 1: both announce `video:h264` and `audio:aac`
+and MediaMTX serves 74 pictures in the window). First is now the
+first listed program, unless its PMT has not come in 32 PAT sections (3.2 s at
+a PAT every 100 ms, far over a PMT's repeat of at most 500 ms); then the
+first listed one whose PMT has been read, kept once chosen, so that a PMT
+arriving late does not move the stream. `select(Number(n))` never waits.
+(b) go2rtc 1.9.15's own `GET /api/stream.ts` (measured: its PAT and PMT
+packets are filled with `0x00`, not the standard's `0xFF`) read as two bad
+sections per read; an all-zero rest of a packet after a section is stuffing
+now (no table starts with it: `section_syntax_indicator` would be clear), and
+that stream (H.264 + AAC, 6 s) reads with `bad_sections` 0 and every byte of
+it given as ffprobe counts it (the 73 video PES are ffprobe's 73 packets,
+111,661 bytes; the 19 audio PES carry the 25,347 bytes of its 132 ADTS
+packets), the same in single bytes, 1316-byte reads and whole.
 
 **Measurement note.** The go2rtc run of a plain 188-byte stream gave no track
 within 25 s in this harness in three of three runs (its producer was listed
@@ -6886,6 +6931,68 @@ the one before.
 Changes if: a camera or service needs RTMPE, or one is found that does not read
 a compressed header.
 
+## D88 - Recordings on disk are MediaMTX's, and a stream name is escaped only where the file system would read it as something else (2026-12-08)
+
+**Decided.** oxrtc's recordings use MediaMTX's on-disk contract, so that each
+server reads the other's tree and an operator can move either way without
+converting: the `recordPath` template (`%path %Y %m %d %H %M %S %f %z %s`,
+MediaMTX's default and its rules) and the 52-byte `moov/udta/mtxi` box that
+says which run a segment belongs to and its number in it. `oxrtc-recstore`
+holds both, and the walk of a recording tree.
+
+**What the others do, measured.** go2rtc 1.9.15 records nothing (F19's plan,
+grep of its sources). MediaMTX 1.21.3, run on this contract:
+
+- `recordPath` without `%path`: it exits, "'recordPath' must contain %path";
+  with `%path` alone: "must contain either %s or %Y %m %d %H %M %S"; with
+  `playback: yes` and no `%f`: "'recordPath' must contain %f"; without `%z`:
+  a warning at the first recording. oxrtc holds the same rules.
+- On Windows 11, five publishers at once to `CON`, `cam.`, `Cam`, `cam` and
+  `nul.x`: the streams `cam.`, `Cam` and `cam` all wrote into one directory,
+  `rec/cam/`, three recordings of three streams side by side, which its
+  playback then lists as one stream's. `CON` and `nul.x` were made as
+  directories (Windows 11 allows it under a full path; Windows 10 and Server
+  read them as devices).
+
+**Where oxrtc differs, and each is more.**
+
+- A name is written as MediaMTX writes it, except where the file system would
+  read the part of the path it makes as something else: `.` and `..`
+  everywhere (MediaMTX refuses them as path names), a trailing dot or a device
+  name on Windows. It is then written `~`-escaped (`~~~` for `..`, `~cam~` for
+  `cam.`, `~CON`), which no stream name can be, and read back as the stream.
+- Two streams whose names differ only in case are told apart where the file
+  system has no case: refused by name (`case_clash`) and found on disk
+  (`case_twin`), instead of sharing a directory.
+- `%s` is written on ten digits. A board with no clock battery starts in
+  1970; MediaMTX reads back ten digits only, so what it writes then is
+  never listed or deleted by itself (read in its source, not run: this
+  machine's clock was not set back). MediaMTX lists oxrtc's padded names
+  (tested).
+- A file name is read only whole: MediaMTX's expression is not anchored, so
+  `segment.mp4.part` is a segment to it.
+- A date that does not exist (month 13, 30 February) is no segment, where Go
+  normalises it into another day.
+- A `record.path` whose root is no real directory is refused at validation,
+  not written into: `//` alone misreads on Windows as the start of a share's
+  name, and a share's name is not complete (no directory) until a second part
+  of the path names it too (`\\x\y`); a root checked with one part pushed onto
+  it reads as a plain directory either way, so the check pushes two, as a
+  template's own parts do, before it is believed (found by the property tests:
+  a template of `//%path/%s` made a path `PathTemplate::encode` itself swore
+  was under its root, and was not). MediaMTX takes `//` as the operator's
+  directory, called from its own one, same as a single `/`.
+- Below the template's first variable: no `.` or `..` part, one `%path` in a
+  part, 8 parts at most (MediaMTX has no bound; its default has 2), 16
+  variables (its default has 9), 512 bytes.
+
+**The walk** looks 8 parts deep and at a million entries, never follows a
+symbolic link or a junction below the root, and counts what it passes over.
+MediaMTX walks without bound.
+
+**Not done here.** Nothing reads a segment's media (F19S2), indexes or lists
+(F19S3) or writes (F19W2); the configuration keys are F19W1's.
+
 ## D87 - Outbound pushes: one supervised registry, a consumer once its destination takes it, listed and stoppable, its key hidden (2026-12-08)
 
 F10 CLI1: the registry, `publish:` and the routes. No protocol takes a push yet;
@@ -6955,3 +7062,222 @@ Changes if: a future stream (F22KY3's `OXRTC_<SECTION>_<KEY>` overrides, which
 have no quoting need since an environment variable name cannot hold a dot at
 all) turns out to need the same escaping and finds `split_dotted` worth
 sharing rather than reimplementing.
+
+## D95 - ONVIF device transport: short deadlines, a capped answer, one upgrade redirect (2026-12-08)
+
+`crates/onvif-client`, `OVB1`: the SOAP over HTTP(S) session to one device, the
+part that does not need the typed messages of `OVA1`-`OVA3`.
+
+Measured on go2rtc 1.9.15's own ONVIF client (`pkg/onvif/client.go`; MediaMTX
+1.21.3 has none - it is not an ONVIF client at all, so it sets no comparison
+here):
+
+| | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| Per-request timeout | `http.Client{Timeout: time.Second * 5000}` (line 185): a stalling device holds the call for 83 minutes | connect 5 s, whole exchange 15 s |
+| Answer size | `io.ReadAll(res.Body)` (line 196): unbounded, whatever the device sends | capped at 1 MiB; past it the exchange is refused and nothing already read is kept |
+| Redirects | no `CheckRedirect` set: Go's default client follows up to 10, to any host, keeping the request method and (unless the target cross-origin check inside `net/http` strips it) the `Authorization` header | exactly one followed, a same-host upgrade from `http` to `https`; a redirect to another host, or a second one of any kind, is refused as a hostile answer |
+| Requests admitted per device at once | none found (no semaphore, no queue) | 4; a 5th caller is told the device is busy at once rather than queued without bound |
+
+**Decision.**
+
+1. *Minutes, not tens of minutes, and not open-ended*: a 5 s connect and a 15 s
+   total exchange, in line with the other oxrtc camera clients' deadlines
+   (`SOURCES.md`), not go2rtc's 5000 s which treats a camera's control channel
+   as able to wait forever.
+2. *A capped answer*: 1 MiB, the plan's own figure (`PLAN-F18-ONVIF.md`
+   section 3) and far past any ONVIF SOAP envelope a real device sends,
+   against go2rtc's unbounded read of whatever a device, or whatever answers
+   on its address, sends back.
+3. *One upgrade, never a cross-host hop*: an ONVIF device redirecting its own
+   client to another host is not a thing a real device does; it is what a
+   compromised or spoofed one would do to turn an authenticated ONVIF request
+   into a request against a host the operator never named. go2rtc's default
+   `net/http` behaviour would follow it.
+4. *An admission limit where go2rtc has none*: a device that stalls should not
+   let an unbounded number of callers (profile lookups, a PTZ move, a status
+   poll) each open their own queue against it; a 5th caller fails fast instead.
+
+Changes if: a real device needs more than 15 s for one legitimate exchange (no
+such device found while building `OVB1`), or `OVA1`-`OVA3` land and the
+authentication ladder on top needs its own deadlines.
+
+## D102 - WS-Discovery client: every interface, a repeated and checked Probe, found devices only listed (2026-12-08)
+
+F18 OVD1: `crates/wsd`'s `Probe` client (`socket.rs`, `probe.rs`). No
+responder yet (`OVD2`); this is the client side only.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, this PC's Hyper-V
+interfaces, never the LAN):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Sends a Probe at all | yes, `GET /api/onvif`: one Probe, `udp4`, the default interface only | no ONVIF in any role (`PLAN-F18-ONVIF.md` section 1.3): unsupported by the reference |
+| Repeat | none (the OASIS UDP schedule asks 3, jittered) | - |
+| Interfaces joined to send and listen on | the default route's only; a responder on a Hyper-V-only interface such as this plan's proofs is never heard | - |
+| `RelatesTo` checked against the Probe's own `MessageID` | no: any datagram whose text contains `onvif` is accepted, from anywhere, answering anything | - |
+| Window | a fixed 5.0 s, no early exit once something answers | - |
+| `XAddrs` with more than one address | keeps the whole string as one URL: a two-address camera's answer breaks | - |
+| `0.0.0.0` in an `XAddrs` | not fixed to the sender | - |
+| Binds `udp4` only | yes (no IPv6 group) | - |
+| Answers a `Probe` itself (the responder) | never: its sockets are the API, RTSP and WebRTC ports only, never 3702 (measured 2026-12-01) | no ONVIF |
+
+**Decision.**
+
+1. *Every up, non-loopback interface by default* (`Interface::All`, already
+   `oxrtc-net`'s own enum: no interface concept of this crate's own), not the
+   one interface a route happens to pick: a camera or a `WSDiscovery`
+   responder on a Hyper-V, VPN or otherwise non-default interface is found.
+   An operator may still name one or a few (`onvif.client.discovery_interfaces`,
+   left to `OVB4`/`OVC1`'s config wiring: this step is the socket and client
+   layer only).
+2. *The OASIS repeat schedule, not one send*: 3 Probes per interface,
+   50-250 ms jittered gaps, as Home Assistant's `WSDiscovery` client also
+   does (`config_flow.py`).
+3. *`RelatesTo` is checked against the sent `MessageID`, always*: an answer
+   that does not match is a stale repeat or a spoofed datagram, dropped
+   before it reaches the collector. go2rtc's own client takes anything that
+   merely contains the word `onvif` (section 1.2), which is also how a
+   printer or a third-party NVR answering the same multicast group gets
+   added as if it were a camera.
+4. *Every `XAddrs` kept, not the first*, and `http://0.0.0.0/...`-style
+   addresses are rewritten to the sender's (`collector::fix_xaddr`): go2rtc's
+   own `DiscoveryStreamingDevices` keeps the raw string whole and breaks on
+   exactly the two-address and `0.0.0.0` cases this fixes.
+5. *A window with early exit, not a fixed wait*: `quiet_after` lets a probe
+   that found what it is going to find stop before the full `window`
+   elapses, while a `window` up to 30 s still catches a slow LAN. go2rtc's
+   fixed 5.0 s is neither adjustable nor ever shorter.
+6. *The Probe goes out over IPv4 only; the Hello listener also joins
+   `ff02::c` when the host has an IPv6 route* (a host without one, as every
+   proof on this programme's Hyper-V-only interfaces, still gets a working
+   IPv4 probe). Sending a Probe to `ff02::c` per interface is not done: go2rtc
+   does neither, and it is listed in `ROADMAP.md` as not done.
+7. *What a discovery may do: list, never connect.* A found device is a
+   `DiscoveredDevice` the operator or `GET /api/onvif` reads; nothing here
+   opens a stream from one, because the answers are unauthenticated UDP
+   (`THREAT_MODEL.md`'s new row): anyone on the probed interfaces can claim
+   any `XAddrs`.
+8. *The Probe asks for no type; what is kept is an ONVIF device.* WS-Discovery
+   makes the `Types` of a Probe a conjunction. The first draft sent
+   `dn:NetworkVideoTransmitter tds:Device` and the real client proved it
+   wrong: Home Assistant's `WSDiscovery` 2.1.2, publishing a service that
+   advertises the first type only, answered it with an empty `ProbeMatches`
+   (measured 2026-12-13, WSL1 on this PC's Hyper-V interface), and the same
+   draft declared no `xmlns:tds` for the second type. go2rtc 1.9.15 sends
+   an empty `d:Types` (read in `pkg/onvif/helpers.go`), as does Home
+   Assistant's own search. oxrtc sends none too (a `ProbeSpec::types` is still
+   there for a caller that wants a conjunction, and every prefix a type can use
+   is declared), and keeps an answer only when `onvif_only` (default true) finds
+   the type `NetworkVideoTransmitter` under any prefix (the prefix is the
+   device's choice: `WSDiscovery` invents a random one) or an
+   `onvif://www.onvif.org/` scope. go2rtc keeps any datagram whose text contains
+   the word `onvif`; a WS-Print device (`wsdp:Device`, no ONVIF scope) answering
+   the same empty Probe is therefore not listed as a camera.
+9. *Bounds* (shared with the collector and the fuzz harness): 1024 devices,
+   64 KiB a datagram, 64 `ProbeMatch`/`Hello` elements read per envelope, 16
+   tokens kept per `Types`/`Scopes`/`XAddrs` list.
+
+Changes if: `OVA4`'s typed WS-Discovery messages land and this crate's own
+bounded reader/writer (`message.rs`) is replaced by them; or an operator
+asks for a `wsd.interfaces`-style override before `OVC1`'s config section
+reaches this crate.
+
+## D96 - Tapo/Vigi session layer: a strict unpad, and the default key only on the camera's own word (2026-12-08)
+
+F28 tpl1: `crates/tplink`, a library (Digest, the Key-Exchange header's
+AES-128-CBC key and IV, a bounded multipart reader), not yet a registered
+scheme.
+
+Read from go2rtc 1.9.15's source (`pkg/tapo/client.go`,
+`internal/tapo/tapo.go`) and measured on its binary: `tests/go2rtc_oracle.rs`
+runs it as a client of the Rust fake camera (`src/fake/`, feature `fake`).
+MediaMTX 1.21.3 has no Tapo or Vigi source at all: no verdict, the cause
+stated.
+
+1. *A strict PKCS7 unpad.* go2rtc's `newDectypter` removes padding by reading
+   the last byte and slicing `plaintext[:n-padSize]` with no bound check on
+   `padSize`: a part whose last byte is, say, `200` reads 200 bytes before the
+   slice start, which panics once the part is shorter than that (Go's
+   `b[-N:]` form), or if the buffer happens to be long enough, silently keeps
+   bytes of an earlier part as "plaintext". `aes_cbc::decrypt_cbc` refuses a
+   pad byte of `0`, over the block size (16), or over the ciphertext's own
+   length, turning a short or corrupt part into a `Protocol` error for the
+   caller instead of a panic or a cross-part leak. Measured on go2rtc
+   1.9.15 (oracle test `a_bad_pad_is_a_protocol_error_here_and_what_it_is_to_go2rtc_is_logged`):
+   the fake sent it a 112-byte part whose last plaintext byte was 255, and
+   go2rtc died with a Go panic (slice bounds out of range in `newDectypter`'s
+   decrypt, goroutine of `streams.(*Producer).worker`), exit status 2: the
+   whole gateway and every other stream with it, from one malformed part (or
+   one hostile device on the camera's port). oxrtc's session returns a
+   `Protocol` error for that part and the supervisor retries. Equal or better:
+   a malformed part can only end that one session, never crash the process or
+   hand the caller bytes it did not write.
+2. *The CVE-2022-37255 default key, on the camera's own word only.* A camera
+   that was never provisioned answers the Key-Exchange header with
+   `username="none"` and accepts TP-Link's fixed default password instead of
+   a derived one (publicly disclosed, go2rtc follows it unconditionally
+   whenever the header is absent a username it recognises). `session::open`
+   takes this path only when the camera's own header names `"none"`
+   explicitly - never as a fallback for a header `between` could not parse -
+   and logs a warning each time (`tracing::warn!`), so a source silently
+   talking to an unprovisioned camera under its factory key is visible in the
+   log, where go2rtc is silent. Equal: both read the key off the same wire
+   signal; better: oxrtc says so.
+3. *No new crate for the admin-password derivation.* `http_auth` (already in
+   the graph via `oxrtc-http-client`) answers the Digest challenge itself;
+   `md-5`, `sha2` and `aes` (already direct edges of other crates) are the
+   only new direct edges of this crate, each used for exactly the hash or
+   cipher go2rtc's own wire expects, not a general-purpose crypto surface.
+
+Changes if: a Tapo, Vigi, Kasa or GoPro device becomes available to this
+programme (owner question, tpl7's "real device limit") and its behaviour
+disagrees with go2rtc's source as read here; or tpl2's go2rtc oracle finds
+this crate's own bytes do not interoperate with go2rtc's real client.
+
+## D105 - WHIP publishers in the bench: an `ingest` protocol, a browser's own screen as the emitter's clock, and CPU rows judged at the rate sent (2026-12-13)
+
+F11 WHIPQ1: the publishing family PW (PW1-PW4, PW4U), written and smoke-tested against go2rtc 1.9.15 and MediaMTX
+1.21.3 before any oxrtc code exists to answer it. `bench/` only.
+
+Measured on both references with headless Edge 158 as the publisher (Windows, loopback, a machine other lanes kept at
+90-100 % CPU, so these are behaviours, never figures):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Address | `POST /api/webrtc?dst=<stream>` | `POST /<stream>/whip` |
+| Registered | only when its WebRTC listener opens, seconds after the API answers: the first POST gets `404 page not found` | at once; `OPTIONS` answers 204 |
+| Answer | `201`, `Location` relative, no ETag | `201`, `Location` an absolute path, `ETag`, `ID`, `Accept-Patch` |
+| `DELETE` of the resource | `200`, the stream is free | accepted |
+| Stream before the first picture | RTSP `DESCRIBE` answers `streams: unknown error` until the first RTP arrives (the first keyframe came 4.3 s after the POST) | the path is online with the tracks that sent a packet in `webrtcTrackGatherTimeout` (2 s): ten publishers on a busy machine gave `1 track (Opus)`, no picture, for the RTSP readers |
+| What Edge was left sending | 30 kbit/s at 320x180, 300-440 kbit/s at 480 px, 1500-2100 kbit/s at 960-1280 px, from one run to the next, OpenH264 for some of ten publishers and the D3D12 encoder for others | 1700-2000 kbit/s at 640-960 px, the D3D12 encoder |
+| Its own page | `webrtc.html?dst=<stream>&media=camera+microphone` starts by itself | `/<stream>/publish`: a device list, `#video-codec`, bitrate, frame rate and size to fill, a button; it opens a connection that never offers before the one that does |
+| Its page with the codec left to the browser (PW4U) | H.264 (the page's list puts it first) | Edge 158 chose AV1, software libaom at 1280 px, 1200 kbit/s: a reader of that stream needs AV1 |
+| A publisher that leaves 10 s and returns | the viewer's WebRTC session stayed up without a picture: no recovery in the run (one loaded run) | the WebRTC viewer was closed and reconnected five times, 38.8 s on that machine |
+
+**Decision.**
+
+1. *A browser that publishes is an `ingest:` group with `protocol: whip`*, not the `whip:` key and `layout: publish`
+   the plan sketched. The road RTMP's cameras take (an empty stream on each contender, WHEP viewers and RTSP readers
+   by the same names, `ingest_rows.py`) is the one these cameras need; a second layout would have copied it. The keys
+   are `client` (`edge`, `page`, `ffmpeg`), `codec` (`h264`, `any`), `bitrate_kbps` and `fault`.
+2. *The camera is a file.* `--use-file-for-fake-video-capture` reads the profile's own main stream decoded to Y4M
+   (5.7 GB for 4096 frames at 1280x720, built once, git-ignored), so the 12-bit frame code and the beep are the
+   synthetic cameras'. The emitter's clock is read on the publisher's own screen (a hidden `<video>` of a clone of the
+   track, read with `requestVideoFrameCallback`) and calibrated as the camera server's is. It is a frame or two behind
+   the camera, the same for every contender, so latency rows compare and do not claim an absolute figure.
+3. *A rate is held, not equal.* `setCodecPreferences` pins H.264 and the sender is capped at `bitrate_kbps`, but a
+   browser sends what the server's feedback lets it estimate, and the references differ (table). What was sent is
+   recorded each second and is a row; the tree's CPU and RSS per publisher are judged with `equal_bits`' rule (a run
+   under 80 % of what the contenders reached or over 125 % of the ask is left out and named), so a server is never
+   given a cheaper row for having starved its publisher. The unpinned run (PW4U) keeps the rate row beside every other.
+4. *A publisher's absence is an event of its camera.* PW3's `fault: {at_s, down_s, delete}` is orchestrated in the
+   browser from the run's `t0`, recorded as a camera event `{cameras, down_wall_ms, up_wall_ms, publisher: true}`, and
+   a viewer's recovery reads the events of its own camera only (it read every event before).
+5. *No run is not a loss.* A contender without a WHIP address or page (oxrtc, until WHIPE2/WHIPW2) has no run, with the
+   reason (`whip-ingest`, `whip-page`); `client: ffmpeg` has none without `OXRTC_FFMPEG_WHIP` (WHIPQ2). A reference that
+   gave no picture is an error row with its cause, never a verdict for the other.
+
+Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both references (it then carries PW1-PW3's
+CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
+unreadable on a quiet machine.

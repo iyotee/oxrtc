@@ -102,7 +102,13 @@ def unequal(runs_by_contender: dict[str, list[dict]], camera: str) -> dict[str, 
     imposed = imposed_kbps(runs_by_contender, camera)
     if not imposed:
         return {}
-    received = {name: [run_kbps(run, camera) for run in runs] for name, runs in runs_by_contender.items()}
+    return left_out_of({name: [run_kbps(run, camera) for run in runs] for name, runs in runs_by_contender.items()},
+                       imposed)
+
+
+def left_out_of(received: dict[str, list[float | None]], imposed: int) -> dict[str, LeftOut]:
+    """The rule itself, on what each contender's runs received (a rate, or None when a run read none): `unequal`
+    reads it from a camera's viewers; ingest_rows.py reads it from what a browser publisher SENT (PW1-PW4)."""
     if not any(v is not None for values in received.values() for v in values):
         return {}  # a session that read no bitrate: nothing to hold the runs to
     ceiling = imposed / SHARE
