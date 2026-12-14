@@ -167,6 +167,20 @@ SHOW = {
 }
 
 
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def same(a: str, b: str) -> bool:
+    """Two cells say the same: the words are equal and each number is within 25 % (or 2) of its twin.
+
+    The matrix is run twice; a figure that moves with the machine (a time, a count of requests, a CPU) is not a
+    different answer, a word that changes (plays, no media, the variant fetched) is.
+    """
+    if NUMBER.sub("#", a) != NUMBER.sub("#", b):
+        return False
+    return all(abs(float(x) - float(y)) <= max(2.0, 0.25 * max(float(x), float(y))) for x, y in zip(NUMBER.findall(a), NUMBER.findall(b)))
+
+
 def cell_text(row: tuple, run: cells.Run | None, result: dict | None, session: Path, server: str) -> str:
     _id, _group, _question, _run, shows, read = row
     parts: list[str] = []
@@ -217,11 +231,11 @@ def main() -> None:
     table, data = render(args.session)
     if args.compare:
         _, other = render(args.compare)
-        moved = [k for k in data if data[k]["cells"] != other[k]["cells"]]
-        print(f"{len(moved)} of {len(data)} rows differ: {' '.join(moved)}")
+        moved = [k for k in data if not all(same(data[k]["cells"][s], other[k]["cells"][s]) for s in data[k]["cells"])]
+        print(f"{len(moved)} of {len(data)} rows differ beyond their figures' noise: {' '.join(moved)}")
         for k in moved:
             for s, text in data[k]["cells"].items():
-                if text != other[k]["cells"][s]:
+                if not same(text, other[k]["cells"][s]):
                     print(f"  {k} {s}:\n    A {text}\n    B {other[k]['cells'][s]}")
         return
     if args.json:

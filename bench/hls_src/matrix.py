@@ -65,15 +65,15 @@ def execute(run: cells.Run, name: str, work: Path) -> dict:
         origin.restart_clock()
         t0 = now_ms()
         with Sampler(server.pid) as sampler:
-            if run.picture:
+            if run.picture and name != "ffmpeg":
                 described, got = first_keyframe(server.rtsp_port, STREAM, run.codec, run.timeout)
                 result["first_picture_ms"] = round(got - t0) if got else None
                 result["described_ms"] = round(described - t0) if described else None
             # a stream that never came is read for a few seconds only: its cell is the origin's log and the server's own words
             seconds = run.seconds if not run.picture or result.get("first_picture_ms") is not None else min(run.seconds, 6.0)
-            result["readback"] = read_back(server.rtsp_port, seconds, server.work)
+            result["readback"] = read_back(server.source if name == "ffmpeg" else server.rtsp_port, seconds, server.work)
         result["resources"] = sampler.summary()
-        result["state"] = server.state()
+        result["state"] = server.state() if name != "ffmpeg" else {}
         result["log_notes"] = server.log_notes()
         result["origin"] = summary.summarize(origin.log)
         result["origin_log_tail"] = [{k: v for k, v in e.items() if k != "headers"} for e in origin.log[-6:]]
@@ -95,7 +95,7 @@ def execute(run: cells.Run, name: str, work: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", help="comma list of run ids")
-    parser.add_argument("--servers", help="comma list of servers", default=",".join(cells.SERVERS))
+    parser.add_argument("--servers", help="comma list of servers (ffmpeg is the control: FFmpeg reads the origin itself)", default=",".join(cells.SERVERS))
     parser.add_argument("--session", default=time.strftime("%Y%m%d-%H%M%S"))
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()

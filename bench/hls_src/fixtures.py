@@ -224,13 +224,21 @@ def build_all() -> None:
     def _audio_ts(out: Path) -> None:
         hls(mezz("none_aac_100", video=None), out)
 
-    @fixture("packed_aac", "audio only: packed AAC (ADTS) segments, no container")
+    @fixture("packed_aac", "audio only: packed AAC (ADTS) segments as FFmpeg writes them (no ID3 timestamp)")
     def _packed_aac(out: Path) -> None:
         packed(out, "adts", "aac")
 
-    @fixture("packed_mp3", "audio only: packed MP3 segments, no container")
+    @fixture("packed_mp3", "audio only: packed MP3 segments as FFmpeg writes them (no ID3 timestamp)")
     def _packed_mp3(out: Path) -> None:
         packed(out, "mp3", "mp3")
+
+    @fixture("packed_aac_id3", "audio only: packed AAC with the ID3 timestamp frame the specification asks of each segment")
+    def _packed_aac_id3(out: Path) -> None:
+        packed(out, "adts", "aac", id3=True)
+
+    @fixture("packed_mp3_id3", "audio only: packed MP3 with the ID3 timestamp frame")
+    def _packed_mp3_id3(out: Path) -> None:
+        packed(out, "mp3", "mp3", id3=True)
 
     @fixture("master3", "master playlist: three variants, listed 320x240, 160x120, 640x480 (the highest last)", "master.m3u8")
     def _master3(out: Path) -> None:
@@ -261,8 +269,22 @@ def join(out: Path, a: Path, b: Path) -> None:
     (out / "index.m3u8").write_text("\n".join([*body, "#EXT-X-DISCONTINUITY", *second]) + "\n", encoding="utf-8")
 
 
-def packed(out: Path, fmt: str, audio: str, seg: int = 6) -> None:
-    """Packed audio segments (no container) cut by FFmpeg's segment muxer, and the playlist for them."""
+def id3_timestamp(seconds: float, base: float = 10.0) -> bytes:
+    """An ID3v2.4 tag with the PRIV frame RFC 8216 8.4 asks of packed audio: `com.apple.streaming.transportStreamTimestamp`
+    and the segment's first timestamp as a 33-bit count of 90 kHz ticks in eight bytes."""
+
+    def synchsafe(n: int) -> bytes:
+        return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+    body = b"com.apple.streaming.transportStreamTimestamp\x00" + int((base + seconds) * 90000).to_bytes(8, "big")
+    frame = b"PRIV" + synchsafe(len(body)) + b"\x00\x00" + body
+    return b"ID3\x04\x00\x00" + synchsafe(len(frame)) + frame
+
+
+def packed(out: Path, fmt: str, audio: str, seg: int = 6, id3: bool = False) -> None:
+    """Packed audio segments (no container) cut by FFmpeg's segment muxer, and the playlist for them.
+
+    FFmpeg writes none of the ID3 timestamps a packed-audio segment carries; `id3` prepends them."""
     out.mkdir(parents=True, exist_ok=True)
     src = mezz(f"none_{audio}_100", video=None, audio=audio)
     csv = out / "segments.csv"
@@ -271,6 +293,8 @@ def packed(out: Path, fmt: str, audio: str, seg: int = 6) -> None:
     rows = [ln.split(",") for ln in csv.read_text(encoding="utf-8").splitlines() if ln]
     lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{seg + 1}", "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
     for name, start, end in rows:
+        if id3:
+            (out / name).write_bytes(id3_timestamp(float(start)) + (out / name).read_bytes())
         lines += [f"#EXTINF:{float(end) - float(start):.3f},", name]
     (out / "index.m3u8").write_text("\n".join([*lines, "#EXT-X-ENDLIST"]) + "\n", encoding="utf-8")
 

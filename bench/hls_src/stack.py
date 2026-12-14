@@ -43,7 +43,7 @@ def _reference(env: str, relative: str) -> Path:
 
 MEDIAMTX = _reference("OXRTC_MEDIAMTX", f"mediamtx-v1.21.3/mediamtx{EXE}")
 GO2RTC = _reference("OXRTC_GO2RTC", f"go2rtc-1.9.15/go2rtc{EXE}")
-VERSIONS = {"go2rtc": "go2rtc 1.9.15", "go2rtc_ffmpeg": "go2rtc 1.9.15 + FFmpeg 8.0.1", "mediamtx": "MediaMTX 1.21.3"}
+VERSIONS = {"ffmpeg": "FFmpeg 8.0.1 direct (control)", "go2rtc": "go2rtc 1.9.15", "go2rtc_ffmpeg": "go2rtc 1.9.15 + FFmpeg 8.0.1", "mediamtx": "MediaMTX 1.21.3"}
 
 
 @dataclass
@@ -55,6 +55,7 @@ class Server:
     rtsp_port: int = 0
     api_port: int = 0
     children: list[Child] = field(default_factory=list)
+    source: str = ""
 
     def __post_init__(self) -> None:
         shutil.rmtree(self.work, ignore_errors=True)
@@ -68,6 +69,20 @@ class Server:
     # --- configuration -----------------------------------------------------------------------------------
 
     def start(self, source: str) -> None:
+        """Starts the server; a port another process took between the probe and the bind is a new draw, up to three times."""
+        for attempt in range(3):
+            try:
+                return self._start(source)
+            except RuntimeError:
+                self.stop()
+                if attempt == 2:
+                    raise
+                self.rtsp_port, self.api_port = free_port(), free_port()
+
+    def _start(self, source: str) -> None:
+        if self.name == "ffmpeg":  # the control: FFmpeg reads the origin itself, there is no server
+            self.source = source
+            return
         if self.name.startswith("go2rtc"):
             ffmpeg = f"ffmpeg:{source}#video=copy#audio=copy" if self.name == "go2rtc_ffmpeg" else source
             config = {"api": {"listen": f"127.0.0.1:{self.api_port}"}, "rtsp": {"listen": f"127.0.0.1:{self.rtsp_port}"},
@@ -102,7 +117,7 @@ class Server:
 
     @property
     def pid(self) -> int:
-        return self.children[0].pid
+        return self.children[0].pid if self.children else os.getpid()
 
     # --- what the server says about itself --------------------------------------------------------------
 
@@ -125,7 +140,7 @@ class Server:
                 text = line.strip()
                 body = text[text.find(" ", 20) + 1:] if len(text) > 20 else text
                 if any(k in text for k in keys) and body not in seen and "wsarecv" not in text and "going away" not in text \
-                        and "unsupported scheme: ffmpeg:" not in text:  # go2rtc's answer to a DESCRIBE before its FFmpeg published
+                        and "unsupported scheme: ffmpeg:" not in text and "run rtsp" not in text[:70]:  # go2rtc's answer to a DESCRIBE before its FFmpeg published
                     seen.append(body)
         return [t[:240] for t in seen[:limit]]
 
@@ -180,18 +195,26 @@ class Sampler:
         return {"cpu_pct_mean": round(sum(cpu) / len(cpu), 1) if cpu else None, "rss_mib_max": round(max(self.rss) / 2 ** 20, 1) if self.rss else None}
 
 
-def read_back(port: int, seconds: float, work: Path, copyts: bool = False) -> dict:
-    """Record `seconds` of rtsp://127.0.0.1:<port>/x with FFmpeg (-c copy) and read the file: the tracks, the packets,
-    the longest gap between video packets and the timestamps that go backwards."""
+def read_back(target: str | int, seconds: float, work: Path) -> dict:
+    """Record `seconds` of `target` (an RTSP port, or a URL for the FFmpeg control) with FFmpeg (-c copy) and read the file:
+    the tracks, the packets, the longest gap between video packets and the timestamps that go backwards.
+
+    A source that stalls leaves FFmpeg waiting for its `-t`: after `seconds` + 8 it is stopped and what it wrote is read
+    (a Matroska file ends anywhere), so a stall is a short recording and not a lost cell."""
     out = work / "readback.mkv"
     out.unlink(missing_ok=True)
-    argv = [binary("ffmpeg") or "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i",
-            f"rtsp://127.0.0.1:{port}/{STREAM}", "-t", f"{seconds}", "-map", "0", "-c", "copy", "-f", "matroska", str(out)]
+    url = str(target) if "://" in str(target) else f"rtsp://127.0.0.1:{target}/{STREAM}"
+    argv = [binary("ffmpeg") or "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *(["-rtsp_transport", "tcp"] if url.startswith("rtsp") else []),
+            "-i", url, "-t", f"{seconds}", "-map", "0", "-c", "copy", "-f", "matroska", str(out)]
+    child = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)  # noqa: S603
+    stalled = False
     try:
-        done = subprocess.run(argv, capture_output=True, timeout=seconds + 40)  # noqa: S603
+        _, err = child.communicate(timeout=seconds + 8)
     except subprocess.TimeoutExpired:
-        return {"error": "the recording did not end"}
-    result: dict = {"exit": done.returncode, "stderr": done.stderr.decode("utf-8", "replace").strip()[-300:]}
+        stalled = True
+        child.kill()
+        _, err = child.communicate()
+    result: dict = {"exit": child.returncode, "stalled": stalled, "stderr": err.decode("utf-8", "replace").strip()[-300:]}
     if not out.is_file() or out.stat().st_size == 0:
         return result | {"streams": []}
     probe = subprocess.run([binary("ffprobe") or "ffprobe", "-v", "error", "-count_packets", "-show_entries",

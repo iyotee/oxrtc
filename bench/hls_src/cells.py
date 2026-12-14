@@ -13,6 +13,7 @@ from typing import Callable
 from hls_src.origin import Rule
 
 SERVERS = ("go2rtc", "go2rtc_ffmpeg", "mediamtx")
+CONTROL = "ffmpeg"  # not a column of the table: FFmpeg reads the origin itself, to tell a wrong fixture from a failing server
 
 
 @dataclass
@@ -31,7 +32,7 @@ class Run:
     query: str = ""  # appended to the playlist URL
     path: str = ""  # a different playlist path (with `aliases`)
     canary: bool = False  # a second origin that nothing should ever call
-    servers: tuple[str, ...] = SERVERS
+    servers: tuple[str, ...] = SERVERS + (CONTROL,)
 
 
 RUNS: dict[str, Run] = {}
@@ -71,6 +72,8 @@ def define() -> dict[str, Run]:
     run("audio_ts", "ts2_audio_aac", picture=False)
     run("packed_aac", "packed_aac", picture=False, replay={"window": 2})
     run("packed_mp3", "packed_mp3", picture=False, replay={"window": 2})
+    run("packed_aac_id3", "packed_aac_id3", picture=False, replay={"window": 2})
+    run("packed_mp3_id3", "packed_mp3_id3", picture=False, replay={"window": 2})
     run("seg1", "ts1_aac")
     run("seg6", "ts6_aac", seconds=35, replay={"window": 3})
     run("seg10", "ts10_aac", seconds=45, replay={"window": 3}, timeout=40)

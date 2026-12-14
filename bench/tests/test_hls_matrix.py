@@ -41,6 +41,16 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(s["counts"], {"key": 1, "init": 1, "media": 1})
 
 
+class SameTest(unittest.TestCase):
+    def test_figures_may_move_words_may_not(self):
+        self.assertTrue(docs.same("first picture 156 ms; CPU 0.3 % of a core", "first picture 190 ms; CPU 0.4 % of a core"))
+        self.assertTrue(docs.same("16 loads", "15 loads"))
+        self.assertFalse(docs.same("first picture 156 ms", "first picture 1100 ms"))
+        self.assertFalse(docs.same("plays (500 packets)", "no media (500 packets)"))
+        self.assertFalse(docs.same("0 backward steps", "9 backward steps"))
+        self.assertFalse(docs.same("fetched r320", "fetched r160"))
+
+
 class TablesTest(unittest.TestCase):
     def setUp(self):
         fixtures.build_all()
