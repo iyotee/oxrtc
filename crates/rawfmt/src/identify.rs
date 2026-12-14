@@ -97,15 +97,25 @@ pub fn identify(data: &[u8]) -> Option<Known> {
     if starts(b"\x7fELF") {
         return other("a program");
     }
-    if starts(b"RIFF") && data.len() >= 12 {
+    // Until its form type is there a RIFF is nothing yet: its bytes 4 to 7 are
+    // a size, which may spell a box type, and a verdict given on them would be
+    // taken back once the 12 bytes say WAVE.
+    if starts(b"RIFF") {
         return match data.get(8..12) {
-            Some(b"WAVE") => None,
             Some(b"AVI ") => media("an AVI file"),
             Some(b"WEBP") => media("a WebP picture"),
-            _ => media("a RIFF file that is not a WAVE"),
+            Some(b"WAVE") | None => None,
+            Some(_) => media("a RIFF file that is not a WAVE"),
         };
     }
-    if ["ftyp", "moov", "mdat", "free", "wide", "skip"].iter().any(|tag| at(4, tag.as_bytes())) {
+    // An MP4 or MOV box: a size, then its type. The size is a 32-bit number
+    // of a first box that is under 1 GiB, so its first byte is under 0x40:
+    // what starts with 0xFF (a JPEG, ADTS) or the letter G (a transport
+    // stream) is not one, and a sniffer that has already told such a stream
+    // must not be contradicted by four bytes that happen to spell a type.
+    if data.first().is_some_and(|b| *b < 0x40)
+        && ["ftyp", "moov", "mdat", "free", "wide", "skip"].iter().any(|tag| at(4, tag.as_bytes()))
+    {
         return media("an MP4 or MOV file");
     }
     // MPEG audio (MP3, MP2): 11 bits of sync, a layer other than 0 (layer 0 is
@@ -167,5 +177,22 @@ mod tests {
         assert_eq!(identify(b"HTT"), None);
         assert_eq!(identify(b"PK\x03"), None);
         assert_eq!(identify(b""), None);
+    }
+
+    #[test]
+    fn a_riff_is_nothing_until_its_form_type_and_a_box_size_never_starts_with_ff() {
+        // Bytes 4 to 7 of a RIFF are a size: 0x65657266 spells "free".
+        for cut in 0..=12 {
+            let wav = b"RIFFfreeWAVE";
+            assert_eq!(identify(&wav[..cut]), None, "a WAVE cut at {cut}");
+        }
+        // A JPEG, ADTS or transport stream is no MP4 box, whatever bytes 4 to 7 spell.
+        for head in [&b"\xff\xd8\xff\xc0ftyp"[..], b"\xff\xf1\x50\x80mdat", b"G\x40\x00\x10free"] {
+            assert_eq!(identify(head), None, "{head:02x?}");
+        }
+        // The first box of a real file still is one: a 20-byte `ftyp`, an 8-byte `free`, a 300 MB `mdat`.
+        for head in [&b"\0\0\0\x14ftypisom"[..], b"\0\0\0\x08free", b"\x12\x34\x56\x78mdat"] {
+            assert_eq!(identify(head).map(|k| k.what), Some("an MP4 or MOV file"), "{head:02x?}");
+        }
     }
 }

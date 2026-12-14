@@ -39,6 +39,7 @@ mod driver;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+mod jitter;
 mod options;
 mod stale;
 mod target;

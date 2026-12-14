@@ -10,7 +10,7 @@
 //! part's bytes.
 
 use aes::Aes128;
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 use aes::cipher::BlockCipherEncrypt;
 use aes::cipher::{Array, BlockCipherDecrypt, KeyInit};
 use thiserror::Error;
@@ -71,15 +71,12 @@ fn unpad_len(data: &[u8]) -> Result<usize, CryptoError> {
     Ok(tail_start)
 }
 
-/// Encrypts `plain` under CBC with fresh PKCS7 padding, the IV restored for
-/// this call alone: the inverse of [`decrypt_cbc`], used by this crate's
-/// own tests and by the fake camera a later step adds.
-#[cfg(test)]
-pub(crate) fn encrypt_cbc(key: &[u8; BLOCK], iv: &[u8; BLOCK], plain: &[u8]) -> Vec<u8> {
-    let pad = BLOCK - (plain.len() % BLOCK);
-    let mut data = Vec::with_capacity(plain.len() + pad);
-    data.extend_from_slice(plain);
-    data.resize(plain.len() + pad, u8::try_from(pad).unwrap_or(BLOCK as u8));
+/// Encrypts `data` in place under CBC with the IV restored for this call
+/// alone, no padding added: `data.len()` must be a multiple of [`BLOCK`] (a
+/// trailing partial block is left as it is). The fake camera pads on its own
+/// so that it can write a padding this crate's unpad refuses.
+#[cfg(any(test, feature = "fake"))]
+pub(crate) fn encrypt_blocks(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
     let cipher = Aes128::new(&Array::from(*key));
     let mut prev = *iv;
     for chunk in data.as_chunks_mut::<BLOCK>().0 {
@@ -91,6 +88,18 @@ pub(crate) fn encrypt_cbc(key: &[u8; BLOCK], iv: &[u8; BLOCK], plain: &[u8]) -> 
         chunk.copy_from_slice(block.as_ref());
         prev = *chunk;
     }
+}
+
+/// Encrypts `plain` under CBC with fresh PKCS7 padding, the IV restored for
+/// this call alone: the inverse of [`decrypt_cbc`], used by this crate's
+/// own tests.
+#[cfg(test)]
+pub(crate) fn encrypt_cbc(key: &[u8; BLOCK], iv: &[u8; BLOCK], plain: &[u8]) -> Vec<u8> {
+    let pad = BLOCK - (plain.len() % BLOCK);
+    let mut data = Vec::with_capacity(plain.len() + pad);
+    data.extend_from_slice(plain);
+    data.resize(plain.len() + pad, u8::try_from(pad).unwrap_or(BLOCK as u8));
+    encrypt_blocks(key, iv, &mut data);
     data
 }
 
