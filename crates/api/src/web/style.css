@@ -113,7 +113,7 @@ td.actions { white-space: nowrap; }
 td.actions .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .badge { display: inline-block; min-width: 4.8rem; text-align: center; font-size: 0.78rem; font-weight: 600; padding: 0.05rem 0.4rem; border-radius: 999px; border: 1px solid currentColor; }
 .state-running, .state-publishing { color: var(--ok); }
-.state-connecting, .state-retrying { color: var(--warn); }
+.state-connecting, .state-waking, .state-retrying { color: var(--warn); }
 .state-failed { color: var(--bad); }
 .state-idle { color: var(--muted); }
 .error-text { color: var(--bad); }
