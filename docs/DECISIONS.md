@@ -6995,3 +6995,54 @@ Changes if: a Tapo, Vigi, Kasa or GoPro device becomes available to this
 programme (owner question, tpl7's "real device limit") and its behaviour
 disagrees with go2rtc's source as read here; or tpl2's go2rtc oracle finds
 this crate's own bytes do not interoperate with go2rtc's real client.
+
+## D106 - The browser as a camera: oxrtc's own publish page, one WHIP client proven against both references, no endpoint to choose (2026-12-13)
+
+F11, WHIPW1. go2rtc ships `webrtc.html?dst=` (its WebSocket dialect, `media=camera+microphone` and
+the like); MediaMTX ships `/<path>/publish`, a 469-line page and `publisher.js` that turns the
+browser into a WHIP client of its own listener. oxrtc had neither. Measured on the reference
+binaries (`crates/api/tests/browser/whip_publisher.mjs`, Edge 158 headless with its fake camera
+640x480 at 20 fps and a fake microphone, each server on free loopback ports from a scratch
+configuration; this PC was shared with other lanes' builds, so the times are a floor of noise, not a
+bench):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (D106) |
+|---|---|---|---|
+| The WHIP exchange | `POST /api/webrtc?dst=<name>`, `Content-Type: application/sdp`, answer `201` with a complete SDP (it waits for its own candidates: 3.4 to 4.8 s here) | `POST /<path>/whip`, `201` (3.4 s on the first POST here: its STUN gathering) | the same exchange from the page, to this server's own `api/webrtc?dst=` |
+| `Location` | relative: `webrtc?id=<id>` (resolves to `/api/webrtc?id=`) | absolute path: `/cam/whip/<uuid>` | either form, resolved against the endpoint; one of another origin is not followed |
+| Ending a session | `DELETE /api/webrtc?id=`; `PATCH` is `405` | `DELETE` of the `Location` | `DELETE` of the `Location` on Stop, on a failure, and on `pagehide` (`fetch` with `keepalive`) |
+| Late candidates | no `Accept-Patch`, `PATCH` refused | `Accept-Patch: application/trickle-ice-sdpfrag`, RFC 8840 fragment | `PATCH` of an RFC 8840 fragment only when the answer says `Accept-Patch`; none otherwise |
+| VP8, VP9, AV1 | the picture's section answered with port 0 (only H.264 taken); the call still succeeds, the stream carries sound only | all four taken (H.264, VP8, VP9, AV1: bytes counted) | the page reads the answer's port 0 and says `the server took no video` (state `publishing`), refusing (406) only when nothing is taken |
+| A bit rate cap | not offered | the page rewrites `b=TIAS` in the SDP | `RTCRtpSender.setParameters({maxBitrate})` after the answer: measured on both references, uncapped 222-253 kbit/s, capped at 150 kbit/s 168 and 122 kbit/s (a cap of 300 on the page: 241 kbit/s read) |
+| A session the server ends | - | - | dialled again after 1, 2, 4, 8, 16, then 30 s, the same stream, never two sessions: measured, the server's side of the session deleted from outside the page, the page back to `publishing` 5.8 s (go2rtc) and 4.1 s (MediaMTX) after it saw the loss, one producer listed |
+| Secure context | its README only says "HTTPS" | not measured | the page says it: `getUserMedia needs https or localhost; this page is served over http from <host>`, with Start off |
+| Permissions-Policy | none | none | `camera=(self), microphone=(self), display-capture=(self)` on `publish.html` only; every other page `camera=(), microphone=(), display-capture=()` |
+
+**Chosen.** The page and the engine are two files of this project's own writing, from the
+specification (never from the references' pages): `whip_parts.js` (the pure part: codec order, the
+refusals' hints, the RFC 8840 fragment, the reading of `getStats()`), `whip.js` (`OXWhip.WhipPublisher`:
+offer, POST, `Location`, PATCH, DELETE, reconnection), `publish.js` and `publish.html` (sources,
+settings, state, numbers). `publish.js` takes no endpoint from the query or the form: a page that
+published to an address of the visitor's choosing would be a relay. The test injects `whip_parts.js`
+and `whip.js` into a page of each reference's own origin with that reference's endpoint, so one
+piece of code is proven against both; the page itself is proven by a proxy that sends its own
+`api/webrtc?dst=` to the reference (oxrtc's ingest is WHIPE2's, not merged when this was written).
+
+- **Codec choice** from `RTCRtpSender.getCapabilities`: H.264 first (packetization mode 1 before
+  mode 0), then H.265 where the browser offers it, VP9, AV1, VP8; Opus, G.722, PCMA, PCMU for sound;
+  `setCodecPreferences`; a codec pinned by the person keeps that codec and the companions
+  (RTX, RED) only. Measured in Edge 158: H.264, VP9, AV1, VP8 offered, each pinned codec the one
+  `getStats()` reports sent.
+- **Sources**: a camera (device list from `enumerateDevices`, names after permission, refreshed on
+  `devicechange`; width, height, frame rate, facing mode), a microphone (echo cancellation, noise
+  suppression, automatic gain as three switches: MediaMTX's one "voice" box is all three), a
+  screen, window or tab with its sound where the browser gives it, and screen sound mixed with the
+  microphone through an `AudioContext` into the one audio track the session sends; none.
+- **Text only**: everything a server writes (an error body, the codec lists) is shown through
+  `textContent`.
+- **The reconnection stops on a refusal** (404, 401, 403, 406, 409, 400): retrying cannot change the
+  answer. A network failure, a 5xx or 429, a lost or failed connection retries.
+
+Changes if: oxrtc's own ingest answers a complete offer differently from the references so that the
+page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
+(WHIPW4).
