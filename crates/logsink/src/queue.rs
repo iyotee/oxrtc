@@ -1,11 +1,11 @@
-//! The log's writer: bounded, lossy, never blocking the caller.
+//! A bounded, lossy queue from the caller to one writer thread.
 //!
-//! Log lines are written by the runtime's worker threads, four on a Raspberry
-//! Pi. Writing them to stdout directly blocks a worker whenever the reader of
-//! that pipe falls behind; openIVR records an unread 64 KiB pipe wedging go2rtc
-//! within half an hour. Here each line goes into a queue of [`QUEUE_LINES`],
-//! which one thread of its own writes out. A full queue drops the line and
-//! counts it, and the next line written says how many were lost.
+//! Log lines are produced on the runtime's worker threads (four on a
+//! Raspberry Pi). Writing them to a sink directly blocks a worker whenever
+//! the reader of that sink falls behind; openIVR records an unread 64 KiB
+//! pipe wedging go2rtc within half an hour (D38). Here each line goes into a
+//! bounded channel, which one thread of its own drains. A full queue drops
+//! the line and counts it; the caller never blocks and never fails.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -13,77 +13,78 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
-use tracing::Level;
-use tracing_subscriber::fmt::MakeWriter;
-
 /// Lines held while the reader is slow: about 1 MiB of typical lines.
-pub const QUEUE_LINES: usize = 4096;
+pub const DEFAULT_CAPACITY: usize = 4096;
 
 enum Message {
     Line(Vec<u8>),
     Stop,
 }
 
-/// What the formatter writes into; cheap to clone.
+/// What a formatter writes into; cheap to clone, never blocks.
 #[derive(Clone)]
-pub struct LogWriter {
+pub struct Writer {
     queue: SyncSender<Message>,
     dropped: Arc<AtomicU64>,
 }
 
 /// Writes out what is queued, then stops the thread, when dropped.
-pub struct LogFlush {
+pub struct Flush {
     queue: SyncSender<Message>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl std::fmt::Debug for LogFlush {
+impl std::fmt::Debug for Flush {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LogFlush")
+        f.write_str("Flush")
     }
 }
 
 /// A writer to `sink` through a queue of `capacity` lines, and its flush.
-pub fn spawn(sink: Box<dyn Write + Send>, capacity: usize) -> std::io::Result<(LogWriter, LogFlush)> {
+/// Before each line that follows a drop, `recovered(n)` builds the notice of
+/// the `n` lines lost, written out ahead of it (the caller already has the
+/// time and the module table that notice needs; this crate has neither).
+pub fn spawn(
+    sink: Box<dyn Write + Send>,
+    capacity: usize,
+    recovered: impl Fn(u64) -> Vec<u8> + Send + 'static,
+) -> std::io::Result<(Writer, Flush)> {
     let (queue, lines) = sync_channel(capacity.max(1));
     let dropped = Arc::new(AtomicU64::new(0));
     let thread = std::thread::Builder::new().name("oxrtc-log".into()).spawn({
         let dropped = dropped.clone();
-        move || write_out(sink, &lines, &dropped)
+        move || write_out(sink, &lines, &dropped, recovered)
     })?;
-    Ok((LogWriter { queue: queue.clone(), dropped }, LogFlush { queue, thread: Some(thread) }))
+    Ok((Writer { queue: queue.clone(), dropped }, Flush { queue, thread: Some(thread) }))
 }
 
-fn write_out(mut sink: Box<dyn Write + Send>, lines: &Receiver<Message>, dropped: &AtomicU64) {
+fn write_out(
+    mut sink: Box<dyn Write + Send>,
+    lines: &Receiver<Message>,
+    dropped: &AtomicU64,
+    recovered: impl Fn(u64) -> Vec<u8>,
+) {
     while let Ok(Message::Line(line)) = lines.recv() {
         let lost = dropped.swap(0, Ordering::Relaxed);
         if lost > 0 {
-            let time = crate::clock::now();
-            let notice = crate::logging::line(
-                &time,
-                Level::WARN,
-                "oxrtc",
-                &format!("{lost} log lines dropped: their reader did not keep up"),
-                &[],
-            );
             // Nowhere to report a failure to write the log.
-            let _ = writeln!(sink, "{notice}");
+            let _ = sink.write_all(&recovered(lost));
         }
         let _ = sink.write_all(&line);
         let _ = sink.flush();
     }
 }
 
-impl LogWriter {
+impl Writer {
     /// Lines lost since the last line written out.
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
 }
 
-impl Write for LogWriter {
-    /// The formatter writes one whole line per call; it is queued, or
-    /// dropped and counted if the queue is full. Never blocks, never fails.
+impl Write for Writer {
+    /// The caller writes one whole line per call; it is queued, or dropped
+    /// and counted if the queue is full. Never blocks, never fails.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self.queue.try_send(Message::Line(buf.to_vec())) {
             Ok(()) => {}
@@ -100,15 +101,7 @@ impl Write for LogWriter {
     }
 }
 
-impl<'a> MakeWriter<'a> for LogWriter {
-    type Writer = LogWriter;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-impl Drop for LogFlush {
+impl Drop for Flush {
     fn drop(&mut self) {
         // Blocking here is fine: the process is ending, and what is queued
         // (the last error before exit 1, say) must reach the reader.
@@ -150,19 +143,21 @@ mod tests {
         }
     }
 
+    fn notice(lost: u64) -> Vec<u8> {
+        format!("NOTICE {lost}\n").into_bytes()
+    }
+
     #[test]
     fn a_slow_reader_loses_lines_but_never_blocks_the_caller() {
         let entered = Arc::new(Barrier::new(2));
         let gate = Arc::new(Barrier::new(2));
         let out = Arc::new(Mutex::new(Vec::new()));
         let sink = Stuck { entered: entered.clone(), gate: gate.clone(), opened: false, out: out.clone() };
-        let (writer, flush) = spawn(Box::new(sink), 4).unwrap();
-        writer.clone().write_all(b"line 0\n").unwrap();
+        let (mut writer, flush) = spawn(Box::new(sink), 4, notice).unwrap();
+        writer.write_all(b"line 0\n").unwrap();
         // The writer thread now holds line 0, stuck in the sink: the queue's
         // four places are all there is. Waiting for that, not guessing it,
-        // keeps the count exact (a thread that started late took the drops'
-        // count into its notice before the assertion read it, and the test
-        // then hung on the full queue).
+        // keeps the count exact.
         entered.wait();
         let started = std::time::Instant::now();
         for n in 1..20 {
@@ -173,9 +168,9 @@ mod tests {
         assert_eq!(writer.dropped(), 15, "19 lines, 4 places");
         gate.wait();
         // Until the thread makes room, a line is dropped like any other.
-        let mut w = writer.clone();
         loop {
             let before = writer.dropped();
+            let mut w = writer.clone();
             w.write_all(b"after\n").unwrap();
             if writer.dropped() == before {
                 break;
@@ -184,9 +179,8 @@ mod tests {
         }
         drop(flush);
         let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
-        // The notice goes out with the next line written, wherever the gap was.
         assert!(text.contains("line 0\n"), "{text}");
-        assert!(text.contains("log lines dropped: their reader did not keep up"), "{text}");
+        assert!(text.contains("NOTICE 15\n"), "the drop count reaches the sink: {text}");
         assert!(text.ends_with("after\n"), "the flush writes what was queued: {text}");
     }
 
@@ -195,12 +189,20 @@ mod tests {
         let out = Arc::new(Mutex::new(Vec::new()));
         let open = Arc::new(Barrier::new(1));
         let sink = Stuck { entered: open.clone(), gate: open, opened: false, out: out.clone() };
-        let (writer, flush) = spawn(Box::new(sink), 64).unwrap();
+        let (writer, flush) = spawn(Box::new(sink), 64, notice).unwrap();
         for n in 0..50 {
             let mut w = writer.clone();
             w.write_all(format!("{n}\n").as_bytes()).unwrap();
         }
         drop(flush);
         assert_eq!(String::from_utf8(out.lock().unwrap().clone()).unwrap().lines().count(), 50);
+    }
+
+    #[test]
+    fn a_disconnected_queue_is_a_quiet_no_op() {
+        let (mut writer, flush) = spawn(Box::new(std::io::sink()), 1, notice).unwrap();
+        drop(flush);
+        // The thread is gone; writing after it must not panic or block.
+        writer.write_all(b"after the thread stopped\n").unwrap();
     }
 }

@@ -38,7 +38,7 @@ fn mapping<'a>(value: &'a Value, path: &str) -> Result<Option<&'a Mapping>, Conf
 }
 
 /// A scalar as text, or `None` for an empty value.
-fn scalar(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
+pub(super) fn scalar(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
     match value {
         Value::Null => Ok(None),
         Value::String(s) => Ok(Some(s.clone())),
@@ -441,9 +441,8 @@ impl Walker {
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
-            match key {
-                "level" => log.level = scalar(value, "log.level")?.unwrap_or(log.level),
-                other => self.warn_unknown("log.", other),
+            if !super::log_section::key(&mut log, key, value, &format!("log.{key}"))? {
+                self.warn_unknown("log.", key);
             }
         }
         Ok(log)

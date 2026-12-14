@@ -165,7 +165,7 @@ it; reopened on the first request).
 | Several `-c` files and inline overrides | yes | no | no | M7 |
 | JSON schema for editors | yes | no | no | M7 |
 | Reload without dropping readers | through the API | yes (file watched) | through the API (`PUT /api/streams`) | M7 (file watched) |
-| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | one level, go2rtc's format | M7 |
+| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | levels per module (`log.<module>`, applied live), go2rtc's format; formats and sinks: F22LG2 to F22LG6 | M7 |
 | Authentication: users, per-action and per-path permissions, by address | one user for the API, one for RTSP | yes (internal, hashed passwords, HTTP, JWT) | one user or token for the API, one for RTSP; **never open by default, loopback included** | M7 (R7) |
 | Recording to disk (fMP4, MPEG-TS), retention | no (`stream.mp4?duration=`) | yes | no | M7 |
 | Playback of recordings (list, get) | no | yes | no | M7 |

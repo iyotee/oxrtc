@@ -84,14 +84,14 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
     })
 }
 
-/// Starts the server from `config`, its log level first; the configuration
+/// Starts the server from `config`, its log levels first; the configuration
 /// is handed back with the running server.
 async fn start(
     config: oxrtc_api::config::Config,
     logs: &LogHandle,
     launch: Launch,
 ) -> Result<(oxrtc_api::config::Config, App), String> {
-    logs.set_level(&config.log.level);
+    logs.apply(&config.log);
     match App::start_with(&config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
         Ok(app) => Ok((config, app)),
         Err(error) => Err(error.to_string()),

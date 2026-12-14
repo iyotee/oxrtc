@@ -1589,6 +1589,7 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-ffmpeg",
  "oxrtc-http-client",
+ "oxrtc-logsink",
  "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rtsp-client",
@@ -1739,6 +1740,14 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-logsink"
+version = "0.3.0"
+dependencies = [
+ "proptest",
+ "tracing-core",
 ]
 
 [[package]]
