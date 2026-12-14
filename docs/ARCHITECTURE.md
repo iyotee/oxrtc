@@ -41,9 +41,9 @@ dependency on the core: G.711 A-law and mu-law (`g711.rs`, checked against
 FFmpeg for every code and every sample), L16 (`pcm.rs`), a windowed-sinc
 polyphase resampler between 8, 16, 32, 44.1 and 48 kHz (`resample.rs`: 16
 zeros a side, Kaiser beta 8.6, aligned on its input; 86 to 88 dB from the
-ideal on two tones, as FFmpeg's `aresample`), the G.722 encoder
+ideal on two tones, as FFmpeg's `aresample`), the G.722 encoder and decoder
 (`g722.rs`, bit for bit FFmpeg's), a bounded WAV stream reader (`wav.rs`,
-fuzzed: `fuzz/fuzz_targets/wav_stream.rs`), libopus' encoder through the
+fuzzed: `fuzz/fuzz_targets/wav_stream.rs`; the ADPCM codecs: `audio_adpcm.rs`), libopus' encoder through the
 `opus` crate (`opus.rs`, feature `opus`, on by default) and `transcode.rs`,
 which chains them: frames of one sound in, 20 ms packets of another out,
 dated on the input's clock.
@@ -140,12 +140,15 @@ the shape above ("Tapo and Vigi" below).
 `crates/depacketize` and `crates/rest`: the bitstream parsers of the codecs, pure
 functions over bytes. It depends on `oxrtc-core` and `bytes` only, does no I/O, and
 holds one module per codec (`vp8`, `vp9`, `av1`, `mpeg4v`, `mpeg12v`, `mpa`, `ac3`,
-`latm`, `klv`, `flac`), each empty until the step of F30 that owns it (WEB2, MPG2,
-AUD5) fills it, so that the three codec streams add files to the crate and never
+`latm`, `klv`, `flac`), each empty until the step of F30 that owns it fills it (WEB2, AUD5;
+MPG2 has filled `mpeg4v`, `mpeg12v`, `mpa`, `ac3`, `latm` and `klv`, D133, with `startcode` as the
+one scanner of the two video parsers), so that the three codec streams add files to the crate and never
 lines to a shared one. Its rules are the workspace's, stated in its crate doc: total
 (no panic on any bytes), bounded (every loop), honest (`None` or an error for what
 it does not understand). `fuzzing.rs` is the harness of the `codec_params` fuzz
 target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
+`fuzzing_mpeg.rs` is the harness of `codec_mpeg_headers`: every MPEG parser on arbitrary bytes (D133).
+The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/tests/mpeg_oracle.rs`).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
@@ -1018,6 +1021,20 @@ changes) for a blocking reload or a part asked early.
 | `hls/window_first.rs` | an HLS session's first keyframe as a segment of its own (D47, the owner's option (c); `Settings::hls`, off for DASH, whose segments are addressed by their start): complete as that keyframe is, its length the picture's own, the segment being written starting at the same keyframe again; for MPEG-TS its packets' continuity counters moved back (`oxrtc_mpegts::rewound`) so that segment 1, which starts with the same packets, runs on from them; for MPEG-TS with sound listed once a sound frame came and holding it (moved there, not copied: FFmpeg reading both segments got it twice), given up if the segment after it completes first, its bytes counted in the window's size (the session's memory share, D45) while it waits too; `only_first_alone` |
 | `hls/part.rs` | `Part` (complete) and `OpenPart` (being written): each frame's bytes with whether they are the lead track's, so that a segment reads whole or one track alone (`Part::of`, DASH), and where its media ends (the container's sample ends in fMP4) |
 | `hls/playlist.rs` | the text: go2rtc's master playlist, the media playlist (`TARGETDURATION` the longest segment rounded up, `PROGRAM-DATE-TIME` per segment, `MAP` per init segment (each segment's own, `init.mp4?i=`), `DISCONTINUITY` after a new track list and `DISCONTINUITY-SEQUENCE` once one has left the window, Low-Latency's `SERVER-CONTROL`, `PART-INF`, `PART` and `PRELOAD-HINT`), the dynamic MPD with its segment timeline (an adaptation set for the picture and one for the sound, each read alone: `track=video`, `track=audio`), its segments by start time (`$Time$`: FFmpeg reads `$Number$` as an index, D47); `rfc3339` |
+
+## RTSPtoWeb's API (`crates/api/src/rtsptoweb/`, HASSHM1, D125)
+
+`mod.rs` holds the settings (`api.rtsp_to_web`, `rtsp_to_web_max`, `rtsp_to_web_idle_s`; `ApiState::with_rtsp_to_web`) and the state the router
+carries; `routes.rs` the handlers, merged into the router's quick and slow groups (so the API's body and
+time limits, its cross-site rule and its authentication cover them) only while the key is on; `forms.rs` the
+readers of ids, JSON stream and channel definitions and the base64 offer (bounded, fuzzed by
+`rtsptoweb_forms`); `answers.rs` the `{"status", "payload"}` shapes; `registry.rs` the streams the shim made.
+A registry entry is the shim's only while the hub's stream of that name still reads the source the shim set,
+so an operator's `PUT` takes a stream over and an operator's stream is never edited or removed through
+the shim. One background task sweeps the registry (every eighth of the idle time, 250 ms to 15 s) while it holds
+a stream, starting at the first `add` and ending when it empties: a stream with no consumer for
+`rtsp_to_web_idle_s` is removed from the hub. The offer goes through the `WebRtcAnswerer` of `POST /api/webrtc`;
+the shim has no WebRTC of its own and creates no stream outside the hub's `upsert`.
 
 ## The rest of go2rtc's API (`crates/api/src/control.rs`, M5 F7)
 

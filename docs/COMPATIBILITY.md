@@ -1163,6 +1163,30 @@ the camera itself, not oxrtc), the first picture beyond one-second sampling
 against go2rtc's 2.5 and 2.2 s; the WebRTC Camera card's `webrtc` mode 3.2 and
 4.3 s against 4.3 and 5.2 s, A B B A).
 
+## RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, HASSHM1, D125)
+
+For the programs written against RTSPtoWeb: the client library of Home Assistant's older `rtsp_to_webrtc`
+integration (`rtsp-to-webrtc` 0.6.1) first. Home Assistant 2026.11.3 no longer ships that integration (it is not
+among the 1564 components of the package, nor in `generated/config_flows.py`), so this serves older releases and
+other programs. go2rtc 1.9.15 answers a slice of it, measured against its binary in D125 (`/streams` always empty,
+`add` replacing any stream of the name, every other path read as an offer and answered `500`); MediaMTX 1.21.3 has
+none of it.
+
+| Route | oxrtc |
+|---|---|
+| `GET /static` | `{"status":1,"payload":{}}` (the RTSPtoWebRTC heartbeat, go2rtc's answer) |
+| `GET /streams` | the streams the shim made, `{id: {name, channels: {"0": {name, url (redacted)}}}}` |
+| `POST /stream/<id>/add`, `/edit` | JSON `{name, channels: {"0": {name, url}}}`; channel 0 only (one source a stream; another channel is refused with the reason); `"success"` |
+| `GET /stream/<id>/delete`, `/reload`, `/info` | on the streams the shim made; `404` / `409` for the others |
+| `/stream/<id>/channel/0/add`, `/edit`, `/reload`, `/info`, `/codec` | the channel's forms; `channel/0/delete` is refused (a stream is its one channel: delete the stream); `codec` lists the tracks the stream has now, `[{"Type": "H264", "kind": "video"}]`, a list where the library's `get_codec_info` insists on an object (Home Assistant never calls it) |
+| `POST /stream/<id>/channel/0/webrtc` | form `data` (base64 offer), the answer base64 text, through `POST /api/webrtc`'s answerer; any stream of the server by id |
+| not served | RTSPtoWeb's `/stream/<id>/channel/0/hls/...`, `hlsll`, `mse` playback addresses and its batch routes (`/streams/multi/control/...`): HASSHM2 decides them; `?token=` and `?uuid=` are ignored |
+
+The keys are `api.rtsp_to_web`, `api.rtsp_to_web_max` and `api.rtsp_to_web_idle_s`
+([CONFIGURATION.md](CONFIGURATION.md)); every route sits behind the API's credential (a server URL of the library
+that carries `user:password@` is sent by aiohttp as Basic), so `api.username` and `api.password` work with the old
+integration.
+
 ## MP4 over HTTP (`stream.mp4`, `frame.mp4`, M5 F4, D42)
 
 go2rtc's `GET /api/stream.mp4` and `GET /api/frame.mp4` (its `internal/mp4`), written by the

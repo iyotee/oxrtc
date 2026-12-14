@@ -33,6 +33,7 @@ const { chromium, firefox } = require('playwright')
 const [jobPath, outPath] = process.argv.slice(2)
 const job = JSON.parse(readFileSync(jobPath, 'utf8'))
 const frameCodeJs = readFileSync(join(here, 'framecode.js'), 'utf8')
+const ticksJs = readFileSync(join(here, 'ticks.js'), 'utf8')
 
 // A viewer is a 160x90 picture, or a tile of `tileWidth` px at 16:9 (the real
 // case, RC5: openIVR's live grid lays its cameras out in tiles of 600 px and
@@ -259,7 +260,9 @@ const pageMain = async job => {
   }
 
   const runViewer = async spec => {
-    const record = { label: spec.label, attempts: [], frames: [], stats: [], closed: false }
+    const record = { label: spec.label, attempts: [], frames: [], stats: [], closed: false,
+      // the readings of getStats(), bounded for a run of hours (clients/ticks.js)
+      ticks: globalThis.benchTicks.createTickKeeper(job.maxStatsTicks || 3600) }
     result.viewers.push(record)
     const cycles = spec.cycles || 0
     try {
@@ -284,7 +287,7 @@ const pageMain = async job => {
       if (!s.ok && !spec.reconnect) return
       const timer = setInterval(async () => {
         try {
-          if (s.ok) for (const st of await statsOf(s.pc)) record.stats.push(st)
+          if (s.ok) record.ticks.add(await statsOf(s.pc))
         } catch (e) {
           record.statsError = String(e)
         }
@@ -329,6 +332,11 @@ const pageMain = async job => {
     for (const v of result.viewers) if (v.stop) v.stop()
     result.clockSkewEndMs = clockSkew()
     for (const v of result.viewers) {
+      if (v.ticks.seen > 0) {
+        v.stats = v.ticks.flat()
+        v.statsStride = v.ticks.stride // 1 = every second kept; 2 = every other second ...
+      }
+      delete v.ticks
       delete v.stop
       if (v.beepContext) v.beepContext.close()
       delete v.beepContext
@@ -382,6 +390,7 @@ try {
   )
   await page.goto(`${job.origin}/__bench_probe__.html`)
   await page.addScriptTag({ content: frameCodeJs })
+  await page.addScriptTag({ content: ticksJs })
   const launchedAt = Date.now()
   // Connections run in the page; the run lasts `seconds` from launch, whatever
   // the connections took (a stuck viewer is a result, not a hang).
