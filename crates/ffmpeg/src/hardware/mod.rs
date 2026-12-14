@@ -8,6 +8,7 @@
 //! `GET /api/ffmpeg/hardware` (FFAPI1) are built on it.
 
 mod engine;
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzz;
 mod probe;
 mod run;
