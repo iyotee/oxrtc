@@ -146,6 +146,21 @@ async fn a_failed_connection_reaches_every_waiter_with_the_same_error() {
 }
 
 #[tokio::test]
+async fn a_session_that_failed_or_was_cancelled_says_why_it_ended() {
+    let script =
+        FakePeerScript { connect: Err(PeerError::Declined("no such stream".into())), ..FakePeerScript::default() };
+    let session = FakePeer::with_script(script).open(PeerConfig::default(), sink(), CancellationToken::new()).unwrap();
+    session.accept_offer("v=0\r\n").await.unwrap();
+    assert_eq!(session.ended().await, PeerError::Declined("no such stream".into()));
+    let cancel = CancellationToken::new();
+    let session = FakePeer::new().open(PeerConfig::default(), sink(), cancel.clone()).unwrap();
+    session.accept_offer("v=0\r\n").await.unwrap();
+    session.connected().await.unwrap();
+    cancel.cancel();
+    assert!(matches!(session.ended().await, PeerError::Unreachable(_)));
+}
+
+#[tokio::test]
 async fn cancelling_the_source_ends_a_connection_still_in_progress() {
     let script = FakePeerScript { connect_delay: Duration::from_secs(60), ..FakePeerScript::default() };
     let peer = FakePeer::with_script(script);
