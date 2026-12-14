@@ -39,7 +39,7 @@ FEEDS: list[Feed] = [
     # what MediaMTX does when E-AC-3 is pushed over RTMP instead
     *(Feed(c.name, MEDIA / f"{c.name}.mkv", "ts") for c in clips.CLIPS if c.codec == "ac3"),
     Feed("klv_async", MEDIA / "klv_async.ts", "ts"),
-    Feed("klv_sync", MEDIA / "klv_sync.ts", "ts"),
+    Feed("klv_sync", MEDIA / "klv_sync.ts", "tsraw")  # FFmpeg cannot copy stream type 0x15,
 ]
 BY_NAME = {f.name: f for f in FEEDS}
 
@@ -73,7 +73,12 @@ def run_feed(feed: Feed, work: Path, hls_variant: str, browser: bool) -> dict:
         _step(out, "camera", lambda: probes.camera_rtp(feed.source, camera_dir, 2.0, feed.rtpflags))
         out["_camera_packets"] = out.get("camera", {}).pop("packets", [])
     try:
-        stack.start(feed)
+        try:
+            stack.start(feed)
+        except RuntimeError as err:  # the server refused the feed: that is the result
+            out["start_error"] = str(err)[:300]
+            out["log_notes"] = stack.log_notes()
+            return out
         out["mediamtx_path"] = stack.mediamtx_path()
         mtx = out.setdefault("mediamtx", {})
         _step(mtx, "rtsp", lambda: _tap(stack.mtx_rtsp_url()))
@@ -82,9 +87,9 @@ def run_feed(feed: Feed, work: Path, hls_variant: str, browser: bool) -> dict:
         _step(mtx, "decode_rtsp", lambda: probes.decode_url(stack.mtx_rtsp_url()))
         _step(mtx, "rtmp", lambda: probes.ffprobe_url(f"rtmp://127.0.0.1:{stack.ports['mtx_rtmp']}/{PATH}"))
         hls = f"http://127.0.0.1:{stack.ports['mtx_hls']}/{PATH}/index.m3u8"
-        _step(mtx, "hls_playlist", lambda: _playlist(hls))
-        _step(mtx, "hls_ffprobe", lambda: probes.ffprobe_url(hls))
-        _step(mtx, "recording", lambda: stack.read_recording(probes.ffprobe_url))
+        _step(mtx, f"hls_playlist_{hls_variant}", lambda: _playlist(hls))
+        _step(mtx, f"hls_ffprobe_{hls_variant}", lambda: probes.ffprobe_url(hls))
+        _step(mtx, f"recording_{hls_variant}", lambda: stack.read_recording(probes.ffprobe_url))
         if hls_variant == "lowLatency":
             g = out.setdefault("go2rtc", {})
             keeper = threading.Thread(target=rtsp_tap.tap, args=(stack.go2rtc_rtsp_url(), 8.0), daemon=True)

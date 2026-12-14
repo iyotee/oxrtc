@@ -23,7 +23,7 @@ RESULT = {
         "rtsp": {"media": [{"m": "m=audio 0 RTP/AVP 14", "rtpmap": [], "fmtp": []}]},
         "ffprobe_rtsp": {"streams": [{"codec_name": "mp3"}]},
         "rtmp": {"streams": [], "error": "rtmp://x/cam: I/O error"},
-        "recording": {"files": [{"name": "a.ts", "probe": {"streams": [{"codec_name": "mp3"}]}}]},
+        "recording_mpegts": {"files": [{"name": "a.ts", "probe": {"streams": [{"codec_name": "mp3"}]}}]},
     },
     "go2rtc": {
         "rtsp": {"media": [{"m": "m=audio 0 RTP/AVP 96", "rtpmap": ["96 MPA/90000"], "fmtp": []}]},
@@ -68,6 +68,15 @@ class DocsTables(unittest.TestCase):
 
     def test_missing_support_file_is_said(self) -> None:
         self.assertIn("support.json", docs.table_support(Path(self.tmp.name)))
+
+    def test_update_rewrites_only_the_marked_blocks(self) -> None:
+        document = Path(self.tmp.name) / "doc.md"
+        document.write_text("keep\n<!-- mpeg-table:rtsp -->\nold\n<!-- /mpeg-table -->\nalso keep\n", encoding="utf-8")
+        self.assertEqual(docs.update(document, self.results, Path(self.tmp.name)), 1)
+        text = document.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("keep\n<!-- mpeg-table:rtsp -->\n| clip |"))
+        self.assertTrue(text.endswith("<!-- /mpeg-table -->\nalso keep\n"))
+        self.assertNotIn("old", text)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +50,7 @@ class Feed:
 
     name: str
     source: Path
-    transport: str = "rtsp"  # rtsp | ts
+    transport: str = "rtsp"  # rtsp | ts (FFmpeg copies it) | tsraw (the file's own bytes, udp_ts.py)
     rtpflags: str = ""  # e.g. latm: MP4A-LATM instead of mpeg4-generic
 
 
@@ -75,7 +76,7 @@ class Stack:
 
     def mediamtx_config(self, feed: Feed) -> dict:
         p = self.ports
-        path: dict = {"source": f"udp+mpegts://127.0.0.1:{p['ts']}"} if feed.transport == "ts" else {"source": "publisher"}
+        path: dict = {"source": f"udp+mpegts://127.0.0.1:{p['ts']}"} if feed.transport in ("ts", "tsraw") else {"source": "publisher"}
         # the recorder writes the format that goes with the HLS variant under test: MPEG-TS beside the mpegts variant
         path |= {"record": True, "recordFormat": "mpegts" if self.hls_variant == "mpegts" else "fmp4",
                  "recordPartDuration": "1s", "recordPath": (self.work / "rec" / "%path" / "%Y-%m-%d_%H-%M-%S-%f%z").as_posix()}
@@ -114,7 +115,9 @@ class Stack:
 
     def feed_argv(self, feed: Feed) -> list[str]:
         ffmpeg = binary("ffmpeg") or "ffmpeg"
-        argv = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-re", "-stream_loop", "-1", "-i", str(feed.source), "-map", "0", "-c", "copy"]
+        argv = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-re", "-stream_loop", "-1", "-i", str(feed.source), "-map", "0", "-c", "copy", "-copy_unknown"]
+        if feed.transport == "tsraw":
+            return [sys.executable, str(Path(__file__).with_name("udp_ts.py")), str(feed.source), str(self.ports["ts"])]
         if feed.transport == "ts":
             return [*argv, "-f", "mpegts", f"udp://127.0.0.1:{self.ports['ts']}?pkt_size=1316"]
         if feed.rtpflags:

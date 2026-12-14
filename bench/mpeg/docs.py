@@ -24,7 +24,7 @@ WORK = Path(__file__).resolve().parent.parent.parent.parent / "mpg1-work"
 def _load(work: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for path in sorted((work / "results").glob("*.json")):
-        if path.stem == "support" or re.search(r"_(camera|mtx|g2)_packets$", path.stem):
+        if path.stem in ("support", "eac3_refusal") or re.search(r"_(camera|mtx|g2)_packets$", path.stem):
             continue
         out[path.stem] = json.loads(path.read_text(encoding="utf-8"))
     return out
@@ -55,8 +55,8 @@ def _codecs(probe: dict | None) -> str:
     return "no: " + {"Server returned 5XX Server Error reply": "HTTP 5xx", "Invalid data found when processing input": "invalid data"}.get(error, error[:40])
 
 
-def _recording(mtx: dict) -> str:
-    files = (mtx.get("recording") or {}).get("files") or []
+def _recording(mtx: dict, variant: str) -> str:
+    files = (mtx.get(f"recording_{variant}") or {}).get("files") or []
     if not files:
         return "none"
     first = files[0].get("probe") or {}
@@ -87,6 +87,11 @@ def _play(play: dict | None) -> str:
 def table_rtsp(results: dict[str, dict]) -> str:
     rows = ["| clip | MediaMTX DESCRIBE | MediaMTX track name | FFmpeg on it | go2rtc DESCRIBE | FFmpeg on it |", "|---|---|---|---|---|---|"]
     for name, r in results.items():
+        if "start_error" in r:
+            notes = [n for n in (r.get("log_notes") or {}).get("mediamtx", []) if "ERR" in n or "doesn't" in n] or r["start_error"]
+            refused = (notes[0] if isinstance(notes, list) else notes).split("] ")[-1][:110]
+            rows.append(f"| {name} | refused: {refused} | - | - | - | - |")
+            continue
         mtx, g2 = r.get("mediamtx", {}), r.get("go2rtc", {})
         tracks = ", ".join((r.get("mediamtx_path") or {}).get("tracks") or []) or "-"
         rows.append(f"| {name} | {_rtpmap(mtx.get('rtsp'))} | {tracks} | {_codecs(mtx.get('ffprobe_rtsp'))} | {_rtpmap(g2.get('rtsp'))} | {_codecs(g2.get('ffprobe_rtsp'))} |")
@@ -94,13 +99,15 @@ def table_rtsp(results: dict[str, dict]) -> str:
 
 
 def table_outputs(results: dict[str, dict]) -> str:
-    head = "| clip | MediaMTX RTMP | MediaMTX HLS | MediaMTX recording | go2rtc stream.mp4 | stream.ts | stream.flv | stream.aac | HLS mp4 | HLS ts |"
-    rows = [head, "|" + "---|" * 10]
+    head = ("| clip | MediaMTX RTMP | HLS (low latency, fMP4) | HLS (mpegts) | recording fMP4 | recording MPEG-TS "
+            "| go2rtc stream.mp4 | stream.ts | stream.flv | stream.aac | HLS mp4 | HLS ts |")
+    rows = [head, "|" + "---|" * 12]
     for name, r in results.items():
         mtx, g2 = r.get("mediamtx", {}), r.get("go2rtc", {})
         hls = [_codecs((g2.get(k) or {}).get("ffprobe")) for k in ("hls_mp4", "hls_ts")]
         rows.append(
-            f"| {name} | {_codecs(mtx.get('rtmp'))} | {_codecs(mtx.get('hls_ffprobe'))} | {_recording(mtx)} | "
+            f"| {name} | {_codecs(mtx.get('rtmp'))} | {_codecs(mtx.get('hls_ffprobe_lowLatency'))} | {_codecs(mtx.get('hls_ffprobe_mpegts'))} "
+            f"| {_recording(mtx, 'lowLatency')} | {_recording(mtx, 'mpegts')} | "
             + " | ".join(_codecs(g2.get(k)) for k in ("stream.mp4", "stream.ts", "stream.flv", "stream.aac"))
             + f" | {hls[0]} | {hls[1]} |"
         )
@@ -131,18 +138,45 @@ def table_support(work: Path) -> str:
     return "\n".join(rows)
 
 
+TABLES = {
+    "rtsp": lambda results, work: table_rtsp(results),
+    "outputs": lambda results, work: table_outputs(results),
+    "browser": lambda results, work: table_browser(results),
+    "support": lambda results, work: table_support(work),
+}
+MARK = re.compile(r"(<!-- mpeg-table:(\w+) -->\n)(.*?)(<!-- /mpeg-table -->)", re.S)
+
+
+def update(document: Path, results: dict[str, dict], work: Path) -> int:
+    """Rewrites every `<!-- mpeg-table:NAME -->` block of a document from the run; the number of blocks."""
+    text = document.read_text(encoding="utf-8")
+    count = 0
+
+    def fill(found: re.Match) -> str:
+        nonlocal count
+        count += 1
+        return f"{found.group(1)}{TABLES[found.group(2)](results, work)}\n{found.group(4)}"
+
+    document.write_text(MARK.sub(fill, text), encoding="utf-8", newline="\n")
+    return count
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--work", type=Path, default=WORK)
+    parser.add_argument("--update", type=Path, help="rewrite the <!-- mpeg-table:NAME --> blocks of this document")
     ns = parser.parse_args()
     results = _load(ns.work)
-    for title, body in (
-        ("What a reader is told", table_rtsp(results)),
-        ("The other outputs, read by ffprobe", table_outputs(results)),
-        ("What headless Edge plays", table_browser(results)),
-        ("What the browser decodes", table_support(ns.work)),
+    if ns.update:
+        print(f"{update(ns.update, results, ns.work)} tables written into {ns.update}")
+        return
+    for title, name in (
+        ("What a reader is told", "rtsp"),
+        ("The other outputs, read by ffprobe", "outputs"),
+        ("What headless Edge plays", "browser"),
+        ("What the browser decodes", "support"),
     ):
-        print(f"### {title}\n\n{body}\n")
+        print(f"### {title}\n\n{TABLES[name](results, ns.work)}\n")
 
 
 if __name__ == "__main__":
