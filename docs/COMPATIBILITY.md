@@ -340,8 +340,8 @@ as the plain listener.
   failed-login limit, the consumer listing's `remote_addr` and the log; a hop
   that is no address ends the walk at the last proxy; from an unlisted peer
   the headers are not read. RTSP: a listed peer writes a PROXY protocol header
-  (version 1 or 2) before anything else, within 5 s, and is closed without
-  one; an unlisted peer's `PROXY ...` bytes are not an RTSP request.
+  (version 1 or 2) before anything else, within 5 s, or none (it is then
+  served as itself, as MediaMTX does; a bad header is closed); an unlisted peer's `PROXY ...` bytes are not an RTSP request.
 
 ## Web interface (`/`, M5 F8, D50)
 

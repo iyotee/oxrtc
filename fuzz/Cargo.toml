@@ -555,6 +555,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "path_pattern"
+path = "fuzz_targets/path_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_template"
+path = "fuzz_targets/path_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtsp_udp_client"
 path = "fuzz_targets/rtsp_udp_client.rs"
 test = false

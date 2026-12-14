@@ -144,8 +144,16 @@ async fn serve(
     let mut address = early;
     let local = socket.local_addr().unwrap_or(peer);
     if address.is_none() {
+        let timeout = shared.config.proxy_header_timeout;
         let read = tokio::select! {
-            read = proxy_protocol::read_header(&mut socket, shared.config.proxy_header_timeout) => read,
+            read = async {
+                // A trusted peer that writes no header is served as itself.
+                if proxy_protocol::peek_header(&socket, timeout).await? {
+                    proxy_protocol::read_header(&mut socket, timeout).await
+                } else {
+                    Ok(Header::Local)
+                }
+            } => read,
             () = silent.evicted() => return,
         };
         match read {
