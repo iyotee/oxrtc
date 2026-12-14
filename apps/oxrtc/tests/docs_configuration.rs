@@ -247,6 +247,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.ice_servers[].credential", None),
         ("webrtc.max_sessions", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS)),
         ("webrtc.max_sessions_per_ip", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP)),
+        ("webrtc.max_pull_sessions", s(&oxrtc_core::DEFAULT_MAX_PULL_SESSIONS)),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
         ("webrtc.queue_max_seconds", s(&limits.live_queue.max_age.as_secs())),
         ("webrtc.lip_sync", s(&webrtc.lip_sync)),

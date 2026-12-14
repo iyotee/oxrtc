@@ -13,7 +13,7 @@ use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
-use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
+use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
@@ -82,6 +82,8 @@ pub struct App {
     hub: Arc<Hub>,
     api: ApiState,
     webrtc: Arc<WebRtcServer>,
+    /// The WebRTC client engine pulled sources are built on (F29).
+    peers: Arc<WebRtcClient>,
     cancel: CancellationToken,
     tasks: TaskTracker,
     addrs: Addresses,
@@ -184,6 +186,11 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
         ..defaults
     }
+}
+
+/// The connector of pulled WebRTC sessions: `webrtc.max_pull_sessions`.
+fn pull_connector(config: &Config) -> WebRtcClient {
+    WebRtcClient::new(config.webrtc.max_pull_sessions.unwrap_or(oxrtc_core::DEFAULT_MAX_PULL_SESSIONS))
 }
 
 /// `webrtc.lip_sync`, `webrtc.max_sound_late_ms`, `webrtc.sound_lag_ms` (D30)
@@ -304,6 +311,8 @@ impl App {
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
+        // Before the drivers: a pulled source's factory is built on it.
+        let peers = Arc::new(pull_connector(config));
         let rtsp_factory = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
         let ffmpeg_factory = LateFactory::new(&["ffmpeg"]);
         let mut drivers = Drivers::new();
@@ -464,12 +473,18 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, cancel, tasks, addrs })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs })
     }
 
     /// The bound addresses.
     pub fn addresses(&self) -> Addresses {
         self.addrs
+    }
+
+    /// The connector of pulled WebRTC sessions, for the factories of the
+    /// sources that read over WebRTC.
+    pub fn peers(&self) -> Arc<dyn oxrtc_core::PeerConnector> {
+        self.peers.clone()
     }
 
     /// The hub (for tests and diagnostics).
@@ -483,7 +498,7 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, cancel, tasks, addrs: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _ } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
         api.release_preloads();

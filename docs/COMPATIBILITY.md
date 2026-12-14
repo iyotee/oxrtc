@@ -8,10 +8,15 @@ described, and anything not here is out of scope until a consumer needs it.
 
 ## Process
 
-- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config`, `-c` too; D63). With no flag the
-  working directory's `oxrtc.yaml`, else `go2rtc.yaml`, is read; `-c` may be given several times
-  (files, `{...}` texts, `key.sub=value`) and is merged in order; `-v` is `--version`; `--check <file>`
-  checks a file (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux).
+- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config`, `-c` too; D63). `-c` may be given
+  several times (files, `{...}` texts, `key.sub=value`, a quoted segment for a dot in a name: D101)
+  and is merged in order, as go2rtc merges them; a file that does not exist is skipped with a
+  warning, as go2rtc skips it (D110). With no flag: `OXRTC_CONFIG` (files separated as `PATH` is),
+  else `oxrtc.yaml` of the working directory, beside the executable, then `/usr/local/etc`,
+  `/usr/etc`, `/etc/oxrtc` (MediaMTX's three places), else `go2rtc.yaml` of the working directory,
+  so that a go2rtc directory runs unchanged. `-v` is `--version`; `--check <file>` checks a file
+  (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux; also on Windows,
+  where go2rtc refuses it: D112).
 - Exit codes: 0 after a signal, 1 when it cannot start, 2 for a usage error,
   and `N` after `POST /api/exit?code=N` (M5 F7).
 - `-version` (or `--version`) prints go2rtc's line with this program's name,

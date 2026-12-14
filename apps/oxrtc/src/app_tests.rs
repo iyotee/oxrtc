@@ -31,6 +31,13 @@ webrtc:
 }
 
 #[test]
+fn the_pull_connector_follows_webrtc_max_pull_sessions() {
+    let (configured, _) = oxrtc_api::config::parse("webrtc:\n  max_pull_sessions: 3\n").unwrap();
+    assert_eq!(pull_connector(&configured).max_sessions(), 3);
+    assert_eq!(pull_connector(&Config::default()).max_sessions(), oxrtc_core::DEFAULT_MAX_PULL_SESSIONS);
+}
+
+#[test]
 fn the_rtsp_transports_reach_the_rtsp_server() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     assert_eq!(rtsp_config(&Config::default(), addr).transports, vec![LowerTransport::Tcp]);
