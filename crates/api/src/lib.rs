@@ -57,6 +57,7 @@ mod rawout;
 pub mod reload_routes;
 mod resource;
 mod routes;
+pub mod rtsptoweb;
 mod session;
 mod slots;
 mod snapshot;
@@ -102,6 +103,7 @@ pub use reload_routes::{
 };
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
+pub use rtsptoweb::RtspToWebSettings;
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
@@ -175,6 +177,8 @@ pub struct ApiState {
     base_path: Arc<str>,
     /// The peers whose `X-Forwarded-For` is believed (`api.trusted_proxies`, D62).
     trusted_proxies: Arc<oxrtc_net::TrustedProxies>,
+    /// The RTSPtoWeb routes and the streams they made (`api.rtsp_to_web`, HASSHM1).
+    rtsp_to_web: Arc<rtsptoweb::Shim>,
     /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1);
     /// `None` for a server the binary did not wire one for (every test
     /// harness that does not need it).
@@ -239,6 +243,7 @@ impl ApiState {
             kicks: Arc::new(control_v1::rate::Kicks::new()),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
+            rtsp_to_web: Arc::default(),
             reloader: None,
         }
     }
@@ -265,6 +270,14 @@ impl ApiState {
     /// listed under that client's address, not the proxy's.
     pub fn with_trusted_proxies(mut self, proxies: oxrtc_net::TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    /// The RTSPtoWeb routes (`api.rtsp_to_web`, `rtsp_to_web_max`,
+    /// `rtsp_to_web_idle_s`; on by default, as go2rtc's): whether they answer,
+    /// how many streams they may make and how long one is kept with no viewer.
+    pub fn with_rtsp_to_web(mut self, settings: RtspToWebSettings) -> Self {
+        self.rtsp_to_web = Arc::new(rtsptoweb::Shim::new(settings));
         self
     }
 

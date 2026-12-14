@@ -14,9 +14,11 @@ fuzzing = []
 [dependencies]
 oxrtc-core.workspace = true
 bytes.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+serde_json = "1"
 
 [lints]
 workspace = true
