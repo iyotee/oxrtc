@@ -80,6 +80,7 @@ mod talk_task;
 #[cfg(any(test, feature = "testing"))]
 pub mod talk_testing;
 pub mod timeline;
+pub mod token_store;
 pub mod want;
 
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
@@ -122,5 +123,6 @@ pub use talk::{
 pub use talk_handle::{TalkHandle, TalkStats};
 pub use talk_line::{LineStats, TalkLine, TalkReceiver};
 pub use talk_open::{TalkProbe, TalkSource};
+pub use token_store::{MemoryTokenStore, TokenStore, TokenStoreError};
 pub use tokio_util::sync::CancellationToken;
 pub use want::{MediaWant, PREFERENCE, Want};

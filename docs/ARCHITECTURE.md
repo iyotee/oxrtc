@@ -98,6 +98,21 @@ is to write the segments this crate names ("Recording" is to follow).
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
 
+`crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
+`crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
+bounded HTTPS client their REST calls go through (`GET`/`POST`/`PUT` with a
+JSON, form or raw body; certificate verification always on; one deadline over
+the head and the whole body; a 1 MiB body cap; a per-client limit on requests in
+flight; same-origin redirects keep `Authorization` and cookies, another origin
+gets neither; a jar of 64 cookies of 4 KiB scoped by host, path and `Secure`).
+It depends on `crates/net` and on no protocol crate, so a vendor crate that
+uses it still depends on the core and the helpers alone. Its counterpart in the
+core is `token_store.rs` (the `TokenStore` trait: a vendor's rotated token,
+by namespace and key, no I/O); the binary's implementation is
+`crates/api/src/token_store.rs` (`FileTokenStore`, written through the
+configuration file's own patch code when `api.allow_config_write` allows). No
+vendor crate uses either yet (cld2 and cld5 are the first).
+
 `crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
 encoder: a `tracing` layer, a bounded table and three renderers, with no
 socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
