@@ -6929,3 +6929,50 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D108 - Profiling: spans first, a hand-written pprof encoder, one capture at a time, off costs one atomic load (2026-12-14)
+
+F21 D1: `crates/diag`. The endpoints that expose it are F21D2.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, loopback, `pprof: yes`
+for MediaMTX):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| A profiler | none: `/debug/pprof/` is `404` | Go's `net/http/pprof` on its own listener (`pprofAddress`, off unless `pprof: yes`): `/debug/pprof/` index, `profile`, `heap`, `allocs`, `goroutine`, `threadcreate`, `block`, `mutex`, `trace`, `cmdline` all `200` |
+| A CPU profile | none | `profile?seconds=2` answered after 2.0 s, 1,407 bytes, gzip (`1f8b`), read by `go tool pprof` |
+| What it shows | `/api/stack`: `Total: 5, Skipped: 5`, a text, one line a goroutine, no timing | a Go runtime profile: functions, line numbers, allocation sites |
+| `cmdline` | none | the program **and its arguments**, NUL-separated (the configuration path here; a password given as an argument would be shown) |
+| A credential | none: the stack is answered to anyone who reaches the API | none of its own; the default lets loopback profile with no credential |
+| Bounded | no | no capture limit: any number at once, any `seconds` |
+
+**Decision.**
+
+1. *Spans before a sampler.* A sampling profiler needs signals or thread
+   suspension, which is `unsafe`, which the workspace forbids; Windows has no
+   safe one at all. A hot path marked with `prof_span!` is timed exactly, on
+   every platform, with no `unsafe`; a native sampler for Linux and macOS
+   behind a feature is F21D3. What a span profile cannot do (see inside a
+   function nobody marked) is said, not hidden.
+2. *Off costs one atomic load.* While no capture runs the filter answers every
+   call site `Interest::never` and `tracing` caches it in the call site;
+   starting and ending a capture rebuild that cache. The shortcut
+   (`filter_fn` reading the flag) caches its first answer forever and records
+   nothing from any site reached before the capture: the test
+   `a_site_reached_before_the_capture_is_recorded_by_it` pins it.
+3. *Own time, not total.* The table keeps the time a span stayed entered
+   (children included); the encoders write each path's own time, so a flame
+   graph and pprof's `flat` are right and the parent is not counted twice.
+4. *pprof written by hand*, uncompressed, from the published `.proto` (no
+   protobuf dependency): `go tool pprof` reads it, an independent protobuf
+   decoder agrees, a structural checker written apart from the encoder is the
+   fuzz target's oracle. Gzip comes only if another dependency brings it.
+5. *One capture at a time, bounded memory*: a second start is `Busy`;
+   4,096 paths a thread and one counted overflow row; a span name is a
+   `'static` literal, so no request data reaches a profile (MediaMTX's
+   `cmdline` shows arguments; oxrtc's will show the program name only).
+6. *The crate has no socket.* The 60 s cap, the credential of its own and the
+   routes are F21D2; until then nothing can start a capture.
+
+Changes if: a safe sampler becomes possible on Windows, or the span sites
+cost measurably more than the bench's noise while off (the PRF1 row).

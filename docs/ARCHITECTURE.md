@@ -87,6 +87,12 @@ and RTMP" below).
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
 
+`crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
+encoder: a `tracing` layer, a bounded table and three renderers, with no
+socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
+only; the span sites (`prof_span!`) live in the core and the protocol crates,
+which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
@@ -1754,6 +1760,57 @@ Where the servers listen beyond a plain port, and who a peer really is.
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and
   the same limits.
+
+## Profiling (`crates/diag`, `crates/core/src/prof.rs`, F21D1, D108)
+
+A hot path is marked with `oxrtc_core::prof_span!("name")`: a `tracing` span
+of the target `oxrtc_prof` (`oxrtc_core::prof::PROF_TARGET`) at TRACE, entered
+for the current scope and taking a string literal only, so a name is chosen in
+the source and no request data reaches a profile. The core has no dependency
+on `oxrtc-diag`: the macro is the whole contract, and the crate that reads the
+spans is installed by the binary.
+
+`oxrtc_diag::layer()` is a `tracing_subscriber` layer behind a per-layer
+filter (`ProfFilter`) that accepts the target `oxrtc_prof` and only while a
+capture runs. While none does, the filter answers every call site
+`Interest::never`, which `tracing` caches in the call site: a disabled
+`prof_span!` is one atomic load and no call into any subscriber. The cached
+answer cannot follow the flag by itself, so `capture::start` and the end of a
+capture call `tracing::callsite::rebuild_interest_cache` (twice per capture,
+never on a hot path). `filter_fn` was tried first and cannot work: it caches
+its first answer per call site for good, so a site reached once while no
+capture ran would never be recorded.
+
+A capture is `capture::start()` (a second one while the first runs is
+`Busy`) and `CaptureGuard::stop()`, which returns the merged `SpanTable` and
+the capture's duration. Each thread records into a table of its own
+(registered once, behind a mutex nobody else touches until the capture ends),
+so recording is never contended across threads; `stop` merges them. A table
+holds 4,096 distinct span paths (`MAX_PATHS`); a path past that counts in one
+`<overflow>` row, never dropped. A path is the chain of enclosing
+`oxrtc_prof` span names, root first; spans of other targets (an HTTP request
+span) never join it. A span is timed from its first enter to its last exit
+(a span entered twice at once is timed once); the time a span stays entered
+includes its children, so the table keeps that total and
+`SpanTable::rows` derives the *own* time of every path (its total less its
+direct children's totals), which is what a flame graph's width and pprof's
+`flat` mean.
+
+Three renderers read the table, all sorted so the same data is the same bytes:
+`pprof::encode` (pprof's `profile.proto`, written by hand from the published
+`.proto`, uncompressed, which `go tool pprof` reads: one sample per path,
+`value = [own busy nanoseconds, count]`, `busy` the default sample type),
+`collapsed::render` (`a;b;c N`, the input of `flamegraph.pl` and speedscope)
+and `top::render` (a plain table, heaviest own time first, total and count
+beside it). `wire` (tests and the fuzz harness only) is a reader of the wire
+format and a structural checker of a profile, written apart from the encoder.
+
+Why spans before a sampler: a sampling profiler needs signals or thread
+suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
+owner's platform, has no safe one at all; a native sampler for Linux and macOS
+behind a feature is F21D3. The span sites are the `prof_span!` calls
+(`grep -rn prof_span! crates`); the sites in the protocol crates, and the
+HTTP endpoints that expose a capture, are F21D2.
 
 ## Concurrency
 
