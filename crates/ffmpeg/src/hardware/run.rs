@@ -68,7 +68,7 @@ impl Runner for Ffmpeg {
 }
 
 /// The first `max` bytes of `text`, ending on a character boundary.
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -106,10 +106,10 @@ pub(crate) async fn run_process(launch: &Launch, args: &[String], limit: Duratio
 }
 
 /// Most of the error output kept to find the cause in.
-const KEPT_BYTES: usize = 8192;
+pub(crate) const KEPT_BYTES: usize = 8192;
 
 /// How many lines the reason is made of.
-const WHY_LINES: usize = 4;
+pub(crate) const WHY_LINES: usize = 4;
 
 /// Reads `stderr` to its end, keeping its first [`KEPT_BYTES`]; what follows
 /// is read and dropped, so FFmpeg is never held up on a full pipe. The reason
@@ -126,7 +126,13 @@ async fn first_lines(mut stderr: impl tokio::io::AsyncRead + Unpin) -> Option<St
         let room = KEPT_BYTES.saturating_sub(kept.len());
         kept.extend_from_slice(chunk.get(..n.min(room)).unwrap_or_default());
     }
-    let text = String::from_utf8_lossy(&kept);
+    reason_of(&kept)
+}
+
+/// The reason an error output gives: its first [`WHY_LINES`] lines, redacted
+/// and without context addresses, joined; `None` when it says nothing.
+pub(crate) fn reason_of(kept: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(kept);
     let lines: Vec<String> = text
         .split(['\n', '\r'])
         .map(str::trim)
