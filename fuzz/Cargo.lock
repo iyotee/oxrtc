@@ -1751,6 +1751,7 @@ dependencies = [
  "oxrtc-ffmpeg",
  "oxrtc-flv",
  "oxrtc-hass",
+ "oxrtc-hls-media",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-metrics",
@@ -1784,6 +1785,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-hls-media"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

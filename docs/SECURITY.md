@@ -143,7 +143,8 @@ last untrusted hop are never read either. A proxy in front of RTSP writes the
 PROXY protocol (HAProxy, version 1 or 2: nginx `proxy_protocol on`, HAProxy
 `send-proxy-v2`) and is listed in `rtsp.trusted_proxies`
 (MediaMTX's `rtspTrustedProxies`): a listed peer that sends no header is
-closed.
+served as itself (a program on the proxy's own host), one that sends a bad
+header, or nothing within 5 s, is closed.
 
 Under a path, `api.base_path: /oxrtc` serves every route and page under it
 (go2rtc's `base_path`), so the proxy need not strip it: pass the request
