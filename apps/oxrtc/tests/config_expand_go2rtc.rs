@@ -18,8 +18,6 @@ use base64::Engine;
 use common::launch::{API_PASS, API_USER, Ports};
 use common::temp_dir;
 
-const U: &str = "rtsp://127.0.0.1:9/";
-
 /// What a server lists: its streams by name and their producers' addresses.
 type Listing = BTreeMap<String, Vec<String>>;
 
@@ -30,6 +28,9 @@ enum Outcome {
     /// The process exited instead of serving.
     Refuses,
 }
+
+/// What oxrtc lists instead (`None`: it refuses to start) and why.
+type Divergence = (Option<&'static [(&'static str, &'static str)]>, &'static str);
 
 struct Case {
     name: &'static str,
@@ -43,7 +44,7 @@ struct Case {
     go2rtc: &'static [(&'static str, &'static str)],
     /// Where oxrtc answers otherwise: what it lists (`None`: it refuses to
     /// start) and why.
-    oxrtc: Option<(Option<&'static [(&'static str, &'static str)]>, &'static str)>,
+    oxrtc: Option<Divergence>,
 }
 
 const fn plain(
