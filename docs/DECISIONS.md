@@ -8745,3 +8745,158 @@ Proven on the real path (`crates/slate/tests/audio_ffmpeg.rs`, FFmpeg 8.0.1, `-x
 L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II and III; Opus mono and stereo and AAC at all 13 sampling indices
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
+
+## D139 - What a user's password is kept as: the forms a `pass:` takes, the bounds on a hash, and a gate on the hashing work (F20A2, 2026-12-14)
+
+`crates/auth` (`oxrtc-auth`) holds the engine of authentication v2 (F20); this is its credential layer: `Secret`, read
+from a `pass:` line, made by `oxrtc auth hash` and checked by `Verifier`. What the references do, measured on the
+binaries with `scripts/auth_credentials_mtx.py` (MediaMTX 1.21.3 started alone, one user with the `api` permission, its
+API asked with a right and a wrong password): go2rtc 1.9.15 keeps one plain `api.username`/`password` pair and has no
+hashed form (plan section 2). MediaMTX 1.21.3 reads a plain password only from `A-Z a-z 0-9` and ``! $ ( ) * + . ; < = > [ ] ^ _ - , { } @ # &``
+(a space, a `:` and an accented letter are refused at start with `credential contains unsupported characters`), with no
+length limit (1025 bytes starts and matches); `sha256:<base64>` (the unsalted hash; the padded form matches, the
+unpadded one starts and never matches, a 5-byte value starts and never matches); `argon2:<PHC>` for Argon2id and Argon2i
+(both match, two lanes too; Argon2d starts and never matches; a line asking for 4 GiB starts, with no bound); no
+`bcrypt:` and no `ha1:` (both read as plain and refused for their characters); a bare `$argon2id$...` is a plain
+password to it. It started with the line `oxrtc auth hash` printed, for sha256 and for Argon2id at the default, at its own
+documented m=4096 t=3 p=1 and at m=64 t=1 p=1: 200 for the password, 401 for a wrong one, each.
+
+What oxrtc does, and why it is the same or better:
+
+- **Every form MediaMTX has, and its lines both ways.** `sha256:<base64>` and `argon2:<PHC>` are read as MediaMTX reads
+  them and the lines `oxrtc auth hash` prints are read by MediaMTX (measured, above); the PHC lines of
+  `cryptography` 50 (m=4096 t=3 p=1, and two lanes), `openssl dgst -sha256 | openssl base64`, RFC-style Argon2id from the
+  reference implementation (`password`/`somesalt`, m=65536 t=2) and bcrypt `$2a$`, `$2b$` (Python bcrypt 5.0) and `$2y$`
+  verify (tests). `sha256:` is accepted with a warning at start (the engine's, F20A3): unsalted, so a leaked file is
+  reversed by a table.
+- **More.** `argon2:` may be left off (`$argon2id$...`, `$argon2i$...`), bcrypt is read (`bcrypt:` or bare `$2a$`, `$2b$`,
+  `$2y$`: htpasswd's and every web framework's), `ha1:<32 hex>` and `ha1-sha256:<64 hex>` keep the Digest key of
+  `user:oxrtc:password`, so RTSP Digest works for a user whose password is not kept (MediaMTX refuses to start with Digest
+  and a hashed user), and `file:<path>` reads the line from a file once (Docker and Kubernetes secrets; a trailing newline
+  trimmed, at most 1 KiB, never nested). A password is any characters but control ones, up to 1024 bytes, spaces, colons
+  and accents included (MediaMTX's class has none of them); `plain:` in front says "literally", for a password that starts
+  like a form.
+- **Refused where MediaMTX starts and never matches.** Argon2d (the variant whose memory access leaks through timing), an
+  unpadded-or-short `sha256:` value that is not 32 bytes, a malformed PHC string, a salt under 8 bytes, bcrypt that is not a
+  60-character `$2a$`, `$2b$`, `$2y$` hash of cost 4 to 31: each is an error naming the form, at the time the file is read,
+  rather than a user nobody can log in as. The unpadded `sha256:` form MediaMTX does not match is accepted here and matches.
+- **Bounds on what a line may ask.** Argon2 memory above `auth.argon2_max_memory_kib` (64 MiB), above ten passes or
+  eight lanes, bcrypt above cost 14: refused when read, by reading the numbers; a configuration file or a users file
+  cannot make every login take seconds or gigabytes (MediaMTX has no bound: its 4 GiB line starts). `oxrtc auth hash`
+  refuses what the same bounds would, and makes Argon2id at m=19456 t=2 p=1 (OWASP's floor) and bcrypt at cost 12.
+- **A gate on the hashing work.** Argon2 and bcrypt run on the blocking pool behind `min(cpus / 2, 4)` permits; a caller
+  with none within 2 s is told `Busy` (the engine of F20A3 turns it into `Unavailable`, 503, so a flood of logins cannot take
+  every core or `permits x 64 MiB` of memory), the permit stays with the blocking job when its caller goes away, and a
+  password over 1024 bytes is `NoMatch` before any hashing. The cheap kinds are compared in constant time (both sides
+  hashed first, so the length does not show); an unknown user is checked against `costliest_dummy`, a hash of a password
+  nobody knows with the work factor of the costliest configured secret.
+- **The password never rides an argument.** `oxrtc auth hash` reads it at the terminal twice without echo (`rpassword`)
+  or one line from standard input, prints the line, and never quotes a password or a `file:` path in an error; a word
+  that is no flag is refused without being echoed (a password typed where it must not be).
+- **Dependencies** (each justified; `cargo deny check` licenses, bans and sources pass; its advisories fail on
+  `ecdsa 0.17.0` and yanked `serde 1.0.229`, str0m's and unrelated): `argon2` 0.5.3 (RustCrypto, Argon2 verify and make,
+  no default features beyond `alloc` and `password-hash`; brings `password-hash`, `blake2`; MIT OR Apache-2.0 - nothing else
+  in the graph does Argon2 and writing it is the one thing worse than a dependency), `bcrypt` 0.17.1 (MIT, with `blowfish`,
+  `cipher`, `inout`, `byteorder`: htpasswd and imports), `rpassword` 7.5.5 (Apache-2.0, the terminal without echo, the
+  platform calls inside the crate and `rtoolbox`; `unsafe` stays forbidden in ours), and `md-5`, `sha2`, `subtle`,
+  `base64`, `getrandom` already in the lock.
+- **Not here.** No secret is zeroed on drop (a plain password is held in memory as long as its user is: `zeroize` would
+  be one more crate for a secret the process holds in many other places); the users, permissions and patterns, the
+  `auth:` section and the `Authorizer` come with F20A3, the failure table and the cache of verified passwords with F20A4.
+
+## D97 - ONVIF's XML and SOAP foundation is a shared helper crate, never reimplemented per protocol (2026-12-08)
+
+F18 (OVA1): `crates/onvif` (`oxrtc-onvif`) holds the sans-I/O XML reader,
+tree, writer, SOAP envelope and fault types that `crates/onvif-client`
+(cameras), `crates/onvif-server` (oxrtc's own device) and `crates/wsd`
+(WS-Discovery) will each read, the way `crates/mp4` is read by `oxrtc-api`
+and `oxrtc-mpegts` rather than written three times. Measured on the
+references (`K:/LABS/CascadeProjects/refs/go2rtc`, `refs/mediamtx`, both
+read-only):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| ONVIF code at all | yes: `internal/onvif/onvif.go` plus `pkg/onvif/{helpers,server,client,envelope}.go`, about 1,350 lines | none (one documentation line names Profile S/T cameras as plain RTSP sources; no ONVIF of its own) |
+| How it reads a SOAP body | not a real parser: `pkg/onvif/helpers.go` `FindTagValue` and `GetRequestAction` scan the raw text for a tag name with a regular expression; `client.go` `GetProfilesTokens` keeps the first 10 matches of another regex and misses a token whose attributes are not in the order it assumed | n/a |
+| Namespace prefixes | `FindTagValue` matches a literal substring of the tag name (`"GetDeviceInformationResponse"`), so a camera that prefixes it `ns1:` still matches by luck, but a prefix chosen to collide with another tag's local name is not defended against: it is string matching, not namespace resolution | n/a |
+| One client role, one server role, read as one grammar | no: the client's regex scraping and the server's fixed-string answers share nothing; a fix to one (such as a new vendor's prefix) does not reach the other | n/a |
+
+**Decision.**
+
+1. *A real, bounded pull parser*, not regex scraping: `xml::Reader` reads
+   UTF-8 and ISO-8859-1 (cameras send both; go2rtc's regexes work on raw
+   bytes and never declare an encoding either way, which is luck, not a
+   decision), refuses UTF-16 by name instead of misreading it, and refuses
+   any `<!DOCTYPE` outright, so no external entity and no entity expansion
+   can exist in this codec at all - a defence go2rtc's approach never
+   needed to make and never made.
+2. *Namespaces resolved by a prefix stack to their URI*, so `SOAP-ENV`, `s`,
+   `env`, `soap-env`, `MC1`, `ns0` and a default namespace all read as the
+   same `QName`, compared by namespace and local name - never by the raw
+   prefix text go2rtc's substring match depends on.
+3. *One shared crate, sans-I/O*, like `crates/mp4`: the three protocol
+   crates of this plan (the camera-facing client, oxrtc's own device,
+   WS-Discovery) depend on it and never on one another, so a fix to the
+   parser, the writer or a fault's HTTP status reaches every one of them at
+   once - the opposite of go2rtc's client and server sharing nothing.
+4. *Every bound named in the plan enforced as the document is read*: 1 MiB,
+   depth 64, 64 attributes, a 256-byte name, 64 KiB of text, 100000 events,
+   and the tree builder's own node count - go2rtc's regex layer and
+   MediaMTX's absence have no equivalent bound to compare against; this is
+   oxrtc choosing to be no worse than an unbounded reference by being
+   bounded where none exists to measure.
+
+This crate's own choice between go2rtc's one-field `FindTagValue` answers
+and a typed, round-tripping model is section 3's contract (the typed
+messages are OVA2 onward); D97 is the foundation they are built on, pending
+the owner's answer to the plan's question 1 (whether a shared helper crate
+is the right shape at all for this gap, as it already is for `crates/mp4`).
+
+### D97, OVA2: WS-Security and the device's clock
+
+Measured on the references. MediaMTX 1.21.3 has no ONVIF at all, so no
+WS-Security. go2rtc 1.9.15: `pkg/onvif/envelope.go` builds a
+`PasswordDigest` header on every request from the local clock only (a
+`Created` in RFC 3339 with nanoseconds, a nonce of 16 base-36 characters sent
+base64-encoded and digested as that text), so a camera whose clock is more
+than a few minutes away refuses every call and nothing in go2rtc reads
+`GetSystemDateAndTime` to correct it; its own `/onvif/` server
+(`internal/onvif/onvif.go`, `pkg/onvif/server.go`) reads no `Security` header
+at all, any caller is served.
+
+`crates/onvif` therefore does, beyond both:
+
+1. *The client's header follows the camera's clock.* `clock::DeviceClock` is
+   the offset, in seconds, read once from `GetSystemDateAndTime` at the
+   midpoint of the exchange (the device's whole second taken as its middle);
+   `wsse::build_header` writes `Created` as `2026-12-01T10:15:30Z`, UTC to
+   the second with a `Z` (the one form every camera takes, where go2rtc sends
+   nanoseconds), shifted by that offset, with a 16-byte
+   random nonce (the caller draws it: the crate has no random source and no
+   clock, so every test is exact). `LocalDateTime` plus the POSIX `TZ` is
+   the fallback when a camera sends no `UTCDateTime`; the `TZ` is read as
+   POSIX says (`CST-8` is eight hours east, `GMT+01:00` one hour west: the
+   sign is inverted, as go2rtc's own `GetPosixTZ` writes it).
+2. *The device verifies, which go2rtc never does.* `wsse::verify` compares
+   the user and the digest in constant time, with no short circuit between
+   them, before it reads the window; accepts `Created` within 300 s either
+   way; records the nonce only after the credentials passed; and refuses a
+   replayed nonce, a full cache (4096 entries: it never forgets an old nonce
+   to make room, which would let a recorded token through) and a
+   `PasswordText` when the device is configured for digests only. The wire
+   fault names a class and never the check (`AuthFault::fault`).
+3. *No new crate is built.* `sha1`, `base64` and `subtle` are already in the
+   graph (`rtsp-tunnel`, `api`/`http-client`, `http-auth`); SHA-1 is the
+   protocol's digest, not a choice, and is used for nothing else.
+
+Proof: the headers onvif-zeep-async 4.3.0 (the client Home Assistant uses)
+really emits, for fixed nonces and times, read field for field, digested to
+the same bytes and verified (`crates/onvif/tests/zeep_vectors.rs`, fixtures
+written by the library itself); a built header read back and verified for
+both forms, the window's edges, replay, cache-full
+and age-out cases with injected times (nothing sleeps), a flood of wrong
+passwords that leaves the cache empty, and the fuzz target `wsse_token`.
+
+Changes if: the owner answers question 1 differently, or a later step finds
+a real camera's SOAP body this parser cannot read within its bounds (its
+fixtures are grown, the bounds are not loosened).

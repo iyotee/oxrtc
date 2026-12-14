@@ -1,0 +1,13 @@
+{
+  "id": "val-size-units",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M3"
+  ],
+  "note": "Sizes such as 50M and 3GB are accepted.",
+  "file": "pathDefaults:\n  recordMaxPartSize: 50M\npaths:\n  a: {recordMaxPartSize: 3GB}\n",
+  "validate": {
+    "accepted": true
+  }
+}

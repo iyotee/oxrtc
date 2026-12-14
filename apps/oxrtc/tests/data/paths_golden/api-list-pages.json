@@ -1,0 +1,34 @@
+{
+  "id": "api-list-pages",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M9"
+  ],
+  "note": "The list is paged; a page past the end is an empty page, not an error.",
+  "file": "paths:\n  a: {}\n  b: {}\n  c: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "api",
+      "http": 200,
+      "itemCount": 3,
+      "pageCount": 2
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "itemCount": 3,
+      "pageCount": 2
+    },
+    {
+      "do": "api",
+      "http": 200,
+      "itemCount": 3,
+      "pageCount": 2
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+[package]
+name = "oxrtc-onvif"
+description = "Sans-I/O ONVIF codec of oxrtc: XML, SOAP, WS-Security, the typed Device/Media/Media2/Imaging/PTZ/Events/WS-Discovery messages (parse and build both ways)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`): any bytes through the XML reader,
+# the tree builder, the SOAP envelope and fault parsers. Never enabled by a
+# build of the server.
+fuzzing = []
+
+[dependencies]
+bytes.workspace = true
+thiserror.workspace = true
+# WS-Security's UsernameToken digest is SHA-1 over nonce + created + password and
+# base64 on the wire; the comparison is constant-time. All three are already in the
+# graph (rtsp-tunnel, api and http-client, http-auth), no new crate is built.
+sha1 = { version = "0.10", default-features = false }
+base64 = "0.22"
+subtle = "2.6"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

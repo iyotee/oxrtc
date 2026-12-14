@@ -7,6 +7,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+    oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
 
 On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
 console, in a process group of its own, and writes no log (`oxrtc service` is the way
@@ -28,6 +29,29 @@ never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
 and no `-c` with no file found by the search below, exit 2.
+
+`oxrtc auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user NAME]
+[--m KIB --t N --p N] [--cost N]` makes the line a user's password is kept as
+(F20, D139): the password is asked for twice at the terminal without echo, or
+read as one line from standard input when it is not a terminal (`echo hunter2 |
+oxrtc auth hash`), never from an argument, which a process list and a shell
+history keep. The default is Argon2id at m=19456 (19 MiB) t=2 p=1, OWASP's
+floor; `--algo bcrypt` is cost 12 (`--cost`); `--algo sha256` is MediaMTX's
+unsalted `sha256:<base64>`, for a file MediaMTX also reads; `ha1` and
+`ha1-sha256` need `--user` and make the Digest key of `user:oxrtc:password`,
+which lets RTSP Digest work without the password being kept. Without `--user`
+it prints the bare line (`argon2:$argon2id$v=19$m=19456,t=2,p=1$...`); with
+`--user` it prints the whole `- user: "NAME"` / `pass: "..."` entry. A line is
+refused above 64 MiB, ten passes, eight lanes or bcrypt cost 14, the bounds a
+file is read with. What `pass:` takes: a password (any characters but control
+ones, at most 1024 bytes; `plain:` in front says "literally", for a password
+that starts like one of the forms below), `sha256:<base64>`,
+`argon2:<PHC>` or a bare `$argon2id$...` / `$argon2i$...` (argon2d is refused),
+`bcrypt:$2y$...` or a bare `$2a$`, `$2b$`, `$2y$`, `ha1:<32 hex>`,
+`ha1-sha256:<64 hex>`, and `file:<path>` (the line read from a file once, a
+trailing newline trimmed, at most 1 KiB: a Docker or Kubernetes secret). The
+users section that reads these lines arrives with F20A3; until then the
+engine's `oxrtc_auth::Secret` is what the later steps build on.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the

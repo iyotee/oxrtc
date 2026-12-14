@@ -1,0 +1,35 @@
+[package]
+name = "oxrtc-auth"
+description = "Authentication of oxrtc: the credentials users hold (plain, hashed, Digest keys, secret files), their creation and their verification behind a bound on the hashing work."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`): a secret read from text and
+# verified with small bounds. Never enabled by a build of the server.
+fuzzing = []
+
+[dependencies]
+# Password hashing, verification and creation (F20A2, D-numbers in
+# docs/DECISIONS.md): RustCrypto's Argon2 (the PHC string format, argon2id and
+# argon2i) and bcrypt, nothing else in the graph does either.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+bcrypt = { version = "0.17", default-features = false, features = ["alloc"] }
+sha2 = "0.10"
+md-5 = "0.10"
+subtle = "2.6"
+base64 = "0.22"
+getrandom = "0.3"
+thiserror = "2"
+tokio = { version = "1.54", default-features = false, features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile = "3"
+tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,93 @@
+{
+  "id": "sel-dot-segments",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A dot segment is refused by the name grammar even when a pattern would match it.",
+  "file": "paths:\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "a/../cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't contain dot path segments (a/../cam1)",
+        "[API] path not found"
+      ]
+    },
+    "./cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't contain dot path segments (./cam1)",
+        "[API] path not found"
+      ]
+    },
+    "a/./b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't contain dot path segments (a/./b)",
+        "[API] path not found"
+      ]
+    },
+    "..": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't contain dot path segments (..)",
+        "[API] path not found"
+      ]
+    },
+    "a..b": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    },
+    ".hidden": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}
