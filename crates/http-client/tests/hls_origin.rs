@@ -1,6 +1,6 @@
 //! The HLS client against the bench's own origin (`bench/hls_src/origin.py`: Range, ETag and `304`, keep-alive,
-//! a Digest rule, a cookie rule) serving what FFmpeg's `-f hls` wrote, on the real path. Skipped, with a line
-//! on stderr, where FFmpeg or Python is not installed (`OXRTC_FFMPEG`, `OXRTC_PYTHON`).
+//! a Digest rule, a cookie rule) serving what FFmpeg's `-f hls` wrote, on the real path. Skipped (a failure
+//! under `OXRTC_NO_SKIP`) where FFmpeg or Python is not installed (`OXRTC_FFMPEG`, `OXRTC_PYTHON`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::io::{BufRead, BufReader};
@@ -14,9 +14,7 @@ use oxrtc_http_client::{ByteRange, Client, ClientOptions, HttpClientConfig, Http
 use url::Url;
 
 fn ffmpeg() -> Option<PathBuf> {
-    let path = std::env::var_os("OXRTC_FFMPEG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe"));
+    let path = std::env::var_os("OXRTC_FFMPEG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"));
     Command::new(&path)
         .arg("-version")
         .stdout(Stdio::null())
@@ -27,8 +25,22 @@ fn ffmpeg() -> Option<PathBuf> {
         .then_some(path)
 }
 
-fn python() -> String {
-    std::env::var("OXRTC_PYTHON").unwrap_or_else(|_| "python".to_owned())
+/// Says why the test skips itself, and fails it where `OXRTC_NO_SKIP` is set (CI): a skipped test passes
+/// and shows nothing.
+fn skip(why: &str) {
+    assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "{why}: a skip is a failure where OXRTC_NO_SKIP is set");
+    eprintln!("SKIP: {why}");
+}
+
+/// A Python that runs: `OXRTC_PYTHON`, else `python` and `python3` of the `PATH`.
+fn python() -> Option<String> {
+    let candidates = std::env::var("OXRTC_PYTHON").into_iter().chain(["python".to_owned(), "python3".to_owned()]);
+    candidates.into_iter().find(|candidate| {
+        Command::new(candidate)
+            .args(["-c", "print(6 * 7)"])
+            .output()
+            .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"42"))
+    })
 }
 
 struct Origin {
@@ -46,7 +58,7 @@ impl Drop for Origin {
 fn start_origin(root: &Path) -> Option<Origin> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hls_origin.py");
     let mut child =
-        Command::new(python()).arg(script).arg(root).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        Command::new(python()?).arg(script).arg(root).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut line = String::new();
     BufReader::new(child.stdout.take()?).read_line(&mut line).ok()?;
     let url = line.trim().trim_end_matches('/').to_owned();
@@ -104,14 +116,16 @@ fn client(source: &str) -> Client {
 
 #[tokio::test]
 async fn reads_ffmpegs_hls_output_from_the_benchs_origin() {
-    let Some(ffmpeg) = ffmpeg() else { return eprintln!("skipped: no FFmpeg") };
+    let Some(ffmpeg) = ffmpeg() else { return skip("no FFmpeg (set OXRTC_FFMPEG)") };
     let root = std::env::temp_dir().join(format!("oxrtc-hsen1-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     encode(&ffmpeg, &root.join("plain"), &[]);
     encode(&ffmpeg, &root.join("one"), &["-hls_flags", "single_file"]);
     copy_dir(&root.join("plain"), &root.join("private"));
     copy_dir(&root.join("plain"), &root.join("cookie"));
-    let Some(origin) = start_origin(&root) else { return eprintln!("skipped: no Python or origin") };
+    let Some(origin) = start_origin(&root) else {
+        return skip("no Python (set OXRTC_PYTHON) or the bench origin did not start");
+    };
     let get = |c: &Client, path: &str, request: Request| {
         let (c, url) = (c.clone(), Url::parse(&format!("{}{path}", origin.url)).unwrap());
         async move { c.get(&url, &request).await }
