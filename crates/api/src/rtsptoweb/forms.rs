@@ -18,6 +18,8 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+        // `.`, `..` and `:` are not names (a dot segment), nor is `_publish`.
+        && oxrtc_core::hub::validate_name(&stream_name(id)).is_ok()
 }
 
 /// The name of the hub stream an id stands for: the id itself, a `:` (which
@@ -137,7 +139,9 @@ mod tests {
         for good in ["a", "camera.front", "ABC-123_x:y", &"a".repeat(MAX_ID_LEN)] {
             assert!(valid_id(good), "{good}");
         }
-        for bad in ["", "a b", "a/b", "a?b", "é", "../x", "a\n", &"a".repeat(MAX_ID_LEN + 1)] {
+        for bad in
+            ["", "a b", "a/b", "a?b", "é", "../x", "a\n", ".", "..", ":", "::", "_publish", &"a".repeat(MAX_ID_LEN + 1)]
+        {
             assert!(!valid_id(bad), "{bad:?}");
         }
         assert_eq!(stream_name("camera:front"), "camera.front");

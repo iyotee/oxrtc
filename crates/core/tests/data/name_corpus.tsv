@@ -1,0 +1,308 @@
+cam	accepted	
+cam1	accepted	
+Cam1	accepted	
+CAM1	accepted	
+cam_1	accepted	
+cam-1	accepted	
+cam.1	accepted	
+a/b	accepted	
+a/b/c	accepted	
+a/b/c/d/e	accepted	
+a.b/c.d	accepted	
+A/B/c	accepted	
+a-b_c.d/e	accepted	
+0	accepted	
+00	accepted	
+9a	accepted	
+a9	accepted	
+_	accepted	
+-	accepted	
+.	refused	ERR: invalid path name '.': can't contain dot path segments
+..	refused	ERR: invalid path name '..': can't contain dot path segments
+...	accepted	
+....	accepted	
+a/.	refused	ERR: invalid path name 'a/.': can't contain dot path segments
+a/..	refused	ERR: invalid path name 'a/..': can't contain dot path segments
+./a	refused	ERR: invalid path name './a': can't contain dot path segments
+../a	refused	ERR: invalid path name '../a': can't contain dot path segments
+a/./b	refused	ERR: invalid path name 'a/./b': can't contain dot path segments
+a/../b	refused	ERR: invalid path name 'a/../b': can't contain dot path segments
+.a	accepted	
+a.	accepted	
+a/.b	accepted	
+a./b	accepted	
+/	refused	ERR: invalid path name '/': can't begin with a slash
+//	refused	ERR: invalid path name '//': can't begin with a slash
+///	refused	ERR: invalid path name '///': can't begin with a slash
+/a	refused	ERR: invalid path name '/a': can't begin with a slash
+a/	refused	ERR: invalid path name 'a/': can't end with a slash
+/a/	refused	ERR: invalid path name '/a/': can't begin with a slash
+//a	refused	ERR: invalid path name '//a': can't begin with a slash
+a//b	accepted	
+a///b	accepted	
+a//	refused	ERR: invalid path name 'a//': can't end with a slash
+a b	refused	ERR: invalid path name 'a b': can contain only alphanumeric characters, underscore, dot, minus, slash
+ a	refused	ERR: invalid path name ' a': can contain only alphanumeric characters, underscore, dot, minus, slash
+a 	refused	ERR: invalid path name 'a ': can contain only alphanumeric characters, underscore, dot, minus, slash
+ 	refused	ERR: invalid path name ' ': can contain only alphanumeric characters, underscore, dot, minus, slash
+a  b	refused	ERR: invalid path name 'a  b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%09b	refused	ERR: invalid path name 'a%09b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%0Ab	refused	ERR: invalid path name 'a
+a%0Db	refused	ERR: invalid path name 'a
+a%00b	refused	ERR: invalid path name 'a%00b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%01b	refused	ERR: invalid path name 'a%01b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%1Fb	refused	ERR: invalid path name 'a%1Fb': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%7Fb	refused	ERR: invalid path name 'a%7Fb': can contain only alphanumeric characters, underscore, dot, minus, slash
+ab	refused	ERR: invalid path name 'ab': can contain only alphanumeric characters, underscore, dot, minus, slash
+ab	refused	ERR: invalid path name 'a
+a b	refused	ERR: invalid path name 'a
+a b	refused	ERR: invalid path name 'a
+a​b	refused	ERR: invalid path name 'a​b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a﻿b	refused	ERR: invalid path name 'a﻿b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a‮b	refused	ERR: invalid path name 'a‮b': can contain only alphanumeric characters, underscore, dot, minus, slash
+é	refused	ERR: invalid path name 'é': can contain only alphanumeric characters, underscore, dot, minus, slash
+ü	refused	ERR: invalid path name 'ü': can contain only alphanumeric characters, underscore, dot, minus, slash
+日本	refused	ERR: invalid path name '日本': can contain only alphanumeric characters, underscore, dot, minus, slash
+カメラ	refused	ERR: invalid path name 'カメラ': can contain only alphanumeric characters, underscore, dot, minus, slash
+a/é	refused	ERR: invalid path name 'a/é': can contain only alphanumeric characters, underscore, dot, minus, slash
+café	refused	ERR: invalid path name 'café': can contain only alphanumeric characters, underscore, dot, minus, slash
+😀	refused	ERR: invalid path name '😀': can contain only alphanumeric characters, underscore, dot, minus, slash
+a😀b	refused	ERR: invalid path name 'a😀b': can contain only alphanumeric characters, underscore, dot, minus, slash
+ß	refused	ERR: invalid path name 'ß': can contain only alphanumeric characters, underscore, dot, minus, slash
+İ	refused	ERR: invalid path name 'İ': can contain only alphanumeric characters, underscore, dot, minus, slash
+a:b	refused	ERR: invalid path name 'a:b': can contain only alphanumeric characters, underscore, dot, minus, slash
+x:y	refused	ERR: invalid path name 'x:y': can contain only alphanumeric characters, underscore, dot, minus, slash
+a;b	refused	ERR: invalid path name 'a;b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a,b	refused	ERR: invalid path name 'a,b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a@b	refused	ERR: invalid path name 'a@b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a#b	refused	ERR: invalid path name 'a#b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a?b	refused	ERR: invalid path name 'a?b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a&b	refused	ERR: invalid path name 'a&b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a=b	refused	ERR: invalid path name 'a=b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a+b	refused	ERR: invalid path name 'a+b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a*b	refused	ERR: invalid path name 'a*b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a!b	refused	ERR: invalid path name 'a!b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a$b	refused	ERR: invalid path name 'a$b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%25b	refused	ERR: invalid path name 'a%25b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%2520b	refused	ERR: invalid path name 'a%2520b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%252Fb	refused	ERR: invalid path name 'a%252Fb': can contain only alphanumeric characters, underscore, dot, minus, slash
+a%252e	refused	ERR: invalid path name 'a%252e': can contain only alphanumeric characters, underscore, dot, minus, slash
+a(b)	refused	ERR: invalid path name 'a(b)': can contain only alphanumeric characters, underscore, dot, minus, slash
+a[b]	refused	ERR: invalid path name 'a[b]': can contain only alphanumeric characters, underscore, dot, minus, slash
+a{b}	refused	ERR: invalid path name 'a{b}': can contain only alphanumeric characters, underscore, dot, minus, slash
+a<b>	refused	ERR: invalid path name 'a<b>': can contain only alphanumeric characters, underscore, dot, minus, slash
+a|b	refused	ERR: invalid path name 'a|b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a\b	refused	ERR: invalid path name 'a\b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a'b	refused	ERR: invalid path name 'a'b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a"b	refused	ERR: invalid path name 'a"b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a`b	refused	ERR: invalid path name 'a`b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a^b	refused	ERR: invalid path name 'a^b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a~b	refused	ERR: invalid path name 'a~b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a~	refused	ERR: invalid path name 'a~': can contain only alphanumeric characters, underscore, dot, minus, slash
+~	accepted	
+_publish	accepted	
+_publish/x	accepted	
+_publisher	accepted	
+a/_publish	accepted	
+all	accepted	
+all_others	accepted	
+a b/c d	refused	ERR: invalid path name 'a b/c d': can contain only alphanumeric characters, underscore, dot, minus, slash
+http://x	refused	ERR: invalid path name 'http://x': can contain only alphanumeric characters, underscore, dot, minus, slash
+rtsp://x/y	refused	ERR: invalid path name 'rtsp://x/y': can contain only alphanumeric characters, underscore, dot, minus, slash
+a:80	refused	ERR: invalid path name 'a:80': can contain only alphanumeric characters, underscore, dot, minus, slash
+a/b?c=d	refused	ERR: invalid path name 'a/b?c=d': can contain only alphanumeric characters, underscore, dot, minus, slash
+a/b#c	refused	ERR: invalid path name 'a/b#c': can contain only alphanumeric characters, underscore, dot, minus, slash
+a.m3u8	accepted	
+a/index.m3u8	accepted	
+a.mp4	accepted	
+a/whep	accepted	
+a/whip	accepted	
+a/stream	accepted	
+a/hls	accepted	
+a/b.ts	accepted	
+con	accepted	
+CON	accepted	
+aux	accepted	
+nul	accepted	
+com1	accepted	
+lpt1	accepted	
+prn	accepted	
+a/con	accepted	
+con.txt	accepted	
+a:	refused	ERR: invalid path name 'a:': can contain only alphanumeric characters, underscore, dot, minus, slash
+:a	refused	ERR: invalid path name ':a': can contain only alphanumeric characters, underscore, dot, minus, slash
+a::b	refused	ERR: invalid path name 'a::b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a..b	accepted	
+a...b	accepted	
+a.-.b	accepted	
+a--b	accepted	
+a__b	accepted	
+-a	accepted	
+a-	accepted	
+_a	accepted	
+a_	accepted	
+a/-	accepted	
+a/_	accepted	
+a/0	accepted	
+0/a	accepted	
+a/b/	refused	ERR: invalid path name 'a/b/': can't end with a slash
+/a/b	refused	ERR: invalid path name '/a/b': can't begin with a slash
+a/b//	refused	ERR: invalid path name 'a/b//': can't end with a slash
+x	accepted	
+xxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	accepted	
+a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a	accepted	
+a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a	accepted	
+a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a	accepted	
+éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	refused	ERR: invalid path name 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé': can contain only alphanumeric characters, underscore, dot, minus, slash
+ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	refused	ERR: invalid path name 'ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé': can contain only alphanumeric characters, underscore, dot, minus, slash
+a/b c	refused	ERR: invalid path name 'a/b c': can contain only alphanumeric characters, underscore, dot, minus, slash
+a b/c	refused	ERR: invalid path name 'a b/c': can contain only alphanumeric characters, underscore, dot, minus, slash
+front door	refused	ERR: invalid path name 'front door': can contain only alphanumeric characters, underscore, dot, minus, slash
+Front Door	refused	ERR: invalid path name 'Front Door': can contain only alphanumeric characters, underscore, dot, minus, slash
+front-door	accepted	
+front_door	accepted	
+front.door	accepted	
+front/door	accepted	
+FRONT/DOOR	accepted	
+cam/1/2/3	accepted	
+site1/cam1	accepted	
+site 1/cam 1	refused	ERR: invalid path name 'site 1/cam 1': can contain only alphanumeric characters, underscore, dot, minus, slash
+a/b-c	accepted	
+a-b/c	accepted	
+a_b/c	accepted	
+a.b.c.d.e	accepted	
+1.2.3.4	accepted	
+192.168.1.1	accepted	
+cam1.local	accepted	
+cam1:554	refused	ERR: invalid path name 'cam1:554': can contain only alphanumeric characters, underscore, dot, minus, slash
+cam1/stream1	accepted	
+cam1/stream1/	refused	ERR: invalid path name 'cam1/stream1/': can't end with a slash
+/cam1/stream1	refused	ERR: invalid path name '/cam1/stream1': can't begin with a slash
+live	accepted	
+live/	refused	ERR: invalid path name 'live/': can't end with a slash
+live/abc	accepted	
+live/abc/def	accepted	
+live/a b	refused	ERR: invalid path name 'live/a b': can contain only alphanumeric characters, underscore, dot, minus, slash
+live/é	refused	ERR: invalid path name 'live/é': can contain only alphanumeric characters, underscore, dot, minus, slash
+stream1	accepted	
+stream_1	accepted	
+Stream-1	accepted	
+main	accepted	
+sub	accepted	
+main/sub	accepted	
+cam1_main	accepted	
+cam1_sub	accepted	
+ptz	accepted	
+ptz/1	accepted	
+door	accepted	
+front	accepted	
+back	accepted	
+garage	accepted	
+0cam	accepted	
+cam0	accepted	
+000	accepted	
+a/0/0	accepted	
+a/00	accepted	
+a.0	accepted	
+0.a	accepted	
+a-0	accepted	
+0-a	accepted	
+a_0	accepted	
+0_a	accepted	
+a/a	accepted	
+a/aa	accepted	
+aa/a	accepted	
+aaa	accepted	
+AAA	accepted	
+aAa	accepted	
+A_a	accepted	
+A-a	accepted	
+A.a	accepted	
+a/A	accepted	
+A/a	accepted	
+a/b/C	accepted	
+a/B/c	accepted	
+A/b/c	accepted	
+a(b	refused	ERR: invalid path name 'a(b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a)b	refused	ERR: invalid path name 'a)b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a-b	accepted	
+a.b	accepted	
+a0b	accepted	
+a1b	accepted	
+a2b	accepted	
+a3b	accepted	
+a4b	accepted	
+a5b	accepted	
+a6b	accepted	
+a7b	accepted	
+a8b	accepted	
+a9b	accepted	
+a<b	refused	ERR: invalid path name 'a<b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a>b	refused	ERR: invalid path name 'a>b': can contain only alphanumeric characters, underscore, dot, minus, slash
+aAb	accepted	
+aBb	accepted	
+aCb	accepted	
+aDb	accepted	
+aEb	accepted	
+aFb	accepted	
+aGb	accepted	
+aHb	accepted	
+aIb	accepted	
+aJb	accepted	
+aKb	accepted	
+aLb	accepted	
+aMb	accepted	
+aNb	accepted	
+aOb	accepted	
+aPb	accepted	
+aQb	accepted	
+aRb	accepted	
+aSb	accepted	
+aTb	accepted	
+aUb	accepted	
+aVb	accepted	
+aWb	accepted	
+aXb	accepted	
+aYb	accepted	
+aZb	accepted	
+a[b	refused	ERR: invalid path name 'a[b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a]b	refused	ERR: invalid path name 'a]b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a_b	accepted	
+aab	accepted	
+abb	accepted	
+acb	accepted	
+adb	accepted	
+aeb	accepted	
+afb	accepted	
+agb	accepted	
+ahb	accepted	
+aib	accepted	
+ajb	accepted	
+akb	accepted	
+alb	accepted	
+amb	accepted	
+anb	accepted	
+aob	accepted	
+apb	accepted	
+aqb	accepted	
+arb	accepted	
+asb	accepted	
+atb	accepted	
+aub	accepted	
+avb	accepted	
+awb	accepted	
+axb	accepted	
+ayb	accepted	
+azb	accepted	
+a{b	refused	ERR: invalid path name 'a{b': can contain only alphanumeric characters, underscore, dot, minus, slash
+a}b	refused	ERR: invalid path name 'a}b': can contain only alphanumeric characters, underscore, dot, minus, slash

@@ -24,10 +24,15 @@ const SCHEMES: [&str; 4] = ["rtsp", "rtsps", "rtspx", "rtsq"];
 /// that is bounded and never repeats the password; a camera's stall timeout is
 /// within `#timeout`'s range, its URL carries no user information, `#verify`
 /// is only ever on for an `rtsps` camera, `rtspx` is TLS with the scheme
-/// `rtsps` once read, and only a transport this client does is accepted.
+/// `rtsps` once read, and only a transport this client does is accepted (`#any_port` only over UDP).
 pub fn camera_source(data: &[u8]) -> Result<(), String> {
     let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
-    let defaults = |transport| Defaults { stall_timeout: Duration::from_secs(15), transport };
+    let defaults = |transport| Defaults {
+        stall_timeout: Duration::from_secs(15),
+        transport,
+        udp: crate::UdpSettings::default(),
+        bind: None,
+    };
     if let Ok(spec) = SourceSpec::parse(text) {
         let _ = target::parse(&spec, &[8554], defaults(ClientTransport::Tcp));
     }
@@ -56,8 +61,11 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
                     if camera.scheme == "rtspx" && camera.url.scheme() != "rtsps" {
                         return Err("rtspx is not named rtsps once read".into());
                     }
-                    if camera.transport != Transport::Rtp(ClientTransport::Tcp) {
+                    if !matches!(camera.transport, Transport::Rtp(ClientTransport::Tcp | ClientTransport::Udp)) {
                         return Err(format!("{:?} accepted before it is done", camera.transport));
+                    }
+                    if camera.any_port && camera.transport != Transport::Rtp(ClientTransport::Udp) {
+                        return Err(format!("#any_port on over {:?}", camera.transport));
                     }
                 }
                 Ok(Target::Loopback { .. }) => {}
@@ -75,6 +83,74 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// UDP datagrams of any sequence, length and spacing through the reorder
+/// buffer a UDP source puts its packets in (F13C2).
+///
+/// The first three bytes are the buffer's bounds; each four after them are a
+/// datagram: its sequence number, how long after the last one it came (in
+/// 2 ms steps, so a wait is crossed now and then), and its length class.
+///
+/// Whatever arrives: packets come out strictly forward (never one twice, never
+/// one behind another), nothing is held beyond the bounds, every datagram is
+/// delivered or counted as repeated or late (none is kept for ever), and a
+/// buffer left alone releases all it holds.
+pub fn udp_stream(data: &[u8]) -> Result<(), String> {
+    use retina::client::{ReorderOptions, ReorderProbe};
+    let Some((head, events)) = data.split_at_checked(3) else { return Ok(()) };
+    let &[window, packets, kib] = head else { return Ok(()) };
+    let options = ReorderOptions {
+        window: Duration::from_millis(u64::from(window) % 201),
+        max_packets: usize::from(packets % 64) + 1,
+        max_bytes: usize::from(kib) * 1024,
+    };
+    let bound = options.max_bytes.max(65_536);
+    let mut probe = ReorderProbe::new(options.clone());
+    let (mut now, mut arrived, mut delivered) = (0u64, 0u64, 0u64);
+    let mut last: Option<u16> = None;
+    let mut check = |seqs: &[u16], delivered: &mut u64| -> Result<(), String> {
+        for &seq in seqs {
+            if let Some(prev) = last {
+                // A jump past the buffer goes on from the new number: up to
+                // 0x7fff past the one expected, which is 0x8000 past the last.
+                let step = seq.wrapping_sub(prev);
+                if step == 0 || step > 0x8000 {
+                    return Err(format!("{seq} delivered after {prev}"));
+                }
+            }
+            last = Some(seq);
+            *delivered += 1;
+        }
+        Ok(())
+    };
+    for &[seq_hi, seq_lo, gap, size] in events.as_chunks::<4>().0 {
+        now += u64::from(gap) * 2;
+        let seq = u16::from_be_bytes([seq_hi, seq_lo]);
+        let len = 12 + usize::from(size) * 250;
+        arrived += 1;
+        check(&probe.arrive(seq, now, len), &mut delivered)?;
+        let (packets, bytes) = probe.held();
+        if packets > options.max_packets || bytes > bound {
+            return Err(format!(
+                "{packets} packets and {bytes} bytes held, bounds {} and {bound}",
+                options.max_packets
+            ));
+        }
+    }
+    check(&probe.expire(now + 1_000_000), &mut delivered)?;
+    let (packets, bytes) = probe.held();
+    if packets != 0 || bytes != 0 {
+        return Err(format!("{packets} packets and {bytes} bytes still held after the end"));
+    }
+    let stats = probe.stats();
+    if delivered + stats.duplicate + stats.late != arrived {
+        return Err(format!(
+            "{arrived} arrived, {delivered} delivered, {} repeated, {} late",
+            stats.duplicate, stats.late
+        ));
     }
     Ok(())
 }

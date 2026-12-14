@@ -21,6 +21,7 @@ use oxrtc_core::{
 };
 use tracing::{debug, info};
 
+use super::PullDefaults;
 use super::detail::detail_of;
 use super::dialect::{CLOSE_BOUND, DialectRequest, DialectSession};
 use super::spec::Parsed;
@@ -29,7 +30,7 @@ use super::spec::Parsed;
 pub struct PullDriver {
     parsed: Parsed,
     connector: Arc<dyn PeerConnector>,
-    defaults: PeerConfig,
+    defaults: PullDefaults,
     /// What the logs call it.
     redacted: String,
     /// The session of the run in progress, for the listing.
@@ -40,7 +41,7 @@ impl PullDriver {
     pub(super) fn new(
         parsed: Parsed,
         connector: Arc<dyn PeerConnector>,
-        defaults: PeerConfig,
+        defaults: PullDefaults,
         redacted: String,
     ) -> Self {
         Self { parsed, connector, defaults, redacted, current: Mutex::new(None) }
@@ -52,7 +53,7 @@ impl PullDriver {
     /// the signalling host is itself loopback (D104).
     pub(super) fn peer_config(&self) -> PeerConfig {
         let options = &self.parsed.options;
-        let mut config = self.defaults.clone();
+        let mut config = self.defaults.get();
         config.ice_servers.extend(options.ice_servers.iter().cloned());
         if options.ice_policy == oxrtc_core::IcePolicy::Relay {
             config.ice_policy = oxrtc_core::IcePolicy::Relay;

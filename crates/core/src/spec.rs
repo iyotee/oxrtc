@@ -10,7 +10,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::error::SpecError;
-use crate::secrets::{Within, redact_ambiguous, redact_secret_options, redact_stream_keys};
+use crate::secrets::{Within, extra_secret_keys, redact_ambiguous, redact_secret_options, redact_stream_keys};
 
 /// Longest accepted source string.
 pub const MAX_SPEC_LEN: usize = 4096;
@@ -179,7 +179,8 @@ fn redact_within(raw: &str, within: Within) -> String {
         }
     }
     out.push_str(rest);
-    let out = redact_secret_options(&redact_query_values(&out), within);
+    let extra = extra_secret_keys(&out);
+    let out = redact_secret_options(&redact_query_values(&out, extra), within, extra);
     redact_stream_keys(&out, within)
 }
 
@@ -192,7 +193,9 @@ fn redact_header_values(raw: &str) -> String {
     const OPTION: &str = "#header=";
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
-    while let Some(at) = rest.find(OPTION) {
+    // Whatever the case of the key: a `#Header=` is not sent (options are
+    // matched as written) but what was typed in it is a credential still.
+    while let Some(at) = find_ignore_ascii_case(rest, OPTION) {
         let (head, tail) = rest.split_at(at + OPTION.len());
         out.push_str(head);
         let end = tail.find('#').unwrap_or(tail.len());
@@ -208,6 +211,12 @@ fn redact_header_values(raw: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The byte position of the first `needle` in `text`, letters compared
+/// without regard to case (`needle` is ASCII, so the position is on a boundary).
+fn find_ignore_ascii_case(text: &str, needle: &str) -> Option<usize> {
+    text.as_bytes().windows(needle.len()).position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// Where the user-information search of one URL stops: the next `://`, unless
@@ -228,7 +237,7 @@ fn userinfo_segment_end(tail: &str) -> usize {
     }
 }
 
-fn redact_query_values(text: &str) -> String {
+fn redact_query_values(text: &str, extra: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(sep) = rest.find(['?', '&']) {
@@ -238,7 +247,7 @@ fn redact_query_values(text: &str) -> String {
         let key = tail.get(..key_end).unwrap_or_default();
         let after_key = tail.get(key_end..).unwrap_or_default();
         out.push_str(key);
-        let secret = SECRET_KEYS.iter().any(|s| key.eq_ignore_ascii_case(s));
+        let secret = SECRET_KEYS.iter().chain(extra).any(|s| key.eq_ignore_ascii_case(s));
         match after_key.strip_prefix('=') {
             Some(value_and_more) if secret => {
                 let value_end = value_and_more.find(['&', '#']).unwrap_or(value_and_more.len());

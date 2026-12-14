@@ -3,6 +3,7 @@
 
 pub mod camera;
 pub mod tls;
+pub mod udp_camera;
 
 use std::path::PathBuf;
 use std::sync::Arc;

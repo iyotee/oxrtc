@@ -177,10 +177,9 @@ impl DialectSession for Signalled {
         closer.unwrap_or_else(|| Box::pin(std::future::ready(())))
     }
 
-    /// Pending until the engine reports its end (the contract's `ended` is
-    /// WP1b's): the source's stall timeout ends a session that went quiet.
+    /// The engine's own: why the session is over.
     fn ended(&self) -> BoxFuture<'static, PeerError> {
-        Box::pin(std::future::pending())
+        self.peer.ended()
     }
 }
 

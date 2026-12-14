@@ -11,7 +11,7 @@ use percent_encoding::percent_decode_str;
 use retina::client::Credentials;
 use url::Url;
 
-use crate::options::{self, ClientTransport, Transport};
+use crate::options::{self, ClientTransport, Transport, UdpSettings};
 
 /// Port used when an `rtsp://` URL names none (RFC 2326).
 pub const DEFAULT_RTSP_PORT: u16 = 554;
@@ -26,6 +26,8 @@ pub const DEFAULT_RTSPS_PORT: u16 = 322;
 pub(crate) struct Defaults {
     pub(crate) stall_timeout: Duration,
     pub(crate) transport: ClientTransport,
+    pub(crate) udp: UdpSettings,
+    pub(crate) bind: Option<IpAddr>,
 }
 
 /// Where a source points.
@@ -65,6 +67,12 @@ pub(crate) struct CameraTarget {
     pub(crate) pin: Option<Fingerprint>,
     /// `#media=`: the media of the camera this source takes (D67).
     pub(crate) media: MediaFilter,
+    /// How a UDP read binds its ports and holds its packets (the file's `rtsp.client`).
+    pub(crate) udp: UdpSettings,
+    /// `rtsp.client.bind`: the local address of the connections.
+    pub(crate) bind: Option<IpAddr>,
+    /// `#any_port`: the camera's datagrams are taken from any of its ports.
+    pub(crate) any_port: bool,
 }
 
 impl fmt::Debug for CameraTarget {
@@ -82,6 +90,9 @@ impl fmt::Debug for CameraTarget {
             .field("transport", &self.transport)
             .field("pin", &self.pin)
             .field("media", &self.media)
+            .field("udp", &self.udp)
+            .field("bind", &self.bind)
+            .field("any_port", &self.any_port)
             .finish()
     }
 }
@@ -166,6 +177,7 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
     let (verify, pin) = verification(spec, scheme)?;
     let transport = options::transport(spec, defaults.transport)?;
     options::backchannel(spec)?;
+    let any_port = options::any_port(spec, &transport)?;
     let creds = if url.username().is_empty() && url.password().is_none() {
         None
     } else {
@@ -197,6 +209,9 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         transport,
         pin,
         media,
+        udp: defaults.udp,
+        bind: defaults.bind,
+        any_port,
     })))
 }
 

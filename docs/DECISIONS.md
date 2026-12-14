@@ -5105,8 +5105,12 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   counted in the total of the listener alone. RTSP: a listed peer writes the
   PROXY protocol, version 1 or 2, within 5 s; the client it names takes the
   per-address slot and is the address the log, the listing and
-  `rtsp.local_auth` see; a listed peer that sends none or a bad one is
-  closed, and a peer that is not listed is never read for one (the same
+  `rtsp.local_auth` see; a listed peer that sends none is served as itself (as
+  MediaMTX 1.21.3, whose go-proxyproto policy is USE: measured with
+  `rtspTrustedProxies: [127.0.0.1]` and a plain ffprobe from 127.0.0.1, which
+  was answered `404`; the first cut of this item closed it, which would have
+  broken openIVR's own readers beside a local nginx), one that sends a bad one
+  or nothing within 5 s is closed, and a peer that is not listed is never read for one (the same
   bytes are no RTSP request).
 
 **Not done**: TLS on the WebRTC listener's TCP port (ICE-TCP is DTLS-SRTP
@@ -7621,6 +7625,56 @@ Changes if: oxrtc's own ingest answers a complete offer differently from the ref
 page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
 (WHIPW4).
 
+## D103 - A pulled WebRTC source: go2rtc's and MediaMTX's spellings in one grammar, dialects behind one trait, nothing guessed (2026-12-14)
+
+F29-WEBRTCSRC, WH1. A source that takes its media from a WebRTC peer needs a text
+a person writes and a layer that turns it into a session; the references wrote
+the text two ways and neither checks it. Measured on go2rtc 1.9.15 (the
+reference binary, `GET /api/frame.jpeg?src=` of four streams in a file, the
+error each producer logged) and read in MediaMTX 1.21.3's `internal/conf/path.go`:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| Spelling | `webrtc:http(s)://...` (WHEP) and `webrtc:ws(s)://...`, the dialect from the address and `#format=` | `whep://` and `wheps://`; the options are keys of the path, not of the address | both: `webrtc:`, `whep://`, `wheps://` |
+| `#format=nonsense#bogus=1` | not refused: the plain WHEP dialect is dialled (`Post "http://127.0.0.1:1/x": ... refused`) | no fragments | refused naming the formats; an unknown option refused naming the ones that are read (a typo played as the default is the failure) |
+| `webrtc:rtsp://...` | `unsupported url: rtsp://127.0.0.1:1/x` | n/a | refused at build, naming the two spellings |
+| `#token=abc`, `#timeout=0` | `#token` is not an option: nothing is sent, `#timeout=0` is not read; the dial is made as if neither were there | `whepBearerToken` sent as a bearer; no stall timeout of the source | `#token` is the bearer, `#timeout` is the stall timeout in seconds, 1 to 3600, 0 refused |
+| Handshake timeouts | none | gather 5 s, handshake 10 s, tracks 2 s | the same three, as `#stun_timeout`, `#handshake_timeout`, `#tracks_timeout` (seconds, 1 to 120) and the keys of `PeerTimeouts` |
+| TLS pin of the signalling | none | `sourceFingerprint` | `#fingerprint=sha256:<hex>` (the one of `rtsps` and `https`), `#dtls_fingerprint=` for the media |
+| A value in an error or a listing | the URL is logged as written | the path's source is shown as written | never: the address's credential, `#token`, `#header` values, `#ice_servers` and a presigned query (`X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `access_token`, `signature`) are `***` under these three schemes, and visible under `http:` (`SECRET_KEYS_BY_SCHEME`) |
+
+**Chosen.** One factory for the three schemes (`crates/webrtc/src/source`); the
+address is read once into a `PullOptions` and a `Dialect`, picked by the pair
+go2rtc's `streamsHandler` switches on, the transport of the address (`http` or
+`ws`) and `#format=`. A dialect is a trait with one method that connects (it
+opens the session on the connector, runs its exchange, and returns a
+`DialectSession` that can be closed at the peer) and a registry keyed by that
+pair, so the programme's other lanes add theirs with one registered line and
+their own file. A format that go2rtc has and no dialect of this build can play is
+refused at build with the step that brings it; the two plain dialects are
+registered as `Pending` stand-ins until their steps land, so a source is read and
+listed today and fails when it runs saying what is missing. The driver builds the
+session's configuration from the connector's defaults, then the source's own
+(its ICE servers after `webrtc.ice_servers`, its timeouts, the relay policy, never
+undone by a source if the configuration sets it), gathers a loopback host
+candidate only when the signalling host is itself loopback (D104), bounds the
+handshake, closes the session at the peer on a stop within 2 s and, from a task,
+when the hub drops a stalled run, and lists go2rtc's words (`http+udp`,
+`ws+udp`) read from the session's counters. No public STUN or TURN server is added
+(the owner's rule; go2rtc defaults to Cloudflare and Google).
+
+The timeouts have a configured default, not only a fragment: `webrtc.pull_stun_timeout_ms`,
+`pull_handshake_timeout_ms` and `pull_tracks_timeout_ms` (5000, 10000, 2000, MediaMTX's
+`whepSTUNGatherTimeout`, `whepHandshakeTimeout`, `whepTrackGatherTimeout` in its `mediamtx.yml`;
+go2rtc 1.9.15 has none of the three). The ICE servers of a pulled session follow `PUT
+/api/webrtc/ice` (D22) through one shared handle read at each session start, so the list is the
+one place a change reaches both viewers and pulls (not measured on the references: neither
+exposes a runtime replacement of its ICE servers, go2rtc's file is read at start and MediaMTX's
+pull takes the answerer's `Link` header).
+
+Changes if: a reference's own client shows a fragment of ours is read differently
+(then the fragment follows it and the difference is in COMPATIBILITY.md).
+
 ## D109 - Reload: per component, file to file, a bad file changes nothing, an unclaimed key waits for a restart (2026-12-14)
 
 F22 RL1: `POST /api/reload` and SIGHUP read the configuration again and apply what changed. What the references do, from the
@@ -8746,6 +8800,199 @@ L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
 
+## D140 - UDP unicast read of a camera: ports from a range, a bounded reorder buffer, receiver reports, a source that is the server's (F13C2, 2026-12-14)
+
+F13C2 of the RTSP client plan (F13): `#transport=udp` and `rtsp.client.transport: udp` now play. retina 0.4.22's
+`Transport::Udp` calls itself experimental and was: no reorder buffer (every packet out of order was dropped, and
+logged at `info` each time), ports chosen from 5000-65000 with ten tries, no hint of the loss to the camera, a
+`source=` the server names followed wherever it points, a corrupt packet from the server's address ending the
+session. The owner's rule (2026-11-23): where go2rtc or MediaMTX does a thing, oxrtc does it too or better.
+
+**Measured** (2026-12-14, go2rtc 1.9.15 and MediaMTX 1.21.3 on Windows, each the client of a scripted camera that
+serves H.264 over UDP at 25 fps with every tenth packet dropped, and writes down every request and datagram it gets):
+
+| | go2rtc 1.9.15 (`#transport=udp`) | MediaMTX 1.21.3 (`rtspTransport: udp`) |
+|---|---|---|
+| SETUP `Transport` | `RTP/AVP;unicast;client_port=60966-60967` | `RTP/AVP;unicast;client_port=39124-39125` |
+| local ports | no key; 60966 in the measure | per path, `rtspUDPSourcePortRange: [32768, 60999]` (`mediamtx.yml:636`); 39124 in the measure |
+| hole punch | RTP port gets `80 00 00 00`, RTCP port `80 c8 00 01` (4 bytes each), at PLAY | RTP port gets a 12-byte RTP header with everything zero, RTCP port `80 c9 00 01 00 00 00 00` (an empty receiver report), at PLAY |
+| receiver reports | none in 14 s | first 5.0 s after PLAY, then every 5.00 s, with the real fraction lost, cumulative lost, highest sequence and jitter (22/256 and 7 lost for the 10 % drop) |
+| loss said | nothing | `[path cam] [RTSP source] 7 RTP packets lost` at WARN, about every 3 s while it lasts |
+| a server that omits or lies about `server_port` | not measured | `rtspAnyPort: false` by default (`mediamtx.yml:619`); `yes` takes it from any port (not measured) |
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **Ports.** A pair (even RTP, next RTCP) from `rtsp.client.udp_ports`, default MediaMTX's range
+   `[32768, 60999]`; the rotation tries every pair of the range once at most (up to 256), where retina tried ten
+   random ones, so a small range is not "unlucky"; an exhausted range is a clear error
+   (`no free even/odd UDP port pair in 30500-30501 on 127.0.0.1 after 1 tries`). Two sockets per track, nothing
+   more. `rtsp.client.udp_read_buffer_kib` (default 4096, MediaMTX's `udpReadBufferSize` defaults to the OS's,
+   which a 4K keyframe burst overflows) and `rtsp.client.bind` for a host with several addresses.
+2. **Reorder.** `third_party/retina/src/client/udp_reorder.rs`, sans-io and tested without a socket: the packet
+   expected is delivered at once and with no copy; one ahead is copied and held; the gap is given up after
+   `rtsp.client.udp_reorder_ms` (default 50 ms: a LAN reorders by microseconds, a bad path by tens of
+   milliseconds; the test's packets arrive 6 and 10 ms late; 50 ms is a gap the viewer cannot see at 25 fps) or when
+   512 packets or 1 MiB a stream are held, whichever comes first, and what was held behind it is released in order;
+   the gap is counted lost through the packets' own sequence numbers, so `rtp_lost` is the same figure as over
+   TCP. A packet behind the expected one is a repeat (`rtp_duplicate`, remembered for 256 numbers) or too late
+   (`rtp_late`); a sequence jump past the buffer releases it and goes on from the new number (`resync`, the way
+   a camera that restarts its counter is followed). 100,000 packets with future sequence numbers hold no more than
+   the bound, as a test says. A gap is also given up on time, so a camera that sends one packet in three seconds
+   does not hold a picture back.
+3. **Receiver reports.** retina's RFC 3550 statistics, switched on for UDP (`ReceiverReportPolicy::Always`):
+   counted when a datagram arrives (a reordered or repeated packet counts, as appendix A.1 says), not when it is
+   delivered, so the jitter and the loss are the network's; first report 1 to 3 s after PLAY and then every
+   2 to 6 s (the randomised interval of RFC 3550 6.3.1, 5 s on average; MediaMTX's are at exactly 5.00 s from PLAY,
+   go2rtc sends none).
+   The test reads a report that says 10 to 60/256 for one packet in ten dropped.
+4. **Source validation.** Each socket is connected to the server's announced address and port: the kernel drops
+   everything else, and a stranger's flood costs no CPU of ours. The `source=` a server names in `Transport` is
+   used only when it is the server's own address (retina followed it: a camera could make us send to a
+   third party; the datagrams are only receiver reports and the hole punch, but there is no reason to send them
+   anywhere else). On arrival a datagram that is not RTP, or whose payload type is another stream's, or whose SSRC
+   is not the one locked (by the `ssrc=` of SETUP, else the first packet) is dropped and counted (`rtp_dropped`):
+   where retina ended the session on the first corrupt packet of its own server. A datagram the kernel could not
+   drop is not an error either: Windows reports the ICMP answer to the hole punch as `ConnectionReset` (WSAECONNRESET,
+   10054), which ended every session whose RTCP port was closed; it is ignored as `ConnectionRefused` was.
+5. **`#any_port`** (MediaMTX's `rtspAnyPort`, default off, one source at a time, `#transport=udp` only): the sockets
+   are not connected, a datagram is accepted from any port of the server's address (never another address:
+   counted `rtp_dropped`), a server that omits `server_port` is read, the RTCP destination being the port that sent
+   an RTCP datagram or else the RTP source's next port. Without it a server that omits `server_port` is refused
+   naming the option, and one that announces other ports than it sends from plays nothing and the stall timeout ends it.
+6. **Counters.** `rtp_packets`, `rtp_lost`, `rtcp_packets`, `jitter_ms` as before, plus `rtp_reordered`,
+   `rtp_duplicate`, `rtp_late`, `rtp_dropped` on a source read over UDP, in `SourceDetail::udp` (`crates/core`),
+   and the log says `N RTP packets lost` at WARN at most once every 5 s per source (MediaMTX's came every 2 to 3 s in the measure).
+7. **The tool of the proof.** The plan asked for an impairment proxy; the loss of the packets is done where the
+   scripted camera sends them (`crates/rtsp-client/tests/common/udp_camera.rs`: drop, repeat and delay a packet by
+   its index, the camera writing down what it did), because a proxy needs a RTSP-aware relay to learn the ports and
+   the camera knows its drops exactly. The netem lab of R03 is Linux namespaces and is the place for a path with
+   jitter; the figures here are deterministic.
+
+**Proof.** `crates/rtsp-client/tests/udp.rs` (9 tests, no external program): frames out equal frames in with the
+hole punch seen on both ports; two dropped, two repeated and two late packets leave the frames in order and the
+counts exactly (`lost` 2, `reordered` 2, `duplicate` 2, `late` 0); with `reorder_ms: 0` the same late packet is lost
+(the test that fails without the buffer); the port range and the exhausted range; `server_port` omitted and wrong, with
+and without `#any_port`; another SSRC with the stream's payload type, a short packet and a version-0 packet leave the
+session running; a receiver report with the camera's SSRC and a fraction lost. `crates/rtsp-client/tests/udp_real.rs`:
+MediaMTX 1.21.3 serving a path FFmpeg publishes over TCP (its log says `with UDP`; 100 frames read over UDP are
+byte for byte frames read over TCP by a second source) (FFmpeg 8.0.1 is no second camera: `-rtsp_flags listen` only receives a publication).
+`third_party/retina` unit tests of the buffer (wrap, duplicates, late, zero window, bounds, a jump, a shuffle) run with
+`cargo test --manifest-path third_party/retina/Cargo.toml --lib udp_reorder`. Fuzz target `rtsp_udp_client` with its
+proptest twin. **Not done** (listed in the ROADMAP): the proof in a WHEP browser and as an RTSP reader of oxrtc's own
+server, the 1 % impaired path through the netem lab, and the bench row RS05 (F13C9).
+
+## D136 - Stream names: two layers, a configured name with go2rtc's freedom and a client's with MediaMTX's grammar (N-PATHS-REGEX PC1, 2026-12-14)
+
+The names of the paths programme (`crates/core/src/paths/name.rs`). **go2rtc 1.9.15** (measured by the plan, G1): `a/b`,
+`A/B/c`, `a b`, `ü` and `x:y` configured under `streams:` are all readable over RTSP and `frame.jpeg`, listed verbatim by
+`/api/streams`; `a/b/` and `a/b/trackID=0` are `404`; the query is no part of the name. **MediaMTX 1.21.3**
+(`IsValidPathName`, measured here on 308 names through `--validate-conf`, `tests/data/name_corpus.tsv`): `[0-9a-zA-Z_\-/.~]`
+only, no slash first or last, no `.` or `..` segment, **and nothing against `a//b`** (accepted), no length limit; a name
+a client sends is checked by the same function before any pattern is tried (`400`).
+
+oxrtc until now had one rule for everything, 1 to 128 of `A-Z a-z 0-9 _ . -`: narrower than both, so a go2rtc file with
+`a/b` or `x:y` did not load. It has two layers, because a name an operator wrote and a name a client chose are not the
+same risk:
+
+- **`StreamName`** (the file, the API, `src=`): 1 to 256 bytes of UTF-8, no control character (C0, DEL, C1, U+2028 and
+  U+2029 as well: a name is printed in logs and JSON lines), no `?`, `#` or `\`, no `://` (a name that is a URL would carry its password into every response and log line; found by `no_password_in_any_response_or_log`, and neither go2rtc's nor MediaMTX's names are URLs), no slash first or last, no `.` or `..`
+  segment, nothing named `_publish` or under `_publish/` (the transcoders' loopback namespace). Space, `:`, `@`, `%`,
+  accented letters and case are kept as written. `hub::validate_name` is this rule; `HubError::BadName` documents it.
+- **`ClientPathName`** (a path made by a client's read or publish, the only names a pattern ever instantiates): MediaMTX's
+  grammar exactly (`0-9 a-z A-Z _ - / .`, the `~` left to the pattern syntax), the same shape rules, at most 256 bytes (MediaMTX
+  has no bound: a long name is a Go object for the life of the process, M6), nothing under `_publish`. Every
+  `ClientPathName` is a `StreamName` (a test and the `path_pattern` fuzz target hold it), and a corpus test holds the
+  grammar to MediaMTX line by line. It is what recording file names, forward destinations and source URLs are built from,
+  so a client can never put a character there that means something to a file system, a URL or a source option.
+- **`is_plain_name`** (the old rule, 1 to 128 of `A-Z a-z 0-9 _ . -`) stays as a named function for the three places that
+  turn a name into a file name or a single path segment as it is: the recording selector (`crates/record`), the recorder's
+  tree (`crates/recstore::is_stream_name`, whose test holds the two together) and the names a client may publish under
+  (`validate_publish_name`). A stream the hub now accepts (`a b`, `x:y`) is not necessarily one a recorder can write; the
+  recorder refuses it at its own boundary and says so. The publisher step (PC5) moves publishers to `ClientPathName`.
+
+Names are case-sensitive and not normalised (`CAM1`, `cam1/`, `//cam1` stay different names or are refused; measured `400` on
+MediaMTX); the RTSP server keeps trimming the request's outer slashes as it does today. Why this is equal or better: every
+name go2rtc and MediaMTX accept is a `StreamName`, and the names that are neither (control characters, `..`, `?`) are
+exactly those that are hazards in a URL, a file path or a log line there too; oxrtc adds a bound both lack (256 bytes) and
+a refusal both lack (the transcoders' namespace).
+
+## D137 - Patterns: the `regex` crate in Go's dialect, translated and bounded, and what stays different (N-PATHS-REGEX PC1, 2026-12-14)
+
+A `paths:` key that starts with `~` is a regular expression (`crates/core/src/paths/pattern.rs`, `golang.rs`). **MediaMTX
+1.21.3** (M1, M4, measured): Go's `regexp` (RE2), matched unanchored with `FindStringSubmatch` (`~cam` matches `xcamx`),
+the patterns tried in the byte order of their configured text, `all`, `all_others` and `~^.*$` last and one alias. **go2rtc**
+has no pattern at all.
+
+oxrtc uses the `regex` crate (MIT OR Apache-2.0; the workspace already built it for the recording selector,
+`crates/record/src/select.rs`, with the same four Unicode features, so no new crate enters the lock: `regex-syntax` is the
+parser `regex` already uses, named in `oxrtc-core` for the syntax tree): linear in the name like RE2, no backtracking, no
+look-around, no back-references, leftmost-first, numbered groups. No hand-written engine: a regex engine is the textbook
+case for a library, and a bespoke one would need its own proof of linear time (the test `a_catastrophic_pattern_is_linear_in_the_name`
+runs `(a+)+$` and three others on a 100,000-byte name). Bounds MediaMTX has not: at most **1024 bytes**, **32 groups**,
+**1 MiB** compiled, **250** levels of nesting; the error text never holds the pattern.
+
+The two engines differ in places a path pattern meets, so `golang.rs` rewrites the pattern before the `regex` crate reads
+it and refuses what Go refuses. Every line below was found by `tests/data/pattern_corpus.tsv` (472 patterns run through
+`mediamtx --validate-conf`, regenerated by `python scripts/paths_corpus.py --mediamtx <exe>`; the test
+`oxrtc_reads_every_pattern_as_go_does` asserts oxrtc agrees on every line, apart from the table below):
+
+| Go does | The `regex` crate does | oxrtc |
+|---|---|---|
+| `\d \w \s \b` are ASCII | Unicode (`\d` matches `٣`) | written `[0-9]`, `[0-9A-Za-z_]`, `[\t\n\f\r ]`, `(?-u:\b)`, and the negations |
+| `\Q..\E` quotes | no such escape | quoted by the translation |
+| `a{`, `a{,5}`, `{x}` are literal text | refused | the brace is escaped unless it starts `{n}`, `{n,}`, `{n,m}` |
+| `\p{^Greek}` | refused | `\P{Greek}` |
+| `\<` is a `<` | a word boundary | `<` |
+| `[[a]` is the class `[a` | a nested class | the inner `[` is escaped |
+| `[a&&b]`, `[a~~b]` are letters, `[a--b]` an invalid range | set operations | escaped, so the same |
+| `[\d-z]` | refused | the dash is escaped |
+| `(?P<n>a)(?P<n>b)`, `(?P<1a>a)`, `(?<n>a)` | a duplicate or a digit first is refused | named groups are read as plain groups (names are validated `[0-9A-Za-z_]+`, then dropped: groups are numbered) |
+| `\101`, `\0` octal; `\1` alone is a back-reference, refused | octal off | octal on, a lone `\1`..`\7` refused |
+| the flags `i m s U` | also `u x R` | `u`, `x`, `R` refused |
+| `\u0041` refused | accepted | refused |
+| unknown `[[:foo:]]` refused | a nested class | refused |
+| `x{1001}`, `(a{501}){2}`, `a**` refused | accepted | refused (Go's `repeatIsValid`: counts multiply within 1000) |
+
+What stays different (the table of `pattern_corpus.rs`, each with its reason): Go accepts and oxrtc refuses a pattern over 1024
+bytes, over 32 groups, over 250 nested parentheses and a Unicode class repeated hundreds of times (`\pL{1000}`: Go keeps a
+class as one instruction, the `regex` crate compiles it to automata over 1 MiB; bounded memory is the point), `(?)` and `(?ii)a`
+(its parser refuses an empty or a repeated flag group). oxrtc accepts and Go refuses the binary Unicode properties
+(`\p{Alphabetic}`, `\p{White_Space}`, `\p{Emoji}`); `\p{Script=Greek}` and `\p{IsGreek}` are refused as Go does. A file MediaMTX
+accepts is accepted here except on the bounds above; the reverse is not promised for those three properties.
+
+The binary-size change of linking the engine into the release `oxrtc` was **not measured** (no release build fits the disk
+this lane had, 4 GB free of 1.2 TB): the crate was already in the lock for the recording selector and `oxrtc-core` enables the
+same four features and no others, so the change is this crate's code and its tables only. Measured before the public opening
+by the release build of the closing step.
+
+## D138 - Substitution: one function, a client's text pasted in the characters of a path and a query that cannot add an option (N-PATHS-REGEX PC1, 2026-12-14)
+
+`$G1..$Gn`, `$MTX_PATH` and `$MTX_QUERY` in a source, a forward destination, a record path (`crates/core/src/paths/template.rs`).
+**MediaMTX 1.21.3** (M7, measured): `$G<n>` is replaced from the highest n down (so `$G12` is not `$G1` then `2`);
+`$MTX_QUERY` is the first reader's query string **pasted verbatim** (the camera was sent `SETUP .../camera/1?token=abc&x=1/trackID=0`);
+a `$G` may stand in the host or the port (`rtsp://x:$G2`), so a client chooses the machine the server connects to. **go2rtc**
+has no substitution.
+
+`Template::expand` is the only place a value meets a template, and the rules are in it:
+
+- `$G<n>` takes the longest run of digits (at most three, no leading zero) that names a group of the match, which is what
+  MediaMTX's highest-first replacement comes to (`$G12` with 12 groups is group 12, with two it is group 1 and a `2`); a group the
+  pattern does not have stays as written; a group that took no part is empty. A fuzz target holds the output equal to MediaMTX's
+  replacement whenever no value needs encoding.
+- A name, a capture and a query are pasted in the characters they keep whole (`0-9 a-z A-Z _ - / .` for a path value; printable
+  ASCII but `#`, space and `\` for a query) and every other byte is `%XX`. A name matched by a pattern is a `ClientPathName`
+  and is pasted as it is; a configured name that holds a space, `:` or `@` is encoded, so `$MTX_PATH` can never add a
+  credential or a port to a source.
+- `$MTX_QUERY` is bounded to 1024 bytes before encoding, accepted **only after a `?`** of the template (a query component,
+  checked when the template is read, not when a client arrives), and its `#` is `%23`: the `#video=h264` option of a source
+  cannot come from a client (the test `?x=1#video=h264` expands to `%23`).
+- A template is at most 4096 bytes and so is its expansion; `Template::placeholder_in_authority` tells the table step (PC2)
+  which templates would let a client choose the host, the user or the port, to refuse them at load as the plan's 3.4 says;
+  `highest_group` tells it which templates name a group the pattern does not have.
+
+The remaining rules of 3.4 (`allowCaptureInHost` and its host list, refusal of a query in an `ffmpeg:` input) belong to the table that reads the file (PC2, PF2) and are not in this step. Why this is equal or better: everything
+MediaMTX's files do with `$G` and `$MTX_PATH` works; the three things it lets a client do (add an option through the query,
+choose the host, choose the port) are closed here.
 
 ## D141 - The `paths:` sections: MediaMTX's keys read with MediaMTX's rules, and where oxrtc says no or says it differently (N-PATHS-REGEX, PF1, 2026-12-14)
 
@@ -8980,3 +9227,40 @@ Opus).
 Changes if: HSPR1 shows MediaMTX or a packager reading an entry this table refuses (an HE-AAC with
 a program config element, an `hvc1` whose `hvcC` has no arrays and whose sets travel only in band), or
 HSFM3's clock measurement shows the edit list must be applied.
+
+## D143 - The HTTP client of an HLS source: three timeouts, a cap per kind of body, a jar, and credentials that stay home (HSEN1, 2026-12-14)
+
+What go2rtc 1.9.15 and MediaMTX 1.21.3 do, read in their sources (`refs/go2rtc/pkg/hls/reader.go`,
+`refs/mediamtx/internal/staticsources/hls/source.go`): go2rtc builds `http.Client{Timeout:
+core.ConnDialTimeout}` (5 s) and reads a playlist or a segment with `io.ReadAll`, no cap; MediaMTX hands
+gohlslib an `http.Client` whose `Timeout` is `readTimeout` (10 s). In Go that `Timeout` bounds the whole
+request, body included, so a segment that takes longer than 10 s (or 5 s) to download is cut however
+steadily it arrives, and a body with no cap is read until memory ends. Neither guards the URLs a playlist
+names (HSEN2) nor limits the cookies or connections a source may use; MediaMTX has a cookie jar, go2rtc
+none.
+
+oxrtc: `Client` (`crates/http-client/src/client.rs`) bounds a request three ways: the head within 10 s
+(`ClientOptions::header_timeout`), the silence between two chunks of the body by the source's `#timeout`
+(15 s by default), and the whole request by a deadline the caller sets (default by kind: playlist 20 s,
+key 10 s, init 30 s, segment 60 s; the engine will pass 4 times a segment's duration). A body that keeps
+arriving is never cut before its deadline, and one that goes quiet is cut at the silence, not at a
+whole-request guess. The byte cap is per kind (playlist 8 MiB, key 4 KiB, init 4 MiB, segment 64 MiB), and
+a `Content-Length` over it is refused before a byte is read. A range is answered by `206` (its
+`Content-Range` must start where the request did), or by a `200` that is sliced; the server is never read
+past the slice. Connections are held per origin (4), per source (8) and for the process (256, the future
+`sources.hls_max_connections`), from the first connect to the last byte of the body or its drop, and a
+connection whose body was not read to its end is closed, not reused.
+
+The jar is the strict reading of RFC 6265 (host and port bound, `Domain` ignored, `Secure` honoured both
+ways, at most 16 cookies of 4 KiB, a new cookie refused when the jar is full rather than pushing out one
+that is kept): MediaMTX's (Go's `cookiejar`) widens a cookie to subdomains, which a signed-URL CDN does not
+need and a hostile origin could use. Credentials, `#header=` values and cookies go to the origin of the
+source's own URL; a segment on another origin (a CDN) is fetched without them, which is the choice
+go2rtc's `http.Client` makes on a redirect only.
+
+Not measured here (HSPR1's origin and HSEN3's engine are the real-path proofs): the stand-in origins are
+hand-written HTTP/1.1 on 127.0.0.1:0. Measured: hyper bounds a response head loosely (16 KiB and 100 KiB
+accepted, 1 MiB refused) and at 100 headers, so a flood of 101 `Set-Cookie` lines is refused whole.
+
+Changes if: HSPR1 shows MediaMTX or a CDN needing a cookie across subdomains, or a packager whose
+segments take longer than 4 times their duration to download steadily.

@@ -59,7 +59,10 @@ pub use paths_keys::{
 pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
-pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
+pub use rtsp_client::{
+    DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
+    MAX_UDP_REORDER_MS, RTSP_CLIENT_TRANSPORTS, RtspClientSection,
+};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
@@ -370,6 +373,20 @@ pub struct WebRtcSection {
     /// or a vendor camera read over WebRTC); `None` is the engine's default
     /// (16).
     pub max_pull_sessions: Option<usize>,
+    /// `webrtc.pull_stun_timeout_ms` (oxrtc only): how long a pulled
+    /// session waits for a server-reflexive candidate before it sends its
+    /// offer regardless; `None` is the engine's default (5000, MediaMTX's
+    /// `whepSTUNGatherTimeout`). A source's `#stun_timeout=` overrides it.
+    pub pull_stun_timeout_ms: Option<u64>,
+    /// `webrtc.pull_handshake_timeout_ms` (oxrtc only): how long ICE and DTLS
+    /// of a pulled session may take once signalling is done; `None` is 10000
+    /// (MediaMTX's `whepHandshakeTimeout`). A source's `#handshake_timeout=`
+    /// overrides it.
+    pub pull_handshake_timeout_ms: Option<u64>,
+    /// `webrtc.pull_tracks_timeout_ms` (oxrtc only): how long a pulled session
+    /// waits for its tracks; `None` is 2000 (MediaMTX's
+    /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
+    pub pull_tracks_timeout_ms: Option<u64>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -410,6 +427,9 @@ impl Default for WebRtcSection {
             max_sessions: None,
             max_sessions_per_ip: None,
             max_pull_sessions: None,
+            pull_stun_timeout_ms: None,
+            pull_handshake_timeout_ms: None,
+            pull_tracks_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
