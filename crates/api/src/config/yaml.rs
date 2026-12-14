@@ -525,9 +525,14 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "app" => config.app = walker.app(value)?,
+            "paths" => config.paths.entries = super::paths::entries(value, &mut walker.warnings)?,
+            "pathDefaults" => {
+                config.paths.defaults = super::paths::partial(value, "pathDefaults", &mut walker.warnings)?
+            }
             other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }
     }
+    super::paths_rules::check(&config.paths)?;
     Ok((config, walker.warnings))
 }

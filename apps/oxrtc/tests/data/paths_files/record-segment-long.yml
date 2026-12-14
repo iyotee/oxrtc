@@ -1,0 +1,4 @@
+paths:
+  a:
+    recordSegmentDuration: 25h
+    recordDeleteAfter: 0s

@@ -1165,6 +1165,24 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
 
+## The path sections of the file (`crates/api/src/config/paths*.rs`, N-PATHS-REGEX PF1, D141)
+
+`paths:` and `pathDefaults:` are read by five files, none over 470 lines.
+`paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
+`Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
+the parser, the closest-key suggestion, the defaults and the documentation test
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `paths_value.rs` reads a value
+of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
+with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
+word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,
+each a `PathPartial` (the keys a file gave, a `Debug` that prints no secret),
+the name rules and `effective()`, the merge of defaults and entry that falls
+back to MediaMTX's default. `paths_rules.rs` is `path.go`'s `validate`, run on
+that merge so an entry valid alone is refused if the defaults break it, with
+MediaMTX's words. The corpus of 226 files and MediaMTX's verdict on each
+(`scripts/paths_files.py`) is the contract. Nothing here reaches a stream: PF2
+builds the table from it.
+
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
 `POST /api/reload`, SIGHUP on Unix (and the watcher of F22RL2, once it lands)
