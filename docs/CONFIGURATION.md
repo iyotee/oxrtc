@@ -491,8 +491,10 @@ The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/
 | `net` | the UDP and multicast listeners |
 | `rawfmt` | the raw byte formats read and written |
 | `record` | recording |
+| `rest` | the HTTPS client the vendor cloud sources send their REST calls through |
+| `diag` | the span profiler (F21) |
 | `rtmp` | RTMP |
-| `onvif` | WS-Discovery and ONVIF |
+| `onvif` | WS-Discovery and the ONVIF device client |
 | `tplink` | the Tapo and Vigi session layer |
 
 ```yaml
