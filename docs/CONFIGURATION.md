@@ -738,6 +738,27 @@ app:
   reload_min_interval_ms: 5000
 ```
 
+## `paths:` - MediaMTX's path sections
+
+MediaMTX 1.21.3's notation, read with its keys, units and refusals
+([PATHS.md](PATHS.md) lists every key with its type and default). `pathDefaults:`
+(a map of settings, not a key of its own in the table below) is what every entry
+starts from. This reads and checks the sections; the entries meet `streams:` in
+the next step of the work (PF2), so for now a `paths:` section changes nothing a
+client sees. go2rtc 1.9.15 has no such section.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `paths.<name>` | map | none | at most 1024 entries | one path: a plain name, a name that starts with `~` (a regular expression) or `all_others`; its keys are [PATHS.md](PATHS.md)'s. An empty entry is all defaults, a key given twice or not in the table is refused naming the closest one, and an error never holds a value |
+
+```yaml
+pathDefaults:
+  sourceOnDemand: yes
+paths:
+  cam1:
+    source: rtsp://camera.local/stream
+```
+
 ## `env:` - values for `${NAME}`
 
 go2rtc's section, read as it reads it: names and values that `${NAME}` finds

@@ -514,7 +514,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] PC4 Per-path settings in force on the stream: on-demand family, maxReaders, path hold, hot update. Full text: plan section PC4
   - [ ] PC5 Publisher paths: source publisher, overridePublisher, who may create a path (adopt the ingest seam, never write a second registry). Full text: plan section PC5
   - [ ] PC6 Path events, hooks environment and the runtime snapshot (seam for F23 hooks, F19 recording, F25 forwarding, F21 metrics, the API). Full text: plan section PC6
-  - [ ] PF1 Full text: plan section PF1
+  - [x] PF1 Reading `paths:` and `pathDefaults:` (stream pcfg, lane pathspcfg, done 2026-12-14, D141): every key of MediaMTX 1.21.3's `Path` struct (119 with oxrtc's four) in `crates/api/src/config/paths*.rs`, MediaMTX's defaults, units, deprecated keys and refusals, errors that never hold a value. Proven on 226 files run through `mediamtx --validate-conf` (`scripts/paths_files.py`, `apps/oxrtc/tests/paths_files.rs`): 220 same verdict, the 20 differences listed with their reason in the test; `docs/PATHS.md` (a test holds every key and default to the table), the `paths_config` fuzz target and its two proptest twins, limits each hit by a test. Not done: nothing is wired to the streams (PF2), the file is not written back (PF5: a section prints back equal there), and `PathTable` waits for PC2
   - [ ] PF2 Wiring: paths: and streams: meet; new keys; validate flag. Full text: plan section PF2
   - [ ] PF3 Full text: plan section PF3
   - [ ] PF4 Full text: plan section PF4

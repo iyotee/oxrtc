@@ -1,0 +1,4 @@
+paths:
+  a:
+    source: rtsp://h/x
+    srtPublishPassphrase: 0123456789

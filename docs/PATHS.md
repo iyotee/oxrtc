@@ -1,0 +1,285 @@
+# `paths:` and `pathDefaults:` - the keys of a path
+
+oxrtc reads the path sections of a MediaMTX 1.21.3 file with MediaMTX's keys,
+units and refusals: a `paths:` section copied from a `mediamtx.yml` is read as
+it is. This page lists every key. The section itself is in
+[CONFIGURATION.md](CONFIGURATION.md); the choices where oxrtc differs from
+MediaMTX are [decision D141](DECISIONS.md).
+
+```yaml
+pathDefaults:
+  sourceOnDemand: yes
+paths:
+  cam1:
+    source: rtsp://camera.local/stream
+  '~^cam(\d+)$':
+    source: rtsp://camera.local/$G1
+```
+
+`pathDefaults:` holds the settings every entry starts from; an entry holds
+only what it changes; an empty entry (`cam1:` with nothing after it) is all
+defaults (with `sourceOnDemand: yes` above, an entry with no source is refused, as MediaMTX refuses it: an on-demand pull of `publisher` is useless). This step reads and checks the sections; `paths:` entries meet the
+streams in the next step (PF2), so for now a path section changes nothing a
+client sees.
+
+## What a value looks like
+
+| Kind | Written as | Refused |
+|---|---|---|
+| yes/no | `yes`, `no`, `on`, `off`, `true`, `false`, in any case | `y`, `1`, `maybe`, a quoted word |
+| duration | a string in Go's units and a day unit: `10s`, `1d`, `90m`, `1h30m`, `1500ms` | a bare number, `1D` |
+| size | a number and a unit: `50M`, `3GB`, `1.5G` | a unit that does not exist, a size of 2^63 bytes or more |
+| integer | a YAML number | a quoted number |
+| string | a YAML string | a number or a boolean that is not quoted |
+
+A key given twice is refused. A key that is not in this page is refused, with
+the closest known key named (`unknown key 'maxReader' in paths.a - did you mean
+'maxReaders'?`). An error names the key and never its value: a `source` holds a
+password. A secret (a passphrase, a bearer token, the user name and password
+of a `source`) is printed as `<redacted>` by `Debug`, and the word `<redacted>`
+is refused as a value, so that a configuration read back from an API that
+hides its secrets cannot overwrite one with the word.
+
+## Names
+
+A name is made of letters, digits, `_`, `-`, `.` and `/` (MediaMTX's rule, in
+its words): no leading or trailing `/`, no `.` or `..` piece. A name that
+starts with `~` is a regular expression. `all` and `all_others` are the same
+entry, and so is `~^.*$`: giving two of them is refused. Limits, each hit by a
+test: 1024 entries, 32 forwards in a `forward:` list, 64 tracks in
+`alwaysAvailableTracks:`, 8 entries in `sources:`, a file of at most 1 MiB.
+
+## Checks across keys
+
+The parser makes the cross-key checks of MediaMTX's `validate`, with its words:
+`source: redirect` needs `sourceRedirect`, `sourceRedirect` is useless with any
+other source, `sourceOnDemand` is useless when the source is `publisher` and
+not compatible with `alwaysAvailable`, `recordPath` must contain `%path` and a
+time placeholder, `recordDeleteAfter` may not be lower than
+`recordSegmentDuration`, `source` and `sources` cannot be used together. They
+are read on the merge of `pathDefaults:` and the entry, so an entry that is
+valid alone is refused if the defaults make it invalid.
+
+## General
+
+The source of the stream and when it is pulled. Wired to the streams by PF2.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `source` | URL | `publisher` |  |
+| `sourceFingerprint` | string | (empty) |  |
+| `sourceOnDemand` | yes/no | `no` |  |
+| `sourceOnDemandStartTimeout` | duration | `10s` |  |
+| `sourceOnDemandCloseAfter` | duration | `10s` |  |
+| `maxReaders` | integer | `0` |  |
+| `srtReadPassphrase` | string (secret) | (empty) |  |
+| `fallback` | string | (empty) | deprecated, use `alwaysAvailable` |
+| `useAbsoluteTimestamp` | yes/no | `no` |  |
+
+## Always available
+
+A stream that answers readers with a track of its own while the source is down. Read and checked now; the behaviour belongs to F24.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `alwaysAvailable` | yes/no | `no` |  |
+| `alwaysAvailableTracks` | list of maps | `[]` |  |
+| `alwaysAvailableFile` | string | (empty) |  |
+| `alwaysAvailableRecorded` | yes/no | `yes` |  |
+
+## Forward
+
+Pushes of the stream to another server. Read and checked now; the behaviour belongs to F25.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `forward` | list of maps | `[]` |  |
+
+## Record
+
+Recording to disk and its retention. Read and checked now; the behaviour belongs to F19.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `record` | yes/no | `no` |  |
+| `playback` | yes/no | `no` | deprecated, no effect |
+| `recordPath` | string | `./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z` |  |
+| `recordFormat` | one of fmp4, mpegts | `fmp4` |  |
+| `recordPartDuration` | duration | `1s` |  |
+| `recordMaxPartSize` | size | `50M` |  |
+| `recordSegmentDuration` | duration | `1h` |  |
+| `recordDeleteAfter` | duration | `1d` |  |
+
+## Authentication
+
+The per-path credentials MediaMTX deprecated in favour of its authentication methods; read and kept (behaviour: F20).
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `publishUser` | string (secret) | (empty) |  |
+| `publishPass` | string (secret) | (empty) |  |
+| `publishIPs` | list of IPs or networks | `[]` |  |
+| `readUser` | string (secret) | (empty) |  |
+| `readPass` | string (secret) | (empty) |  |
+| `readIPs` | list of IPs or networks | `[]` |  |
+
+## Publisher
+
+What a publisher may do on the path. Read and checked now; the behaviour belongs to F10, F11, F13.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `overridePublisher` | yes/no | `yes` |  |
+| `disablePublisherOverride` | yes/no | `no` | deprecated, the opposite of `overridePublisher` |
+| `srtPublishPassphrase` | string (secret) | (empty) |  |
+| `rtspDemuxMpegts` | yes/no | `no` |  |
+
+## RTSP source
+
+Options of a `rtsp://` source. Read and checked now; the behaviour belongs to F13.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `rtspTransport` | one of udp, multicast, tcp, automatic | `automatic` |  |
+| `rtspAnyPort` | yes/no | `no` |  |
+| `sourceProtocol` | one of udp, multicast, tcp, automatic | `automatic` | deprecated, use `rtspTransport` |
+| `sourceAnyPortEnable` | yes/no | `no` | deprecated, use `rtspAnyPort` |
+| `rtspRangeType` | one of clock, npt, smpte | (empty) |  |
+| `rtspRangeStart` | string | (empty) |  |
+| `rtspScale` | string | (empty) |  |
+| `rtspUDPReadBufferSize` | integer, 0 or more | `0` | deprecated, no effect |
+| `rtspUDPSourcePortRange` | list of integers | `[32768, 60999]` |  |
+
+## MPEG-TS source
+
+Options of a `udp+mpegts://` source. Read and checked now; the behaviour belongs to F14.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `mpegtsUDPReadBufferSize` | integer, 0 or more | `0` | deprecated, no effect |
+
+## RTP source
+
+Options of a `udp+rtp://` source. Read and checked now; the behaviour belongs to F14.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `rtpSDP` | string | (empty) |  |
+| `rtpUDPReadBufferSize` | integer, 0 or more | `0` | deprecated, no effect |
+
+## MoQ source
+
+Options of a `moqt://` source. Read and checked now; the behaviour belongs to F36.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `moqTransport` | one of quic, webtransport | `quic` |  |
+
+## WHEP source
+
+Options of a `whep://` source. Read and checked now; the behaviour belongs to F29.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `whepBearerToken` | string (secret) | (empty) |  |
+| `whepSTUNGatherTimeout` | duration | `5s` |  |
+| `whepHandshakeTimeout` | duration | `10s` |  |
+| `whepTrackGatherTimeout` | duration | `2s` |  |
+
+## Redirect
+
+The target of `source: redirect`. Read and checked now; the behaviour belongs to F10.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `sourceRedirect` | string | (empty) |  |
+
+## Raspberry Pi camera
+
+Options of `source: rpiCamera`. Read and checked now; the behaviour belongs to F31.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `rpiCameraCamID` | integer, 0 or more | `0` |  |
+| `rpiCameraSecondary` | yes/no | `no` |  |
+| `rpiCameraWidth` | integer, 0 or more | `1920` |  |
+| `rpiCameraHeight` | integer, 0 or more | `1080` |  |
+| `rpiCameraHFlip` | yes/no | `no` |  |
+| `rpiCameraVFlip` | yes/no | `no` |  |
+| `rpiCameraBrightness` | number | `0` |  |
+| `rpiCameraContrast` | number | `1` |  |
+| `rpiCameraSaturation` | number | `1` |  |
+| `rpiCameraSharpness` | number | `1` |  |
+| `rpiCameraExposure` | string | `normal` |  |
+| `rpiCameraAWB` | string | `auto` |  |
+| `rpiCameraAWBGains` | list of numbers | `[0, 0]` |  |
+| `rpiCameraDenoise` | string | `off` |  |
+| `rpiCameraShutter` | integer, 0 or more | `0` |  |
+| `rpiCameraMetering` | string | `centre` |  |
+| `rpiCameraGain` | number | `0` |  |
+| `rpiCameraEV` | number | `0` |  |
+| `rpiCameraROI` | string | (empty) |  |
+| `rpiCameraHDR` | yes/no | `no` |  |
+| `rpiCameraTuningFile` | string | (empty) |  |
+| `rpiCameraMode` | string | (empty) |  |
+| `rpiCameraFPS` | number | `30` |  |
+| `rpiCameraAfMode` | string | `continuous` |  |
+| `rpiCameraAfRange` | string | `normal` |  |
+| `rpiCameraAfSpeed` | string | `normal` |  |
+| `rpiCameraLensPosition` | number | `0` |  |
+| `rpiCameraAfWindow` | string | (empty) |  |
+| `rpiCameraFlickerPeriod` | integer, 0 or more | `0` |  |
+| `rpiCameraTextOverlayEnable` | yes/no | `no` |  |
+| `rpiCameraTextOverlay` | string | `%Y-%m-%d %H:%M:%S - MediaMTX` |  |
+| `rpiCameraCodec` | string | `auto` |  |
+| `rpiCameraIDRPeriod` | integer, 0 or more | `60` |  |
+| `rpiCameraBitrate` | integer, 0 or more | `5000000` |  |
+| `rpiCameraProfile` | string | (empty) | deprecated, use `rpiCameraHardwareH264Profile` |
+| `rpiCameraLevel` | string | (empty) | deprecated, use `rpiCameraHardwareH264Level` |
+| `rpiCameraHardwareH264Profile` | string | (empty) | deprecated, use `rpiCameraH264Profile` |
+| `rpiCameraHardwareH264Level` | string | (empty) | deprecated, use `rpiCameraH264Level` |
+| `rpiCameraSoftwareH264Profile` | string | (empty) | deprecated, use `rpiCameraH264Profile` |
+| `rpiCameraSoftwareH264Level` | string | (empty) | deprecated, use `rpiCameraH264Level` |
+| `rpiCameraH264Profile` | string | `auto` |  |
+| `rpiCameraH264Level` | string | `4.1` |  |
+| `rpiCameraJPEGQuality` | integer, 0 or more | `0` | deprecated, use `rpiCameraMJPEGQuality` |
+| `rpiCameraMJPEGQuality` | integer, 0 or more | `60` |  |
+
+## Hooks
+
+Commands run on events of the path. Read and checked now; the behaviour belongs to F23, F17.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `runOnInit` | string | (empty) |  |
+| `runOnInitRestart` | yes/no | `no` |  |
+| `runOnDemand` | string | (empty) |  |
+| `runOnDemandRestart` | yes/no | `no` |  |
+| `runOnDemandStartTimeout` | duration | `10s` |  |
+| `runOnDemandCloseAfter` | duration | `10s` |  |
+| `runOnUnDemand` | string | (empty) |  |
+| `runOnAvailable` | string | (empty) |  |
+| `runOnAvailableRestart` | yes/no | `no` |  |
+| `runOnUnavailable` | string | (empty) |  |
+| `runOnReady` | string | (empty) | deprecated, use `runOnAvailable` |
+| `runOnReadyRestart` | yes/no | `no` | deprecated, use `runOnAvailableRestart` |
+| `runOnNotReady` | string | (empty) | deprecated, use `runOnUnavailable` |
+| `runOnOnline` | string | (empty) |  |
+| `runOnOnlineRestart` | yes/no | `no` |  |
+| `runOnOffline` | string | (empty) |  |
+| `runOnRead` | string | (empty) |  |
+| `runOnReadRestart` | yes/no | `no` |  |
+| `runOnUnread` | string | (empty) |  |
+| `runOnRecordSegmentCreate` | string | (empty) |  |
+| `runOnRecordSegmentComplete` | string | (empty) |  |
+
+## Oxrtc
+
+Keys MediaMTX does not have. Wired by PF2.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `sources` | string or list of strings | `[]` |  |
+| `allowCaptureInHost` | yes/no | `no` |  |
+| `captureHosts` | string or list of strings | `[]` |  |
+| `maxDynamic` | integer, 0 or more | `0` |  |

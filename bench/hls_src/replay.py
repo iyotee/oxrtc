@@ -11,6 +11,7 @@ server that reads it. A real origin's moves are switches here:
   freeze         (from, to): the playlist stops changing for that long while the origin lives
   on_end         what happens after the last segment: "stall" (the playlist stops), "endlist" (EXT-X-ENDLIST) or
                  "loop" (the origin restarts at sequence 0)
+  limit          only the first N segments exist (an origin that stops, to see what a reader does at the end)
   wallclock_pdt  EXT-X-PROGRAM-DATE-TIME tags become the real time of each segment, as a live origin writes them
 """
 
@@ -66,9 +67,13 @@ class Replay:
     freeze: tuple[float, float] | None = None
     on_end: str = "stall"
     wallclock_pdt: bool = False
+    limit: int | None = None  # only the first N segments exist: the origin runs dry after them
 
     def __post_init__(self) -> None:
         self.vods = {n: Vod.parse((self.root / n).read_text(encoding="utf-8")) for n in self.playlists}
+        if self.limit:
+            for vod in self.vods.values():
+                vod.entries, vod.durations = vod.entries[:self.limit], vod.durations[:self.limit]
         self.wall0 = time.time()
 
     @classmethod

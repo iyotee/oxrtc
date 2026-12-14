@@ -22,6 +22,10 @@ mod layers;
 mod log_section;
 mod origins;
 mod output_memory;
+mod paths;
+mod paths_keys;
+mod paths_rules;
+mod paths_value;
 mod permissions;
 mod publish;
 mod rtsp_client;
@@ -45,6 +49,14 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
 pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
+pub use paths::{
+    MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
+    check_path_name, effective as path_effective, name_kind,
+};
+pub use paths_keys::{
+    Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
+};
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
 pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
@@ -140,6 +152,8 @@ pub struct Config {
     pub log: LogSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
+    /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).
+    pub paths: PathsSection,
 }
 
 /// `api:`.
@@ -525,6 +539,7 @@ impl fmt::Debug for Config {
             .field("vendors", &self.vendors)
             .field("log", &self.log)
             .field("app", &self.app)
+            .field("paths", &self.paths)
             .finish()
     }
 }

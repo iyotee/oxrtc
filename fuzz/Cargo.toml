@@ -261,6 +261,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_config"
+path = "fuzz_targets/paths_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "reload_plan"
 path = "fuzz_targets/reload_plan.rs"
 test = false
