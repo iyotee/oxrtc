@@ -262,6 +262,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtsptoweb_forms"
+path = "fuzz_targets/rtsptoweb_forms.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "login_request"
 path = "fuzz_targets/login_request.rs"
 test = false
