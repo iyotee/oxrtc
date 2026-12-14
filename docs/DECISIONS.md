@@ -8426,3 +8426,61 @@ source is woken again before each run; `restart` sleeps the old run and wakes th
 starting go2rtc, the RTSP, WHEP and MP4 readers, the references on the same stand-in) belongs to the hooks half of HKC1.
 
 Changes if: the cap or the per-stream policy have to be per source, or a reload has to move a wait in progress.
+
+## D131 - The console's four layouts, one scrub for every sink, and a time that is a choice (F22LG2, 2026-12-14)
+
+F22LG2: `crates/logsink/src/{format,time,fuzzing}.rs`, `apps/oxrtc/src/logging/{style,layer}.rs`, `log.format` and `log.time` in
+`crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows; go2rtc with `log.format` set to each value and `log.time` to each of
+`UNIXMS`, `UNIXNANO`, an empty string, `RFC3339` and a word; MediaMTX with `logStructured` both ways; every listener switched off or
+on a port 0; the lines kept as `crates/logsink/fixtures/`):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Layouts | `log.format`: empty or `text` (the console writer, no colour when the output is not a terminal), `color` (always painted, a pipe too), `json` | `logStructured: no` (`2026/12/14 17:47:32 INF message`) or `yes` |
+| The JSON line | `{"level":"info","addr":"127.0.0.1:0","time":1797266868099,"message":"[rtsp] listen"}`: the level word in full, the fields flat in the order written (typed: numbers stay numbers), `time`, the module only as the message's `[rtsp]` prefix | `{"timestamp":"2026-12-14T17:47:44.9075261+01:00","level":"INF","message":"[path cam] created"}`: no fields (the message is formatted text), the level in three letters (`DEB` `INF` `WAR` `ERR`: no trace) |
+| Time | `log.time` is a number (`UNIXMS` `UNIXMICRO` `UNIXNANO`) or, for anything else, a Go layout handed to zerolog: `RFC3339` is not a layout, the output is the literal `RFC5559`, in text and in JSON; the text line shows `17:36:40.927` whatever number is chosen; an empty value shows no time | `2026/12/14 17:47:32` local in the text line, RFC 3339 with up to nine fraction digits and the offset in the structured line; no key |
+| Colours | time dark grey (90), `TRC` blue (34), `DBG` not painted, `INF` green (32), `WRN` yellow (33), `ERR` red (31), the message bold (1), each field name cyan (36) | time grey, level words by colour, only on a terminal |
+| A credential in a message | whatever the code wrote | whatever the code wrote |
+
+**Decision.**
+
+1. *The four layouts are four functions of one crate with no oxrtc crate in its graph*
+   (`logsink::format::{text,color,json,jsonl}`, and `render` choosing among them): so that the file sink, the syslog sink and the
+   journal sink of F22LG3 to F22LG5 write the very line the console does, and so that the fuzz target drives the code that ships.
+   Every one of them cuts and cleans as the text line always did (a control character, U+2028 and U+2029 become a space; a message
+   2 KiB, a value 256 bytes, 16 fields).
+2. *`json` is go2rtc's line key for key, with `module` added after `time`.* A collector filters on the module without parsing the
+   message's prefix, and removing `module` gives go2rtc's line exactly (a test compares the key sequence and the kinds against a
+   line go2rtc wrote). A field named `level`, `time`, `message` or `module` is written `field_<name>` where zerolog would write a
+   second key of the same name, and a name written twice keeps the first value, so no line has a key twice. Field values are
+   strings: oxrtc's events carry text (go2rtc's carry numbers as numbers); a collector that needs a number casts, and the day an
+   event is typed this layout does not change shape.
+3. *`jsonl` is MediaMTX's structured line, so that a pipeline written for it reads oxrtc's output unchanged.* `timestamp` as Go's
+   `RFC3339Nano` writes it (no trailing zeros, `Z` for UTC), `level` in three letters, the module in capitals as the message's prefix
+   (`[RTSP]`); oxrtc's fields, which MediaMTX has no place for, follow the message as `key=value`; its own trace level is `TRC`, a
+   word MediaMTX never writes. `log.time` does not apply: the key is `timestamp` and it is always RFC 3339.
+4. *`log.time` is a choice, and `RFC3339` means RFC 3339.* The three numbers are go2rtc's; `RFC3339` writes the real string with the
+   zone's offset where go2rtc writes `RFC5559`; an empty value is no time, as there. A Go layout is not read (a warning): oxrtc has
+   no Go reference-time parser, and a layout in a collector's configuration is where that belongs. Where go2rtc's text line ignores
+   the number chosen, oxrtc's shows it (the choice was made; showing the clock instead would hide it), and without the key the text
+   line is the clock it always was, which openIVR parses.
+5. *The empty `log.format` is colour on a terminal and plain text otherwise*: standard output is a terminal, `NO_COLOR` is unset and,
+   on Windows, `WT_SESSION` or `TERM` says its console takes ANSI. A named `color` is taken on a pipe too, as go2rtc's. The Windows
+   service writes to a file and never paints.
+6. *Every piece of an event goes through one scrub before any layout* (`layer::scrub`, the redaction `GET /api/log` applies): the
+   module, the message, each field's name and value. Until today only the ring was scrubbed again and the console trusted every
+   call site; one function now stands between an event and every sink, and F22LG3's file and F22LG4's syslog take it from
+   `render`. The scrub is a parameter of the pure crate (a function of text to text), so the crate stays free of oxrtc's.
+7. *The layout is one atomic, swapped by `LogApplier::apply` with the levels* (a reload changes it live; the drop notice of the
+   queue is written in the layout in force too). A format or a time the logger does not know is refused by a reload and warned
+   about by a start, as an unknown level is.
+
+**Measured here.** `cargo test -p oxrtc-logsink` (the layouts, the calendar, the fuzz harness and its two proptest twins, 256 cases
+each); `apps/oxrtc/tests/log_formats.rs` on the built binary: every line of `json` and `jsonl` read by a JSON parser, the keys and
+their order, `time` within 30 s of the wall clock, a credential in a stream's address in no line, a pipe getting plain text,
+`color` painting the `INF` word green, each `log.time` value, an unknown format said and the text line kept.
+
+Changes if: a collector needs typed numeric fields (the event then carries a typed value, `json` writes it unquoted), or a user
+brings a Go layout in `log.time` (a small parser for the layouts that matter: `15:04:05`, `2006-01-02T15:04:05Z07:00`).

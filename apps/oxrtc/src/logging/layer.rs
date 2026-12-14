@@ -1,13 +1,17 @@
-//! The console's line: go2rtc's `HH:MM:SS.mmm LVL [module] message
-//! key=value`, which openIVR parses (the level is the second word).
+//! The console's line: by default go2rtc's `HH:MM:SS.mmm LVL [module]
+//! message key=value`, which openIVR parses (the level is the second word);
+//! `log.format` and `log.time` ([`super::style`]) change its layout.
 //!
 //! The pure builders - one bounded line, no control character, a bounded
-//! value - are `oxrtc_logsink::line`; this file reads a tracing event and
-//! hands them what they need.
+//! value, a scrubbed secret, in four layouts - are `oxrtc_logsink::{line,
+//! format}`; this file reads a tracing event and hands them what they need.
 
+use std::borrow::Cow;
 use std::fmt;
+use std::sync::Arc;
 
 use oxrtc_logsink::Level;
+use oxrtc_logsink::format::{self, Event as LineEvent};
 use oxrtc_logsink::line::{self, MAX_FIELDS};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
@@ -17,6 +21,7 @@ use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
 
 use super::modules::named;
+use super::style::Style;
 
 /// An event's message and its other fields, in the order they were written.
 #[derive(Default)]
@@ -52,11 +57,31 @@ pub fn line(time: &str, level: Level, target: &str, message: &str, fields: &[(&s
     line::build(time, level, module, message, fields)
 }
 
-/// The event formatter.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Go2rtcFormat;
+/// What hides a camera's credentials in every piece of a line: the same
+/// redaction `GET /api/log` applies, so that no sink shows what another hides.
+pub fn scrub(text: &str) -> Cow<'_, str> {
+    Cow::Owned(oxrtc_core::spec::redact(text))
+}
 
-impl<S, N> FormatEvent<S, N> for Go2rtcFormat
+/// One event in the layout and the time in force, scrubbed, at `stamp`.
+pub fn render(
+    style: &Style,
+    stamp: oxrtc_logsink::time::Stamp,
+    level: Level,
+    target: &str,
+    message: &str,
+    fields: &[(&str, String)],
+) -> String {
+    let (module, message) = named(target, message);
+    let (layout, time) = style.get();
+    format::render(layout, time, stamp, &LineEvent { level, module, message, fields }, &scrub)
+}
+
+/// The event formatter: writes each event in the layout `style` names.
+#[derive(Debug, Clone, Default)]
+pub struct ConsoleFormat(pub Arc<Style>);
+
+impl<S, N> FormatEvent<S, N> for ConsoleFormat
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
     N: for<'a> FormatFields<'a> + 'static,
@@ -66,7 +91,14 @@ where
         let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let time = crate::clock::now();
-        writeln!(writer, "{}", line(&time, *metadata.level(), metadata.target(), &fields.message, &fields.rest))
+        let line = render(
+            &self.0,
+            crate::clock::instant(),
+            *metadata.level(),
+            metadata.target(),
+            &fields.message,
+            &fields.rest,
+        );
+        writeln!(writer, "{line}")
     }
 }

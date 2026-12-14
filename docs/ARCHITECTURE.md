@@ -164,8 +164,14 @@ steps; the core's emission waits for F21O1's bus (no second bus is built).
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
 character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
-sixteen fields at most) and the bounded, lossy queue to a writer thread
-(`queue`). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
+sixteen fields at most), the bounded, lossy queue to a writer thread
+(`queue`), the four layouts of a line (`format`: `text`, `color`, `json` and
+`jsonl`, every piece of an event handed to the caller's scrubber first, so no
+sink shows a credential another hides; F22LG2) and the time they show
+(`time`: an instant and its zone's offset as `HH:MM:SS.mmm`, an epoch number
+or RFC 3339, by calendar arithmetic with no time library; its `fuzzing`
+module holds the harness of the `log_line` target and an independent reader
+of the JSON layouts). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
 is THE module table (the names `log.<module>` takes, and the targets each
 one owns: `oxrtc_api::hls` is `hls`, `oxrtc_api::mp4` and `fmp4` are `mp4`,
 `oxrtc_api::mjpeg` is `mjpeg`, the rest of `oxrtc_api` is `api`; a test fails
@@ -173,7 +179,7 @@ when a workspace crate that depends on `tracing` has no module), `filter.rs`
 holds the levels and the one tracing layer that applies them to every sink at
 once (so the console, the file and the `GET /api/log` ring see what passes and
 nothing else), swapped whole through a reload handle by `LogHandle::apply` while
-the server runs, and `layer.rs` reads an event into a line.
+the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`).
 
 ## The core (`crates/core`)
 

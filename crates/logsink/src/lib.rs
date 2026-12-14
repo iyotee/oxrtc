@@ -9,9 +9,18 @@
 //! |---|---|
 //! | [`line`] | Bounds and the go2rtc-shaped text line (level, module, message, fields) |
 //! | [`queue`] | A bounded, lossy queue from a writer thread's caller to the thread itself |
+//! | [`time`] | An instant shown as `log.time` says: the clock, RFC 3339, an epoch number |
+//! | [`format`] | The four line layouts: `text`, `color`, `json`, `jsonl`, every secret scrubbed |
 #![forbid(unsafe_code)]
 
+pub mod format;
+/// The harness of the fuzz target `fuzz/fuzz_targets/log_line.rs` and its
+/// property tests.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod line;
 pub mod queue;
+pub mod time;
 
 pub use tracing_core::Level;
