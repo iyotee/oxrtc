@@ -83,6 +83,17 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
+codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
+and the device's clock; the typed Device, Media, Media2, Imaging, PTZ, Events
+and WS-Discovery messages in the steps that follow), with no dependency on the core, like `crates/mp4`. It is the one
+shared helper this gap adds: `crates/onvif-client` (the camera-facing
+`onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
+own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
+and never on one another, as the protocol crates depend on `crates/mpegts`
+and `crates/audio` ("ONVIF" below, once the gap's other streams land; D97 is
+pending the owner's answer to whether a further helper crate should share
+code between protocols this way at all, question 1 of the plan).
 `crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
 contract of a recording, with no I/O of its own and no dependency on the
 core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
