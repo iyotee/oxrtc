@@ -497,12 +497,23 @@ at most `MAX_IN_FLIGHT` (4) callers are admitted per device at a time, a
 later one told the device is busy rather than queued without bound. Exactly
 one redirect is ever followed: a same-host upgrade from `http` to `https`;
 a redirect to another host, or a second redirect of any kind, is refused as
-a hostile answer, not retried. The authentication ladder
-(`GetSystemDateAndTime`, WS-Security `PasswordDigest`, HTTP Digest/Basic,
-`PasswordText`) and service discovery (`GetServices`/`GetCapabilities`, the
-XAddr host-rewrite for a camera behind NAT) are not in this crate yet: they
-need the typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not
-landed (`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+a hostile answer, not retried. `Reply` carries the status, the
+`WWW-Authenticate` challenges and the body of an answer whatever its status
+(`SoapTransport::send`; `post` is the thin wrapper that maps a status to a
+`SourceError`). `httpauth.rs` is the HTTP layer of the authentication ladder:
+`HttpAuth` answers a `401` with HTTP Digest (MD5, SHA-256) or Basic through
+`http-auth` (Digest preferred when both are offered), keeps the answered
+challenge so the next request carries its `Authorization` without a `401`
+round trip, answers a stale nonce once from the new challenge, and turns a
+challenge answered and refused again into `SourceError::Auth` after exactly
+one retry; a `401` with no challenge, or with one nobody here speaks, is
+handed back for the ladder's WS-Security step. `Credentials` prints
+redacted. `xaddr.rs` is the host rule for the addresses a camera announces
+(D107). The rest of the ladder (`GetSystemDateAndTime`, WS-Security
+`PasswordDigest`, `PasswordText`) and service discovery
+(`GetServices`/`GetCapabilities`) are not in this crate yet: they need the
+typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not landed
+(`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
 this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
 protocol crate, even where the connection glue duplicates a few lines of
 theirs.

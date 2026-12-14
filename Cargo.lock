@@ -1801,13 +1801,18 @@ dependencies = [
 name = "oxrtc-onvif-client"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "http",
+ "http-auth",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "proptest",
+ "sha2 0.10.9",
  "tokio",
  "url",
 ]
