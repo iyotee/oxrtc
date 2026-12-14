@@ -215,6 +215,16 @@ jobs:
 
       - run: cargo test --workspace --no-fail-fast --locked
 
+      # The profile encoder read by the tools people use (F21D1): `go tool
+      # pprof` (on the runner image) and an independent protobuf decoder
+      # (protobuf from pip, in a venv: the system Python is externally managed).
+      - name: The pprof readers (Linux)
+        if: ${{ runner.os == 'Linux' && !matrix.container }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pprof-venv"
+          "$RUNNER_TEMP/pprof-venv/bin/pip" install --quiet protobuf
+          PATH="$RUNNER_TEMP/pprof-venv/bin:$PATH" OXRTC_REQUIRE_PPROF_TOOLS=1 cargo test -p oxrtc-diag --test pprof_readers --locked -- --ignored
+
   # The release script's own tests (archives, checksums, notices, the ELF
   # checks of a cross-built binary) and its contracts with release.yml and
   # deny.toml: standard library only, no Rust build.
