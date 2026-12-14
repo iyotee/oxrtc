@@ -172,6 +172,7 @@ impl MemoryBudget {
     /// holds anything drops what it holds and resumes at its next keyframe.
     /// Called with no queue's lock held.
     pub(crate) fn make_room(&self, incoming: usize) {
+        let _profiled = crate::prof_span!("memory_make_room");
         let incoming = u64::try_from(incoming).unwrap_or(u64::MAX);
         let mut skipped = 0u64;
         while self.held.load(Ordering::Relaxed).saturating_add(incoming) > self.total.load(Ordering::Relaxed) {

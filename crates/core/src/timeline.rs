@@ -170,6 +170,7 @@ impl Timelines {
     /// The time on the timeline of a frame of `track` with the source
     /// timestamp `pts`, received at `received`. Never negative.
     pub(crate) fn map(&mut self, track: usize, pts: i64, received: Instant, epoch: Instant) -> i64 {
+        let _profiled = crate::prof_span!("timeline_map");
         let Some(clock) = self.tracks.get_mut(track) else { return pts.max(0) };
         let anchor = match clock.anchor {
             Some(anchor) if !clock.jumped(pts, received) => anchor,
