@@ -376,9 +376,7 @@ fn listed(rows: &[(&str, &str)]) -> Outcome {
 #[test]
 fn oxrtc_substitutes_as_go2rtc_does_and_differs_only_where_it_says_so() {
     let Some(binary) = std::env::var_os("OXRTC_GO2RTC").map(PathBuf::from).filter(|p| p.is_file()) else {
-        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "OXRTC_GO2RTC not found: a skip is a failure here");
-        eprintln!("SKIP: OXRTC_GO2RTC not found");
-        return;
+        return common::skip("OXRTC_GO2RTC not found");
     };
     let mut told = Vec::new();
     for case in cases() {
