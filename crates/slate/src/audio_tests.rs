@@ -25,6 +25,9 @@ fn every_supported() -> Vec<TrackInfo> {
         track(Codec::Opus, 48_000, 2),
     ];
     all.push(aac_track(4, 2));
+    let mut mpa = track(Codec::MpegAudio, 90_000, 2);
+    mpa.params = CodecParams::MpegAudio { layer: 3, mpeg2: false, sample_rate: 44_100 };
+    all.push(mpa);
     all
 }
 

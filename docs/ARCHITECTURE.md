@@ -154,7 +154,7 @@ The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/te
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since
 %elapsed %time %cause`, bounded to 256 bytes), `font.rs` (an original 7 x 9 bitmap font), `canvas.rs` (a bounded
 4:2:0 BT.709 picture, the text laid out centred in up to 4 lines) and `audio.rs` (silence of every sound codec a slate
-carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, one shared frame per track at the codec's natural cadence). The
+carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 H.264, JPEG and file generators and the `GapRun` that wraps them follow in the same crate (F24 G2 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the

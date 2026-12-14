@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio;
+mod audio_mpeg;
 pub mod canvas;
 pub mod font;
 pub mod template;

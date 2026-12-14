@@ -18,7 +18,9 @@
 //! | Opus | the three bytes of a CELT silence frame, fullband 20 ms (`F8 FF FE` mono, `FC FF FE` stereo), written by hand from RFC 6716 sections 3.1 and 4.3.2 (the silence flag of the CELT frame is set): no libopus | exactly 0 |
 //! | AAC-LC | a `raw_data_block` of channel elements with no spectral data, written from ISO/IEC 14496-3 sections 4.4.2.1 and 4.4.2.7 for every channel configuration 1 to 7, then `ID_END` | exactly 0 |
 //!
-//! Not made, and said so by [`supports`]: MPEG audio (layers I to III), AC-3,
+//! | MPEG audio layers II and III | a frame header and zeros (`audio_mpeg.rs`, ISO/IEC 11172-3 and 13818-3) | exactly 0 |
+//!
+//! Not made, and said so by [`supports`]: MPEG audio layer I, AC-3,
 //! E-AC-3, FLAC, G.726 and the pass-through names. A slot whose sound is one
 //! of them gets no sound on its slate (the picture alone), or the nearest
 //! codec that is made, by the maker's own rule (`GapMaker::supports`).
@@ -28,6 +30,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use oxrtc_core::aac::{AacConfigError, AudioConfig};
 use oxrtc_core::{Codec, CodecParams, MediaKind, TrackInfo};
+
+use crate::audio_mpeg;
 
 /// Lowest sample rate a PCM or G.711 slate is made at.
 pub const MIN_RATE: u32 = 8_000;
@@ -78,7 +82,15 @@ pub enum SilenceError {
 pub fn supports(codec: Codec) -> bool {
     matches!(
         codec,
-        Codec::Pcma | Codec::Pcmu | Codec::L16 | Codec::L8 | Codec::L24 | Codec::G722 | Codec::Opus | Codec::Aac
+        Codec::Pcma
+            | Codec::Pcmu
+            | Codec::L16
+            | Codec::L8
+            | Codec::L24
+            | Codec::G722
+            | Codec::Opus
+            | Codec::Aac
+            | Codec::MpegAudio
     )
 }
 
@@ -129,6 +141,7 @@ impl Silence {
             Codec::G722 => g722(track)?,
             Codec::Opus => opus(track)?,
             Codec::Aac => aac(track)?,
+            Codec::MpegAudio => mpeg(track)?,
             other => return Err(SilenceError::Unsupported(other.as_str())),
         };
         Ok(Self {
@@ -243,6 +256,19 @@ fn opus(track: &TrackInfo) -> Result<Plan, SilenceError> {
         channels => return Err(SilenceError::Channels { codec: "opus", channels }),
     };
     Ok(Plan { frame: Bytes::from(vec![toc, 0xFF, 0xFE]), samples: 960, rate: 48_000, ticks: 960 })
+}
+
+fn mpeg(track: &TrackInfo) -> Result<Plan, SilenceError> {
+    let CodecParams::MpegAudio { layer, mpeg2, sample_rate } = track.params else {
+        return Err(SilenceError::Unsupported("mpa without its layer and sample rate"));
+    };
+    if track.clock_rate != audio_mpeg::CLOCK_RATE {
+        return Err(SilenceError::Clock { codec: "mpa", clock_rate: track.clock_rate });
+    }
+    let made = audio_mpeg::frame(layer, mpeg2, sample_rate, track.channels)
+        .ok_or(SilenceError::Unsupported("mpa of this layer, rate or channel count"))?;
+    let ticks = made.samples * u64::from(audio_mpeg::CLOCK_RATE) / u64::from(sample_rate);
+    Ok(Plan { frame: made.bytes, samples: made.samples, rate: u64::from(sample_rate), ticks })
 }
 
 fn aac(track: &TrackInfo) -> Result<Plan, SilenceError> {

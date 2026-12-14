@@ -184,3 +184,41 @@ async fn aac_decodes_to_silence_for_every_channel_configuration_and_rate_index()
         }
     }
 }
+
+#[tokio::test]
+async fn mpeg_audio_layers_two_and_three_decode_to_silence() {
+    if tools::ffmpeg().is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // (layer, MPEG-2 flag, rate, channels)
+    let cases = [
+        (3u8, false, 44_100u32, 2u16),
+        (3, false, 48_000, 1),
+        (3, false, 32_000, 2),
+        (2, false, 44_100, 2),
+        (2, false, 48_000, 1),
+        (3, true, 22_050, 1),
+        (3, true, 24_000, 2),
+        (3, true, 16_000, 2),
+        (2, true, 22_050, 2),
+        (3, true, 11_025, 1),
+        (3, true, 8_000, 1),
+    ];
+    for (layer, mpeg2, rate, channels) in cases {
+        let mut track = TrackInfo::audio(Codec::MpegAudio, 90_000, channels);
+        track.params = CodecParams::MpegAudio { layer, mpeg2, sample_rate: rate };
+        let (silence, out) = frames(&track);
+        let path = raw(dir.path(), "in.mp3", &out);
+        let decoded = decode(dir.path(), &["-f", "mp3"], &path, "s16le").await;
+        let per_frame = if layer == 3 && mpeg2 { 576 } else { 1152 } * usize::from(channels);
+        let expected = out.len() * per_frame;
+        let label =
+            format!("layer {layer} mpeg2 {mpeg2} {rate} Hz {channels} ch: {} of {expected}", decoded.samples.len());
+        assert!(decoded.samples.len().abs_diff(expected) <= 2 * per_frame, "{label}");
+        assert!(!decoded.samples.is_empty(), "{label}");
+        assert_eq!(decoded.loudest(), 0, "{label}");
+        // The frames' durations follow the RTP clock the slate announces.
+        assert_eq!(silence.track().clock_rate, 90_000);
+    }
+}

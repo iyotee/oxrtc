@@ -8580,11 +8580,16 @@ second and Opus 3-byte frames at 50 a second, written by a goroutine per track; 
 - **Cadence.** The sound's natural frame (20 ms, 1024 samples), not ten buffers a second as MediaMTX writes; a frame
   is built once and shared, so a track costs a reference count per frame. `poll` skips ahead after a pause of more than
   a second instead of bursting.
-- **Not made** (`audio::supports`): MPEG audio, AC-3, E-AC-3, FLAC, G.726 and the pass-through names; the maker's
+- **MPEG audio layers II and III** (`audio_mpeg.rs`): a frame header and zeros (a layer III frame with zero side
+  information has no granule data, a layer II frame with zero bit allocations no sub-band samples), 128 kbit/s (64 for
+  the low sampling frequencies), the padding bit 0 so every frame is the same bytes; MPEG-1, MPEG-2 and MPEG-2.5 rates,
+  mono and stereo, on the 90 kHz clock of RFC 2250. FFmpeg decodes each of 11 combinations to exactly 0.
+- **Not made** (`audio::supports`): MPEG audio layer I, AC-3, E-AC-3, FLAC (each frame carries its own number and CRCs, so
+  no frame can be shared), G.726 and the pass-through names; the maker's
   fallback (`GapMaker::supports`) gives such a slate no sound or the nearest made codec. Each needs a frame writer
   (an AC-3 syncframe has CRCs and a bit allocation; FLAC a frame header per rate) and a test against FFmpeg first.
 
 Proven on the real path (`crates/slate/tests/audio_ffmpeg.rs`, FFmpeg 8.0.1, `-xerror`): G.711 A-law and mu-law, L8,
-L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; Opus mono and stereo and AAC at all 13 sampling indices
+L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II and III; Opus mono and stereo and AAC at all 13 sampling indices
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
