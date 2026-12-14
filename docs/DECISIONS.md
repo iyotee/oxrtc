@@ -8078,3 +8078,35 @@ own browser context, because a refusal on one path must not cancel the others.
 
 Changes if: a reference release names the missing codecs (go2rtc's `GetKind`, MediaMTX's HLS muxer), or MediaMTX adds an
 E-AC-3 format: the rows above are re-measured by `python bench/mpeg/matrix.py` and `docs.py --update` in one command.
+
+## D127 - Web hooks, one catalogue of events, and no command hooks (F23 HKA1, 2026-12-14)
+
+**What MediaMTX 1.21.3 does** (read from `internal/hooks/*.go`, `conf/path.go` 352-372 and 1000-1030, `core/path.go`, and measured on the
+binary: PLAN-F23-HOOKS section 2.1). Thirteen hook keys (`runOnInit`, `runOnDemand`, `runOnUnDemand`, `runOnAvailable`,
+`runOnUnavailable`, `runOnOnline`, `runOnOffline`, `runOnRead`, `runOnUnread`, `runOnConnect`, `runOnDisconnect`,
+`runOnRecordSegmentCreate`, `runOnRecordSegmentComplete`; `runOnReady` and `runOnNotReady` are deprecated spellings). Every value is a
+command: split with shell quoting, run as one process per event with the event in `MTX_*` environment variables (the query is
+`url.QueryEscape`d, raw and credential-bearing), no timeout, no retry (a `*Restart` flag restarts a failing command after 5 s),
+no limit on processes (a viewer that opens ten HLS sessions a second starts ten a second). The control API can set every
+`runOn*` key: whoever holds the API runs commands on the host. A hook exists for nothing outside streams, readers, connections
+and recording: no source failure, no authentication failure, no configuration change. HLS, WebRTC and MoQ fire no connection hook.
+
+**What go2rtc 1.9.15 does.** No hook at all. `echo:`, `expr:` and `exec:` are source schemes, not notifications.
+
+**What oxrtc does.** A hook is a web request, configured in the file only (the API cannot change it), and the catalogue is
+`crates/hooks/src/kind.rs`: 37 names (`docs/HOOKS.md`), a name never renamed, only added. All thirteen of MediaMTX's hooks have an
+event; 24 events (source failure and recovery, publishers, authentication, limits, recording errors, configuration, two-way audio,
+ONVIF, a caller's own `external.<name>`) have none there. Each event has a 32-hex id from the operating system's random source,
+stable across retries, a per-process `seq` and a boot id; `data` is capped at 16 KiB and says when it was cut; `data` holds
+no credential (MediaMTX's raw query is not passed). `crates/hooks/src/mediamtx.rs` is the table of MediaMTX's hooks, their
+variables and their type strings, so a migration and a template engine read one source. No command is run, split or logged
+beyond its first word: command hooks are not built (the owner's rule: no shell).
+
+**Why this is the same or better.** Every MediaMTX hook has an event with at least its information (reader type, source type,
+connection type in MediaMTX's own spelling); a web request needs no process, so the cost of a burst is a queued request with
+bounds (HKA3), not a fork; and a receiver gets what a command cannot give it: an idempotency key, a signature (Standard
+Webhooks, HKA3) and a retry. Not done here and why: the delivery, the `hooks:` section and the wiring are HKA2 to HKA4; the core's
+emission waits for F21O1's bus, and no second bus is built.
+
+Changes if: the owner allows command hooks (then they are a separate, allow-listed kind and the catalogue is unchanged), or MediaMTX
+adds a hook key (the table in `mediamtx.rs` and the count in `docs/HOOKS.md` are tested to agree).
