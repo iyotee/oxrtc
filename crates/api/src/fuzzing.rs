@@ -351,6 +351,9 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
         let mut tree = change.clone();
         crate::config_file::merge(&mut tree, change);
     }
+    if let Ok((config, _)) = &parsed {
+        slates_hold_their_bounds(&config.always_available)?;
+    }
     for (name, sources) in PATCHED {
         let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();
         for set in [Some(sources.as_slice()), None] {
@@ -368,6 +371,23 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
                 _ => {}
             }
         }
+    }
+    Ok(())
+}
+
+/// F24P1: whatever `always_available:` parsed to makes, for every stream it
+/// lists, a slate that passes the contract's own bounds (`GapConfig::check`).
+/// A section that names a file or an image is not loaded here: a fuzz target
+/// reads nothing from the disk.
+fn slates_hold_their_bounds(section: &crate::config::AlwaysSection) -> Result<(), String> {
+    if !section.read_paths().is_empty() {
+        return Ok(());
+    }
+    let loaded = section.load().map_err(|e| format!("a section with no file did not load: {e}"))?;
+    for entry in &section.entries {
+        let crate::config::Selector::Name(name) = &entry.selector else { continue };
+        let Some(config) = loaded.gap_config(name) else { return Err(format!("{name} is listed and has no slate")) };
+        config.check().map_err(|e| format!("{name}: a parsed section broke the contract's bounds: {e}"))?;
     }
     Ok(())
 }

@@ -210,6 +210,12 @@ the server runs, and `layer.rs` reads an event into a line.
   keeps a running slate; the driver's `set_tracks` is held and its sound kept (4 MiB, 2 s), and its first video
   keyframe (first frame without video; first frame with `Item::Discontinuity` after 3 s) ends the slate and tells
   the source's tracks. The slot's triggers and the application's maker come with F24A2 and F24G.
+  The file's section is `crates/api/src/config/always.rs` (F24P1; the value parsers are in `always_keys.rs`):
+  `AlwaysSection` (the section's keys as defaults, one `AlwaysEntry` per `streams` selector, an entry's keys over
+  them, `tracks`/`file`/`image` replaced as one unit), `AlwaysSection::load` (reads each named file once, size
+  checked before the read, an error naming the key) and `LoadedAlways::gap_config(name)`, which gives a stream
+  its `GapConfig`. The paths `file` and `image` are part of what `PATCH /api/config` may not change
+  (`config_file.rs`, `read_paths`).
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different

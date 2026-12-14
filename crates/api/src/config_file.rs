@@ -6,7 +6,7 @@
 //! text this server's own parser takes, that still authenticates the API and
 //! that keeps the keys deciding what the API may do and what runs
 //! (`api.allow_*`, `api.allow_unauthenticated`, `api.origin`,
-//! `api.frame_ancestors`, `rtsp.local_auth`, the whole `ffmpeg:` section) as they are in the file. It is written to a
+//! `api.frame_ancestors`, `rtsp.local_auth`, the whole `ffmpeg:` section, the `file` and `image` paths of `always_available:`) as they are in the file. It is written to a
 //! temporary file beside it, with its permissions, then renamed over it. The
 //! running server does not change: `POST /api/restart` reads it again.
 
@@ -35,6 +35,7 @@ fn protected(config: &Config) -> impl PartialEq + '_ {
         &config.api.frame_ancestors,
         config.rtsp.local_auth,
         &config.ffmpeg,
+        config.always_available.read_paths(),
     )
 }
 
@@ -290,7 +291,7 @@ fn check(current: &str, new: &str) -> Result<(), Fail> {
         return Err(text(
             StatusCode::FORBIDDEN,
             "the API cannot change api.allow_*, api.allow_unauthenticated, api.origin, api.frame_ancestors, \
-             rtsp.local_auth or the ffmpeg section: edit the file by hand",
+             rtsp.local_auth, the ffmpeg section or the file and image of always_available: edit the file by hand",
         ));
     }
     Ok(())
@@ -321,6 +322,26 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F24P1: the paths `always_available` reads at load are for the operator, never for the API.
+    #[test]
+    fn a_write_cannot_move_the_file_or_image_a_slate_reads() {
+        let with = |slate: &str| format!("api:\n  token: t\nalways_available:\n{slate}");
+        let before = with("  streams:\n    g:\n      image: /a/still.png\n");
+        let refused = |new: &str| check(&before, new).err().map(|e| (e.status(), e.message().to_owned()));
+        assert!(refused(&with("  streams:\n    g:\n      image: /b/other.png\n")).is_some(), "image moved");
+        assert!(refused(&with("  streams:\n    g:\n      file: /a/still.mp4\n")).is_some(), "file added");
+        assert!(refused(&with("  streams:\n    g:\n")).is_some(), "image removed");
+        assert!(refused(&with("  image: /b/still.png\n  streams:\n    g:\n      image: /a/still.png\n")).is_some());
+        let (status, message) = refused(&with("  streams:\n    g:\n      image: /b/x.png\n")).unwrap_or_default();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(message.contains("always_available"), "{message}");
+        // What does not read a file stays writable.
+        assert!(check(&before, &with("  hold: true\n  streams:\n    g:\n      image: /a/still.png\n    h:\n")).is_ok());
+        assert!(check(&before, &with("  text: BACK SOON\n  streams:\n    g:\n      image: /a/still.png\n")).is_ok());
+        let none = with("  streams: g\n");
+        assert!(check(&none, &with("  streams: [g, h]\n  after_ms: 100\n")).is_ok());
+    }
 
     #[test]
     fn go2rtcs_merge() {

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+mod always;
+mod always_keys;
 mod app;
 mod check;
 mod edge;
@@ -29,6 +31,9 @@ mod transports;
 mod vendors;
 mod yaml;
 
+pub use always::{
+    ALWAYS_KEYS, AlwaysEntry, AlwaysOptions, AlwaysSection, LoadedAlways, MAX_ENTRIES as MAX_ALWAYS_ENTRIES, Selector,
+};
 pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
@@ -124,6 +129,8 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
+    pub always_available: AlwaysSection,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
@@ -515,6 +522,7 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("always_available", &self.always_available)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
             .field("vendors", &self.vendors)
