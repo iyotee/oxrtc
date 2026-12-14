@@ -1,6 +1,6 @@
 [package]
 name = "oxrtc-hass"
-description = "Home Assistant for oxrtc: the readers of Home Assistant's own files (.storage) and the camera adapters that turn a config entry into an oxrtc source (HASIMP1). No network in this part: pure functions over bytes."
+description = "Home Assistant sources for oxrtc: the hass: scheme - the WebSocket API client (auth, command multiplexing, camera listing and capabilities), one shared connection per instance, and the stand-in server the proofs run against."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,21 +8,34 @@ rust-version.workspace = true
 repository.workspace = true
 
 [features]
-# The harness of the `hass_storage` and `hass_entries` fuzz targets (`fuzz/`).
-# Never enabled by a build of the server.
+# Exposes the `fuzzing` harness to the cargo-fuzz target in `fuzz/`. Never
+# enabled by a build of the server.
 fuzzing = []
+# A Home Assistant in Rust (`oxrtc_hass::fake`, `examples/fake_ha.rs`): a real
+# WebSocket server for the proofs and the bench. Never in a release build of
+# the server.
+fake = ["dep:tokio-tungstenite", "dep:futures-util"]
 
 [dependencies]
 oxrtc-core.workspace = true
+oxrtc-net.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-# Typed records out of Home Assistant's JSON files. `raw_value` is a feature of
-# the crate already in the graph: it hands each record over as its own byte
-# range, so a record's size is known before it is parsed.
-serde = { version = "1", features = ["derive"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+tokio-util = { workspace = true }
 serde_json = { version = "1", features = ["raw_value"] }
+# Typed records out of Home Assistant's JSON files (HASIMP1, `files/`): `raw_value`
+# hands each record over as its own byte range, so its size is known before it
+# is parsed. Both crates are already in the graph.
+serde = { version = "1", features = ["derive"] }
+# The stand-in's server side of the WebSocket (the engine oxrtc-net's client
+# and the API crate's route already use).
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"], optional = true }
+futures-util = { workspace = true, features = ["sink"], optional = true }
 
 [dev-dependencies]
+oxrtc-hass = { path = ".", features = ["fake"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "sync"] }
 proptest.workspace = true
 
 [lints]

@@ -1651,9 +1651,12 @@ name = "oxrtc-hass"
 version = "0.3.0"
 dependencies = [
  "oxrtc-core",
+ "oxrtc-net",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -1700,6 +1703,7 @@ dependencies = [
 name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
+ "futures-util",
  "if-addrs",
  "rustls",
  "rustls-native-certs",
@@ -1707,6 +1711,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
 ]
 

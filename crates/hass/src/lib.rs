@@ -1,24 +1,43 @@
-//! Home Assistant for oxrtc.
+//! Home Assistant for oxrtc (N-HASS, stream hasapi): the `hass:` source's
+//! client of Home Assistant's WebSocket API. A protocol crate: it depends on
+//! `oxrtc-core` and `oxrtc-net` and on no other protocol crate.
 //!
-//! This is the crate of the `hass:` source (N-HASS). What is here today is its
-//! file side (HASIMP1): [`files`] reads Home Assistant's own `.storage` files
-//! and turns every camera config entry into a [`files::Candidate`] - a source
-//! oxrtc can read straight away, a camera only the live API can serve, or one
-//! that cannot be served at all, each with the reason. No network is touched:
-//! every reader is a function over bytes, so it is fuzzed and tested without a
-//! Home Assistant.
+//! | Module | What it holds |
+//! |---|---|
+//! | [`spec`] | The three spellings of a `hass:` source and their fragments, every refusal named |
+//! | [`settings`] | The bounds and the trust a client runs with (what `hass:` in the configuration becomes) |
+//! | [`error`] | [`HassError`], and how each failure maps to a `SourceError` class |
+//! | [`files`] | Home Assistant's own `.storage` files and the camera adapters (HASIMP1): bytes in, [`files::Candidate`]s out, no network |
+//! | [`ws`] | Home Assistant's framing (`conn`) and the command multiplexer (`mux`) over `oxrtc_net::ws` |
+//! | [`api`] | Typed calls: ping, `camera/capabilities`, the camera listing, unsubscribe |
+//! | [`pool`] | One shared connection per instance, reference counted, closed 30 s after its last user |
+//! | [`driver`] | The registered `hass` scheme: its factory and its driver |
+//! | `fake` | A Home Assistant in Rust behind the `fake` feature, for the proofs; never in a server build |
 //!
-//! Secrets (a `stream_source` with a password, a stored login) are held in
-//! [`oxrtc_core::spec::SourceSpec`], whose `Debug` and `Display` are
-//! redacted; the one place that hands the text out is
-//! [`oxrtc_core::spec::SourceSpec::expose`], which a reviewer can grep.
+//! The wire facts come from Home Assistant 2026.11.3's own source
+//! (`components/websocket_api`) and from reading go2rtc 1.9.15's
+//! `pkg/hass`, never from copying code.
 #![forbid(unsafe_code)]
 
+pub mod api;
+pub mod driver;
+pub mod error;
+/// A Home Assistant in Rust, for the proofs (`fake` feature).
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 pub mod files;
+pub mod pool;
+pub mod settings;
+pub mod spec;
+pub mod ws;
 
-/// The harness of the `hass_storage` and `hass_entries` fuzz targets.
+/// The harnesses of the `hass_storage` and `hass_entries` fuzz targets.
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
 
 #[cfg(test)]
 mod fuzzing_tests;
+
+pub use error::HassError;
+pub use settings::Settings;
+pub use spec::HassSpec;
