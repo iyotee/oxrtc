@@ -119,6 +119,15 @@ socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
 only; the span sites (`prof_span!`) live in the core and the protocol crates,
 which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
 
+`crates/metrics` (`oxrtc-metrics`, F21O2, D121 and D122) writes `/metrics`:
+families and series under a cap, Prometheus text 0.0.4 and OpenMetrics 1.0.0,
+MediaMTX 1.21.3's families name for name, the `type=` and per-session filters,
+and the cache that lets concurrent scrapes share one render. It depends on no
+other crate of oxrtc (the observatory's `MetricSink` and `SessionRecord` of
+F21O1 reach it through the binary's adapter, F21O3), on `tokio`'s `sync` only
+and on `flate2` with its pure-Rust backend; no socket, no `unsafe` ("Metrics
+exposition" below).
+
 `crates/tplink` (`oxrtc-tplink`, F28 tpl1) is a ninth: the Tapo and Vigi
 session layer (Digest, the Key-Exchange header's AES-128-CBC key and IV, a
 bounded multipart-with-headers reader for the device's parts), on `oxrtc-core`
@@ -961,6 +970,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `control_v1/authz.rs` | the one seam every v1 route (and, later, `/v3`, `/metrics` and the profiler) asks permission through: `Action` and `allow`, today the `api.allow_*` keys, F20's to replace; `pace`, the rate of the routes that end something |
 | `control_v1/page.rs`, `rate.rs` | `Page`: `page` from 0 and `per_page` 1 to 1,000, refused by parameter name and never by value (fuzz target `control_query`); `Kicks`: 30 a second per address, 4,096 addresses |
 | `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
+| `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
 feed and the response's slot: hyper drops it when a write to the client
@@ -1124,6 +1134,74 @@ Basic with a page that goes there when the prompt is cancelled); a page's own re
 browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
+
+## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
+
+`POST /api/reload`, SIGHUP on Unix (and the watcher of F22RL2, once it lands)
+ask one task - `reload::serve`, one per running `App`, started by
+`supervisor.rs` next to the server and ended before it - to read the
+configuration again. The API side is `crates/api/src/reload_routes.rs`: a
+`ReloadHandle` holding the sending end of a channel of one, a one-at-a-time
+flag (`409`), the time the last reload started (`429` with `Retry-After`
+inside `app.reload_min_interval_ms`) and the ring of the last 16 reports
+that `GET /api/reload` answers from; the engine never reaches back into the
+API crate's state, and the API crate never sees the engine's types - the
+report (`ReloadReport`) is the whole interface.
+
+| File | What it holds |
+|---|---|
+| `reload/mod.rs` | the contract: `Component`, `Prepared`, `Change`, `Applied`, `Refusal`, `Trigger` |
+| `reload/engine.rs` | `Engine::run`: load and validate the candidate, diff by key path, ask each component, report |
+| `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
+| `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
+| `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
+| `reload/serve.rs` | the task: the channel, SIGHUP, the log line, the report ring |
+
+**The candidate** is read by `config::load_layers_tree` (every `-c` piece merged as a
+start merges them, with the merged tree kept beside the typed `Config`), then
+checked as a start checks it: `Auth::from_config` and `check::check_config` (the
+listen addresses, the certificates, the transport this build does not do yet -
+the function `--check` already ran, now shared). A candidate that fails any of it
+changes nothing and is reported under the component `load`.
+
+**The unit of change is the key path** in the merged tree, never the typed
+`Config`: a mapping key is a dotted step, a list is one leaf. The engine keeps
+the tree of the last candidate accepted (what the next is diffed against to find
+who is asked), the tree the process started with (what an unclaimed key is
+compared with, so that it stays "pending restart" in every report until the
+file says what the server started with again) and, per component, the
+`Config` it last committed against.
+
+### Contracts for other lanes
+
+A part of the server that can take a change live implements `Component` and is
+registered in `supervisor.rs` (`engine.register(Box::new(..))`):
+
+- `prefixes()` lists the key paths it answers for (`&["streams"]`,
+  `&["log.level"]`): a changed path equal to one, or under one at a `.`, is
+  its own. The first registered component to claim a path has it alone; a path
+  nobody claims is pending restart, never ignored and never half applied. A
+  section a lane adds needs no code in the engine, only its component's
+  prefixes.
+- `prepare(&Change)` validates and builds; it has no visible effect, it is cheap
+  when nothing moved for it, and it is safe to call again with the same
+  candidate. `Change.old` is the configuration the component last committed
+  against (the file's side of the delta - never the running state), `Change.new`
+  the candidate, `Change.keys` the changed paths under its prefixes (its prefixes
+  themselves on a retry). `Err` keeps the component exactly as it was.
+- `Prepared::commit` makes it visible and cannot fail as a whole. A part
+  refused (a stream no driver takes) is returned in `Applied.refused` with its
+  key and a reason, the rest takes effect, and `Applied.baseline` says what the
+  component is now at when that is short of the candidate (a refused stream
+  stays at its old entry). A component whose last prepare or commit was
+  refused is asked again at the next reload whether or not the file changed.
+- Idempotence is the component's: `Hub::upsert` with the sources a stream already
+  has changes nothing, which is why the API writing the file and then a reload
+  reading it does not flicker; F10's publish diff and F19's recording manager
+  register against this the same way.
+
+Errors reach the report through `oxrtc_core::spec::redact`; a report names key
+paths and never a value.
 
 ## The web interface (`crates/api/src/web.rs`, `crates/api/src/web/`, M5 F8)
 
@@ -2199,3 +2277,38 @@ a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 a log in a file (`logging/file.rs`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
+
+## Metrics exposition (`crates/metrics`, F21O2, D121, D122)
+
+The crate has no idea what a session is. A collector hands a `Builder` a
+metric name, a help text, a type, up to eight labels and a value; the builder
+checks the names (`[a-zA-Z_:][a-zA-Z0-9_:]*`, labels without `:` or a `__`
+prefix), cuts every label value at 256 bytes and replaces its control
+characters, refuses a repeated label set, keeps at most `max_series` series
+(20,000 by default, 200,000 at most; the ones past it are dropped in the order
+they came and counted) and never fails: what it refused is two numbers,
+`oxrtc_metrics_series_dropped` and `oxrtc_metrics_series_rejected`
+(`Builder::account_for_losses`). `render` writes the finished `Page`:
+
+| | Prometheus 0.0.4 | OpenMetrics 1.0.0 |
+|---|---|---|
+| Chosen by | the default, and any `Accept` that does not prefer the other | `Accept: application/openmetrics-text` with a `q` above `text/plain`'s (what Prometheus sends) |
+| Counter | `# TYPE x_total counter`, sample `x_total` | `# TYPE x counter`, samples `x_total` and `x_created`; a "counter" whose name has no `_total` is `unknown` |
+| MediaMTX's names | `gauge` or `counter` by field | `unknown` (MediaMTX writes them untyped) |
+| Section comments | kept (`# Paths`, `# The remoteAddr label is deprecated.`) | dropped (OpenMetrics has no free comment) |
+| End | the last line | `# EOF` |
+
+`compat/` writes MediaMTX's page from an `Input` (paths, forward destinations,
+and one `Record` per session or connection of a section) through a table
+(`compat/table.rs`: for each section its prefix, title, labels, the rows as a
+suffix, a float or integer, a gauge or counter, and the deprecated rows as
+aliases of another suffix): a lane that gives oxrtc a kind of session adds
+rows, not code. `query.rs` reads `type=` and the thirteen filters
+(`path=`, `rtsp_session=`, `hls_muxer=`...) as Go reads a query string; a
+filter written for a section shows that section only, as MediaMTX does.
+`cache.rs` is `Scraper`: an async mutex around the build, a page kept
+`metrics.cache_ms` for a format and query, 16 pages at most, gzip made once
+(`gzip.rs`) for a page of at least 512 bytes. `negotiate.rs` reads `Accept` and
+`Accept-Encoding`. The fuzz targets are `metrics_render` and `metrics_query`
+(harnesses in `fuzzing.rs`). The endpoint, its configuration keys and its
+credential are F21O3's.

@@ -104,6 +104,26 @@ impl LogHandle {
     /// that has no entry, `log.<module>` for those that do. An unknown level
     /// or module is said in the log and returned, never a failure.
     pub fn apply(&self, section: &LogSection) -> Vec<String> {
+        self.applier().apply(section)
+    }
+
+    /// A handle that applies `log:` from elsewhere (the reload engine's
+    /// `log` component keeps one for the life of the server).
+    pub fn applier(&self) -> LogApplier {
+        LogApplier { reload: self.reload.clone() }
+    }
+}
+
+/// What changes the installed logger's levels: [`LogHandle::apply`] on its
+/// own, cloneable and `'static`.
+#[derive(Clone)]
+pub struct LogApplier {
+    reload: reload::Handle<ModuleFilter, Registry>,
+}
+
+impl LogApplier {
+    /// Applies `log:`; what [`check`] says is said in the log and returned.
+    pub fn apply(&self, section: &LogSection) -> Vec<String> {
         let (levels, said) = Levels::from_section(section);
         let most_verbose = levels.most_verbose();
         if let Err(error) = self.reload.reload(ModuleFilter::new(levels)) {
@@ -115,6 +135,13 @@ impl LogHandle {
         }
         said
     }
+}
+
+/// What `section` has that [`LogHandle::apply`] would only warn about (an
+/// unknown level or module), without applying anything: a reload refuses
+/// such a file where a start warns and goes on.
+pub fn check(section: &LogSection) -> Vec<String> {
+    Levels::from_section(section).1
 }
 
 /// Installs the logger at `info` (until [`LogHandle::apply`]). Fails if a

@@ -83,7 +83,7 @@ const MAX_GRACE_MS: u64 = 3_600_000;
 
 /// An idle grace in milliseconds, from 0 (stopped with its last consumer) to
 /// an hour, or `None` for an empty value (the default).
-fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
+pub(super) fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
     let expected = || invalid(path, &format!("a whole number from 0 to {MAX_GRACE_MS}"));
     match value {
         Value::Null => Ok(None),
@@ -449,6 +449,16 @@ impl Walker {
         Ok(sources)
     }
 
+    fn app(&mut self, value: &Value) -> Result<super::AppSection, ConfigError> {
+        let mut app = super::AppSection::default();
+        for (key, value) in self.entries(mapping(value, "app")?, "app") {
+            if !super::app::key(&mut app, key, value, &format!("app.{key}"))? {
+                self.warn_unknown("app.", key);
+            }
+        }
+        Ok(app)
+    }
+
     fn vendors(&mut self, value: &Value) -> Result<super::VendorsSection, ConfigError> {
         let mut vendors = super::VendorsSection::default();
         for (name, value) in self.entries(mapping(value, "vendors")?, "vendors") {
@@ -496,6 +506,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "sources" => config.sources = walker.sources(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
+            "app" => config.app = walker.app(value)?,
             other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }

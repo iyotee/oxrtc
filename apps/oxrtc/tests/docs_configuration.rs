@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
             if section == "log"
@@ -183,7 +183,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 12, "{sections:?}");
+    assert_eq!(sections.len(), 13, "{sections:?}");
 }
 
 #[test]
@@ -234,6 +234,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_config_write", s(&allow.config_write)),
         ("api.allow_restart", s(&allow.restart)),
         ("api.allow_exit", s(&allow.exit)),
+        ("api.allow_reload", s(&allow.reload)),
+        ("api.allow_hooks_test", s(&allow.hooks_test)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
         ("publish.max_per_stream", s(&limits.push.max_per_stream)),
@@ -296,6 +298,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
+        ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
     ])
 }
 

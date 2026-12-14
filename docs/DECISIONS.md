@@ -7621,6 +7621,53 @@ Changes if: oxrtc's own ingest answers a complete offer differently from the ref
 page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
 (WHIPW4).
 
+## D109 - Reload: per component, file to file, a bad file changes nothing, an unclaimed key waits for a restart (2026-12-14)
+
+F22 RL1: `POST /api/reload` and SIGHUP read the configuration again and apply what changed. What the references do, from the
+plan of this gap (`PLAN-F22-CONFIG.md`, the probes of its planner on the two binaries, not run again here; the proof of
+RL6 measures them again on the bench): go2rtc 1.9.15 reads its file once; its only "reload" is `POST /api/restart`, which
+replaces the process with `syscall.Exec` (unsupported on Windows, where the call does nothing) and drops every reader.
+MediaMTX 1.21.3 watches its file and, on a change, `applyConf` keeps a path when `pathConfCanBeUpdated` and recreates it
+otherwise - and any change to the log level, the API, the metrics or the path manager's inputs recreates every path (a log
+level changed, every reader of every path dropped, measured); a file that does not parse makes it exit.
+
+**Chosen.**
+
+- **The unit of change is the key path** in the merged tree (`config::key_paths`), never the typed `Config`: a section
+  another lane adds needs no code in the engine. A list is one leaf; a key that holds a dot is quoted (`streams."cam.1"`),
+  so two leaves never share a path (the fuzz target `reload_plan` holds the diff to "applying the changed paths to the old
+  leaves gives the new ones" and every changed path to exactly one group).
+- **A component per part of the server** (`Component`/`Prepared`): it claims paths by prefix, validates and builds in
+  `prepare` with no visible effect, makes it visible in `commit`. A refusal of the whole (`prepare` fails) keeps the
+  component as it was; a refusal of a part (one stream no driver takes) is reported with its key and the rest takes effect;
+  either way the component is asked again at the next reload, because what it last committed against did not move to the
+  candidate. Where MediaMTX closes everything that might care, oxrtc touches the keys that changed and nothing else.
+- **`streams:` is file to file**, never running to file: the delta is between the file this component last committed
+  against and the candidate, and an unchanged entry is not even handed to `Hub::upsert` (which is itself a no-op for the
+  same sources). A stream the API added and the file never held is therefore never touched, and one the API replaced is
+  put back only when the file's own entry moves. `PUT /api/streams` and a reload are the same `Hub::upsert`: one source of
+  truth, the stream's consumers go on.
+- **A bad file changes nothing**: the candidate is read as a start reads it (`load_layers_tree`, `Auth::from_config`,
+  `check::check_config` - the listen addresses, the certificates, the transport this build does not do - one function shared
+  with `--check`), and one that fails is a report with `failed: [load]` while the server goes on exactly as it was.
+  MediaMTX exits on the same file; go2rtc never reads it again. A running camera gateway that dies on a typo in a save is
+  worse than one that says no.
+- **An unclaimed key is "pending restart"**, in every report until the file says again what the server started with (the
+  comparison is against the tree the process started with, not the last reload, so the second save of the same bad edit does
+  not make it disappear), never half applied and never silently ignored. Every key but `streams.*` and `log.level` is
+  unclaimed today; `F22RL3` to `F22RL5` and the sweep `F22RL7` claim the rest by registering components.
+- **`log.level` is the first live key**, refused when the logger does not know the level (a start warns and uses `info`; a
+  reload that silently picks another level is worse than one that keeps the running level and names why).
+- **The report names key paths and never a value**, and passes every error through `redact`; the last 16 are kept
+  (`GET /api/reload`, `?history`). `POST /api/reload` is off by default (`api.allow_reload`, D48's rule), one at a time (`409`)
+  and at most one per `app.reload_min_interval_ms` (`429` with `Retry-After`; default 1000, read at start); SIGHUP is the
+  operator's own hand and shares the task but not the interval.
+- **`?check`** runs everything but the commit and keeps nothing: not the tree, not the file stamps, not a retry.
+
+Changes if: the registry (`F22KY1`) lands and classifies keys itself (the components then register against its classes
+instead of prefixes); the watcher (`F22RL2`) needs the interval to coalesce its bursts differently; a component needs to
+veto another's commit (none does today: each owns a disjoint set of paths).
+
 ## D100 - The log: one module table, a level per module, applied by one tracing layer (2026-12-14)
 
 F22LG1: `apps/oxrtc/src/logging/` (was `logging.rs`, `log_writer.rs`,
@@ -7867,6 +7914,56 @@ port, and the oxrtc rows compare against each reference on the reference's own t
 Changes if: a go2rtc release pulls over loopback (the LAN address then becomes a choice, not a
 need), or oxrtc's candidate admission (WP3) refuses a LAN candidate named by a loopback signalling
 address, which would make the bench's set-up the one that fails first.
+
+## D121 - The metrics page: MediaMTX's names kept, oxrtc's own in an `oxrtc_` namespace, two text formats, nothing written raw (2026-12-14)
+
+F21 O2: `crates/metrics`. The endpoint and its keys are F21O3.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, loopback, FFmpeg as publisher and as RTSP, RTMP, SRT and HLS reader; the pages are in `crates/metrics/tests/fixtures/mediamtx-1.21.3/`, recorded by `record_mediamtx.py`):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| A metrics route | none: `GET /metrics` is `404` (the one reading is `/api/streams`) | `GET /metrics` on its own listener (`metricsAddress`, off unless `metrics: yes`) |
+| Page, no session | - | 4,277 bytes, 8 sections written because their servers are on (HLS sessions and muxers, RTSP connections and sessions, RTMP, SRT, WebRTC, MoQ; RTSPS and RTMPS absent: their servers are off) |
+| Page, 1 publisher and 4 readers | - | 17,000 bytes, 175 lines, 123 distinct families |
+| Declared | - | nothing: no `# HELP`, no `# TYPE` (`promtool check metrics`: "no help text" on all 123 families) |
+| Format and encoding | - | `Content-Type: text/plain; charset=utf-8`, chunked, never compressed (also to a client sending `Accept-Encoding: gzip`), no OpenMetrics whatever `Accept` says |
+| Label values | - | written raw (`tags()` in `metrics.go` joins them with no escaping); labels are camelCase (`readerType`, `remoteAddr`: 113 `promtool` style warnings), 86 counters without `_total` |
+| A family with no item | - | one sample with no label and value 0 (`hls_sessions 0`) so a dashboard shows 0 and not "no data" |
+| Sections written | - | per server that is on; `type=<section>` and a filter (`path=`, `rtsp_session=<id>`, `hls_muxer=<path>`...) narrow the page; an unknown `type` answers an empty page |
+
+**Chosen.**
+
+1. *MediaMTX's names, unchanged, under `metrics.compat`.* Every family, label key and section comment of 1.21.3 (`paths`, `paths_readers{name,readerType,state}`, `rtsp_sessions_inbound_rtp_packets_jitter{id,path,remoteAddr,state}`, `srt_conns_ms_rtt`, `forward_dests{id,path,pos,protocol,state,type}`...), the deprecated duplicates, the zero rows and the filters, from a table (`compat/table.rs`: a lane that gives oxrtc a kind of session adds rows). Proven by reading each recorded page back into an input and rendering it again: the samples are equal line for line, on 16 pages; the names and label keys of the filtered pages are equal when the input is the full page.
+2. *oxrtc's own numbers in `oxrtc_`*, Prometheus style (`_total`, `_seconds`, `_bytes`), with `# HELP` and `# TYPE`; `process_*` with the client libraries' names (F21O4). MediaMTX's names stay as MediaMTX wrote them, so a board written for it works, and a person who wants clean names reads the `oxrtc_` ones.
+3. *Two formats.* Prometheus text 0.0.4 by default; OpenMetrics 1.0.0 when `Accept` prefers it by `q` (Prometheus does: `application/openmetrics-text;q=0.6` against `text/plain;q=0.3`), with `_total`/`_created` and `# EOF`. Any other `Accept`, a wrong one included, is answered in 0.0.4: a scrape that fails on a header is a gap in a graph. MediaMTX's names are `unknown` under OpenMetrics (it never typed them) and `gauge` or `counter` by field under 0.0.4.
+4. *Nothing is written raw.* A label value is cut at 256 bytes, its control characters become U+FFFD and its backslash, quote and line feed are escaped; a name outside the grammar, a repeated label set, a ninth label or a negative counter is refused and counted (`oxrtc_metrics_series_rejected`). A stream, a user agent or a query is chosen by whoever connects (THREAT_MODEL).
+5. *The page is complete or counted.* Series past `metrics.max_series` are dropped in the order collected and counted (`oxrtc_metrics_series_dropped`), so a page never silently loses a series.
+
+Verified by readers that are not ours: `prometheus_client`'s text and OpenMetrics parsers (strict) read the compat page (123 families, 154 samples) and the own page in both formats; `promtool` 3.17.0 `check metrics` finds nothing on oxrtc's own families and, on the compat page, only the style warnings the kept names deserve: 113 camelCase labels and 7 abbreviated units (the same ones it finds on MediaMTX's page, which also gets 123 "no help text") and, because oxrtc declares what MediaMTX leaves untyped, 86 counters without `_total` (the price of the declared type under 0.0.4: a name that must stay as MediaMTX wrote it cannot also take the suffix; under OpenMetrics they are `unknown` and the lint does not apply).
+
+Differences from MediaMTX, all on purpose: families are written together (MediaMTX interleaves them per item, which a typed page cannot do); a filter that matches nothing writes no title comments (the samples are the same: none); under OpenMetrics the section comments are dropped (the format has no free comment); floats are written shortest-first and in exponent form beyond 1e15 or under 1e-6, where Go writes a long decimal.
+
+Why this is the same or better: a MediaMTX dashboard reads oxrtc's page unchanged (same names, same label keys, the zero rows that keep a panel at 0), and the page is typed, documented, escaped, bounded and negotiable where MediaMTX's is none of those.
+
+Changes if: a MediaMTX release renames a family (the fixtures are the 1.21.3 page; `compat/table.rs` is the one place to follow it), or Prometheus stops accepting 0.0.4.
+
+## D122 - The scrape's cost: one render at a time, shared for `cache_ms`, gzip once, `flate2` with the pure-Rust backend (2026-12-14)
+
+F21 O2: `crates/metrics/src/cache.rs` and `gzip.rs`.
+
+Measured. MediaMTX walks every session and writes a new page for every request (no cache, no limit on scrapers, never compressed). go2rtc has no such route. Release build, this PC, a page of 5,000 RTSP sessions, 500 SRT connections and 1,000 paths in MediaMTX's families (`crates/metrics/tests/scale.rs`): 149,500 series, 21.3 MB; built in 274 ms, written in 52 ms; gzip 4.29 MB (5.0x) in 530 ms. (The page that matters, 2 to 5 viewers, is 10 to 20 KB: the scale is a stress.)
+
+**Chosen.**
+
+1. *One render at a time* (an async mutex around the build: a waiting scrape parks, it holds no thread) and *the page made within `metrics.cache_ms` (250 by default, 60 s at most) is handed to whoever asks for the same format and query*; 16 pages at most. Sixteen scrapes at once cost one walk (`sixteen_concurrent_scrapes_share_one_render`). With `cache_ms` 0 the renders still run one at a time.
+2. *gzip, made once per page* and only for a page of 512 bytes or more that it makes smaller, taken by a client that sends `Accept-Encoding: gzip` with a `q` above 0. At the scale above it saves 17 MB of 21; at the size a person runs it saves nothing worth the CPU, so the endpoint's key `metrics.gzip` (F21O3) says whether it is offered.
+3. *One new dependency*: `flate2` 1.1 with `default-features = false, features = ["rust_backend"]` (the `miniz_oxide` encoder; adds `miniz_oxide`, `adler2`, `crc32fast` and `simd-adler32`; MIT or Apache-2.0 and Zlib, `cargo deny check licenses bans sources` clean; no C, no `unsafe` of ours). The alternative, writing a deflate encoder, is more code for a worse ratio; the alternative of offering no compression leaves a 4,500-session page 5 times larger than needed on a link.
+4. *A warning once a minute* when a page was full (`the metrics page is full`), never one per scrape.
+
+Why this is the same or better: MediaMTX's cost grows with the scrapers, oxrtc's with the sessions; a Prometheus, a Grafana panel and a person holding F5 cost one walk.
+
+Changes if: a gzip made on the request thread is seen to stall other work (the first caller pays: the endpoint will call `Rendered::gzip` from a blocking thread, F21O3), or the page of a real installation grows past a few hundred KB.
 
 ## D116 - VP8, VP9 and AV1 on the references: what go2rtc 1.9.15 and MediaMTX 1.21.3 do, and what oxrtc must do beyond them (2026-12-14)
 

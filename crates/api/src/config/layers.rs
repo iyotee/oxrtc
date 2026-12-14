@@ -189,8 +189,35 @@ fn of_source(number: usize, layer: &Layer, error: ConfigError) -> ConfigError {
 /// the missing file is the error: a start from no configuration at all would
 /// only complain of a credential, and the path is what the operator needs.
 pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
+    let loaded = load_layers_tree(layers)?;
+    for warning in loaded.warnings {
+        tracing::warn!("config: {warning}");
+    }
+    Ok(loaded.config)
+}
+
+/// What the pieces make together, read once: the typed configuration, the
+/// merged tree it was read from (what a reload compares by key path,
+/// `F22RL1`) and the warnings the parser gave - not logged, the caller says
+/// them where it reports.
+#[derive(Debug, Clone)]
+pub struct LoadedTree {
+    /// The configuration, as the parser read it.
+    pub config: Config,
+    /// The merged document.
+    pub tree: Value,
+    /// Unknown keys and the like, as [`parse`] words them.
+    pub warnings: Vec<String>,
+}
+
+/// [`load_layers`], without logging, and with the merged tree. One file is
+/// read as it is (its errors name its own lines).
+pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     if let [Layer::File(path)] = layers {
-        return super::load(path);
+        let text = read_text(path)?;
+        let tree = tree_of(&text)?;
+        let (config, warnings) = parse(&text)?;
+        return Ok(LoadedTree { config, tree, warnings });
     }
     if layers.len() > MAX_LAYERS {
         return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
@@ -216,10 +243,7 @@ pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
     }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
-    for warning in warnings {
-        tracing::warn!("config: {warning}");
-    }
-    Ok(config)
+    Ok(LoadedTree { config, tree, warnings })
 }
 
 #[cfg(test)]

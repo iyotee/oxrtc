@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false},
   "log": true,
   "web_ui": true,
   "session": false
@@ -170,6 +170,52 @@ ran. `501` where the binary takes no command.
 **`api.allow_exit`**. `?code=N`, 0 to 125 (`400 Code must be in the range
 [0, 125]` otherwise). `200 OK`, then the server stops as on a signal and the
 process ends with `N`.
+
+### `POST /api/reload`
+
+**`api.allow_reload`** (`403` otherwise; `501` where the binary wired no
+reload task). The configuration is read again (every `-c` piece) and what
+changed is applied per component, without stopping anything a change does not
+touch ([CONFIGURATION.md](CONFIGURATION.md#reloading) says which keys apply
+and which wait for a restart). `?check`: everything runs but nothing commits.
+The candidate is read and validated first, as a start validates it: one that
+cannot be parsed, that would leave the API unusable or that a start would
+refuse changes nothing, and the report says so (`ok: false`, `failed` names
+`load`). `200 application/json`, the report, awaited up to 30 s:
+
+```json
+{
+  "at": 1764600000000,
+  "trigger": "api",
+  "check": false,
+  "ok": true,
+  "elapsed_ms": 4,
+  "applied": ["streams.garden"],
+  "pending_restart": ["api.listen"],
+  "failed": [],
+  "warnings": [],
+  "sources": [{"path": "/etc/oxrtc/oxrtc.yaml", "changed": true}]
+}
+```
+
+`trigger` is `"api"` or `"signal"` (SIGHUP on Unix; the reload it starts is
+kept for `GET /api/reload` like any other). `applied` and `pending_restart`
+are key paths, never a value: `pending_restart` is every key the file says
+differently from what the server started with and that nothing applies live.
+`failed` names the component (`streams`, `log`, or `load`), its keys and a
+redacted reason; a refused part is retried at the next reload regardless.
+`ok` is `false` while `failed` is not empty, and the others still took
+effect. One reload at a time (`409` for a second while one runs) and at most
+one per `app.reload_min_interval_ms` (`429` with `Retry-After` otherwise).
+go2rtc has no such route (its "restart" replaces the process, unsupported on
+Windows); MediaMTX's hot reload recreates every path on almost any change.
+
+### `GET /api/reload`
+
+**`api.allow_reload`**. The most recent report above, or `null` before the
+first reload ran; `?history` answers the kept ones (the last 16), oldest
+first. Never starts a reload. `GET /api` carries the most recent one as
+`reload` where the API lets a client reload.
 
 ### `POST /api/login`
 
@@ -630,6 +676,65 @@ Every bound the API and the hub enforce, `name`, `value` and, for those the
 server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
+
+## Hooks
+
+oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook
+engine of F23: what each endpoint of the `hooks:` section has sent, what it
+could not, and a way to try one. The same credential (loopback included),
+cross-site guard and 10 s deadline as the rest of the API; plain-text
+failures as go2rtc's routes; JSON in `snake_case` with `Cache-Control:
+no-store`. An endpoint's URL is a secret in its path (Slack, Discord, ntfy
+and Telegram carry a token there), so every answer shows it as scheme, host
+and port with `/...` for the rest, never the path, the query or the user
+information; a receiver's answer is shown cleaned, 1 KiB at most; no header
+value or signing secret is ever in an answer. A server with no `hooks:`
+section answers `GET /api/hooks` with `"enabled": false` and the others `501
+hooks are not enabled`. An unknown endpoint is `404 endpoint not found`
+(never the name asked for), a name over 256 bytes or with a control character
+`400`.
+
+### `GET /api/hooks`
+
+`{"enabled", "endpoints": [...], "totals": {...}}`. Per endpoint: `name`,
+`url` (redacted as above), `events`, `streams`, `state` (`ok`, or `suspect`
+once it has failed five times in a row and is tried one request at a time),
+`queue_depth`, `outcomes` and `drops` (counts by the engine's words: a drop
+is `full`, `expired`, `shutdown`, `rate` or `flushed`), `last_success_ms` and
+`last_failure_ms` (Unix milliseconds), `last_status`, `last_error_class` (a
+class such as `timeout`, never the receiver's words), `latency_p50_ms` and
+`latency_p99_ms`. `totals`: `events`, `queued`, `in_flight`, `outcomes`,
+`drops`.
+
+### `GET /api/hooks/deliveries`
+
+The engine's ring of deliveries, newest first: `id` (the event id, the same
+on each retry), `endpoint`, `event`, `stream`, `seq`, `time_ms`, `attempts`,
+`outcome`, `status`, `error_class`, `latency_ms`, `excerpt`. `?endpoint=`
+keeps one endpoint's, `?limit=` is **1 to 200** (default 50; `400` outside
+it, never cut).
+
+### `GET /api/hooks/catalog`
+
+Every kind of event: `name`, `mediamtx` (the `runOn*` hook it replaces, or
+null), `variables` (what a template may read), `fired_by`, and `fired`,
+which is `false` while nothing in this build emits it (its lane has not
+landed): such an event can be listed in a rule and works the day it is.
+
+### `POST /api/hooks/test`
+
+**`api.allow_hooks_test`** (default `false`; `403` otherwise). `?endpoint=`
+(required, a configured one: `400` without, `404` unknown), `?event=` (an
+event of the catalogue, `400` otherwise) and `?stream=`. Sends one synthetic
+event, with `data.test: true`, to that endpoint only, and answers `{"id",
+"outcome", "status", "error_class", "latency_ms"}`: a receiver that refuses
+is a `200` saying so. At most one a second and 8 under way, in all (`429`).
+
+### `POST /api/hooks/flush`
+
+**`api.allow_kick`** (`403` otherwise: it drops events the operator may want).
+`?endpoint=` for one endpoint's queue, none for every one. The events are
+never delivered and are counted as `flushed`; answers `{"dropped": N}`.
 
 ## Web interface
 

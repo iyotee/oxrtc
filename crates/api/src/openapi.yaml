@@ -31,6 +31,7 @@ tags:
   - name: Media
   - name: HLS
   - name: Control v1
+  - name: Hooks
 
 components:
   securitySchemes:
@@ -133,6 +134,68 @@ components:
       description: "Done: {\"status\":\"ok\"}."
       content: { application/json: { schema: { $ref: "#/components/schemas/V1Status" } } }
   schemas:
+    HooksStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        endpoints:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              url: { type: string, description: "Scheme, host and port; the path and the query are a secret and are never shown." }
+              events: { type: array, items: { type: string } }
+              streams: { type: array, items: { type: string } }
+              state: { type: string, enum: [ok, suspect] }
+              queue_depth: { type: integer }
+              outcomes: { type: object, additionalProperties: { type: integer } }
+              drops: { type: object, additionalProperties: { type: integer } }
+              last_success_ms: { type: [integer, "null"] }
+              last_failure_ms: { type: [integer, "null"] }
+              last_status: { type: [integer, "null"] }
+              last_error_class: { type: [string, "null"] }
+              latency_p50_ms: { type: [integer, "null"] }
+              latency_p99_ms: { type: [integer, "null"] }
+        totals:
+          type: object
+          properties:
+            events: { type: integer }
+            queued: { type: integer }
+            in_flight: { type: integer }
+            outcomes: { type: object, additionalProperties: { type: integer } }
+            drops: { type: object, additionalProperties: { type: integer } }
+    HookDelivery:
+      type: object
+      properties:
+        id: { type: string }
+        endpoint: { type: string }
+        event: { type: string }
+        stream: { type: [string, "null"] }
+        seq: { type: integer }
+        time_ms: { type: integer }
+        attempts: { type: integer }
+        outcome: { type: string }
+        status: { type: [integer, "null"] }
+        error_class: { type: [string, "null"] }
+        latency_ms: { type: [integer, "null"] }
+        excerpt: { type: [string, "null"], description: "The start of the receiver's answer, cleaned, at most 1 KiB." }
+    HookCatalogEntry:
+      type: object
+      properties:
+        name: { type: string }
+        mediamtx: { type: [string, "null"] }
+        variables: { type: array, items: { type: string } }
+        fired_by: { type: string }
+        fired: { type: boolean, description: "False while nothing in this build emits the event." }
+    HookTest:
+      type: object
+      properties:
+        id: { type: string }
+        outcome: { type: string }
+        status: { type: [integer, "null"] }
+        error_class: { type: [string, "null"] }
+        latency_ms: { type: [integer, "null"] }
     V1Error:
       type: object
       required: [status, error]
@@ -202,6 +265,35 @@ components:
         name: { type: string }
         value: { type: integer }
         used: { type: integer, description: In use now, for the bounds the server counts. }
+    ReloadReport:
+      type: object
+      required: [at, trigger, check, ok, elapsed_ms, applied, pending_restart, failed, warnings, sources]
+      properties:
+        at: { type: integer, description: Unix milliseconds }
+        trigger: { type: string, enum: [api, signal] }
+        check: { type: boolean }
+        ok: { type: boolean, description: Nothing failed }
+        elapsed_ms: { type: integer }
+        applied: { type: array, items: { type: string }, description: Key paths }
+        pending_restart: { type: array, items: { type: string }, description: Key paths that wait for a restart }
+        failed:
+          type: array
+          items:
+            type: object
+            required: [component, keys, error]
+            properties:
+              component: { type: string }
+              keys: { type: array, items: { type: string } }
+              error: { type: string }
+        warnings: { type: array, items: { type: string } }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [path, changed]
+            properties:
+              path: { type: string }
+              changed: { type: boolean }
     Push:
       type: object
       required: [id, stream, url, protocol, state, bytes, restarts, configured]
@@ -301,6 +393,7 @@ paths:
                       config_write: { type: boolean }
                       restart: { type: boolean }
                       exit: { type: boolean }
+                      hooks_test: { type: boolean, description: "api.allow_hooks_test, and a hooks engine to send with" }
                   log: { type: boolean, description: "oxrtc only: whether /api/log answers" }
                   web_ui: { type: boolean, description: "oxrtc only: whether the web interface is served (api.web_ui)" }
                   session: { type: boolean, description: "oxrtc only: whether this request was authenticated by the web interface's session cookie (D58)" }
@@ -343,6 +436,28 @@ paths:
         "200": { description: Answered; the restart follows. }
         "400": { description: The file would not start; the server goes on. }
         "403": { $ref: "#/components/responses/forbidden" }
+
+  /api/reload:
+    post:
+      tags: [Application]
+      summary: Read the configuration again and apply what changed, per component, without stopping what a change does not touch (api.allow_reload)
+      parameters:
+        - { name: check, in: query, required: false, allowEmptyValue: true, schema: { type: string }, description: Run everything but commit nothing }
+      responses:
+        "200": { description: "The report: key paths only, never a value", content: { application/json: { schema: { $ref: "#/components/schemas/ReloadReport" } } } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "409": { description: A reload is already running }
+        "429": { description: "Asked sooner than app.reload_min_interval_ms; Retry-After says when" }
+        "501": { description: This server has no reload task }
+    get:
+      tags: [Application]
+      summary: The last reload's report (null before the first), or with history the kept ones (api.allow_reload)
+      parameters:
+        - { name: history, in: query, required: false, allowEmptyValue: true, schema: { type: string } }
+      responses:
+        "200": { description: "A report, null, or a list of reports", content: { application/json: { schema: { oneOf: [ { $ref: "#/components/schemas/ReloadReport" }, { type: "null" }, { type: array, items: { $ref: "#/components/schemas/ReloadReport" } } ] } } } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "501": { description: This server has no reload task }
 
   /api/exit:
     post:
@@ -848,3 +963,79 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/V1Limit" } }
+
+  /api/hooks:
+    get:
+      tags: [Hooks]
+      summary: Every webhook endpoint with its state and counters, and the engine's totals (oxrtc only)
+      responses:
+        "200":
+          description: "OK; enabled is false, with no endpoints, when the file has no hooks section."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HooksStatus" }
+
+  /api/hooks/deliveries:
+    get:
+      tags: [Hooks]
+      summary: The engine's ring of deliveries, newest first (oxrtc only)
+      parameters:
+        - { name: endpoint, in: query, description: Only this endpoint's deliveries., schema: { type: string } }
+        - { name: limit, in: query, description: "1 to 200, 50 by default.", schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HookDelivery" } }
+        "400": { description: A limit outside 1 to 200, or an endpoint that is not a name. }
+        "404": { description: No such endpoint. }
+        "501": { description: The file has no hooks section. }
+
+  /api/hooks/catalog:
+    get:
+      tags: [Hooks]
+      summary: Every kind of event, its MediaMTX equivalent, its variables and what fires it (oxrtc only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/HookCatalogEntry" } }
+        "501": { description: The file has no hooks section. }
+
+  /api/hooks/test:
+    post:
+      tags: [Hooks]
+      summary: Send one synthetic event (data.test is true) to one configured endpoint (oxrtc only) (api.allow_hooks_test)
+      parameters:
+        - { name: endpoint, in: query, required: true, description: The configured endpoint., schema: { type: string } }
+        - { name: event, in: query, description: "An event of the catalogue.", schema: { type: string } }
+        - { name: stream, in: query, description: The stream the event names., schema: { type: string } }
+      responses:
+        "200":
+          description: "The test was made; outcome says how it ended (a refusing receiver is a 200 with its status)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HookTest" }
+        "400": { description: No endpoint, or an event the catalogue does not hold. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such endpoint. }
+        "429": { description: "More than one a second, or 8 under way." }
+        "501": { description: The file has no hooks section. }
+
+  /api/hooks/flush:
+    post:
+      tags: [Hooks]
+      summary: Drop the events waiting for one endpoint, or for all, counted as flushed (oxrtc only) (api.allow_kick)
+      parameters:
+        - { name: endpoint, in: query, description: Only this endpoint's queue., schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { dropped: { type: integer } } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such endpoint. }
+        "501": { description: The file has no hooks section. }
