@@ -154,7 +154,9 @@ go2rtc 1.9.15 reads `log:` as one map (`internal/app/log.go`): `level`, `format`
 |---|---|
 | `log.level` (`trace` `debug` `info` `warn` `error` `disabled`) | read; `warning`, `off` and `none` too; MediaMTX's `logLevel` names (`error` `warn` `info` `debug`) are the same words |
 | `log.<module>: <level>` | read: `api`, `app`, `streams`, `rtsp`, `webrtc`, `ffmpeg`, `hls`, `mp4`, `mjpeg` and the others of the table in [CONFIGURATION.md](CONFIGURATION.md); `hls`, `mp4` and `mjpeg` are their own modules as go2rtc's (the API's lines of those outputs carry them). A name that is not a module is a warning listing the table (go2rtc accepts any name and never reads the ones no code asks for); a level that is not one is a warning and the module takes `log.level` (go2rtc: a warning and the global logger) |
-| `log.format`, `log.output`, `log.time` | not read yet (F22LG2, F22LG3): a warning |
+| `log.format` (`text` `color` `json`; empty: colour on a terminal) | read, the same names and the same lines: the text line, the colours of go2rtc's console writer (time dark grey, `INF` green, `WRN` yellow, `ERR` red, `TRC` blue, `DBG` unpainted, message bold, field names cyan) and its zerolog JSON line key for key (`level`, the fields flat in order, `time`, `message` with the `[module]` prefix), plus `module`; `jsonl` is MediaMTX's `{"timestamp","level","message"}` line (D131) |
+| `log.time` (`UNIXMS` `UNIXMICRO` `UNIXNANO`, a Go layout) | the three numbers and `RFC3339` (a real RFC 3339 string with the offset: go2rtc 1.9.15 writes the literal `RFC5559` for `RFC3339`, its value being a Go layout), empty for no time; the text line keeps `HH:MM:SS.mmm` unless the key is set (go2rtc's text line shows that clock whatever the number format). A Go layout such as `15:04:05` is not read: a warning and the default |
+| `log.output` | not read yet (F22LG3): a warning |
 
 ### `${NAME}` and `env:` (F22LD2, D132)
 

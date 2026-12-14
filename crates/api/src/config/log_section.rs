@@ -20,9 +20,9 @@ use super::{ConfigError, DEFAULT_LOG_LEVEL};
 pub const MAX_LOG_MODULES: usize = 64;
 /// Longest module name (`a-z0-9_`).
 pub const MAX_LOG_MODULE_BYTES: usize = 32;
-/// The keys of go2rtc's `log:` map that are not a module: `level` is read,
-/// these are not read yet (`unknown key ... ignored`, as before) and never
-/// a module's name.
+/// The keys of go2rtc's `log:` map that are not a module: `level`, `format`
+/// and `time` are read, `output` is not read yet (`unknown key ... ignored`,
+/// as before), and none of them is ever a module's name.
 pub const LOG_RESERVED_KEYS: [&str; 3] = ["format", "output", "time"];
 
 /// `log:`.
@@ -33,11 +33,18 @@ pub struct LogSection {
     pub level: String,
     /// `log.<module>`: a module's own level, by the module's name.
     pub modules: BTreeMap<String, String>,
+    /// `log.format`: `text`, `color`, `json`, `jsonl`; empty is colour on a
+    /// terminal and plain text otherwise (the names are checked where the
+    /// logger applies them, with the other levels and names).
+    pub format: String,
+    /// `log.time`: `UNIXMS`, `UNIXMICRO`, `UNIXNANO`, `RFC3339`; `Some("")`
+    /// is no time at all, `None` (the key absent) the format's own.
+    pub time: Option<String>,
 }
 
 impl Default for LogSection {
     fn default() -> Self {
-        Self { level: DEFAULT_LOG_LEVEL.to_owned(), modules: BTreeMap::new() }
+        Self { level: DEFAULT_LOG_LEVEL.to_owned(), modules: BTreeMap::new(), format: String::new(), time: None }
     }
 }
 
@@ -54,6 +61,9 @@ fn is_module_name(name: &str) -> bool {
 pub(super) fn key(log: &mut LogSection, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
     match key {
         "level" => log.level = scalar(value, path)?.unwrap_or_else(|| log.level.clone()),
+        "format" => log.format = scalar(value, path)?.unwrap_or_default().trim().to_owned(),
+        // An empty value is a value here: go2rtc's `time: ""` shows no time.
+        "time" => log.time = Some(scalar(value, path)?.unwrap_or_default().trim().to_owned()),
         name if is_module_name(name) => {
             // An empty value leaves the module on `log.level`.
             if let Some(level) = scalar(value, path)? {

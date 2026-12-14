@@ -1667,6 +1667,7 @@ dependencies = [
  "oxrtc-flv",
  "oxrtc-hass",
  "oxrtc-http-client",
+ "oxrtc-logsink",
  "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
@@ -1716,6 +1717,13 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-logsink"
+version = "0.3.0"
+dependencies = [
+ "tracing-core",
 ]
 
 [[package]]
@@ -2989,6 +2997,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+ "valuable",
 ]
 
 [[package]]
@@ -3102,6 +3111,12 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "valuable"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "version_check"

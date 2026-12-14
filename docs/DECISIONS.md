@@ -8494,6 +8494,108 @@ starting go2rtc, the RTSP, WHEP and MP4 readers, the references on the same stan
 
 Changes if: the cap or the per-stream policy have to be per source, or a reload has to move a wait in progress.
 
+
+## D130 - The slate of an always-available stream lives in the source's own channel, and the contract is one trait in the core (F24 A1, 2026-12-14)
+
+**Decision.** A stream whose source is away shows a slate generated into the **same channel** the driver publishes into, not through a second
+source of the stream. `oxrtc_core::gap` (no I/O, no codec knowledge beyond `TrackInfo`) defines `GapMaker { supports(codec), open(&GapRequest) }`,
+set once on the hub (`Hub::set_gap_maker`, a `OnceLock` like `set_h264_transcode` and `set_gate`: the core knows no encoder), which opens a
+`GapRun { tracks, poll(elapsed, out), next_due, update }` producing `GapFrame`s in each track's own clock; `GapConfig` is one stream's
+`always_available` section with `check()` holding every bound. In the channel (`channel_gap.rs`) `gap_begin(tracks)` tells consumers the slate's
+track list, `gap_publish(frame)` delivers its frames through the same queues, cached group of pictures and timelines (so time never goes back across
+slate and source), and `gap_end()` stops it. While a slate runs the driver's `set_tracks` is held, its picture before a video keyframe is dropped,
+its sound is held (at most 4 MiB and 2 s, and only what arrived within 250 ms of the keyframe is delivered); the **first video keyframe** (the first
+frame when the source has no video) ends the slate: the source's tracks are told, the held sound and the keyframe follow. A source that sends no
+keyframe for 3 s is cut over at its first frame with a `Discontinuity` (a new queue item, which a subscription turns into the event it already
+has). The slate is never the source's: `last_frame`, the cadence, the picture rate, the keyframe lateness, `frames`, `bytes`, `rejected` and
+`track_frames` never see one of its frames (counters of its own: `gap_frames`, `gap_bytes`, `gap_runs`), so the watchdog still restarts a dead
+camera and `SourceState` is not made `Running` by a picture of a message. `Channel::reset` (run at each attempt) keeps a slate and forgets only
+what the last connection said and held.
+
+**What the references do** (plan section 2, measured on MediaMTX 1.21.3 and go2rtc 1.9.15). MediaMTX builds the slate as an offline sub-stream
+of the path's stream: its default segment is 1920x1080 whatever the tracks, a reader joining mid-group waits 1.4 to 2.3 s for the next slate
+keyframe (no cached group), and the switch to a publisher waits for the last offline sample (a measured gap of 0.04 s) with timestamps that never go
+back; it needs the source to be connected all the time (`sourceOnDemand` is refused for such a path). go2rtc has nothing of the kind: a stream whose
+source is away answers a new `DESCRIBE` with 404 at once and shows a viewer already attached nothing new.
+
+**Why this is the same or better.** A second source chosen by the subscription would need liveness-aware candidate selection and failover inside
+`Subscription` (a feature of its own: backup sources, which neither reference has). In the channel, consumers, `stream:` aliases, derived streams,
+the GOP cache, queues, timelines, HLS windows and every egress are unchanged: they see one source whose track list changes, which they already
+handle. A late consumer starts at once from the cached slate group (MediaMTX waits for the next keyframe); the switch back is at a keyframe with the
+source's own tracks told once; the generator runs only while someone reads (MediaMTX's costs a goroutine per track per path all the time).
+
+**Known edges, recorded.** A1 cuts over at the keyframe immediately: the slate's last frame is not allowed to finish (A3, the MediaMTX 0.04 s
+behaviour). The triggers (when a slot is away) and the shape of the slate are A2; `hold`, the opt-out, `force` and the snapshots are A4. A video
+codec the maker cannot make is the maker's answer to `supports`, not the core's. The held bounds (4 MiB, 2 s, 250 ms, 3 s) are provisional until
+the bench sweeps them.
+
+**Measured here.** Core tests on a paused clock (`channel_gap_tests.rs`, 10 and one proptest of 300 sequences of begin, slate frames, end, driver
+tracks and frames, reset, joins, leaves and time): slate frames reach a consumer in order from a keyframe; a slate never moves `last_frame`, the
+counters, the picture rate, `track_frames`, the lateness or the cadence; a late consumer starts from the slate group; the cutover is at the first
+video keyframe with no duplicate and no lost keyframe, with the sound within 250 ms before it; a source without video cuts over at its first frame;
+a source with no keyframe is cut over after 3 s (not 2.9) with a discontinuity; held sound is bounded; time strictly increases across three
+slate-live cycles; per kind it never goes back across any interleaving, the cached group stays under its cache and the held bytes under 4 MiB.
+
+Changes if: the cutover has to wait for the slate's last frame (A3), or a backup source (a second real source) is decided.
+
+## D131 - The console's four layouts, one scrub for every sink, and a time that is a choice (F22LG2, 2026-12-14)
+
+F22LG2: `crates/logsink/src/{format,time,fuzzing}.rs`, `apps/oxrtc/src/logging/{style,layer}.rs`, `log.format` and `log.time` in
+`crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows; go2rtc with `log.format` set to each value and `log.time` to each of
+`UNIXMS`, `UNIXNANO`, an empty string, `RFC3339` and a word; MediaMTX with `logStructured` both ways; every listener switched off or
+on a port 0; the lines kept as `crates/logsink/fixtures/`):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Layouts | `log.format`: empty or `text` (the console writer, no colour when the output is not a terminal), `color` (always painted, a pipe too), `json` | `logStructured: no` (`2026/12/14 17:47:32 INF message`) or `yes` |
+| The JSON line | `{"level":"info","addr":"127.0.0.1:0","time":1797266868099,"message":"[rtsp] listen"}`: the level word in full, the fields flat in the order written (typed: numbers stay numbers), `time`, the module only as the message's `[rtsp]` prefix | `{"timestamp":"2026-12-14T17:47:44.9075261+01:00","level":"INF","message":"[path cam] created"}`: no fields (the message is formatted text), the level in three letters (`DEB` `INF` `WAR` `ERR`: no trace) |
+| Time | `log.time` is a number (`UNIXMS` `UNIXMICRO` `UNIXNANO`) or, for anything else, a Go layout handed to zerolog: `RFC3339` is not a layout, the output is the literal `RFC5559`, in text and in JSON; the text line shows `17:36:40.927` whatever number is chosen; an empty value shows no time | `2026/12/14 17:47:32` local in the text line, RFC 3339 with up to nine fraction digits and the offset in the structured line; no key |
+| Colours | time dark grey (90), `TRC` blue (34), `DBG` not painted, `INF` green (32), `WRN` yellow (33), `ERR` red (31), the message bold (1), each field name cyan (36) | time grey, level words by colour, only on a terminal |
+| A credential in a message | whatever the code wrote | whatever the code wrote |
+
+**Decision.**
+
+1. *The four layouts are four functions of one crate with no oxrtc crate in its graph*
+   (`logsink::format::{text,color,json,jsonl}`, and `render` choosing among them): so that the file sink, the syslog sink and the
+   journal sink of F22LG3 to F22LG5 write the very line the console does, and so that the fuzz target drives the code that ships.
+   Every one of them cuts and cleans as the text line always did (a control character, U+2028 and U+2029 become a space; a message
+   2 KiB, a value 256 bytes, 16 fields).
+2. *`json` is go2rtc's line key for key, with `module` added after `time`.* A collector filters on the module without parsing the
+   message's prefix, and removing `module` gives go2rtc's line exactly (a test compares the key sequence and the kinds against a
+   line go2rtc wrote). A field named `level`, `time`, `message` or `module` is written `field_<name>` where zerolog would write a
+   second key of the same name, and a name written twice keeps the first value, so no line has a key twice. Field values are
+   strings: oxrtc's events carry text (go2rtc's carry numbers as numbers); a collector that needs a number casts, and the day an
+   event is typed this layout does not change shape.
+3. *`jsonl` is MediaMTX's structured line, so that a pipeline written for it reads oxrtc's output unchanged.* `timestamp` as Go's
+   `RFC3339Nano` writes it (no trailing zeros, `Z` for UTC), `level` in three letters, the module in capitals as the message's prefix
+   (`[RTSP]`); oxrtc's fields, which MediaMTX has no place for, follow the message as `key=value`; its own trace level is `TRC`, a
+   word MediaMTX never writes. `log.time` does not apply: the key is `timestamp` and it is always RFC 3339.
+4. *`log.time` is a choice, and `RFC3339` means RFC 3339.* The three numbers are go2rtc's; `RFC3339` writes the real string with the
+   zone's offset where go2rtc writes `RFC5559`; an empty value is no time, as there. A Go layout is not read (a warning): oxrtc has
+   no Go reference-time parser, and a layout in a collector's configuration is where that belongs. Where go2rtc's text line ignores
+   the number chosen, oxrtc's shows it (the choice was made; showing the clock instead would hide it), and without the key the text
+   line is the clock it always was, which openIVR parses.
+5. *The empty `log.format` is colour on a terminal and plain text otherwise*: standard output is a terminal, `NO_COLOR` is unset and,
+   on Windows, `WT_SESSION` or `TERM` says its console takes ANSI. A named `color` is taken on a pipe too, as go2rtc's. The Windows
+   service writes to a file and never paints.
+6. *Every piece of an event goes through one scrub before any layout* (`layer::scrub`, the redaction `GET /api/log` applies): the
+   module, the message, each field's name and value. Until today only the ring was scrubbed again and the console trusted every
+   call site; one function now stands between an event and every sink, and F22LG3's file and F22LG4's syslog take it from
+   `render`. The scrub is a parameter of the pure crate (a function of text to text), so the crate stays free of oxrtc's.
+7. *The layout is one atomic, swapped by `LogApplier::apply` with the levels* (a reload changes it live; the drop notice of the
+   queue is written in the layout in force too). A format or a time the logger does not know is refused by a reload and warned
+   about by a start, as an unknown level is.
+
+**Measured here.** `cargo test -p oxrtc-logsink` (the layouts, the calendar, the fuzz harness and its two proptest twins, 256 cases
+each); `apps/oxrtc/tests/log_formats.rs` on the built binary: every line of `json` and `jsonl` read by a JSON parser, the keys and
+their order, `time` within 30 s of the wall clock, a credential in a stream's address in no line, a pipe getting plain text,
+`color` painting the `INF` word green, each `log.time` value, an unknown format said and the text line kept.
+
+Changes if: a collector needs typed numeric fields (the event then carries a typed value, `json` writes it unquoted), or a user
+brings a Go layout in `log.time` (a small parser for the layouts that matter: `15:04:05`, `2006-01-02T15:04:05Z07:00`).
+
 ## D133 - The MPEG bitstream parsers: what they read, what they refuse, and where they differ from the plan (F30-CODECS, MPG2, 2026-12-14)
 
 MPG2 puts the parsers of MPEG-4 Part 2, MPEG-1/2 video, MPEG audio, AC-3, E-AC-3, LATM and KLV into `crates/codec`

@@ -28,7 +28,7 @@ fn drain(queue: &ConsumerQueue) -> Vec<Result<(bool, usize), u64>> {
     while let Some(Some(next)) = futures_util::FutureExt::now_or_never(queue.recv()) {
         out.push(next.map(|item| match item {
             Item::Frame(f) => (f.keyframe, f.data.len()),
-            Item::Tracks(_) => (false, 0),
+            Item::Tracks(_) | Item::Discontinuity => (false, 0),
         }));
     }
     out

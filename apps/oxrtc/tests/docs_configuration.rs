@@ -14,7 +14,8 @@ const MIB: usize = 1024 * 1024;
 
 fn workspace_file(parts: &[&str]) -> String {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().chain(parts).collect();
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // A Windows checkout has CRLF line ends (`core.autocrlf`): the page is read as the repository stores it.
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 fn page() -> String {

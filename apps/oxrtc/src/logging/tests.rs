@@ -35,7 +35,7 @@ impl Buffer {
 /// Runs `f` under the real formatter and the filter of `levels`; returns the lines.
 fn capture_with(levels: Levels, f: impl FnOnce()) -> Vec<String> {
     let buffer = Buffer::default();
-    let format = tracing_subscriber::fmt::layer().event_format(Go2rtcFormat).with_writer(buffer.clone());
+    let format = tracing_subscriber::fmt::layer().event_format(ConsoleFormat::default()).with_writer(buffer.clone());
     let subscriber = tracing_subscriber::registry().with(ModuleFilter::new(levels)).with(format);
     tracing::subscriber::with_default(subscriber, f);
     buffer.lines()
@@ -45,6 +45,7 @@ fn section(level: &str, modules: &[(&str, &str)]) -> LogSection {
     LogSection {
         level: level.to_owned(),
         modules: modules.iter().map(|(m, l)| ((*m).to_owned(), (*l).to_owned())).collect(),
+        ..LogSection::default()
     }
 }
 
@@ -197,7 +198,7 @@ fn the_levels_change_while_the_subscriber_runs() {
     // is swapped is seen by the next event, with no restart.
     let buffer = Buffer::default();
     let (filter, handle) = reload::Layer::new(ModuleFilter::new(Levels::default()));
-    let format = tracing_subscriber::fmt::layer().event_format(Go2rtcFormat).with_writer(buffer.clone());
+    let format = tracing_subscriber::fmt::layer().event_format(ConsoleFormat::default()).with_writer(buffer.clone());
     let subscriber = tracing_subscriber::registry().with(filter).with(format);
     tracing::subscriber::with_default(subscriber, || {
         tracing::trace!(target: "oxrtc_rtsp_server", "before");
