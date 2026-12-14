@@ -180,7 +180,10 @@ mod tests {
         drop(flush);
         let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
         assert!(text.contains("line 0\n"), "{text}");
-        assert!(text.contains("NOTICE 15\n"), "the drop count reaches the sink: {text}");
+        // The 15 lines lost while the sink was stuck, plus any "after" attempt
+        // that found the queue still full before the thread made room.
+        let reported: u64 = text.lines().find_map(|l| l.strip_prefix("NOTICE ")?.parse().ok()).unwrap_or(0);
+        assert!(reported >= 15, "the drop count reaches the sink: {text}");
         assert!(text.ends_with("after\n"), "the flush writes what was queued: {text}");
     }
 
