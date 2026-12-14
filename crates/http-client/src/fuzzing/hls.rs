@@ -101,7 +101,7 @@ pub fn hls_http_head_bytes(data: &[u8]) -> Result<(), String> {
         content_range(line.trim_start_matches("Content-Range:"))?;
     }
     cookies(&text)?;
-    let kind = KINDS[usize::from(b) % KINDS.len()];
+    let kind = KINDS.get(usize::from(b) % KINDS.len()).copied().unwrap_or(Kind::Segment);
     let range =
         (a % 3 != 0).then_some(ByteRange { start: u64::from(a), len: (a % 3 == 1).then_some(u64::from(b) + 1) });
     let split = run(rest, usize::from(step) + 1, range, kind)?;
