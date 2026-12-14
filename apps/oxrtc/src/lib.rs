@@ -14,6 +14,7 @@ pub mod cli_service;
 pub mod clock;
 pub mod confine;
 pub mod daemon;
+pub mod hass;
 pub mod listen;
 pub mod logging;
 mod memory;

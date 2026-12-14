@@ -12,8 +12,8 @@ use oxrtc_rtsp_client::RETINA_LOG_TARGET;
 /// table: [`super::LogHandle::apply`]). Edited here, and only here, when a
 /// lane's crate starts emitting lines of its own.
 pub const MODULES: &[&str] = &[
-    "api", "app", "diag", "ffmpeg", "hls", "http", "mjpeg", "mp4", "net", "onvif", "rawfmt", "record", "rest", "rtmp",
-    "rtsp", "streams", "tplink", "webrtc",
+    "api", "app", "diag", "ffmpeg", "hass", "hls", "http", "mjpeg", "mp4", "net", "onvif", "rawfmt", "record", "rest",
+    "rtmp", "rtsp", "streams", "tplink", "webrtc",
 ];
 
 /// The modules whose own lines may start with `"<module>: "` (go2rtc's
@@ -40,6 +40,7 @@ pub fn module(target: &str) -> &str {
         "oxrtc_ffmpeg" => "ffmpeg",
         "oxrtc_core" => "streams",
         "oxrtc_diag" => "diag",
+        "oxrtc_hass" => "hass",
         "oxrtc_http_client" => "http",
         "oxrtc_net" => "net",
         "oxrtc_rawfmt" => "rawfmt",

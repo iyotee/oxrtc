@@ -69,7 +69,8 @@ it; reopened on the first request).
 | HomeKit cameras | yes | no | no | M8 |
 | Vendor protocols: Tapo/Vigi, Kasa, DVR-IP (XMeye), Bubble/ESeeCloud, GoPro, Doorbird, Hikvision ISAPI audio, TP-Link multitrans | yes | no | no | M8, one by one |
 | Cloud camera families: Nest, Ring, Tuya, Xiaomi, Wyze (P2P), Roborock, Yandex, Ivideon, Flussonic | yes | no | no | M8, each decided on its own (accounts, terms of use, maintenance) |
-| Cameras of a Home Assistant instance (`hass:`) | yes | no | no | M8 |
+| Cameras of a Home Assistant instance (`hass:`) | static import by entry title works; the live `hass://` speaks `camera/web_rtc_offer`, which Home Assistant removed in 2024.11.0: against any release since it fails in 0.3 to 1.9 s with `hass: wrong response` and leaves the long-lived token in `/api/streams` (measured, D126) | no | no | N-HASS (D126) |
+| The RTSPtoWeb / RTSPtoWebRTC routes of Home Assistant's `rtsp_to_webrtc` integration (`/streams`, `/stream/<id>/add`, `/info`, `/edit`, `/delete`, `POST /stream`), shipped by Home Assistant up to 2025.5.3 | partly: `add` answers, `/streams` is always empty, `info`, `edit` and `delete` answer 500 `SetRemoteDescription called with no ice-ufrag`, `POST /stream` is a 307 then a 400 (measured, D126) | no (404 on every route, measured) | no | N-HASS HASSHM1-3 |
 | Another stream of the same server | yes | yes (`sourceRedirect`, proxy) | done (`stream:`, loopback URLs as aliases) | - |
 | Several sources for one stream, the codec chosen by what the reader accepts | yes | no (one source per path) | done | - |
 | On-demand sources (opened for the first reader, closed after the last) | yes | yes (`sourceOnDemand`) | done | - |
