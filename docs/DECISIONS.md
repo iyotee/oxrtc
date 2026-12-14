@@ -7306,3 +7306,32 @@ piece of code is proven against both; the page itself is proven by a proxy that 
 Changes if: oxrtc's own ingest answers a complete offer differently from the references so that the
 page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
 (WHIPW4).
+
+## D111 - WebRTC as a client: one contract in the core, str0m underneath, no public server (2026-12-14)
+
+F29-WEBRTCSRC, WP1. oxrtc 0.3.0 answers WebRTC viewers and takes media from no WebRTC peer. go2rtc
+1.9.15 (`webrtc:` source) and MediaMTX 1.21.3 (`whep://`, `wheps://`) both pull; so do the vendor
+bridges every lane after this one needs (F28's Ring, Nest, Yandex, Tuya, Roborock; Home Assistant's
+`hass:`). Measured on the reference binaries on 2026-12-01 (the plan's section 3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (this decision) |
+|---|---|---|---|
+| Pull over the loopback address | does not: the producer starts, delivers nothing and is retried 30 s later (its client API has no loopback filter) | pulls from MediaMTX on 127.0.0.1 | pulls when the signalling host is loopback |
+| STUN servers used by a pull | Cloudflare and Google by default | none by default; the answerer's `Link` headers | none by default (the owner's rule); `webrtc.ice_servers`, a vendor's list or the answerer's |
+| Timeouts | none | gather 5 s, handshake 10 s, tracks 2 s | the same three, as `PeerTimeouts` |
+| Sessions at once | not capped | not capped | 16 (`webrtc.max_pull_sessions`, F28's number), the 17th `Busy` naming the key |
+| Keyframe request | none on a pull | first PLI 2 s after reading starts | at connect (WP2) |
+
+**Chosen.** The contract is `crates/core/src/peer.rs` (no I/O, the shape F28's section 2 fixed with
+one change: `open` is synchronous, because it only reserves a place and builds a socket; the
+network starts at `offer` or `accept_offer`): either role of the SDP exchange on one session type,
+a bounded candidate stream with an end marker (so go2rtc's complete-offer signalling and MediaMTX's
+trickle share one code path), one optional data channel, a `Talker` for the speaker, and a
+`PeerError` whose six classes are `SourceError`'s, so a pulled session fails and is retried like an
+RTSP one. `FakePeer` (feature `testing`) follows a script and keeps the real engine's bounds, so the
+source layer's tests mean something before the engine exists. The engine is str0m 0.25 in a client
+role on one UDP socket per session (never the server's shared one); this decision is completed by
+WP1's engine and the measurement of str0m's own depacketized frames against `oxrtc-depacketize`.
+
+Changes if: the engine's measurement shows str0m's frames cost more than the depacketizer's (the
+frames' route is then the other one, the contract unchanged).

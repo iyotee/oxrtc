@@ -616,6 +616,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] xm8 Close the xiaomi crate: bounds and timeouts, per-scheme redaction, THREAT_MODEL (cloud account, UDP P2P, ChaCha20 stream without MAC, captcha), DECISIONS
 - [ ] F29 WebRTC as a source: WHEP, go2rtc's WebSocket, the vendor signallings
   - [ ] WP1 C-PEER contract and first loopback pull. (1) crates/core/src/peer.rs + peer_tests.rs, no I/O, the shape F28 section 2 fixed: PeerConnector::open
+    - [x] WP1a The contract (stream wpeer, 2026-12-14, D111): `crates/core/src/peer.rs` (`PeerConnector`, `PeerSession`, `PeerConfig`, `PeerError` onto `SourceError`, bounded candidate stream, `webrtc.max_pull_sessions` 16) and `peer_testing.rs` (`FakePeer`, feature `testing`), 12 tests (roles, cap and its message, SDP and candidate bounds, error classes, no public server by default, credential never shown). No I/O. Not done: the engine, the loopback pull and the proofs against FFmpeg, MediaMTX and go2rtc (WP1b on).
   - [ ] WP2 Media in. (1) Codec table PeerCodec<->core Codec in one place: offer H.264 (packetization-mode 1) and H.265, Opus (stereo, useinbandfec), PCMA, PCMU, in the core's PREFERENCE …
   - [ ] WP3 ICE and addresses of a client. (1) Full ICE both roles; host candidates by go2rtc's filter vocabulary: webrtc.pull_interfaces, pull_ips, pull_networks (udp4,udp6,tcp4,tcp6), …
   - [ ] WP4 Pulls through firewalls. (1) ICE-TCP ACTIVE (RFC 6544, RFC 4571 framing as crates/webrtc/src/tcp.rs does passively): connect to the remote's tcp passive candidates
