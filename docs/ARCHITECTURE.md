@@ -1923,6 +1923,15 @@ Where the servers listen beyond a plain port, and who a peer really is.
   harnesses of the two fuzz targets (`proxy_header`, `forwarded_headers`),
   `testing.rs` (feature `testing`, dev-dependencies only) a self-signed
   certificate and a client that trusts it.
+- **`crates/net/src/ws.rs`** (contract C-WS) is the one outbound WebSocket
+  client: `ws://` and `wss://` over `connect` and `Tls`, on tokio-tungstenite's
+  handshake and framing (the engine the API crate's `/api/ws` route already
+  uses; a new direct edge, no new crate). One timeout covers the connect, the
+  TLS handshake and the upgrade; the upgrade answer is read up to 64 KiB; a
+  redirect is a refusal (`WsError::Status`), never followed, so a stored token
+  stays with the host it was given for; a message or frame over `max_message`
+  ends the connection (`WsError::TooLarge`); request headers are marked
+  sensitive and no error quotes the URL or a header value.
 - **`crates/net`, datagram sockets (F14 RAWNET1, D71)**: `udp.rs` is
   `UdpListener::bind(UdpSpec { addr, source, interface, rcvbuf_kib, reuse })`,
   a bound, non-blocking socket (socket2 for the options tokio does not reach,

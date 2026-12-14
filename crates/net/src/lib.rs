@@ -26,6 +26,7 @@ mod udp;
 mod udp_bind;
 mod udp_error;
 mod udp_stats;
+pub mod ws;
 
 pub use connect::connect;
 pub use listeners::{DEFAULT_MAX_LISTENERS, ListenerRegistry, ListenerSlot, MAX_LISTENERS};
