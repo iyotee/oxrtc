@@ -424,7 +424,7 @@ async fn a_stream_can_read_another_one_locally() {
 async fn bad_streams_are_refused() {
     let factory = Arc::new(FakeFactory::default());
     let hub = hub_with(factory, limits());
-    assert_eq!(hub.upsert("a b", &["stream:x"]).unwrap_err(), HubError::BadName);
+    assert_eq!(hub.upsert("a#b", &["stream:x"]).unwrap_err(), HubError::BadName);
     assert_eq!(hub.upsert::<&str>("a", &[]).unwrap_err(), HubError::NoSources);
     assert_eq!(
         hub.upsert("a", &["stream:a"]).unwrap_err(),

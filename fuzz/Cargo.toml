@@ -560,3 +560,17 @@ path = "fuzz_targets/cmaf_init.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "path_pattern"
+path = "fuzz_targets/path_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_template"
+path = "fuzz_targets/path_template.rs"
+test = false
+doc = false
+bench = false

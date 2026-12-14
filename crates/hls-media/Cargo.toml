@@ -21,6 +21,10 @@ thiserror.workspace = true
 proptest.workspace = true
 # The init segments the tests parse are written by oxrtc's own writer too.
 oxrtc-mp4.workspace = true
+# The shared FFmpeg locator of the real-path tests (`tools.rs`) runs its binaries
+# with tokio.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+tempfile = "3"
 
 [lints]
 workspace = true

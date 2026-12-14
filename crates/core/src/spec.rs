@@ -192,7 +192,9 @@ fn redact_header_values(raw: &str) -> String {
     const OPTION: &str = "#header=";
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
-    while let Some(at) = rest.find(OPTION) {
+    // Whatever the case of the key: a `#Header=` is not sent (options are
+    // matched as written) but what was typed in it is a credential still.
+    while let Some(at) = find_ignore_ascii_case(rest, OPTION) {
         let (head, tail) = rest.split_at(at + OPTION.len());
         out.push_str(head);
         let end = tail.find('#').unwrap_or(tail.len());
@@ -208,6 +210,12 @@ fn redact_header_values(raw: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The byte position of the first `needle` in `text`, letters compared
+/// without regard to case (`needle` is ASCII, so the position is on a boundary).
+fn find_ignore_ascii_case(text: &str, needle: &str) -> Option<usize> {
+    text.as_bytes().windows(needle.len()).position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// Where the user-information search of one URL stops: the next `://`, unless
