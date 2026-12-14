@@ -36,6 +36,8 @@ pub mod fuzzing;
 pub mod message;
 pub mod probe;
 pub mod socket;
+#[cfg(test)]
+mod test_support;
 
 pub use collector::{DiscoveredDevice, MAX_DEVICES};
 pub use probe::{Probe, ProbeError, ProbeSpec};
