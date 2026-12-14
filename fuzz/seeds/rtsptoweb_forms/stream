@@ -1,0 +1,2 @@
+/stream/camera:front/add
+{"name":"front","channels":{"0":{"name":"ch1","url":"rtsp://u:p@cam.invalid/live","on_demand":true}}}

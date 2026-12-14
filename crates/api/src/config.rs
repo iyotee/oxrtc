@@ -192,6 +192,10 @@ pub struct ApiConfig {
     /// `api.trusted_proxies` (MediaMTX's `apiTrustedProxies`, D62): the
     /// peers whose `X-Forwarded-For` names the client behind them.
     pub trusted_proxies: oxrtc_net::TrustedProxies,
+    /// `api.rtsp_to_web`, `rtsp_to_web_max`, `rtsp_to_web_idle_s` (HASSHM1):
+    /// the RTSPtoWeb routes, the streams they may make, how long one is kept
+    /// with no viewer.
+    pub rtsp_to_web: crate::RtspToWebSettings,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -246,6 +250,7 @@ impl Default for ApiConfig {
             unix_listen: None,
             base_path: String::new(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
+            rtsp_to_web: crate::RtspToWebSettings::default(),
         }
     }
 }
@@ -462,6 +467,7 @@ impl fmt::Debug for ApiConfig {
             .field("unix_listen", &self.unix_listen)
             .field("base_path", &self.base_path)
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("rtsp_to_web", &self.rtsp_to_web)
             .finish()
     }
 }

@@ -146,7 +146,9 @@ difference is reported, not hidden.
   children), normalized per core; on Linux also cgroup `cpu.stat`
   (`nr_throttled` first - see the Pi 5 lesson).
 - **Memory**: RSS and private bytes of the tree, sampled each second; growth
-  over the soak.
+  over the soak (S01: the closing hour against a baseline hour, with the
+  handle and thread counts and each viewer's delivery, by `bench/soak.py`;
+  the runbook and the pass criteria are in `bench/README.md`, "The 24 h soak").
 - **First frame**: from the WHEP POST to the first decoded frame
   (`requestVideoFrameCallback`), in a headless Edge/Chromium.
 - **Glass-to-glass**: the frame code read in the browser against the emitter's

@@ -28,6 +28,7 @@ pub mod latm;
 pub mod mpa;
 pub mod mpeg12v;
 pub mod mpeg4v;
+pub(crate) mod startcode;
 pub mod vp8;
 pub mod vp9;
 
@@ -35,3 +36,7 @@ pub mod vp9;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+/// The harness of the `codec_mpeg_headers` fuzz target and its property twin.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing_mpeg;
