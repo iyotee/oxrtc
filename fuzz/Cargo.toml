@@ -262,6 +262,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtsptoweb_forms"
+path = "fuzz_targets/rtsptoweb_forms.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "login_request"
 path = "fuzz_targets/login_request.rs"
 test = false
@@ -460,6 +467,13 @@ bench = false
 [[bin]]
 name = "codec_mpeg_headers"
 path = "fuzz_targets/codec_mpeg_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_adpcm"
+path = "fuzz_targets/audio_adpcm.rs"
 test = false
 doc = false
 bench = false
