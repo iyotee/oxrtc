@@ -228,6 +228,36 @@ impl Hub {
         Ok(existing)
     }
 
+    /// Stops every source `name`'s stream runs now and lets the hub start
+    /// each again at its next demand (the API's
+    /// `POST /api/v1/streams/{name}/restart`, F21C1): a camera that rebooted
+    /// is reached again without waiting for its own stall timeout. The same
+    /// mechanism as a `publisher:` client leaving (`crate::ingest`): a fresh
+    /// [`crate::slot::Slot`] with the same driver and spec takes the old
+    /// one's place ([`Stream::replace_sources`]), so readers keep watching
+    /// and resolve against the new source's next keyframe. An alias
+    /// (`stream:` reading a sibling) is left as it is: restarting it has no
+    /// meaning of its own, only the stream it names does. `None` when there
+    /// is no such stream; otherwise the number of sources restarted (0 for a
+    /// stream whose only sources are aliases).
+    pub fn restart(&self, name: &str) -> Option<usize> {
+        let stream = self.get(name)?;
+        let current = stream.sources();
+        let mut restarted = 0usize;
+        let next: Vec<Source> = current
+            .iter()
+            .map(|source| match source {
+                Source::Slot(slot) => {
+                    restarted += 1;
+                    Source::Slot(Slot::new(slot.spec.clone(), slot.driver(), &self.limits, self.epoch))
+                }
+                other @ Source::Alias { .. } => other.clone(),
+            })
+            .collect();
+        stream.replace_sources(next);
+        Some(restarted)
+    }
+
     /// Removes a stream; its consumers end. Whether it existed.
     pub fn remove(&self, name: &str) -> bool {
         let removed = self.write().remove(name);
