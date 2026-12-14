@@ -773,6 +773,13 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
 - [x] CI green on every job: the IPv6 group tests of `crates/net` (`udp::tests::groups`) fail
   in the `debian:trixie` containers, and `crates/webrtc/tests/mic.rs`
   (`a_page_that_sends_faster_than_real_time_loses_the_excess`) fails on Windows (2026-12-08)
+- [x] `a_camera_whose_sound_drops_out_keeps_its_pictures_in_time` (apps/oxrtc/tests/hls.rs) failed on
+  the CI on ubuntu arm (run 48021906710) and ubuntu x86 Debian (run 48055643657): a real defect of
+  `fmp4/gaps.rs`, not a timing assumption of the test - FFmpeg's interleaver holds the pictures back
+  while the sound is missing, by 0.9 to 2.1 s in the runs read, and a lag of 0.96 to 1.01 s (the bound
+  is 1 s) left the gap closed and wrote 50 pictures on one instant; fixed by the frame-based reopening
+  (D47 amended 2026-12-13), proven by a unit test over every lag from 0 to 4 s that failed before and by
+  the real-path test run 25 times in a row on the merged tree with six busy loops on the PC (25 passed, 0 failed; done 2026-12-14, CI fix)
 - [x] `CONTRIBUTING.md`, `CHANGELOG.md`, issue and pull request templates, and the supported
   versions in `docs/SECURITY.md`
 - [x] The two tests that default to one machine's go2rtc path use `PATH`, or skip

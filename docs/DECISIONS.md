@@ -3791,6 +3791,26 @@ probed: failed before, pictures 56 to 105 one tick apart), and `gaps.rs`
 `one_track_s_gap_while_another_goes_on_is_kept`, `a_slow_camera_s_pictures_keep_their_times` and
 `a_track_late_from_inside_a_closed_gap_opens_it_again`, which failed before.
 
+**Amended 2026-12-13 (CI fix): "from inside the gap" is not a distance from its end.** The same test
+failed on the public CI on two runners (ubuntu arm 2026-12-08, 50 pictures one tick apart; ubuntu x86
+Debian, 50 pictures on one instant) and on this PC in 1 run of 5 once the machine was busy. Cause, read
+with a trace of the gap's closings on the real path (go2rtc 1.9.15 as the camera, FFmpeg 8.0.1 publishing
+H.264 and AAC whose frames `noise` drops 2 s in 10): FFmpeg's interleaver holds the pictures back while
+the sound is missing - the newest picture seen when the sound came back was 0.9 to 2.1 s behind it in the
+runs read - so the sound's first frame closes what looks like a stall, and the pictures come after it. The
+rule "a frame more than the bound before the closing frame reopens the gap" is exact for a lag of 1.05 s
+or more and for one under 1 s (nothing closes), and wrong for a lag of 0.96 to 1.01 s: the first picture
+is a few ms short of the bound inside the gap, it is not reopened, and every picture of the next 2 s is
+written at the one before it (50 on one instant). A real run landed there in two of ten. The rule is now
+about the frame, not a distance: **a frame of a track that goes on from its own last frame (within
+`GAP_STEPS` of its track's steps) and comes before the frame that closed the gap shows the source was not
+silent there**, whatever the lag; a frame that is a track's first since a real stall (its own gap over
+the bound) still leaves the gap closed, and the distance rule stays as the second way in. Proven by
+`gaps.rs` `pictures_held_back_by_about_the_bound_keep_their_times` (every lag from 0 to 4 s in 10 ms
+steps, three jitters: failed before, `[(5000, 5s), (5040, 5s)]` at 970 ms) and
+`a_first_frame_after_a_stall_just_before_the_closing_one_leaves_it_closed`, and on the real path by
+`a_camera_whose_sound_drops_out_keeps_its_pictures_in_time` run repeatedly (ROADMAP, CI fix).
+
 **Amended 2026-11-30 (F6P review): the first Low-Latency MPEG-TS playlist of a camera with sound starts
 hls.js where the sound is.** hls.js 1.7.4 builds its buffers from the first parts it reads, and a TS part
 names no track it holds no frame of (its remuxer writes an init segment of the tracks it has samples of,
