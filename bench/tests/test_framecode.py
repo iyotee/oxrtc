@@ -171,6 +171,84 @@ class JavaScriptTwin(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), [c["want"] for c in cases])
 
 
+def flat_picture(levels: list[int], video_width: int, reference_width: int) -> tuple[list[int], int]:
+    """RGBA pixels of a band whose square `bit` is `levels[bit]` grey (a slate is the same level everywhere)."""
+    square = framecode.SQUARE * video_width / reference_width
+    width = int(framecode.BITS * square) + 2
+    height = int(square) + 1
+    px = []
+    for _y in range(height):
+        for x in range(width):
+            v = levels[min(int(x // square), framecode.BITS - 1)]
+            px += [v, v, v, 255]
+    return px, width
+
+
+def classification_cases() -> list[dict]:
+    """(pixels, expected kind) cases the Python and the JavaScript classifier must both answer the same."""
+    cases = []
+    for video_width in (1920, 1280, 512):
+        for name, levels, want in (
+            ("a camera code", None, framecode.CAMERA),
+            ("a grey slate", [128] * 12, framecode.SLATE),
+            ("a slate a little darker", [96] * 12, framecode.SLATE),
+            ("a slate with encoder noise", [120, 126, 131, 128, 125, 129, 127, 130, 124, 128, 126, 132], framecode.SLATE),
+            ("a black screen", [0] * 12, framecode.DARK_SLATE),
+            ("MediaMTX's dark slate", [2] * 12, framecode.DARK_SLATE),
+            ("a dark grey that is not flat enough", [40] * 12, framecode.OTHER),
+            ("a white screen", [255] * 12, framecode.OTHER),
+            ("a half grey half black picture", [128] * 6 + [0] * 6, framecode.OTHER),
+            ("a grey that is not flat", [80] * 6 + [180] * 6, framecode.OTHER),
+        ):
+            if levels is None:
+                px, width = rgba_picture(1234, video_width, 1920)
+            else:
+                px, width = flat_picture(levels, video_width, 1920)
+            cases.append({"name": f"{name} at {video_width}", "px": px, "width": width, "vw": video_width, "want": want})
+    return cases
+
+
+class Classify(unittest.TestCase):
+    """A presented picture is the camera's, a slate (twelve mid-grey squares) or something else (F24B1)."""
+
+    def test_each_kind_is_told_apart(self):
+        for case in classification_cases():
+            with self.subTest(case["name"]):
+                self.assertEqual(framecode.classify_rgba(case["px"], case["width"], case["vw"], 1920), case["want"])
+
+    def test_every_code_but_the_flat_ones_is_the_camera(self):
+        for code in range(1, framecode.MODULO - 1, 97):
+            px, width = rgba_picture(code, 1920, 1920)
+            self.assertEqual(framecode.classify_rgba(px, width, 1920, 1920), framecode.CAMERA, code)
+
+    def test_the_flat_codes_are_not_told_from_a_black_or_white_screen(self):
+        for code, kind in ((0, framecode.DARK_SLATE), (framecode.MODULO - 1, framecode.OTHER)):
+            px, width = rgba_picture(code, 1920, 1920)
+            self.assertEqual(framecode.classify_rgba(px, width, 1920, 1920), kind)
+
+    def test_an_unreadable_band_is_other(self):
+        self.assertEqual(framecode.classify_luma(None), framecode.OTHER)
+        self.assertEqual(framecode.classify_luma([]), framecode.OTHER)
+        self.assertEqual(framecode.classify_rgba([0, 0, 0, 255], 1, 0, 1920), framecode.OTHER)
+        self.assertEqual(framecode.classify_rgba([0, 0, 0, 255], 1, 1920, 1920), framecode.OTHER)
+
+    def test_js_classifier_agrees_with_python(self):
+        node = binary("node")
+        if node is None:
+            self.skipTest("node not found (OXRTC_NODE)")
+        cases = classification_cases()
+        script = (
+            "const vm=require('node:vm');const fs=require('node:fs');"
+            "const ctx={};vm.createContext(ctx);"
+            f"vm.runInContext(fs.readFileSync({json.dumps(str(BENCH / 'clients' / 'framecode.js'))},'utf8'),ctx);"
+            "const cases=JSON.parse(fs.readFileSync(0,'utf8'));"
+            "process.stdout.write(JSON.stringify(cases.map(c=>ctx.benchFrameCode.classifyRgba(c.px,c.width,c.vw,1920))))"
+        )
+        out = subprocess.run([node, "-e", script], input=json.dumps(cases), capture_output=True,
+                             text=True, timeout=60, check=True)
+        self.assertEqual(json.loads(out.stdout), [c["want"] for c in cases])
+
+
 class FfmpegRoundTrip(unittest.TestCase):
     """The burnt-in code, encoded by FFmpeg and read back through the thumbnail filter."""
 
