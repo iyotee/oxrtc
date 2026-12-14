@@ -234,6 +234,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_config_write", s(&allow.config_write)),
         ("api.allow_restart", s(&allow.restart)),
         ("api.allow_exit", s(&allow.exit)),
+        ("api.allow_hooks_test", s(&allow.hooks_test)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
         ("publish.max_per_stream", s(&limits.push.max_per_stream)),
