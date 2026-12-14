@@ -111,6 +111,70 @@ from the parser, and parses every example of this page.
   one bound) and a link-local one by its own address. Loopback is counted like
   any address. A per-address limit is effective up to its listener's total.
 
+## Substitution: `${NAME}` and `${NAME:default}`
+
+In the text of a FILE (not an inline `-c '{...}'` and not a `-c key=value`,
+as in go2rtc) every `${NAME}` is replaced by the value of `NAME`, and
+`${NAME:default}` by `default` when `NAME` has none. This is how a camera's
+password stays out of the file:
+
+```yaml
+streams:
+  garden: rtsp://${CAM_USER:admin}:${CAM_PASS}@192.168.1.20/stream1
+api:
+  token: ${API_TOKEN}
+```
+
+Where a name is looked up, in this order (go2rtc's order, read in its code:
+its README lists another):
+
+1. the `env:` section of the files read so far, this one included
+   ([`env:`](#env---values-for-name) below);
+2. the file `NAME` of `$CREDENTIALS_DIRECTORY` (systemd's `LoadCredential=` and
+   `SetCredential=`; a Docker or Kubernetes secrets directory works the same
+   when the variable names it), its text trimmed;
+3. the process environment.
+
+The grammar is go2rtc's: the expression is `${` to the first `}` with no `{`
+inside; the first `:` at the second character or later splits the name from the
+default, which runs to the `}` and may hold `:` and `-`. So `${A:-b}` has the
+default `-b` (a shell user's trap, the same in go2rtc). An empty value that is
+set is used as it is, an unset name with no default stays as written.
+
+What oxrtc does that go2rtc does not, each on purpose:
+
+- **A value cannot change the file's structure.** go2rtc pastes the value into
+  the text, so a password holding ` #` ends the line there, a `: ` makes a key
+  and a `}` closes a flow map. oxrtc writes the value as the scalar it stands
+  in: as it is when nothing in it could change the structure, else the whole
+  scalar single-quoted (`rtsp://u:${PASS}@host` with `PASS=a #b` is read as
+  `rtsp://u:a #b@host`); in `"..."` escaped; in `'...'` with `'` doubled; in a
+  block scalar as it is, a line break indented. A line break (or any control
+  character but a tab) is refused anywhere it cannot be written down, with the
+  line number. A number or a boolean that stood alone stays typed
+  (`port: ${PORT:8080}` is a number). A comment is never substituted.
+- **A name is checked.** 1 to 128 of `A-Za-z0-9_.-`, never `.` or `..`:
+  go2rtc joins `../../x` into the credentials path. Another name stays as
+  written, with a warning. A credential is a regular file of at most 64 KiB
+  inside the directory (a link that stays in it is followed, as Kubernetes
+  mounts need; one that leaves it is not) and UTF-8 text.
+- **An unset name with no default is said:** `config: ${G2PASS} is not set and
+  has no default, line 9` (the name and the line, never a value).
+- **Nothing is expanded twice** (a value that holds `${` stays text), and a
+  file holds at most 4096 expressions and expands to at most 16 MiB.
+- **Every substituted value is a secret**: it is hidden (`***`) in the log, in
+  an error, in a listing - wherever it stands, not only as a URL's password.
+  At most 512 values are kept; one more is said, not dropped silently.
+- **The file on disk keeps its placeholders.** `GET /api/config` shows the
+  text as written, a write by the API (`allow_config_write`) writes the
+  placeholders back, and `--check` and the write-time check expand with the
+  environment of the process that runs them.
+
+A plain scalar that runs over several lines is read one line at a time: an
+expression in its second line whose value needs quoting makes a file that does
+not parse (an error, never another structure). Put such a value on one line or
+in quotes.
+
 ## Reloading
 
 `POST /api/reload[?check]` (`api.allow_reload`, off by default) and SIGHUP on
@@ -672,6 +736,28 @@ file on any change with no limit on how often.
 ```yaml
 app:
   reload_min_interval_ms: 5000
+```
+
+## `env:` - values for `${NAME}`
+
+go2rtc's section, read as it reads it: names and values that `${NAME}` finds
+before the credentials directory and the process environment. It is read from
+the raw text of each file as the file is loaded, so a later file sees an
+earlier one's. A value is a text, a number or a boolean (a list or a map is
+skipped with a warning); a name follows the rule of the substitution above;
+at most 256 names a file. Every value is registered as a secret. The values are
+used as written: a `${...}` inside one is not expanded when another name
+finds it.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `env.<NAME>` | text | none | a value of any length up to 1 MiB | what `${NAME}` becomes where no `env:` of an earlier file already gave it; hidden from the log |
+
+```yaml
+env:
+  CAM_PASS: s3cret
+streams:
+  garden: rtsp://admin:${CAM_PASS}@192.168.1.20/stream1
 ```
 
 ## Not read: go2rtc's other keys
