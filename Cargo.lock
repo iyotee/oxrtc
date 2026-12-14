@@ -1652,6 +1652,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-codec"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "proptest",
+]
+
+[[package]]
 name = "oxrtc-core"
 version = "0.3.0"
 dependencies = [

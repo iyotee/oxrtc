@@ -7868,6 +7868,56 @@ Changes if: a go2rtc release pulls over loopback (the LAN address then becomes a
 need), or oxrtc's candidate admission (WP3) refuses a LAN candidate named by a loopback signalling
 address, which would make the bench's set-up the one that fails first.
 
+## D114 - Every codec is named once, in the core, before any lane carries one (2026-12-14)
+
+F30 CDC1. Ten lanes add codecs at the same time (VP8, VP9 and AV1; MPEG-4 and MPEG-1/2 video, MPEG
+audio, AC-3, KLV; G.722, G.726, FLAC, 8 and 24-bit PCM, pass-through). If each added its variant to
+`Codec`, every exhaustive match of the workspace would be edited by several lanes in the same week.
+So the names land first, in one push, and a lane that carries a codec afterwards writes a table row.
+
+**What is declared.** `MediaKind::Data` (not in `MediaKind::ALL`, which stays picture and sound, so
+no egress that never asked for data can meet one; `MediaKind::WITH_DATA` lists all three). `Codec`
+gains `Vp8 Vp9 Av1 Mpeg4Video Mpeg12Video G722 G726 MpegAudio Ac3 Eac3 Flac L8 L24 Klv` and the
+pass-through trio `PassVideo PassAudio PassData` (names only: CDC7 gives them behaviour). `Codec::ALL`
+is 25 codecs, `as_str` and `parse` accept the aliases a query or a fragment will use (`mp4v`,
+`mpeg2`, `mp3`, `ac-3`, `ec3`, `pcm24`, `smpte336m`...) under the same 16-byte bound.
+`CodecParams` has one variant for each codec that needs facts the stream does not repeat in every
+packet, each built by a constructor that refuses nonsense (`CodecParams::vp9(..)`, `::av1(..)`,
+`::flac(..)`...) and checked again by `TrackInfo::validate`.
+
+**Why one variant for MPEG-1 and MPEG-2 video, and one for MPEG audio.** RTP gives both video
+generations one payload type (`MPV`, 32), MPEG-TS gives them stream types 0x01 and 0x02 over the same
+elementary stream shape, and MediaMTX's `format.MPEG1Video` and `format.MPEG1Audio` are one format
+each (its label table, `internal/formatlabel/label.go`, says "MPEG-1/2 Video" and "MPEG-1/2 Audio").
+The params say which (`mpeg2`, `layer`, `sample_rate`), so a reader that needs the difference has it
+and a reader that does not is not given two names for one thing. go2rtc names a codec by its rtpmap
+string (`pkg/core/codec.go`: `CodecVP8`, `CodecVP9`, `CodecAV1`, `CodecMP3` = `MPA`, `CodecFLAC`,
+`CodecPCML`, `CodecELD`) and has no data kind; MediaMTX has a KLV format and a generic one. oxrtc
+names all of them, the way MediaMTX's list does, and keeps go2rtc's rtpmap spelling as the label an
+API shows, so a client of either reads the stream it expects.
+
+**The clock contract**, written once in `media.rs` and held by `TrackInfo::validate`: video and KLV
+run at 90 kHz; G.722 at 8000 with 16 kHz samples (RFC 3551's historical error, which every peer
+repeats); G.726 at 8000; MPEG audio at 90000 (RFC 2250's), the sample rate being in the params; AAC,
+G.711, L8, L16, L24, AC-3, E-AC-3 and FLAC at their sample rate; pass-through as declared.
+
+**A third kind, not an attachment to video.** A metadata unit has its own timeline, rate and
+bound, is independent of any picture (every unit is a key unit), and is delivered only to a reader
+that asked: as a kind it reuses the track, want, queue and listing machinery (CDC4), as an attachment
+it would ride a video queue's drops.
+
+**Nothing changes for any reader.** `PREFERENCE` ranks what a source may offer (video H.265, H.264,
+VP9, AV1, VP8, MPEG-4, MPEG-1/2; audio Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24,
+L16, L8, G.726), but a reader still gets only what its `Want` lists. Every exhaustive match the
+compiler flagged got an explicit arm saying "not carried here yet", with the reason and no wildcard, so
+a step that carries a codec has to find and change the line.
+
+**The helper crate.** `crates/codec` (`oxrtc-codec`) is a helper crate both sides of the
+workspace may use, beside `crates/net`, `crates/depacketize` and `crates/rest`: pure functions over bytes, depends on
+`oxrtc-core` and `bytes` only, no I/O, no new dependency (`cargo deny` is unchanged). One empty module
+per codec (`vp8 vp9 av1 mpeg4v mpeg12v mpa ac3 latm klv flac`) so that the three codec streams add files.
+Its `codec_params` fuzz target feeds any bytes to the parameter constructors and to `Codec::parse`.
+
 ## D118 - Telephony and PCM codecs: what the references do, and the rows oxrtc holds (F30 AUD1, 2026-12-14)
 
 F30-CODECS, stream cdaud, step AUD1 (measurement only: no production code). The owner's rule of 2026-11-23 and D28/D29
@@ -7930,3 +7980,33 @@ Safari and Firefox decoders (the browser here is Edge 158 only, and Chrome share
 
 Changes if: a go2rtc or MediaMTX release names static type 9 or accepts an ANNOUNCE with no `rtpmap` (their rows then
 tie, and the corpus above is measured again with `python bench/audio_refs/run.py --redo`), or str0m gains L16.
+
+## D119 - The MPEG codecs and KLV: what the references do, and what oxrtc does about each (2026-12-14)
+
+F30-CODECS, MPG1. Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 with FFmpeg 8.0.1 clips that carry the bench frame code
+and the beep (tables and source lines: COMPATIBILITY.md "MPEG codecs and data tracks on the references"; fixtures:
+`crates/depacketize/tests/data/mpeg/`; scripts: `bench/mpeg/`). The owner's rule is the same or better than both on every
+row, so each finding below is followed by what oxrtc does.
+
+| what the references do (measured) | oxrtc |
+|---|---|
+| go2rtc relays MPEG-4 Visual, MPEG-1/2 video, AC-3, LATM and KLV by name but announces `m= 0 RTP/AVP 96` (its `GetKind`, `pkg/core/media.go:93`, knows none of them): FFmpeg opens no stream. MPV (static 32) is announced `96 32/0`. MPEG audio is announced as dynamic `96 MPA/90000` | the RTSP server (MPG4) writes the media kind of the codec it carries, keeps a static type static as MediaMTX does for 14 and 32 and keeps every fmtp parameter (`config=`, `profile-level-id`, LATM's `cpresent`, `object`); a test reads oxrtc's DESCRIBE with FFmpeg for each corpus of MPG1 |
+| MediaMTX reads and relays MPEG-4 Visual, MPEG-1/2 video, MP2/MP3, AC-3, LATM and KLV over RTSP and MPEG-TS and refreshes an MPEG-4 Video config from the stream (`internal/stream/format_updater.go`) | the same rows in the RTSP client (MPG3) and the same refresh of the VOL kept in band ahead of each I-VOP |
+| neither reference has E-AC-3 (MediaMTX closes an `ec-3` RTMP publisher with `unsupported fourCC`; go2rtc has no trace of it) | oxrtc carries it (MPG2, MPG3, MPG5, MPG6): RFC 4598 in RTSP, `ec-3` + `dec3` in MP4, stream type 0x87/descriptor 0x7A in TS - a row neither reference has, so "the same" is already met and the row is a lead |
+| no MPEG codec reaches a browser from either server: go2rtc's WebRTC and MSE answer `codecs not matched`, MediaMTX's WHEP answers 400 and its HLS 5xx (an MP3, MP2 or AC-3 stream has no HLS at all). What the browser itself takes, measured in Edge 158 on this PC: MSE says yes to `audio/mpeg` (raw MP3 frames), `mp4a.40.2`, Opus, FLAC and `video/mp2t` with H.264 and AAC, and NO to `audio/mp4` with `mp3`, `mp4a.6B`, `mp4a.69`, `ac-3`, `ec-3` and to every `mp4v` string; WebCodecs decodes MP3 and MPEG-2 audio but no AC-3, E-AC-3 or MPEG-4 Visual; WebRTC offers Opus, G.722, PCMU and PCMA | MP3 reaches MSE as `audio/mpeg` frames (MPG5), where the plan counted on `audio/mp4` + `mp4a.6B`, which this Edge refuses; AC-3, E-AC-3, MP2 and every MPEG video take CDC5's H.264 fallback and CDC6's Opus (sound and picture where both references give nothing), the derived stream keeping the lip-sync timeline of D30; `isTypeSupported` is asked in the page, never assumed, since a licensed Windows decoder changes the AC-3 answer |
+| MediaMTX's fMP4 recorder refuses MPEG-4 Visual with B-frames (`format_fmp4.go:520`); its MPEG-TS recorder keeps everything; go2rtc records nothing of these | MPG5 writes the B-frame order (decode times from the demuxer or `ctts` from the VOP time increments, whichever MPG5 measures) and the TS writer (MPG6) every stream type |
+| KLV: MediaMTX keeps it in RTSP, in its MPEG-TS HLS and recording, as the WebRTC data channel `KLV`, and skips it over RTMP; go2rtc drops the track from every answer | oxrtc carries it everywhere MediaMTX does (MPG4, MPG6) and answers the data-channel offer; RTMP/FLV has no timed-metadata slot for it, said in the listing |
+| MediaMTX serves MP3 over RTMP only at FLV's rates (44.1 kHz measured; 48 kHz is an I/O error) and AC-3 only to a reader that announces the `ac-3` FourCC | F10 follows FLV's rate field and the FourCC negotiation, and says so rather than sending bytes a reader cannot read |
+
+How it was measured, and why this is a fair test of both. MediaMTX is the camera server for the clips FFmpeg cannot
+packetize (AC-3, KLV: an MPEG-TS push, `source: udp+mpegts://`), and go2rtc relays MediaMTX's RTSP answer, so both servers
+see the very same bytes; every listener is on a free loopback port and every protocol not read is off. E-AC-3 cannot be
+pushed at all by this FFmpeg except as enhanced RTMP: its MPEG-TS muxer refuses the stream ("frame size not set", on a copy,
+on the Matroska copy and on the encoder's output), its RTP muxer has no payloader, so MPG3's real-path test of E-AC-3
+needs a TS written by hand (the way `bench/cams/klv_ts.py` writes the KLV one) - noted for that step. The RTSP tap
+(`bench/mpeg/rtsp_tap.py`) keeps every track and every payload type; the audio references' tap (`bench/audio_refs/`)
+selects one audio track and cannot do that, so the two stay apart. Edge is driven by one probe per path, each path in its
+own browser context, because a refusal on one path must not cancel the others.
+
+Changes if: a reference release names the missing codecs (go2rtc's `GetKind`, MediaMTX's HLS muxer), or MediaMTX adds an
+E-AC-3 format: the rows above are re-measured by `python bench/mpeg/matrix.py` and `docs.py --update` in one command.

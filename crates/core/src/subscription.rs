@@ -299,6 +299,8 @@ impl Subscription {
                 match kind {
                     MediaKind::Video => lost.video = wish.clone(),
                     MediaKind::Audio => lost.audio = wish.clone(),
+                    // No consumer asks for data yet (CDC4), so no route carries it.
+                    MediaKind::Data => {}
                 }
             }
             false
