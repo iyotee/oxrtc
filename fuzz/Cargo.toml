@@ -456,3 +456,10 @@ path = "fuzz_targets/codec_params.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "audio_adpcm"
+path = "fuzz_targets/audio_adpcm.rs"
+test = false
+doc = false
+bench = false
