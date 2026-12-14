@@ -407,7 +407,7 @@ webrtc:
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `streams.<name>` | string or list of strings | | a name of 1 to 128 of `A-Z a-z 0-9 _ . -`; 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; no protocol takes a client's publication yet, F13P2 adds RTSP's with its keys); a source no driver takes is refused with the reason and the other streams start |
+| `streams.<name>` | string or list of strings | | a name of 1 to 256 bytes (go2rtc's freedom, D136: `a/b`, `a b`, `x:y`, `ü`; no control character, `?`, `#` or `\`, no slash first or last, no `.` or `..` segment, nothing under `_publish`); 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; no protocol takes a client's publication yet, F13P2 adds RTSP's with its keys); a source no driver takes is refused with the reason and the other streams start |
 
 A stream's sources are its ways to get media, not a playlist: a reader is
 given the first source whose codecs it takes, so a camera's H.265 and an

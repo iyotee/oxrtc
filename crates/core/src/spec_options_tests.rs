@@ -85,6 +85,21 @@ fn a_header_s_value_is_never_shown() {
 }
 
 #[test]
+fn an_option_written_in_other_case_is_not_read_but_its_value_is_still_hidden() {
+    // `#Header=` is not `#header=` (options are matched as written), so
+    // nothing is sent; the credential typed in it is a credential all the
+    // same, and no list or log may show it (the secret options of
+    // `SECRET_KEYS` are matched without regard to case, so is this one).
+    for key in ["Header", "HEADER", "hEaDeR"] {
+        let s = spec(&format!("http://cam/x#{key}=Authorization: Bearer s3cr3t-token#timeout=5"));
+        assert!(s.headers().unwrap().is_empty(), "{key}");
+        let shown = format!("{s} {s:?}");
+        assert!(!shown.contains("s3cr3t-token"), "{key}: {shown}");
+        assert_eq!(s.redacted(), format!("http://cam/x#{key}=Authorization: ***#timeout=5"));
+    }
+}
+
+#[test]
 fn a_fingerprint_is_sha256_in_any_of_its_usual_spellings() {
     let hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     let expected = Fingerprint::parse(hex).unwrap();

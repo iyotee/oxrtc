@@ -14,8 +14,8 @@ use crate::spec::SourceSpec;
 use crate::stream::{Source, Stream};
 use crate::want::MediaWant;
 
-/// Longest stream name.
-pub const MAX_NAME_LEN: usize = 128;
+/// Longest stream name, in bytes.
+pub const MAX_NAME_LEN: usize = crate::paths::MAX_STREAM_NAME_LEN;
 
 /// All the streams of one server.
 pub struct Hub {
@@ -55,12 +55,12 @@ impl std::fmt::Debug for Hub {
     }
 }
 
-/// Checks a stream name: 1 to 128 characters of `A-Z a-z 0-9 _ . -`.
+/// Checks a stream name: the rule of [`crate::paths::StreamName`] (1 to 256
+/// bytes of UTF-8, go2rtc's freedom: `a/b`, `a b`, `x:y` and `ü` are names;
+/// no control character, `?`, `#` or `\`, no slash at either end, no `.` or
+/// `..` segment, nothing under `_publish`).
 pub fn validate_name(name: &str) -> Result<(), HubError> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if valid { Ok(()) } else { Err(HubError::BadName) }
+    crate::paths::validate_stream_name(name).map_err(|_| HubError::BadName)
 }
 
 impl Hub {
