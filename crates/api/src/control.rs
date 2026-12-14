@@ -117,8 +117,15 @@ pub(crate) async fn info(
             "config_write": allowed.config_write,
             "restart": allowed.restart && state.commands.is_some(),
             "exit": allowed.exit && state.commands.is_some(),
+            "reload": allowed.reload && state.reloader.is_some(),
+            "hooks_test": allowed.hooks_test && state.hooks.is_some(),
         }),
     );
+    // oxrtc only (F22RL1): the last reload's report, key paths only, where
+    // the API lets a client reload (`null` until one ran).
+    if let Some(reloader) = state.reloader.as_ref().filter(|_| allowed.reload) {
+        out.insert("reload".into(), serde_json::to_value(reloader.last()).unwrap_or_default());
+    }
     out.insert("log".into(), state.logs.is_some().into());
     out.insert("web_ui".into(), state.web_ui.into());
     // oxrtc only (D58): whether this request was the web interface's login

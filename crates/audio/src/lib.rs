@@ -5,7 +5,8 @@
 //! - [`pcm`]: L16 (big-endian, RTP) and little-endian (WAV) samples.
 //! - [`resample`]: a windowed-sinc polyphase resampler between 8, 16, 32,
 //!   44.1 and 48 kHz (any two rates whose ratio reduces to small numbers).
-//! - [`g722`]: the G.722 encoder (64 kbit/s, ITU-T G.722 sub-band ADPCM).
+//! - [`g722`]: the G.722 encoder and decoder (64 kbit/s, ITU-T G.722 sub-band
+//!   ADPCM), bit for bit FFmpeg's.
 //! - [`wav`]: a WAV stream reader, bounded: a header, then PCM or G.711.
 //! - [`opus`] (feature `opus`): libopus' encoder, through the `opus` crate.
 //! - [`transcode`]: frames of one codec in, packets of another out, the

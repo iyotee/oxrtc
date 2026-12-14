@@ -69,7 +69,8 @@ it; reopened on the first request).
 | HomeKit cameras | yes | no | no | M8 |
 | Vendor protocols: Tapo/Vigi, Kasa, DVR-IP (XMeye), Bubble/ESeeCloud, GoPro, Doorbird, Hikvision ISAPI audio, TP-Link multitrans | yes | no | no | M8, one by one |
 | Cloud camera families: Nest, Ring, Tuya, Xiaomi, Wyze (P2P), Roborock, Yandex, Ivideon, Flussonic | yes | no | no | M8, each decided on its own (accounts, terms of use, maintenance) |
-| Cameras of a Home Assistant instance (`hass:`) | yes | no | no | M8 |
+| Cameras of a Home Assistant instance (`hass:`) | static import by entry title works; the live `hass://` speaks `camera/web_rtc_offer`, which Home Assistant removed in 2024.11.0: against any release since it fails in 0.3 to 1.9 s with `hass: wrong response` and leaves the long-lived token in `/api/streams` (measured, D126) | no | no | N-HASS (D126) |
+| The RTSPtoWeb / RTSPtoWebRTC routes of Home Assistant's `rtsp_to_webrtc` integration (`/streams`, `/stream/<id>/add`, `/info`, `/edit`, `/delete`, `POST /stream`), shipped by Home Assistant up to 2025.5.3 | partly: `add` answers, `/streams` is always empty, `info`, `edit` and `delete` answer 500 `SetRemoteDescription called with no ice-ufrag`, `POST /stream` is a 307 then a 400 (measured, D126) | no (404 on every route, measured) | HASSHM1 done (D125): the RTSPtoWeb routes are real - the shim owns the streams it makes (listed, edited, reloaded, deleted, capped by `api.rtsp_to_web_max`, removed after `api.rtsp_to_web_idle_s` with no viewer), refuses an id that names a stream it did not make instead of replacing it, every route behind the API's credential, the offer answered by the WebRTC egress of `POST /api/webrtc`; `api.rtsp_to_web: false` removes it; the `rtsp-to-webrtc` 0.6.1 library itself and headless Edge were run against it. `POST /stream` (RTSPtoWebRTC) is HASSHM2's | N-HASS HASSHM1 (done), 2-3 |
 | Another stream of the same server | yes | yes (`sourceRedirect`, proxy) | done (`stream:`, loopback URLs as aliases) | - |
 | Several sources for one stream, the codec chosen by what the reader accepts | yes | no (one source per path) | done | - |
 | On-demand sources (opened for the first reader, closed after the last) | yes | yes (`sourceOnDemand`) | done | - |
@@ -131,7 +132,7 @@ it; reopened on the first request).
 | MPEG-4 Video, MPEG-1/2 Video | no | yes | no | M8 (pass-through only) |
 | Opus, G.711 (PCMA, PCMU) | yes | yes | done | - |
 | AAC (MPEG-4 audio) | yes | yes | partial: carried over RTSP, and in MP4 over MSE (F3) and HTTP (F4) | M5 (HLS), M6 (RTMP) |
-| G.722, G.726, MP3, AC-3, LPCM, FLAC | MP3, PCM | yes | L16 carried; a G.722 encoder in `oxrtc-audio` (bit for bit FFmpeg's), no G.722 track yet | M8 |
+| G.722, G.726, MP3, AC-3, LPCM, FLAC | MP3, PCM | yes | L16 carried; a G.722 encoder and decoder in `oxrtc-audio` (bit for bit FFmpeg's), no G.722 track yet (F30 AUD2) | M8 |
 | PCM family packed as FLAC for MP4/MSE/HLS | yes | FLAC in MoQ, RTMP, HLS | partial: MSE and MP4 over HTTP (F1, F3, F4) | M5 (HLS) |
 | G.711 resampled to 8 kHz for WebRTC, PCM to PCMA | yes, in process | no | done (W5, D37): G.711 and L16 to Opus, G.711 or L16 in process, no FFmpeg; AAC and other inputs still through FFmpeg | - |
 | KLV and other data tracks | no | yes | no | M8 |
@@ -161,11 +162,11 @@ it; reopened on the first request).
 | Feature | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
 | YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md) | M5 to M7, key by key |
-| `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | no | M7 |
+| `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | done (F22LD2, D132): `${NAME}` and `${NAME:default}` in every file source with go2rtc's grammar and lookup order (`env:`, `$CREDENTIALS_DIRECTORY`, the process), structure-safe, names checked, every value a secret; `MTX_*` overrides are F22KY3 | F22KY3 |
 | Several `-c` files and inline overrides | yes | no | partial: several `-c` (files, `{...}` inline, `key.sub=value`, a quoted segment for a dotted stream name) merged in order (D63), `OXRTC_CONFIG`, the default search of MediaMTX's places plus beside the executable, a missing file skipped with a warning (D110) - `${ENV}` defaults, provenance per key and the real-path comparison with go2rtc over the twelve merge cases are not done yet | F22LD1 |
 | JSON schema for editors | yes | no | no | M7 |
-| Reload without dropping readers | through the API | yes (file watched) | through the API (`PUT /api/streams`) | M7 (file watched) |
-| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | one level, go2rtc's format | M7 |
+| Reload without dropping readers | through the API | yes (file watched), but any change to the log level, the API or the path manager recreates every path, and a file that does not parse exits | in progress: `POST /api/reload` and SIGHUP read the file again and apply `streams:` (file to file, readers of an unchanged stream untouched) and `log.level` live, per component, with a report of key paths; a bad file changes nothing; every other key is named pending restart (D109); also through the API (`PUT /api/streams`). Not yet: the file watched on its own (F22RL2), the other keys live (F22RL3 to F22RL5), the proof against the references (F22RL6) | M7 (file watched, F22RL2 to F22RL7) |
+| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | levels per module (`log.<module>`, applied live), go2rtc's text, colour and JSON lines and MediaMTX's structured line (`log.format`, `log.time`, applied live); sinks: F22LG3 to F22LG6 | M7 |
 | Authentication: users, per-action and per-path permissions, by address | one user for the API, one for RTSP | yes (internal, hashed passwords, HTTP, JWT) | one user or token for the API, one for RTSP; **never open by default, loopback included** | M7 (R7) |
 | Recording to disk (fMP4, MPEG-TS), retention | no (`stream.mp4?duration=`) | yes | no | M7 |
 | Playback of recordings (list, get) | no | yes | no | M7 |

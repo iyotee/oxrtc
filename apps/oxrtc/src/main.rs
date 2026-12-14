@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use oxrtc::cli::{self, CliError, Command};
+use oxrtc::cli_auth;
 use oxrtc::daemon::{self, Daemon};
 use oxrtc::logging;
 use oxrtc::{VERSION, supervisor};
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
         }
         Ok(Command::Check(path)) => return check(&path),
         Ok(Command::Service(command)) => return service(command),
+        Ok(Command::Auth(command)) => return auth(command),
         Ok(Command::Run { layers, daemon }) => match with_default(layers) {
             Ok(layers) if daemon => match daemon::detach(&args) {
                 Daemon::Here => layers,
@@ -117,6 +119,27 @@ fn check(path: &Path) -> ExitCode {
         }
         Err(error) => {
             println!("configuration file: {}", path.display());
+            eprintln!("oxrtc: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `oxrtc auth hash`: the password from the terminal (twice, no echo) or from
+/// standard input, the line on standard output, everything else on standard error.
+fn auth(command: cli::AuthCommand) -> ExitCode {
+    use std::io::IsTerminal;
+    let cli::AuthCommand::Hash(args) = command;
+    let stdin = std::io::stdin();
+    let terminal = stdin.is_terminal();
+    let prompt = |text: &str| rpassword::prompt_password(text);
+    let result = cli_auth::read_password(terminal, &mut stdin.lock(), prompt).and_then(|pw| cli_auth::hash(&args, &pw));
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
             eprintln!("oxrtc: {error}");
             ExitCode::FAILURE
         }

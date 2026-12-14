@@ -131,6 +131,11 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | PW3 | 1 browser camera that leaves for 10 s (session DELETEd) and returns on the same stream | 1 WebRTC, reconnecting as openIVR's live view does | R01's method: from the publisher's new POST to the viewer's next NEW picture |
 | PW4 | 1 browser camera through each server's OWN publish page (go2rtc `webrtc.html`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned | 1 WebRTC | connect time from the page's own offer, first frame, latency, CPU; a contender with no page has no run |
 | PW4U | PW4 with the codec left to the browser and the page | 1 WebRTC | what each server answers (VP8, AV1 or H.264) and what that costs |
+| AA01 | 1 H.264 1080p 25 a second with A-law sound, cut for 10 s then 60 s; `always:` on (MediaMTX `alwaysAvailable`, oxrtc `always_available`; go2rtc has no feature: its freeze is the row) | 1 WebRTC + 1 RTSP reader that never reconnect | from the camera's stop to the first slate picture, from its return to its first new picture, the slate pictures shown, the longest wait for a new picture, decoder errors, connections lost (0 expected) (`bench/scenarios/AA01.yaml`, F24B2; `not-implemented` until oxrtc's section lands) |
+| AA02 | a camera that never started | 20 WebRTC viewers eight seconds apart | the first picture of a viewer of a dead camera (F24B2) |
+| AA03 | 25 away streams | 1 WebRTC + 1 RTSP reader each, then none (`hold`) | what a slate costs: tree CPU, RSS, handles and threads per stream and per delivered picture (F24B2) |
+| AA04 | a flapping camera (up 10 s, down 10 s for 3 minutes) | 1 WebRTC + 1 RTSP reader that never reconnect | pictures shown twice, decoder errors, A/V skew at each cutover, bytes (F24B3) |
+| AA05 | an FFmpeg publisher that comes and goes six times | 1 RTSP reader that never reconnects | the reader's continuity across a publisher's life (F24B3; needs the ingest lane) |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264
@@ -146,7 +151,9 @@ difference is reported, not hidden.
   children), normalized per core; on Linux also cgroup `cpu.stat`
   (`nr_throttled` first - see the Pi 5 lesson).
 - **Memory**: RSS and private bytes of the tree, sampled each second; growth
-  over the soak.
+  over the soak (S01: the closing hour against a baseline hour, with the
+  handle and thread counts and each viewer's delivery, by `bench/soak.py`;
+  the runbook and the pass criteria are in `bench/README.md`, "The 24 h soak").
 - **First frame**: from the WHEP POST to the first decoded frame
   (`requestVideoFrameCallback`), in a headless Edge/Chromium.
 - **Glass-to-glass**: the frame code read in the browser against the emitter's

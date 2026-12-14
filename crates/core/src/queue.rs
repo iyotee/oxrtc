@@ -147,7 +147,7 @@ impl Drop for ConsumerQueue {
 fn cost(item: &Item) -> usize {
     match item {
         Item::Frame(frame) => frame.data.len().saturating_add(ITEM_OVERHEAD),
-        Item::Tracks(_) => ITEM_OVERHEAD,
+        Item::Tracks(_) | Item::Discontinuity => ITEM_OVERHEAD,
     }
 }
 

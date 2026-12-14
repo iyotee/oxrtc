@@ -25,11 +25,15 @@ pub mod backoff;
 pub mod bits;
 pub mod cadence;
 mod channel;
+pub mod codec_params;
+mod codec_params_check;
 pub mod derived;
 pub mod driver;
 pub mod error;
 pub mod eviction;
 pub mod frame;
+pub mod gap;
+pub mod gate;
 pub mod h264_transcode;
 pub mod h265;
 pub mod h265_fallback;
@@ -62,6 +66,7 @@ pub mod queue;
 pub mod refusals;
 mod retry;
 mod route;
+pub mod secret_values;
 pub mod secrets;
 mod select;
 pub mod silent;
@@ -89,6 +94,10 @@ pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceE
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use eviction::Unheard;
 pub use frame::Frame;
+pub use gap::{
+    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapRun, GapText, NoGapMaker, Shape,
+};
+pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot};
 pub use ingest::{Ingest, IngestBuilder};
@@ -98,7 +107,7 @@ pub use ingest_names::{
 };
 pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
 pub use limits::Limits;
-pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
+pub use media::{ClockRule, Codec, CodecParams, G726Packing, MediaKind, ParamsError, Subsampling, TrackInfo};
 pub use peer::{
     AddressFilters, DEFAULT_MAX_PULL_SESSIONS, DataChannelMessage, IcePolicy, IceServer, LocalCandidate,
     LocalCandidates, MAX_CANDIDATES_PER_MESSAGE, MAX_CANDIDATES_PER_SESSION, MAX_SDP_BYTES, PeerConfig, PeerConnector,

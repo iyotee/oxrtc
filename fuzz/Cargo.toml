@@ -18,13 +18,19 @@ members = ["."]
 libfuzzer-sys = "0.4"
 oxrtc-api = { path = "../crates/api", features = ["fuzzing"] }
 oxrtc-audio = { path = "../crates/audio", default-features = false, features = ["fuzzing"] }
+oxrtc-auth = { path = "../crates/auth", features = ["fuzzing"] }
+oxrtc-codec = { path = "../crates/codec", features = ["fuzzing"] }
 oxrtc-core = { path = "../crates/core" }
 oxrtc-diag = { path = "../crates/diag", features = ["fuzzing"] }
 oxrtc-flv = { path = "../crates/flv", features = ["fuzzing"] }
 oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
+oxrtc-hass = { path = "../crates/hass", features = ["fuzzing"] }
+oxrtc-logsink = { path = "../crates/logsink", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
+oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-onvif = { path = "../crates/onvif", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
@@ -33,8 +39,10 @@ oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
+oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
+oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -245,8 +253,36 @@ doc = false
 bench = false
 
 [[bin]]
+name = "log_line"
+path = "fuzz_targets/log_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reload_plan"
+path = "fuzz_targets/reload_plan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_expand"
+path = "fuzz_targets/config_expand.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "web_headers"
 path = "fuzz_targets/web_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtsptoweb_forms"
+path = "fuzz_targets/rtsptoweb_forms.rs"
 test = false
 doc = false
 bench = false
@@ -268,6 +304,27 @@ bench = false
 [[bin]]
 name = "pprof_encode"
 path = "fuzz_targets/pprof_encode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metrics_render"
+path = "fuzz_targets/metrics_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metrics_query"
+path = "fuzz_targets/metrics_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_credential"
+path = "fuzz_targets/auth_credential.rs"
 test = false
 doc = false
 bench = false
@@ -303,6 +360,13 @@ bench = false
 [[bin]]
 name = "ffmpeg_encoders"
 path = "fuzz_targets/ffmpeg_encoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffmpeg_drawtext"
+path = "fuzz_targets/ffmpeg_drawtext.rs"
 test = false
 doc = false
 bench = false
@@ -385,6 +449,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hass_storage"
+path = "fuzz_targets/hass_storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hass_entries"
+path = "fuzz_targets/hass_entries.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hass_ws_message"
+path = "fuzz_targets/hass_ws_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tapo_stream"
 path = "fuzz_targets/tapo_stream.rs"
 test = false
@@ -401,6 +486,55 @@ bench = false
 [[bin]]
 name = "set_cookie"
 path = "fuzz_targets/set_cookie.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_params"
+path = "fuzz_targets/codec_params.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_mpeg_headers"
+path = "fuzz_targets/codec_mpeg_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_adpcm"
+path = "fuzz_targets/audio_adpcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slate_text"
+path = "fuzz_targets/slate_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_source_spec"
+path = "fuzz_targets/onvif_source_spec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "soap_xml"
+path = "fuzz_targets/soap_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wsse_token"
+path = "fuzz_targets/wsse_token.rs"
 test = false
 doc = false
 bench = false

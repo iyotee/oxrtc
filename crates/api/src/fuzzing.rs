@@ -16,9 +16,21 @@ pub use control_harness::control_query;
 mod login_harness;
 pub use login_harness::login_request;
 
+#[path = "fuzzing_rtsptoweb.rs"]
+mod rtsptoweb_harness;
+pub use rtsptoweb_harness::rtsptoweb_request;
+
 #[path = "fuzzing_origins.rs"]
 mod origins_harness;
 pub use origins_harness::origins;
+
+#[path = "fuzzing_reload.rs"]
+mod reload_harness;
+pub use reload_harness::reload_plan;
+
+#[path = "fuzzing_expand.rs"]
+mod expand_harness;
+pub use expand_harness::config_expand;
 
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
@@ -155,6 +167,8 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
         let families: &[&str] = match kind {
             MediaKind::Video => &["avc1", "avc3", "hvc1", "hev1"],
             MediaKind::Audio => &["mp4a.40", "opus", "flac"],
+            // A codec list names no data track.
+            MediaKind::Data => &[],
         };
         let lower = codecs.to_ascii_lowercase();
         if named && !families.iter().any(|f| lower.contains(f)) {

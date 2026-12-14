@@ -165,7 +165,7 @@ async fn a_source_that_stalls_is_restarted_and_the_old_session_is_closed() {
 fn driver_of(text: &str, defaults: PeerConfig) -> PullDriver {
     let source = oxrtc_core::SourceSpec::parse(text).unwrap();
     let parsed = spec::parse(&source, &DialectRegistry::standard()).unwrap();
-    PullDriver::new(parsed, Arc::new(FakePeer::new()), defaults, source.redacted())
+    PullDriver::new(parsed, Arc::new(FakePeer::new()), PullDefaults::new(defaults), source.redacted())
 }
 
 #[test]
@@ -190,6 +190,17 @@ fn the_sessions_config_is_the_defaults_with_the_sources_own_over_them() {
         (own.timeouts.stun_gather, own.timeouts.handshake, own.timeouts.tracks_gather),
         (Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(3))
     );
+}
+
+#[test]
+fn servers_replaced_while_the_server_runs_reach_a_source_already_built() {
+    let defaults = PullDefaults::new(PeerConfig::default());
+    let source = oxrtc_core::SourceSpec::parse("whep://cam.example.net/x").unwrap();
+    let parsed = spec::parse(&source, &DialectRegistry::standard()).unwrap();
+    let driver = PullDriver::new(parsed, Arc::new(FakePeer::new()), defaults.clone(), source.redacted());
+    assert!(driver.peer_config().ice_servers.is_empty());
+    defaults.set_ice_servers(vec![IceServer::new(vec!["stun:late.example.net".into()])]);
+    assert_eq!(driver.peer_config().ice_servers, vec![IceServer::new(vec!["stun:late.example.net".into()])]);
 }
 
 #[test]

@@ -14,7 +14,8 @@ const MIB: usize = 1024 * 1024;
 
 fn workspace_file(parts: &[&str]) -> String {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().chain(parts).collect();
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // A Windows checkout has CRLF line ends (`core.autocrlf`): the page is read as the repository stores it.
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 fn page() -> String {
@@ -113,7 +114,14 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
+            // Any module's name is a key of `log:` (`log.<module>`, one row
+            // for them all): only the keys that are not a module count.
+            if section == "log"
+                && parse(&format!("log:\n  {literal}: info\n")).unwrap().0.log.modules.contains_key(&literal)
+            {
+                continue;
+            }
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -153,8 +161,8 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template.
-const ANY_NAME: [&str; 3] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>"];
+/// The rows that stand for any name: a stream, a template, a module, a variable.
+const ANY_NAME: [&str; 5] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>", "env.<NAME>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -176,7 +184,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 11, "{sections:?}");
+    assert_eq!(sections.len(), 14, "{sections:?}");
 }
 
 #[test]
@@ -200,6 +208,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp = RtspSection::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
@@ -226,8 +235,13 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_config_write", s(&allow.config_write)),
         ("api.allow_restart", s(&allow.restart)),
         ("api.allow_exit", s(&allow.exit)),
+        ("api.allow_reload", s(&allow.reload)),
+        ("api.allow_hooks_test", s(&allow.hooks_test)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
+        ("api.rtsp_to_web", s(&api.rtsp_to_web.enabled)),
+        ("api.rtsp_to_web_max", s(&api.rtsp_to_web.max_streams)),
+        ("api.rtsp_to_web_idle_s", s(&api.rtsp_to_web.idle.as_secs())),
         ("publish.max_per_stream", s(&limits.push.max_per_stream)),
         ("publish.max_total", s(&limits.push.max_total)),
         ("rtsp.listen", s(&config::DEFAULT_RTSP_LISTEN)),
@@ -248,6 +262,9 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.max_sessions", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS)),
         ("webrtc.max_sessions_per_ip", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP)),
         ("webrtc.max_pull_sessions", s(&oxrtc_core::DEFAULT_MAX_PULL_SESSIONS)),
+        ("webrtc.pull_stun_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().stun_gather))),
+        ("webrtc.pull_handshake_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().handshake))),
+        ("webrtc.pull_tracks_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().tracks_gather))),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
         ("webrtc.queue_max_seconds", s(&limits.live_queue.max_age.as_secs())),
         ("webrtc.lip_sync", s(&webrtc.lip_sync)),
@@ -266,6 +283,15 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.max_waiting_per_ip", s(&hls.max_waiting_per_ip)),
         ("hls.max_wait_seconds", s(&hls.max_wait.as_secs())),
         ("hls.idle_seconds", s(&hls.idle.as_secs())),
+        ("hass.verify", s(&hass.verify)),
+        ("hass.mode", Some("auto".to_owned())),
+        ("hass.refresh_s", s(&oxrtc_hass::settings::DEFAULT_REFRESH.as_secs())),
+        ("hass.max_connections", s(&hass.max_connections)),
+        ("hass.max_sessions", s(&hass.max_sessions)),
+        ("hass.connect_timeout_ms", s(&hass.connect_timeout.as_millis())),
+        ("hass.command_timeout_ms", s(&hass.command_timeout.as_millis())),
+        ("hass.max_message_mib", s(&(hass.max_message >> 20))),
+        ("hass.supervisor", s(&hass.supervisor)),
         ("talk.max_lines", s(&talk.max_total)),
         ("talk.queue_kib", s(&(talk.queue.max_bytes / 1024))),
         ("talk.queue_ms", s(&talk.queue.max_age.as_millis())),
@@ -279,6 +305,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
+        ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
     ])
 }
 

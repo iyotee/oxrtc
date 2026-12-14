@@ -54,7 +54,7 @@ fn without_mp4_the_filters_choose_among_what_the_writer_takes() {
     assert_eq!((w.video, w.audio), (one_of(&[Codec::H264]), one_of(&[Codec::Pcma])));
     let w = stream_wish("video=jpeg").unwrap().want;
     assert!(w.is_empty(), "Motion JPEG is not written: nothing asked, answered `codecs not matched`");
-    assert!(stream_wish("video=vp9").is_err(), "an unknown codec is refused");
+    assert!(stream_wish("video=vp7").is_err(), "an unknown codec is refused");
     assert!(stream_wish("video=opus").is_err(), "a codec of the other kind is refused");
 }
 

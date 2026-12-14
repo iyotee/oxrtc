@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_norway::{Mapping, Value};
 
-use super::{Config, ConfigError, MAX_CONFIG_BYTES, parse};
+use super::{Config, ConfigError, ExpandContext, MAX_CONFIG_BYTES, expand, parse};
 
 /// Most pieces one configuration is made of.
 pub const MAX_LAYERS: usize = 16;
@@ -80,21 +80,25 @@ impl Layer {
         Ok(Self::File(PathBuf::from(arg)))
     }
 
-    /// The piece as a YAML tree.
-    fn tree(&self) -> Result<Value, ConfigError> {
+    /// The piece as a YAML tree, and what loading it warned of.
+    fn tree(&self, ctx: &mut ExpandContext) -> Result<(Value, Vec<String>), ConfigError> {
         match self {
-            Self::File(path) => tree_of(&read_text(path)?),
-            Self::Inline(text) => tree_of(text),
+            Self::File(path) => {
+                let (text, said) = read_expanded(path, ctx)?;
+                Ok((tree_of(&text)?, said))
+            }
+            Self::Inline(text) => Ok((tree_of(text)?, Vec::new())),
             Self::Set { path, value } => {
                 let leaf = serde_norway::from_str::<Value>(value)
                     .ok()
                     .filter(|v| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Sequence(_)))
                     .unwrap_or_else(|| Value::String(value.clone()));
-                Ok(path.iter().rev().fold(leaf, |inner, key| {
+                let tree = path.iter().rev().fold(leaf, |inner, key| {
                     let mut map = Mapping::new();
                     map.insert(Value::from(key.as_str()), inner);
                     Value::Mapping(map)
-                }))
+                });
+                Ok((tree, Vec::new()))
             }
         }
     }
@@ -158,6 +162,17 @@ pub(super) fn read_text(path: &Path) -> Result<String, ConfigError> {
     Ok(text)
 }
 
+/// A file as it is loaded (F22LD2): its `env:` section learned, then its
+/// `${NAME}` expressions replaced, as `ctx` says. What it warned of comes with
+/// the text, never a value.
+pub(super) fn read_expanded(path: &Path, ctx: &mut ExpandContext) -> Result<(String, Vec<String>), ConfigError> {
+    let raw = read_text(path)?;
+    let mut warnings = ctx.learn_env(&raw);
+    let done = expand(&raw, ctx)?;
+    warnings.extend(done.warnings);
+    Ok((done.text, warnings))
+}
+
 impl Layer {
     /// What names the piece in a message: the path of a file, `inline` for a
     /// document, the dotted key of a `key.sub=value` (never its value, which
@@ -189,8 +204,38 @@ fn of_source(number: usize, layer: &Layer, error: ConfigError) -> ConfigError {
 /// the missing file is the error: a start from no configuration at all would
 /// only complain of a credential, and the path is what the operator needs.
 pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
+    let loaded = load_layers_tree(layers)?;
+    for warning in loaded.warnings {
+        tracing::warn!("config: {warning}");
+    }
+    Ok(loaded.config)
+}
+
+/// What the pieces make together, read once: the typed configuration, the
+/// merged tree it was read from (what a reload compares by key path,
+/// `F22RL1`) and the warnings the parser gave - not logged, the caller says
+/// them where it reports.
+#[derive(Debug, Clone)]
+pub struct LoadedTree {
+    /// The configuration, as the parser read it.
+    pub config: Config,
+    /// The merged document.
+    pub tree: Value,
+    /// Unknown keys and the like, as [`parse`] words them.
+    pub warnings: Vec<String>,
+}
+
+/// [`load_layers`], without logging, and with the merged tree. One file is
+/// read as it is (its errors name its own lines).
+pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
+    let mut ctx = ExpandContext::from_process();
     if let [Layer::File(path)] = layers {
-        return super::load(path);
+        let (text, mut warnings) = read_expanded(path, &mut ctx)?;
+        let tree = tree_of(&text)?;
+        let (config, said) = parse(&text)?;
+        warnings.extend(said);
+        register_secrets(&config, &mut warnings);
+        return Ok(LoadedTree { config, tree, warnings });
     }
     if layers.len() > MAX_LAYERS {
         return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
@@ -198,10 +243,12 @@ pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
     let mut tree = Value::Mapping(Mapping::new());
     let mut missing: Option<ConfigError> = None;
     let mut read_any = false;
+    let mut said = Vec::new();
     for (index, layer) in layers.iter().enumerate() {
-        match layer.tree() {
-            Ok(piece) => {
+        match layer.tree(&mut ctx) {
+            Ok((piece, warned)) => {
                 crate::config_file::merge(&mut tree, piece);
+                said.extend(warned.into_iter().map(|w| format!("source {} ({}): {w}", index + 1, layer.describe())));
                 read_any = true;
             }
             Err(ConfigError::Io { path, source }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -216,10 +263,19 @@ pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
     }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
-    for warning in warnings {
-        tracing::warn!("config: {warning}");
-    }
-    Ok(config)
+    said.extend(warnings);
+    register_secrets(&config, &mut said);
+    Ok(LoadedTree { config, tree, warnings: said })
+}
+
+/// The credentials a configuration holds are secrets wherever they turn up in
+/// a message, not only as a URL's user information (`oxrtc_core::secret_values`).
+fn register_secrets(config: &Config, warnings: &mut Vec<String>) {
+    let values = [&config.api.password, &config.api.token, &config.rtsp.password]
+        .into_iter()
+        .flatten()
+        .chain(config.webrtc.ice_servers.iter().flat_map(|ice| [&ice.username, &ice.credential]).flatten());
+    warnings.extend(values.filter_map(|value| super::expand::register(value)));
 }
 
 #[cfg(test)]

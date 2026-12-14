@@ -1,0 +1,31 @@
+{
+  "id": "redir-fallback-deprecated",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M13"
+  ],
+  "note": "The deprecated fallback on a path whose source is down; the file's verdict and the answer.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/nothere\n    sourceOnDemand: true\n    sourceOnDemandStartTimeout: 2s\n    fallback: /x\n  x:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "cam1",
+      "captures": [
+        "DESCRIBE /nothere"
+      ],
+      "log": [
+        "[path cam1] [RTSP source] bad status code: 404 (Not Found)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'cam1' has timed out"
+      ]
+    }
+  }
+}

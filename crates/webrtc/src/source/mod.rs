@@ -14,6 +14,7 @@
 //!
 //! [`PullFactory`] is the one thing the binary registers.
 
+mod defaults;
 mod detail;
 pub mod dialect;
 pub mod driver;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 
 use oxrtc_core::{FactoryCtx, PeerConfig, PeerConnector, SourceDriver, SourceFactory, SourceSpec, SpecError};
 
+pub use defaults::PullDefaults;
 pub use dialect::{
     CLOSE_BOUND, Dialect, DialectKey, DialectRegistry, DialectRequest, DialectSession, Pending, Signalled, Signalling,
 };
@@ -39,7 +41,7 @@ pub const SCHEMES: [&str; 3] = ["webrtc", "whep", "wheps"];
 pub struct PullFactory {
     connector: Arc<dyn PeerConnector>,
     dialects: DialectRegistry,
-    defaults: PeerConfig,
+    defaults: PullDefaults,
 }
 
 impl PullFactory {
@@ -47,7 +49,7 @@ impl PullFactory {
     /// this build has ([`DialectRegistry::standard`]) and no defaults of the
     /// session beyond the contract's own.
     pub fn new(connector: Arc<dyn PeerConnector>) -> Self {
-        Self { connector, dialects: DialectRegistry::standard(), defaults: PeerConfig::default() }
+        Self { connector, dialects: DialectRegistry::standard(), defaults: PullDefaults::default() }
     }
 
     /// The same factory with `defaults` for every session it opens
@@ -55,8 +57,15 @@ impl PullFactory {
     /// filters).
     #[must_use]
     pub fn with_defaults(mut self, defaults: PeerConfig) -> Self {
-        self.defaults = defaults;
+        self.defaults = PullDefaults::new(defaults);
         self
+    }
+
+    /// The handle on the defaults this factory's sources start from: a change
+    /// made through it (`webrtc.ice_servers` replaced while the server runs)
+    /// reaches every session opened after it, in sources already built.
+    pub fn defaults(&self) -> PullDefaults {
+        self.defaults.clone()
     }
 
     /// The same factory with another set of dialects.

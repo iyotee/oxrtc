@@ -124,9 +124,10 @@ impl SourceSpec {
 
     /// The text with user information, secret query values and options, and
     /// the stream key of an RTMP address ([`crate::secrets`]) replaced by
-    /// `***`.
+    /// `***`, and so is every value the process knows to be a secret
+    /// ([`crate::secret_values`]).
     pub fn redacted(&self) -> String {
-        redact_within(&self.raw, Within::Spec)
+        crate::secret_values::scrub_values(&redact_within(&self.raw, Within::Spec)).into_owned()
     }
 }
 
@@ -152,7 +153,10 @@ impl fmt::Debug for SourceSpec {
 /// A `://` met before any `/` or `@` is still inside the user information
 /// (`rtsp://admin:ab://cd@cam`), so the segment runs on to the next one.
 pub fn redact(raw: &str) -> String {
-    redact_within(raw, Within::Text)
+    let hidden = redact_within(raw, Within::Text);
+    // The values the process knows to be secrets (`crate::secret_values`) go
+    // last, so that what the passes above hid is not looked for again.
+    crate::secret_values::scrub_values(&hidden).into_owned()
 }
 
 fn redact_within(raw: &str, within: Within) -> String {

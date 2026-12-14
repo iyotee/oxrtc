@@ -199,13 +199,16 @@ impl FakeCamera {
             .spawn()
             .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.go2rtc.display()));
         let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp, api_port: api };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        // 30 s, as the publication below: go2rtc.exe did not listen within 10 s
+        // in 3 runs of 20 on this PC with every core busy (its log nearly empty:
+        // not started yet, no defect to wait for).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while TcpStream::connect(("127.0.0.1", rtsp)).await.is_err() {
             // Its own words in the failure: a port taken in between, a
             // refused bind and a slow start read the same from outside.
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "go2rtc did not listen on {rtsp} within 10 s (exited: {:?}); its log:\n{}",
+                "go2rtc did not listen on {rtsp} within 30 s (exited: {:?}); its log:\n{}",
                 me.child.try_wait(),
                 std::fs::read_to_string(&log_path).unwrap_or_default()
             );

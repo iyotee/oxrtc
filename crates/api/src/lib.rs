@@ -38,6 +38,8 @@ mod edge;
 mod fmp4;
 mod forwarded;
 mod hls;
+mod hooks;
+mod hooks_model;
 mod ice;
 mod info;
 mod linger;
@@ -52,8 +54,10 @@ mod preload;
 mod profiling;
 mod publish;
 mod rawout;
+pub mod reload_routes;
 mod resource;
 mod routes;
+pub mod rtsptoweb;
 mod session;
 mod slots;
 mod snapshot;
@@ -71,12 +75,19 @@ pub mod ws;
 pub mod fuzzing;
 
 pub use auth::Auth;
-pub use backend::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
+pub use backend::{
+    AnswerError, Answered, HooksBackend, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+};
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]
 pub use edge::{UnixGuard, bind_unix};
 pub use hls::HlsLimits;
+pub use hooks::{MAX_DELIVERIES, TEST_IN_FLIGHT};
+pub use hooks_model::{
+    CatalogEntry, DeliveryView, EndpointState, EndpointStatus, FlushOutcome, HooksError, HooksStatus, HooksTotals,
+    TestOutcome, TestRequest,
+};
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
 pub use listener::{
     HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE,
@@ -87,8 +98,12 @@ pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
+pub use reload_routes::{
+    DEFAULT_MIN_RELOAD_INTERVAL, REPORTS_KEPT, ReloadAsk, ReloadFailure, ReloadHandle, ReloadReport, ReloadSourceStamp,
+};
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
+pub use rtsptoweb::RtspToWebSettings;
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
@@ -106,6 +121,10 @@ pub struct ApiState {
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    /// The hooks engine the `/api/hooks` routes read and drive (F23).
+    hooks: Option<Arc<dyn HooksBackend>>,
+    /// The pace of `POST /api/hooks/test`.
+    hooks_test: Arc<hooks::TestPace>,
     playback: Option<Arc<dyn AudioPlayback>>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
@@ -158,6 +177,12 @@ pub struct ApiState {
     base_path: Arc<str>,
     /// The peers whose `X-Forwarded-For` is believed (`api.trusted_proxies`, D62).
     trusted_proxies: Arc<oxrtc_net::TrustedProxies>,
+    /// The RTSPtoWeb routes and the streams they made (`api.rtsp_to_web`, HASSHM1).
+    rtsp_to_web: Arc<rtsptoweb::Shim>,
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1);
+    /// `None` for a server the binary did not wire one for (every test
+    /// harness that does not need it).
+    reloader: Option<ReloadHandle>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -168,6 +193,7 @@ impl std::fmt::Debug for ApiState {
             .field("auth", &self.auth)
             .field("webrtc", &self.answerer.is_some())
             .field("snapshots", &self.snapshotter.is_some())
+            .field("hooks", &self.hooks.is_some())
             .field("playback", &self.playback.is_some())
             .field("preloads", &self.preloads.len())
             .field("ws_origin", &self.ws_origin)
@@ -190,6 +216,8 @@ impl ApiState {
             auth: Arc::new(auth),
             answerer: None,
             snapshotter: None,
+            hooks: None,
+            hooks_test: Arc::new(hooks::TestPace::new()),
             playback: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
@@ -215,6 +243,8 @@ impl ApiState {
             kicks: Arc::new(control_v1::rate::Kicks::new()),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
+            rtsp_to_web: Arc::default(),
+            reloader: None,
         }
     }
 
@@ -240,6 +270,14 @@ impl ApiState {
     /// listed under that client's address, not the proxy's.
     pub fn with_trusted_proxies(mut self, proxies: oxrtc_net::TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    /// The RTSPtoWeb routes (`api.rtsp_to_web`, `rtsp_to_web_max`,
+    /// `rtsp_to_web_idle_s`; on by default, as go2rtc's): whether they answer,
+    /// how many streams they may make and how long one is kept with no viewer.
+    pub fn with_rtsp_to_web(mut self, settings: RtspToWebSettings) -> Self {
+        self.rtsp_to_web = Arc::new(rtsptoweb::Shim::new(settings));
         self
     }
 
@@ -332,6 +370,14 @@ impl ApiState {
         self
     }
 
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1); the
+    /// binary builds one around its reload task's channel
+    /// ([`ReloadHandle::new`]). Without it both routes answer `501`.
+    pub fn with_reloader(mut self, reloader: ReloadHandle) -> Self {
+        self.reloader = Some(reloader);
+        self
+    }
+
     /// Enables `POST /api/webrtc` and the session resources it names.
     pub fn with_webrtc(mut self, answerer: Arc<dyn WebRtcAnswerer>) -> Self {
         self.answerer = Some(answerer);
@@ -341,6 +387,12 @@ impl ApiState {
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
+        self
+    }
+
+    /// Enables the `/api/hooks` routes over the hooks engine.
+    pub fn with_hooks(mut self, hooks: Arc<dyn HooksBackend>) -> Self {
+        self.hooks = Some(hooks);
         self
     }
 

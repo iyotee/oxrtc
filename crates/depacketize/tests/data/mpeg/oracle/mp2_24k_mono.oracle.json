@@ -1,0 +1,219 @@
+{
+ "format": 1,
+ "clip": "mp2_24k_mono",
+ "note": "MPEG-2 LSF Layer II",
+ "ffmpeg_codec": "mp2",
+ "stream": {
+  "index": 0,
+  "codec_name": "mp2",
+  "codec_long_name": "MP2 (MPEG audio layer 2)",
+  "codec_type": "audio",
+  "codec_tag_string": "[0][0][0][0]",
+  "codec_tag": "0x0000",
+  "sample_fmt": "fltp",
+  "sample_rate": "24000",
+  "channels": 1,
+  "channel_layout": "mono",
+  "bits_per_sample": 0,
+  "initial_padding": 0,
+  "r_frame_rate": "0/0",
+  "avg_frame_rate": "0/0",
+  "time_base": "1/14112000",
+  "start_pts": 0,
+  "start_time": "0.000000",
+  "duration_ts": 14224896,
+  "duration": "1.008000",
+  "bit_rate": "48000"
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 0,
+   "pkt_dts": 0,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.000000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 677376,
+   "pkt_dts": 677376,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.048000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 1354752,
+   "pkt_dts": 1354752,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.096000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 2032128,
+   "pkt_dts": 2032128,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.144000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 2709504,
+   "pkt_dts": 2709504,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.192000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 3386880,
+   "pkt_dts": 3386880,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.240000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 4064256,
+   "pkt_dts": 4064256,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.288000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 4741632,
+   "pkt_dts": 4741632,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.336000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 5419008,
+   "pkt_dts": 5419008,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.384000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 6096384,
+   "pkt_dts": 6096384,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.432000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 6773760,
+   "pkt_dts": 6773760,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.480000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 7451136,
+   "pkt_dts": 7451136,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.528000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 8128512,
+   "pkt_dts": 8128512,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.576000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 8805888,
+   "pkt_dts": 8805888,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.624000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 9483264,
+   "pkt_dts": 9483264,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.672000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 10160640,
+   "pkt_dts": 10160640,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.720000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 10838016,
+   "pkt_dts": 10838016,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.768000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 11515392,
+   "pkt_dts": 11515392,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.816000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 12192768,
+   "pkt_dts": 12192768,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.864000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 12870144,
+   "pkt_dts": 12870144,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.912000"
+  },
+  {
+   "key_frame": 1,
+   "pkt_size": "288",
+   "pts": 13547520,
+   "pkt_dts": 13547520,
+   "nb_samples": 1152,
+   "channels": 1,
+   "pts_time": "0.960000"
+  }
+ ]
+}

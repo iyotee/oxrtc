@@ -1,0 +1,119 @@
+{
+  "id": "sel-name-characters",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "Characters outside `[0-9a-zA-Z_-/.]`, and percent-encoded ones, with a pattern that would accept anything.",
+  "file": "paths:\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "a%20b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (a b)",
+        "[API] path not found"
+      ]
+    },
+    "a%2Fb": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    },
+    "%63am1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    },
+    "x:y": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (x:y)",
+        "[API] path not found"
+      ]
+    },
+    "caf%C3%A9": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (café)",
+        "[API] path not found"
+      ]
+    },
+    "a+b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (a+b)",
+        "[API] path not found"
+      ]
+    },
+    "a~b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (a~b)",
+        "[API] path not found"
+      ]
+    },
+    "a@b": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can contain only alphanumeric characters, underscore, dot, minus, slash (a@b)",
+        "[API] path not found"
+      ]
+    }
+  }
+}
