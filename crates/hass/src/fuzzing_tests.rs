@@ -150,3 +150,62 @@ proptest! {
         prop_assert_eq!(storage_bytes(&all), Ok(()));
     }
 }
+
+mod ws_message_twin {
+    use proptest::prelude::*;
+
+    use super::cases;
+    use crate::fuzzing::ws_message;
+
+    /// What Home Assistant says, close enough to reach every arm of the reader.
+    fn near_a_frame() -> impl Strategy<Value = Vec<u8>> {
+        let kinds = prop::sample::select(vec![
+            "auth_required",
+            "auth_ok",
+            "auth_invalid",
+            "result",
+            "event",
+            "pong",
+            "ping",
+            "bogus",
+        ]);
+        let message = (kinds, any::<u64>(), any::<bool>(), "[ -~\u{1}\u{1b}]{0,300}").prop_map(|(kind, id, success, text)| {
+            let text = text.replace(['"', '\\'], "");
+            format!(
+                r#"{{"id":{id},"type":"{kind}","success":{success},"message":"{text}","ha_version":"{text}","error":{{"code":"{text}","message":"{text}"}},"result":{{"a":[1,2]}},"event":{{}}}}"#
+            )
+        });
+        prop_oneof![
+            message.clone().prop_map(String::into_bytes),
+            prop::collection::vec(message, 0..5).prop_map(|m| format!("[{}]", m.join(",")).into_bytes()),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+        #[test]
+        fn any_bytes_are_read_or_refused(data in prop::collection::vec(any::<u8>(), 0..2048)) {
+            prop_assert_eq!(ws_message(&data), Ok(()));
+        }
+
+        #[test]
+        fn frames_near_the_real_ones_hold_the_invariants(data in near_a_frame()) {
+            prop_assert_eq!(ws_message(&data), Ok(()));
+        }
+
+        #[test]
+        fn a_real_frame_cut_anywhere_is_never_a_panic(cut in 0usize..200) {
+            let frame = br#"{"id":4,"type":"result","success":false,"error":{"code":"home_assistant_error","message":"Camera not found"}}"#;
+            prop_assert_eq!(ws_message(&frame[..cut.min(frame.len())]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn deep_and_wide_input_is_refused_without_a_stack_overflow() {
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert_eq!(ws_message(deep.as_bytes()), Ok(()));
+        let wide = format!("[{}]", vec!["{}"; 100_000].join(","));
+        assert_eq!(ws_message(wide.as_bytes()), Ok(()));
+    }
+}

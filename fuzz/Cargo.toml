@@ -401,6 +401,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hass_ws_message"
+path = "fuzz_targets/hass_ws_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tapo_stream"
 path = "fuzz_targets/tapo_stream.rs"
 test = false

@@ -110,3 +110,47 @@ pub fn entries_bytes(data: &[u8]) -> Result<(), String> {
     }
     list.iter().try_for_each(check_kind)
 }
+
+/// The harness of the `hass_ws_message` target: any bytes as a frame from
+/// Home Assistant's WebSocket. Text that is not UTF-8 never reaches the parser
+/// (the WebSocket layer refuses it first); the rest is parsed or refused,
+/// never a panic, and what is read holds nothing it was not given: every
+/// string within the input's length and the error cap, no control character
+/// in anything the operator may see, a batch within [`crate::ws::conn::MAX_BATCH`].
+pub fn ws_message(data: &[u8]) -> Result<(), String> {
+    use crate::error::MAX_MESSAGE_CHARS;
+    use crate::ws::conn::{Frame, MAX_BATCH, parse_frames};
+
+    let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
+    let frames = match parse_frames(text) {
+        Ok(frames) => frames,
+        Err(error) => {
+            let shown = error.to_string();
+            if shown.chars().count() > 400 {
+                return Err(format!("an error of {} characters", shown.chars().count()));
+            }
+            return Ok(());
+        }
+    };
+    if frames.len() > MAX_BATCH || frames.len() > data.len() {
+        return Err(format!("{} frames out of {} bytes", frames.len(), data.len()));
+    }
+    let clean = |what: &str, s: &str| -> Result<(), String> {
+        if s.chars().count() > MAX_MESSAGE_CHARS || s.chars().any(char::is_control) || s.len() > data.len() {
+            return Err(format!("{what} is not tidy: {} bytes", s.len()));
+        }
+        Ok(())
+    };
+    for frame in &frames {
+        match frame {
+            Frame::AuthOk { version: Some(v) } => clean("a version", v)?,
+            Frame::AuthInvalid { message } => clean("an auth_invalid message", message)?,
+            Frame::Result { outcome: Err(e), .. } => {
+                clean("an error code", &e.code)?;
+                clean("an error message", &e.message)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
