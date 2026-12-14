@@ -339,6 +339,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_drawtext"
+path = "fuzz_targets/ffmpeg_drawtext.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "transport_header"
 path = "fuzz_targets/transport_header.rs"
 test = false
