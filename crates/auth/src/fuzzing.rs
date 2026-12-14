@@ -27,14 +27,17 @@ pub fn credential(data: &[u8]) -> Result<(), String> {
     let options = options();
     match Secret::parse_text(line, &options) {
         Err(error) => {
-            if line.len() > 8 && error.to_string().contains(line) {
+            // what follows the form's own word (`ha1-sha256:`, which a refusal names) is the secret
+            let tail = line.split_once(':').map_or(line, |(_, rest)| rest);
+            if tail.len() > 8 && error.to_string().contains(tail) {
                 return Err(format!("a refusal quotes its input: {error}"));
             }
         }
         Ok(secret) => {
             let shown = format!("{secret:?}");
-            if line.len() > 12 && shown.contains(line) {
-                return Err("Debug shows the line".into());
+            let tail = line.split_once(':').map_or(line, |(_, rest)| rest);
+            if tail.len() > 12 && shown.contains(tail) {
+                return Err("Debug shows the secret".into());
             }
             match &secret {
                 Secret::Argon2 { cost, .. } if cost.memory_kib > 64 || cost.passes > 2 || cost.lanes > 2 => {
