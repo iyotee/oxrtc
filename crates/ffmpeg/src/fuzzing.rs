@@ -207,6 +207,29 @@ pub fn play_input(data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// The two readers of FFmpeg's text a hardware probe has: `ffmpeg -encoders`
+/// and the error output of a failed run (its first byte says whether a line
+/// with a credential is put in front of it).
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn encoder_listing(data: &[u8]) -> Result<(), String> {
+    crate::hardware::fuzz::listing_bytes(data)
+}
+
+/// The reader of a source's `#drawtext=` value (its first byte the flags, bit 0
+/// allowing fontconfig): read or refused without a panic, the same way twice; what
+/// is accepted is a filter with no free `,` `;` `[` `]`, only options of the table,
+/// a font of the list, and which reads back as itself.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn drawtext_value(data: &[u8]) -> Result<(), String> {
+    crate::filters::drawtext::fuzz::drawtext_bytes(data)
+}
+
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;

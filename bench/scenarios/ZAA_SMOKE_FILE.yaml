@@ -1,0 +1,21 @@
+id: ZAA_SMOKE_FILE
+title: Smoke - a camera cut for 8 s, with always-available streams (a grey slate file) and a viewer that never reconnects
+measures: [always-available]
+status: ready
+smoke_only: true
+notes: >
+  Proves the harness path of F24B1 on the real binaries (never published, never reported): MediaMTX is given
+  alwaysAvailable with the tracks of the camera's profile, the browser probe reads each picture as camera, slate or
+  dark, and an RTSP reader counts its packets across the outage. go2rtc has no feature: its viewer's freeze is
+  what is read. A shortened run, so its figures say nothing about a contender.
+duration_s: 40
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "25", gop: 25, audio: aac}
+always: {cameras: all, file: grey}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: false}
+rtsp:
+  - {cameras: all, per_camera: 1}
+faults:
+  - {at_s: 12, cameras: all, down_s: 8}

@@ -10,10 +10,14 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+mod app;
 mod check;
 mod edge;
+mod hass;
 mod hls;
+pub mod key_paths;
 mod layers;
+mod log_section;
 mod origins;
 mod output_memory;
 mod permissions;
@@ -22,19 +26,29 @@ mod rtsp_client;
 mod sources;
 mod talk;
 mod transports;
+mod vendors;
 mod yaml;
 
+pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
+pub use hass::{
+    HASS_KEYS, HASS_MODES, HassSection, MAX_HASS_CONNECTIONS, MAX_HASS_ENTITIES, MAX_HASS_MESSAGE_MIB,
+    MAX_HASS_REFRESH_S, MAX_HASS_SESSIONS, MAX_HASS_TIMEOUT_MS,
+};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
-pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
+pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
+pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
 pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
+/// The merged document a reload compares by key path ([`LoadedTree::tree`]).
+pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use transports::{RtspTransport, RtspTransports};
+pub use vendors::{VENDOR_SECTIONS, VendorConfig, VendorsSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -110,10 +124,17 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
+    pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
+    /// (C-ENDPOINT).
+    pub vendors: VendorsSection,
     /// `log:`.
     pub log: LogSection,
+    /// `app:` (oxrtc only): the process and its configuration.
+    pub app: AppSection,
 }
 
 /// `api:`.
@@ -168,6 +189,10 @@ pub struct ApiConfig {
     /// `api.trusted_proxies` (MediaMTX's `apiTrustedProxies`, D62): the
     /// peers whose `X-Forwarded-For` names the client behind them.
     pub trusted_proxies: oxrtc_net::TrustedProxies,
+    /// `api.rtsp_to_web`, `rtsp_to_web_max`, `rtsp_to_web_idle_s` (HASSHM1):
+    /// the RTSPtoWeb routes, the streams they may make, how long one is kept
+    /// with no viewer.
+    pub rtsp_to_web: crate::RtspToWebSettings,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -222,6 +247,7 @@ impl Default for ApiConfig {
             unix_listen: None,
             base_path: String::new(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
+            rtsp_to_web: crate::RtspToWebSettings::default(),
         }
     }
 }
@@ -320,6 +346,11 @@ pub struct WebRtcSection {
     /// `webrtc.max_sessions_per_ip` (oxrtc only): WebRTC sessions requested
     /// from one address at once; `None` is the server's default.
     pub max_sessions_per_ip: Option<usize>,
+    /// `webrtc.max_pull_sessions` (oxrtc only): WebRTC sessions this server
+    /// opens as a client at once, from every pulled source together (a WHEP
+    /// or a vendor camera read over WebRTC); `None` is the engine's default
+    /// (16).
+    pub max_pull_sessions: Option<usize>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -359,6 +390,7 @@ impl Default for WebRtcSection {
             ice_servers: Vec::new(),
             max_sessions: None,
             max_sessions_per_ip: None,
+            max_pull_sessions: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -407,19 +439,6 @@ pub struct FfmpegSection {
     pub templates: BTreeMap<String, String>,
 }
 
-/// `log:`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogSection {
-    /// `trace`, `debug`, `info`, `warn`, `error`.
-    pub level: String,
-}
-
-impl Default for LogSection {
-    fn default() -> Self {
-        Self { level: DEFAULT_LOG_LEVEL.to_owned() }
-    }
-}
-
 fn secret(value: &Option<String>) -> Option<&'static str> {
     value.as_ref().map(|_| "***")
 }
@@ -445,6 +464,7 @@ impl fmt::Debug for ApiConfig {
             .field("unix_listen", &self.unix_listen)
             .field("base_path", &self.base_path)
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("rtsp_to_web", &self.rtsp_to_web)
             .finish()
     }
 }
@@ -495,8 +515,11 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("hass", &self.hass)
             .field("sources", &self.sources)
+            .field("vendors", &self.vendors)
             .field("log", &self.log)
+            .field("app", &self.app)
             .finish()
     }
 }

@@ -1,0 +1,62 @@
+{
+ "lowLatency": {
+  "variant": "lowLatency",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP8"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP8",
+     "codecProps": null
+    }
+   ]
+  },
+  "master": {
+   "status": 500,
+   "text": "{\"status\":\"error\",\"error\":\"muxer instance not available\"}"
+  }
+ },
+ "fmp4": {
+  "variant": "fmp4",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP8"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP8",
+     "codecProps": null
+    }
+   ]
+  },
+  "master": {
+   "status": 500,
+   "text": "{\"status\":\"error\",\"error\":\"muxer instance not available\"}"
+  }
+ },
+ "mpegts": {
+  "variant": "mpegts",
+  "paths_api": {
+   "ready": true,
+   "tracks": [
+    "VP8"
+   ],
+   "tracks2": [
+    {
+     "codec": "VP8",
+     "codecProps": null
+    }
+   ]
+  },
+  "master": {
+   "status": 500,
+   "text": "{\"status\":\"error\",\"error\":\"muxer instance not available\"}"
+  }
+ },
+ "record": {
+  "files": []
+ }
+}

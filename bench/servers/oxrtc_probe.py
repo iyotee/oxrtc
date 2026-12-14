@@ -5,6 +5,11 @@ session must say "oxrtc has no run, and why" instead of failing every run. So on
 binary is started and tried as the scenarios will use it:
 
 - `flv`: `/api/stream.flv` is in its OpenAPI description (a test holds that file to the routes both ways);
+- `whip-ingest`: `/api/webrtc` takes `dst` (WHIP: the OpenAPI description of the route says so);
+- `whip-page`: `GET /webrtc.html?dst=...` is a page that reads `dst` (go2rtc's publish page, which a browser camera
+  is published through; PW4);
+- `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
+  does, a pulled scenario has no oxrtc run and the session says why;
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -16,11 +21,13 @@ half), which lands apart from the listener.
 from __future__ import annotations
 
 import functools
+import json
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+import record_keys
 from common import Child, binary, wait_until
 from families.start import describe_ok, listening
 
@@ -44,11 +51,40 @@ def _reads_a_picture(ffmpeg: str, url: str) -> bool:
         return False
 
 
+#: record.part_ms short enough that a probe of a few seconds sees a segment file appear
+#: (F19B1): the segment itself, never a part, is a file of its own (3.2).
+_PROBE_RECORD = {**record_keys.DEFAULTS, "part_ms": 100}
+
+
+def describes_whip(description: bytes) -> bool:
+    """Whether the OpenAPI description gives `POST /api/webrtc` a `dst` (the stream a publisher's offer is for)."""
+    text = description.decode("utf-8", "replace")
+    head, sep, rest = text.partition("\n  /api/webrtc:")
+    if not sep:
+        return False
+    block = rest.split("\n  /", 1)[0]
+    return "parameters/dst" in block or "name: dst" in block
+
+
+def lists_webrtc_source(schemes: bytes) -> bool:
+    """Whether `GET /api/schemes` (a JSON list of the schemes a source may have) names `webrtc`."""
+    try:
+        listed = json.loads(schemes.decode("utf-8", "replace"))
+    except ValueError:
+        return False
+    return isinstance(listed, list) and "webrtc" in listed
+
+
+def is_publish_page(status: int, body: bytes) -> bool:
+    """Whether `GET /webrtc.html` answered with a page that reads the `dst` query (a browser camera's page)."""
+    return status == 200 and b"dst" in body
+
+
 @functools.lru_cache(maxsize=4)
 def missing(server_cls) -> dict[str, str]:
     """feature -> why this binary has no run of a scenario that needs it (empty: it has them all)."""
     workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-"))
-    server = server_cls(workdir, [], rtmp=True, ingest={STREAM: "rtmp"})
+    server = server_cls(workdir, [], rtmp=True, ingest={STREAM: "rtmp"}, record=_PROBE_RECORD)
     publisher = None
     try:
         server.start({"copy"})
@@ -56,24 +92,47 @@ def missing(server_cls) -> dict[str, str]:
         status, description = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/openapi.yaml")
         if status != 200 or b"/api/stream.flv:" not in description:
             out["flv"] = "this oxrtc binary has no /api/stream.flv yet"
+        if not describes_whip(description):
+            out["whip-ingest"] = "this oxrtc binary has no WHIP yet (/api/webrtc has no dst in its OpenAPI description)"
+        page = server.request("GET", f"http://127.0.0.1:{server.api_port}/webrtc.html?dst={STREAM}")
+        if not is_publish_page(*page):
+            out["whip-page"] = "this oxrtc binary serves no publish page yet (/webrtc.html does not read dst)"
+        status, schemes = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/schemes")
+        if status != 200 or not lists_webrtc_source(schemes):
+            out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
-            return {**out, "rtmp-ingest": why, "rtmp-play": why}
+            return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
+                    "playback": "this oxrtc binary opens no RTMP listener, so there is nothing to record"}
         ffmpeg = binary("ffmpeg") or "ffmpeg"
         publisher = Child("probe-publisher", _publisher_argv(ffmpeg, server.rtmp_url(STREAM)),
                           workdir / "publisher.log").start()
         wait_until(lambda: describe_ok(server.rtsp_port, STREAM, 2.0) or not publisher.alive(), WAIT_S)
         if not describe_ok(server.rtsp_port, STREAM, 2.0):
             why = "this oxrtc binary does not take an RTMP publication"
-            return {**out, "rtmp-ingest": why, "rtmp-play": f"{why}, so its RTMP play could not be tried"}
+            return {**out, "rtmp-ingest": why, "rtmp-play": f"{why}, so its RTMP play could not be tried",
+                    "record": f"{why}, so recording it could not be tried",
+                    "playback": f"{why}, so recording it could not be tried"}
         if not _reads_a_picture(ffmpeg, server.rtmp_url(STREAM)):
             out["rtmp-play"] = "this oxrtc binary does not serve a stream over RTMP"
+        if not wait_until(lambda: _has_segment(server.record_dir()), WAIT_S):
+            why = "this oxrtc binary does not write record: yet (crates/record is not wired into App::config, W2)"
+            out["record"] = why
+            out["playback"] = f"{why}, so there is nothing to read back"
+        elif server.request("GET", f"http://127.0.0.1:{server.playback_port}/list?path={STREAM}")[0] == 0:
+            out["playback"] = "this oxrtc binary opens no playback.listen yet (P3)"
         return out
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
-        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play"), why)
+        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
+                              "webrtc-pull"), why)
     finally:
         if publisher is not None:
             publisher.stop()
         server.stop()
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _has_segment(record_dir: Path) -> bool:
+    """A recorded segment (any file) exists anywhere under `record_dir` yet."""
+    return record_dir.is_dir() and any(record_dir.rglob("*.*"))

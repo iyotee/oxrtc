@@ -8,6 +8,15 @@ use axum::http::{Method, StatusCode};
 use common::*;
 use serde_norway::Value;
 
+/// A `ROUTES` entry of the native v1 API (`/api/v1/streams/x/restart`) as
+/// the description spells it (`/api/v1/streams/{name}/restart`).
+fn v1_template(path: &str) -> String {
+    match path.strip_prefix("/api/v1/streams/") {
+        Some(rest) => format!("/api/v1/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest)),
+        None => path.to_owned(),
+    }
+}
+
 async fn description(api: &Api) -> Value {
     let reply = api.call(Method::GET, "/api/openapi.yaml").await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -44,12 +53,21 @@ async fn every_route_of_the_router_is_described() {
     let paths = &doc["paths"];
     let mut routes: Vec<(String, String)> = ROUTES
         .iter()
-        .filter(|(_, uri)| uri.starts_with("/api"))
+        .filter(|(_, uri)| uri.starts_with("/api") || uri.starts_with("/stream") || *uri == "/static")
         .map(|(method, uri)| {
             let path = uri.split('?').next().unwrap();
+            // The RTSPtoWeb routes (HASSHM1) as the description spells them.
+            let path = match path.strip_prefix("/stream/x/") {
+                Some(rest) => match rest.strip_prefix("channel/0") {
+                    Some(tail) => format!("/stream/{{id}}/channel/{{channel}}{tail}"),
+                    None => format!("/stream/{{id}}/{rest}"),
+                },
+                None => path.to_owned(),
+            };
+            let path = path.as_str();
             let path =
                 if path.starts_with("/api/webrtc/") && path != "/api/webrtc/ice" { "/api/webrtc/{id}" } else { path };
-            (method.to_ascii_lowercase(), path.to_owned())
+            (method.to_ascii_lowercase(), v1_template(path))
         })
         .collect();
     routes.extend(HLS.iter().map(|path| ("get".to_owned(), (*path).to_owned())));
@@ -69,7 +87,7 @@ async fn every_described_route_is_answered() {
     let Value::Mapping(paths) = &doc["paths"] else { panic!("no paths") };
     let mut seen = 0;
     for (path, operations) in paths {
-        let path = path.as_str().unwrap().replace("{id}", "abc");
+        let path = path.as_str().unwrap().replace("{id}", "abc").replace("{name}", "abc").replace("{channel}", "0");
         let Value::Mapping(operations) = operations else { panic!("{path}") };
         for method in operations.keys().filter_map(Value::as_str).filter(|m| *m != "parameters") {
             let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();

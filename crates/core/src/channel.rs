@@ -25,6 +25,9 @@ use crate::timeline::Timelines;
 pub(crate) enum Item {
     Tracks(Arc<[TrackInfo]>),
     Frame(Arc<Frame>),
+    /// Frames the source never delivered were skipped (a cutover from a slate
+    /// without waiting for a keyframe): the consumer resumes at the next one.
+    Discontinuity,
 }
 
 /// Counters of one source.
@@ -33,6 +36,14 @@ pub(crate) struct Counters {
     pub(crate) frames: AtomicU64,
     pub(crate) bytes: AtomicU64,
     pub(crate) rejected: AtomicU64,
+    /// What the slate published (never in `frames`/`bytes`: those are the
+    /// source's): its frames, their bytes, the runs of the slate.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
+    pub(crate) gap_frames: AtomicU64,
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
+    pub(crate) gap_bytes: AtomicU64,
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
+    pub(crate) gap_runs: AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -60,6 +71,9 @@ struct Inner {
     /// The consumers' queues; a consumer gone leaves a dead entry, pruned
     /// at the next item.
     consumers: Vec<Weak<ConsumerQueue>>,
+    /// The slate, while one runs ([`crate::gap`]); it outlives
+    /// [`Channel::reset`].
+    gap: Option<gap::GapState>,
 }
 
 impl Inner {
@@ -67,8 +81,32 @@ impl Inner {
         self.consumers.iter().any(|queue| queue.strong_count() > 0)
     }
 
+    /// Makes `tracks` the list consumers are told: the cached group and the
+    /// counts start again, the timelines continue, and consumers are told in
+    /// order with the frames. `live` for the source's list (its keyframe
+    /// lateness is watched), not for a slate's.
+    fn install_tracks(&mut self, tracks: Arc<[TrackInfo]>, live: bool) {
+        let gop_track = tracks.iter().position(|t| t.kind == MediaKind::Video).and_then(|p| u8::try_from(p).ok());
+        self.tracks = Some(tracks.clone());
+        self.track_frames = vec![0; tracks.len()];
+        self.timelines.set_tracks(&tracks);
+        self.gop_track = gop_track;
+        self.gop.clear();
+        self.gop_bytes = 0;
+        self.gop_open = false;
+        // Another track list starts its groups again.
+        self.group_bytes = 0;
+        self.last_group_bytes = 0;
+        self.lateness = gop_track
+            .filter(|_| live)
+            .and_then(|p| tracks.get(usize::from(p)))
+            .map(|video| KeyframeLateness::new(video.clock_rate));
+        self.deliver(&Item::Tracks(tracks));
+    }
+
     /// Hands `item` to every consumer, each within its own budget.
     fn deliver(&mut self, item: &Item) {
+        let _profiled = crate::prof_span!("hub_fan_out");
         let (now, video) = (Instant::now(), self.gop_track);
         // A stream with no picture has no group: no floor (its count would
         // never be reset by a keyframe).
@@ -142,6 +180,13 @@ impl Channel {
     pub(crate) fn reset(&self) {
         {
             let mut inner = self.lock();
+            if inner.gap.is_some() {
+                // A new attempt of a source whose slate runs: the slate, its
+                // tracks, its cached group and its timelines stay; what the
+                // last connection held for a cutover goes.
+                inner.reset_beside_gap();
+                return;
+            }
             let mut timelines = std::mem::take(&mut inner.timelines);
             if inner.has_consumers() {
                 timelines.restart();
@@ -177,28 +222,21 @@ impl Channel {
             return Err(PublishError::InvalidTracks("too many tracks"));
         }
         let tracks: Arc<[TrackInfo]> = tracks.into();
-        let gop_track = tracks.iter().position(|t| t.kind == MediaKind::Video).and_then(|p| u8::try_from(p).ok());
         {
             let mut inner = self.lock();
-            inner.tracks = Some(tracks.clone());
-            inner.track_frames = vec![0; tracks.len()];
-            inner.timelines.set_tracks(&tracks);
-            inner.gop_track = gop_track;
-            inner.gop.clear();
-            inner.gop_bytes = 0;
-            inner.gop_open = false;
-            // Another track list starts its groups again.
-            inner.group_bytes = 0;
-            inner.last_group_bytes = 0;
-            inner.lateness =
-                gop_track.and_then(|p| tracks.get(usize::from(p))).map(|video| KeyframeLateness::new(video.clock_rate));
-            inner.deliver(&Item::Tracks(tracks.clone()));
+            if inner.gap.is_some() {
+                // The slate stays until this source's first keyframe.
+                inner.hold_tracks(tracks.to_vec());
+                return Ok(());
+            }
+            inner.install_tracks(tracks.clone(), true);
         }
         self.tracks_tx.send_replace(Some(tracks));
         Ok(())
     }
 
     pub(crate) fn publish(&self, frame: Frame) -> Result<(), PublishError> {
+        let _profiled = crate::prof_span!("hub_publish");
         let result = self.try_publish(frame);
         if result.is_err() {
             self.counters.rejected.fetch_add(1, Ordering::Relaxed);
@@ -212,7 +250,16 @@ impl Channel {
         self.counters.rejected.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn try_publish(&self, mut frame: Frame) -> Result<(), PublishError> {
+    fn try_publish(&self, frame: Frame) -> Result<(), PublishError> {
+        self.check_size(&frame)?;
+        let mut inner = self.lock();
+        if inner.gap.is_some() {
+            return self.publish_beside_gap(&mut inner, frame);
+        }
+        self.publish_live(&mut inner, frame)
+    }
+
+    fn check_size(&self, frame: &Frame) -> Result<(), PublishError> {
         let size = frame.data.len();
         if size == 0 {
             return Err(PublishError::Malformed(crate::error::FrameError::Empty));
@@ -220,7 +267,37 @@ impl Channel {
         if size > self.max_frame_bytes {
             return Err(PublishError::TooLarge { size, limit: self.max_frame_bytes });
         }
-        let mut inner = self.lock();
+        Ok(())
+    }
+
+    /// The source's own frame: validated, dated, cached, counted (it is the
+    /// source's, the watchdog sees it) and delivered.
+    fn publish_live(&self, inner: &mut Inner, frame: Frame) -> Result<(), PublishError> {
+        let size = frame.data.len();
+        let (frame, clock_rate) = self.admit(inner, frame)?;
+        let now = Instant::now();
+        inner.last_frame = Some(now);
+        inner.cadence.frame(now);
+        if inner.gop_track == Some(frame.track) {
+            inner.picture_rate.picture(frame.pts, clock_rate);
+            if let Some(lateness) = &mut inner.lateness {
+                lateness.saw(frame.pts, frame.received, frame.keyframe);
+            }
+        }
+        if let Some(count) = inner.track_frames.get_mut(usize::from(frame.track)) {
+            *count += 1;
+        }
+        self.counters.frames.fetch_add(1, Ordering::Relaxed);
+        self.counters.bytes.fetch_add(size as u64, Ordering::Relaxed);
+        inner.deliver(&Item::Frame(frame));
+        Ok(())
+    }
+
+    /// What a frame of the source and a frame of the slate share: it names a
+    /// track of the list, its length prefixes add up, it is dated on the
+    /// timeline, and it joins the cached group of pictures.
+    fn admit(&self, inner: &mut Inner, mut frame: Frame) -> Result<(Arc<Frame>, u32), PublishError> {
+        let size = frame.data.len();
         let track = inner
             .tracks
             .as_ref()
@@ -259,22 +336,7 @@ impl Channel {
                 }
             }
         }
-        let now = Instant::now();
-        inner.last_frame = Some(now);
-        inner.cadence.frame(now);
-        if inner.gop_track == Some(frame.track) {
-            inner.picture_rate.picture(frame.pts, clock_rate);
-            if let Some(lateness) = &mut inner.lateness {
-                lateness.saw(frame.pts, frame.received, frame.keyframe);
-            }
-        }
-        if let Some(count) = inner.track_frames.get_mut(usize::from(frame.track)) {
-            *count += 1;
-        }
-        self.counters.frames.fetch_add(1, Ordering::Relaxed);
-        self.counters.bytes.fetch_add(size as u64, Ordering::Relaxed);
-        inner.deliver(&Item::Frame(frame));
-        Ok(())
+        Ok((frame, clock_rate))
     }
 
     /// Says, once per source, that its group of pictures outgrew the cache:
@@ -416,6 +478,9 @@ impl ProducerSink {
         self.channel.tracks()
     }
 }
+
+#[path = "channel_gap.rs"]
+mod gap;
 
 #[cfg(test)]
 #[path = "channel_tests.rs"]

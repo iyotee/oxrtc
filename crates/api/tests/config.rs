@@ -130,7 +130,7 @@ webrtc:
   filters: {candidates: [x]}
   ice_servers: [{urls: [stun:x], password: leaked-value}]
 log:
-  format: color
+  output: color
   level: debug
 rtsp:
   default_query: video
@@ -142,7 +142,7 @@ rtsp:
     assert_eq!(cfg.api.origin, oxrtc_api::OriginPolicy::Any);
     assert_eq!(cfg.log.level, "debug");
     let all = warnings.join("\n");
-    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.format", "rtsp.default_query"] {
+    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.output", "rtsp.default_query"] {
         assert!(all.contains(key), "{key} not warned: {all}");
     }
     assert!(!all.contains("api.origin"), "{all}");
@@ -190,6 +190,7 @@ rtsp:
 webrtc:
   max_sessions: 300
   max_sessions_per_ip: 3
+  max_pull_sessions: 4
 ffmpeg:
   max_processes: 48
   max_memory_mib: 1536
@@ -201,6 +202,7 @@ ffmpeg:
     assert_eq!(cfg.api.max_connections_per_ip, Some(10));
     assert_eq!(cfg.rtsp.max_connections_per_ip, Some(20));
     assert_eq!(cfg.webrtc.max_sessions_per_ip, Some(3));
+    assert_eq!(cfg.webrtc.max_pull_sessions, Some(4));
     // A limit, not a template named max_processes.
     assert_eq!(cfg.ffmpeg.max_processes, Some(48));
     assert_eq!(cfg.ffmpeg.max_memory_mib, Some(1536));
@@ -214,6 +216,7 @@ ffmpeg:
     .unwrap();
     assert_eq!((cfg.api.max_connections_per_ip, cfg.rtsp.max_connections_per_ip), (None, None));
     assert_eq!((cfg.webrtc.max_sessions, cfg.webrtc.max_sessions_per_ip), (None, None));
+    assert_eq!(cfg.webrtc.max_pull_sessions, None);
     assert_eq!((cfg.ffmpeg.max_processes, cfg.ffmpeg.max_memory_mib), (None, None));
     for bad in [
         "api:
@@ -503,4 +506,45 @@ fn the_api_permissions_are_read_from_the_file_and_default_to_go2rtcs_stream_chan
         let error = config::parse(&format!("api:\n  token: t\n  {key}: \"yes\"\n")).unwrap_err();
         assert!(error.to_string().contains(&format!("api.{key}")), "{error}");
     }
+}
+
+#[test]
+fn a_module_has_a_level_of_its_own_as_in_go2rtc() {
+    let (cfg, warnings) = config::parse("log:\n  level: warn\n  hls: debug\n  rtsp: trace\n  api:\n").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(cfg.log.level, "warn");
+    // An empty entry leaves the module on `log.level`.
+    let modules: Vec<(&str, &str)> = cfg.log.modules.iter().map(|(m, l)| (m.as_str(), l.as_str())).collect();
+    assert_eq!(modules, [("hls", "debug"), ("rtsp", "trace")]);
+    // go2rtc's other keys are not modules: `format` and `time` are read
+    // (F22LG2), `output` is not yet and is said, like a name that is no module.
+    let (cfg, warnings) =
+        config::parse("log:\n  format: json\n  output: stderr\n  time: UNIXMS\n  Not A Module: 1\n").unwrap();
+    assert!(cfg.log.modules.is_empty());
+    assert_eq!((cfg.log.format.as_str(), cfg.log.time.as_deref()), ("json", Some("UNIXMS")));
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    // An empty `time` is a value (no time at all); an absent one is the format's own.
+    let (cfg, _) = config::parse("log:\n  time: ''\n").unwrap();
+    assert_eq!(cfg.log.time.as_deref(), Some(""));
+    let (cfg, _) = config::parse("log:\n  level: info\n").unwrap();
+    assert_eq!((cfg.log.format.as_str(), cfg.log.time.clone()), ("", None));
+    // The `-c log.hls=trace` layer reaches the same place.
+    let layers = [
+        config::Layer::Inline("api: {token: abc}".into()),
+        config::Layer::Set { path: vec!["log".into(), "hls".into()], value: "trace".into() },
+    ];
+    assert_eq!(config::load_layers(&layers).unwrap().log.modules.get("hls").map(String::as_str), Some("trace"));
+}
+
+#[test]
+fn the_modules_of_a_file_are_bounded() {
+    let many: String = (0..=config::MAX_LOG_MODULES).map(|i| format!("  m{i}: info\n")).collect();
+    let error = config::parse(&format!("log:\n{many}")).unwrap_err().to_string();
+    assert!(error.contains("more than 64 modules"), "{error}");
+    let ok: String = (0..config::MAX_LOG_MODULES).map(|i| format!("  m{i}: info\n")).collect();
+    assert_eq!(config::parse(&format!("log:\n{ok}")).unwrap().0.log.modules.len(), config::MAX_LOG_MODULES);
+    // A name longer than 32 characters is not a module's name.
+    let long = "x".repeat(config::MAX_LOG_MODULE_BYTES + 1);
+    let (cfg, warnings) = config::parse(&format!("log:\n  {long}: info\n")).unwrap();
+    assert!(cfg.log.modules.is_empty() && warnings.len() == 1, "{warnings:?}");
 }

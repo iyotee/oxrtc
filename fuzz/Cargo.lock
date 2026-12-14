@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -418,6 +424,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "crypto-bigint"
 version = "0.7.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -758,6 +773,16 @@ name = "flagset"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -1386,6 +1411,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
 name = "mio"
 version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1546,6 +1581,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-codec"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-core"
 version = "0.3.0"
 dependencies = [
@@ -1566,6 +1610,16 @@ dependencies = [
  "bytes",
  "oxrtc-core",
  "retina",
+]
+
+[[package]]
+name = "oxrtc-diag"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1606,19 +1660,44 @@ dependencies = [
  "libfuzzer-sys",
  "oxrtc-api",
  "oxrtc-audio",
+ "oxrtc-codec",
  "oxrtc-core",
+ "oxrtc-diag",
  "oxrtc-ffmpeg",
  "oxrtc-flv",
+ "oxrtc-hass",
  "oxrtc-http-client",
+ "oxrtc-logsink",
+ "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-onvif",
  "oxrtc-rawfmt",
+ "oxrtc-recstore",
+ "oxrtc-rest",
  "oxrtc-rtmp",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
+ "oxrtc-slate",
+ "oxrtc-tplink",
  "oxrtc-webrtc",
+ "oxrtc-wsd",
+]
+
+[[package]]
+name = "oxrtc-hass"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "oxrtc-net",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -1639,6 +1718,23 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-logsink"
+version = "0.3.0"
+dependencies = [
+ "tracing-core",
+]
+
+[[package]]
+name = "oxrtc-metrics"
+version = "0.3.0"
+dependencies = [
+ "flate2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1664,6 +1760,7 @@ dependencies = [
 name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
+ "futures-util",
  "if-addrs",
  "rustls",
  "rustls-native-certs",
@@ -1671,19 +1768,57 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-onvif"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "sha1 0.10.7",
+ "subtle",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
- "bytes",
  "oxrtc-core",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-recstore"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1743,6 +1878,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-slate"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-tplink"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "http-auth",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-net",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
@@ -1752,8 +1914,21 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "serde_json",
  "socket2 0.6.5",
  "str0m",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-wsd"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "oxrtc-net",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2406,6 +2581,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2430,6 +2614,12 @@ dependencies = [
  "digest 0.11.3",
  "rand_core 0.10.1",
 ]
+
+[[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "slab"
@@ -2629,6 +2819,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2810,6 +3009,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+ "valuable",
+]
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
 ]
 
 [[package]]
@@ -2912,6 +3123,12 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "valuable"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "version_check"

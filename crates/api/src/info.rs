@@ -36,8 +36,8 @@ struct SourceInfo {
     transport: Option<String>,
     /// Media packets received on the current connection, the ones lost by
     /// their sequence numbers, the control (RTCP) packets, and the interarrival
-    /// jitter in milliseconds (oxrtc only; written with `transport`, the jitter
-    /// 0 where the transport does not measure it).
+    /// jitter in milliseconds, to the microsecond (oxrtc only; written with
+    /// `transport`).
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +45,7 @@ struct SourceInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     rtcp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    jitter_ms: Option<u64>,
+    jitter_ms: Option<f64>,
     /// The client that publishes into the source, while one does (oxrtc
     /// only): a stream's `publisher:` source, taken through the ingest
     /// registry.
@@ -162,6 +162,21 @@ fn sdp_name(codec: Codec) -> &'static str {
         Codec::Pcmu => "PCMU",
         Codec::Aac => "MPEG4-GENERIC",
         Codec::L16 => "L16",
+        Codec::Vp8 => "VP8",
+        Codec::Vp9 => "VP9",
+        Codec::Av1 => "AV1",
+        Codec::Mpeg4Video => "MP4V-ES",
+        Codec::Mpeg12Video => "MPV",
+        Codec::G722 => "G722",
+        Codec::G726 => "G726-32",
+        Codec::MpegAudio => "MPA",
+        Codec::Ac3 => "AC3",
+        Codec::Eac3 => "EAC3",
+        Codec::Flac => "FLAC",
+        Codec::L8 => "L8",
+        Codec::L24 => "L24",
+        Codec::Klv => "KLV",
+        Codec::PassVideo | Codec::PassAudio | Codec::PassData => "PASS-THROUGH",
     }
 }
 
@@ -306,7 +321,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_packets: s.detail.as_ref().map(|d| d.packets),
             rtp_lost: s.detail.as_ref().map(|d| d.lost),
             rtcp_packets: s.detail.as_ref().map(|d| d.control_packets),
-            jitter_ms: s.detail.as_ref().map(|d| d.jitter_ms),
+            jitter_ms: s.detail.as_ref().map(|d| d.jitter_us as f64 / 1000.0),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,
                 remote_addr: p.remote.clone(),

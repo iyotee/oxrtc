@@ -126,6 +126,16 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | O01 | 1 | - | start-up to a 200 on the API and to the first RTSP DESCRIBE answered (5 starts); the binary's size |
 | O02 | 0, 10 and 100 configured streams | none | resident memory of the idle tree (and threads, handles) |
 | O03 | 1 H.264 (the substream) | 1,000 RTSP readers over TCP | server tree CPU and RSS, pictures delivered in one window for all readers, RTP packets lost (gaps in the sequence numbers), readers short, readers that could not play |
+| PW1 | 1 browser camera by WHIP (headless Edge, the camera's own picture and beep as its fake camera and microphone: 1280x720, 25 a second, a keyframe a second, Opus; H.264 pinned, held to 2500 kbit/s) | 1 WebRTC (WHEP) | publisher: connect time (POST to connected), answer time, the rate the browser actually sent; viewer: first frame, glass-to-glass latency by frame code read against the publisher's own screen; the server tree's CPU and RSS, and per publisher (`bench/scenarios/PW1.yaml`) |
+| PW2 | 10 browser cameras by WHIP (one Edge, ten connections) | 10 WebRTC + 10 RTSP readers | B04's method with the cameras publishing: tree CPU and RSS (per publisher too), pictures delivered, frames dropped, freezes |
+| PW3 | 1 browser camera that leaves for 10 s (session DELETEd) and returns on the same stream | 1 WebRTC, reconnecting as openIVR's live view does | R01's method: from the publisher's new POST to the viewer's next NEW picture |
+| PW4 | 1 browser camera through each server's OWN publish page (go2rtc `webrtc.html`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned | 1 WebRTC | connect time from the page's own offer, first frame, latency, CPU; a contender with no page has no run |
+| PW4U | PW4 with the codec left to the browser and the page | 1 WebRTC | what each server answers (VP8, AV1 or H.264) and what that costs |
+| AA01 | 1 H.264 1080p 25 a second with A-law sound, cut for 10 s then 60 s; `always:` on (MediaMTX `alwaysAvailable`, oxrtc `always_available`; go2rtc has no feature: its freeze is the row) | 1 WebRTC + 1 RTSP reader that never reconnect | from the camera's stop to the first slate picture, from its return to its first new picture, the slate pictures shown, the longest wait for a new picture, decoder errors, connections lost (0 expected) (`bench/scenarios/AA01.yaml`, F24B2; `not-implemented` until oxrtc's section lands) |
+| AA02 | a camera that never started | 20 WebRTC viewers eight seconds apart | the first picture of a viewer of a dead camera (F24B2) |
+| AA03 | 25 away streams | 1 WebRTC + 1 RTSP reader each, then none (`hold`) | what a slate costs: tree CPU, RSS, handles and threads per stream and per delivered picture (F24B2) |
+| AA04 | a flapping camera (up 10 s, down 10 s for 3 minutes) | 1 WebRTC + 1 RTSP reader that never reconnect | pictures shown twice, decoder errors, A/V skew at each cutover, bytes (F24B3) |
+| AA05 | an FFmpeg publisher that comes and goes six times | 1 RTSP reader that never reconnects | the reader's continuity across a publisher's life (F24B3; needs the ingest lane) |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264
@@ -141,7 +151,9 @@ difference is reported, not hidden.
   children), normalized per core; on Linux also cgroup `cpu.stat`
   (`nr_throttled` first - see the Pi 5 lesson).
 - **Memory**: RSS and private bytes of the tree, sampled each second; growth
-  over the soak.
+  over the soak (S01: the closing hour against a baseline hour, with the
+  handle and thread counts and each viewer's delivery, by `bench/soak.py`;
+  the runbook and the pass criteria are in `bench/README.md`, "The 24 h soak").
 - **First frame**: from the WHEP POST to the first decoded frame
   (`requestVideoFrameCallback`), in a headless Edge/Chromium.
 - **Glass-to-glass**: the frame code read in the browser against the emitter's
@@ -149,6 +161,14 @@ difference is reported, not hidden.
 - **Delivery**: `getStats()` each second - frames decoded/dropped, jitter
   buffer delay, packets lost; RTSP readers count frames with `ffprobe`.
 - **Recovery**: time from the source's return to the next frame in the browser.
+- **Recording** (F19B1, PLAN-F19-REC.md; rows land with REC1 to REC5 and S02 in F19B2):
+  files and bytes written, the delay before the first segment appears, the error between a
+  segment's measured and asked length, bytes written per bit the source emits (near 1 is a
+  straight copy), and the durability lag - how far the newest byte on disk trails the wall
+  clock, polled every 100 ms while the run records (`bench/durability.py`). Three contenders:
+  MediaMTX's own recorder, oxrtc's (`record:`/`playback:`, once landed), and `go2rtc_ffmpeg`
+  (`bench/servers/ffmpeg_seg.py`) - an FFmpeg segment muxer on go2rtc's RTSP output, how a
+  go2rtc user records in practice, go2rtc itself having none.
 
 ## Harness (`bench/`)
 
@@ -167,8 +187,9 @@ bench/
 
 Since 2026-12-08 the harness also drives cameras that **publish into** the server
 under test and RTMP and HTTP-FLV readers of it (`bench/README.md`, "Publication
-and RTMP"). No scenario uses it yet: the RTMP ones are listed here when each has
-run once.
+and RTMP"), and, since 2026-12-13, **browsers that publish by WHIP** (PW1 to PW4U,
+`bench/README.md`, "Browser publishers (WHIP)"). The RTMP scenarios are listed here
+when each has run once.
 
 It reuses what the live bench of 2026-11-09 proved: one publisher process per
 camera emitting main and substream together (two processes start apart and skew
@@ -366,7 +387,7 @@ against whichever reference speaks it, before the milestone closes:
 | H | HLS and Low-Latency HLS: glass-to-glass latency, first frame, CPU and memory per reader, 100 readers (H01, H02, H03) | MediaMTX (LL-HLS), go2rtc (HLS) |
 | M | MSE and MP4 over HTTP: first frame, latency, CPU (M01, M02, M03) | go2rtc |
 | J | MJPEG and snapshots: `frame.jpeg` time, MJPEG stream CPU (J01, J02) | go2rtc |
-| P | Publishing: RTMP, WHIP and SRT ingest to a WebRTC and an RTSP reader (latency, CPU); to write with the feature | both |
+| P | Publishing: RTMP, WHIP and SRT ingest to a WebRTC and an RTSP reader (latency, CPU); WHIP's rows PW1 to PW4U are written and smoke-run against both references (2026-12-13: WHIPQ1), run in full by the closing bench; RTMP and SRT with their features | both |
 | D | Recording to disk: CPU, memory, bytes written against bytes received; to write with the feature | MediaMTX |
 | O | The process itself: start-up time, binary size, memory with 0, 10 and 100 idle streams, 1,000 RTSP readers of one stream (O01, O02, O03) | both |
 

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="same-origin">
+<title>Publish from this browser - oxrtc</title>
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/style.css">
+<script src="ui/common.js" defer></script>
+<script src="ui/whip_parts.js" defer></script>
+<script src="ui/whip.js" defer></script>
+<script src="ui/publish.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<a class="brand" href="index.html"><picture><source srcset="ui/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="ui/logo-light.svg" alt="oxrtc" width="141" height="18"></picture></a>
+<nav aria-label="Pages">
+<ul>
+<li><a href="index.html">Streams</a></li>
+<li data-needs="stream_changes" hidden><a href="add.html">Add</a></li>
+<li><a href="config.html">Configuration</a></li>
+<li><a href="log.html">Log</a></li>
+<li><a href="net.html">Connections</a></li>
+</ul>
+</nav>
+</header>
+<main id="main" tabindex="-1" class="publish">
+<h1 id="title">Publish from this browser</h1>
+<div id="secure" class="notice warn" role="alert" hidden></div>
+<div class="publish-grid">
+<form id="controls" class="card publish-controls" autocomplete="off">
+<label class="field" for="dst">Stream
+<input id="dst" type="text" list="stream-names" required maxlength="128" spellcheck="false" autocapitalize="off" placeholder="name of the stream to publish">
+</label>
+<datalist id="stream-names"></datalist>
+<fieldset>
+<legend>Picture</legend>
+<label class="field" for="video-source">Source
+<select id="video-source">
+<option value="camera">Camera</option>
+<option value="screen">Screen, window or tab</option>
+<option value="none">None</option>
+</select>
+</label>
+<label class="field" for="camera" id="camera-field">Camera
+<select id="camera"></select>
+</label>
+</fieldset>
+<fieldset>
+<legend>Sound</legend>
+<label class="field" for="audio-source">Source
+<select id="audio-source">
+<option value="microphone">Microphone</option>
+<option value="screen">Sound of the screen, window or tab</option>
+<option value="both">Screen sound and microphone mixed</option>
+<option value="none">None</option>
+</select>
+</label>
+<label class="field" for="microphone" id="microphone-field">Microphone
+<select id="microphone"></select>
+</label>
+</fieldset>
+<p id="labels-hint" class="muted" hidden>The browser shows the names of the devices once it has been allowed to use one: press Start, or allow access when asked.</p>
+<details id="more">
+<summary>Settings</summary>
+<div class="settings">
+<label class="field" for="width">Width <input id="width" type="number" min="16" max="7680" inputmode="numeric" placeholder="auto"></label>
+<label class="field" for="height">Height <input id="height" type="number" min="16" max="4320" inputmode="numeric" placeholder="auto"></label>
+<label class="field" for="fps">Frames per second <input id="fps" type="number" min="1" max="120" inputmode="numeric" placeholder="auto"></label>
+<label class="field" for="facing">Camera facing
+<select id="facing">
+<option value="">Any</option>
+<option value="user">Front (towards you)</option>
+<option value="environment">Back (away from you)</option>
+</select>
+</label>
+<label class="field" for="video-codec">Picture codec
+<select id="video-codec"><option value="">Automatic (H.264 first)</option></select>
+</label>
+<label class="field" for="audio-codec">Sound codec
+<select id="audio-codec"><option value="">Automatic (Opus first)</option></select>
+</label>
+<label class="field" for="video-kbps">Picture bit rate cap (kbit/s) <input id="video-kbps" type="number" min="50" max="100000" inputmode="numeric" placeholder="the browser's own"></label>
+<label class="field" for="audio-kbps">Sound bit rate cap (kbit/s) <input id="audio-kbps" type="number" min="6" max="510" inputmode="numeric" placeholder="the browser's own"></label>
+<label class="inline"><input id="echo" type="checkbox" checked> Echo cancellation</label>
+<label class="inline"><input id="noise" type="checkbox" checked> Noise suppression</label>
+<label class="inline"><input id="gain" type="checkbox" checked> Automatic gain</label>
+</div>
+</details>
+<div class="row">
+<button id="start" type="submit" class="primary">Start publishing</button>
+<button id="stop" type="button" disabled>Stop</button>
+</div>
+</form>
+<section class="card publish-live" aria-label="Preview and state">
+<video id="preview" muted playsinline autoplay></video>
+<p class="row"><span id="state" class="badge state-idle" role="status">idle</span> <span id="message" class="muted" aria-live="polite"></span></p>
+<p id="hint" class="notice" hidden></p>
+<dl id="numbers" class="numbers" aria-label="Measures"></dl>
+</section>
+</div>
+</main>
+<footer class="server" id="server" aria-label="Server"></footer>
+</body>
+</html>

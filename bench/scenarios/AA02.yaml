@@ -1,0 +1,15 @@
+id: AA02
+title: A viewer of a dead camera - the camera never started, twenty viewers eight seconds apart
+measures: [always-available, first-frame]
+status: not-implemented
+reason: >
+  needs oxrtc's always_available section (F24 core and P2: the first picture of a stream whose source never answered)
+  and a harness switch for a camera that never starts, which F24B2 adds with the scenario; written now so that the
+  id is reserved and the notes are the plan's.
+notes: >
+  The camera is never started. Twenty viewers, one every eight seconds, each a fresh WebRTC session in headless Edge
+  that is given up after the first picture or 30 s. Measured: the first picture of each (the slate's: the frame code
+  is not on it, framecode.classify says slate or dark). Today (PLAN-F24-ALWAYS.md 2.1-2.3): oxrtc waits 8.2 s and
+  answers 404; MediaMTX about 1.4 s over RTSP (WebRTC to be measured); go2rtc answers 404 at once and shows nothing.
+  oxrtc's `connect_ms` and `after_ms` decide the first picture: F24B5 sweeps them on this row and on L03 and B01
+  (a slate must never make a healthy camera's first picture look better than it is).

@@ -106,7 +106,7 @@ impl Subscription {
         deadline: Instant,
         tag: ConsumerTag,
     ) -> Self {
-        let (stream_probe, stream_first) = (stream.limits.probe_timeout, stream.limits.first_track_timeout);
+        let (stream_probe, stream_first) = stream.track_timeouts();
         let mut subscription = Self {
             stream,
             inputs: SelectAll::new(),
@@ -299,6 +299,8 @@ impl Subscription {
                 match kind {
                     MediaKind::Video => lost.video = wish.clone(),
                     MediaKind::Audio => lost.audio = wish.clone(),
+                    // No consumer asks for data yet (CDC4), so no route carries it.
+                    MediaKind::Data => {}
                 }
             }
             false
@@ -321,7 +323,7 @@ impl Subscription {
             if !after.is_zero() {
                 tokio::time::sleep(after).await;
             }
-            let deadline = Instant::now() + stream.limits.probe_timeout;
+            let deadline = Instant::now() + stream.track_timeouts().0;
             stream.select(&want, feeds, deadline).await
         }));
     }
@@ -335,10 +337,21 @@ impl Subscription {
     }
 
     fn handle(&mut self, input: u64, item: Result<Item, u64>) {
+        let _profiled = crate::prof_span!("subscription_deliver");
         match item {
             Err(lost) => {
                 self.registration.stats.dropped.fetch_add(lost, Ordering::Relaxed);
                 self.report_lag(lost);
+                if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
+                    route.need_keyframe = true;
+                }
+                if self.tracks.is_some() {
+                    self.pending.push_back(Event::Discontinuity);
+                }
+            }
+            Ok(Item::Discontinuity) => {
+                // Frames the source never delivered (a cutover from a slate
+                // that did not wait for a keyframe): video resumes at one.
                 if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
                     route.need_keyframe = true;
                 }

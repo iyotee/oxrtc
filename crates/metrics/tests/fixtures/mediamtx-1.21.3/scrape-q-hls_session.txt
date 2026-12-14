@@ -1,0 +1,5 @@
+# HLS sessions
+# The remoteAddr label is deprecated.
+hls_sessions{id="111130b6-3baf-4406-b175-91081d37fc32",path="cam",remoteAddr="127.0.0.1:59818"} 1
+hls_sessions_outbound_bytes{id="111130b6-3baf-4406-b175-91081d37fc32",path="cam",remoteAddr="127.0.0.1:59818"} 935701
+

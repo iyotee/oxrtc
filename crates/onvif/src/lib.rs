@@ -15,11 +15,18 @@
 //! - [`writer`]: the matching writer, with the fixed ONVIF prefix set.
 //! - [`soap`]: the SOAP 1.1/1.2 envelope (parse and build).
 //! - [`fault`]: SOAP faults, in both versions, with the ONVIF subcodes.
+//! - [`wsse`]: WS-Security `UsernameToken`: parse, build and verify, with a
+//!   bounded nonce cache.
+//! - [`clock`]: the device's clock (`GetSystemDateAndTime`, POSIX `TZ`) and
+//!   the offset a client applies to the `Created` time of its tokens.
 
+pub mod clock;
 pub mod fault;
 pub mod soap;
 pub mod tree;
 pub mod writer;
+pub mod wsse;
+mod wsse_verify;
 pub mod xml;
 
 #[cfg(feature = "fuzzing")]

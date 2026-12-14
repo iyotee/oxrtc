@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 mod candidates;
+mod client;
 mod hevc;
 mod lateness;
 mod mic;
@@ -39,6 +40,7 @@ mod resource;
 mod server;
 mod session;
 mod socket;
+pub mod source;
 mod stun;
 mod tcp;
 mod turn;
@@ -52,6 +54,7 @@ pub mod fuzzing;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+pub use client::WebRtcClient;
 pub use hevc::HevcPtl;
 pub use mic::{MicOutcome, MicState};
 pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};

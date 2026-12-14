@@ -1,0 +1,8 @@
+# HLS muxers
+hls_muxers{name="cam"} 1
+hls_muxers_outbound_bytes{name="cam"} 935629
+hls_muxers_outbound_frames_discarded{name="cam"} 0
+
+# HLS muxers (deprecated)
+hls_muxers_bytes_sent{name="cam"} 935629
+

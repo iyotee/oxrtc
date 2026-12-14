@@ -14,9 +14,13 @@ path = "src/main.rs"
 
 [dependencies]
 oxrtc-core.workspace = true
+# `pem_roots`: the certificates of `hass.ca_file`.
+oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
+oxrtc-hass = { path = "../../crates/hass" }
 oxrtc-http-client = { path = "../../crates/http-client" }
+oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
 oxrtc-mp4.workspace = true
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }

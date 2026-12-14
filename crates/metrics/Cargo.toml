@@ -1,0 +1,30 @@
+[package]
+name = "oxrtc-metrics"
+description = "The Prometheus and OpenMetrics exposition writer of oxrtc (F21O2): families, series cap, MediaMTX-compatible families, filters, the shared scrape cache. No network I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harnesses of the fuzz targets (`fuzz/`): the renderer on arbitrary
+# families and the scrape's query and headers. Never enabled by a build of
+# the server.
+fuzzing = []
+
+[dependencies]
+# gzip for a scrape page (`Accept-Encoding: gzip`): flate2 with the pure-Rust
+# miniz_oxide backend (MIT or Apache-2.0; no C, no unsafe of ours), the one
+# new dependency of F21O2, justified in DECISIONS.md.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

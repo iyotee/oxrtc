@@ -15,6 +15,12 @@ pub enum SourceState {
         /// Failed attempts so far.
         attempt: u32,
     },
+    /// Waiting for the gate of its stream to wake what it reads
+    /// ([`crate::gate`]): not a failure, and the attempt has not started.
+    Waking {
+        /// Failed attempts so far.
+        attempt: u32,
+    },
     /// Delivering media.
     Running,
     /// A client publishes into it ([`crate::Ingest`]): its media is the
@@ -40,6 +46,7 @@ impl SourceState {
         match self {
             Self::Idle => "idle",
             Self::Connecting { .. } => "connecting",
+            Self::Waking { .. } => "waking",
             Self::Running => "running",
             Self::Publishing => "publishing",
             Self::Retrying { .. } => "retrying",
@@ -72,9 +79,9 @@ pub struct SourceDetail {
     /// Control packets the peer sent beside its media (a camera's sender
     /// reports), on the current connection.
     pub control_packets: u64,
-    /// The interarrival jitter, in milliseconds, when the transport measures it
-    /// (zero otherwise).
-    pub jitter_ms: u64,
+    /// The interarrival jitter of the media (RFC 3550, 6.4.1), in microseconds:
+    /// zero until two packets have come.
+    pub jitter_us: u64,
 }
 
 impl SourceDetail {

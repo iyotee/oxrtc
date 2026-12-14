@@ -13,7 +13,7 @@ use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
-use oxrtc_webrtc::{WebRtcConfig, WebRtcServer};
+use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
@@ -75,6 +75,10 @@ pub struct Launch {
     pub logs: Option<Arc<oxrtc_api::LogRing>>,
     /// Where `POST /api/restart` and `/api/exit` send their command.
     pub commands: Option<tokio::sync::mpsc::Sender<oxrtc_api::Command>>,
+    /// Where `POST /api/reload` sends its request (the task of
+    /// [`crate::reload::serve`] reads the other end); without it the route
+    /// answers `501`.
+    pub reload: Option<tokio::sync::mpsc::Sender<oxrtc_api::ReloadAsk>>,
 }
 
 /// A running server.
@@ -82,9 +86,12 @@ pub struct App {
     hub: Arc<Hub>,
     api: ApiState,
     webrtc: Arc<WebRtcServer>,
+    /// The WebRTC client engine pulled sources are built on (F29).
+    peers: Arc<WebRtcClient>,
     cancel: CancellationToken,
     tasks: TaskTracker,
     addrs: Addresses,
+    reload: Option<oxrtc_api::ReloadHandle>,
 }
 
 impl std::fmt::Debug for App {
@@ -186,6 +193,11 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
     }
 }
 
+/// The connector of pulled WebRTC sessions: `webrtc.max_pull_sessions`.
+fn pull_connector(config: &Config) -> WebRtcClient {
+    WebRtcClient::new(config.webrtc.max_pull_sessions.unwrap_or(oxrtc_core::DEFAULT_MAX_PULL_SESSIONS))
+}
+
 /// `webrtc.lip_sync`, `webrtc.max_sound_late_ms`, `webrtc.sound_lag_ms` (D30)
 /// and `webrtc.stall_hold_ms` (D70): `0` sends all the sound, dates it when
 /// it arrived, or never holds a picture for a late keyframe; an absent key
@@ -252,6 +264,19 @@ fn serve_limits(config: &Config) -> ServeLimits {
     }
 }
 
+/// `rtsp.client.transport`, or why a start refuses it (shared with
+/// [`crate::check::check_config`], which a reload runs before it applies).
+pub(crate) fn client_transport(config: &Config) -> Result<ClientTransport, String> {
+    let transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
+    match transport.pending() {
+        Some(step) => Err(format!(
+            "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
+            transport.as_str()
+        )),
+        None => Ok(transport),
+    }
+}
+
 fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
     move |source| StartError::Bind { what, addr, source }
 }
@@ -271,6 +296,10 @@ impl App {
             // D7: an open API is an explicit opt-in, and a logged one.
             tracing::warn!("api: no credentials (api.allow_unauthenticated: true): every caller controls the server");
         }
+        // A default no source could be read with stops the start, as
+        // `rtsp.transports` does: not a server that is up with every camera
+        // refused one by one (a file may not run with a transport missing).
+        let client_transport = client_transport(config).map_err(StartError::Config)?;
         // The certificates first: a bad key stops the start, naming the key.
         let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
         let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
@@ -294,6 +323,8 @@ impl App {
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
+        // Before the drivers: a pulled source's factory is built on it.
+        let peers = Arc::new(pull_connector(config));
         let rtsp_factory = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
         let ffmpeg_factory = LateFactory::new(&["ffmpeg"]);
         let mut drivers = Drivers::new();
@@ -303,6 +334,8 @@ impl App {
         let http = HttpFactory::new(HttpClientConfig::default());
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
+        // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
+        drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
         let hub = Hub::new(drivers, hub_limits(config));
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);
@@ -360,7 +393,7 @@ impl App {
         // The factories, now that the RTSP server's port and tokens exist.
         let rtsp_client = RtspClientConfig {
             loopback_ports: vec![addrs.rtsp.port()],
-            transport: ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default(),
+            transport: client_transport,
             ..RtspClientConfig::default()
         };
         let ffmpeg_defaults = FfmpegConfig::default();
@@ -391,6 +424,7 @@ impl App {
             .with_permissions(config.api.permissions)
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
+            .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone())))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
@@ -407,6 +441,10 @@ impl App {
         }
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
+        }
+        let reload = launch.reload.map(|ask| oxrtc_api::ReloadHandle::new(ask, config.app.reload_min_interval()));
+        if let Some(handle) = &reload {
+            api = api.with_reloader(handle.clone());
         }
 
         // The configured streams exist before the first request is served: a
@@ -454,12 +492,24 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, cancel, tasks, addrs })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload })
     }
 
     /// The bound addresses.
     pub fn addresses(&self) -> Addresses {
         self.addrs
+    }
+
+    /// Where reports are kept for `GET /api/reload`: what the reload task
+    /// records into. `None` when the launch had no reload channel.
+    pub fn reload_handle(&self) -> Option<oxrtc_api::ReloadHandle> {
+        self.reload.clone()
+    }
+
+    /// The connector of pulled WebRTC sessions, for the factories of the
+    /// sources that read over WebRTC.
+    pub fn peers(&self) -> Arc<dyn oxrtc_core::PeerConnector> {
+        self.peers.clone()
     }
 
     /// The hub (for tests and diagnostics).
@@ -473,7 +523,7 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, cancel, tasks, addrs: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _ } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
         api.release_preloads();

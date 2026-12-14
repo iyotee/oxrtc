@@ -75,7 +75,9 @@ pub fn new_hub(factory: Arc<Factory>) -> Arc<Hub> {
     drivers.register(factory);
     let limits = Limits {
         idle_grace: Duration::from_secs(60),
-        probe_timeout: Duration::from_secs(30),
+        // The real-path tests wait for FFmpeg's first bytes (libx265 on a PC that
+        // other builds keep busy takes over 30 s to give them): a bound, not a measure.
+        probe_timeout: Duration::from_secs(180),
         connect_timeout: Duration::from_secs(30),
         stall_timeout: Duration::from_secs(60),
         ..Limits::default()

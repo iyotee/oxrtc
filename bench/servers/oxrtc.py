@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from pathlib import Path
 
+import always_keys
 from servers import oxrtc_probe
 from servers.go2rtc import Go2rtc
 
@@ -70,6 +72,15 @@ RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 FFMPEG_TEMPLATES_ENV = "OXRTC_BENCH_FFMPEG_TEMPLATES"
 
 
+# `OXRTC_BENCH_ALWAYS_AVAILABLE=0` runs oxrtc WITHOUT the `always_available:` section a scenario with `always:` asks
+# for (AA01's "oxrtc without the section": its viewers then keep the last picture, as go2rtc's do).
+ALWAYS_ENV = "OXRTC_BENCH_ALWAYS_AVAILABLE"
+# `OXRTC_BENCH_ALWAYS_AFTER_MS=<ms>` and `OXRTC_BENCH_ALWAYS_CONNECT_MS=<ms>` run oxrtc with those
+# `always_available.after_ms` / `connect_ms` (F24B5's sweep of the defaults); they override the scenario's.
+ALWAYS_AFTER_ENV = "OXRTC_BENCH_ALWAYS_AFTER_MS"
+ALWAYS_CONNECT_ENV = "OXRTC_BENCH_ALWAYS_CONNECT_MS"
+
+
 class Oxrtc(Go2rtc):
     serves_dash = True
     mjpeg_needs_source = False
@@ -77,6 +88,7 @@ class Oxrtc(Go2rtc):
     binary_name = "oxrtc"
     tested = True
     provenance = "docs/COMPATIBILITY.md and docs/DECISIONS.md (D1, D6, D7); run 2026-11-14"
+    always_mode = "always_available: the camera's streams, the text and timing defaults, a mid-grey background"
 
     def __post_init__(self) -> None:
         self.username = "bench"
@@ -129,7 +141,41 @@ class Oxrtc(Go2rtc):
             config.setdefault("ffmpeg", {})["rtsp"] = os.environ[RTSP_INPUT_ENV]
         if os.environ.get(FFMPEG_TEMPLATES_ENV):
             config.setdefault("ffmpeg", {}).update(json.loads(os.environ[FFMPEG_TEMPLATES_ENV]))
+        if self.record:
+            # `record:` (3.3 of PLAN-F19-REC.md): the record crate's settings (crates/record/src/section.rs),
+            # not yet read by App::config (W2) - unknown to the binary today, harmless (config.rs denies no
+            # unknown field), and ready for when it is.
+            rec = self.record
+            config["record"] = {
+                "enabled": True,
+                "streams": "*",
+                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
+                "format": rec["format"],
+                "part_ms": rec["part_ms"],
+                "segment_seconds": rec["segment_s"],
+                "delete_after_seconds": rec["delete_after_s"],
+            }
+        if self.always and os.environ.get(ALWAYS_ENV) != "0":
+            config["always_available"] = self.always_section()
+        if self.record or self.playback:
+            config["playback"] = {"listen": f"127.0.0.1:{self.playback_port}"}
         return config
+
+    def always_section(self) -> dict:
+        """oxrtc's `always_available:` for this run's `always:` (F24, PLAN-F24-ALWAYS.md 3.5): the named streams, the
+        text, the clock and every other default as the binary has them, but the background a mid-grey, so that the
+        probes read a slate (framecode.classify) and not a dark picture."""
+        always = self.always or {}
+        section: dict = {"streams": list(always["streams"]), "background": always_keys.GREY}
+        for key, env in (("after_ms", ALWAYS_AFTER_ENV), ("connect_ms", ALWAYS_CONNECT_ENV)):
+            value = os.environ.get(env) or always.get(key)
+            if value is not None:
+                section[key] = int(value)
+        if always.get("hold"):
+            section["hold"] = True
+        if always.get("file"):
+            section["file"] = Path(always["file"]).as_posix()
+        return section
 
     def version(self) -> str | None:
         from common import binary_version

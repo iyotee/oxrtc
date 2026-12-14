@@ -54,7 +54,9 @@ impl Layer {
     /// What a `-c` argument is, as go2rtc reads it: a text starting with
     /// `{` is a document, `a.b=value` sets one key, anything else is a file.
     /// A `:` or a path separator before the `=` makes it a file (a path such
-    /// as `C:/lab.d/go2rtc=1.yaml`).
+    /// as `C:/lab.d/go2rtc=1.yaml`). A segment in double quotes may itself
+    /// hold a dot (`streams."cam.1"=rtsp://h/x` sets `streams.cam.1`, a
+    /// stream named with a dot, which a bare `.` could not spell).
     pub fn of_argument(arg: &str) -> Result<Self, ConfigError> {
         if arg.starts_with('{') {
             return Ok(Self::Inline(arg.to_owned()));
@@ -62,12 +64,12 @@ impl Layer {
         if let Some((keys, value)) = arg.split_once('=') {
             let is_path = keys.contains(['/', '\\', ':']);
             if !is_path && keys.contains('.') {
-                let path: Vec<String> = keys.split('.').map(str::to_owned).collect();
-                let bad = path.iter().any(|key| key.is_empty() || key.contains(char::is_whitespace));
+                let bad_set =
+                    || ConfigError::Invalid(format!("-c: a key.sub=value has 2 to {MAX_SET_DEPTH} keys, none empty"));
+                let path = split_dotted(keys).ok_or_else(bad_set)?;
+                let bad = path.len() < 2 || path.iter().any(|key| key.is_empty() || key.contains(char::is_whitespace));
                 if bad || path.len() > MAX_SET_DEPTH {
-                    return Err(ConfigError::Invalid(format!(
-                        "-c: a key.sub=value has 2 to {MAX_SET_DEPTH} keys, none empty"
-                    )));
+                    return Err(bad_set());
                 }
                 if value.len() > MAX_CONFIG_BYTES {
                     return Err(ConfigError::TooLarge { limit: MAX_CONFIG_BYTES });
@@ -98,6 +100,40 @@ impl Layer {
     }
 }
 
+/// Splits a `-c` left part on `.`, except inside a pair of double quotes,
+/// so that `streams."cam.1"` is the two segments `streams` and `cam.1`.
+/// `None` for an unterminated quote or a quote not preceded by the start of
+/// the string or a `.` (`a"b".c` is not a grammar this grants).
+fn split_dotted(keys: &str) -> Option<Vec<String>> {
+    let mut segments = Vec::new();
+    let mut rest = keys;
+    loop {
+        if let Some(after_quote) = rest.strip_prefix('"') {
+            let end = after_quote.find('"')?;
+            segments.push(after_quote[..end].to_owned());
+            rest = &after_quote[end + 1..];
+        } else if let Some(i) = rest.find('.') {
+            let segment = &rest[..i];
+            if segment.contains('"') {
+                return None;
+            }
+            segments.push(segment.to_owned());
+            rest = &rest[i + 1..];
+            continue;
+        } else {
+            if rest.contains('"') {
+                return None;
+            }
+            segments.push(rest.to_owned());
+            return Some(segments);
+        }
+        if rest.is_empty() {
+            return Some(segments);
+        }
+        rest = rest.strip_prefix('.')?;
+    }
+}
+
 fn tree_of(text: &str) -> Result<Value, ConfigError> {
     if text.len() > MAX_CONFIG_BYTES {
         return Err(ConfigError::TooLarge { limit: MAX_CONFIG_BYTES });
@@ -122,25 +158,92 @@ pub(super) fn read_text(path: &Path) -> Result<String, ConfigError> {
     Ok(text)
 }
 
+impl Layer {
+    /// What names the piece in a message: the path of a file, `inline` for a
+    /// document, the dotted key of a `key.sub=value` (never its value, which
+    /// may be a password).
+    fn describe(&self) -> String {
+        match self {
+            Self::File(path) => path.display().to_string(),
+            Self::Inline(_) => "inline".to_owned(),
+            Self::Set { path, .. } => path.join("."),
+        }
+    }
+}
+
+/// `error` of the piece `number` (counted from 1), as one that names it: a
+/// file that exists and does not parse says which of the `-c` it is.
+fn of_source(number: usize, layer: &Layer, error: ConfigError) -> ConfigError {
+    let place = format!("source {number} ({})", layer.describe());
+    match error {
+        ConfigError::Yaml(text) => ConfigError::Yaml(format!("{place}: {text}")),
+        ConfigError::Invalid(text) => ConfigError::Invalid(format!("{place}: {text}")),
+        other => other,
+    }
+}
+
 /// The configuration the pieces make together, the warnings logged. One file
-/// is read as it is.
+/// is read as it is. A file that does not exist is a warning and is skipped
+/// (go2rtc skips it too: a container starts with its configuration given by
+/// `-c key=value` and no file) unless nothing else was read, in which case
+/// the missing file is the error: a start from no configuration at all would
+/// only complain of a credential, and the path is what the operator needs.
 pub fn load_layers(layers: &[Layer]) -> Result<Config, ConfigError> {
+    let loaded = load_layers_tree(layers)?;
+    for warning in loaded.warnings {
+        tracing::warn!("config: {warning}");
+    }
+    Ok(loaded.config)
+}
+
+/// What the pieces make together, read once: the typed configuration, the
+/// merged tree it was read from (what a reload compares by key path,
+/// `F22RL1`) and the warnings the parser gave - not logged, the caller says
+/// them where it reports.
+#[derive(Debug, Clone)]
+pub struct LoadedTree {
+    /// The configuration, as the parser read it.
+    pub config: Config,
+    /// The merged document.
+    pub tree: Value,
+    /// Unknown keys and the like, as [`parse`] words them.
+    pub warnings: Vec<String>,
+}
+
+/// [`load_layers`], without logging, and with the merged tree. One file is
+/// read as it is (its errors name its own lines).
+pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     if let [Layer::File(path)] = layers {
-        return super::load(path);
+        let text = read_text(path)?;
+        let tree = tree_of(&text)?;
+        let (config, warnings) = parse(&text)?;
+        return Ok(LoadedTree { config, tree, warnings });
     }
     if layers.len() > MAX_LAYERS {
         return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
     }
     let mut tree = Value::Mapping(Mapping::new());
-    for layer in layers {
-        crate::config_file::merge(&mut tree, layer.tree()?);
+    let mut missing: Option<ConfigError> = None;
+    let mut read_any = false;
+    for (index, layer) in layers.iter().enumerate() {
+        match layer.tree() {
+            Ok(piece) => {
+                crate::config_file::merge(&mut tree, piece);
+                read_any = true;
+            }
+            Err(ConfigError::Io { path, source }) if source.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!("config: source {} ({}) does not exist, skipped", index + 1, path.display());
+                missing.get_or_insert(ConfigError::Io { path, source });
+            }
+            Err(error) => return Err(of_source(index + 1, layer, error)),
+        }
+    }
+    if let (false, Some(error)) = (read_any, missing) {
+        return Err(error);
     }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
-    for warning in warnings {
-        tracing::warn!("config: {warning}");
-    }
-    Ok(config)
+    Ok(LoadedTree { config, tree, warnings })
 }
 
 #[cfg(test)]
@@ -172,6 +275,28 @@ mod tests {
         assert!(Layer::of_argument(&deep).is_ok());
         let deeper = format!("{}=1", ["k"; MAX_SET_DEPTH + 1].join("."));
         assert!(Layer::of_argument(&deeper).is_err());
+    }
+
+    #[test]
+    fn a_quoted_segment_may_hold_a_dot() {
+        // A stream named "cam.1" cannot be reached by a bare `.` path (it
+        // would read as the two keys `cam` and `1`); quoting it keeps the
+        // dot inside one segment.
+        assert_eq!(
+            of(r#"streams."cam.1"=rtsp://h/x"#),
+            Layer::Set { path: vec!["streams".into(), "cam.1".into()], value: "rtsp://h/x".into() }
+        );
+        assert_eq!(of(r#""a.b"."c.d"=v"#), Layer::Set { path: vec!["a.b".into(), "c.d".into()], value: "v".into() });
+    }
+
+    #[test]
+    fn a_malformed_quote_is_refused_not_misread() {
+        // An unterminated quote, and a quote that does not open at the
+        // start of a segment, are refused rather than read literally.
+        assert!(Layer::of_argument(r#"streams."cam=x"#).is_err());
+        assert!(Layer::of_argument(r#"a"b".c=x"#).is_err());
+        // A lone quoted segment has no dot of its own: still too shallow.
+        assert!(Layer::of_argument(r#""cam.1"=x"#).is_err());
     }
 
     #[test]
@@ -221,8 +346,32 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_an_error_naming_the_path() {
-        let error = load_layers(&[Layer::File("definitely/not/here.yaml".into()), Layer::Inline("{}".into())]);
-        assert!(error.err().is_some_and(|e| e.to_string().contains("not")));
+    fn a_missing_file_is_skipped_when_something_else_was_read() {
+        // go2rtc skips a file that does not exist: a container started with
+        // its configuration on the command line has none.
+        let layers = [Layer::File("definitely/not/here.yaml".into()), of("api.allow_unauthenticated=true")];
+        let config = load_layers(&layers).unwrap();
+        assert!(config.api.allow_unauthenticated);
+    }
+
+    #[test]
+    fn nothing_read_at_all_is_an_error_naming_the_path() {
+        for layers in [
+            vec![Layer::File("definitely/not/here.yaml".into())],
+            vec![Layer::File("definitely/not/here.yaml".into()), Layer::File("nor/here.yaml".into())],
+        ] {
+            let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(shown.contains("definitely") && shown.contains("here.yaml"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_piece_that_does_not_parse_names_its_number_and_never_its_value() {
+        let layers = [of("api.allow_unauthenticated=true"), Layer::Inline("{a: [secret-token".into())];
+        let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(shown.contains("source 2 (inline)"), "{shown}");
+        let layers = [Layer::Inline("{}".into()), Layer::Inline("[1]".into())];
+        let shown = load_layers(&layers).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(shown.contains("source 2 (inline)") && shown.contains("map"), "{shown}");
     }
 }
