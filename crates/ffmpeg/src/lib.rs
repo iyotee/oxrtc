@@ -27,6 +27,7 @@ mod confine;
 #[cfg(windows)]
 mod console;
 mod driver;
+pub mod filters;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
 pub mod hardware;

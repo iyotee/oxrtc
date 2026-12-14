@@ -68,6 +68,9 @@ class Server:
     #: The scenario's `playback:` (scenario.playback()): the playback listener is on, read from `record_dir()`.
     playback: bool = False
     playback_port: int = field(default_factory=free_port)
+    #: The scenario's `always:` for this run (always_run.prepare): the streams that stay available while their
+    #: camera is away and what the contender is told about them, or None. Set before it is started.
+    always: dict | None = None
 
     name = "base"
     binary_name = "base"
@@ -83,6 +86,10 @@ class Server:
 
     def __post_init__(self) -> None:
         """Hook for subclasses (credentials); the dataclass __init__ calls it."""
+
+    #: What this contender does with a scenario's `always:` (always_keys.py), said in the run's record: the default
+    #: is go2rtc's, which has no such feature - its viewers keep the last picture, frozen, and that is its row.
+    always_mode: ClassVar[str] = "none: no always-available streams; the viewers keep the last picture, frozen"
 
     #: Why X01 has no attack on a listener this server does not have (hostile_listeners says None).
     hostile_unsupported: ClassVar[dict[str, str]] = {}
@@ -293,6 +300,7 @@ class Server:
                       **({"playback": self.playback_port} if self.record or self.playback else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
             "record": self.record,
+            **({"always": {"mode": self.always_mode, "streams": self.always["streams"]}} if self.always else {}),
         }
 
     def streams_info(self) -> object:

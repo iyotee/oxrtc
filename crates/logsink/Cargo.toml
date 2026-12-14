@@ -8,6 +8,11 @@ rust-version.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# The harness of the fuzz target (`fuzz/`): one event in every layout, read
+# back by an independent JSON reader. Never enabled by a build of the server.
+fuzzing = []
+
 [dependencies]
 # `Level` only: the type every caller already has from `tracing`, not the
 # macros or the subscriber (neither belongs in a crate with no oxrtc

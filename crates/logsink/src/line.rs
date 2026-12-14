@@ -51,7 +51,9 @@ pub fn push_line(out: &mut String, text: &str, limit: usize) {
             out.push('~');
             return;
         }
-        out.push(if c.is_control() { ' ' } else { c });
+        // U+2028 and U+2029 end a line for Python's `splitlines` and for
+        // browsers' JSON-as-script readers: one event stays one line there too.
+        out.push(if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c });
     }
 }
 
