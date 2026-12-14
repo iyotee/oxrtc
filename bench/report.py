@@ -42,6 +42,10 @@ METRICS = [
     ("ingest_live_ms", "Publisher start -> stream described at the output", "ms", True),
     ("ingest_first_frame_ms", "Publisher start -> first keyframe at the output", "ms", True),
     ("ingest_restarts", "Publisher restarts", "count", True),
+    # Browsers that publish by WHIP (whip_run.py, clients/whip_browser.py).
+    ("whip_connect_ms", "WHIP publisher: connected (POST or offer -> connected)", "ms", True),
+    ("whip_answer_ms", "WHIP publisher: answer (POST -> response)", "ms", True),
+    ("whip_send_kbps", "WHIP publisher: video sent (equal bits: information)", "kbit/s", None),
     ("rtmp_first_packet_ms", "RTMP reader: first packet", "ms", True),
     ("rtmp_per_s", "RTMP reader packets", "per s", False),
     ("flv_first_packet_ms", "HTTP-FLV reader: first packet", "ms", True),
@@ -67,7 +71,11 @@ def run_metrics(record: dict) -> dict:
     sync = [v.get("lip_sync") or {} for v in viewers]
     ingest = list((record.get("ingest") or {}).values())
     rtmp, flv = record.get("rtmp_readers") or [], record.get("flv_readers") or []
+    whip = list(((record.get("whip") or {}).get("publishers") or {}).values())
     return {
+        "whip_connect_ms": _mean([w.get("connect_ms") for w in whip]),
+        "whip_answer_ms": _mean([w.get("answer_ms") for w in whip]),
+        "whip_send_kbps": _mean([(w.get("video") or {}).get("send_kbps") for w in whip]),
         "ingest_live_ms": _mean([i.get("live_ms") for i in ingest]),
         "ingest_first_frame_ms": _mean([i.get("first_frame_ms") for i in ingest]),
         "ingest_restarts": record.get("ingest_restarts"),

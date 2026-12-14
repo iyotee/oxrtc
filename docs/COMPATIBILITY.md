@@ -230,7 +230,7 @@ took the answer with it.
   (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`),
   `error` (why the last attempt failed, redacted, until a run delivers media
   again), `failures`, `last_frame_age_ms`, `frames`, `bytes`, `rejected`,
-  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is 0 until the UDP transport measures it). go2rtc shows a source that keeps failing as nothing at all. An
+  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is the RFC 3550 interarrival jitter in milliseconds, measured over TCP as MediaMTX does). go2rtc shows a source that keeps failing as nothing at all. An
   alias also carries `reads`, the stream it names: its other fields are then
   the source it reads there, and as a producer it lists the tracks it passes.
   A source the server runs for the stream, not one of its own - the Motion

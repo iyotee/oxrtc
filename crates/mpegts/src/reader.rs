@@ -1,7 +1,8 @@
 //! An MPEG-TS reader written apart from the writer, for its tests and its
 //! fuzz targets: packets checked (sync byte, continuity), the PAT and the
-//! PMT read with their CRC, each PES put back together with its times.
-//! F14 makes it the reader of MPEG-TS sources.
+//! PMT read with their CRC, each PES put back together with its times. It
+//! stays an oracle apart from the writer; the reader of MPEG-TS inputs is the
+//! incremental [`crate::Demuxer`].
 
 use std::collections::BTreeMap;
 

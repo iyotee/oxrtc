@@ -290,6 +290,17 @@ class Mediamtx(Server):
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whep"
 
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /<path>/whip` on the WebRTC listener, a path that `all_others` takes (the bench's ingest paths)."""
+        return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whip"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """MediaMTX's own page: devices, codec and bitrate to choose, a button to press."""
+        return {"driver": "mediamtx", "url": f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/publish"}
+
+    def publish_ready(self) -> bool:
+        return self.healthy() and self.request("OPTIONS", self.publish_url("x") or "")[0] in (200, 204)
+
     hostile_unsupported = {
         "ice_tcp": "MediaMTX's WebRTC ICE-TCP listener is off unless webrtcLocalTCPAddress is set (the bench leaves it off)",
         "ws": "MediaMTX has no WebSocket route",
