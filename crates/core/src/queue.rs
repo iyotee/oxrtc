@@ -222,6 +222,7 @@ impl ConsumerQueue {
     /// track, whose keyframes the queue can resume at. Returns the frames
     /// dropped to make room.
     pub(crate) fn push_within(&self, item: Item, video: Option<u8>, floor: usize, now: Instant) -> u64 {
+        let _profiled = crate::prof_span!("queue_push");
         let incoming = Queued { cost: cost(&item), item, at: now };
         if let Some(pool) = &self.pool {
             pool.make_room(incoming.cost);
@@ -233,7 +234,10 @@ impl ConsumerQueue {
                 return 0;
             }
             let before = state.bytes;
-            let dropped = state.make_room(&incoming, video, limit, now);
+            let dropped = {
+                let _dropping = crate::prof_span!("queue_drop");
+                state.make_room(&incoming, video, limit, now)
+            };
             state.bytes = state.bytes.saturating_add(incoming.cost);
             state.items.push_back(incoming);
             if let Some(pool) = &self.pool {

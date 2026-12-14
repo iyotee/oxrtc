@@ -35,6 +35,9 @@ recording stream). `queries` are tried in order until one is not answered
                                           HTTP-FLV readers of it (ingest_keys.py says each)
     record: {...}, playback: bool         recording turned on for the run, and the playback listener
                                           (record_keys.py says each; REC1-REC5, S02, PLAN-F19-REC.md)
+    camera_source, upstream               how the contenders read the cameras: over RTSP (default), or pulled over
+                                          WebRTC (`whep`, `ws`) from a go2rtc or MediaMTX camera server on the PC's
+                                          LAN address (pull_keys.py says each; WR01-WR08, PLAN-F29-WEBRTCSRC.md)
     smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
                                           published: left out of `--scenarios all` and of the published-ids
                                           test (test_stats.py); run it by name to prove something, nothing more
@@ -53,6 +56,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ingest_keys  # noqa: E402
+import pull_keys  # noqa: E402
 import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
 
@@ -60,7 +64,7 @@ SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
-            "smoke_only", *ingest_keys.KEYS, *record_keys.KEYS}
+            "smoke_only", *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
@@ -200,6 +204,7 @@ def validate(data: dict) -> None:
         if layout(data) != "plain" or data.get("faults"):
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
+    pull_keys.validate(data, layout(data), ScenarioError)
     if "smoke_only" in data and not isinstance(data["smoke_only"], bool):
         raise ScenarioError("smoke_only must be true or false")
     if layout(data) not in LAYOUTS:

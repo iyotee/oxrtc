@@ -96,6 +96,20 @@ class Mediamtx(Server):
     def rtmp_url(self, stream: str) -> str | None:
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
 
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        if dialect == "ws":
+            return ("unsupported by the reference: MediaMTX 1.21.3 has no WebSocket dialect (its WebRTC source is WHEP only; "
+                    "measured 2026-12-14: `source: ws://...` and `source: webrtc:...` are refused as 'invalid source')")
+        return None
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """MediaMTX's `whep://` source: the go2rtc route `/api/webrtc?src=` or MediaMTX's own `/<path>/whep`."""
+        if upstream == "mediamtx":
+            return f"whep://{host}:{port}/{stream}/whep"
+        return f"whep://{host}:{port}/api/webrtc?src={stream}"
+
     unsupported = {
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
@@ -185,7 +199,9 @@ class Mediamtx(Server):
             copy = self.stream(cam.index)
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
                 if url:
-                    paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
+                    # `rtspTransport` is the RTSP source's; a WHEP one (`whep://`) has none
+                    paths[name] = {"source": url, "sourceOnDemand": True,
+                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"})}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")

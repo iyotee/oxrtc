@@ -162,6 +162,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/webrtc/ice", put(crate::ice::put_ice_servers))
         .route("/api/webrtc/{id}", patch(crate::resource::patch).delete(crate::resource::delete))
         .route("/api/ws", get(crate::ws::upgrade))
+        // The native control API (F21C1, D99).
+        .merge(crate::control_v1::router())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
@@ -231,7 +233,10 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         // The first thing a request meets: counted under the client a trusted
         // proxy names, not the proxy (D62).
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client));
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client))
+        // The outermost layer: its span covers everything a request does
+        // while it is polled, named by the route's template (F21D1).
+        .layer(axum::middleware::from_fn(crate::profiling::request));
     let base_path = state.base_path.clone();
     let routed = routed.with_state(state);
     if base_path.is_empty() { routed } else { crate::base_path::mount(routed, &base_path) }
