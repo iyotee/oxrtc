@@ -255,7 +255,7 @@ its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
 `rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
-a compound one) and `jitter_ms` (0 until the UDP transport measures it), none of
+a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), none of
 which carries a credential; a source the
 server runs for the stream (its Motion JPEG transcode, or the
 `publisher:#ingest` source a client's publication added to the stream) is

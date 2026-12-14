@@ -1786,6 +1786,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-client"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "oxrtc-core",
+ "oxrtc-net",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
@@ -1795,7 +1810,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
 ]
 
@@ -1812,6 +1826,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-recstore"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1894,6 +1919,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-tplink",
  "proptest",
  "sha2 0.10.9",
  "thiserror 2.0.21",
@@ -1914,6 +1940,19 @@ dependencies = [
  "proptest",
  "socket2 0.6.5",
  "str0m",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-wsd"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "oxrtc-net",
+ "proptest",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

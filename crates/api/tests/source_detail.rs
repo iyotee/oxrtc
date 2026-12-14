@@ -19,7 +19,7 @@ fn detail() -> SourceDetail {
         packets: 1234,
         lost: 5,
         control_packets: 7,
-        jitter_ms: 0,
+        jitter_us: 7_470,
     }
 }
 
@@ -43,7 +43,7 @@ async fn a_connected_source_lists_its_protocol_peer_and_counters() {
     assert_eq!(source["transport"], "tcp");
     assert_eq!(
         (&source["rtp_packets"], &source["rtp_lost"], &source["rtcp_packets"], &source["jitter_ms"]),
-        (&json!(1234), &json!(5), &json!(7), &json!(0))
+        (&json!(1234), &json!(5), &json!(7), &json!(7.47))
     );
     // A source that says nothing has none of these, as go2rtc's other producers.
     let plain = &info["producers"][1];

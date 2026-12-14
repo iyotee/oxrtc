@@ -99,6 +99,16 @@ pub async fn encode(ffmpeg: &std::path::Path, codec: Codec, seconds: u32) -> Vec
 /// encoded picture only, so a copy reads as no frame at all there (7.1 and 8.0
 /// count the copied packets too).
 pub async fn copied_frames(url: &str, transport: Option<&str>, seconds: u32) -> (u64, String) {
+    match try_copied_frames(url, transport, seconds).await {
+        Ok(read) => read,
+        Err(error) => panic!("ffmpeg failed: {error}"),
+    }
+}
+
+/// [`copied_frames`] for a server that is not ready yet: FFmpeg's refusal (a
+/// `404` from a relay whose source has not connected) is the `Err`, so that
+/// a caller that is waiting for the stream asks again instead of ending.
+pub async fn try_copied_frames(url: &str, transport: Option<&str>, seconds: u32) -> Result<(u64, String), String> {
     let ffmpeg = ffmpeg().unwrap();
     let seconds = seconds.to_string();
     let mut args = vec!["-hide_banner", "-nostats", "-loglevel", "error"];
@@ -107,10 +117,12 @@ pub async fn copied_frames(url: &str, transport: Option<&str>, seconds: u32) -> 
     }
     args.extend_from_slice(&["-i", url, "-t", &seconds, "-c", "copy", "-f", "framecrc", "-"]);
     let (ok, out, err) = run(&ffmpeg, &args, Duration::from_secs(30)).await;
-    assert!(ok, "ffmpeg failed: {err}");
+    if !ok {
+        return Err(err);
+    }
     // A count of zero must mean "no frame", never "another output format".
     assert!(out.contains("#tb 0:"), "not framecrc's output: {out:?} (stderr: {err})");
-    (framecrc_packets(&out), err)
+    Ok((framecrc_packets(&out), err))
 }
 
 /// The packets in a `framecrc` output: every line but the `#` header's.

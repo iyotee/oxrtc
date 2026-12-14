@@ -168,6 +168,26 @@ class Go2rtc(Server):
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
 
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /api/webrtc?dst=<stream>` (go2rtc's; oxrtc answers the same URL). The stream has no source."""
+        return f"http://127.0.0.1:{self.api_port}/api/webrtc?dst={stream}"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """go2rtc's webrtc.html with the query that starts it: the stream to publish and the devices to publish."""
+        return {"driver": "go2rtc", "url": f"http://127.0.0.1:{self.api_port}/webrtc.html?dst={stream}&media=camera+microphone"}
+
+    def publish_ready(self) -> bool:
+        """`/api/webrtc` is registered when go2rtc's WebRTC listener opens, after its API: its TCP port answers then."""
+        import socket
+
+        if not self.healthy():
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", self.webrtc_port), timeout=0.5):
+                return True
+        except OSError:
+            return False
+
     def hostile_listeners(self) -> dict[str, int | None]:
         # `webrtc.listen` is one number for UDP and for ICE-TCP (go2rtc's README: "address of the WebRTC TCP and UDP listener")
         return {**super().hostile_listeners(), "ice_tcp": self.webrtc_port}

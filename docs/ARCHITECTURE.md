@@ -83,6 +83,17 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
+contract of a recording, with no I/O of its own and no dependency on the
+core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
+%S %f %z %s`, its rules and bounds), encodes and decodes a segment's path,
+and escapes a stream name only where the target platform's file system
+would read the part of the path it makes as something else (`.`, `..`, a
+trailing dot, a device name, two names one case apart); `Mtxi` reads and
+writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
+tree within bounds, never following a link below the root. F19 W2's `FileSink`
+is to write the segments this crate names ("Recording" is to follow).
+
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
@@ -364,7 +375,7 @@ background TEARDOWN, so no plain socket is ever opened to a camera named
 media packet, loss, control packet and jitter counters), polled when a stream is listed and cut to a
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
-`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source. `crates/rtsp-client/src/options.rs`
+`rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source (`crates/rtsp-client/src/jitter.rs`: the RFC 3550 interarrival jitter of each set-up stream, the mean of them, over TCP as over UDP). `crates/rtsp-client/src/options.rs`
 reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
 file's `rtsp.client.transport` is the default) without any I/O, and refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
@@ -451,6 +462,29 @@ timeline, not from when the last packet left. A first frame the reader's queue
 drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
+
+**ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
+in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
+services: `SoapTransport` reuses one connection per device, sends one
+envelope at a time (`http.rs`), and bounds a device the way a hostile peer
+is bounded elsewhere in oxrtc rather than a well-behaved one that merely
+failed - a connect is given `CONNECT_TIMEOUT` (5 s), a whole exchange
+`TOTAL_TIMEOUT` (15 s: go2rtc's `pkg/onvif/client.go` sets its `http.Client`
+timeout to `time.Second * 5000`, which lets a stalling device hold a source
+for 83 minutes), an answer is read only up to `MAX_BODY_BYTES` (1 MiB), and
+at most `MAX_IN_FLIGHT` (4) callers are admitted per device at a time, a
+later one told the device is busy rather than queued without bound. Exactly
+one redirect is ever followed: a same-host upgrade from `http` to `https`;
+a redirect to another host, or a second redirect of any kind, is refused as
+a hostile answer, not retried. The authentication ladder
+(`GetSystemDateAndTime`, WS-Security `PasswordDigest`, HTTP Digest/Basic,
+`PasswordText`) and service discovery (`GetServices`/`GetCapabilities`, the
+XAddr host-rewrite for a camera behind NAT) are not in this crate yet: they
+need the typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not
+landed (`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
+protocol crate, even where the connection glue duplicates a few lines of
+theirs.
 
 ## WebRTC: the paths to a viewer
 
@@ -1121,7 +1155,8 @@ is not retried), a reader's error ends the source after the units it made. With
 finite file served over HTTP plays at its own speed; a live source is never
 delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 `PumpCounters` (bytes, frames, resyncs, errors, skipped bytes, clock jumps,
-peak held, the format) are what `GET /api/streams` reports.
+peak held, the format) are what `GET /api/streams` will report: no source runs
+the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
 | File | What |
 |---|---|
@@ -1206,7 +1241,9 @@ PES in progress, is counted and told as a `Discontinuity` on each followed
 stream; transport errors dropped; null packets skipped; the PAT with several
 programs (program 0, the network, is never one) and every PMT, over several
 packets, CRC checked, `current_next` honoured, versions followed (`select`:
-`Selection::First` or `Number(n)`, `programs()` lists them all); a PES put
+`Selection::First` or `Number(n)`, `programs()` lists them all; First is the
+first listed program, or the first listed one whose PMT has been read when
+the first one's has not come in 32 PAT sections, kept once chosen); a PES put
 back together from the packet with the start flag: closed at the next start when
 it declared no length, as soon as its declared length is reached otherwise
 (given once the next packet shows the alignment held, so that a byte lost in
@@ -1477,9 +1514,41 @@ stays listed until media is sent again.
 destination for the same stream twice is one push; a destination is a
 `SourceSpec` (4096 bytes, no control character).
 
+## ONVIF discovery: the WS-Discovery client (`crates/wsd`, F18 OVD1, D102)
+
+The first piece of the ONVIF gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F18-ONVIF.md`):
+a protocol crate that finds cameras on the LAN with the OASIS WS-Discovery
+1.1 `Probe`/`ProbeMatches` exchange ONVIF's Core discovery chapter uses. The
+responder half (oxrtc answering a `Probe`, D102's `OVD2`), the typed
+messages of the planned `oxrtc-onvif` helper crate (`OVA4`), and the `onvif`
+scheme's source and device (`crates/onvif-client`, `crates/onvif-server`,
+`OVB`/`OVC`) are later steps of the same gap; `crates/wsd` does not depend
+on them, or on each other protocol crate, as `CLAUDE.md` asks.
+
+| File | What it holds |
+|---|---|
+| `socket.rs` | `DiscoveryListener` (the receiving side, built on `oxrtc-net`'s `UdpListener` with `Interface::All`: no second multicast-join implementation), `MulticastSender` (the sending side `oxrtc-net` has none of: a socket bound to one interface's own address with `IP_MULTICAST_IF`, TTL and loopback delivery set through `socket2`), `sending_addresses_v4`/`sending_interfaces_v6` (the same interface selection `oxrtc-net::select_v4`/`select_v6` give a listener, reused for where to send from) |
+| `message.rs` | A small, bounded reader and writer of the handful of WS-Discovery elements the client needs (`Probe`, `ProbeMatches`, `Hello`, `Bye`): not a validating XML parser, written because this step runs before `OVA4`'s typed messages land, and meant to be replaced by them |
+| `collector.rs` | `Collector`/`DiscoveredDevice`: merges answers by endpoint reference or by a shared `XAddrs`, fixes an `http://0.0.0.0/...` `XAddrs` to the sender's address (the bug go2rtc's own client has for exactly that string), keeps every `XAddrs` of a multi-address camera (go2rtc keeps one and breaks), 1024 devices at most |
+| `probe.rs` | `Probe::run(ProbeSpec)`: sends on every selected interface 3 times with a jittered 50-250 ms gap (the OASIS repeat schedule), reads every sender's own unicast port and, when asked, the multicast group for `Hello`, drops any answer whose `RelatesTo` is not the sent `Probe`'s own `MessageID` |
+| `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through `message.rs` and `collector.rs` the way the read loop does |
+
+**Reused, not rewritten.** `oxrtc-net`'s `UdpListener` already joins a
+multicast group on every up, non-loopback interface with the `SO_REUSEADDR`
+handling port 3702 needs (it is shared with the host's own discovery
+services): `DiscoveryListener` is built on it rather than a second
+implementation of the same join logic. Only the send side — picking the
+interface a multicast datagram leaves from (`IP_MULTICAST_IF`), which a
+bound local address alone does not guarantee on every system — is new.
+
+**What a discovery may do: list, never connect.** The answers are
+unauthenticated UDP (`THREAT_MODEL.md`): a `DiscoveredDevice` is read text
+for the operator or `GET /api/onvif` (`OVB4`, not yet wired), and nothing in
+this crate opens a stream, a socket or a request from one.
+
 ## Tapo and Vigi (`crates/tplink`, F28 tpl1)
 
-A library, not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
+A library (plus its fake camera), not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
 into `apps/oxrtc`). One raw TCP connection per session (`oxrtc_net::connect`;
 no hyper, the wire is one request-response pair at a time), written and read
 by hand:
@@ -1495,14 +1564,20 @@ by hand:
 | `request` | The JSON session request this crate sends (`preview`/`channels`/`resolutions`), and the `session_id` read back without a JSON parser |
 | `session` | Dials, authenticates (Digest, `www-authenticate`'s `encrypt_type` choosing MD5 or SHA-256), derives the key/IV from the `Key-Exchange` header, and lets a caller open the preview stream and read decrypted parts |
 | `fuzzing` | The harness of `multipart` and `aes_cbc` for `fuzz/fuzz_targets/tapo_stream.rs` and its proptest twin |
+| `fake` | A Tapo/Vigi camera in Rust (feature `fake`, and this crate's own tests; never in a server build): Digest (the challenge with `opaque` and `encrypt_type`, the answer checked from the RFC), the `Key-Exchange` header, the client's JSON part, and the parts of a canned MPEG-TS encrypted under the exchange's key, in Go's four-dash multipart framing; it can refuse, go unprovisioned (`username="none"`), write a chosen padding byte or close after N parts |
 
-Proven against a hand-written mock of a camera's wire side
-(`session_tests.rs`: the challenge, the 200 answer, decrypted parts),
-exercising the real key/IV derivation and the real Digest exchange over a
-real `TcpListener`. Not yet proven against the Rust fake camera tpl1's own
-plan asks for (`src/fake/`, feature `fake`) or against go2rtc 1.9.15's own
-client reading it (`tests/go2rtc_oracle.rs`): neither is built yet, and
-`docs/ROADMAP.md` F28/tpl1 says so.
+Proven two ways. `session_tests.rs` plays a camera's wire side by hand over a
+real `TcpListener` (the challenge, the 200 answer, decrypted parts, the error
+classes). `tests/go2rtc_oracle.rs` runs the Rust fake camera against a client
+written for real cameras: go2rtc 1.9.15 dials `tapo://` (cloud password MD5 and
+SHA-256, `admin:<HASH>`, the unprovisioned default key, `?channel=`,
+`?subtype=`, `?deviceId=`) and `vigi://` sources on it and FFmpeg reads what
+go2rtc serves over RTSP (H.264 320x240, 30 frames decoded); then this crate's
+session reads the same fake in every form and gets the canned MPEG-TS back byte
+for byte. The oracle found nothing wrong in the session's wire; it measured
+what go2rtc does with a bad pad (D96). The only camera-side facts not proven
+against a real device are the ones no device was available for (the ROADMAP's
+"real device limit").
 
 ## Processes
 
