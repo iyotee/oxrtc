@@ -4,6 +4,7 @@
 //! (here `--check`, D63); and `service`, which installs, starts, stops,
 //! removes and runs oxrtc as a Windows service (`cli_service.rs`, D64).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use oxrtc_api::config::{Layer, MAX_LAYERS};
@@ -15,7 +16,9 @@ pub const USAGE: &str = "usage of oxrtc:
 
   -c, --config   Path to config file or config string as YAML or JSON, support multiple;
                  a key.sub=value sets one key (log.level=debug).
-                 With no -c: oxrtc.yaml, else go2rtc.yaml, in the working directory
+                 With no -c: the files named by OXRTC_CONFIG (separated as PATH is), else
+                 the first oxrtc.yaml in the working directory, beside oxrtc, /usr/local/etc,
+                 /usr/etc or /etc/oxrtc, else go2rtc.yaml in the working directory
   -d, --daemon   Run in background (not on Windows)
   -v, --version  Print version and exit
       --check    Check a configuration file and exit: 0 when it is valid, 1 when it is not
@@ -25,8 +28,19 @@ pub const USAGE: &str = "usage of oxrtc:
           [-account localservice|networkservice|localsystem] [-log <file>]
                  Run oxrtc as a Windows service (from an administrator's prompt)";
 
-/// The files looked for in the working directory when no `-c` is given, in order.
-pub const DEFAULT_FILES: [&str; 2] = ["oxrtc.yaml", "go2rtc.yaml"];
+/// The file looked for first, in several places, when no `-c` is given.
+pub const DEFAULT_FILE: &str = "oxrtc.yaml";
+
+/// go2rtc's name, looked for last and only in the working directory, so that
+/// a go2rtc directory runs unchanged.
+pub const GO2RTC_FILE: &str = "go2rtc.yaml";
+
+/// The environment variable naming the configuration files of a run with no
+/// `-c`, separated as `PATH` is (`;` on Windows, `:` elsewhere).
+pub const CONFIG_ENV: &str = "OXRTC_CONFIG";
+
+/// The places a Unix system keeps its configuration (MediaMTX's search).
+pub const SYSTEM_FILES: [&str; 3] = ["/usr/local/etc/oxrtc.yaml", "/usr/etc/oxrtc.yaml", "/etc/oxrtc/oxrtc.yaml"];
 
 /// What `--version` prints: go2rtc's line (`go2rtc version 1.9.15
 /// windows/amd64`) with this program's name, so that a tool reading the
@@ -69,6 +83,12 @@ pub enum CliError {
     /// Nothing named a configuration and no default file is in the working directory.
     #[error("no configuration file: give one with -c, or put oxrtc.yaml or go2rtc.yaml in the working directory")]
     NoConfig,
+    /// `-c` was not given, `OXRTC_CONFIG` is not set and none of the default places holds a file.
+    #[error("no configuration file: give one with -c or OXRTC_CONFIG; looked for {0}")]
+    NothingFound(String),
+    /// `OXRTC_CONFIG` names more files than a configuration is made of.
+    #[error("{CONFIG_ENV} names more than {MAX_LAYERS} files")]
+    TooManyInEnv,
     /// A flag came last, without its value.
     #[error("{0} needs a value")]
     MissingValue(String),
@@ -163,10 +183,46 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
     }
 }
 
-/// The file a run with no `-c` reads: the first of [`DEFAULT_FILES`] that
-/// is a file in `dir`.
-pub fn default_layer(dir: &Path) -> Option<Layer> {
-    DEFAULT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).map(Layer::File)
+/// The places a run with no `-c` and no `OXRTC_CONFIG` looks in, in order:
+/// `oxrtc.yaml` in `dir` (the working directory), beside the executable
+/// (`exe_dir`), in each of `system`, then `go2rtc.yaml` in `dir`.
+pub fn default_places(dir: &Path, exe_dir: Option<&Path>, system: &[PathBuf]) -> Vec<PathBuf> {
+    let mut places = vec![dir.join(DEFAULT_FILE)];
+    places.extend(exe_dir.map(|exe| exe.join(DEFAULT_FILE)));
+    places.extend(system.iter().cloned());
+    places.push(dir.join(GO2RTC_FILE));
+    places
+}
+
+/// What a run with no `-c` reads: the files `env` (the value of
+/// [`CONFIG_ENV`]) names, else the first of [`default_places`] that is a
+/// file. An entry of `env` that is empty is skipped, one that names no file
+/// is kept (a missing file is a warning at load, as go2rtc's is). Nothing
+/// found is an error that lists every place looked in.
+pub fn default_layers(
+    env: Option<&OsStr>,
+    dir: &Path,
+    exe_dir: Option<&Path>,
+    system: &[PathBuf],
+) -> Result<Vec<Layer>, CliError> {
+    if let Some(env) = env {
+        let named: Vec<Layer> =
+            std::env::split_paths(env).filter(|path| !path.as_os_str().is_empty()).map(Layer::File).collect();
+        if named.len() > MAX_LAYERS {
+            return Err(CliError::TooManyInEnv);
+        }
+        if !named.is_empty() {
+            return Ok(named);
+        }
+    }
+    let places = default_places(dir, exe_dir, system);
+    match places.iter().find(|path| path.is_file()) {
+        Some(path) => Ok(vec![Layer::File(path.clone())]),
+        None => {
+            let shown: Vec<String> = places.iter().map(|path| path.display().to_string()).collect();
+            Err(CliError::NothingFound(shown.join(", ")))
+        }
+    }
 }
 
 #[cfg(test)]

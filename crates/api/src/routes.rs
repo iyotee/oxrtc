@@ -233,7 +233,10 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         // The first thing a request meets: counted under the client a trusted
         // proxy names, not the proxy (D62).
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client));
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client))
+        // The outermost layer: its span covers everything a request does
+        // while it is polled, named by the route's template (F21D1).
+        .layer(axum::middleware::from_fn(crate::profiling::request));
     let base_path = state.base_path.clone();
     let routed = routed.with_state(state);
     if base_path.is_empty() { routed } else { crate::base_path::mount(routed, &base_path) }

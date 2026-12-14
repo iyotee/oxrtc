@@ -874,7 +874,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 |---|---|
 | `fmp4.rs` | `Feed` (subscribing, then the subscription's events through the muxer; cancel-safe for a socket's loop or a body's), `Wish`, `Step`; losses logged once per 10 s, named by the egress (`mse`, `mp4`) |
 | `fmp4/container.rs` | what a muxer writes into, behind its one track choice: `Mp4` (`oxrtc-mp4`, one fragment per frame), `HlsMp4` (HLS's and DASH's: `Mp4`, each sample's end told to the window) and `Ts` (`oxrtc-mpegts`, one PES per frame, the program's tables when a segment asks), each saying which tracks it takes (`supported`), built once the tracks' configuration is there, giving its MIME type and codec strings, and whether a stalled source's gaps are closed in it (`CLOSES_GAPS_OVER`: HLS's two, over 1 s) |
-| `fmp4/gaps.rs` | `Steps` (a track's step between frames, the shortest of the last eight, in the source's times) and `Gaps`: a gap of the whole source (no frame of any track) over the container's bound and three of its track's steps closed to one step, every track by the same shift, the shift told for the wall clock, opened again when a late track brings a frame from inside it; one track's gap while another goes on kept (F6P and its review, D47) |
+| `fmp4/gaps.rs` | `Steps` (a track's step between frames, the shortest of the last eight, in the source's times) and `Gaps`: a gap of the whole source (no frame of any track) over the container's bound and three of its track's steps closed to one step, every track by the same shift, the shift told for the wall clock, opened again when a late track brings a frame that goes on from its own last one from before the frame that closed it (not a distance from it); one track's gap while another goes on kept (F6P and its review, D47) |
 | `fmp4/muxer.rs` | (`MuxerOf<C>`, generic over the container) the events as an fMP4 reader takes them: the first video and audio track the wish takes, the MIME type once, `Init` per new track list of the same codecs, one fragment per frame from a keyframe (at the start, after a loss, after a refused picture), times moved so the reader's media starts at zero, the latest frame's time (what `duration` reads) |
 | `mp4.rs` | the two routes: the query to a `Wish` as go2rtc reads it (`stream_wish`: `mp4`, `mp4=flac`, `mp4=all`, the `video`/`audio` filters, the default), `duration`, `filename` to `Content-Disposition`, the head (the feed until its first fragment, with the MIME type and init segment it is written under: tracks that come again before it, a camera's parameter sets in band other than its description's, replace both) then a `RawBody` (`rawout.rs`) over its `Fragments` producer, ended by a new init segment as well as the rules below; `frame.mp4`'s init segment and first fragment with their length; `Mp4Limits`; fuzzed (`fuzzing.rs`, target `mp4_query`) |
 | `rawout.rs` | what the raw byte routes share (F14 TSOUT1): `asked` (the request to a consumer: stream, tag with class, start, address and `User-Agent`, `filename`, the server's stop), `slot` (one of the responses' bound, refusals named by kind), `filtered` (the `video` and `audio` filters narrowed to what a writer takes, a default when the query names neither: `stream.mp4`'s and the ones to come), and `RawBody<P: Producer>`: a chunked body the client pulls as fast as it reads, ended by `duration` (the media's own time, then the wall clock a second later), 75 s of silence, the server's stop, its client's going or its producer's word; no buffer beyond the piece written |
@@ -1772,6 +1772,31 @@ that FFmpeg runs unconfined and outlives a killed oxrtc, and starts FFmpeg
 directly. A set-user-ID launcher of FFmpeg (snap's) cannot run under
 no-new-privileges: use the distribution's FFmpeg or a static build.
 
+**The hardware probe** (`crates/ffmpeg/src/hardware/`, F16 FFHW1). Which video
+encoders this machine's FFmpeg can really use is found by trying, as go2rtc
+does (`internal/ffmpeg/hardware/hardware_*.go`): one second of `testsrc2`
+through the engine's encoder to the null muxer, FFmpeg's exit code the
+verdict. `engine.rs` holds the ten engines (go2rtc's `software`, `vaapi`,
+`v4l2m2m`, `cuda`, `dxva2`, `videotoolbox`, `rkmpp`, and oxrtc's `qsv`, `amf`
+and `mf`), the three codecs (`h264`, `h265`, `mjpeg`) and the probe lines per
+platform - go2rtc's constants word for word, in its order, oxrtc's rows after -
+with the order `#hardware` with no value will try them in (cuda, then dxva2 or
+vaapi; v4l2m2m then rkmpp on ARM; videotoolbox). `run.rs` runs one probe: the
+operator's `ffmpeg.bin` through the same `Launch` as every FFmpeg (confined on
+Linux, in a job object on Windows), killed with its children at the limit (20 s;
+go2rtc waits for ever), its error output read to 8 KiB and the rest dropped so
+FFmpeg is never held on a full pipe, the reason the first four lines redacted
+and cut to 200 bytes (FFmpeg prints the cause first). `probe.rs` is
+`HardwareProbe`: at most two probes at once from a permit pool of its own (not
+`ffmpeg.max_processes`), an encoder `ffmpeg -encoders` does not list answered
+`ERROR` without starting a process, the answer kept 5 minutes (30 s when a probe
+was killed: a busy machine is not a verdict), one probe shared by every caller
+that arrives while it runs (a refresh joins it), the whole run cancelled with
+its caller. H.265 is probed and chosen like the others (go2rtc skips it in its
+automatic choice, "temporary disable probe for H265"). The probe is not
+reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
+(FFAPI1) are built on it.
+
 ## Listeners: limits and deadlines
 
 Every listener (the API, the RTSP server, the ICE-TCP listener) and the WHEP
@@ -1927,7 +1952,9 @@ spans is installed by the binary.
 filter (`ProfFilter`) that accepts the target `oxrtc_prof` and only while a
 capture runs. While none does, the filter answers every call site
 `Interest::never`, which `tracing` caches in the call site: a disabled
-`prof_span!` is one atomic load and no call into any subscriber. The cached
+`prof_span!` is `tracing`'s cached check (a couple of atomic loads: 4 to 9 ns
+measured in a release build, `crates/diag/tests/cost.rs`) and no call into any
+subscriber; while capturing a span costs about 1.2 µs. The cached
 answer cannot follow the flag by itself, so `capture::start` and the end of a
 capture call `tracing::callsite::rebuild_interest_cache` (twice per capture,
 never on a hot path). `filter_fn` was tried first and cannot work: it caches
@@ -1961,9 +1988,25 @@ format and a structural checker of a profile, written apart from the encoder.
 Why spans before a sampler: a sampling profiler needs signals or thread
 suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
-behind a feature is F21D3. The span sites are the `prof_span!` calls
-(`grep -rn prof_span! crates`); the sites in the protocol crates, and the
-HTTP endpoints that expose a capture, are F21D2.
+behind a feature is F21D3.
+
+The span sites of F21D1 are the core's: `hub_publish` (a frame into a
+stream, `Channel::publish`) with `timeline_map` and `hub_fan_out` under it,
+`queue_push` under the fan-out (one per reader) with `queue_drop` (the frames
+dropped to make room) and `memory_make_room` (the output memory budget's
+skip of the reader furthest behind), and `subscription_deliver` (a queued item
+becoming a reader's event); and the API's outermost layer, `api_request`, named
+`api_request:<route template>` through `prof_span_of!("name", route = ...)`
+(`crates/api/src/profiling.rs`: the template the route was registered with,
+never the client's path, `<unmatched>` for no route). A name with a route is
+interned (`oxrtc_diag::intern`: at most 512 leaked strings of 128 bytes, a
+`;`, a space or a control character written `_`, the plain name past the
+bound), the one place a span name is not a source literal. A span is decided
+when it is created and recorded when it closes, so a future that lives for
+hours (a source driver's whole run) cannot carry one: the unit of the source
+driver loop is the frame it publishes. The sites in the protocol crates
+(RTSP packetize, WebRTC session poll, MP4 and HLS muxing, FFmpeg native audio)
+and the HTTP endpoints that expose a capture are F21D2.
 
 ## Concurrency
 

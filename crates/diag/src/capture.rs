@@ -30,7 +30,7 @@ thread_local! {
 }
 
 /// Whether a capture is running: read by the profiler's filter on every
-/// span, the one atomic load profiling-off costs.
+/// span that a call site cached no answer for.
 pub fn is_capturing() -> bool {
     CAPTURING.load(Ordering::Relaxed)
 }

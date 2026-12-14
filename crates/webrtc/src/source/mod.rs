@@ -1,0 +1,79 @@
+//! WebRTC as a **source** (F29 WH1): the schemes `webrtc:` (go2rtc),
+//! `whep://` and `wheps://` (MediaMTX), read as a [`PullDriver`] that pulls a
+//! stream from a WebRTC peer into the hub.
+//!
+//! Three layers, none of which knows the others' insides:
+//!
+//! - the media engine, [`oxrtc_core::PeerConnector`] (one `str0m` session on
+//!   its own socket, `crates/webrtc/src/client`);
+//! - the **dialects** ([`dialect`]): how the offer and the answer of one kind
+//!   of peer travel (WHEP, go2rtc's WebSocket, a vendor's cloud), registered by
+//!   key so each lives in its own file;
+//! - the driver ([`driver`]): one run is one session, supervised, listed and
+//!   closed like any other source of the hub.
+//!
+//! [`PullFactory`] is the one thing the binary registers.
+
+mod detail;
+pub mod dialect;
+pub mod driver;
+pub mod ice;
+pub mod spec;
+#[cfg(test)]
+pub(crate) mod testing;
+
+use std::sync::Arc;
+
+use oxrtc_core::{FactoryCtx, PeerConfig, PeerConnector, SourceDriver, SourceFactory, SourceSpec, SpecError};
+
+pub use dialect::{
+    CLOSE_BOUND, Dialect, DialectKey, DialectRegistry, DialectRequest, DialectSession, Pending, Signalled, Signalling,
+};
+pub use driver::PullDriver;
+pub use spec::{Admission, COMMON_FRAGMENTS, PullOptions, Trickle};
+
+/// The schemes of a pulled source.
+pub const SCHEMES: [&str; 3] = ["webrtc", "whep", "wheps"];
+
+/// Builds a [`PullDriver`] for each source of the three schemes.
+pub struct PullFactory {
+    connector: Arc<dyn PeerConnector>,
+    dialects: DialectRegistry,
+    defaults: PeerConfig,
+}
+
+impl PullFactory {
+    /// A factory whose sessions are opened on `connector`, with the dialects
+    /// this build has ([`DialectRegistry::standard`]) and no defaults of the
+    /// session beyond the contract's own.
+    pub fn new(connector: Arc<dyn PeerConnector>) -> Self {
+        Self { connector, dialects: DialectRegistry::standard(), defaults: PeerConfig::default() }
+    }
+
+    /// The same factory with `defaults` for every session it opens
+    /// (`webrtc.ice_servers`, the timeouts, the port range, the address
+    /// filters).
+    #[must_use]
+    pub fn with_defaults(mut self, defaults: PeerConfig) -> Self {
+        self.defaults = defaults;
+        self
+    }
+
+    /// The same factory with another set of dialects.
+    #[must_use]
+    pub fn with_dialects(mut self, dialects: DialectRegistry) -> Self {
+        self.dialects = dialects;
+        self
+    }
+}
+
+impl SourceFactory for PullFactory {
+    fn schemes(&self) -> &[&'static str] {
+        &SCHEMES
+    }
+
+    fn build(&self, source: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        let parsed = spec::parse(source, &self.dialects)?;
+        Ok(Arc::new(PullDriver::new(parsed, self.connector.clone(), self.defaults.clone(), source.redacted())))
+    }
+}

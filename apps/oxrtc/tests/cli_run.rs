@@ -114,6 +114,57 @@ async fn a_go2rtc_file_with_the_rtsp_client_options_loads_unchanged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `OXRTC_CONFIG` names the files of a run with no `-c`, separated as `PATH`
+/// is, wherever the working directory is (D110).
+#[tokio::test]
+async fn oxrtc_config_names_the_files_of_a_run_with_no_flag() {
+    let dir = temp_dir("cli-env");
+    let elsewhere = temp_dir("cli-env-cwd");
+    let ports = Ports::free();
+    let first = dir.join("first.yaml");
+    let second = dir.join("second.yaml");
+    std::fs::write(&first, text(&ports, "  from_first: rtsp://127.0.0.1:9/x\n")).unwrap();
+    std::fs::write(&second, "streams:\n  from_second: rtsp://127.0.0.1:9/y\n").unwrap();
+    let both = std::env::join_paths([&first, &second]).unwrap();
+    let child = binary()
+        .current_dir(&elsewhere)
+        .env("OXRTC_CONFIG", &both)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_healthy(ports.api()).await;
+    let found = streams(ports.api()).await;
+    assert!(found.get("from_first").is_some() && found.get("from_second").is_some(), "{found}");
+    let info = Request::new("GET", "/api").auth(API_USER, API_PASS).send(ports.api()).await.json();
+    assert_eq!(info["config_path"], first.display().to_string(), "the first file is the one written back: {info}");
+    stop(child);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+/// A `-c` that names a file which is not there is skipped with a warning, as
+/// go2rtc skips it (a container is started from `-c key=value` and no file);
+/// when nothing at all was read the missing path is the error (D110).
+#[tokio::test]
+async fn a_missing_c_file_is_skipped_unless_it_is_all_there_is() {
+    let dir = temp_dir("cli-missing");
+    let ports = Ports::free();
+    let missing = dir.join("not-there.yaml");
+    let present = dir.join("present.yaml");
+    std::fs::write(&present, text(&ports, "  here: rtsp://127.0.0.1:9/x\n")).unwrap();
+    let child = spawn(&dir, &["-c", missing.to_str().unwrap(), "-c", present.to_str().unwrap()]);
+    wait_healthy(ports.api()).await;
+    assert!(streams(ports.api()).await.get("here").is_some());
+    stop(child);
+
+    let out = run(&["-c", missing.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("not-there.yaml"), "the path is what the operator needs: {said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn with_no_flag_and_no_default_file_it_says_what_to_do_and_exits_2() {
     let dir = temp_dir("cli-none");
@@ -121,6 +172,7 @@ fn with_no_flag_and_no_default_file_it_says_what_to_do_and_exits_2() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("oxrtc.yaml") && said.contains("go2rtc.yaml") && said.contains("-c"), "{said}");
+    assert!(said.contains("OXRTC_CONFIG"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
