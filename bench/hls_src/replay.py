@@ -11,6 +11,11 @@ server that reads it. A real origin's moves are switches here:
   freeze         (from, to): the playlist stops changing for that long while the origin lives
   on_end         what happens after the last segment: "stall" (the playlist stops), "endlist" (EXT-X-ENDLIST) or
                  "loop" (the origin restarts at sequence 0)
+  lead           seconds the origin is already into its current segment when the cell's clock starts (default 55 % of a
+                 segment): a new segment is published at 0.55 d, 1.55 d... and not at d, 2d..., so that a reader whose
+                 reload timer is one segment long never polls on the instant the next segment appears (measured: MediaMTX
+                 1.21.3 reloads 1.98 s after its first request and, at 2 s segments, stopped on "next segment not found"
+                 whenever the origin published at exactly 2.00 s; a real origin has no phase in common with its readers)
   limit          only the first N segments exist (an origin that stops, to see what a reader does at the end)
   wallclock_pdt  EXT-X-PROGRAM-DATE-TIME tags become the real time of each segment, as a live origin writes them
 """
@@ -68,6 +73,7 @@ class Replay:
     on_end: str = "stall"
     wallclock_pdt: bool = False
     limit: int | None = None  # only the first N segments exist: the origin runs dry after them
+    lead: float | None = None  # seconds into the current segment at age 0; None: 55 % of the first segment's duration
 
     def __post_init__(self) -> None:
         self.vods = {n: Vod.parse((self.root / n).read_text(encoding="utf-8")) for n in self.playlists}
@@ -103,6 +109,7 @@ class Replay:
         if self.freeze and self.freeze[0] <= age < self.freeze[1]:
             age = self.freeze[0]
         since, _ = self._epoch(age, vod)
+        since += self.lead if self.lead is not None else 0.55 * (vod.durations[0] if vod.durations else 0.0)
         published, total = 0.0, 0
         for d in vod.durations:
             if published + d > since:

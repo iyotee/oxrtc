@@ -223,7 +223,7 @@ class ReplayTest(unittest.TestCase):
         self.dir.cleanup()
 
     def replay(self, **kwargs):
-        return Replay(self.root, ["v.m3u8"], **kwargs)
+        return Replay(self.root, ["v.m3u8"], **{"lead": 0.0, **kwargs})
 
     def test_parse_keeps_entries_and_durations(self):
         vod = Vod.parse(VOD)
@@ -255,6 +255,15 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("#EXT-X-MEDIA-SEQUENCE:2", restart.playlist("v.m3u8", 5.9))
         loop = self.replay(window=2, on_end="loop")
         self.assertIn("#EXT-X-MEDIA-SEQUENCE:0", loop.playlist("v.m3u8", 10.5))
+
+    def test_default_lead_publishes_between_the_multiples_of_a_segment(self):
+        r = Replay(self.root, ["v.m3u8"], window=2)  # 2 s segments, lead 1.1 s: a segment appears at 0.9 s, 2.9 s...
+        names = lambda age: [ln for ln in r.playlist("v.m3u8", age).splitlines() if ln.endswith(".m4s")]  # noqa: E731
+        self.assertEqual(names(0.0), ["s0.m4s", "s1.m4s"])
+        self.assertEqual(names(0.85), ["s0.m4s", "s1.m4s"])
+        self.assertEqual(names(0.95), ["s1.m4s", "s2.m4s"])
+        self.assertEqual(names(2.85), ["s1.m4s", "s2.m4s"])
+        self.assertEqual(names(2.95), ["s2.m4s", "s3.m4s"])
 
     def test_limit_ends_the_origin(self):
         r = self.replay(window=2, limit=3, on_end="endlist")

@@ -1930,3 +1930,39 @@ What the two references do with them:
 Another fact the rig found: Home Assistant 2026.x moves a YAML `http:` block into storage as a *pending* configuration and
 reverts it, with a restart, five minutes later unless `http/config/promote` is sent. The decision is D126.
 
+## HLS as a source on the references (N-HLS-SRC HSPR1, D28)
+
+What go2rtc 1.9.15 and MediaMTX 1.21.3 do when a stream's source is an HLS URL, so that oxrtc's own HLS source (HSEN) is
+built against measured behaviour and not against memory. The tool is `bench/hls_src/` (README of the bench): an origin
+the bench controls (`origin.py`: Range, ETag, gzip, content types, redirects, cookies, a token, Basic and Digest, delays,
+statuses, truncated, endless and dropped answers, a TLS mode that logs the ClientHello's ALPN, a proxy; `replay.py`: a VOD
+playlist shown as a live one), 37 FFmpeg 8.0.1 fixtures (`fixtures.py`: MPEG-TS and fMP4 from 1 to 10 s, byte ranges, AES-128,
+masters, demuxed audio, packed audio with and without the ID3 timestamp, H.265, VP9, AV1, 33-bit wrap, a discontinuity), 67
+runs (`cells.py`) read by go2rtc, go2rtc through `ffmpeg:` and MediaMTX, and 77 rows (`rows.py`) that quote them. Every
+cell says what it is: measured on the named binary, or read in `refs/<file>:<line>`; gohlslib (MediaMTX's client) is not in
+`refs/`, so every MediaMTX cell is measured.
+
+**Read in the source (go2rtc 1.9.15, `refs/go2rtc/pkg/hls/reader.go` and `internal/http/http.go`).** The HLS reader is 165
+lines: it loads the master and takes the first `EXT-X-STREAM-INF` by regular expression (`:31-41`), ignores `EXT-X-MEDIA`, loads the
+media playlist at most once a second (`:93-95`), starts at the first segment of the playlist, the oldest (`:115-120`), fetches each
+segment whole with `io.ReadAll` and no size limit and without looking at the status (`:134-141`), reads the playlist the same way
+(`:103`), and hands the bytes to an MPEG-TS demuxer: it has no `EXT-X-MAP`, `EXT-X-KEY`, `EXT-X-BYTERANGE` or discontinuity
+handling, and a fragmented-MP4 segment is refused by the demuxer (measured: `mpegts: wrong sync byte`). Every request has a 5 s
+timeout (`pkg/core/helpers.go:13`). A URL is taken for HLS when its Content-Type is `application/vnd.apple.mpegurl` or its path ends
+in `.m3u8` (`http.go:85`); request headers come from the `#header=Key: value` fragment (`http.go:43-46`). MediaMTX: its source
+(`refs/mediamtx/internal/staticsources/hls/source.go:70-110`) gives gohlslib an `http.Client` with `readTimeout` (10 s) as its timeout, a cookie
+jar, and a transport with its own `TLSClientConfig` (Go then does not offer h2); there is no key for request headers
+(`internal/conf/path.go`).
+
+**Measured, and what is not yet stable.** Two full passes of the matrix (2026-12-14, 67 runs by 3 servers each) did not agree on 70 of 77 rows,
+and the cause is one the tool had: a live origin whose playlist gains a segment at exactly 2.00 s, 4.00 s... from the reader's first
+request meets a reader that reloads every 1.98 s. MediaMTX then asks for the next segment a few milliseconds before the origin
+publishes it and stops with `next segment not found or not ready yet` (MediaMTX logged it in 15 of the 67 runs of the first pass and in 31 of the second, each time a stream of about 4 s instead of 20 s). A real origin has no phase in common with its readers. `Replay.lead` now starts the
+origin 55 % into its current segment (a segment appears at 0.9 s, 2.9 s...); the first two runs repeated with it play the whole 19 s
+on MediaMTX. The table below is written by `python bench/hls_src/docs.py <session> --update docs/COMPATIBILITY.md --json
+bench/hls_src/matrix.json` and is left empty until two passes made after that fix agree (`docs.py --compare`: a row agrees when its
+words are equal and its figures are within 25 %). Nothing in it is quoted before.
+
+<!-- hls-src-matrix -->
+(not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
+<!-- /hls-src-matrix -->
