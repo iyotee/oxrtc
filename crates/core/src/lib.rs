@@ -32,6 +32,7 @@ pub mod driver;
 pub mod error;
 pub mod eviction;
 pub mod frame;
+pub mod gap;
 pub mod h264_transcode;
 pub mod h265;
 pub mod h265_fallback;
@@ -91,6 +92,9 @@ pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceE
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use eviction::Unheard;
 pub use frame::Frame;
+pub use gap::{
+    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapRun, GapText, NoGapMaker, Shape,
+};
 pub use hub::Hub;
 pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot};
 pub use ingest::{Ingest, IngestBuilder};

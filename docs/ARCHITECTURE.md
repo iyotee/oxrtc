@@ -182,6 +182,17 @@ the server runs, and `layer.rs` reads an event into a line.
   crate that does not carry one answers "unsupported" with a reason that names
   the step which will.
 
+- **Gap filler** (`gap.rs`, F24A1): the contract of a slate for a stream whose source is away, and nothing
+  else - no I/O, no codec knowledge beyond `TrackInfo`. `GapMaker` (`supports(codec)`, `open(&GapRequest)`)
+  is what the application hands the hub, once, with `Hub::set_gap_maker` (as `set_h264_transcode`: the
+  core knows no encoder); it opens a `GapRun` (`tracks`, `poll(elapsed, out)`, `next_due`, `update`) that
+  produces `GapFrame`s in each track's own clock. `GapConfig` is one stream's `always_available` section
+  (defaults: 500 ms after, 2000 ms connect, 1000 ms minimum slate, 1280x720, `#202020` on `#e0e0e0`, 64
+  generators at once) with `check()` holding every bound (text 256 bytes, picture 16x16 to 8192x4320, 1 to 30
+  fps, file 64 MiB, image 16 MiB, `file` and `tracks` exclusive); `GapCause` is why the slot is away
+  (`connecting`, `away`, `refused`, `failed`, `forced`). `NoGapMaker` makes nothing. A hub with no maker
+  behaves as before.
+
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different
   source list **replaces the list in place** (D67): the `Stream` (its

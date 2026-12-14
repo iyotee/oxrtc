@@ -33,6 +33,9 @@ pub struct Hub {
     /// reader that cannot decode the camera's H.265, once the application
     /// set it ([`crate::h264_transcode`]); never set, there is none.
     h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
+    /// What makes the slate of a stream whose source is away, once the
+    /// application set it ([`crate::gap`]); never set, there is none.
+    gap_maker: std::sync::OnceLock<Arc<dyn crate::gap::GapMaker>>,
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
@@ -68,6 +71,7 @@ impl Hub {
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
+            gap_maker: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
             pushers: crate::push_registry::Pushers::default(),
             appeared: tokio::sync::watch::Sender::new(0),
@@ -83,6 +87,17 @@ impl Hub {
     /// What makes a stream's H.264 transcode, when one was set.
     pub fn h264_transcode(&self) -> Option<crate::h264_transcode::TranscodeSource> {
         self.h264_transcode.get().copied()
+    }
+
+    /// Sets what makes a stream's slate, once: a later call is ignored and
+    /// returns `false` ([`crate::gap`]).
+    pub fn set_gap_maker(&self, maker: Arc<dyn crate::gap::GapMaker>) -> bool {
+        self.gap_maker.set(maker).is_ok()
+    }
+
+    /// What makes a stream's slate, when one was set.
+    pub fn gap_maker(&self) -> Option<Arc<dyn crate::gap::GapMaker>> {
+        self.gap_maker.get().cloned()
     }
 
     /// Sets the output memory budget, once: a later call is ignored and
