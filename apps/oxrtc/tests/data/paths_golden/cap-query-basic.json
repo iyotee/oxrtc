@@ -1,0 +1,50 @@
+{
+  "id": "cap-query-basic",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "$MTX_QUERY is the first reader's query, pasted verbatim into the source; a later reader of the same name sees the source the first one opened (names are asked in order).",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1?$MTX_QUERY\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1?token=abc&x=1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/1?token=abc&x=1",
+        "SETUP /camera/1?token=abc&x=1/trackID=0"
+      ]
+    },
+    "cam2?a=b": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2?a=b",
+        "SETUP /camera/2?a=b/trackID=0"
+      ]
+    },
+    "cam1?": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^cam(\\d+)$"
+    }
+  }
+}

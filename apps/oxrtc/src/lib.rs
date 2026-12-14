@@ -10,6 +10,7 @@ pub mod app;
 pub mod backends;
 pub mod check;
 pub mod cli;
+pub mod cli_auth;
 pub mod cli_service;
 pub mod clock;
 pub mod confine;
@@ -18,6 +19,7 @@ pub mod hass;
 pub mod listen;
 pub mod logging;
 mod memory;
+pub mod onvif;
 pub mod reload;
 #[cfg(windows)]
 pub mod service;

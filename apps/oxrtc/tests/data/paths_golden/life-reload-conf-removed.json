@@ -1,0 +1,45 @@
+{
+  "id": "life-reload-conf-removed",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M10"
+  ],
+  "note": "A name whose entry disappeared from the file is closed.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n  x:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "reload",
+      "alive": {
+        "r1": false
+      },
+      "paths": [
+        {
+          "name": "x",
+          "conf_name": "x",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

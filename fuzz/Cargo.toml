@@ -18,6 +18,7 @@ members = ["."]
 libfuzzer-sys = "0.4"
 oxrtc-api = { path = "../crates/api", features = ["fuzzing"] }
 oxrtc-audio = { path = "../crates/audio", default-features = false, features = ["fuzzing"] }
+oxrtc-auth = { path = "../crates/auth", features = ["fuzzing"] }
 oxrtc-codec = { path = "../crates/codec", features = ["fuzzing"] }
 oxrtc-core = { path = "../crates/core" }
 oxrtc-diag = { path = "../crates/diag", features = ["fuzzing"] }
@@ -41,6 +42,7 @@ oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
+oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -321,6 +323,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_credential"
+path = "fuzz_targets/auth_credential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
 test = false
@@ -505,6 +514,13 @@ bench = false
 [[bin]]
 name = "slate_text"
 path = "fuzz_targets/slate_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_source_spec"
+path = "fuzz_targets/onvif_source_spec.rs"
 test = false
 doc = false
 bench = false
