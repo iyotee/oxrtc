@@ -1898,6 +1898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "proptest",
+ "sha1 0.10.7",
+ "subtle",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-onvif-client"
 version = "0.3.0"
 dependencies = [
