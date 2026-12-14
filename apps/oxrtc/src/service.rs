@@ -28,7 +28,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
 use crate::cli::{Account, ServiceCommand};
-use crate::log_file::{DEFAULT_LIMIT, RotatingFile};
+use crate::logging::file::{DEFAULT_LIMIT, RotatingFile};
 use crate::{logging, supervisor};
 
 const DISPLAY_NAME: &str = "oxrtc media gateway";

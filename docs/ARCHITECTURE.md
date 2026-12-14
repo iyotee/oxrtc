@@ -127,6 +127,21 @@ not yet an ingress crate: tpl2 registers `tapo://` and `vigi://` as
 `SourceFactory`s over an incremental MPEG-TS demuxer (C-TS) and wires it into
 the shape above ("Tapo and Vigi" below).
 
+`crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
+no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
+only): the bounded one-line builder every sink shares (`line`: a control
+character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
+sixteen fields at most) and the bounded, lossy queue to a writer thread
+(`queue`). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
+is THE module table (the names `log.<module>` takes, and the targets each
+one owns: `oxrtc_api::hls` is `hls`, `oxrtc_api::mp4` and `fmp4` are `mp4`,
+`oxrtc_api::mjpeg` is `mjpeg`, the rest of `oxrtc_api` is `api`; a test fails
+when a workspace crate that depends on `tracing` has no module), `filter.rs`
+holds the levels and the one tracing layer that applies them to every sink at
+once (so the console, the file and the `GET /api/log` ring see what passes and
+nothing else), swapped whole through a reload handle by `LogHandle::apply` while
+the server runs, and `layer.rs` reads an event into a line.
+
 ## The core (`crates/core`)
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
@@ -983,7 +998,7 @@ comment kept), the parsed tree written instead when the text is not a
 block-style `streams:`. `control.rs` also answers
 `/api/log` from a `LogRing` (`crates/api/src/log_ring.rs`: the newest lines
 within 1 MiB, each event go2rtc's JSON line), which the binary fills with a
-second tracing layer beside the stdout one (`apps/oxrtc/src/log_memory.rs`),
+second tracing layer beside the stdout one (`apps/oxrtc/src/logging/memory.rs`),
 and `/api/restart` and `/api/exit`, which hand a `Command` to the binary once
 their answer's body has been written (a body that sends it when it is
 dropped). `apps/oxrtc/src/supervisor.rs` loops on it (`serve`: what stops it is the
@@ -2082,6 +2097,6 @@ architecture (`scripts/smoke_image.py`) before it pushes it to
 a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 `serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
 `oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
-a log in a file (`log_file.rs`: 10 MiB, one predecessor) since a service has no
+a log in a file (`logging/file.rs`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.

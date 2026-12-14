@@ -7621,6 +7621,70 @@ Changes if: oxrtc's own ingest answers a complete offer differently from the ref
 page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
 (WHIPW4).
 
+## D100 - The log: one module table, a level per module, applied by one tracing layer (2026-12-14)
+
+F22LG1: `apps/oxrtc/src/logging/` (was `logging.rs`, `log_writer.rs`,
+`log_memory.rs`, `log_file.rs`), the new crate `crates/logsink`, and
+`log.<module>` in `crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, free ports, a stream
+whose source is closed, `GET /api/streams` asked, three seconds):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Levels | one `log.level` and `log.<module>` for any module name a `GetLogger("<module>")` asks (`api`, `streams`, `rtsp`, `webrtc`, `mp4`, `hls`, `mjpeg`, `ffmpeg`, `hass`, `homekit`, `onvif`, `rtmp`, `wyoming`, ...) | one `logLevel` for every component |
+| `log.level: warn` and `log.api: trace` | 51 `[api]` trace lines and the api's own `INF listen` line, and no other module's line (the module's logger is the global one at its own level, so its info lines show under a global warn) | - |
+| `log.level: trace` | five modules at once (`api`, `rtsp`, `webrtc`, `log`, the build's lines) | - |
+| `logLevel: warn` | - | 2 lines (one error, one warning) |
+| `logLevel: debug` | - | every component's debug lines (path manager, path, RTSP source, API) with the info lines of RTSP, HLS, WebRTC, API and MoQ: 15 lines in the same three seconds |
+| A level that is not one | a warning naming it, the global logger (read in `log.go`, not run) | not run |
+| A module name nothing asks for | accepted, never read (`log.go`) | - |
+| `hls`, `mp4`, `mjpeg` | modules of their own | components of their own (`[HLS]`, `[WebRTC]`...) |
+
+**Decision.**
+
+1. *Go2rtc's `log.<module>` is read, over a table of modules that is one
+   file.* `modules.rs` is the only place a lane edits when its crate starts
+   logging: the module's name and the target prefixes it owns. `oxrtc_api` is
+   split as go2rtc's modules are (`hls`, `mp4` and `fmp4`, `mjpeg`; the rest
+   `api`), because before today they were all `[api]`, so go2rtc's own
+   `log.hls: trace` could not have meant what it means there. A test fails
+   when a workspace crate that depends on `tracing` maps to a name outside
+   the table: a new crate is named when it arrives, not found later under its
+   Rust identifier.
+2. *One tracing layer applies the levels to every sink.* `ModuleFilter` is a
+   global layer, so the console, the file of the service and the ring behind
+   `GET /api/log` all see what passes and nothing else (go2rtc feeds its ring
+   after the level too). It is swapped whole through a reload handle
+   (`LogHandle::apply`), which also sets the `log` crate's global maximum to
+   the most verbose level any module has; `apply` is what the file-reload
+   step (F22RL1) calls.
+3. *A record that came in through the `log` crate is decided by its own
+   target*, not by the bridge's: retina's lines (the RTSP client's) reach
+   `[rtsp]`, so `log.rtsp: trace` shows them. The layer lets a bridged
+   callsite through and decides each event from its normalised metadata.
+4. *The noisy dependencies stay capped at `info`* (the WebRTC stack, the HTTP
+   stack) whatever their module's level: a `log.webrtc: trace` is oxrtc's own
+   trace lines, not a flood of the stack's packets. Going past this is a key
+   of a later step, not an accident of this one.
+5. *A mistake is said, never fatal.* A name that is not a module: a warning
+   with the table; a level that is not one: a warning, and `log.level` applies
+   to that module (go2rtc: a warning and the global logger). go2rtc accepts any
+   module name silently; oxrtc says it, which is the stricter reading for a
+   typed key (`log.apii`). oxrtc has no strict mode for unknown keys today, so
+   no error form is added here. `log.format`, `log.output` and `log.time` are
+   reserved (never a module's name) and still warned about until F22LG2 and
+   F22LG3 read them.
+6. *Limits.* A module's name is 1 to 32 of `a-z0-9_`, a file may carry 64 of
+   them (an error naming the key beyond), and a null value leaves the module
+   on `log.level`.
+
+Where oxrtc is better than the references: go2rtc's `[hls]` lines are its HLS
+module's; oxrtc's are too, which they were not before; MediaMTX cannot ask for
+one component's debug without all; neither says a misspelt module.
+
+Changes if: a later step (F22LG2 to F22LG7) needs a per-sink level (a file at
+debug and a console at warn), which this table does not model.
 ## D111 - WebRTC as a client: one contract in the core, str0m underneath, no public server (2026-12-14)
 
 F29-WEBRTCSRC, WP1. oxrtc 0.3.0 answers WebRTC viewers and takes media from no WebRTC peer. go2rtc

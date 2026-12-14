@@ -14,6 +14,7 @@ mod check;
 mod edge;
 mod hls;
 mod layers;
+mod log_section;
 mod origins;
 mod output_memory;
 mod permissions;
@@ -29,6 +30,7 @@ pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
+pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
@@ -416,19 +418,6 @@ pub struct FfmpegSection {
     pub h265_to_h264: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
-}
-
-/// `log:`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogSection {
-    /// `trace`, `debug`, `info`, `warn`, `error`.
-    pub level: String,
-}
-
-impl Default for LogSection {
-    fn default() -> Self {
-        Self { level: DEFAULT_LOG_LEVEL.to_owned() }
-    }
 }
 
 fn secret(value: &Option<String>) -> Option<&'static str> {
