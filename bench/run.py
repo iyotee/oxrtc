@@ -40,6 +40,8 @@ import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
+import pull_keys  # noqa: E402
+import pull_run  # noqa: E402
 import real  # noqa: E402
 import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
@@ -148,7 +150,7 @@ class Run:
         }
         record["background"] = background_load()
         media_path = media.build(self.profile)
-        cam_server = CameraServer(self.dir / "cams", self.count)
+        cam_server = None
         server = None
         sampler = probe = durability_sampler = None
         readers: list[RtspReader] = []
@@ -157,7 +159,10 @@ class Run:
         faults: threading.Thread | None = None
         fed = ingest_run.fed_cameras(self.data)
         try:
+            cam_server = pull_run.camera_server(self.data, self.dir / "cams", self.count)
             cam_server.start()
+            if pull_keys.pulled(self.data):
+                record["pull"] = pull_run.facts(self.data, cam_server)
             for i in range(1, self.count + 1):
                 if i not in fed:  # a camera that publishes starts once the server under test is healthy
                     self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
@@ -170,7 +175,9 @@ class Run:
                 stall = StallProxy(cam_server.rtsp_port, stall_ms).start()
                 self._stall = stall
                 url = stall.url  # every contender reads the cameras through the stall (W8)
-            cameras = [Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
+            cameras = ([Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
+                       if not pull_keys.pulled(self.data)
+                       else pull_run.cameras(self.data, self.server_cls, cam_server, self.count))
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
@@ -272,7 +279,8 @@ class Run:
             if self._stall is not None:
                 record["stall"] = {"keyframe_ms": scenarios.keyframe_stall_ms(self.data), "keyframes": self._stall.keyframes}
                 self._stall.stop()
-            cam_server.stop()
+            if cam_server is not None:
+                cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
         self.json_path.parent.mkdir(parents=True, exist_ok=True)
         self.json_path.write_text(json.dumps(record), encoding="utf-8")
@@ -493,11 +501,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"skip {sid}: {data['status']}")
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
-        probed = ingest_keys.features(data) or record_keys.features(data)
+        probed = ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
-                           or record_keys.unsupported(data, adapter(n)))
+                           or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):
