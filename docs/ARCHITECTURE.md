@@ -138,6 +138,19 @@ lines to a shared one. Its rules are the workspace's, stated in its crate doc: t
 it does not understand). `fuzzing.rs` is the harness of the `codec_params` fuzz
 target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
 
+`crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
+web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
+Today it holds the vocabulary the rest of F23 codes against: `kind.rs` (`EventKind`, the
+catalogue, defined once by a macro so the names and `ALL` cannot drift; a name is never
+renamed, only added), `event.rs` (`HookEvent`, the envelope, and `EventFactory`, which owns
+the process's `seq` and `boot_id`, makes 32-hex ids from the operating system's random
+source and caps `data` at 16 KiB, flagging the truncation), `rfc3339.rs` (the timestamps,
+no date crate) and `mediamtx.rs` (MediaMTX 1.21.3's thirteen hooks, their variables and
+type strings mapped onto the catalogue). A test holds `docs/HOOKS.md`'s Events table to
+`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. The selectors, the
+templates, the `hooks:` section, the delivery engine and the transport are the next
+steps; the core's emission waits for F21O1's bus (no second bus is built).
+
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
@@ -1691,6 +1704,22 @@ for byte. The oracle found nothing wrong in the session's wire; it measured
 what go2rtc does with a bad pad (D96). The only camera-side facts not proven
 against a real device are the ones no device was available for (the ROADMAP's
 "real device limit").
+
+## Home Assistant (`crates/hass`, N-HASS HASIMP1)
+
+`oxrtc-hass` is a protocol crate (`oxrtc-core` only, plus `serde`/`serde_json` for the files). Today it holds
+the file side, no network: `files/` reads Home Assistant's `.storage` and turns every camera config entry into
+a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the live API client and the
+`hass:` driver to the same crate; `crates/api` never depends on it (a trait carries the listing).
+
+| Module | What it holds |
+|---|---|
+| `files::storage` | The `.storage` envelope `{version, minor_version, key, data}`; `StorageFile` (the only three files that can be named), `read_file` (32 MiB cap, one re-read of a half-written file), `read_records` (streaming: a record is a byte range, its size is known before it is parsed; per-array caps, skipped and truncated counts) |
+| `files::depth` | The JSON nesting depth, found on the bytes before anything is built |
+| `files::config_entries`, `registry`, `lenient` | `ConfigEntry` (its `Debug` prints key counts, never values), the camera `Entity` and the `Device`; a field of the wrong type is no value, not a lost record |
+| `files::adapters` | One row per domain: `generic`, `mjpeg`, `foscam` (each cites the Home Assistant `camera.py` lines it was read from) and `live`, the 20 integrations whose address is computed at run time; `url` is the few text operations (percent-encoding, user information) |
+| `files::candidates`, `model` | The join of entries, camera entities and devices into `Candidate { entry_id, domain, title, device_name, entities, kind: Static \| NeedsLive \| Unsupported, info }`; a static source is a `SourceSpec` (redacted `Debug`) |
+| `fuzzing` (feature `fuzzing`) | `storage_bytes` and `entries_bytes`, the harnesses of the `hass_storage` and `hass_entries` fuzz targets and their proptest twins |
 
 ## Processes
 

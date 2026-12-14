@@ -1,0 +1,20 @@
+[package]
+name = "oxrtc-hooks"
+description = "Web hooks of oxrtc (F23): the event catalogue, the envelope, and the table that maps MediaMTX's runOn* hooks onto it. No network I/O in this part."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+fastrand.workspace = true
+getrandom = "0.3"
+serde_json = "1"
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
