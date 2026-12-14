@@ -226,6 +226,34 @@ streams:
     - "ffmpeg:drive_src#audio=opus"               # for WebRTC
 ```
 
+## `hass:` - Home Assistant's own files (HASIMP1: the readers; the scheme comes with HASIMP2)
+
+The cameras an operator set up in Home Assistant are read from its configuration
+directory, never from the network: `.storage/core.config_entries`, and for the names
+`.storage/core.entity_registry` (only the `camera.*` entities) and
+`.storage/core.device_registry` - three files, opened by name, bounded (32 MiB a file,
+4096 entries, 1 MiB a record, 32 levels of nesting), each read again once if Home Assistant
+is replacing it ([D124](DECISIONS.md)). Each camera config entry comes to one of three things:
+an oxrtc source the files give, a camera only the live API can serve, or one nothing can serve
+(with the reason). What a domain becomes, each form checked against Home Assistant 2026.11.3's own
+`camera.py`:
+
+| Domain | Becomes | From |
+|---|---|---|
+| `generic` with a `stream_source` | that address; the entry's `username` and `password` put in when the address has none and both are set (what Home Assistant does, go2rtc does not); `#transport=` from `rtsp_transport` on an RTSP address; `#insecure` when `verify_ssl` is off on a TLS one | `options`, and `options.advanced` for the keys the 2026.11 migration moved |
+| `generic` with a template (`{{`, `{%`, `{#`) | a camera Home Assistant must render: needs the live API | |
+| `generic` with only a `still_image_url` | an `http(s)` snapshot source, `#interval` from `framerate` (500 ms at the default of 2) | |
+| `mjpeg` | its `mjpeg_url`, the entry's login replacing the URL's | `options` |
+| `foscam` | `rtsp://<login>@<host>:<rtsp_port>/video<Main or Sub>`, the login percent-encoded; a camera set up with `rtsp_port` 0 has no stream | `data` |
+| the 20 integrations whose address is computed at run time (`amcrest`, `axis`, `reolink`, `onvif`, `tplink`, `unifiprotect`...) | needs the live API: the address comes from the device or a cloud account, not from what the entry stores | |
+
+A disabled entry or a disabled camera entity is listed and reported unusable. A secret (a
+login in a `stream_source`) lives in a redacting type and never reaches a log, a listing or an
+error. go2rtc reads the `generic` camera's address alone, as it stands, and none of the rest:
+the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet: the `hass:`
+scheme itself and the name resolution (HASIMP2), cameras written in YAML (HASIMP3),
+`homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
+
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and

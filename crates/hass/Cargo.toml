@@ -1,0 +1,29 @@
+[package]
+name = "oxrtc-hass"
+description = "Home Assistant for oxrtc: the readers of Home Assistant's own files (.storage) and the camera adapters that turn a config entry into an oxrtc source (HASIMP1). No network in this part: pure functions over bytes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the `hass_storage` and `hass_entries` fuzz targets (`fuzz/`).
+# Never enabled by a build of the server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# Typed records out of Home Assistant's JSON files. `raw_value` is a feature of
+# the crate already in the graph: it hands each record over as its own byte
+# range, so a record's size is known before it is parsed.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

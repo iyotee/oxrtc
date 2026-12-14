@@ -1692,6 +1692,22 @@ what go2rtc does with a bad pad (D96). The only camera-side facts not proven
 against a real device are the ones no device was available for (the ROADMAP's
 "real device limit").
 
+## Home Assistant (`crates/hass`, N-HASS HASIMP1)
+
+`oxrtc-hass` is a protocol crate (`oxrtc-core` only, plus `serde`/`serde_json` for the files). Today it holds
+the file side, no network: `files/` reads Home Assistant's `.storage` and turns every camera config entry into
+a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the live API client and the
+`hass:` driver to the same crate; `crates/api` never depends on it (a trait carries the listing).
+
+| Module | What it holds |
+|---|---|
+| `files::storage` | The `.storage` envelope `{version, minor_version, key, data}`; `StorageFile` (the only three files that can be named), `read_file` (32 MiB cap, one re-read of a half-written file), `read_records` (streaming: a record is a byte range, its size is known before it is parsed; per-array caps, skipped and truncated counts) |
+| `files::depth` | The JSON nesting depth, found on the bytes before anything is built |
+| `files::config_entries`, `registry`, `lenient` | `ConfigEntry` (its `Debug` prints key counts, never values), the camera `Entity` and the `Device`; a field of the wrong type is no value, not a lost record |
+| `files::adapters` | One row per domain: `generic`, `mjpeg`, `foscam` (each cites the Home Assistant `camera.py` lines it was read from) and `live`, the 20 integrations whose address is computed at run time; `url` is the few text operations (percent-encoding, user information) |
+| `files::candidates`, `model` | The join of entries, camera entities and devices into `Candidate { entry_id, domain, title, device_name, entities, kind: Static \| NeedsLive \| Unsupported, info }`; a static source is a `SourceSpec` (redacted `Debug`) |
+| `fuzzing` (feature `fuzzing`) | `storage_bytes` and `entries_bytes`, the harnesses of the `hass_storage` and `hass_entries` fuzz targets and their proptest twins |
+
 ## Processes
 
 One process. FFmpeg runs as child processes only when a transcode or a still

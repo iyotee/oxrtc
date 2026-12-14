@@ -1739,6 +1739,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-hass"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-http-client"
 version = "0.3.0"
 dependencies = [
