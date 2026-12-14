@@ -81,11 +81,7 @@ impl Drop for Lease {
                 if let Some(client) = client.take() {
                     client.close();
                 }
-                if let Ok(mut slots) = pool.slots.lock() {
-                    if slots.get(&key).is_some_and(|s| Arc::ptr_eq(s, &slot)) {
-                        slots.remove(&key);
-                    }
-                }
+                pool.forget(&key, &slot);
             }
         });
     }
@@ -168,11 +164,15 @@ impl Pool {
 
     fn forget_if_unused(&self, key: &str, slot: &Arc<Slot>) {
         if slot.users.load(Ordering::SeqCst) == 0 {
-            if let Ok(mut slots) = self.slots.lock() {
-                if slots.get(key).is_some_and(|s| Arc::ptr_eq(s, slot)) {
-                    slots.remove(key);
-                }
-            }
+            self.forget(key, slot);
+        }
+    }
+
+    /// Takes `slot` out of the table, if it is still the one under `key`.
+    fn forget(&self, key: &str, slot: &Arc<Slot>) {
+        let Ok(mut slots) = self.slots.lock() else { return };
+        if slots.get(key).is_some_and(|s| Arc::ptr_eq(s, slot)) {
+            slots.remove(key);
         }
     }
 }
