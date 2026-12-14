@@ -7867,3 +7867,53 @@ port, and the oxrtc rows compare against each reference on the reference's own t
 Changes if: a go2rtc release pulls over loopback (the LAN address then becomes a choice, not a
 need), or oxrtc's candidate admission (WP3) refuses a LAN candidate named by a loopback signalling
 address, which would make the bench's set-up the one that fails first.
+
+## D114 - Every codec is named once, in the core, before any lane carries one (2026-12-14)
+
+F30 CDC1. Ten lanes add codecs at the same time (VP8, VP9 and AV1; MPEG-4 and MPEG-1/2 video, MPEG
+audio, AC-3, KLV; G.722, G.726, FLAC, 8 and 24-bit PCM, pass-through). If each added its variant to
+`Codec`, every exhaustive match of the workspace would be edited by several lanes in the same week.
+So the names land first, in one push, and a lane that carries a codec afterwards writes a table row.
+
+**What is declared.** `MediaKind::Data` (not in `MediaKind::ALL`, which stays picture and sound, so
+no egress that never asked for data can meet one; `MediaKind::WITH_DATA` lists all three). `Codec`
+gains `Vp8 Vp9 Av1 Mpeg4Video Mpeg12Video G722 G726 MpegAudio Ac3 Eac3 Flac L8 L24 Klv` and the
+pass-through trio `PassVideo PassAudio PassData` (names only: CDC7 gives them behaviour). `Codec::ALL`
+is 25 codecs, `as_str` and `parse` accept the aliases a query or a fragment will use (`mp4v`,
+`mpeg2`, `mp3`, `ac-3`, `ec3`, `pcm24`, `smpte336m`...) under the same 16-byte bound.
+`CodecParams` has one variant for each codec that needs facts the stream does not repeat in every
+packet, each built by a constructor that refuses nonsense (`CodecParams::vp9(..)`, `::av1(..)`,
+`::flac(..)`...) and checked again by `TrackInfo::validate`.
+
+**Why one variant for MPEG-1 and MPEG-2 video, and one for MPEG audio.** RTP gives both video
+generations one payload type (`MPV`, 32), MPEG-TS gives them stream types 0x01 and 0x02 over the same
+elementary stream shape, and MediaMTX's `format.MPEG1Video` and `format.MPEG1Audio` are one format
+each (its label table, `internal/formatlabel/label.go`, says "MPEG-1/2 Video" and "MPEG-1/2 Audio").
+The params say which (`mpeg2`, `layer`, `sample_rate`), so a reader that needs the difference has it
+and a reader that does not is not given two names for one thing. go2rtc names a codec by its rtpmap
+string (`pkg/core/codec.go`: `CodecVP8`, `CodecVP9`, `CodecAV1`, `CodecMP3` = `MPA`, `CodecFLAC`,
+`CodecPCML`, `CodecELD`) and has no data kind; MediaMTX has a KLV format and a generic one. oxrtc
+names all of them, the way MediaMTX's list does, and keeps go2rtc's rtpmap spelling as the label an
+API shows, so a client of either reads the stream it expects.
+
+**The clock contract**, written once in `media.rs` and held by `TrackInfo::validate`: video and KLV
+run at 90 kHz; G.722 at 8000 with 16 kHz samples (RFC 3551's historical error, which every peer
+repeats); G.726 at 8000; MPEG audio at 90000 (RFC 2250's), the sample rate being in the params; AAC,
+G.711, L8, L16, L24, AC-3, E-AC-3 and FLAC at their sample rate; pass-through as declared.
+
+**A third kind, not an attachment to video.** A metadata unit has its own timeline, rate and
+bound, is independent of any picture (every unit is a key unit), and is delivered only to a reader
+that asked: as a kind it reuses the track, want, queue and listing machinery (CDC4), as an attachment
+it would ride a video queue's drops.
+
+**Nothing changes for any reader.** `PREFERENCE` ranks what a source may offer (video H.265, H.264,
+VP9, AV1, VP8, MPEG-4, MPEG-1/2; audio Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24,
+L16, L8, G.726), but a reader still gets only what its `Want` lists. Every exhaustive match the
+compiler flagged got an explicit arm saying "not carried here yet", with the reason and no wildcard, so
+a step that carries a codec has to find and change the line.
+
+**The helper crate.** `crates/codec` (`oxrtc-codec`) is a helper crate both sides of the
+workspace may use, beside `crates/net`, `crates/depacketize` and `crates/rest`: pure functions over bytes, depends on
+`oxrtc-core` and `bytes` only, no I/O, no new dependency (`cargo deny` is unchanged). One empty module
+per codec (`vp8 vp9 av1 mpeg4v mpeg12v mpa ac3 latm klv flac`) so that the three codec streams add files.
+Its `codec_params` fuzz target feeds any bytes to the parameter constructors and to `Codec::parse`.

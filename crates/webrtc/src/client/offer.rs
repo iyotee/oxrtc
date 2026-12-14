@@ -57,10 +57,12 @@ pub(crate) fn answer_config() -> str0m::RtcConfig {
     config_for(&ACCEPTED)
 }
 
-pub(crate) fn rtc_kind(kind: MediaKind) -> RtcKind {
+/// str0m's kind of a media line; a data track has none (MPG7 gives it a data channel).
+pub(crate) fn rtc_kind(kind: MediaKind) -> Option<RtcKind> {
     match kind {
-        MediaKind::Video => RtcKind::Video,
-        MediaKind::Audio => RtcKind::Audio,
+        MediaKind::Video => Some(RtcKind::Video),
+        MediaKind::Audio => Some(RtcKind::Audio),
+        MediaKind::Data => None,
     }
 }
 
