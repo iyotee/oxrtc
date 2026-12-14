@@ -13,6 +13,8 @@ use thiserror::Error;
 mod app;
 mod check;
 mod edge;
+mod expand;
+mod expand_yaml;
 mod hass;
 mod hls;
 pub mod key_paths;
@@ -36,6 +38,9 @@ mod yaml;
 pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) use expand::expression_at;
+pub use expand::{Context as ExpandContext, Expanded, MAX_EXPANDED_BYTES, MAX_EXPRESSIONS, expand};
 pub use hass::{
     HASS_KEYS, HASS_MODES, HassSection, MAX_HASS_CONNECTIONS, MAX_HASS_ENTITIES, MAX_HASS_MESSAGE_MIB,
     MAX_HASS_REFRESH_S, MAX_HASS_SESSIONS, MAX_HASS_TIMEOUT_MS,
@@ -542,11 +547,21 @@ impl fmt::Debug for Config {
 /// Reads and parses a configuration file. Warnings about unknown keys are
 /// logged (they never hold a value, only a key name).
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let (config, warnings) = parse(&layers::read_text(path)?)?;
-    for warning in warnings {
-        tracing::warn!("config: {warning}");
-    }
-    Ok(config)
+    load_layers(&[Layer::File(path.to_owned())])
+}
+
+/// [`parse`] for the text of a FILE as it will be read (F22LD2): its `env:`
+/// section learned and its `${NAME}` expressions replaced from this process's
+/// environment, as a check of a text nobody has loaded must see it. Nothing it
+/// finds is registered as a secret.
+pub fn parse_file_text(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
+    let mut ctx = ExpandContext::from_process().checking();
+    let mut warnings = ctx.learn_env(text);
+    let done = expand(text, &ctx)?;
+    warnings.extend(done.warnings);
+    let (config, said) = parse(&done.text)?;
+    warnings.extend(said);
+    Ok((config, warnings))
 }
 
 /// Parses configuration text. Returns the configuration and one warning per

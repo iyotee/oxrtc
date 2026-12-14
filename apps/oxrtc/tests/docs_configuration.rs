@@ -161,8 +161,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template, a module.
-const ANY_NAME: [&str; 5] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>", "paths.<name>"];
+/// The rows that stand for any name: a stream, a template, a module, a variable, a path.
+const ANY_NAME: [&str; 6] =
+    ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>", "env.<NAME>", "paths.<name>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -184,7 +185,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 14, "{sections:?}");
+    assert_eq!(sections.len(), 15, "{sections:?}");
 }
 
 #[test]

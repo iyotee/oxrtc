@@ -274,6 +274,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "config_expand"
+path = "fuzz_targets/config_expand.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "web_headers"
 path = "fuzz_targets/web_headers.rs"
 test = false
