@@ -25,3 +25,6 @@ target/
 id_rsa
 id_ecdsa
 id_ed25519
+# the Home Assistant rig (scripts/hass): its state, logs, tokens and recordings
+/scripts/hass/.rig/
+__pycache__/

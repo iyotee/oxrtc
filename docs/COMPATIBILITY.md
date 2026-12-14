@@ -1845,3 +1845,41 @@ tables above; `n/a` = the server has no such output:
 | E-AC-3 | no / no (RTMP `unsupported fourCC`) | no / no | no / n/a | no / no | no / no | no / no |
 | AAC in LATM | relayed, SDP unreadable / relayed, decodes | no / no | no / n/a | no / plays | n/a / aac | none / fMP4, TS |
 | KLV (ST 336) | track dropped / kept (`SMPTE336M/90000`) | no / data channel `KLV` (source) | no / n/a | no / MPEG-TS variant only | n/a / skipped | none / TS |
+
+## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
+
+Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
+(2024.10.0 to 2026.12.2, from PyPI, sha256 checked, read and deleted: `python scripts/hass/releases.py`). Every cell is a
+yes or no found in the release's own `components/` list and `components/camera/*.py`.
+
+| Home Assistant releases | `rtsp_to_webrtc` integration | `camera/web_rtc_offer` | `camera/webrtc/offer` and `camera/capabilities` | `frontend_stream_type` attribute | go2rtc 1.9.15 `hass://` |
+|---|---|---|---|---|---|
+| up to 2024.10.x (last: 2024.10.4, 2024-10-25) | yes | **yes** | no | yes | works (the one window) |
+| 2024.11.0 (2024-11-06) to 2025.5.3 (2025-05-23) | yes | no | yes | yes | **fails**: `unknown command` |
+| 2025.6.0 (2025-06-11) to 2026.12.2 (2026-12-10, the newest read) | no | no | yes | no | fails (and no Home Assistant client of the shim is left) |
+
+What Home Assistant 2026.11.3 answers, as recorded by `python scripts/hass/record_fixtures.py` (the files are
+`crates/hass/tests/fixtures/real_*.json`, with the tokens and this PC's addresses replaced):
+
+| command | answer |
+|---|---|
+| `camera/capabilities` | `{frontend_stream_types: ["web_rtc","hls"], two_way_audio: false}` for an RTSP camera; `["web_rtc"]` for a camera with its own WebRTC (a Nest, Ring or Matter camera: the rig's `oxrtc_probe_cam`); `home_assistant_error "Camera not found"` for an unknown entity |
+| `camera/webrtc/get_client_config` | `{configuration: {iceServers: [{urls: ["stun:stun.home-assistant.io:3478", "stun:stun.home-assistant.io:80"]}]}}`, plus `dataChannel: "<label>"` for a camera that wants one; `webrtc_get_client_config_failed` for a camera without WebRTC |
+| `camera/webrtc/offer` | result `null`, then events `session {session_id}`, `answer {answer}` and `candidate {candidate: {candidate, sdpMLineIndex}}` as many as the provider sends (a native camera: the answer 0.5 s after the offer; through the go2rtc integration: 2.8 s with go2rtc as the provider) |
+| `camera/webrtc/candidate` | result `null` |
+| `camera/stream` | `{url: "/api/hls/<token>/master_playlist.m3u8"}`; `start_stream_failed "Camera not found"` for an unknown entity |
+| `subscribe_entities` | `{a: {camera.x: {a: {access_token, entity_picture, friendly_name, supported_features}, c, lc}}}`; an unknown entity is a success with an empty event |
+| a body of the wrong shape | `invalid_format "expected str at 'offer'. Got 7"` |
+
+What the two references do with them:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| `hass://` against 2026.11.3 | `streams: hass: wrong response` after 0.3 to 1.9 s (four runs, a shared PC), for a WebRTC camera, an RTSP camera and an unknown entity alike | no such source |
+| the token | in clear in `/api/streams` | - |
+| `GET /api/hass` | the generic entry's `stream_source` with its password and a HomeKit entry's private key in `location`, to any caller | 404 |
+| RTSPtoWeb routes | `add` 200; `info`, `edit`, `delete` 500; `/streams` always empty; `POST /stream` 307 then 400 | 404 on every route (91 API route patterns, none names Home Assistant or RTSPtoWeb) |
+
+Another fact the rig found: Home Assistant 2026.x moves a YAML `http:` block into storage as a *pending* configuration and
+reverts it, with a restart, five minutes later unless `http/config/promote` is sent. The decision is D126.
+
