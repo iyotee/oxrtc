@@ -144,6 +144,11 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if !parsed.ffmpeg.templates.contains_key(&literal) {
             keys.insert(format!("ffmpeg.{literal}"));
         }
+        // `vendors.<name>:` is a map of its own, keyed by an arbitrary vendor
+        // name (never matched against a literal): probed under a fixed name.
+        if warnings(&format!("vendors:\n  x:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("vendors.<name>.{literal}"));
+        }
     }
     (keys, sections)
 }
@@ -171,7 +176,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 11, "{sections:?}");
+    assert_eq!(sections.len(), 12, "{sections:?}");
 }
 
 #[test]

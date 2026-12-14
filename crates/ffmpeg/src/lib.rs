@@ -29,6 +29,7 @@ mod console;
 mod driver;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+pub mod hardware;
 mod limiter;
 mod native;
 mod orientation;

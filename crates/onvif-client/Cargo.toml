@@ -15,10 +15,17 @@ tokio = { version = "1.54", default-features = false, features = ["time", "macro
 url = "2.5"
 http = "1"
 http-body-util = "0.1"
+# The same Basic and Digest client retina and oxrtc-http-client use: already in the graph.
+http-auth = "0.1.10"
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
+# The fixture camera's Digest and Basic verifiers, written from the RFCs (all three are in the graph).
+md-5 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+proptest = "1"
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "io-util", "sync"] }
 
 [lints]

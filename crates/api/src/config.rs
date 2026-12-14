@@ -24,6 +24,7 @@ mod rtsp_client;
 mod sources;
 mod talk;
 mod transports;
+mod vendors;
 mod yaml;
 
 pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
@@ -40,6 +41,7 @@ pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use transports::{RtspTransport, RtspTransports};
+pub use vendors::{VENDOR_SECTIONS, VendorConfig, VendorsSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -117,6 +119,9 @@ pub struct Config {
     pub talk: TalkSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
+    /// (C-ENDPOINT).
+    pub vendors: VendorsSection,
     /// `log:`.
     pub log: LogSection,
     /// `app:` (oxrtc only): the process and its configuration.
@@ -503,6 +508,7 @@ impl fmt::Debug for Config {
             .field("hls", &self.hls)
             .field("talk", &self.talk)
             .field("sources", &self.sources)
+            .field("vendors", &self.vendors)
             .field("log", &self.log)
             .field("app", &self.app)
             .finish()
