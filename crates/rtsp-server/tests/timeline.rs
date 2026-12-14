@@ -70,6 +70,8 @@ impl SourceDriver for Restarting {
                             let step = i64::from(track.clock_rate / 25);
                             Frame::new(index as u8, n * step, true, Bytes::from_static(&[0xd5; 320]))
                         }
+                        // This camera has no data track.
+                        MediaKind::Data => continue,
                     };
                     sink.publish(frame).map_err(|e| SourceError::Refused(e.to_string()))?;
                 }

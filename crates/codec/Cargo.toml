@@ -1,0 +1,22 @@
+[package]
+name = "oxrtc-codec"
+description = "The bitstream parsers of the codecs oxrtc carries (VP8, VP9, AV1, MPEG-4 and MPEG-1/2 video, MPEG audio, AC-3, LATM, KLV, FLAC): pure functions over bytes, no I/O (F30 CDC1, D114)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`).
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+bytes.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

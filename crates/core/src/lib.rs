@@ -25,6 +25,8 @@ pub mod backoff;
 pub mod bits;
 pub mod cadence;
 mod channel;
+pub mod codec_params;
+mod codec_params_check;
 pub mod derived;
 pub mod driver;
 pub mod error;
@@ -98,7 +100,7 @@ pub use ingest_names::{
 };
 pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
 pub use limits::Limits;
-pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
+pub use media::{ClockRule, Codec, CodecParams, G726Packing, MediaKind, ParamsError, Subsampling, TrackInfo};
 pub use peer::{
     AddressFilters, DEFAULT_MAX_PULL_SESSIONS, DataChannelMessage, IcePolicy, IceServer, LocalCandidate,
     LocalCandidates, MAX_CANDIDATES_PER_MESSAGE, MAX_CANDIDATES_PER_SESSION, MAX_SDP_BYTES, PeerConfig, PeerConnector,

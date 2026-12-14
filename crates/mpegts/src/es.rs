@@ -59,6 +59,24 @@ impl Es {
             (Codec::Opus, _) => Ok(Self::Opus),
             (Codec::Pcma | Codec::Pcmu | Codec::L16, _) => Err(TsError::Unsupported("PCM in MPEG-TS")),
             (Codec::Jpeg, _) => Err(TsError::Unsupported("Motion JPEG in MPEG-TS")),
+            // Named by F30 CDC1, not written here yet: each is the row of a later step
+            // (MPEG-TS stream types: MPG lane), and each says so until it lands.
+            (Codec::Vp8 | Codec::Vp9 | Codec::Av1, _) => {
+                Err(TsError::Unsupported("VP8, VP9 and AV1 in MPEG-TS: not written yet"))
+            }
+            (Codec::Mpeg4Video | Codec::Mpeg12Video, _) => {
+                Err(TsError::Unsupported("MPEG-4 and MPEG-1/2 video in MPEG-TS: not written yet"))
+            }
+            (Codec::MpegAudio | Codec::Ac3 | Codec::Eac3, _) => {
+                Err(TsError::Unsupported("MPEG audio and Dolby audio in MPEG-TS: not written yet"))
+            }
+            (Codec::G722 | Codec::G726 | Codec::Flac | Codec::L8 | Codec::L24, _) => {
+                Err(TsError::Unsupported("G.722, G.726, FLAC and PCM in MPEG-TS: no stream type"))
+            }
+            (Codec::Klv, _) => Err(TsError::Unsupported("KLV in MPEG-TS: not written yet")),
+            (Codec::PassVideo | Codec::PassAudio | Codec::PassData, _) => {
+                Err(TsError::Unsupported("pass-through media is relayed over RTSP only"))
+            }
         }
     }
 

@@ -1407,6 +1407,36 @@ the same in front of go2rtc:
   keyframe, the copy drops it and waits for the next one: no warning, and
   2.3 s recorded of the same 4.
 
+## Telephony and PCM codecs: what the references do (F30 AUD1, D118)
+
+Measured on 2026-12-14 on go2rtc 1.9.15 and MediaMTX 1.21.3, FFmpeg 8.0.1 standing in for a camera over RTSP
+(`-rtsp_transport tcp`) in 59 cases: G.722, G.711, G.726 (both packings, four rates), L16 and L24 (8, 16, 44.1 and 48 kHz,
+mono and stereo), 16-bit little-endian and 8-bit PCM (`pcm_s16le`, `pcm_u8`: FFmpeg sends them as a dynamic type with no
+`rtpmap`), Speex, AMR-NB and Vorbis, plus 12 cases of 20 ms packets. For each case and reference: the camera's own RTP,
+the reference's DESCRIBE and a window of its RTP (same bytes, byte-swapped, repacketised), FFmpeg reading the reference's
+RTSP, the other outputs, and headless Edge 158 over WebRTC with the bench's beep detector. The instruments are
+`bench/audio_refs/` (`run.py`, `flac.py`, `summarize.py`); the corpora (the camera's RTP and a window of each reference's,
+JSON, gzip), the sources and the per-case results are in `crates/depacketize/tests/data/audio/` (`results.json` holds
+every cell below; the PCM sources of the long cases are kept for 0.5 s only, see `fixtures.py`).
+
+| Row | MediaMTX 1.21.3 | go2rtc 1.9.15 |
+|---|---|---|
+| G.722 (static type 9, no `rtpmap`) | relays `G722/8000` byte for byte; Edge negotiates `audio/G722` and the beeps are heard | the stream exists, but its DESCRIBE says `m= 0 RTP/AVP 96` / `a=rtpmap:96 9/0`: no audio media for a reader, and a WebRTC offer is refused (`codecs not matched: audio:9 => OPUS, G722, PCMU, PCMA, S16B, S16L`): `UnmarshalCodec` has no case for type 9 |
+| G.711 | relays identically; Edge plays it | relays identically; Edge plays it |
+| G.726, `AAL2-G726-xx` (FFmpeg `g726`) and `G726-xx` (`g726le`), 16 to 40 kbit/s | relays the RTP and the name, nothing decodes it: FFmpeg reads `adpcm_g726` / `adpcm_g726le` from it, a WebRTC offer is refused (`the stream doesn't contain any supported codec`) | the stream exists with no readable media; WebRTC refused (`codecs not matched: audio:AAL2-G726...`) |
+| L16, 8 to 48 kHz mono and stereo | relays the samples identically but repacketises (same bytes, other packet sizes); static types 10 and 11 at 44.1 kHz are named `L16/44100/2` and `/1`; WebRTC answers `audio/L16` only when the browser's offer carries it: **Edge's own offer does not** (400 `codecs not supported by client`), with the L16 lines added to the offer Edge negotiates `audio/L16` (pt 100 to 107) and the beeps are heard at 8, 16 and 48 kHz; 44.1 kHz is refused (`unsupported clock rate`) | relays as `L16/<rate>` and converts for WebRTC to `PCMA` 8 kHz mono (every L16 row, beeps heard); `stream.mp4?mp4=flac` packs it as FLAC; a stereo 48 kHz source is described by that FLAC as mono at **96000 Hz** (FFmpeg reads `sample_rate 96000`, `channels 1`) |
+| L24 | relays the samples identically; WebRTC refused (`unsupported LPCM bit depth`) | no readable media (`codecs not matched: audio:L24`) |
+| `pcm_s16le`, `pcm_u8`: dynamic type, **no `rtpmap`**, `b=AS` set | the ANNOUNCE is refused: `invalid SDP: media 1 is invalid: clock rate not found` (18 of the 59 cases) | guesses the rate from `b=AS` (128 to 8000 Hz, 256 to 16000, 384 to 24000, 512 to 32000, 705 to 44100, 768 to 48000, 1411 to 44100 stereo, 1536 to 48000 stereo), byte-swaps and relays it as L16: right for `pcm_s16le` at a listed value, wrong for the others (`b=AS:256` is 16 kHz mono for it and 8 kHz stereo for the camera, `pcm_u8` is taken for 16-bit and plays as noise); any other `b=AS` (64, 352: `pcm_u8` mono at 8000 and 44100 Hz) falls through to a clock rate of **0** and **the process dies with `panic: runtime error: makeslice: len out of range` (`pkg/pcm/pcm.go:43`) as soon as a WebRTC viewer connects**: three of the cases above kill go2rtc (exit 2) |
+| Speex, AMR-NB, Vorbis | relays identically (FFmpeg reads `speex`, `amr_nb`, `vorbis`); WebRTC refused | no readable media (`codecs not matched: audio:SPEEX`, `AMR`, `VORBIS`) |
+| FLAC | no RTP payload exists (FFmpeg's RTP muxer refuses it); published over RTMP in FLV (`fLaC`) it is accepted and served as an `application` media with an `rtpmap flac/<rate>` line and as HLS fMP4 (`flac`, ffprobe reads it back); an HLS fMP4 source is pulled; WebRTC refused; its RTMP read ends in an I/O error | none of the five ways works: an FLV over HTTP (`streams: unknown error`), an RTMP pull, an HLS pull (`mpegts: wrong sync byte`: no fMP4), `ffmpeg:<file>` with or without `#audio=copy` (the RTP muxer); its own FLAC exists only as a packing of PCM for `stream.mp4?mp4=flac` |
+| Other outputs of a PCM or G.711 source | HLS: `muxer instance not available` (no video); RTMP: G.711 yes, LPCM only at 5512, 11025, 22050 and 44100 Hz mono or stereo (`internal/protocols/rtmp/from_stream.go:423`, measured: 44.1 kHz L16 reads back as `pcm_s16le`, 24 bits are cut to 16), G.722 and the others closed with `the stream doesn't contain any supported codec` | `stream.mp4`, `stream.ts`, `stream.aac`: 500 (`codecs not matched`); `stream.mp4?mp4=flac` 200 for PCMA, PCMU, L16 and the little-endian PCM (not G.722, G.726, L24); `stream.flv` and `stream.m3u8?mp4` answer 200 with no bytes; the MSE socket answers `video/mp4; codecs="flac"` and sends FLAC fMP4 for G.711, L16 and the little-endian PCM (24 of the 59 cases), nothing for the others |
+
+What this means for oxrtc (D118): the two references split the work. MediaMTX carries the largest set of codecs through
+unchanged and decodes none; go2rtc decodes and converts the G.711 and L16 family only. Neither gives a browser without
+the codec a sound it can play for G.722 (go2rtc), G.726, L24, Speex, AMR-NB, Vorbis or FLAC, and MediaMTX's one
+conversion-free path for L16 depends on an offer Edge does not make. The rows oxrtc must hold, and the one defect of
+go2rtc it must not copy (a clock rate of 0), are listed in D118; the fixtures above are the contract tests' input.
+
 ## What openIVR relies on
 
 The audit of 2026-11-16, read from openIVR's code at `c23aeee` (v2026.11.16.1),
