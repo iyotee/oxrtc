@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,9 @@ class Stack:
             self.ports[name] = free_port()
         for name in ("mtx_rtp", "mtx_rtcp", "mtx_webrtc", "g_webrtc", "ts"):
             self.ports[name] = free_udp_port()
+        # a fresh folder: the recordings of an earlier run would be read back as this run's, and a stale one
+        # kept MediaMTX from answering at all
+        shutil.rmtree(self.work, ignore_errors=True)
         self.work.mkdir(parents=True, exist_ok=True)
 
     # --- configuration -------------------------------------------------------------------------------
@@ -127,15 +131,15 @@ class Stack:
     def start(self, feed: Feed) -> None:
         (self.work / "mediamtx.yml").write_text(yaml.safe_dump(self.mediamtx_config(feed), sort_keys=False), encoding="utf-8")
         self._spawn("mediamtx", [str(MEDIAMTX), str(self.work / "mediamtx.yml")])
-        if not wait_until(lambda: self._get(self.mtx_api("/v3/paths/list")) is not None, 15):
+        if not wait_until(lambda: self._get(self.mtx_api("/v3/paths/list")) is not None, 60):
             raise RuntimeError("MediaMTX did not answer: " + self.children[-1].tail())
         self._spawn("feed", self.feed_argv(feed))
-        if not wait_until(self.path_ready, 25):
+        if not wait_until(self.path_ready, 60):
             raise RuntimeError("the camera path never became ready: " + self.children[-1].tail(8))
         if self.with_go2rtc:
             (self.work / "go2rtc.yaml").write_text(yaml.safe_dump(self.go2rtc_config(), sort_keys=False), encoding="utf-8")
             self._spawn("go2rtc", [str(GO2RTC), "-config", str(self.work / "go2rtc.yaml")])
-            if not wait_until(lambda: self._get(f"http://127.0.0.1:{self.ports['g_api']}/api/streams") is not None, 15):
+            if not wait_until(lambda: self._get(f"http://127.0.0.1:{self.ports['g_api']}/api/streams") is not None, 60):
                 raise RuntimeError("go2rtc did not answer: " + self.children[-1].tail())
 
     def stop(self) -> None:

@@ -34,7 +34,10 @@ WORK = BENCH.parent.parent / "mpg1-work"
 FEEDS: list[Feed] = [
     *(Feed(c.name, MEDIA / f"{c.name}.mkv", "rtsp", "latm" if c.name.startswith("aac") else "") for c in clips.CLIPS
       if c.codec not in ("ac3", "eac3")),
-    *(Feed(c.name, MEDIA / f"{c.name}.mkv", "ts") for c in clips.CLIPS if c.codec in ("ac3", "eac3")),
+    # E-AC-3 has no feed: FFmpeg 8.0.1's MPEG-TS muxer refuses it ("frame size not set", measured on a copied stream, on
+    # the Matroska copy and on the encoder's own output) and its RTP muxer has no payloader; eac3_refusal.py records
+    # what MediaMTX does when E-AC-3 is pushed over RTMP instead
+    *(Feed(c.name, MEDIA / f"{c.name}.mkv", "ts") for c in clips.CLIPS if c.codec == "ac3"),
     Feed("klv_async", MEDIA / "klv_async.ts", "ts"),
     Feed("klv_sync", MEDIA / "klv_sync.ts", "ts"),
 ]
