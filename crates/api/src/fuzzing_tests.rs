@@ -369,3 +369,75 @@ fn rtsptoweb_forms_seeds_pass() {
     }
     assert!(replayed >= 4, "only {replayed} seeds under {}", seeds.display());
 }
+
+/// A `paths:` section: names, keys of the table with values of every kind
+/// (some wrong), a secret or two, a pattern.
+fn paths_section() -> impl Strategy<Value = String> {
+    let key = prop_oneof![
+        Just("source"),
+        Just("sourceOnDemand"),
+        Just("record"),
+        Just("recordPath"),
+        Just("srtReadPassphrase"),
+        Just("whepBearerToken"),
+        Just("sourceOnDemandCloseAfter"),
+        Just("recordMaxPartSize"),
+        Just("publishPass"),
+        Just("runOnDemand"),
+        Just("rtspTransport"),
+        Just("maxReaders"),
+        Just("sourceRedirect"),
+        Just("nosuch"),
+    ];
+    let value = prop_oneof![
+        Just("rtsp://user:pw@h:554/x"),
+        Just("srt://h:1?streamid=s3cret"),
+        Just("yes"),
+        Just("no"),
+        Just("maybe"),
+        Just("10s"),
+        Just("1d"),
+        Just("50M"),
+        Just("redirect"),
+        Just("publisher"),
+        Just("tcp"),
+        Just("3"),
+        Just("./rec/%path/%Y-%m-%d"),
+        Just("0123456789abc"),
+        Just("<redacted>"),
+        Just("x y z"),
+    ];
+    let name = prop_oneof![
+        Just("cam"),
+        Just("a/b"),
+        Just("all_others"),
+        Just("'~^cam(\\d+)$'"),
+        Just("all"),
+        Just("bad name")
+    ];
+    let settings = prop::collection::vec((key, value), 0..5);
+    prop::collection::vec((name, settings), 0..4).prop_map(|entries| {
+        let mut text = String::from("pathDefaults:\n  sourceOnDemand: no\npaths:\n");
+        for (name, settings) in entries {
+            text.push_str(&format!("  {name}:\n"));
+            for (key, value) in settings {
+                text.push_str(&format!("    {key}: {value}\n"));
+            }
+        }
+        text
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn any_text_keeps_the_paths_invariants(text in "[ -~\r\n\t]{0,200}") {
+        prop_assert_eq!(paths_config(text.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn a_path_section_keeps_the_paths_invariants(text in paths_section()) {
+        prop_assert_eq!(paths_config(text.as_bytes()), Ok(()));
+    }
+}

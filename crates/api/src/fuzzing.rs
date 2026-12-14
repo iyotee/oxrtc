@@ -24,9 +24,17 @@ pub use rtsptoweb_harness::rtsptoweb_request;
 mod origins_harness;
 pub use origins_harness::origins;
 
+#[path = "fuzzing_paths.rs"]
+mod paths_harness;
+pub use paths_harness::paths_config;
+
 #[path = "fuzzing_reload.rs"]
 mod reload_harness;
 pub use reload_harness::reload_plan;
+
+#[path = "fuzzing_expand.rs"]
+mod expand_harness;
+pub use expand_harness::config_expand;
 
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with

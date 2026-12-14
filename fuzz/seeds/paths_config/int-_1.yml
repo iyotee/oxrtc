@@ -1,0 +1,3 @@
+paths:
+  a:
+    maxReaders: -1
