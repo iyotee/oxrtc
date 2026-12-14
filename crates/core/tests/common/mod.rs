@@ -204,6 +204,7 @@ impl SourceDriver for FakeDriver {
                     (MediaKind::Video, true) => Bytes::from_static(KEY),
                     (MediaKind::Video, false) => Bytes::from_static(DELTA),
                     (MediaKind::Audio, _) => Bytes::from_static(&[0xd5; 160]),
+                    (MediaKind::Data, _) => Bytes::from_static(&[0; 16]),
                 };
                 sink.publish(Frame::new(*track, pts as i64 * 3600, *key, data))
                     .map_err(|e| SourceError::Refused(e.to_string()))?;

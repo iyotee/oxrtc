@@ -59,6 +59,8 @@ impl MediaFilter {
         match kind {
             MediaKind::Video => self.video,
             MediaKind::Audio => self.audio,
+            // A data track is taken by a source that is asked for it (CDC4), never by default.
+            MediaKind::Data => false,
         }
     }
 }

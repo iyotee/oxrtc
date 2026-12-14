@@ -141,6 +141,23 @@ impl Track {
                 audio(b"fLaC", info.clock_rate, config, "flac", Packing::Flac { pcm, framer, channels: info.channels })
             }
             (Codec::Jpeg, _) => Err(Mp4Error::Unsupported("Motion JPEG")),
+            // Named by F30 CDC1; the sample entries are the rows of later steps (WEB6, MPG5, AUD4, AUD5).
+            (Codec::Vp8 | Codec::Vp9 | Codec::Av1, _) => {
+                Err(Mp4Error::Unsupported("VP8, VP9 and AV1: no sample entry written yet"))
+            }
+            (Codec::Mpeg4Video | Codec::Mpeg12Video, _) => {
+                Err(Mp4Error::Unsupported("MPEG-4 and MPEG-1/2 video: no sample entry written yet"))
+            }
+            (Codec::MpegAudio | Codec::Ac3 | Codec::Eac3 | Codec::Flac, _) => {
+                Err(Mp4Error::Unsupported("MPEG audio, Dolby audio and FLAC: no sample entry written yet"))
+            }
+            (Codec::G722 | Codec::G726 | Codec::L8 | Codec::L24, _) => {
+                Err(Mp4Error::Unsupported("G.722, G.726, 8-bit and 24-bit PCM: no sample entry written yet"))
+            }
+            (Codec::Klv, _) => Err(Mp4Error::Unsupported("KLV: no sample entry written yet")),
+            (Codec::PassVideo | Codec::PassAudio | Codec::PassData, _) => {
+                Err(Mp4Error::Unsupported("pass-through media is relayed over RTSP only"))
+            }
         }
     }
 

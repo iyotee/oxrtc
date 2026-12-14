@@ -317,7 +317,15 @@ async fn a_camera_whose_sound_drops_out_keeps_its_pictures_in_time() {
         // given up when segment 1 completes first (this camera's sound drops
         // out 2 s in 10).
         let twice = times.len() > 1 && times[0] == times[1];
-        assert!(twice || form == "MPEG-TS", "{form}: the first keyframe twice: {:?}", times.get(..3));
+        assert!(
+            twice || form == "MPEG-TS",
+            "{form}: the first keyframe twice: {:?} ({} pictures, {} segments, {} bytes, in {:?})",
+            times.get(..3),
+            times.len(),
+            seen.len(),
+            bytes.len(),
+            started.elapsed()
+        );
         if twice {
             times.remove(0);
         }

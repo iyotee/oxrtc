@@ -57,11 +57,11 @@ def row(case_id: str, entry: dict) -> list[str]:
             cells.append("REFUSED " + log[-90:])
             continue
         rel = r.get("relation", {})
-        edge = (r.get("edge") or {}).get("plain", {})
+        edge = (r.get("edge") or {}).get("plain") or {}
         cells.append(
             f"{rtpmap(r.get('rtsp', {}).get('sdp_media', {}))} | bytes={rel.get('same_bytes_as')} "
             f"sizes_same={rel.get('same_packet_sizes')} | ff={r.get('ffprobe_rtsp', {}).get('codec_name')} "
-            f"beeps={r.get('ffmpeg_decode', {}).get('beeps')} | edge={edge.get('negotiated') or edge.get('error', '')[:60]} "
+            f"beeps={r.get('ffmpeg_decode', {}).get('beeps')} | edge={edge.get('negotiated') or (edge.get('error') or '')[:60]} "
             f"beeps={edge.get('beep_count')}")
     return cells
 

@@ -24,6 +24,7 @@ oxrtc-recstore = { path = "crates/recstore", version = "0.3.0" }
 oxrtc-rawfmt = { path = "crates/rawfmt", version = "0.3.0" }
 oxrtc-rtmp = { path = "crates/rtmp", version = "0.3.0" }
 oxrtc-rest = { path = "crates/rest", version = "0.3.0" }
+oxrtc-codec = { path = "crates/codec", version = "0.3.0" }
 
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false }
