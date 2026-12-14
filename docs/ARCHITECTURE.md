@@ -2392,6 +2392,21 @@ which the first keyframe completes: `Entry::in_band`); the NAL length size of ea
 (`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
 HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
 
+## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
+
+`fetch.rs` reads a webcam: one URL, one request after another. A source that reads many URLs (an HLS
+playlist, its keys, initialisation sections and segments, from one origin or several) uses `Client`
+(`HttpFactory::client(spec, ClientOptions, Option<UrlCheck>)`), one per source.
+
+| File | Holds |
+|---|---|
+| `client.rs` | `Client` and `Request`: `get(url, request)` with redirects (5), the Digest/Basic answer kept for the next paths, `Authorization`, `#header=` and the cookie sent to the source's origin only, `Range`, `If-None-Match`, `If-Modified-Since`, the `UrlCheck` hook (HSEN2's SSRF policy), the status to `SourceError` mapping, counters (`Stats`) |
+| `pool.rs` | `Budget` (the process-wide connection budget), per-origin (4) and per-source (8) permits held until a body is read or dropped, the idle connections kept for 30 s |
+| `reply.rs` | `Reply` (status, `Head`, body read with `chunk()` or `bytes()`), `Kind` (the byte cap and default deadline of a playlist, key, init or segment), the stall timeout and deadline, `drain` of a response nobody wants |
+| `ranges.rs` | `ByteRange`, `parse_content_range`, the slicer that cuts a part out of a `200` |
+| `cookies.rs` | the jar |
+| `fuzzing/hls.rs` | the harness of the `hls_http_head` fuzz target |
+
 ## Releases
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it
