@@ -15,9 +15,6 @@ pub mod clock;
 pub mod confine;
 pub mod daemon;
 pub mod listen;
-pub mod log_file;
-pub mod log_memory;
-pub mod log_writer;
 pub mod logging;
 mod memory;
 #[cfg(windows)]

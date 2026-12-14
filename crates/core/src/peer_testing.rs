@@ -332,6 +332,26 @@ impl PeerSession for FakeSession {
         })
     }
 
+    fn ended(&self) -> BoxFuture<'static, PeerError> {
+        let mut state = self.state_rx.clone();
+        let cancel = self.cancel.clone();
+        Box::pin(async move {
+            loop {
+                if let Some(Err(error)) = state.borrow_and_update().clone() {
+                    return error;
+                }
+                tokio::select! {
+                    () = cancel.cancelled() => return PeerError::Unreachable("closed".to_owned()),
+                    changed = state.changed() => {
+                        if changed.is_err() {
+                            return PeerError::Unreachable("the session ended".to_owned());
+                        }
+                    }
+                }
+            }
+        })
+    }
+
     fn audio_out(&self) -> Option<Arc<dyn Talker>> {
         self.shared.script.talker.clone()
     }

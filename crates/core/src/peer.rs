@@ -378,6 +378,13 @@ pub trait PeerSession: Send + Sync + 'static {
     /// outcome).
     fn connected(&self) -> BoxFuture<'static, Result<(), PeerError>>;
 
+    /// Resolves with the reason once the session is over, whether it never
+    /// connected or dropped after it (ICE lost, the peer's close, the
+    /// handshake timeout): the source driver returns it from `run`, so a
+    /// pulled source is retried like any other. Safe to await more than
+    /// once.
+    fn ended(&self) -> BoxFuture<'static, PeerError>;
+
     /// This session's speaker, when the negotiation carried a `SendOnly`
     /// audio line (WP5): reached exactly like
     /// [`crate::SourceDriver::talker`], never through the pull itself.

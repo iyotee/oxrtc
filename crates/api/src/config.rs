@@ -14,6 +14,7 @@ mod check;
 mod edge;
 mod hls;
 mod layers;
+mod log_section;
 mod origins;
 mod output_memory;
 mod permissions;
@@ -29,6 +30,7 @@ pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
+pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
@@ -325,6 +327,11 @@ pub struct WebRtcSection {
     /// `webrtc.max_sessions_per_ip` (oxrtc only): WebRTC sessions requested
     /// from one address at once; `None` is the server's default.
     pub max_sessions_per_ip: Option<usize>,
+    /// `webrtc.max_pull_sessions` (oxrtc only): WebRTC sessions this server
+    /// opens as a client at once, from every pulled source together (a WHEP
+    /// or a vendor camera read over WebRTC); `None` is the engine's default
+    /// (16).
+    pub max_pull_sessions: Option<usize>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -364,6 +371,7 @@ impl Default for WebRtcSection {
             ice_servers: Vec::new(),
             max_sessions: None,
             max_sessions_per_ip: None,
+            max_pull_sessions: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -410,19 +418,6 @@ pub struct FfmpegSection {
     pub h265_to_h264: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
-}
-
-/// `log:`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogSection {
-    /// `trace`, `debug`, `info`, `warn`, `error`.
-    pub level: String,
-}
-
-impl Default for LogSection {
-    fn default() -> Self {
-        Self { level: DEFAULT_LOG_LEVEL.to_owned() }
-    }
 }
 
 fn secret(value: &Option<String>) -> Option<&'static str> {

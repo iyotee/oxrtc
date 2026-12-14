@@ -1,0 +1,13 @@
+id: ZPULL_SMOKE_WS
+title: WQ1 smoke only - one H.264 camera pulled over WebRTC (ws from a go2rtc camera server), not a published scenario (WR01-WR08 land in WQ2)
+measures: [first_frame, latency]
+status: ready
+smoke_only: true
+duration_s: 20
+camera_source: ws
+upstream: go2rtc
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

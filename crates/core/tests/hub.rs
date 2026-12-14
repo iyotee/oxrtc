@@ -567,6 +567,33 @@ async fn a_consumer_that_is_not_evictable_is_never_let_go_and_a_nameless_newcome
     drop((r2, anon));
 }
 
+#[tokio::test(start_paused = true)]
+async fn restart_stops_the_running_source_and_a_new_run_begins_on_demand() {
+    let factory = Arc::new(FakeFactory::default());
+    let fake = factory.add("cam", Script::video(Codec::H264, Script::gop(5).repeat(100)));
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("cam", &["fake:cam"]).unwrap();
+    let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
+    dated(&mut sub, 3).await;
+    assert_eq!(fake.runs(), 1);
+    assert_eq!(hub.restart("cam"), Some(1), "one source, restarted");
+    dated(&mut sub, 20).await;
+    assert!(fake.runs() >= 2, "a new run began after the restart, without a new subscriber");
+    assert_eq!(stream.snapshot().consumers.len(), 1, "the viewer kept its place across the restart");
+}
+
+#[test]
+fn restart_of_an_unknown_stream_is_none_and_an_alias_alone_restarts_nothing() {
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("base", Script::video(Codec::H264, Script::gop(5)));
+    let hub = hub_with(factory, limits());
+    assert_eq!(hub.restart("missing"), None);
+    hub.upsert("base", &["fake:base"]).unwrap();
+    let relay = hub.upsert("relay", &["stream:base?video"]).unwrap();
+    assert_eq!(hub.restart("relay"), Some(0), "an alias is not a source of its own to restart");
+    drop(relay);
+}
+
 #[test]
 fn the_hub_lists_every_scheme_it_can_build_sorted() {
     let factory = Arc::new(FakeFactory::default());

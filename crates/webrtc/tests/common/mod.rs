@@ -20,6 +20,7 @@ use str0m::media::MediaKind as RtcKind;
 mod client;
 mod mic_client;
 pub mod paths;
+pub mod pulled;
 pub mod turn_server;
 pub mod turn_wire;
 

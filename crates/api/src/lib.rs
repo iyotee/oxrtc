@@ -29,6 +29,7 @@ pub mod config;
 mod config_file;
 mod config_patch;
 mod control;
+mod control_v1;
 mod cors;
 mod counted;
 mod cross_site;
@@ -150,6 +151,8 @@ pub struct ApiState {
     sessions: Arc<session::Sessions>,
     /// The limit on failed logins (D58).
     logins: Arc<session::Logins>,
+    /// The rate of `restart` and `kick` per address (F21C1).
+    kicks: Arc<control_v1::rate::Kicks>,
     /// The prefix every route is served under (`api.base_path`, D62); empty
     /// for none.
     base_path: Arc<str>,
@@ -209,6 +212,7 @@ impl ApiState {
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
+            kicks: Arc::new(control_v1::rate::Kicks::new()),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
         }
