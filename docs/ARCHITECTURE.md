@@ -1013,6 +1013,20 @@ changes) for a blocking reload or a part asked early.
 | `hls/part.rs` | `Part` (complete) and `OpenPart` (being written): each frame's bytes with whether they are the lead track's, so that a segment reads whole or one track alone (`Part::of`, DASH), and where its media ends (the container's sample ends in fMP4) |
 | `hls/playlist.rs` | the text: go2rtc's master playlist, the media playlist (`TARGETDURATION` the longest segment rounded up, `PROGRAM-DATE-TIME` per segment, `MAP` per init segment (each segment's own, `init.mp4?i=`), `DISCONTINUITY` after a new track list and `DISCONTINUITY-SEQUENCE` once one has left the window, Low-Latency's `SERVER-CONTROL`, `PART-INF`, `PART` and `PRELOAD-HINT`), the dynamic MPD with its segment timeline (an adaptation set for the picture and one for the sound, each read alone: `track=video`, `track=audio`), its segments by start time (`$Time$`: FFmpeg reads `$Number$` as an index, D47); `rfc3339` |
 
+## RTSPtoWeb's API (`crates/api/src/rtsptoweb/`, HASSHM1, D125)
+
+`mod.rs` holds the settings (`api.rtsp_to_web`, `rtsp_to_web_max`, `rtsp_to_web_idle_s`; `ApiState::with_rtsp_to_web`) and the state the router
+carries; `routes.rs` the handlers, merged into the router's quick and slow groups (so the API's body and
+time limits, its cross-site rule and its authentication cover them) only while the key is on; `forms.rs` the
+readers of ids, JSON stream and channel definitions and the base64 offer (bounded, fuzzed by
+`rtsptoweb_forms`); `answers.rs` the `{"status", "payload"}` shapes; `registry.rs` the streams the shim made.
+A registry entry is the shim's only while the hub's stream of that name still reads the source the shim set,
+so an operator's `PUT` takes a stream over and an operator's stream is never edited or removed through
+the shim. One background task sweeps the registry (every eighth of the idle time, 250 ms to 15 s) while it holds
+a stream, starting at the first `add` and ending when it empties: a stream with no consumer for
+`rtsp_to_web_idle_s` is removed from the hub. The offer goes through the `WebRtcAnswerer` of `POST /api/webrtc`;
+the shim has no WebRTC of its own and creates no stream outside the hub's `upsert`.
+
 ## The rest of go2rtc's API (`crates/api/src/control.rs`, M5 F7)
 
 The application's own routes, as go2rtc names them. `GET /api` answers the
