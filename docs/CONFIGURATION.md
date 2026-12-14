@@ -48,15 +48,69 @@ from the parser, and parses every example of this page.
   `"[ipv6]:port"` or `"localhost:port"`. An empty `listen` is refused:
   go2rtc turns that listener off, oxrtc needs all three (the transcoders
   publish into the RTSP server, a viewer's media goes through the WebRTC port).
-- **The file is read at start.** It is read again by `POST /api/restart`
-  when `api.allow_restart` lets the API restart the server; nothing watches
-  it for changes. A stream added or changed through the API lives in the
-  running server only, unless `api.allow_config_write` lets the API write the
-  file (see [API.md](API.md)).
+- **The file is read at start,** again by `POST /api/restart` (every
+  listener restarted in the same process) and again by `POST /api/reload`
+  or SIGHUP, without stopping anything a change does not touch ("Reloading"
+  below); nothing watches it for changes yet. A stream added or changed
+  through the API lives in the running server only, unless
+  `api.allow_config_write` lets the API write the file (see
+  [API.md](API.md)).
 - **Per-address limits** count an IPv4 peer by its address, a global or
   unique-local IPv6 peer by its `/64` (the viewers of one IPv6 subnet share
   one bound) and a link-local one by its own address. Loopback is counted like
   any address. A per-address limit is effective up to its listener's total.
+
+## Reloading
+
+`POST /api/reload[?check]` (`api.allow_reload`, off by default) and SIGHUP on
+Unix read the configuration file again and apply what changed, per key path,
+without stopping anything a change does not touch (go2rtc has neither: its
+"restart" is `syscall.Exec`, unsupported on Windows; MediaMTX's `applyConf`
+recreates every stream path on almost any change - a log level included,
+measured). `GET /api/reload` answers the most recent report without
+starting one; the last 16 are kept. The watcher that reloads on its own
+when the file changes (`app.watch`), and the live settings and listener
+rebinding below, are later steps of this same gap (`docs/plans/
+handoff-2026-11-15/oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL2` to
+`F22RL7`); until they land every key but `streams:` is **pending restart**
+when it changes - named in the report and in `GET /api`, never half
+applied.
+
+A report:
+
+```json
+{
+  "at": 1764600000000,
+  "trigger": "api",
+  "ok": true,
+  "elapsed_ms": 4,
+  "applied": ["streams.garden"],
+  "pending_restart": ["api.listen"],
+  "failed": [],
+  "warnings": [],
+  "sources": [{ "path": "/etc/oxrtc/oxrtc.yaml", "changed": true }]
+}
+```
+
+- `streams:` is file to file, never running to file: a name added or whose
+  sources changed is upserted (`PUT /api/streams`'s own `Hub::upsert`: the
+  same entry again changes nothing, so a stream the API already moved to
+  the file's value is untouched); a name gone from the file, that the file
+  held before, is removed; a stream the API added and the file never held
+  is never touched.
+- A component's own failure (a bad source, a limit) is named in `failed`
+  with its keys and a redacted reason; the others still commit, and the
+  failing one is tried again at the next reload, whether or not the file
+  changed again, until it succeeds.
+- A file that cannot even be read or parsed, or that would leave the API
+  with no credential, changes **nothing**: `ok` is `false`, the running
+  server goes on exactly as it was (MediaMTX exits on the same file,
+  measured; go2rtc never re-reads its file at all).
+- At most one reload runs at a time (a second while one is in flight is
+  `409`) and at most one per `app.reload_min_interval_ms` (not a real key
+  yet: `api.allow_reload`'s route throttles at a fixed 1000 ms until `app:`
+  parses, tracked in `docs/ROADMAP.md`, F22-CONFIG); a reload asked too
+  soon is `429` with `Retry-After`.
 
 ## A complete file
 
@@ -115,6 +169,7 @@ log:
 | `api.allow_config_write` | true/false | `false` | | `POST` and `PATCH /api/config` write the file (and its read answers), and `PUT`/`DELETE /api/streams` write their change into it. What the API may do (`api.allow_*`, `api.allow_unauthenticated`, `rtsp.local_auth`) and the whole `ffmpeg:` section are never changed through it |
 | `api.allow_restart` | true/false | `false` | | `POST /api/restart` answers: the file is read again and every listener restarted in the same process |
 | `api.allow_exit` | true/false | `false` | | `POST /api/exit?code=N` answers and the process ends with `N` |
+| `api.allow_reload` | true/false | `false` | | `POST /api/reload[?check]` and `GET /api/reload` answer ("Reloading" below): the configuration file is read again and applied per component, without stopping anything a change does not touch. `?check` runs everything but commits nothing |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 

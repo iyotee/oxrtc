@@ -50,6 +50,7 @@ mod playback;
 mod preload;
 mod publish;
 mod rawout;
+pub mod reload_routes;
 mod resource;
 mod routes;
 mod session;
@@ -84,6 +85,7 @@ pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
+pub use reload_routes::{DEFAULT_MIN_RELOAD_INTERVAL, REPORTS_KEPT, ReloadAsk, ReloadFailure, ReloadHandle, ReloadReport, ReloadSourceStamp};
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
@@ -152,6 +154,10 @@ pub struct ApiState {
     base_path: Arc<str>,
     /// The peers whose `X-Forwarded-For` is believed (`api.trusted_proxies`, D62).
     trusted_proxies: Arc<oxrtc_net::TrustedProxies>,
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1);
+    /// `None` for a server the binary did not wire one for (every test
+    /// harness that does not need it).
+    reloader: Option<ReloadHandle>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -208,6 +214,7 @@ impl ApiState {
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
+            reloader: None,
         }
     }
 
@@ -313,6 +320,14 @@ impl ApiState {
     /// Other bounds for HLS than [`HlsLimits::default`].
     pub fn with_hls_limits(mut self, limits: HlsLimits) -> Self {
         self.hls = Arc::new(hls::Hls::new(limits));
+        self
+    }
+
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1); the
+    /// binary builds one around its reload task's channel
+    /// ([`ReloadHandle::new`]). Without it both routes answer `501`.
+    pub fn with_reloader(mut self, reloader: ReloadHandle) -> Self {
+        self.reloader = Some(reloader);
         self
     }
 

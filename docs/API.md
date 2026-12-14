@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false},
   "log": true,
   "web_ui": true,
   "session": false
@@ -170,6 +170,45 @@ ran. `501` where the binary takes no command.
 **`api.allow_exit`**. `?code=N`, 0 to 125 (`400 Code must be in the range
 [0, 125]` otherwise). `200 OK`, then the server stops as on a signal and the
 process ends with `N`.
+
+### `POST /api/reload`
+
+**`api.allow_reload`** (`403` otherwise; `501` where the binary wired no
+reload task). `?check`: everything below runs but nothing commits. The file
+is read and validated first (the same check `POST /api/restart` makes): one
+that would leave the API unusable, or that cannot even be read or parsed,
+changes nothing and the report says so (`ok: false`). Otherwise `200
+application/json`, the report, awaited up to 30 s:
+
+```json
+{
+  "at": 1764600000000,
+  "trigger": "api",
+  "ok": true,
+  "elapsed_ms": 4,
+  "applied": ["streams.garden"],
+  "pending_restart": ["api.listen"],
+  "failed": [],
+  "warnings": [],
+  "sources": [{"path": "/etc/oxrtc/oxrtc.yaml", "changed": true}]
+}
+```
+
+`trigger` is `"api"`, `"signal"` (SIGHUP on Unix), `"watch"` or
+`"api-config"` (the last two reserved for later steps of this gap, not sent
+yet). `applied` and `pending_restart` are key paths, never a value; a path
+no component claims yet is `pending_restart` (today, everything but
+`streams.*`: see [CONFIGURATION.md](CONFIGURATION.md#reloading)). `failed`
+names the component, its keys and a redacted reason; it is retried at the
+next reload regardless. One reload at a time (`409` for a second while one
+runs) and at most one a second (`429` with `Retry-After` otherwise). go2rtc
+has no such route (its "restart" replaces the process, unsupported on
+Windows); MediaMTX's hot reload recreates every path on almost any change.
+
+### `GET /api/reload`
+
+**`api.allow_reload`**. The most recent report above, or `null` before the
+first reload ran; never starts one itself. The last 16 are kept.
 
 ### `POST /api/login`
 

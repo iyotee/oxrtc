@@ -117,6 +117,7 @@ pub(crate) async fn info(
             "config_write": allowed.config_write,
             "restart": allowed.restart && state.commands.is_some(),
             "exit": allowed.exit && state.commands.is_some(),
+            "reload": allowed.reload && state.reloader.is_some(),
         }),
     );
     out.insert("log".into(), state.logs.is_some().into());

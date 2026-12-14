@@ -27,11 +27,14 @@ pub struct Permissions {
     pub restart: bool,
     /// `api.allow_exit`: `POST /api/exit`.
     pub exit: bool,
+    /// `api.allow_reload` (`F22RL1`, D48's rule: off by default, like every
+    /// route that acts): `POST` and `GET /api/reload`.
+    pub reload: bool,
 }
 
 impl Default for Permissions {
     fn default() -> Self {
-        Self { stream_changes: true, config_read: false, config_write: false, restart: false, exit: false }
+        Self { stream_changes: true, config_read: false, config_write: false, restart: false, exit: false, reload: false }
     }
 }
 
@@ -66,8 +69,14 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 5] =
-    ["allow_stream_changes", "allow_config_read", "allow_config_write", "allow_restart", "allow_exit"];
+pub const PERMISSION_KEYS: [&str; 6] = [
+    "allow_stream_changes",
+    "allow_config_read",
+    "allow_config_write",
+    "allow_restart",
+    "allow_exit",
+    "allow_reload",
+];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
 pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
@@ -77,6 +86,7 @@ pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path:
         "allow_config_write" => &mut permissions.config_write,
         "allow_restart" => &mut permissions.restart,
         "allow_exit" => &mut permissions.exit,
+        "allow_reload" => &mut permissions.reload,
         _ => return Ok(false),
     };
     match value {
