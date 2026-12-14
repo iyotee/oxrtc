@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -25,7 +26,8 @@ sys.path.insert(0, str(BENCH))
 
 from common import binary  # noqa: E402
 
-WORK = BENCH.parent.parent / "hspr1-work"
+#: Fixtures, mezzanines and results (some hundred MB): `OXRTC_HLS_WORK`, else `hspr1-work/` beside the repository
+WORK = Path(os.environ["OXRTC_HLS_WORK"]) if os.environ.get("OXRTC_HLS_WORK") else BENCH.parent.parent / "hspr1-work"
 MEDIA = WORK / "media"
 MEZZ = WORK / "mezz"
 KEY = bytes(range(16))
@@ -50,9 +52,9 @@ AUDIO = {
 }
 
 
-def ffmpeg(*args: str, timeout: float = 600.0) -> None:
+def ffmpeg(*args: str, timeout: float = 600.0, cwd: Path | None = None) -> None:
     argv = [binary("ffmpeg") or "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *args]
-    done = subprocess.run(argv, capture_output=True, timeout=timeout)  # noqa: S603
+    done = subprocess.run(argv, capture_output=True, timeout=timeout, cwd=cwd)  # noqa: S603
     if done.returncode:
         raise RuntimeError("ffmpeg failed: " + done.stderr.decode("utf-8", "replace")[-600:])
 
@@ -90,12 +92,13 @@ def hls(src: Path, out: Path, *, seg: int = 2, kind: str = "ts", name: str = "in
         args += ["-hls_playlist_type", "vod"]
     if kind == "fmp4":
         args += ["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", f"{prefix}_init.mp4",
-                 "-hls_segment_filename", str(out / (f"{prefix}.mp4" if single else f"{prefix}_%03d.m4s"))]
+                 "-hls_segment_filename", f"{prefix}.mp4" if single else f"{prefix}_%03d.m4s"]
     else:
-        args += ["-hls_segment_filename", str(out / (f"{prefix}.ts" if single else f"{prefix}_%03d.ts"))]
+        args += ["-hls_segment_filename", f"{prefix}.ts" if single else f"{prefix}_%03d.ts"]
     if flags:
         args += ["-hls_flags", "+".join(flags)]
-    ffmpeg(*args, str(out / name))
+    # FFmpeg writes the fMP4 init segment relative to its working folder, not to the playlist's: run it in `out`
+    ffmpeg(*args, name, cwd=out)
     return out / name
 
 
