@@ -3,22 +3,49 @@
 oxrtc reads one YAML file, named on the command line:
 
     oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
-    oxrtc                           # no flag: oxrtc.yaml, else go2rtc.yaml, of the working directory
+    oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
-    oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
+    oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+
+On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
+console, in a process group of its own, and writes no log (`oxrtc service` is the way
+to run it for good). The daemon inherits the parent's handles, so a script that
+reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
+(`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
-keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
-key by key, anything else, lists included, replaced by the later one) and read
-as one document; the first file is the one `/api/config` and the streams routes
-read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
+sets the stream named `cam.1`, which a bare `streams.cam.1` could not spell (it
+would read as the two keys `cam` and `1`). The pieces are merged in order the way
+`PATCH /api/config` merges (maps key by key, anything else, lists included,
+replaced by the later one) and read as one document; the first file is the one
+`/api/config` and the streams routes read and write. `--check` (MediaMTX's
+`--validate-conf`, which is accepted as
 well) reads the file as a start would - a key that is wrong names itself and
 never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
-and no `-c` with neither default file present, exit 2.
+and no `-c` with no file found by the search below, exit 2.
+
+With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
+is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
+first `oxrtc.yaml` that exists in the working directory, beside the executable
+(a service or a double click has no useful working directory), then on Linux in
+`/usr/local/etc`, `/usr/etc` and `/etc/oxrtc` (MediaMTX's three places, in its order), else
+`go2rtc.yaml` of the working directory, so that a go2rtc directory runs
+unchanged. Nothing found is exit 2 and the message lists every place looked in
+(MediaMTX runs on its defaults then; oxrtc cannot, its API needs a credential).
+Any `-c` replaces the search and `OXRTC_CONFIG` both.
+
+A `-c` that names a file which does not exist is a warning (`config: source 2
+(/etc/x.yaml) does not exist, skipped`) and the file is skipped, as go2rtc skips
+it: a container started from `-c api.token=...` has no file. When nothing at all
+was read - every source is a missing file - the first missing path is the error,
+since a start from no configuration would only complain of a credential. A file
+that exists and does not parse is an error that says which source it is
+(`source 2 (/etc/x.yaml): ...`), never the value of a key.
 
 The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
 as far as its keys are listed here, and go2rtc, which ignores keys it does not
@@ -115,6 +142,7 @@ log:
 | `api.allow_config_write` | true/false | `false` | | `POST` and `PATCH /api/config` write the file (and its read answers), and `PUT`/`DELETE /api/streams` write their change into it. What the API may do (`api.allow_*`, `api.allow_unauthenticated`, `rtsp.local_auth`) and the whole `ffmpeg:` section are never changed through it |
 | `api.allow_restart` | true/false | `false` | | `POST /api/restart` answers: the file is read again and every listener restarted in the same process |
 | `api.allow_exit` | true/false | `false` | | `POST /api/exit?code=N` answers and the process ends with `N` |
+| `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 
@@ -186,6 +214,7 @@ rtsp:
 | `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
+| `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
 | `webrtc.queue_max_mib` | MiB | `8` | 1 to 4096 | the queue of a live consumer: a WebRTC viewer, a still, a preload, an RTSP reader that says `queue=live`, a video transcode's own read. One budget for all of them |
 | `webrtc.queue_max_seconds` | seconds | `2` | 1 to 3600 | its age bound; past either bound the consumer resumes at a keyframe |
 | `webrtc.lip_sync` | true/false | `true` | | `true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as "show it as soon as it is decoded"; the sound then trails it by its own buffer |
@@ -416,15 +445,71 @@ sources:
   max_listeners: 16
 ```
 
+## `vendors:` - a cloud vendor's API base URL
+
+The *only* place a cloud vendor driver (Ring, Wyze, Xiaomi, Ivideon,
+Flussonic...) reads an override of its built-in API host from (C-ENDPOINT,
+D89): never a source's own URL fragment, so that a stored account's token can
+never be sent to a host an API caller named on the fly by giving a source a
+different host than the file's. go2rtc 1.9.15 and MediaMTX 1.21.3 have no
+such section: each vendor's host is a constant in the code
+(`pkg/ring/api.go`'s `ringUrl`...). Most installations never set this; it
+exists for a vendor's own staging host, and for the fake cloud this build's
+tests run against.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `vendors.<name>.base_url` | string | — | an `http://` or `https://` URL with a host, at most 2048 bytes, no whitespace | overrides the built-in API host the driver named `<name>` (`ring`, `wyze`, `xiaomi`...) uses, for every request it makes. Unset: the driver's own default. A value that is not such a URL stops the start (it is never quoted in the error) |
+
+```yaml
+vendors:
+  ring:
+    base_url: https://ring.fixture.test   # a test fixture, never the real cloud
+```
+
+A vendor driver also keeps the credentials it rotates (an OAuth refresh token, a
+session value) under a top-level section of its own, written by the server
+itself when `api.allow_config_write` is on (`ring:`, `nest:`, `yandex:`,
+`wyze:`, `xiaomi:`; D89): `<section>.<key>: "<value>"`, every other line of the
+file kept, comments included. Those sections are accepted silently at start
+(they are not unknown keys) and are never read back through `/api/config` by
+a vendor name an API caller chose; with `api.allow_config_write` off, or no
+file, the value lives in memory until the next restart. The values are
+plaintext, as go2rtc keeps them: restrict the file's permissions.
+
 ## `log:`
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` | the level written to standard output, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log` |
+| `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (`disabled`, `warning` and `none` too) | the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log`, and what passes the level is all it holds, as go2rtc's ring |
+| `log.<module>` | string | none | a level, as `log.level`; the module is one of the table below | one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's. At most 64 entries, a name of 1 to 32 of `a-z0-9_`. A name that is not a module is said in the log with the table (`log.apii is not a module: api, app, ...`) and ignored; a level that is not one is said, and `log.level` applies to that module. The dependencies that flood at debug (the WebRTC stack, the HTTP stack) stay capped at `info` whatever their module's level. Applied with the rest of the file at every start, and again at a restart |
+
+The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/src/logging/modules.rs` (a crate that logs is named there, a test holds it):
+
+| Module | What logs under it |
+|---|---|
+| `api` | the HTTP API, the web interface, WHEP, `/api/ws`, the control routes |
+| `app` | the binary itself: start, stop, the file, the supervisor |
+| `streams` | the core: sources, the relay, the hub, retries |
+| `rtsp` | the RTSP server and client, and the `retina` library's own lines |
+| `webrtc` | the WebRTC server and its `str0m` stack |
+| `ffmpeg` | the FFmpeg processes oxrtc starts |
+| `hls`, `mp4`, `mjpeg` | those outputs of the API, split from `api` as go2rtc has them (`oxrtc_api::hls`, `oxrtc_api::mp4` and `fmp4`, `oxrtc_api::mjpeg`) |
+| `http` | the HTTP client that reads `http://` sources |
+| `net` | the UDP and multicast listeners |
+| `rawfmt` | the raw byte formats read and written |
+| `record` | recording |
+| `rest` | the HTTPS client the vendor cloud sources send their REST calls through |
+| `diag` | the span profiler (F21) |
+| `rtmp` | RTMP |
+| `onvif` | WS-Discovery and the ONVIF device client |
+| `tplink` | the Tapo and Vigi session layer |
 
 ```yaml
 log:
-  level: debug
+  level: warn
+  hls: debug      # the HLS output's debug lines, besides the warnings
+  rtsp: trace
 ```
 
 ## Not read: go2rtc's other keys
@@ -439,5 +524,5 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `log.<module>`, `log.format`, `log.output` | one level for the whole server, standard output only |
+| `log.format`, `log.output`, `log.time` | not read yet: standard output, one text format |
 | `preload:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |

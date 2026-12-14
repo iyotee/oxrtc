@@ -29,6 +29,7 @@ pub mod config;
 mod config_file;
 mod config_patch;
 mod control;
+mod control_v1;
 mod cors;
 mod counted;
 mod cross_site;
@@ -48,6 +49,7 @@ mod mp4;
 pub mod origins;
 mod playback;
 mod preload;
+mod profiling;
 mod publish;
 mod rawout;
 mod resource;
@@ -58,6 +60,7 @@ mod snapshot;
 mod streams;
 mod tls_io;
 mod tls_sniff;
+mod token_store;
 mod unread;
 mod web;
 pub mod ws;
@@ -89,6 +92,7 @@ pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
+pub use token_store::FileTokenStore;
 pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
 
@@ -147,6 +151,8 @@ pub struct ApiState {
     sessions: Arc<session::Sessions>,
     /// The limit on failed logins (D58).
     logins: Arc<session::Logins>,
+    /// The rate of `restart` and `kick` per address (F21C1).
+    kicks: Arc<control_v1::rate::Kicks>,
     /// The prefix every route is served under (`api.base_path`, D62); empty
     /// for none.
     base_path: Arc<str>,
@@ -206,9 +212,19 @@ impl ApiState {
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
+            kicks: Arc::new(control_v1::rate::Kicks::new()),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
         }
+    }
+
+    /// The token store of this server's configuration file (D89): what a
+    /// vendor driver keeps its rotated credentials in. It writes only when
+    /// the server runs from a file and `api.allow_config_write` allows it
+    /// (set the facts and the permissions first), and under the same lock as
+    /// the API's own writes to that file.
+    pub fn token_store(&self) -> FileTokenStore {
+        FileTokenStore::sharing(self.facts.config_path.clone(), self.permissions.config_write, self.config_lock.clone())
     }
 
     /// Serves every route under `base_path` (`api.base_path`: `/rtc`, as

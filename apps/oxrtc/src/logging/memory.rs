@@ -5,22 +5,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oxrtc_api::{LogEvent, LogRing};
-use tracing::{Event, Level, Subscriber};
+use oxrtc_logsink::line::level_name;
+use tracing::{Event, Subscriber};
 use tracing_log::NormalizeEvent;
 use tracing_subscriber::layer::{Context, Layer};
 
-use crate::logging::{Fields, named};
-
-/// go2rtc's level name in its JSON lines.
-pub fn level_name(level: Level) -> &'static str {
-    match level {
-        Level::TRACE => "trace",
-        Level::DEBUG => "debug",
-        Level::INFO => "info",
-        Level::WARN => "warn",
-        Level::ERROR => "error",
-    }
-}
+use super::{Fields, named};
 
 /// The layer that keeps the lines.
 #[derive(Debug, Clone)]

@@ -1589,6 +1589,7 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-ffmpeg",
  "oxrtc-http-client",
+ "oxrtc-logsink",
  "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rtsp-client",
@@ -1620,6 +1621,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "oxrtc-core",
+ "oxrtc-diag",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -1674,6 +1676,18 @@ dependencies = [
  "oxrtc-core",
  "proptest",
  "retina",
+]
+
+[[package]]
+name = "oxrtc-diag"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1742,6 +1756,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-logsink"
+version = "0.3.0"
+dependencies = [
+ "proptest",
+ "tracing-core",
+]
+
+[[package]]
 name = "oxrtc-mp4"
 version = "0.3.0"
 dependencies = [
@@ -1786,6 +1808,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-client"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "http",
+ "http-auth",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-net",
+ "proptest",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
@@ -1822,6 +1864,27 @@ dependencies = [
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1904,6 +1967,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-tplink",
  "proptest",
  "sha2 0.10.9",
  "thiserror 2.0.21",
@@ -1922,6 +1986,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "proptest",
+ "serde_json",
  "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",

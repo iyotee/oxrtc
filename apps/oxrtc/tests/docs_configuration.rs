@@ -114,6 +114,13 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
             sections.insert(literal.clone());
         }
         for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
+            // Any module's name is a key of `log:` (`log.<module>`, one row
+            // for them all): only the keys that are not a module count.
+            if section == "log"
+                && parse(&format!("log:\n  {literal}: info\n")).unwrap().0.log.modules.contains_key(&literal)
+            {
+                continue;
+            }
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -144,12 +151,17 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if !parsed.ffmpeg.templates.contains_key(&literal) {
             keys.insert(format!("ffmpeg.{literal}"));
         }
+        // `vendors.<name>:` is a map of its own, keyed by an arbitrary vendor
+        // name (never matched against a literal): probed under a fixed name.
+        if warnings(&format!("vendors:\n  x:\n    {literal}:\n")).is_empty() {
+            keys.insert(format!("vendors.<name>.{literal}"));
+        }
     }
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template.
-const ANY_NAME: [&str; 3] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>"];
+/// The rows that stand for any name: a stream, a template, a module.
+const ANY_NAME: [&str; 4] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -171,7 +183,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 10, "{sections:?}");
+    assert_eq!(sections.len(), 11, "{sections:?}");
 }
 
 #[test]
@@ -242,6 +254,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.ice_servers[].credential", None),
         ("webrtc.max_sessions", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS)),
         ("webrtc.max_sessions_per_ip", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP)),
+        ("webrtc.max_pull_sessions", s(&oxrtc_core::DEFAULT_MAX_PULL_SESSIONS)),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
         ("webrtc.queue_max_seconds", s(&limits.live_queue.max_age.as_secs())),
         ("webrtc.lip_sync", s(&webrtc.lip_sync)),

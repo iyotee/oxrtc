@@ -162,10 +162,10 @@ it; reopened on the first request).
 |---|---|---|---|---|
 | YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md) | M5 to M7, key by key |
 | `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | no | M7 |
-| Several `-c` files and inline overrides | yes | no | no | M7 |
+| Several `-c` files and inline overrides | yes | no | partial: several `-c` (files, `{...}` inline, `key.sub=value`, a quoted segment for a dotted stream name) merged in order (D63), `OXRTC_CONFIG`, the default search of MediaMTX's places plus beside the executable, a missing file skipped with a warning (D110) - `${ENV}` defaults, provenance per key and the real-path comparison with go2rtc over the twelve merge cases are not done yet | F22LD1 |
 | JSON schema for editors | yes | no | no | M7 |
 | Reload without dropping readers | through the API | yes (file watched) | through the API (`PUT /api/streams`) | M7 (file watched) |
-| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | one level, go2rtc's format | M7 |
+| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | levels per module (`log.<module>`, applied live), go2rtc's format; formats and sinks: F22LG2 to F22LG6 | M7 |
 | Authentication: users, per-action and per-path permissions, by address | one user for the API, one for RTSP | yes (internal, hashed passwords, HTTP, JWT) | one user or token for the API, one for RTSP; **never open by default, loopback included** | M7 (R7) |
 | Recording to disk (fMP4, MPEG-TS), retention | no (`stream.mp4?duration=`) | yes | no | M7 |
 | Playback of recordings (list, get) | no | yes | no | M7 |

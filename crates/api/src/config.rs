@@ -14,6 +14,7 @@ mod check;
 mod edge;
 mod hls;
 mod layers;
+mod log_section;
 mod origins;
 mod output_memory;
 mod permissions;
@@ -22,12 +23,14 @@ mod rtsp_client;
 mod sources;
 mod talk;
 mod transports;
+mod vendors;
 mod yaml;
 
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
+pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
@@ -35,6 +38,7 @@ pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use transports::{RtspTransport, RtspTransports};
+pub use vendors::{VENDOR_SECTIONS, VendorConfig, VendorsSection};
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -112,6 +116,9 @@ pub struct Config {
     pub talk: TalkSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
+    /// (C-ENDPOINT).
+    pub vendors: VendorsSection,
     /// `log:`.
     pub log: LogSection,
 }
@@ -320,6 +327,11 @@ pub struct WebRtcSection {
     /// `webrtc.max_sessions_per_ip` (oxrtc only): WebRTC sessions requested
     /// from one address at once; `None` is the server's default.
     pub max_sessions_per_ip: Option<usize>,
+    /// `webrtc.max_pull_sessions` (oxrtc only): WebRTC sessions this server
+    /// opens as a client at once, from every pulled source together (a WHEP
+    /// or a vendor camera read over WebRTC); `None` is the engine's default
+    /// (16).
+    pub max_pull_sessions: Option<usize>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -359,6 +371,7 @@ impl Default for WebRtcSection {
             ice_servers: Vec::new(),
             max_sessions: None,
             max_sessions_per_ip: None,
+            max_pull_sessions: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -405,19 +418,6 @@ pub struct FfmpegSection {
     pub h265_to_h264: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
-}
-
-/// `log:`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogSection {
-    /// `trace`, `debug`, `info`, `warn`, `error`.
-    pub level: String,
-}
-
-impl Default for LogSection {
-    fn default() -> Self {
-        Self { level: DEFAULT_LOG_LEVEL.to_owned() }
-    }
 }
 
 fn secret(value: &Option<String>) -> Option<&'static str> {
@@ -496,6 +496,7 @@ impl fmt::Debug for Config {
             .field("hls", &self.hls)
             .field("talk", &self.talk)
             .field("sources", &self.sources)
+            .field("vendors", &self.vendors)
             .field("log", &self.log)
             .finish()
     }

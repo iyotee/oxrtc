@@ -3,24 +3,14 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
-use oxrtc_net::host_interfaces;
-
 use super::*;
+use crate::test_support::{live_interface, skip};
 
 /// Every live test here multicasts on the same group and port 3702 of the same
 /// interface, so a fixture started by one test answers the probe of another
 /// (a spoofed-answer test would then see the other test's device). The live
 /// tests take this lock in turn instead of running side by side.
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// This programme's LAN courtesy (`PLAN-F18-ONVIF.md` section 0): every live
-/// test is pinned to one of this machine's Hyper-V interfaces, never to the
-/// owner's LAN.
-fn hyperv_interface() -> Option<Ipv4Addr> {
-    let known = [Ipv4Addr::new(172, 18, 160, 1), Ipv4Addr::new(172, 26, 112, 1)];
-    let table = host_interfaces().ok()?;
-    known.into_iter().find(|ip| table.iter().any(|e| e.ip == IpAddr::V4(*ip) && e.up))
-}
 
 /// A `ProbeMatches` envelope, built the same way `message_tests.rs` does
 /// (this crate has no XML writer of its own beyond [`message::build_probe`]:
@@ -77,10 +67,7 @@ async fn run_rogue_responder(interface: Ipv4Addr) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_probe_finds_a_fixture_device_on_the_hyperv_interface() {
     let _live = LIVE.lock().await;
-    let Some(interface) = hyperv_interface() else {
-        eprintln!("skip: no Hyper-V interface (172.18.160.1 or 172.26.112.1) is up on this host");
-        return;
-    };
+    let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let responder = tokio::spawn(run_fixture_responder(
         interface,
         "urn:uuid:fixture-cam",
@@ -105,10 +92,7 @@ async fn a_probe_finds_a_fixture_device_on_the_hyperv_interface() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_with_the_wrong_relates_to_is_ignored() {
     let _live = LIVE.lock().await;
-    let Some(interface) = hyperv_interface() else {
-        eprintln!("skip: no Hyper-V interface is up on this host");
-        return;
-    };
+    let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let rogue = tokio::spawn(run_rogue_responder(interface));
     tokio::time::sleep(Duration::from_millis(100)).await;
 
@@ -138,10 +122,7 @@ async fn probing_from_an_address_not_on_this_host_fails_with_no_interface() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_fixture_devices_are_both_found() {
     let _live = LIVE.lock().await;
-    let Some(interface) = hyperv_interface() else {
-        eprintln!("skip: no Hyper-V interface is up on this host");
-        return;
-    };
+    let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let a = tokio::spawn(run_fixture_responder(interface, "urn:uuid:cam-a", "http://198.51.100.1/onvif"));
     let b = tokio::spawn(run_fixture_responder(interface, "urn:uuid:cam-b", "http://198.51.100.2/onvif"));
     tokio::time::sleep(Duration::from_millis(100)).await;

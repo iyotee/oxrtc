@@ -96,3 +96,31 @@ fn too_many_headers_is_refused() {
     wire.extend(b"Content-Length: 0\r\n\r\n");
     assert!(matches!(reader.feed(&wire), Err(PartsError::Headers(_))));
 }
+
+/// A camera's `Content-Type` names the boundary `--device-stream-boundary--`,
+/// and a delimiter is `--` before the boundary: four dashes on the wire, with a
+/// CRLF after the previous body (go2rtc's reader, which cameras are built
+/// against, requires exactly that). The reader's two-dash delimiter is found
+/// inside it, and the CRLF before it is dropped with the rest of what is not a part.
+#[test]
+fn reads_the_four_dash_delimiter_cameras_send_after_a_crlf() {
+    let mut wire = Vec::new();
+    for body in [&b"first"[..], b"second"] {
+        wire.extend_from_slice(b"\r\n----device-stream-boundary--\r\n");
+        wire.extend_from_slice(
+            format!("Content-Type: video/mp2t\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+        );
+        wire.extend_from_slice(body);
+    }
+    for chunk in [wire.len(), 1, 7] {
+        let mut reader = PartsReader::new(BOUNDARY);
+        let mut bodies = Vec::new();
+        for piece in wire.chunks(chunk) {
+            reader.feed(piece).unwrap();
+            while let Some(part) = reader.next_part() {
+                bodies.push(part.body);
+            }
+        }
+        assert_eq!(bodies, [b"first".to_vec(), b"second".to_vec()], "chunk {chunk}");
+    }
+}

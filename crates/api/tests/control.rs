@@ -34,7 +34,14 @@ fn with_file(tag: &str, permissions: Permissions) -> (Api, PathBuf) {
 }
 
 fn allow_all() -> Permissions {
-    Permissions { stream_changes: true, config_read: true, config_write: true, restart: true, exit: true }
+    Permissions {
+        stream_changes: true,
+        config_read: true,
+        config_write: true,
+        restart: true,
+        exit: true,
+        allow_kick: true,
+    }
 }
 
 async fn body(api: &Api, method: Method, uri: &str, body: &[u8]) -> Reply {

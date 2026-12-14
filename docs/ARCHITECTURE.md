@@ -98,6 +98,27 @@ is to write the segments this crate names ("Recording" is to follow).
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
 
+`crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
+`crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
+bounded HTTPS client their REST calls go through (`GET`/`POST`/`PUT` with a
+JSON, form or raw body; certificate verification always on; one deadline over
+the head and the whole body; a 1 MiB body cap; a per-client limit on requests in
+flight; same-origin redirects keep `Authorization` and cookies, another origin
+gets neither; a jar of 64 cookies of 4 KiB scoped by host, path and `Secure`).
+It depends on `crates/net` and on no protocol crate, so a vendor crate that
+uses it still depends on the core and the helpers alone. Its counterpart in the
+core is `token_store.rs` (the `TokenStore` trait: a vendor's rotated token,
+by namespace and key, no I/O); the binary's implementation is
+`crates/api/src/token_store.rs` (`FileTokenStore`, written through the
+configuration file's own patch code when `api.allow_config_write` allows). No
+vendor crate uses either yet (cld2 and cld5 are the first).
+
+`crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
+encoder: a `tracing` layer, a bounded table and three renderers, with no
+socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
+only; the span sites (`prof_span!`) live in the core and the protocol crates,
+which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
+
 `crates/tplink` (`oxrtc-tplink`, F28 tpl1) is a ninth: the Tapo and Vigi
 session layer (Digest, the Key-Exchange header's AES-128-CBC key and IV, a
 bounded multipart-with-headers reader for the device's parts), on `oxrtc-core`
@@ -105,6 +126,21 @@ and `oxrtc-net` alone, no dependency on MPEG-TS or the ingest registry. It is
 not yet an ingress crate: tpl2 registers `tapo://` and `vigi://` as
 `SourceFactory`s over an incremental MPEG-TS demuxer (C-TS) and wires it into
 the shape above ("Tapo and Vigi" below).
+
+`crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
+no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
+only): the bounded one-line builder every sink shares (`line`: a control
+character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
+sixteen fields at most) and the bounded, lossy queue to a writer thread
+(`queue`). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
+is THE module table (the names `log.<module>` takes, and the targets each
+one owns: `oxrtc_api::hls` is `hls`, `oxrtc_api::mp4` and `fmp4` are `mp4`,
+`oxrtc_api::mjpeg` is `mjpeg`, the rest of `oxrtc_api` is `api`; a test fails
+when a workspace crate that depends on `tracing` has no module), `filter.rs`
+holds the levels and the one tracing layer that applies them to every sink at
+once (so the console, the file and the `GET /api/log` ring see what passes and
+nothing else), swapped whole through a reload handle by `LogHandle::apply` while
+the server runs, and `layer.rs` reads an event into a line.
 
 ## The core (`crates/core`)
 
@@ -463,6 +499,40 @@ drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
 
+**ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
+in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
+services: `SoapTransport` reuses one connection per device, sends one
+envelope at a time (`http.rs`), and bounds a device the way a hostile peer
+is bounded elsewhere in oxrtc rather than a well-behaved one that merely
+failed - a connect is given `CONNECT_TIMEOUT` (5 s), a whole exchange
+`TOTAL_TIMEOUT` (15 s: go2rtc's `pkg/onvif/client.go` sets its `http.Client`
+timeout to `time.Second * 5000`, which lets a stalling device hold a source
+for 83 minutes), an answer is read only up to `MAX_BODY_BYTES` (1 MiB), and
+at most `MAX_IN_FLIGHT` (4) callers are admitted per device at a time, a
+later one told the device is busy rather than queued without bound. Exactly
+one redirect is ever followed: a same-host upgrade from `http` to `https`;
+a redirect to another host, or a second redirect of any kind, is refused as
+a hostile answer, not retried. `Reply` carries the status, the
+`WWW-Authenticate` challenges and the body of an answer whatever its status
+(`SoapTransport::send`; `post` is the thin wrapper that maps a status to a
+`SourceError`). `httpauth.rs` is the HTTP layer of the authentication ladder:
+`HttpAuth` answers a `401` with HTTP Digest (MD5, SHA-256) or Basic through
+`http-auth` (Digest preferred when both are offered), keeps the answered
+challenge so the next request carries its `Authorization` without a `401`
+round trip, answers a stale nonce once from the new challenge, and turns a
+challenge answered and refused again into `SourceError::Auth` after exactly
+one retry; a `401` with no challenge, or with one nobody here speaks, is
+handed back for the ladder's WS-Security step. `Credentials` prints
+redacted. `xaddr.rs` is the host rule for the addresses a camera announces
+(D107). The rest of the ladder (`GetSystemDateAndTime`, WS-Security
+`PasswordDigest`, `PasswordText`) and service discovery
+(`GetServices`/`GetCapabilities`) are not in this crate yet: they need the
+typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not landed
+(`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
+protocol crate, even where the connection glue duplicates a few lines of
+theirs.
+
 ## WebRTC: the paths to a viewer
 
 `crates/webrtc` answers each offer with every path it has, and str0m's ICE
@@ -819,12 +889,16 @@ carries what it returns: WebSocket messages, or an HTTP body.
 |---|---|
 | `fmp4.rs` | `Feed` (subscribing, then the subscription's events through the muxer; cancel-safe for a socket's loop or a body's), `Wish`, `Step`; losses logged once per 10 s, named by the egress (`mse`, `mp4`) |
 | `fmp4/container.rs` | what a muxer writes into, behind its one track choice: `Mp4` (`oxrtc-mp4`, one fragment per frame), `HlsMp4` (HLS's and DASH's: `Mp4`, each sample's end told to the window) and `Ts` (`oxrtc-mpegts`, one PES per frame, the program's tables when a segment asks), each saying which tracks it takes (`supported`), built once the tracks' configuration is there, giving its MIME type and codec strings, and whether a stalled source's gaps are closed in it (`CLOSES_GAPS_OVER`: HLS's two, over 1 s) |
-| `fmp4/gaps.rs` | `Steps` (a track's step between frames, the shortest of the last eight, in the source's times) and `Gaps`: a gap of the whole source (no frame of any track) over the container's bound and three of its track's steps closed to one step, every track by the same shift, the shift told for the wall clock, opened again when a late track brings a frame from inside it; one track's gap while another goes on kept (F6P and its review, D47) |
+| `fmp4/gaps.rs` | `Steps` (a track's step between frames, the shortest of the last eight, in the source's times) and `Gaps`: a gap of the whole source (no frame of any track) over the container's bound and three of its track's steps closed to one step, every track by the same shift, the shift told for the wall clock, opened again when a late track brings a frame that goes on from its own last one from before the frame that closed it (not a distance from it); one track's gap while another goes on kept (F6P and its review, D47) |
 | `fmp4/muxer.rs` | (`MuxerOf<C>`, generic over the container) the events as an fMP4 reader takes them: the first video and audio track the wish takes, the MIME type once, `Init` per new track list of the same codecs, one fragment per frame from a keyframe (at the start, after a loss, after a refused picture), times moved so the reader's media starts at zero, the latest frame's time (what `duration` reads) |
 | `mp4.rs` | the two routes: the query to a `Wish` as go2rtc reads it (`stream_wish`: `mp4`, `mp4=flac`, `mp4=all`, the `video`/`audio` filters, the default), `duration`, `filename` to `Content-Disposition`, the head (the feed until its first fragment, with the MIME type and init segment it is written under: tracks that come again before it, a camera's parameter sets in band other than its description's, replace both) then a `RawBody` (`rawout.rs`) over its `Fragments` producer, ended by a new init segment as well as the rules below; `frame.mp4`'s init segment and first fragment with their length; `Mp4Limits`; fuzzed (`fuzzing.rs`, target `mp4_query`) |
 | `rawout.rs` | what the raw byte routes share (F14 TSOUT1): `asked` (the request to a consumer: stream, tag with class, start, address and `User-Agent`, `filename`, the server's stop), `slot` (one of the responses' bound, refusals named by kind), `filtered` (the `video` and `audio` filters narrowed to what a writer takes, a default when the query names neither: `stream.mp4`'s and the ones to come), and `RawBody<P: Producer>`: a chunked body the client pulls as fast as it reads, ended by `duration` (the media's own time, then the wall clock a second later), 75 s of silence, the server's stop, its client's going or its producer's word; no buffer beyond the piece written |
 | `aac.rs` | `GET /api/stream.aac` (go2rtc's `audio/aac`): the head waits for the AAC track (`404` naming what the stream carries when it has none, `500` for a config ADTS cannot name), then the `Adtses` producer writes each access unit behind `oxrtc_core::aac::Adts`'s header, the one the MPEG-TS writer uses; fuzzed with `rawout`'s query reader (target `mp4_query`) |
 | `slots.rs` | `Slots`: long-lived answers counted in all and per address (`/api/ws`'s sockets, MP4 responses, `stream.mjpeg`'s and `stream.aac`'s beside them under the same bound), refusals logged once per interval |
+| `control_v1/mod.rs` | the native control API's routes (`/api/v1/info`, `streams`, `streams/{name}`, `.../restart`, `.../kick`, `listeners`, `limits`, F21C1, D99), merged into the quick routes behind the same authentication and cross-site guard; every answer snake_case JSON with `Cache-Control: no-store`, every failure MediaMTX's `{"status":"error","error":...}`, redacted |
+| `control_v1/authz.rs` | the one seam every v1 route (and, later, `/v3`, `/metrics` and the profiler) asks permission through: `Action` and `allow`, today the `api.allow_*` keys, F20's to replace; `pace`, the rate of the routes that end something |
+| `control_v1/page.rs`, `rate.rs` | `Page`: `page` from 0 and `per_page` 1 to 1,000, refused by parameter name and never by value (fuzz target `control_query`); `Kicks`: 30 a second per address, 4,096 addresses |
+| `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
 feed and the response's slot: hyper drops it when a write to the client
@@ -924,7 +998,7 @@ comment kept), the parsed tree written instead when the text is not a
 block-style `streams:`. `control.rs` also answers
 `/api/log` from a `LogRing` (`crates/api/src/log_ring.rs`: the newest lines
 within 1 MiB, each event go2rtc's JSON line), which the binary fills with a
-second tracing layer beside the stdout one (`apps/oxrtc/src/log_memory.rs`),
+second tracing layer beside the stdout one (`apps/oxrtc/src/logging/memory.rs`),
 and `/api/restart` and `/api/exit`, which hand a `Command` to the binary once
 their answer's body has been written (a body that sends it when it is
 dropped). `apps/oxrtc/src/supervisor.rs` loops on it (`serve`: what stops it is the
@@ -1020,6 +1094,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/config.html`, `config.js` | the file (`GET /api/config`), read only unless `allow_config_write`; Check (`POST /api/config?check`, the place of a parser's error selected), Save, Save and restart, read again, download; a line-number gutter |
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
+| `web/publish.html`, `publish.js`, `whip.js`, `whip_parts.js` | the browser as a camera (D106): `publish.js` the sources (camera, microphone, screen, screen sound mixed with the microphone by an `AudioContext`), the device lists (`enumerateDevices`, refreshed on `devicechange`), the settings, the state and the numbers each second, the explanation of an insecure page; `whip.js` `OXWhip.WhipPublisher`: one offer after ICE gathering (2 s at most), `POST` as `application/sdp`, `Location` resolved and kept only for the endpoint's origin, `PATCH` of late candidates when `Accept-Patch` is said, `DELETE` on stop, failure and `pagehide`, redialled after 1, 2, 4, 8, 16, 30 s on a failure that is not a refusal; `whip_parts.js` the pure part (the codec order, `rejectedKinds`, the hints for each refusal, the RFC 8840 fragment, `summarise` of `getStats()`). The endpoint is fixed to this server's `api/webrtc?dst=` in `publish.js`. `web.rs` serves `publish.html` with its own `Permissions-Policy` and `media-src ... mediastream:` |
 | `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
 
 `GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
@@ -1374,6 +1449,43 @@ third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
 
+## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
+
+A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a
+WebRTC **client** engine; the core holds only its contract, with no I/O, so the
+source layer (F29 `whep`, `wsig`) and the vendor lanes (F28) code against one
+type before and without the engine (`crates/webrtc/src/client`).
+
+| File | What it holds |
+|---|---|
+| `peer.rs` | `PeerConnector::open(PeerConfig, ProducerSink, CancellationToken)` (reserves one of `webrtc.max_pull_sessions`, 16, `PeerError::Busy` naming the key past it); `PeerSession`: `offer(&[PeerMedia])`, `accept_offer(sdp)` (the answerer role), `accept_answer(sdp)`, `remote_candidate(line)`, `local_candidates()` (a bounded stream ending in `LocalCandidate::End`), `connected()`, `audio_out()` (a `Talker`), `data_channel()`, `stats()`; `PeerConfig` (ICE servers, `all`/`relay`, the three MediaMTX timeouts, UDP port range, address filters, bitrate cap); `PeerError`, whose six classes map one to one onto `SourceError` |
+| `peer_testing.rs` | feature `testing`: `FakePeer`, a scripted connector that keeps the real one's cap, SDP and candidate bounds and role rule |
+
+The engine behind it is `crates/webrtc/src/client` (`oxrtc_webrtc::WebRtcClient`,
+WP1): one session is one str0m `Rtc` in a full ICE role, **one UDP socket of its
+own** (never the server's shared one; any free port or one of
+`webrtc.pull_udp_ports`) and one task that owns both; the handle a driver holds
+only sends that task messages, and dropping it cancels the task, which closes the
+socket (the place in `webrtc.max_pull_sessions` is given back at once, by the
+handle).
+
+| File | What it holds |
+|---|---|
+| `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
+| `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
+| `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each) |
+| `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media), the handshake deadline, the first picture's keyframe request every second until it starts |
+| `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
+| `frames.rs`, `params.rs` | from str0m's access units to the stream's frames: the track list is announced when every negotiated line has delivered (video: a keyframe with its parameter sets) or 2 s after the first has; one timeline; video starts at a keyframe and waits for the next after a break; what waits for the list is bounded (256 frames, 8 MiB) |
+| `session.rs` | the `PeerSession` handle |
+
+The roles of DTLS follow str0m: an offering session is the DTLS client (the
+answerer's `a=setup:passive`), an answering one answers an `actpass` offer
+`passive` (the peer is the client). Not here yet: STUN and TURN, the address
+filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
+sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
+picture (WP2).
+
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
 Every source so far is something oxrtc dials. A client that dials oxrtc and
@@ -1524,7 +1636,7 @@ this crate opens a stream, a socket or a request from one.
 
 ## Tapo and Vigi (`crates/tplink`, F28 tpl1)
 
-A library, not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
+A library (plus its fake camera), not yet a registered scheme (tpl2 wires `tapo://` and `vigi://`
 into `apps/oxrtc`). One raw TCP connection per session (`oxrtc_net::connect`;
 no hyper, the wire is one request-response pair at a time), written and read
 by hand:
@@ -1540,14 +1652,20 @@ by hand:
 | `request` | The JSON session request this crate sends (`preview`/`channels`/`resolutions`), and the `session_id` read back without a JSON parser |
 | `session` | Dials, authenticates (Digest, `www-authenticate`'s `encrypt_type` choosing MD5 or SHA-256), derives the key/IV from the `Key-Exchange` header, and lets a caller open the preview stream and read decrypted parts |
 | `fuzzing` | The harness of `multipart` and `aes_cbc` for `fuzz/fuzz_targets/tapo_stream.rs` and its proptest twin |
+| `fake` | A Tapo/Vigi camera in Rust (feature `fake`, and this crate's own tests; never in a server build): Digest (the challenge with `opaque` and `encrypt_type`, the answer checked from the RFC), the `Key-Exchange` header, the client's JSON part, and the parts of a canned MPEG-TS encrypted under the exchange's key, in Go's four-dash multipart framing; it can refuse, go unprovisioned (`username="none"`), write a chosen padding byte or close after N parts |
 
-Proven against a hand-written mock of a camera's wire side
-(`session_tests.rs`: the challenge, the 200 answer, decrypted parts),
-exercising the real key/IV derivation and the real Digest exchange over a
-real `TcpListener`. Not yet proven against the Rust fake camera tpl1's own
-plan asks for (`src/fake/`, feature `fake`) or against go2rtc 1.9.15's own
-client reading it (`tests/go2rtc_oracle.rs`): neither is built yet, and
-`docs/ROADMAP.md` F28/tpl1 says so.
+Proven two ways. `session_tests.rs` plays a camera's wire side by hand over a
+real `TcpListener` (the challenge, the 200 answer, decrypted parts, the error
+classes). `tests/go2rtc_oracle.rs` runs the Rust fake camera against a client
+written for real cameras: go2rtc 1.9.15 dials `tapo://` (cloud password MD5 and
+SHA-256, `admin:<HASH>`, the unprovisioned default key, `?channel=`,
+`?subtype=`, `?deviceId=`) and `vigi://` sources on it and FFmpeg reads what
+go2rtc serves over RTSP (H.264 320x240, 30 frames decoded); then this crate's
+session reads the same fake in every form and gets the canned MPEG-TS back byte
+for byte. The oracle found nothing wrong in the session's wire; it measured
+what go2rtc does with a bad pad (D96). The only camera-side facts not proven
+against a real device are the ones no device was available for (the ROADMAP's
+"real device limit").
 
 ## Processes
 
@@ -1694,6 +1812,31 @@ that FFmpeg runs unconfined and outlives a killed oxrtc, and starts FFmpeg
 directly. A set-user-ID launcher of FFmpeg (snap's) cannot run under
 no-new-privileges: use the distribution's FFmpeg or a static build.
 
+**The hardware probe** (`crates/ffmpeg/src/hardware/`, F16 FFHW1). Which video
+encoders this machine's FFmpeg can really use is found by trying, as go2rtc
+does (`internal/ffmpeg/hardware/hardware_*.go`): one second of `testsrc2`
+through the engine's encoder to the null muxer, FFmpeg's exit code the
+verdict. `engine.rs` holds the ten engines (go2rtc's `software`, `vaapi`,
+`v4l2m2m`, `cuda`, `dxva2`, `videotoolbox`, `rkmpp`, and oxrtc's `qsv`, `amf`
+and `mf`), the three codecs (`h264`, `h265`, `mjpeg`) and the probe lines per
+platform - go2rtc's constants word for word, in its order, oxrtc's rows after -
+with the order `#hardware` with no value will try them in (cuda, then dxva2 or
+vaapi; v4l2m2m then rkmpp on ARM; videotoolbox). `run.rs` runs one probe: the
+operator's `ffmpeg.bin` through the same `Launch` as every FFmpeg (confined on
+Linux, in a job object on Windows), killed with its children at the limit (20 s;
+go2rtc waits for ever), its error output read to 8 KiB and the rest dropped so
+FFmpeg is never held on a full pipe, the reason the first four lines redacted
+and cut to 200 bytes (FFmpeg prints the cause first). `probe.rs` is
+`HardwareProbe`: at most two probes at once from a permit pool of its own (not
+`ffmpeg.max_processes`), an encoder `ffmpeg -encoders` does not list answered
+`ERROR` without starting a process, the answer kept 5 minutes (30 s when a probe
+was killed: a busy machine is not a verdict), one probe shared by every caller
+that arrives while it runs (a refresh joins it), the whole run cancelled with
+its caller. H.265 is probed and chosen like the others (go2rtc skips it in its
+automatic choice, "temporary disable probe for H265"). The probe is not
+reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
+(FFAPI1) are built on it.
+
 ## Listeners: limits and deadlines
 
 Every listener (the API, the RTSP server, the ICE-TCP listener) and the WHEP
@@ -1836,6 +1979,75 @@ Where the servers listen beyond a plain port, and who a peer really is.
   once per listener it has (plain, HTTPS, Unix), all with the same router and
   the same limits.
 
+## Profiling (`crates/diag`, `crates/core/src/prof.rs`, F21D1, D108)
+
+A hot path is marked with `oxrtc_core::prof_span!("name")`: a `tracing` span
+of the target `oxrtc_prof` (`oxrtc_core::prof::PROF_TARGET`) at TRACE, entered
+for the current scope and taking a string literal only, so a name is chosen in
+the source and no request data reaches a profile. The core has no dependency
+on `oxrtc-diag`: the macro is the whole contract, and the crate that reads the
+spans is installed by the binary.
+
+`oxrtc_diag::layer()` is a `tracing_subscriber` layer behind a per-layer
+filter (`ProfFilter`) that accepts the target `oxrtc_prof` and only while a
+capture runs. While none does, the filter answers every call site
+`Interest::never`, which `tracing` caches in the call site: a disabled
+`prof_span!` is `tracing`'s cached check (a couple of atomic loads: 4 to 9 ns
+measured in a release build, `crates/diag/tests/cost.rs`) and no call into any
+subscriber; while capturing a span costs about 1.2 µs. The cached
+answer cannot follow the flag by itself, so `capture::start` and the end of a
+capture call `tracing::callsite::rebuild_interest_cache` (twice per capture,
+never on a hot path). `filter_fn` was tried first and cannot work: it caches
+its first answer per call site for good, so a site reached once while no
+capture ran would never be recorded.
+
+A capture is `capture::start()` (a second one while the first runs is
+`Busy`) and `CaptureGuard::stop()`, which returns the merged `SpanTable` and
+the capture's duration. Each thread records into a table of its own
+(registered once, behind a mutex nobody else touches until the capture ends),
+so recording is never contended across threads; `stop` merges them. A table
+holds 4,096 distinct span paths (`MAX_PATHS`); a path past that counts in one
+`<overflow>` row, never dropped. A path is the chain of enclosing
+`oxrtc_prof` span names, root first; spans of other targets (an HTTP request
+span) never join it. A span is timed from its first enter to its last exit
+(a span entered twice at once is timed once); the time a span stays entered
+includes its children, so the table keeps that total and
+`SpanTable::rows` derives the *own* time of every path (its total less its
+direct children's totals), which is what a flame graph's width and pprof's
+`flat` mean.
+
+Three renderers read the table, all sorted so the same data is the same bytes:
+`pprof::encode` (pprof's `profile.proto`, written by hand from the published
+`.proto`, uncompressed, which `go tool pprof` reads: one sample per path,
+`value = [own busy nanoseconds, count]`, `busy` the default sample type),
+`collapsed::render` (`a;b;c N`, the input of `flamegraph.pl` and speedscope)
+and `top::render` (a plain table, heaviest own time first, total and count
+beside it). `wire` (tests and the fuzz harness only) is a reader of the wire
+format and a structural checker of a profile, written apart from the encoder.
+
+Why spans before a sampler: a sampling profiler needs signals or thread
+suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
+owner's platform, has no safe one at all; a native sampler for Linux and macOS
+behind a feature is F21D3.
+
+The span sites of F21D1 are the core's: `hub_publish` (a frame into a
+stream, `Channel::publish`) with `timeline_map` and `hub_fan_out` under it,
+`queue_push` under the fan-out (one per reader) with `queue_drop` (the frames
+dropped to make room) and `memory_make_room` (the output memory budget's
+skip of the reader furthest behind), and `subscription_deliver` (a queued item
+becoming a reader's event); and the API's outermost layer, `api_request`, named
+`api_request:<route template>` through `prof_span_of!("name", route = ...)`
+(`crates/api/src/profiling.rs`: the template the route was registered with,
+never the client's path, `<unmatched>` for no route). A name with a route is
+interned (`oxrtc_diag::intern`: at most 512 leaked strings of 128 bytes, a
+`;`, a space or a control character written `_`, the plain name past the
+bound), the one place a span name is not a source literal. A span is decided
+when it is created and recorded when it closes, so a future that lives for
+hours (a source driver's whole run) cannot carry one: the unit of the source
+driver loop is the frame it publishes. The sites in the protocol crates
+(RTSP packetize, WebRTC session poll, MP4 and HLS muxing, FFmpeg native audio)
+and the HTTP endpoints that expose a capture are F21D2.
+
 ## Concurrency
 
 Tokio multi-threaded runtime. Locks are `std::sync` and never held across an
@@ -1885,6 +2097,6 @@ architecture (`scripts/smoke_image.py`) before it pushes it to
 a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 `serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
 `oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
-a log in a file (`log_file.rs`: 10 MiB, one predecessor) since a service has no
+a log in a file (`logging/file.rs`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
