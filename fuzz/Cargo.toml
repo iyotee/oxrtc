@@ -294,6 +294,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_encoders"
+path = "fuzz_targets/ffmpeg_encoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "transport_header"
 path = "fuzz_targets/transport_header.rs"
 test = false
