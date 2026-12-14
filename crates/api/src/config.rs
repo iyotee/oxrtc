@@ -332,6 +332,11 @@ pub struct WebRtcSection {
     /// `webrtc.max_sessions_per_ip` (oxrtc only): WebRTC sessions requested
     /// from one address at once; `None` is the server's default.
     pub max_sessions_per_ip: Option<usize>,
+    /// `webrtc.max_pull_sessions` (oxrtc only): WebRTC sessions this server
+    /// opens as a client at once, from every pulled source together (a WHEP
+    /// or a vendor camera read over WebRTC); `None` is the engine's default
+    /// (16).
+    pub max_pull_sessions: Option<usize>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -371,6 +376,7 @@ impl Default for WebRtcSection {
             ice_servers: Vec::new(),
             max_sessions: None,
             max_sessions_per_ip: None,
+            max_pull_sessions: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,

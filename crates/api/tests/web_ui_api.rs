@@ -50,6 +50,7 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
         config_write: true,
         restart: true,
         exit: true,
+        allow_kick: true,
         reload: false,
     };
     let api =

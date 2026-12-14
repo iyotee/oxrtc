@@ -610,6 +610,73 @@ The same in MPEG-TS.
 A DASH session's manifest again; a reader at the live edge gets it once the
 next segment exists.
 
+## Native control API v1
+
+oxrtc's own routes under `/api/v1` (F21C1, D99), beside go2rtc's: the same
+credential, cross-site guard and 10 s deadline as the rest of the API. JSON in
+`snake_case`, `Cache-Control: no-store`. A failure is MediaMTX's own shape,
+`{"status":"error","error":"..."}` (`400` bad parameter, `403` key off, `404`
+unknown, `501` not served yet), the message redacted as every other. A list
+carries `page_count`, `item_count` and `items`; `?page=` (from 0, default 0)
+and `?per_page=` (default 100, **1 to 1,000**: where MediaMTX takes up to
+2^31-1, a larger value is refused with `400 per_page is invalid`, never cut,
+and a refusal names the parameter, never the value). A page past the end is an
+empty `items`, not an error. Streams are listed by name.
+
+### `GET /api/v1/info`
+
+`oxrtc_version`, `go2rtc_api_version`, `started` (RFC 3339), `uptime_seconds`,
+`build_target` (`<arch>-<os>`) and `features`: `webrtc`, `snapshots`,
+`playback`, `web_ui`, `log`, each whether the binary wired it in (a client asks
+before it calls a route that answers `501` without it).
+
+### `GET /api/v1/streams`
+
+Every stream as `GET /api/v1/streams/{name}` shows it, a page at a time.
+
+### `GET /api/v1/streams/{name}`
+
+`name`; `state`, MediaMTX's three (`ready`: a source delivers tracks now;
+`available`: one has and may again; `online`: the stream exists and neither
+holds); `sources` (`url` redacted, `state`, `error` redacted, `frames`,
+`bytes`, `last_frame_age_ms`); `source`, the one delivering now (`type`, its
+URL's scheme, and its `index` in `sources`; absent while none runs); `tracks`
+as MediaMTX's `tracks2` has them, flat (`kind`, `codec`, `codec_string`,
+`clock_rate`, and for video `width`, `height` and, for H.264, `profile` and
+`level` in MediaMTX's words, for sound `sample_rate` and `channels`);
+`consumers`, counted by kind (`{"webrtc": 2, "rtsp": 1}`); `inbound_bytes`,
+`outbound_bytes` and `inbound_frames_in_error` (MediaMTX's `inboundBytes`,
+`outboundBytes`, `inboundFramesInError`). `404` for a name that is no stream.
+
+### `POST /api/v1/streams/{name}/restart`
+
+**`api.allow_kick`** (default `true`). Stops the stream's running sources so
+that the next demand starts each again: a camera that rebooted is reached
+without waiting for its own stall timeout. Its readers keep their place and
+resolve against the new run's next keyframe; an alias (`stream:`) restarts
+nothing of its own. `200 {"status":"ok"}`, `404`. Neither go2rtc nor MediaMTX
+has it.
+
+### `POST /api/v1/streams/{name}/kick`
+
+**`api.allow_kick`.** Ends the stream's consumers, or those of one kind
+(`?kind=`). `501` until the sessions registry (F21O1) lands; `404` for an
+unknown stream.
+
+### `GET /api/v1/listeners`
+
+The pools of connections the API crate itself bounds: `websocket`, `mp4` (the
+`stream.mp4` and `stream.mjpeg` responses) and `hls`, each with `connections`
+(now), `limit` and `per_address_limit`. The RTSP, RTMP, SRT and WebRTC
+listeners join it when F21O1's listener contract lands.
+
+### `GET /api/v1/limits`
+
+Every bound the API and the hub enforce, `name`, `value` and, for those the
+server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
+`hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
+MediaMTX has.
+
 ## Web interface
 
 oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the

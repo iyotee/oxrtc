@@ -98,6 +98,25 @@ class Go2rtc(Server):
     def rtmp_url(self, stream: str) -> str | None:
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
 
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        return None  # `webrtc:` reads WHEP from either camera server and its own WebSocket dialect from go2rtc's
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """go2rtc's `webrtc:` source (oxrtc's too): WHEP at `/api/webrtc?src=` of a go2rtc, `/<path>/whep` of a
+        MediaMTX; the WebSocket dialect at `/api/ws?src=`."""
+        if upstream == "mediamtx":
+            return f"webrtc:http://{host}:{port}/{stream}/whep"
+        if dialect == "ws":
+            return f"webrtc:ws://{host}:{port}/api/ws?src={stream}"
+        return f"webrtc:http://{host}:{port}/api/webrtc?src={stream}"
+
+    @staticmethod
+    def source_line(url: str) -> str:
+        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` one is written as it is."""
+        return url if url.startswith("webrtc:") else f"{url}#timeout=15"
+
     def flv_url(self, stream: str) -> str | None:
         return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"
 
@@ -114,9 +133,9 @@ class Go2rtc(Server):
             return streams
         for cam in self.cameras:
             copy = self.stream(cam.index)
-            streams[copy] = [f"{cam.main_url}#timeout=15"]
+            streams[copy] = [self.source_line(cam.main_url)]
             if cam.sub_url:
-                streams[self.stream(cam.index, sub=True)] = [f"{cam.sub_url}#timeout=15"]
+                streams[self.stream(cam.index, sub=True)] = [self.source_line(cam.sub_url)]
             for want in sorted(wants - {"copy"}):
                 rate = bitrate.fragment(self.kbps(cam.index))
                 streams[self.stream(cam.index, want)] = [f"ffmpeg:{copy}#video={want}{rate}"]

@@ -234,33 +234,49 @@ fn check_says_a_good_file_is_valid_with_exit_0_and_a_bad_one_what_is_wrong_with_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(windows)]
-#[test]
-fn daemon_mode_says_it_is_not_supported_on_windows_as_go2rtc_does() {
-    let dir = temp_dir("cli-daemon");
-    let ports = Ports::free();
-    let path = dir.join("a.yaml");
-    std::fs::write(&path, text(&ports, "  a: rtsp://127.0.0.1:9/x\n")).unwrap();
-    let out = run(&["-d", "-c", path.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Daemon mode is not supported on Windows"));
-    let _ = std::fs::remove_dir_all(&dir);
+/// Ends the process `pid` that `-d` printed: the test started it, so the test ends it.
+fn end_daemon(pid: &str) {
+    if cfg!(windows) {
+        let _ = Command::new("taskkill").args(["/F", "/PID", pid]).output();
+    } else {
+        let _ = Command::new("kill").arg(pid).status();
+    }
 }
 
-#[cfg(unix)]
+/// `-d` starts a background server and prints its PID as go2rtc does, on
+/// every system this program runs on: Windows too, where go2rtc refuses
+/// (D112). The PID printed is the server's own: the API answers, and it is
+/// asked of the process that is killed afterwards.
 #[tokio::test]
 async fn daemon_mode_starts_a_background_server_and_prints_its_pid() {
     let dir = temp_dir("cli-daemon");
     let ports = Ports::free();
     let path = dir.join("a.yaml");
     std::fs::write(&path, text(&ports, "  a: rtsp://127.0.0.1:9/x\n")).unwrap();
+    // The line goes to a file, not a pipe: on Windows a child inherits every
+    // inheritable handle, so a reader of a pipe would see the end of it only
+    // when the daemon ends (D112, "Limits").
+    let said_in = dir.join("said.txt");
     let started = std::time::Instant::now();
-    let out = run(&["-d", "-c", path.to_str().unwrap()]);
-    assert!(out.status.success(), "{out:?}");
+    let status = binary()
+        .args(["-d", "-c", path.to_str().unwrap()])
+        .stdout(std::fs::File::create(&said_in).unwrap())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status:?}");
     assert!(started.elapsed() < std::time::Duration::from_secs(5), "the parent exits at once");
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    let said = std::fs::read_to_string(&said_in).unwrap();
     let pid = said.trim().strip_prefix("Running in daemon mode with PID: ").unwrap().to_owned();
+    assert!(pid.parse::<u32>().is_ok_and(|n| n > 0), "{said}");
     wait_healthy(ports.api()).await;
-    let _ = Command::new("kill").arg(&pid).status();
+    assert!(streams(ports.api()).await.get("a").is_some());
+    end_daemon(&pid);
+    // The server is gone with its process: the port stops answering.
+    let gone = std::time::Instant::now();
+    while Request::new("GET", "/api").auth(API_USER, API_PASS).try_send(ports.api()).await.is_some() {
+        assert!(gone.elapsed() < std::time::Duration::from_secs(10), "the daemon is still answering after its kill");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

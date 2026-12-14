@@ -1,8 +1,11 @@
 //! The encoder's output read by the tools people actually use: `go tool
-//! pprof` and an independent protobuf decoder. A tool that is not installed
-//! skips its test (a build machine without Go or Python is not a failure of
-//! the encoder); `OXRTC_REQUIRE_PPROF_TOOLS=1` turns the skip into a
-//! failure, which the CI job that has both sets.
+//! pprof` and an independent protobuf decoder. Both tests are `#[ignore]`d:
+//! not every build machine has Go and Python with `protobuf` (the container
+//! jobs have neither), and a test that passes without running is what the
+//! repository's skip rule forbids. The Linux job of the CI runs them with
+//! `-- --ignored` and `OXRTC_REQUIRE_PPROF_TOOLS=1`, which turns a missing
+//! tool into a failure; by hand, `cargo test -p oxrtc-diag --test
+//! pprof_readers -- --ignored`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -29,7 +32,7 @@ fn write_profile() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-fn tool_or_skip(output: std::io::Result<std::process::Output>, tool: &str) -> Option<std::process::Output> {
+fn tool_or_stop(output: std::io::Result<std::process::Output>, tool: &str) -> Option<std::process::Output> {
     match output {
         Ok(output) => Some(output),
         Err(error) => {
@@ -37,17 +40,18 @@ fn tool_or_skip(output: std::io::Result<std::process::Output>, tool: &str) -> Op
                 std::env::var_os("OXRTC_REQUIRE_PPROF_TOOLS").is_none(),
                 "{tool} is required and is not runnable: {error}"
             );
-            eprintln!("skipped: {tool} is not runnable here ({error})");
+            eprintln!("not run: {tool} is not runnable here ({error})");
             None
         }
     }
 }
 
 #[test]
+#[ignore = "needs `go`: run by the Linux job of the CI and by hand, see the module documentation"]
 fn go_tool_pprof_reads_the_profile() {
     let (_dir, path) = write_profile();
     let top = Command::new("go").args(["tool", "pprof", "-top", "-nodecount=20"]).arg(&path).output();
-    let Some(top) = tool_or_skip(top, "go tool pprof") else { return };
+    let Some(top) = tool_or_stop(top, "go tool pprof") else { return };
     let text = String::from_utf8_lossy(&top.stdout).into_owned();
     assert!(top.status.success(), "go tool pprof -top failed: {}\n{}", String::from_utf8_lossy(&top.stderr), text);
     assert!(text.contains("Type: busy"), "the default sample type is the busy time:\n{text}");
@@ -82,15 +86,20 @@ fn go_tool_pprof_reads_the_profile() {
 }
 
 #[test]
+#[ignore = "needs python with protobuf: run by the Linux job of the CI and by hand, see the module documentation"]
 fn an_independent_protobuf_decoder_agrees() {
     let (_dir, path) = write_profile();
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("decode_pprof.py");
-    let run = Command::new("python").arg("-I").arg(&script).arg(&path).output();
-    let Some(run) = tool_or_skip(run, "python with protobuf") else { return };
+    let run = ["python3", "python"]
+        .iter()
+        .map(|python| Command::new(python).arg("-I").arg(&script).arg(&path).output())
+        .find(Result::is_ok)
+        .unwrap_or_else(|| Command::new("python3").arg("-I").arg(&script).arg(&path).output());
+    let Some(run) = tool_or_stop(run, "python with protobuf") else { return };
     let text = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
     if !run.status.success() && String::from_utf8_lossy(&run.stderr).contains("No module named") {
         assert!(std::env::var_os("OXRTC_REQUIRE_PPROF_TOOLS").is_none(), "protobuf is required");
-        eprintln!("skipped: python has no protobuf module");
+        eprintln!("not run: python has no protobuf module");
         return;
     }
     assert!(run.status.success(), "the decoder refused the profile: {}", String::from_utf8_lossy(&run.stderr));

@@ -1,0 +1,342 @@
+//! From what str0m reassembled to what the stream publishes: the tracks, the
+//! dates and the keyframe rule of one pulled session.
+//!
+//! str0m hands over whole access units (Annex B for H.264 and H.265, the
+//! payload for Opus and G.711), so nothing is depacketized here; the units
+//! become the core's length-prefixed form and are dated on one timeline.
+//!
+//! - **The tracks come from the media** (D111): a pulled source's codecs are
+//!   known after the negotiation but its H.264 and H.265 parameter sets only
+//!   from its first keyframe, so the list is announced when every negotiated
+//!   line has delivered (video: a keyframe that carries its sets) or
+//!   `tracks_gather` has passed since the first line did (MediaMTX's
+//!   `whepTrackGatherTimeout`, 2 s); a line that comes later is added to the
+//!   list. What arrives for a line before the list is announced waits, in
+//!   bounds ([`MAX_WAITING_FRAMES`], [`MAX_WAITING_BYTES`]).
+//! - **Video starts at a keyframe**, and after any break in the sequence
+//!   numbers waits for the next: a consumer is never given a picture that
+//!   cannot be decoded. [`Pushed::keyframe_wanted`] says when to ask for one.
+//! - **One timeline**: each line's RTP time counts from its first packet,
+//!   placed by the wall clock at which that packet arrived, so sound and
+//!   picture keep the gap between them until the sender reports align them
+//!   (WP2).
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use oxrtc_core::frame::annex_b_to_avcc;
+use oxrtc_core::{Codec, CodecParams, Frame, MediaKind, ProducerSink, TrackInfo};
+use str0m::format::Codec as RtcCodec;
+use str0m::media::Mid;
+
+use super::codecs::track_codec;
+use super::params::parameter_sets;
+
+/// Media lines a session follows; a peer that negotiates more is refused at
+/// the SDP (see `offer.rs`), this is the bound of the table itself.
+pub(crate) const MAX_LINES: usize = 8;
+/// Frames kept while the track list waits for the other lines.
+pub(crate) const MAX_WAITING_FRAMES: usize = 256;
+/// Bytes kept while the track list waits.
+pub(crate) const MAX_WAITING_BYTES: usize = 8 << 20;
+
+/// What str0m delivered, without str0m's types, so that this module is tested
+/// without a connection.
+pub(crate) struct Incoming<'a> {
+    pub(crate) mid: Mid,
+    pub(crate) codec: RtcCodec,
+    pub(crate) clock_rate: u32,
+    pub(crate) channels: u16,
+    /// The RTP time of the unit, extended.
+    pub(crate) time: u64,
+    /// When its first packet arrived.
+    pub(crate) at: Instant,
+    /// Whether the unit follows the previous one without a gap.
+    pub(crate) contiguous: bool,
+    pub(crate) keyframe: bool,
+    pub(crate) data: &'a [u8],
+}
+
+/// What [`Publisher::push`] did, for the caller's own bookkeeping.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pushed {
+    /// The picture cannot go on without a keyframe: ask the peer for one.
+    pub(crate) keyframe_wanted: bool,
+}
+
+/// Counters of what was published.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Published {
+    pub(crate) frames: u64,
+    pub(crate) bytes: u64,
+    /// Units dropped: not a track, before a keyframe, after a break, past a bound.
+    pub(crate) dropped: u64,
+    /// Units the sink refused.
+    pub(crate) refused: u64,
+}
+
+struct Line {
+    mid: Mid,
+    codec: Codec,
+    kind: MediaKind,
+    clock_rate: u32,
+    channels: u16,
+    params: Option<CodecParams>,
+    /// The first unit's RTP time and where it sits on the timeline.
+    origin: (u64, i64),
+    need_keyframe: bool,
+    /// Its index in the announced list.
+    index: Option<u8>,
+}
+
+/// What a line made of a unit.
+struct Gate {
+    /// The unit is not published (a picture that cannot be started from).
+    skip: bool,
+    keyframe_wanted: bool,
+}
+
+impl Line {
+    /// The keyframe rule of a video line; sound always passes.
+    fn gate(&mut self, unit: &Incoming<'_>) -> Gate {
+        let mut gate = Gate { skip: false, keyframe_wanted: false };
+        if self.kind != MediaKind::Video {
+            return gate;
+        }
+        if !unit.contiguous && !self.need_keyframe {
+            self.need_keyframe = true;
+            gate.keyframe_wanted = true;
+        }
+        if self.need_keyframe && !unit.keyframe {
+            return Gate { skip: true, keyframe_wanted: true };
+        }
+        if unit.keyframe {
+            if self.params.is_none() {
+                self.params = parameter_sets(self.codec, unit.data);
+            }
+            if self.params.is_none() {
+                // A keyframe with no sets cannot start a track.
+                return Gate { skip: true, keyframe_wanted: true };
+            }
+            self.need_keyframe = false;
+        }
+        gate
+    }
+
+    /// The date of a unit of RTP time `time` on the session's timeline.
+    fn pts(&self, time: u64) -> i64 {
+        let (first, offset) = self.origin;
+        (time.wrapping_sub(first) as i64).saturating_add(offset)
+    }
+}
+
+struct Waiting {
+    mid: Mid,
+    pts: i64,
+    keyframe: bool,
+    data: Bytes,
+}
+
+/// The publishing end of one pulled session.
+pub(crate) struct Publisher {
+    sink: ProducerSink,
+    lines: Vec<Line>,
+    announced: Vec<Mid>,
+    /// Lines the negotiation made that carry media this session follows.
+    expected: usize,
+    gather: Duration,
+    first_ready: Option<Instant>,
+    t0: Option<Instant>,
+    waiting: VecDeque<Waiting>,
+    waiting_bytes: usize,
+    stats: Published,
+}
+
+impl Publisher {
+    pub(crate) fn new(sink: ProducerSink, gather: Duration) -> Self {
+        Self {
+            sink,
+            lines: Vec::new(),
+            announced: Vec::new(),
+            expected: 0,
+            gather,
+            first_ready: None,
+            t0: None,
+            waiting: VecDeque::new(),
+            waiting_bytes: 0,
+            stats: Published::default(),
+        }
+    }
+
+    /// The negotiation made `n` media lines this session follows.
+    pub(crate) fn expect(&mut self, n: usize) {
+        self.expected = n.min(MAX_LINES);
+    }
+
+    pub(crate) fn stats(&self) -> Published {
+        self.stats
+    }
+
+    /// When the track list must be announced with what has come, if lines are
+    /// still missing.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        match (&self.first_ready, self.announced.is_empty()) {
+            (Some(first), true) => Some(*first + self.gather),
+            _ => None,
+        }
+    }
+
+    /// Whether the video line `mid` has yet to deliver a keyframe it can
+    /// start from (it has delivered nothing at all, or is waiting after a
+    /// break).
+    pub(crate) fn video_waiting(&self, mid: Mid) -> bool {
+        self.lines.iter().find(|l| l.mid == mid).is_none_or(|l| l.need_keyframe)
+    }
+
+    /// Announces the track list if its time has come (a line is late).
+    pub(crate) fn tick(&mut self, now: Instant) {
+        if self.deadline().is_some_and(|at| now >= at) {
+            self.announce();
+        }
+    }
+
+    /// Takes one unit from the peer.
+    pub(crate) fn push(&mut self, unit: &Incoming<'_>, now: Instant) -> Pushed {
+        let Some((codec, kind)) = track_codec(unit.codec) else {
+            self.stats.dropped += 1;
+            return Pushed::default();
+        };
+        let Some(line) = self.line(unit, codec, kind) else {
+            self.stats.dropped += 1;
+            return Pushed::default();
+        };
+        let gate = line.gate(unit);
+        let (mid, index, ready, pts) = (line.mid, line.index, line.params.is_some(), line.pts(unit.time));
+        let pushed = Pushed { keyframe_wanted: gate.keyframe_wanted };
+        if gate.skip {
+            self.stats.dropped += 1;
+            return pushed;
+        }
+        let data = if kind == MediaKind::Video {
+            match annex_b_to_avcc(unit.data) {
+                Ok(data) => data,
+                Err(_) => {
+                    self.stats.refused += 1;
+                    return pushed;
+                }
+            }
+        } else {
+            Bytes::copy_from_slice(unit.data)
+        };
+        let waiting = Waiting { mid, pts, keyframe: unit.keyframe || kind == MediaKind::Audio, data };
+        if ready && self.first_ready.is_none() {
+            self.first_ready = Some(now);
+        }
+        if index.is_some() && self.waiting.is_empty() {
+            self.send(waiting);
+        } else if ready {
+            self.hold(waiting);
+            self.maybe_announce(now);
+        } else {
+            self.stats.dropped += 1;
+        }
+        pushed
+    }
+
+    /// The line of `unit`, made when it is the first of its mid.
+    fn line(&mut self, unit: &Incoming<'_>, codec: Codec, kind: MediaKind) -> Option<&mut Line> {
+        if let Some(at) = self.lines.iter().position(|l| l.mid == unit.mid) {
+            return self.lines.get_mut(at).filter(|l| l.codec == codec);
+        }
+        if self.lines.len() >= MAX_LINES {
+            return None;
+        }
+        let t0 = *self.t0.get_or_insert(unit.at);
+        let ticks = unit.at.saturating_duration_since(t0).as_micros() * u128::from(unit.clock_rate) / 1_000_000;
+        self.lines.push(Line {
+            mid: unit.mid,
+            codec,
+            kind,
+            clock_rate: unit.clock_rate,
+            channels: unit.channels,
+            params: (kind == MediaKind::Audio).then_some(CodecParams::None),
+            origin: (unit.time, i64::try_from(ticks).unwrap_or(0)),
+            need_keyframe: kind == MediaKind::Video,
+            index: None,
+        });
+        self.lines.last_mut()
+    }
+
+    fn hold(&mut self, unit: Waiting) {
+        if self.waiting.len() >= MAX_WAITING_FRAMES || self.waiting_bytes + unit.data.len() > MAX_WAITING_BYTES {
+            self.stats.dropped += 1;
+            return;
+        }
+        self.waiting_bytes += unit.data.len();
+        self.waiting.push_back(unit);
+    }
+
+    fn maybe_announce(&mut self, now: Instant) {
+        let ready = self.lines.iter().filter(|l| l.params.is_some()).count();
+        let all = self.expected > 0 && ready >= self.expected;
+        let late = self.first_ready.is_some_and(|first| now >= first + self.gather);
+        if self.announced.is_empty() && (all || late) || !self.announced.is_empty() && self.new_line_ready() {
+            self.announce();
+        }
+    }
+
+    fn new_line_ready(&self) -> bool {
+        self.lines.iter().any(|l| l.params.is_some() && l.index.is_none())
+    }
+
+    /// Announces every line that is ready, in the order they became so (a
+    /// line already announced keeps its index), then sends what waited.
+    fn announce(&mut self) {
+        for line in self.lines.iter().filter(|l| l.params.is_some()) {
+            if !self.announced.contains(&line.mid) {
+                self.announced.push(line.mid);
+            }
+        }
+        let mut list = Vec::new();
+        for (index, mid) in self.announced.iter().enumerate() {
+            let Some(line) = self.lines.iter_mut().find(|l| l.mid == *mid) else { continue };
+            let Some(params) = line.params.clone() else { continue };
+            line.index = u8::try_from(index).ok();
+            let mut info = if line.kind == MediaKind::Video {
+                TrackInfo::video(line.codec)
+            } else {
+                TrackInfo::audio(line.codec, line.clock_rate, line.channels)
+            };
+            info.clock_rate = line.clock_rate;
+            list.push(info.with_params(params));
+        }
+        if list.is_empty() || self.sink.set_tracks(list).is_err() {
+            self.stats.refused += 1;
+            return;
+        }
+        while let Some(unit) = self.waiting.pop_front() {
+            self.waiting_bytes = self.waiting_bytes.saturating_sub(unit.data.len());
+            self.send(unit);
+        }
+    }
+
+    fn send(&mut self, unit: Waiting) {
+        let Some(index) = self.lines.iter().find(|l| l.mid == unit.mid).and_then(|l| l.index) else {
+            self.stats.dropped += 1;
+            return;
+        };
+        let size = unit.data.len() as u64;
+        match self.sink.publish(Frame::new(index, unit.pts, unit.keyframe, unit.data)) {
+            Ok(()) => {
+                self.stats.frames += 1;
+                self.stats.bytes += size;
+            }
+            Err(_) => self.stats.refused += 1,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "frames_tests.rs"]
+mod tests;
