@@ -188,22 +188,36 @@ struct Seen {
     frames: u64,
     last_advance: Option<Instant>,
     longest_stall: Duration,
+    /// What FFmpeg said on its error output (a reader that never gets a frame says why).
+    said: String,
 }
 
 impl Reader {
     fn start(tools: &Tools, url: &str) -> Self {
         let mut child = Command::new(&tools.ffmpeg)
-            .args(["-hide_banner", "-loglevel", "error", "-nostats", "-rtsp_transport", "tcp", "-i", url])
+            .args(["-hide_banner", "-loglevel", "warning", "-nostats", "-rtsp_transport", "tcp", "-i", url])
             .args(["-map", "0:v:0", "-c", "copy", "-f", "null", "-"])
             .args(["-progress", "pipe:1", "-stats_period", "0.2"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
         let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
         let seen = Arc::new(Mutex::new(Seen::default()));
+        let said = seen.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut seen = said.lock().unwrap();
+                if seen.said.len() < 4096 {
+                    seen.said.push_str(&line);
+                    seen.said.push('\n');
+                }
+            }
+        });
         let sink = seen.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
@@ -234,10 +248,22 @@ impl Reader {
     }
 
     async fn advances(&self, what: &str) {
+        self.advances_within(what, Duration::from_secs(8)).await;
+    }
+
+    /// The first frames of a cold camera wait for the camera's first
+    /// keyframe, and a CI runner takes longer than a developer's machine to
+    /// start FFmpeg twice (the camera's and the reader's): a longer deadline
+    /// there, the short one once everything flows.
+    async fn advances_within(&self, what: &str, within: Duration) {
         let before = self.frames();
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + within;
         while self.frames() < before + 10 {
-            assert!(Instant::now() < deadline, "{what}: the reader stopped at frame {before}");
+            assert!(
+                Instant::now() < deadline,
+                "{what}: the reader stopped at frame {before}; FFmpeg said: {}",
+                self.seen.lock().unwrap().said
+            );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
@@ -258,8 +284,8 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
     let rtsp = |name: &str| format!("rtsp://127.0.0.1:{}/{name}", run.ports.rtsp);
     let one = Reader::start(&tools, &rtsp("cam1"));
     let two = Reader::start(&tools, &rtsp("cam2"));
-    one.advances("cam1 before any reload").await;
-    two.advances("cam2 before any reload").await;
+    one.advances_within("cam1 before any reload", Duration::from_secs(60)).await;
+    two.advances_within("cam2 before any reload", Duration::from_secs(60)).await;
 
     // (1) the log level, (2) a stream added, (3) another stream's source
     // changed, (4) a stream removed, (5) a source that no driver takes,
