@@ -36,6 +36,7 @@ oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
+oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
@@ -474,6 +475,13 @@ bench = false
 [[bin]]
 name = "audio_adpcm"
 path = "fuzz_targets/audio_adpcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slate_text"
+path = "fuzz_targets/slate_text.rs"
 test = false
 doc = false
 bench = false

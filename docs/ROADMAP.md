@@ -483,7 +483,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F24A3 Make the switch invisible in both directions. The slate's last frame finishes (MediaMTX measured gap 0.04 s) and live frames continue the timeline
   - [ ] F24A4 Core extras. hold: Hub::set_gap keeps Slot::acquire guards (bounded 512) so the source stays connected with no reader, while the generator runs only with a reader
   - [ ] F24A5 Real-path interplay with the binary: stream: aliases and the loopback RTSP relay read the slate
-  - [ ] F24G1 New crate crates/slate (oxrtc-slate: depends on core, audio and mp4 only, no network, no FFmpeg)
+  - [ ] F24G1 New crate crates/slate (oxrtc-slate: depends on core, audio and mp4 only, no network, no FFmpeg) - PARTLY DONE 2026-12-14 (D135): the crate, `template.rs`, `font.rs`, `canvas.rs`, `audio.rs` (G.711, L8, L16, L24, G.722, Opus, AAC-LC 1-7 channels) with FFmpeg 8.0.1 proof and the `slate_text` fuzz target; NOT yet: the `GapRun`/`GapMaker` adapters (the core contract of F24A1 is not on origin/main), the table test over `Codec::ALL` in the maker, MPEG audio/AC-3/E-AC-3/FLAC/G.726 silence
   - [ ] F24G2 H.264 slate. sps.rs reads the camera's SPS with oxrtc_core::bits::BitReader
   - [ ] F24G3 Dynamic text. GapRun::update redraws the elapsed-time line each second and cause changes as P pictures carrying only changed macroblocks as intra I_PCM
   - [ ] F24G4 Motion JPEG slate. jpeg.rs: baseline JPEG encoder (4:2:0, annex K.3 tables already in oxrtc_core::jpeg, DC-only flat blocks, full text blocks), size from the …
