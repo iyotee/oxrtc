@@ -5105,8 +5105,12 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   counted in the total of the listener alone. RTSP: a listed peer writes the
   PROXY protocol, version 1 or 2, within 5 s; the client it names takes the
   per-address slot and is the address the log, the listing and
-  `rtsp.local_auth` see; a listed peer that sends none or a bad one is
-  closed, and a peer that is not listed is never read for one (the same
+  `rtsp.local_auth` see; a listed peer that sends none is served as itself (as
+  MediaMTX 1.21.3, whose go-proxyproto policy is USE: measured with
+  `rtspTrustedProxies: [127.0.0.1]` and a plain ffprobe from 127.0.0.1, which
+  was answered `404`; the first cut of this item closed it, which would have
+  broken openIVR's own readers beside a local nginx), one that sends a bad one
+  or nothing within 5 s is closed, and a peer that is not listed is never read for one (the same
   bytes are no RTSP request).
 
 **Not done**: TLS on the WebRTC listener's TCP port (ICE-TCP is DTLS-SRTP
@@ -8796,6 +8800,38 @@ L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
 
+
+## D141 - The `paths:` sections: MediaMTX's keys read with MediaMTX's rules, and where oxrtc says no or says it differently (N-PATHS-REGEX, PF1, 2026-12-14)
+
+Measured on MediaMTX 1.21.3 (`--validate-conf` on 226 files, `scripts/paths_files.py`, verdicts kept in
+`apps/oxrtc/tests/data/paths_files/expected.tsv`; `apps/oxrtc/tests/paths_files.rs` holds oxrtc's parser to each) and on
+go2rtc 1.9.15 (which has no path section: a stream is a name and its sources, nothing else).
+
+- **What is read.** Every key of MediaMTX's `Path` struct (119 in `config/paths_keys.rs`, including oxrtc's four:
+  `sources`, `allowCaptureInHost`, `captureHosts`, `maxDynamic`), with MediaMTX's defaults and its deprecated keys
+  accepted with its warnings. Of the 226 files, oxrtc and MediaMTX give the same verdict on 220 (112 refused, 114
+  accepted) and the same rule, in MediaMTX's words, wherever the rule is one of `path.go`'s; the other files are the
+  twenty rows of `DIFFERENCES` in the test, each with its reason, and a listed difference that stops differing fails the
+  test.
+- **Unknown keys** are refused with the closest key named (`maxReader` - did you mean `maxReaders`?), as MediaMTX
+  refuses them (`json: unknown field`), and does better: it names the fix. A misspelt `sourceOnDemand` that silently
+  did nothing would keep a camera pulled all day, so a path section refuses where the rest of the file only warns.
+- **Errors never hold a value.** MediaMTX echoes the offending value (`'rtsp://user:pass@host' is not a valid URL`),
+  a password included, in the message it prints. oxrtc names the key and the rule. This is the cause of the
+  fourteen differences of words in the test; a fuzz target (`paths_config`) reads every text again with a mark after
+  every value and fails on a refusal that carries it.
+- **`<redacted>` is refused as a value** of a passphrase, a bearer token, or a URL's credential. MediaMTX refuses it
+  only as a user name or password (`credential-redacted`) and stores it elsewhere, so a configuration read back from its
+  API (which prints secrets as that word) and written again replaces the secret with the word. oxrtc refuses it
+  wherever a secret goes. Four differences of verdict in the test.
+- **A size of 2^63 bytes or more is refused.** MediaMTX reads `99999999999T` into a wrapped 64-bit size.
+- **A missing `alwaysAvailableFile` is not found by the parser.** MediaMTX opens the file while validating; the parser
+  reads no disk, so a bad file is refused when the path is built (PF2), still at load.
+- **Booleans** are `yes/no/on/off/true/false` in any case, as MediaMTX reads them (YAML 1.1 words, which the YAML
+  reader gives as strings and the parser converts); `y`, `1` and a quoted word are refused as MediaMTX refuses them.
+- **Nothing is served yet.** The sections are read and checked; PF2 makes them meet `streams:`. Until then a
+  `paths:` section changes nothing a client sees, and `docs/PATHS.md` says so.
+
 ## D139 - What a user's password is kept as: the forms a `pass:` takes, the bounds on a hash, and a gate on the hashing work (F20A2, 2026-12-14)
 
 `crates/auth` (`oxrtc-auth`) holds the engine of authentication v2 (F20); this is its credential layer: `Secret`, read
@@ -8853,6 +8889,7 @@ What oxrtc does, and why it is the same or better:
 - **Not here.** No secret is zeroed on drop (a plain password is held in memory as long as its user is: `zeroize` would
   be one more crate for a secret the process holds in many other places); the users, permissions and patterns, the
   `auth:` section and the `Authorizer` come with F20A3, the failure table and the cache of verified passwords with F20A4.
+
 
 ## D97 - ONVIF's XML and SOAP foundation is a shared helper crate, never reimplemented per protocol (2026-12-08)
 
@@ -8950,3 +8987,50 @@ passwords that leaves the cache empty, and the fuzz target `wsse_token`.
 Changes if: the owner answers question 1 differently, or a later step finds
 a real camera's SOAP body this parser cannot read within its bounds (its
 fixtures are grown, the bounds are not loosened).
+
+## D142 - The init segment of an HLS source: what is read, what is carried, and what is ignored (HSFM1, 2026-12-14)
+
+`crates/hls-media` (`oxrtc-hls-media`) reads the init segment of CMAF and fragmented MP4 HLS
+(`Init::parse`) into tracks of the core. The choices, and what they rest on:
+
+1. **A codec oxrtc does not carry is a track, not an error.** `av01`, `vp09`, `vp08`, `ac-3`, `ec-3`,
+   `mp4v`, `.mp3`/`mp3 ` and `mp4a` with an MP3 object type, Dolby Vision, Motion JPEG, PCM and the
+   subtitle entries come back as `Entry::Unsupported` with the sample entry type and a reason, beside
+   the tracks that are carried; an entry of a codec oxrtc does take whose configuration cannot be read
+   (an `avcC` of version 2, an Opus with six channels) is the same, with `Why::Malformed`. One bad track
+   never hides the video next to it. The table (`unsupported.rs`) is the one place a later codec lane
+   moves an entry out of (AV1, VP9 and AC-3 are already core codecs; the MP4 writer does not carry them
+   yet, so reading them would give nothing to write).
+2. **Only the first sample entry of a track is read** (`stsd` with several entries is rare, and a
+   fragment names its entry by `sample_description_index`; the engine will only see index 1 until a
+   stream proves otherwise).
+3. **The edit list is reported, not applied.** `InitTrack::edit` says how long a track starts empty and
+   where in the media it starts; oxrtc dates a frame by `tfdt` and the sample's own offsets and leaves
+   the priming edit of an AAC track to the decoder, as an MSE player fed the same segments does with
+   `tfdt`. Decided here because it is the safe default (a shifted audio track is an A/V offset a
+   viewer hears; an unshifted one is at most the 1024 priming samples, 21 ms at 48 kHz); HSFM3's media
+   clock may change it with the measurement of the A/V offset in hand.
+4. **Audio is timed at its sample rate** (the sample entry's, else the configuration's), not at
+   `mdhd`'s timescale: the core's AAC clock is the sample rate, and HSFM2 converts from the timescale
+   with an exact multiply-divide. Video is at the core's 90 kHz.
+5. **Limits**: an init segment 4 MiB, 8 tracks, 16 levels of boxes (the QuickTime `wave` nesting an
+   `esds` can hide in), parameter sets 4096 bytes, 64 edit-list entries, 32 `pssh` systems and
+   compatible brands; each has a test that hits it. Nothing is echoed: the errors name a box and a rule.
+6. **Protection is read and kept** (`sinf`: original format, scheme, `tenc` defaults with the pattern
+   and the constant IV) and the `pssh` system ids are listed, for HSFM6 to decrypt or to refuse by name.
+
+What go2rtc 1.9.15 and MediaMTX 1.21.3 do: go2rtc has no fMP4 reader on its HLS side (its reader hands
+every segment to the MPEG-TS probe, PLAN-N-HLS-SRC; not re-measured here), so there is no init segment
+to compare. MediaMTX's HLS client (gohlslib) is not in the reference clones, so its init reading is
+not measured here: HSPR1 measures what it accepts against the same corpus. What was measured is
+FFmpeg 8.0.1 and `ffprobe` on six encodes (H.264 with and without B-frames and a high profile, H.265
+as `hvc1` and `hev1`, AAC-LC mono and stereo at 44.1 and 48 kHz, Opus mono and stereo, audio only) and
+the `init.mp4` of three FFmpeg HLS fMP4 playlists: width, height, sample rate, channels, codec and
+timescale equal `ffprobe -show_streams`; the SPS, PPS and VPS equal the ones FFmpeg's own `*_mp4toannexb`
+filter extracts; the AAC configuration equals the ADTS header FFmpeg writes. oxrtc's own writer's init
+segments read back to the `TrackInfo` they were made from (H.264, H.265 as `hvc1` and `hev1`, AAC,
+Opus).
+
+Changes if: HSPR1 shows MediaMTX or a packager reading an entry this table refuses (an HE-AAC with
+a program config element, an `hvc1` whose `hvcC` has no arrays and whose sets travel only in band), or
+HSFM3's clock measurement shows the edit list must be applied.

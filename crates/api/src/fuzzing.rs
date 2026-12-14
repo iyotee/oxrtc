@@ -24,6 +24,10 @@ pub use rtsptoweb_harness::rtsptoweb_request;
 mod origins_harness;
 pub use origins_harness::origins;
 
+#[path = "fuzzing_paths.rs"]
+mod paths_harness;
+pub use paths_harness::paths_config;
+
 #[path = "fuzzing_reload.rs"]
 mod reload_harness;
 pub use reload_harness::reload_plan;

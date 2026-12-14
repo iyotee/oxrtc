@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hls_src.origin import Origin, Rule, digest_ok, parse_range  # noqa: E402
+from hls_src.origin import Origin, Rule, client_hello, digest_ok, parse_range  # noqa: E402
 from hls_src.replay import Replay, Vod  # noqa: E402
 
 VOD = """#EXTM3U
@@ -181,6 +181,30 @@ class OriginTest(unittest.TestCase):
         self.assertEqual(self.origin.log[-1]["alpn"], "http/1.1")
         self.assertEqual(urlsplit(self.origin.url).scheme, "https")
 
+    def test_client_hello_names_alpn_and_server(self):
+        context = ssl.create_default_context()
+        context.set_alpn_protocols(["h2", "http/1.1"])
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        wrapped = context.wrap_bio(incoming, outgoing, server_hostname="origin.test")
+        with self.assertRaises(ssl.SSLWantReadError):
+            wrapped.do_handshake()
+        self.assertEqual(client_hello(outgoing.read()), {"alpn_offered": ["h2", "http/1.1"], "sni": "origin.test"})
+        self.assertEqual(client_hello(b"GET / HTTP/1.1\r\n"), {"alpn_offered": [], "sni": None})
+        self.assertEqual(client_hello(b"\x16\x03\x01"), {"alpn_offered": [], "sni": None})
+
+    def test_a_failed_handshake_is_logged_with_its_alpn(self):
+        self.start(tls=True)
+        context = ssl.create_default_context()  # the origin's certificate is self-signed: this client refuses it
+        context.set_alpn_protocols(["h2", "http/1.1"])
+        with self.assertRaises((ssl.SSLError, OSError)):
+            http.client.HTTPSConnection("127.0.0.1", self.origin.port, context=context, timeout=5).request("GET", "/a.ts")
+        entry = self.origin.wait_for(1)[0]
+        self.assertEqual((entry["method"], entry["alpn_offered"]), ("TLS", ["h2", "http/1.1"]))
+
+    def test_alias_answers_as_another_path(self):
+        self.start(aliases={"/stream": "/p.m3u8"})
+        self.assertEqual(get(self.origin.url + "/stream?id=1")[2][:7], b"#EXTM3U")
+
     def test_path_cannot_leave_the_root(self):
         self.start()
         conn = http.client.HTTPConnection("127.0.0.1", self.origin.port, timeout=5)
@@ -231,6 +255,11 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("#EXT-X-MEDIA-SEQUENCE:2", restart.playlist("v.m3u8", 5.9))
         loop = self.replay(window=2, on_end="loop")
         self.assertIn("#EXT-X-MEDIA-SEQUENCE:0", loop.playlist("v.m3u8", 10.5))
+
+    def test_limit_ends_the_origin(self):
+        r = self.replay(window=2, limit=3, on_end="endlist")
+        self.assertEqual([ln for ln in r.playlist("v.m3u8", 100.0).splitlines() if ln.endswith(".m4s")], ["s1.m4s", "s2.m4s"])
+        self.assertIn("ENDLIST", r.playlist("v.m3u8", 100.0))
 
     def test_freeze_repeats_one_playlist(self):
         r = self.replay(window=2, freeze=(2.0, 100.0))

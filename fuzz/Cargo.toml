@@ -25,6 +25,7 @@ oxrtc-diag = { path = "../crates/diag", features = ["fuzzing"] }
 oxrtc-flv = { path = "../crates/flv", features = ["fuzzing"] }
 oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-hass = { path = "../crates/hass", features = ["fuzzing"] }
+oxrtc-hls-media = { path = "../crates/hls-media", features = ["fuzzing"] }
 oxrtc-logsink = { path = "../crates/logsink", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
@@ -255,6 +256,13 @@ bench = false
 [[bin]]
 name = "log_line"
 path = "fuzz_targets/log_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "paths_config"
+path = "fuzz_targets/paths_config.rs"
 test = false
 doc = false
 bench = false
@@ -535,6 +543,13 @@ bench = false
 [[bin]]
 name = "wsse_token"
 path = "fuzz_targets/wsse_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cmaf_init"
+path = "fuzz_targets/cmaf_init.rs"
 test = false
 doc = false
 bench = false

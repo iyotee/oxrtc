@@ -29,6 +29,7 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import ssl
 import sys
 import threading
@@ -83,6 +84,7 @@ class Origin:
     rules: list[Rule] = field(default_factory=list)
     replays: dict[str, object] = field(default_factory=dict)
     upstream: str | None = None
+    aliases: dict[str, str] = field(default_factory=dict)  # a path answered as another (a playlist URL without .m3u8)
     types: str = "right"  # right | wrong (every file octet-stream) | none (no Content-Type at all)
     gzip_playlists: bool = True
     keepalive: bool = True
@@ -103,15 +105,34 @@ class Origin:
 
     def start(self) -> "Origin":
         origin = self
+        if self.tls:
+            self._context = _tls_context(self.alpn)
 
         class Handler(_Handler):
             owner = origin
 
-        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        class Server(ThreadingHTTPServer):
+            def get_request(self):  # noqa: ANN202 - a TLS handshake that fails is still a client that came
+                conn, addr = super().get_request()
+                if origin.tls:
+                    try:
+                        conn.settimeout(2)
+                        peek = conn.recv(2048, socket.MSG_PEEK)
+                        conn.settimeout(None)
+                        hello = client_hello(peek)
+                        conn = origin._context.wrap_socket(conn, server_side=True, do_handshake_on_connect=False)
+                        origin.record({"t": round(origin.age(), 4), "method": "TLS", "path": "", "query": "", "status": 0, "bytes": 0,
+                                       "client": addr[1], "headers": {}, **hello})
+                    except OSError:
+                        pass
+                return conn, addr
+
+            def handle_error(self, request, client_address) -> None:  # noqa: ANN001 - a refused handshake is a result, not a crash
+                pass
+
+        self._server = Server((self.host, self.port), Handler)
         self._server.daemon_threads = True
         self._server.request_queue_size = 128
-        if self.tls:
-            self._server.socket = _tls_context(self.alpn).wrap_socket(self._server.socket, server_side=True)
         self.port = self._server.server_address[1]
         self._t0 = time.monotonic()
         threading.Thread(target=self._server.serve_forever, daemon=True, name="origin").start()
@@ -126,6 +147,14 @@ class Origin:
     @property
     def url(self) -> str:
         return f"{'https' if self.tls else 'http'}://{self.host}:{self.port}"
+
+    def restart_clock(self) -> None:
+        """Age zero is now and the log is empty: the cell's clock starts when its reader connects."""
+        with self._lock:
+            self._t0 = time.monotonic()
+            self.log.clear()
+            for rule in self.rules:
+                rule.hits = 0
 
     def age(self) -> float:
         return time.monotonic() - self._t0
@@ -159,6 +188,34 @@ class Origin:
         value = hashlib.md5(os.urandom(16)).hexdigest()  # noqa: S324 - a challenge, not a secret
         self._nonces.add(value)
         return value
+
+
+def client_hello(data: bytes) -> dict:
+    """The server name and the ALPN protocols a TLS ClientHello offers (what a handshake that fails still tells)."""
+    out: dict = {"alpn_offered": [], "sni": None}
+    try:
+        if data[0] != 22 or data[5] != 1:
+            return out
+        at = 5 + 4 + 2 + 32  # record header, handshake header, version, random
+        at += 1 + data[at]  # session id
+        at += 2 + int.from_bytes(data[at:at + 2], "big")  # cipher suites
+        at += 1 + data[at]  # compression methods
+        end = at + 2 + int.from_bytes(data[at:at + 2], "big")
+        at += 2
+        while at + 4 <= min(end, len(data)):
+            kind, size = int.from_bytes(data[at:at + 2], "big"), int.from_bytes(data[at + 2:at + 4], "big")
+            body = data[at + 4:at + 4 + size]
+            if kind == 16:  # application_layer_protocol_negotiation
+                pos = 2
+                while pos < len(body):
+                    out["alpn_offered"].append(body[pos + 1:pos + 1 + body[pos]].decode("ascii", "replace"))
+                    pos += 1 + body[pos]
+            elif kind == 0 and len(body) > 5:
+                out["sni"] = body[5:5 + int.from_bytes(body[3:5], "big")].decode("ascii", "replace")
+            at += 4 + size
+    except IndexError:
+        pass
+    return out
 
 
 def _tls_context(alpn: tuple[str, ...]) -> ssl.SSLContext:
@@ -253,7 +310,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve(self, head: bool) -> None:
         owner, parts = self.owner, urlsplit(self.path)
-        path = parts.path
+        path = owner.aliases.get(parts.path, parts.path)
         try:
             rule = owner.rule_for(path)
             if rule and rule.delay:
