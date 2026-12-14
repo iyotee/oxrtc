@@ -98,6 +98,12 @@ is to write the segments this crate names ("Recording" is to follow).
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
 has no socket and no protocol knowledge ("Recording" below).
 
+`crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
+encoder: a `tracing` layer, a bounded table and three renderers, with no
+socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
+only; the span sites (`prof_span!`) live in the core and the protocol crates,
+which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
+
 `crates/tplink` (`oxrtc-tplink`, F28 tpl1) is a ninth: the Tapo and Vigi
 session layer (Digest, the Key-Exchange header's AES-128-CBC key and IV, a
 bounded multipart-with-headers reader for the device's parts), on `oxrtc-core`
@@ -1054,6 +1060,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/config.html`, `config.js` | the file (`GET /api/config`), read only unless `allow_config_write`; Check (`POST /api/config?check`, the place of a parser's error selected), Save, Save and restart, read again, download; a line-number gutter |
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
+| `web/publish.html`, `publish.js`, `whip.js`, `whip_parts.js` | the browser as a camera (D106): `publish.js` the sources (camera, microphone, screen, screen sound mixed with the microphone by an `AudioContext`), the device lists (`enumerateDevices`, refreshed on `devicechange`), the settings, the state and the numbers each second, the explanation of an insecure page; `whip.js` `OXWhip.WhipPublisher`: one offer after ICE gathering (2 s at most), `POST` as `application/sdp`, `Location` resolved and kept only for the endpoint's origin, `PATCH` of late candidates when `Accept-Patch` is said, `DELETE` on stop, failure and `pagehide`, redialled after 1, 2, 4, 8, 16, 30 s on a failure that is not a refusal; `whip_parts.js` the pure part (the codec order, `rejectedKinds`, the hints for each refusal, the RFC 8840 fragment, `summarise` of `getStats()`). The endpoint is fixed to this server's `api/webrtc?dst=` in `publish.js`. `web.rs` serves `publish.html` with its own `Permissions-Policy` and `media-src ... mediastream:` |
 | `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
 
 `GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
@@ -1407,6 +1414,18 @@ behaviour); `crates/talk` (F12A2) is the adapter the binary installs. It is a
 third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
+
+## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
+
+A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a
+WebRTC **client** engine; the core holds only its contract, with no I/O, so the
+source layer (F29 `whep`, `wsig`) and the vendor lanes (F28) code against one
+type before and without the engine (`crates/webrtc/src/client`).
+
+| File | What it holds |
+|---|---|
+| `peer.rs` | `PeerConnector::open(PeerConfig, ProducerSink, CancellationToken)` (reserves one of `webrtc.max_pull_sessions`, 16, `PeerError::Busy` naming the key past it); `PeerSession`: `offer(&[PeerMedia])`, `accept_offer(sdp)` (the answerer role), `accept_answer(sdp)`, `remote_candidate(line)`, `local_candidates()` (a bounded stream ending in `LocalCandidate::End`), `connected()`, `audio_out()` (a `Talker`), `data_channel()`, `stats()`; `PeerConfig` (ICE servers, `all`/`relay`, the three MediaMTX timeouts, UDP port range, address filters, bitrate cap); `PeerError`, whose six classes map one to one onto `SourceError` |
+| `peer_testing.rs` | feature `testing`: `FakePeer`, a scripted connector that keeps the real one's cap, SDP and candidate bounds and role rule |
 
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
@@ -1875,6 +1894,57 @@ Where the servers listen beyond a plain port, and who a peer really is.
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and
   the same limits.
+
+## Profiling (`crates/diag`, `crates/core/src/prof.rs`, F21D1, D108)
+
+A hot path is marked with `oxrtc_core::prof_span!("name")`: a `tracing` span
+of the target `oxrtc_prof` (`oxrtc_core::prof::PROF_TARGET`) at TRACE, entered
+for the current scope and taking a string literal only, so a name is chosen in
+the source and no request data reaches a profile. The core has no dependency
+on `oxrtc-diag`: the macro is the whole contract, and the crate that reads the
+spans is installed by the binary.
+
+`oxrtc_diag::layer()` is a `tracing_subscriber` layer behind a per-layer
+filter (`ProfFilter`) that accepts the target `oxrtc_prof` and only while a
+capture runs. While none does, the filter answers every call site
+`Interest::never`, which `tracing` caches in the call site: a disabled
+`prof_span!` is one atomic load and no call into any subscriber. The cached
+answer cannot follow the flag by itself, so `capture::start` and the end of a
+capture call `tracing::callsite::rebuild_interest_cache` (twice per capture,
+never on a hot path). `filter_fn` was tried first and cannot work: it caches
+its first answer per call site for good, so a site reached once while no
+capture ran would never be recorded.
+
+A capture is `capture::start()` (a second one while the first runs is
+`Busy`) and `CaptureGuard::stop()`, which returns the merged `SpanTable` and
+the capture's duration. Each thread records into a table of its own
+(registered once, behind a mutex nobody else touches until the capture ends),
+so recording is never contended across threads; `stop` merges them. A table
+holds 4,096 distinct span paths (`MAX_PATHS`); a path past that counts in one
+`<overflow>` row, never dropped. A path is the chain of enclosing
+`oxrtc_prof` span names, root first; spans of other targets (an HTTP request
+span) never join it. A span is timed from its first enter to its last exit
+(a span entered twice at once is timed once); the time a span stays entered
+includes its children, so the table keeps that total and
+`SpanTable::rows` derives the *own* time of every path (its total less its
+direct children's totals), which is what a flame graph's width and pprof's
+`flat` mean.
+
+Three renderers read the table, all sorted so the same data is the same bytes:
+`pprof::encode` (pprof's `profile.proto`, written by hand from the published
+`.proto`, uncompressed, which `go tool pprof` reads: one sample per path,
+`value = [own busy nanoseconds, count]`, `busy` the default sample type),
+`collapsed::render` (`a;b;c N`, the input of `flamegraph.pl` and speedscope)
+and `top::render` (a plain table, heaviest own time first, total and count
+beside it). `wire` (tests and the fuzz harness only) is a reader of the wire
+format and a structural checker of a profile, written apart from the encoder.
+
+Why spans before a sampler: a sampling profiler needs signals or thread
+suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
+owner's platform, has no safe one at all; a native sampler for Linux and macOS
+behind a feature is F21D3. The span sites are the `prof_span!` calls
+(`grep -rn prof_span! crates`); the sites in the protocol crates, and the
+HTTP endpoints that expose a capture, are F21D2.
 
 ## Concurrency
 

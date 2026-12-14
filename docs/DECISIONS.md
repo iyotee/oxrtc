@@ -7037,6 +7037,52 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
+## D108 - Profiling: spans first, a hand-written pprof encoder, one capture at a time, off costs one atomic load (2026-12-14)
+
+F21 D1: `crates/diag`. The endpoints that expose it are F21D2.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows, loopback, `pprof: yes`
+for MediaMTX):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| A profiler | none: `/debug/pprof/` is `404` | Go's `net/http/pprof` on its own listener (`pprofAddress`, off unless `pprof: yes`): `/debug/pprof/` index, `profile`, `heap`, `allocs`, `goroutine`, `threadcreate`, `block`, `mutex`, `trace`, `cmdline` all `200` |
+| A CPU profile | none | `profile?seconds=2` answered after 2.0 s, 1,407 bytes, gzip (`1f8b`), read by `go tool pprof` |
+| What it shows | `/api/stack`: `Total: 5, Skipped: 5`, a text, one line a goroutine, no timing | a Go runtime profile: functions, line numbers, allocation sites |
+| `cmdline` | none | the program **and its arguments**, NUL-separated (the configuration path here; a password given as an argument would be shown) |
+| A credential | none: the stack is answered to anyone who reaches the API | none of its own; the default lets loopback profile with no credential |
+| Bounded | no | no capture limit: any number at once, any `seconds` |
+
+**Decision.**
+
+1. *Spans before a sampler.* A sampling profiler needs signals or thread
+   suspension, which is `unsafe`, which the workspace forbids; Windows has no
+   safe one at all. A hot path marked with `prof_span!` is timed exactly, on
+   every platform, with no `unsafe`; a native sampler for Linux and macOS
+   behind a feature is F21D3. What a span profile cannot do (see inside a
+   function nobody marked) is said, not hidden.
+2. *Off costs one atomic load.* While no capture runs the filter answers every
+   call site `Interest::never` and `tracing` caches it in the call site;
+   starting and ending a capture rebuild that cache. The shortcut
+   (`filter_fn` reading the flag) caches its first answer forever and records
+   nothing from any site reached before the capture: the test
+   `a_site_reached_before_the_capture_is_recorded_by_it` pins it.
+3. *Own time, not total.* The table keeps the time a span stayed entered
+   (children included); the encoders write each path's own time, so a flame
+   graph and pprof's `flat` are right and the parent is not counted twice.
+4. *pprof written by hand*, uncompressed, from the published `.proto` (no
+   protobuf dependency): `go tool pprof` reads it, an independent protobuf
+   decoder agrees, a structural checker written apart from the encoder is the
+   fuzz target's oracle. Gzip comes only if another dependency brings it.
+5. *One capture at a time, bounded memory*: a second start is `Busy`;
+   4,096 paths a thread and one counted overflow row; a span name is a
+   `'static` literal, so no request data reaches a profile (MediaMTX's
+   `cmdline` shows arguments; oxrtc's will show the program name only).
+6. *The crate has no socket.* The 60 s cap, the credential of its own and the
+   routes are F21D2; until then nothing can start a capture.
+
+Changes if: a safe sampler becomes possible on Windows, or the span sites
+cost measurably more than the bench's noise while off (the PRF1 row).
 ## D95 - ONVIF device transport: short deadlines, a capped answer, one upgrade redirect (2026-12-08)
 
 `crates/onvif-client`, `OVB1`: the SOAP over HTTP(S) session to one device, the
@@ -7255,6 +7301,86 @@ Measured on both references with headless Edge 158 as the publisher (Windows, lo
 Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both references (it then carries PW1-PW3's
 CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
 unreadable on a quiet machine.
+
+## D106 - The browser as a camera: oxrtc's own publish page, one WHIP client proven against both references, no endpoint to choose (2026-12-13)
+
+F11, WHIPW1. go2rtc ships `webrtc.html?dst=` (its WebSocket dialect, `media=camera+microphone` and
+the like); MediaMTX ships `/<path>/publish`, a 469-line page and `publisher.js` that turns the
+browser into a WHIP client of its own listener. oxrtc had neither. Measured on the reference
+binaries (`crates/api/tests/browser/whip_publisher.mjs`, Edge 158 headless with its fake camera
+640x480 at 20 fps and a fake microphone, each server on free loopback ports from a scratch
+configuration; this PC was shared with other lanes' builds, so the times are a floor of noise, not a
+bench):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (D106) |
+|---|---|---|---|
+| The WHIP exchange | `POST /api/webrtc?dst=<name>`, `Content-Type: application/sdp`, answer `201` with a complete SDP (it waits for its own candidates: 3.4 to 4.8 s here) | `POST /<path>/whip`, `201` (3.4 s on the first POST here: its STUN gathering) | the same exchange from the page, to this server's own `api/webrtc?dst=` |
+| `Location` | relative: `webrtc?id=<id>` (resolves to `/api/webrtc?id=`) | absolute path: `/cam/whip/<uuid>` | either form, resolved against the endpoint; one of another origin is not followed |
+| Ending a session | `DELETE /api/webrtc?id=`; `PATCH` is `405` | `DELETE` of the `Location` | `DELETE` of the `Location` on Stop, on a failure, and on `pagehide` (`fetch` with `keepalive`) |
+| Late candidates | no `Accept-Patch`, `PATCH` refused | `Accept-Patch: application/trickle-ice-sdpfrag`, RFC 8840 fragment | `PATCH` of an RFC 8840 fragment only when the answer says `Accept-Patch`; none otherwise |
+| VP8, VP9, AV1 | the picture's section answered with port 0 (only H.264 taken); the call still succeeds, the stream carries sound only | all four taken (H.264, VP8, VP9, AV1: bytes counted) | the page reads the answer's port 0 and says `the server took no video` (state `publishing`), refusing (406) only when nothing is taken |
+| A bit rate cap | not offered | the page rewrites `b=TIAS` in the SDP | `RTCRtpSender.setParameters({maxBitrate})` after the answer: measured on both references, uncapped 222-253 kbit/s, capped at 150 kbit/s 168 and 122 kbit/s (a cap of 300 on the page: 241 kbit/s read) |
+| A session the server ends | - | - | dialled again after 1, 2, 4, 8, 16, then 30 s, the same stream, never two sessions: measured, the server's side of the session deleted from outside the page, the page back to `publishing` 5.8 s (go2rtc) and 4.1 s (MediaMTX) after it saw the loss, one producer listed |
+| Secure context | its README only says "HTTPS" | not measured | the page says it: `getUserMedia needs https or localhost; this page is served over http from <host>`, with Start off |
+| Permissions-Policy | none | none | `camera=(self), microphone=(self), display-capture=(self)` on `publish.html` only; every other page `camera=(), microphone=(), display-capture=()` |
+
+**Chosen.** The page and the engine are two files of this project's own writing, from the
+specification (never from the references' pages): `whip_parts.js` (the pure part: codec order, the
+refusals' hints, the RFC 8840 fragment, the reading of `getStats()`), `whip.js` (`OXWhip.WhipPublisher`:
+offer, POST, `Location`, PATCH, DELETE, reconnection), `publish.js` and `publish.html` (sources,
+settings, state, numbers). `publish.js` takes no endpoint from the query or the form: a page that
+published to an address of the visitor's choosing would be a relay. The test injects `whip_parts.js`
+and `whip.js` into a page of each reference's own origin with that reference's endpoint, so one
+piece of code is proven against both; the page itself is proven by a proxy that sends its own
+`api/webrtc?dst=` to the reference (oxrtc's ingest is WHIPE2's, not merged when this was written).
+
+- **Codec choice** from `RTCRtpSender.getCapabilities`: H.264 first (packetization mode 1 before
+  mode 0), then H.265 where the browser offers it, VP9, AV1, VP8; Opus, G.722, PCMA, PCMU for sound;
+  `setCodecPreferences`; a codec pinned by the person keeps that codec and the companions
+  (RTX, RED) only. Measured in Edge 158: H.264, VP9, AV1, VP8 offered, each pinned codec the one
+  `getStats()` reports sent.
+- **Sources**: a camera (device list from `enumerateDevices`, names after permission, refreshed on
+  `devicechange`; width, height, frame rate, facing mode), a microphone (echo cancellation, noise
+  suppression, automatic gain as three switches: MediaMTX's one "voice" box is all three), a
+  screen, window or tab with its sound where the browser gives it, and screen sound mixed with the
+  microphone through an `AudioContext` into the one audio track the session sends; none.
+- **Text only**: everything a server writes (an error body, the codec lists) is shown through
+  `textContent`.
+- **The reconnection stops on a refusal** (404, 401, 403, 406, 409, 400): retrying cannot change the
+  answer. A network failure, a 5xx or 429, a lost or failed connection retries.
+
+Changes if: oxrtc's own ingest answers a complete offer differently from the references so that the
+page needs a switch (WHIPE2, WHIPQ4 find out); or an embedding page needs the settings in the query
+(WHIPW4).
+
+## D111 - WebRTC as a client: one contract in the core, str0m underneath, no public server (2026-12-14)
+
+F29-WEBRTCSRC, WP1. oxrtc 0.3.0 answers WebRTC viewers and takes media from no WebRTC peer. go2rtc
+1.9.15 (`webrtc:` source) and MediaMTX 1.21.3 (`whep://`, `wheps://`) both pull; so do the vendor
+bridges every lane after this one needs (F28's Ring, Nest, Yandex, Tuya, Roborock; Home Assistant's
+`hass:`). Measured on the reference binaries on 2026-12-01 (the plan's section 3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (this decision) |
+|---|---|---|---|
+| Pull over the loopback address | does not: the producer starts, delivers nothing and is retried 30 s later (its client API has no loopback filter) | pulls from MediaMTX on 127.0.0.1 | pulls when the signalling host is loopback |
+| STUN servers used by a pull | Cloudflare and Google by default | none by default; the answerer's `Link` headers | none by default (the owner's rule); `webrtc.ice_servers`, a vendor's list or the answerer's |
+| Timeouts | none | gather 5 s, handshake 10 s, tracks 2 s | the same three, as `PeerTimeouts` |
+| Sessions at once | not capped | not capped | 16 (`webrtc.max_pull_sessions`, F28's number), the 17th `Busy` naming the key |
+| Keyframe request | none on a pull | first PLI 2 s after reading starts | at connect (WP2) |
+
+**Chosen.** The contract is `crates/core/src/peer.rs` (no I/O, the shape F28's section 2 fixed with
+one change: `open` is synchronous, because it only reserves a place and builds a socket; the
+network starts at `offer` or `accept_offer`): either role of the SDP exchange on one session type,
+a bounded candidate stream with an end marker (so go2rtc's complete-offer signalling and MediaMTX's
+trickle share one code path), one optional data channel, a `Talker` for the speaker, and a
+`PeerError` whose six classes are `SourceError`'s, so a pulled session fails and is retried like an
+RTSP one. `FakePeer` (feature `testing`) follows a script and keeps the real engine's bounds, so the
+source layer's tests mean something before the engine exists. The engine is str0m 0.25 in a client
+role on one UDP socket per session (never the server's shared one); this decision is completed by
+WP1's engine and the measurement of str0m's own depacketized frames against `oxrtc-depacketize`.
+
+Changes if: the engine's measurement shows str0m's frames cost more than the depacketizer's (the
+frames' route is then the other one, the contract unchanged).
 
 ## D107 - ONVIF device authentication: HTTP Digest/Basic as a layer of the ladder, announced addresses trusted only on the user's host (2026-12-14)
 
