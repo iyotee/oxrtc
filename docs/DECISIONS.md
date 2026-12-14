@@ -5105,8 +5105,12 @@ of a consumer's remote address (`... forwarded <value>`), counted nowhere
   counted in the total of the listener alone. RTSP: a listed peer writes the
   PROXY protocol, version 1 or 2, within 5 s; the client it names takes the
   per-address slot and is the address the log, the listing and
-  `rtsp.local_auth` see; a listed peer that sends none or a bad one is
-  closed, and a peer that is not listed is never read for one (the same
+  `rtsp.local_auth` see; a listed peer that sends none is served as itself (as
+  MediaMTX 1.21.3, whose go-proxyproto policy is USE: measured with
+  `rtspTrustedProxies: [127.0.0.1]` and a plain ffprobe from 127.0.0.1, which
+  was answered `404`; the first cut of this item closed it, which would have
+  broken openIVR's own readers beside a local nginx), one that sends a bad one
+  or nothing within 5 s is closed, and a peer that is not listed is never read for one (the same
   bytes are no RTSP request).
 
 **Not done**: TLS on the WebRTC listener's TCP port (ICE-TCP is DTLS-SRTP
