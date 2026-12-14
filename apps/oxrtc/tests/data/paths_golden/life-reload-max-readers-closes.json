@@ -1,0 +1,45 @@
+{
+  "id": "life-reload-max-readers-closes",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M10"
+  ],
+  "note": "A change of maxReaders closes the path and its readers.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n    maxReaders: 5\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "reload",
+      "alive": {
+        "r1": false
+      },
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "cam1",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

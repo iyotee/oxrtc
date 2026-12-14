@@ -1757,6 +1757,8 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-onvif",
+ "oxrtc-onvif-client",
  "oxrtc-rawfmt",
  "oxrtc-recstore",
  "oxrtc-rest",
@@ -1854,6 +1856,35 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-onvif"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "sha1 0.10.7",
+ "subtle",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-onvif-client"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-auth",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "oxrtc-core",
+ "oxrtc-net",
+ "percent-encoding",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
