@@ -65,6 +65,7 @@ pub mod queue;
 pub mod refusals;
 mod retry;
 mod route;
+pub mod secret_values;
 pub mod secrets;
 mod select;
 pub mod silent;
