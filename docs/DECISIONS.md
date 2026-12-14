@@ -7867,3 +7867,71 @@ port, and the oxrtc rows compare against each reference on the reference's own t
 Changes if: a go2rtc release pulls over loopback (the LAN address then becomes a choice, not a
 need), or oxrtc's candidate admission (WP3) refuses a LAN candidate named by a loopback signalling
 address, which would make the bench's set-up the one that fails first.
+
+## D116 - VP8, VP9 and AV1 on the references: what go2rtc 1.9.15 and MediaMTX 1.21.3 do, and what oxrtc must do beyond them (2026-12-14)
+
+F30-CODECS, WEB1. The rest of the stream (WEB2 to WEB9) carries VP8, VP9 and AV1 through oxrtc: parsers, depacketizers,
+RTSP out, WebRTC, MP4, FFmpeg. Before writing any of it the references were measured, because the plan rested on two
+readings of their sources that the binaries contradict. The numbers, the SDP and the answers are in
+`docs/COMPATIBILITY.md` ("Web video codecs") and `crates/depacketize/tests/data/web_video/`; the scripts that made them
+are `bench/web_video/`. FFmpeg 8.0.1 made 15 clips with the bench's frame code (VP8 with and without `-error-resilient`,
+VP9 profile 0 and 2, a resolution switch, two temporal layers, AV1 with a 2 s GOP, each also with one key frame in 10 s);
+each went into go2rtc and into MediaMTX over RTSP TCP as a camera, and was read back over RTSP (DESCRIBE and 2 s of RTP
+kept as JSON), by headless Edge 158 over WHEP, by HLS, MSE, `stream.mp4`, `frame.jpeg` and the recorder.
+
+**What the plan assumed and the binaries say.**
+
+- "go2rtc's WebRTC answer carries none of the three" (the plan, from `pkg/webrtc/api.go:240-310`): **wrong for Edge's
+  own offer**. go2rtc registers only Opus, PCMU, PCMA, H.264 and H.265, and its answer to Edge lists H.264 only, yet it
+  sends the camera's VP8, VP9 and AV1 packets on the payload type of Edge's offer and Edge decodes them: 14 of 14 clips
+  played, every picture read back through the frame code, 0.2-3.1 s to the first picture. It works because the browser
+  keeps its own offer's payload type table, not because the answer says what is sent; a client that trusts the answer
+  would see H.264 and nothing. With the offer cut to one codec (Edge's `setCodecPreferences`) go2rtc answers `500
+  unable to populate media section, RTPSender created with no codecs`: 14 of 14 runs.
+- "MediaMTX's recorder writes VP8 too" (the plan, from the file list): **no**. `internal/recorder/format_fmp4.go:298` is
+  `case *rtspformat.VP8: // TODO`, and the run recorded 0 files. VP8 is also refused by its HLS (`muxer instance not
+  available`; `internal/protocols/hls/from_stream.go:27` names AV1, VP9, H.265, H.264, Opus, MPEG-4 audio and KLV).
+- The first run of the go2rtc rows had its WebRTC listener on `127.0.0.1`, and no ICE ever completed with Edge (the
+  bench README's known limit): the answers read as "nothing plays". The matrix was re-run with `webrtc.listen: ":port"`
+  and the loopback candidate, as `bench/servers/go2rtc.py` does; the earlier rows were discarded, not kept.
+
+**What is measured.** Over RTSP go2rtc relays the camera's packets untouched (all compared packets identical) and
+MediaMTX re-packetises them (VP8 without a picture id, VP9 with a 15-bit picture id, P bits and a scalability structure
+on key frames, payload at most 1440 bytes, the AV1 fmtp re-written as `level-idx=5; profile=0; tier=0`); neither
+writes a `profile-id` for VP9 (the 10-bit clip's DESCRIBE is the 8-bit one's). Over WebRTC MediaMTX negotiates all three
+properly (VP9 `profile-id=2` for the 10-bit clip) but its VP9 path loses the most pictures in Edge (48 code gaps and 5
+freezes in 12 runs against 6 and 0 for VP8). Over HLS only MediaMTX does anything: VP9 and AV1 fMP4 and Low-Latency
+(`vp09.00.10.08`, `vp09.02.10.10`, `av01.0.01M.08.0.110.01.01.01.0`; `vpcC` level `0a` for a 640x360 picture), VP8 refused.
+go2rtc has no VP8, VP9 or AV1 in MSE (`codecs not matched`), `stream.mp4` (`500`), HLS (an empty `200`) or snapshots
+(an empty `200`). Neither server turns a PLI into a key frame: a viewer that joins between two key frames waits for the
+next one (0.6-13.1 s to the first picture on a clip with one key frame in 10 s, medians 1.3-8.8 s, against 0.2-3.1 s with a key frame every 2 s). go2rtc's documented answer for a browser (`ffmpeg:cam#video=h264`) plays but starts an
+FFmpeg decode and an x264 encode per stream and takes 2.7-10.4 s to the first picture.
+
+**Chosen (what the later steps do).**
+
+1. oxrtc's WebRTC answer is **negotiated**: it names the codec it sends, on the offer's payload type for that codec and
+   profile (VP9 `profile-id`, AV1 `profile` and `level-idx`), as MediaMTX's does; it never relies on the browser's memory
+   of its offer, which is go2rtc's way and breaks on a client that reads the answer or an offer without H.264. An offer
+   cut to one codec the camera carries is answered with that codec (go2rtc: `500`); one the camera does not carry falls
+   to CDC5's derived transcode, not to an error.
+2. RTSP out keeps the camera's rtpmap and fmtp (AV1 in FFmpeg's and go2rtc's order) and **adds** what neither reference
+   writes: VP9 `profile-id` from the key frame (WEB2), so that a reader can tell a 10-bit stream from its SDP.
+3. Joining late is the place to beat both: the cached group of pictures (`replay.rs`) already serves H.264 and H.265; the
+   three codecs use it too (WEB5), measured with this step's late-join clips as the baseline.
+4. HLS fMP4 and recording follow MediaMTX for VP9 and AV1 with a `vpcC` level that follows the picture (WEB2's table), and
+   **add VP8** to both (MediaMTX has none; the sample entry is `vp08` with a `vpcC`); MSE and `stream.mp4` list `vp09.*`
+   and `av01.*` where go2rtc lists none (WEB6, WEB7).
+5. The frame code, the clips and the capture scripts are the fixtures of WEB2 (parsers: ffprobe's facts on every clip), WEB3
+   and WEB4 (the packets of both references and FFmpeg's own muxer as test input and as the oracle for the packetizers) and
+   WEB5 (Edge's real offers, `edge/*.offer.sdp`, are the seeds of the `whep_offer` fuzz target).
+
+Why this is the same as or better than both references: on every row of the tables oxrtc's target is the better of the
+two (MediaMTX's negotiated answer and its HLS/recorder for VP9 and AV1, go2rtc's untouched relay and its browsers
+without H.264) plus the cells where both are absent (VP8 in HLS and recording, MSE and MP4 for the three, a key frame for a
+late viewer, the VP9 profile in the SDP). The measurements are one pass per cell on a shared PC (a time is a size of
+magnitude, not a ranking); the claims above that carry a count (14 of 14, 48 gaps in 12 runs) are counts of runs kept in
+`edge/edge_summary.json`.
+
+Changes if: a go2rtc release registers VP8, VP9 and AV1 in its server (the `500` row and the H.264-only answer go), a
+MediaMTX release implements the VP8 recorder, or Edge stops decoding a codec that was not in the answer (go2rtc's way
+stops working in Edge too, which the corpus would show on re-running `bench/web_video/measure_web.py`).

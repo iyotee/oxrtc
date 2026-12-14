@@ -1,0 +1,843 @@
+{
+ "go2rtc__av1_640x360__h264T": [
+  {
+   "answer_ms": 2599.5,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1543356,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 212,
+    "framesDropped": 2,
+    "framesPerSecond": 25,
+    "framesReceived": 214,
+    "freezeCount": 4,
+    "jitterBufferDelay": 5.172304,
+    "jitterBufferEmittedCount": 214,
+    "keyFramesDecoded": 5,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1857,
+    "pliCount": 0,
+    "t": 8003,
+    "totalDecodeTime": 1.575591
+   },
+   "code_gap_detail": [
+    {
+     "at": 20,
+     "from": 234,
+     "step": 3,
+     "to": 237
+    },
+    {
+     "at": 86,
+     "from": 52,
+     "step": 5,
+     "to": 57
+    },
+    {
+     "at": 87,
+     "from": 57,
+     "step": 2,
+     "to": 59
+    },
+    {
+     "at": 112,
+     "from": 83,
+     "step": 2,
+     "to": 85
+    },
+    {
+     "at": 125,
+     "from": 97,
+     "step": 2,
+     "to": 99
+    }
+   ],
+   "code_gaps": 7,
+   "error": null,
+   "first_frame_ms": 2746.6,
+   "frames_presented": 185,
+   "frames_with_code": 185,
+   "freezes": 4,
+   "ice_connected_ms": 2656.9,
+   "missing_pictures": 14,
+   "startup_gaps": 1,
+   "track_ms": 2603.3,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 3878.2,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1752092,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 190,
+    "framesDropped": 15,
+    "framesPerSecond": 25,
+    "framesReceived": 240,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.565191,
+    "jitterBufferEmittedCount": 205,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 2095,
+    "pliCount": 2,
+    "t": 8003,
+    "totalDecodeTime": 0.46662099999999995
+   },
+   "code_gap_detail": [
+    {
+     "at": 11,
+     "from": 62,
+     "step": 2,
+     "to": 64
+    },
+    {
+     "at": 18,
+     "from": 70,
+     "step": 2,
+     "to": 72
+    },
+    {
+     "at": 40,
+     "from": 93,
+     "step": 2,
+     "to": 95
+    },
+    {
+     "at": 87,
+     "from": 141,
+     "step": 2,
+     "to": 143
+    },
+    {
+     "at": 130,
+     "from": 185,
+     "step": 4,
+     "to": 189
+    }
+   ],
+   "code_gaps": 5,
+   "error": null,
+   "first_frame_ms": 4379.8,
+   "frames_presented": 181,
+   "frames_with_code": 181,
+   "freezes": 0,
+   "ice_connected_ms": 3893,
+   "missing_pictures": 7,
+   "startup_gaps": 1,
+   "track_ms": 3883.9,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 3752.4,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1628593,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 174,
+    "framesDropped": 14,
+    "framesPerSecond": 25,
+    "framesReceived": 224,
+    "freezeCount": 1,
+    "jitterBufferDelay": 0.33179,
+    "jitterBufferEmittedCount": 188,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1947,
+    "pliCount": 5,
+    "t": 8003,
+    "totalDecodeTime": 1.014149
+   },
+   "code_gap_detail": [
+    {
+     "at": 35,
+     "from": 235,
+     "step": 2,
+     "to": 237
+    },
+    {
+     "at": 36,
+     "from": 237,
+     "step": 5,
+     "to": 242
+    }
+   ],
+   "code_gaps": 2,
+   "error": null,
+   "first_frame_ms": 4809.1,
+   "frames_presented": 168,
+   "frames_with_code": 168,
+   "freezes": 1,
+   "ice_connected_ms": 3769.1,
+   "missing_pictures": 5,
+   "startup_gaps": 1,
+   "track_ms": 3756,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  }
+ ],
+ "go2rtc__vp8_rt_640x360__h264T": [
+  {
+   "answer_ms": 3968.3,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1249355,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 179,
+    "framesDropped": 15,
+    "framesPerSecond": 25,
+    "framesReceived": 229,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.38128399999999996,
+    "jitterBufferEmittedCount": 194,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1637,
+    "pliCount": 4,
+    "t": 8001,
+    "totalDecodeTime": 0.381666
+   },
+   "code_gap_detail": [
+    {
+     "at": 32,
+     "from": 82,
+     "step": 3,
+     "to": 85
+    }
+   ],
+   "code_gaps": 1,
+   "error": null,
+   "first_frame_ms": 4830.8,
+   "frames_presented": 176,
+   "frames_with_code": 176,
+   "freezes": 0,
+   "ice_connected_ms": 3978.9,
+   "missing_pictures": 2,
+   "startup_gaps": 1,
+   "track_ms": 3971.5,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 5401,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1276485,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 184,
+    "framesDropped": 15,
+    "framesPerSecond": 26,
+    "framesReceived": 234,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.30623,
+    "jitterBufferEmittedCount": 199,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1674,
+    "pliCount": 3,
+    "t": 8002,
+    "totalDecodeTime": 0.39894999999999997
+   },
+   "code_gap_detail": [
+    {
+     "at": 31,
+     "from": 81,
+     "step": 4,
+     "to": 85
+    },
+    {
+     "at": 40,
+     "from": 93,
+     "step": 2,
+     "to": 95
+    }
+   ],
+   "code_gaps": 2,
+   "error": null,
+   "first_frame_ms": 6041.5,
+   "frames_presented": 179,
+   "frames_with_code": 179,
+   "freezes": 0,
+   "ice_connected_ms": 5412,
+   "missing_pictures": 4,
+   "startup_gaps": 1,
+   "track_ms": 5404.7,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 10155.1,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1917546,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 222,
+    "framesDropped": 40,
+    "framesPerSecond": 25,
+    "framesReceived": 351,
+    "freezeCount": 1,
+    "jitterBufferDelay": 2.684746,
+    "jitterBufferEmittedCount": 262,
+    "keyFramesDecoded": 7,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 2536,
+    "pliCount": 3,
+    "t": 8003,
+    "totalDecodeTime": 1.235221
+   },
+   "code_gap_detail": [
+    {
+     "at": 5,
+     "from": 58,
+     "step": 2,
+     "to": 60
+    },
+    {
+     "at": 6,
+     "from": 60,
+     "step": 3,
+     "to": 63
+    },
+    {
+     "at": 33,
+     "from": 89,
+     "step": 4,
+     "to": 93
+    }
+   ],
+   "code_gaps": 3,
+   "error": null,
+   "first_frame_ms": 10352.7,
+   "frames_presented": 191,
+   "frames_with_code": 191,
+   "freezes": 1,
+   "ice_connected_ms": 10222.2,
+   "missing_pictures": 6,
+   "startup_gaps": 3,
+   "track_ms": 10161.2,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  }
+ ],
+ "go2rtc__vp9_p0_640x360__h264T": [
+  {
+   "answer_ms": 5206.6,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1746742,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 197,
+    "framesDropped": 14,
+    "framesPerSecond": 25,
+    "framesReceived": 247,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.538691,
+    "jitterBufferEmittedCount": 211,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 2111,
+    "pliCount": 1,
+    "t": 8003,
+    "totalDecodeTime": 0.457788
+   },
+   "code_gap_detail": [
+    {
+     "at": 5,
+     "from": 155,
+     "step": 2,
+     "to": 157
+    },
+    {
+     "at": 32,
+     "from": 183,
+     "step": 3,
+     "to": 186
+    },
+    {
+     "at": 38,
+     "from": 191,
+     "step": 4,
+     "to": 195
+    },
+    {
+     "at": 100,
+     "from": 6,
+     "step": 2,
+     "to": 8
+    },
+    {
+     "at": 131,
+     "from": 38,
+     "step": 2,
+     "to": 40
+    }
+   ],
+   "code_gaps": 5,
+   "error": null,
+   "first_frame_ms": 5343,
+   "frames_presented": 188,
+   "frames_with_code": 188,
+   "freezes": 0,
+   "ice_connected_ms": 5217.4,
+   "missing_pictures": 8,
+   "startup_gaps": 1,
+   "track_ms": 5211.6,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 4544.7,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1526070,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 164,
+    "framesDropped": 16,
+    "framesPerSecond": 25,
+    "framesReceived": 214,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.257693,
+    "jitterBufferEmittedCount": 180,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1833,
+    "pliCount": 7,
+    "t": 8003,
+    "totalDecodeTime": 0.428152
+   },
+   "code_gap_detail": [
+    {
+     "at": 32,
+     "from": 133,
+     "step": 3,
+     "to": 136
+    }
+   ],
+   "code_gaps": 1,
+   "error": null,
+   "first_frame_ms": 6020.4,
+   "frames_presented": 160,
+   "frames_with_code": 160,
+   "freezes": 0,
+   "ice_connected_ms": 4550.3,
+   "missing_pictures": 2,
+   "startup_gaps": 1,
+   "track_ms": 4549.5,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 4627.1,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1676931,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 187,
+    "framesDropped": 15,
+    "framesPerSecond": 24,
+    "framesReceived": 237,
+    "freezeCount": 1,
+    "jitterBufferDelay": 0.268849,
+    "jitterBufferEmittedCount": 202,
+    "keyFramesDecoded": 4,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 2017,
+    "pliCount": 3,
+    "t": 8003,
+    "totalDecodeTime": 0.801364
+   },
+   "code_gap_detail": [
+    {
+     "at": 41,
+     "from": 242,
+     "step": 5,
+     "to": 247
+    },
+    {
+     "at": 42,
+     "from": 247,
+     "step": 2,
+     "to": 249
+    }
+   ],
+   "code_gaps": 2,
+   "error": null,
+   "first_frame_ms": 5143.3,
+   "frames_presented": 180,
+   "frames_with_code": 180,
+   "freezes": 1,
+   "ice_connected_ms": 4632.3,
+   "missing_pictures": 5,
+   "startup_gaps": 1,
+   "track_ms": 4630.5,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  }
+ ],
+ "go2rtc__vp9_p2_640x360__h264T": [
+  {
+   "answer_ms": 5601.2,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1456703,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 89,
+    "framesDropped": 29,
+    "framesReceived": 188,
+    "freezeCount": 1,
+    "jitterBufferDelay": 12.217906,
+    "jitterBufferEmittedCount": 118,
+    "keyFramesDecoded": 3,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1692,
+    "pliCount": 12,
+    "t": 8003,
+    "totalDecodeTime": 0.8192429999999999
+   },
+   "code_gap_detail": [
+    {
+     "at": 30,
+     "from": 237,
+     "step": 7,
+     "to": 244
+    }
+   ],
+   "code_gaps": 1,
+   "error": null,
+   "first_frame_ms": 5854.5,
+   "frames_presented": 74,
+   "frames_with_code": 74,
+   "freezes": 1,
+   "ice_connected_ms": 5626.9,
+   "missing_pictures": 6,
+   "startup_gaps": 3,
+   "track_ms": 5605.1,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 4205.1,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1645475,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 212,
+    "framesDropped": 0,
+    "framesPerSecond": 25,
+    "framesReceived": 212,
+    "freezeCount": 0,
+    "jitterBufferDelay": 0.84371,
+    "jitterBufferEmittedCount": 212,
+    "keyFramesDecoded": 5,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 1922,
+    "pliCount": 0,
+    "t": 8005,
+    "totalDecodeTime": 0.49240799999999996
+   },
+   "code_gap_detail": [
+    {
+     "at": 5,
+     "from": 10,
+     "step": 3,
+     "to": 13
+    },
+    {
+     "at": 28,
+     "from": 35,
+     "step": 4,
+     "to": 39
+    }
+   ],
+   "code_gaps": 2,
+   "error": null,
+   "first_frame_ms": 4254.7,
+   "frames_presented": 201,
+   "frames_with_code": 201,
+   "freezes": 0,
+   "ice_connected_ms": 4214.8,
+   "missing_pictures": 5,
+   "startup_gaps": 2,
+   "track_ms": 4209,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  },
+  {
+   "answer_ms": 4094.7,
+   "answer_status": 201,
+   "answer_text": null,
+   "answer_video_lines": [
+    "m=video 9 UDP/TLS/RTP/SAVPF 102 108 118",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "a=rtpmap:108 H264/90000",
+    "a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+    "a=rtpmap:118 H264/90000",
+    "a=fmtp:118 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f",
+    "a=sendonly"
+   ],
+   "browser_stats_last": {
+    "bytesReceived": 1764333,
+    "codec": "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+    "firCount": 0,
+    "frameHeight": 360,
+    "frameWidth": 640,
+    "framesDecoded": 81,
+    "framesDropped": 38,
+    "framesPerSecond": 26,
+    "framesReceived": 229,
+    "freezeCount": 0,
+    "jitterBufferDelay": 1.206671,
+    "jitterBufferEmittedCount": 119,
+    "keyFramesDecoded": 3,
+    "nackCount": 0,
+    "packetsLost": 0,
+    "packetsReceived": 2055,
+    "pliCount": 19,
+    "t": 8003,
+    "totalDecodeTime": 0.522776
+   },
+   "code_gap_detail": [
+    {
+     "at": 26,
+     "from": 24,
+     "step": 2,
+     "to": 26
+    },
+    {
+     "at": 31,
+     "from": 30,
+     "step": 2,
+     "to": 32
+    },
+    {
+     "at": 33,
+     "from": 33,
+     "step": 5,
+     "to": 38
+    },
+    {
+     "at": 63,
+     "from": 67,
+     "step": 4,
+     "to": 71
+    }
+   ],
+   "code_gaps": 4,
+   "error": null,
+   "first_frame_ms": 4945.9,
+   "frames_presented": 71,
+   "frames_with_code": 71,
+   "freezes": 0,
+   "ice_connected_ms": 4102.5,
+   "missing_pictures": 9,
+   "startup_gaps": 1,
+   "track_ms": 4097.5,
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+   "video_size": [
+    640,
+    360
+   ]
+  }
+ ]
+}
