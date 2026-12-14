@@ -10,10 +10,13 @@ oxrtc reads one YAML file, named on the command line:
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
-keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
-key by key, anything else, lists included, replaced by the later one) and read
-as one document; the first file is the one `/api/config` and the streams routes
-read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
+sets the stream named `cam.1`, which a bare `streams.cam.1` could not spell (it
+would read as the two keys `cam` and `1`). The pieces are merged in order the way
+`PATCH /api/config` merges (maps key by key, anything else, lists included,
+replaced by the later one) and read as one document; the first file is the one
+`/api/config` and the streams routes read and write. `--check` (MediaMTX's
+`--validate-conf`, which is accepted as
 well) reads the file as a start would - a key that is wrong names itself and
 never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is

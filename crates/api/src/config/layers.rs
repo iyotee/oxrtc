@@ -54,7 +54,9 @@ impl Layer {
     /// What a `-c` argument is, as go2rtc reads it: a text starting with
     /// `{` is a document, `a.b=value` sets one key, anything else is a file.
     /// A `:` or a path separator before the `=` makes it a file (a path such
-    /// as `C:/lab.d/go2rtc=1.yaml`).
+    /// as `C:/lab.d/go2rtc=1.yaml`). A segment in double quotes may itself
+    /// hold a dot (`streams."cam.1"=rtsp://h/x` sets `streams.cam.1`, a
+    /// stream named with a dot, which a bare `.` could not spell).
     pub fn of_argument(arg: &str) -> Result<Self, ConfigError> {
         if arg.starts_with('{') {
             return Ok(Self::Inline(arg.to_owned()));
@@ -62,12 +64,12 @@ impl Layer {
         if let Some((keys, value)) = arg.split_once('=') {
             let is_path = keys.contains(['/', '\\', ':']);
             if !is_path && keys.contains('.') {
-                let path: Vec<String> = keys.split('.').map(str::to_owned).collect();
-                let bad = path.iter().any(|key| key.is_empty() || key.contains(char::is_whitespace));
+                let bad_set =
+                    || ConfigError::Invalid(format!("-c: a key.sub=value has 2 to {MAX_SET_DEPTH} keys, none empty"));
+                let path = split_dotted(keys).ok_or_else(bad_set)?;
+                let bad = path.len() < 2 || path.iter().any(|key| key.is_empty() || key.contains(char::is_whitespace));
                 if bad || path.len() > MAX_SET_DEPTH {
-                    return Err(ConfigError::Invalid(format!(
-                        "-c: a key.sub=value has 2 to {MAX_SET_DEPTH} keys, none empty"
-                    )));
+                    return Err(bad_set());
                 }
                 if value.len() > MAX_CONFIG_BYTES {
                     return Err(ConfigError::TooLarge { limit: MAX_CONFIG_BYTES });
@@ -95,6 +97,40 @@ impl Layer {
                 }))
             }
         }
+    }
+}
+
+/// Splits a `-c` left part on `.`, except inside a pair of double quotes,
+/// so that `streams."cam.1"` is the two segments `streams` and `cam.1`.
+/// `None` for an unterminated quote or a quote not preceded by the start of
+/// the string or a `.` (`a"b".c` is not a grammar this grants).
+fn split_dotted(keys: &str) -> Option<Vec<String>> {
+    let mut segments = Vec::new();
+    let mut rest = keys;
+    loop {
+        if let Some(after_quote) = rest.strip_prefix('"') {
+            let end = after_quote.find('"')?;
+            segments.push(after_quote[..end].to_owned());
+            rest = &after_quote[end + 1..];
+        } else if let Some(i) = rest.find('.') {
+            let segment = &rest[..i];
+            if segment.contains('"') {
+                return None;
+            }
+            segments.push(segment.to_owned());
+            rest = &rest[i + 1..];
+            continue;
+        } else {
+            if rest.contains('"') {
+                return None;
+            }
+            segments.push(rest.to_owned());
+            return Some(segments);
+        }
+        if rest.is_empty() {
+            return Some(segments);
+        }
+        rest = rest.strip_prefix('.')?;
     }
 }
 
@@ -172,6 +208,28 @@ mod tests {
         assert!(Layer::of_argument(&deep).is_ok());
         let deeper = format!("{}=1", ["k"; MAX_SET_DEPTH + 1].join("."));
         assert!(Layer::of_argument(&deeper).is_err());
+    }
+
+    #[test]
+    fn a_quoted_segment_may_hold_a_dot() {
+        // A stream named "cam.1" cannot be reached by a bare `.` path (it
+        // would read as the two keys `cam` and `1`); quoting it keeps the
+        // dot inside one segment.
+        assert_eq!(
+            of(r#"streams."cam.1"=rtsp://h/x"#),
+            Layer::Set { path: vec!["streams".into(), "cam.1".into()], value: "rtsp://h/x".into() }
+        );
+        assert_eq!(of(r#""a.b"."c.d"=v"#), Layer::Set { path: vec!["a.b".into(), "c.d".into()], value: "v".into() });
+    }
+
+    #[test]
+    fn a_malformed_quote_is_refused_not_misread() {
+        // An unterminated quote, and a quote that does not open at the
+        // start of a segment, are refused rather than read literally.
+        assert!(Layer::of_argument(r#"streams."cam=x"#).is_err());
+        assert!(Layer::of_argument(r#"a"b".c=x"#).is_err());
+        // A lone quoted segment has no dot of its own: still too shallow.
+        assert!(Layer::of_argument(r#""cam.1"=x"#).is_err());
     }
 
     #[test]
