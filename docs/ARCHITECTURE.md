@@ -895,6 +895,10 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `rawout.rs` | what the raw byte routes share (F14 TSOUT1): `asked` (the request to a consumer: stream, tag with class, start, address and `User-Agent`, `filename`, the server's stop), `slot` (one of the responses' bound, refusals named by kind), `filtered` (the `video` and `audio` filters narrowed to what a writer takes, a default when the query names neither: `stream.mp4`'s and the ones to come), and `RawBody<P: Producer>`: a chunked body the client pulls as fast as it reads, ended by `duration` (the media's own time, then the wall clock a second later), 75 s of silence, the server's stop, its client's going or its producer's word; no buffer beyond the piece written |
 | `aac.rs` | `GET /api/stream.aac` (go2rtc's `audio/aac`): the head waits for the AAC track (`404` naming what the stream carries when it has none, `500` for a config ADTS cannot name), then the `Adtses` producer writes each access unit behind `oxrtc_core::aac::Adts`'s header, the one the MPEG-TS writer uses; fuzzed with `rawout`'s query reader (target `mp4_query`) |
 | `slots.rs` | `Slots`: long-lived answers counted in all and per address (`/api/ws`'s sockets, MP4 responses, `stream.mjpeg`'s and `stream.aac`'s beside them under the same bound), refusals logged once per interval |
+| `control_v1/mod.rs` | the native control API's routes (`/api/v1/info`, `streams`, `streams/{name}`, `.../restart`, `.../kick`, `listeners`, `limits`, F21C1, D99), merged into the quick routes behind the same authentication and cross-site guard; every answer snake_case JSON with `Cache-Control: no-store`, every failure MediaMTX's `{"status":"error","error":...}`, redacted |
+| `control_v1/authz.rs` | the one seam every v1 route (and, later, `/v3`, `/metrics` and the profiler) asks permission through: `Action` and `allow`, today the `api.allow_*` keys, F20's to replace; `pace`, the rate of the routes that end something |
+| `control_v1/page.rs`, `rate.rs` | `Page`: `page` from 0 and `per_page` 1 to 1,000, refused by parameter name and never by value (fuzz target `control_query`); `Kicks`: 30 a second per address, 4,096 addresses |
+| `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
 feed and the response's slot: hyper drops it when a write to the client
@@ -1963,7 +1967,9 @@ spans is installed by the binary.
 filter (`ProfFilter`) that accepts the target `oxrtc_prof` and only while a
 capture runs. While none does, the filter answers every call site
 `Interest::never`, which `tracing` caches in the call site: a disabled
-`prof_span!` is one atomic load and no call into any subscriber. The cached
+`prof_span!` is `tracing`'s cached check (a couple of atomic loads: 4 to 9 ns
+measured in a release build, `crates/diag/tests/cost.rs`) and no call into any
+subscriber; while capturing a span costs about 1.2 µs. The cached
 answer cannot follow the flag by itself, so `capture::start` and the end of a
 capture call `tracing::callsite::rebuild_interest_cache` (twice per capture,
 never on a hot path). `filter_fn` was tried first and cannot work: it caches
@@ -1997,9 +2003,25 @@ format and a structural checker of a profile, written apart from the encoder.
 Why spans before a sampler: a sampling profiler needs signals or thread
 suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
-behind a feature is F21D3. The span sites are the `prof_span!` calls
-(`grep -rn prof_span! crates`); the sites in the protocol crates, and the
-HTTP endpoints that expose a capture, are F21D2.
+behind a feature is F21D3.
+
+The span sites of F21D1 are the core's: `hub_publish` (a frame into a
+stream, `Channel::publish`) with `timeline_map` and `hub_fan_out` under it,
+`queue_push` under the fan-out (one per reader) with `queue_drop` (the frames
+dropped to make room) and `memory_make_room` (the output memory budget's
+skip of the reader furthest behind), and `subscription_deliver` (a queued item
+becoming a reader's event); and the API's outermost layer, `api_request`, named
+`api_request:<route template>` through `prof_span_of!("name", route = ...)`
+(`crates/api/src/profiling.rs`: the template the route was registered with,
+never the client's path, `<unmatched>` for no route). A name with a route is
+interned (`oxrtc_diag::intern`: at most 512 leaked strings of 128 bytes, a
+`;`, a space or a control character written `_`, the plain name past the
+bound), the one place a span name is not a source literal. A span is decided
+when it is created and recorded when it closes, so a future that lives for
+hours (a source driver's whole run) cannot carry one: the unit of the source
+driver loop is the frame it publishes. The sites in the protocol crates
+(RTSP packetize, WebRTC session poll, MP4 and HLS muxing, FFmpeg native audio)
+and the HTTP endpoints that expose a capture are F21D2.
 
 ## Concurrency
 
