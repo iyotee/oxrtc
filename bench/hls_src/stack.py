@@ -124,7 +124,8 @@ class Server:
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
                 text = line.strip()
                 body = text[text.find(" ", 20) + 1:] if len(text) > 20 else text
-                if any(k in text for k in keys) and body not in seen and "wsarecv" not in text and "going away" not in text:
+                if any(k in text for k in keys) and body not in seen and "wsarecv" not in text and "going away" not in text \
+                        and "unsupported scheme: ffmpeg:" not in text:  # go2rtc's answer to a DESCRIBE before its FFmpeg published
                     seen.append(body)
         return [t[:240] for t in seen[:limit]]
 

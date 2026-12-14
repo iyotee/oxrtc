@@ -2392,6 +2392,30 @@ in front of a camera server and records what it did as one JSON golden per case 
 per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
 goes once PC1, PC2 and PF1 are on `main`.
 
+## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1, D142)
+
+`crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
+tracks and frames of the core out, no I/O and no task; the playlist engine (HSEN3, `crates/http-client`)
+fetches and hands it bytes. It depends on `oxrtc-core` (and `oxrtc-mp4`, in tests, whose writer makes
+init segments to read back); the MPEG-TS and packed-audio arms plug in at HSFM4 and HSFM5.
+
+| File | Holds |
+|---|---|
+| `atoms.rs` | the bounded cursor and the box iterator (64-bit sizes, size 0; a size under its header or past the input is an error and ends the walk) |
+| `init.rs` | `Init::parse`: `ftyp`, `moov` with `mvhd`, each `trak` (`tkhd`, `mdhd` timescale and language, `hdlr`, `edts/elst`, the first sample entry), `mvex/trex`, `pssh` system ids |
+| `entry.rs` | the sample entry: `Entry::{Avc, Hevc, Aac, Opus, Flac, Unsupported}`, `encv`/`enca` resolved to their original format, QuickTime `wave` followed to `MAX_DEPTH` |
+| `nal_config.rs`, `audio_config.rs` | `avcC`, `hvcC` (NAL length size 1 to 4, the first SPS, PPS and VPS), `esds`, `dOps`, `dfLa` |
+| `protection.rs` | `sinf`: original format, scheme (`cenc`, `cens`, `cbc1`, `cbcs`), `tenc` defaults |
+| `unsupported.rs` | the one table of entries oxrtc recognises and does not carry, with the reason |
+| `track_info.rs` | `InitTrack::track_info()`: the core's `TrackInfo` (clock 90 kHz for pictures, the sample rate for sounds), validated by the core, or the `Unsupported` |
+| `build.rs`, `fuzzing.rs` | an init segment writer for tests and the `cmaf_init` fuzz harness (feature `fuzzing` and tests only) |
+
+The contract HSFM2 and HSFM3 build on: an `Init` has 1 to 8 tracks; a track the core can carry gives its
+`TrackInfo` with the parameter sets of the entry (or none, for `avc3`/`hev1` or an entry without them,
+which the first keyframe completes: `Entry::in_band`); the NAL length size of each video track is kept
+(`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
+HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
+
 ## Releases
 
 Two binaries ship: `oxrtc` everywhere, and on Linux `oxrtc-exec` beside it
