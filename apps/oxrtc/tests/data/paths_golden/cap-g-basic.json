@@ -1,0 +1,45 @@
+{
+  "id": "cap-g-basic",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M7"
+  ],
+  "note": "$G1 is the first group of the matching pattern.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1": {
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/1",
+        "SETUP /camera/1/trackID=0"
+      ]
+    },
+    "cam2": {
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      },
+      "conf_name": "~^cam(\\d+)$",
+      "captures": [
+        "DESCRIBE /camera/2",
+        "SETUP /camera/2/trackID=0"
+      ]
+    }
+  }
+}

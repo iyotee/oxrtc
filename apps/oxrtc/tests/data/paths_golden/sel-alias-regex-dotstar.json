@@ -1,0 +1,29 @@
+{
+  "id": "sel-alias-regex-dotstar",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M2"
+  ],
+  "note": "`~^.*$` is the third spelling of all_others.",
+  "file": "paths:\n  ~^.*$:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "anything": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^.*$",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}

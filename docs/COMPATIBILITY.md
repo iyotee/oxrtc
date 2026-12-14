@@ -154,7 +154,28 @@ go2rtc 1.9.15 reads `log:` as one map (`internal/app/log.go`): `level`, `format`
 |---|---|
 | `log.level` (`trace` `debug` `info` `warn` `error` `disabled`) | read; `warning`, `off` and `none` too; MediaMTX's `logLevel` names (`error` `warn` `info` `debug`) are the same words |
 | `log.<module>: <level>` | read: `api`, `app`, `streams`, `rtsp`, `webrtc`, `ffmpeg`, `hls`, `mp4`, `mjpeg` and the others of the table in [CONFIGURATION.md](CONFIGURATION.md); `hls`, `mp4` and `mjpeg` are their own modules as go2rtc's (the API's lines of those outputs carry them). A name that is not a module is a warning listing the table (go2rtc accepts any name and never reads the ones no code asks for); a level that is not one is a warning and the module takes `log.level` (go2rtc: a warning and the global logger) |
-| `log.format`, `log.output`, `log.time` | not read yet (F22LG2, F22LG3): a warning |
+| `log.format` (`text` `color` `json`; empty: colour on a terminal) | read, the same names and the same lines: the text line, the colours of go2rtc's console writer (time dark grey, `INF` green, `WRN` yellow, `ERR` red, `TRC` blue, `DBG` unpainted, message bold, field names cyan) and its zerolog JSON line key for key (`level`, the fields flat in order, `time`, `message` with the `[module]` prefix), plus `module`; `jsonl` is MediaMTX's `{"timestamp","level","message"}` line (D131) |
+| `log.time` (`UNIXMS` `UNIXMICRO` `UNIXNANO`, a Go layout) | the three numbers and `RFC3339` (a real RFC 3339 string with the offset: go2rtc 1.9.15 writes the literal `RFC5559` for `RFC3339`, its value being a Go layout), empty for no time; the text line keeps `HH:MM:SS.mmm` unless the key is set (go2rtc's text line shows that clock whatever the number format). A Go layout such as `15:04:05` is not read: a warning and the default |
+| `log.output` | not read yet (F22LG3): a warning |
+
+### `${NAME}` and `env:` (F22LD2, D132)
+
+go2rtc 1.9.15 (`pkg/creds/creds.go`, `internal/app/storage.go`, `internal/app/config.go`): `ReplaceVars` runs a regular expression over the **bytes of every file given with `-config`** (not an inline document and not a `-c key=value`) and pastes what it finds. Measured on the binary with the same file and environment as oxrtc (`apps/oxrtc/tests/config_expand_go2rtc.rs`, 26 cases, `OXRTC_GO2RTC`; both servers list a stream address that holds a substituted value with the value as `***`); MediaMTX 1.21.3 has no substitution (its answer is `MTX_*` environment overrides of single keys, F22KY3).
+
+| go2rtc | oxrtc |
+|---|---|
+| `${NAME}`: the pattern is `${` then anything but `{` and `}` then `}` | the same, and a name that is not 1 to 128 of `A-Za-z0-9_.-` (never `.` or `..`) is not looked up: it stays as written, with a warning (go2rtc joins `${../../x}` into the credentials path and reads the file) |
+| `${NAME:default}`: the first `:` at the second character or later splits; the default runs to `}` and may hold `:` and `-`, so `${A:-b}` gives `-b` | the same, measured: `${P:a:b}` gives `a:b`, `${P:-b}` gives `-b`, `${P:}` gives nothing |
+| a set variable that is empty answers, the default is not used | the same |
+| an unset name with no default stays as written, silently | the same text, with a warning that names the name and the line (never a value); an error under `--strict` (F22LD3) |
+| lookup order, from the code (the README lists another): the `env:` section, then `$CREDENTIALS_DIRECTORY/<name>` trimmed, then the process environment | the same order |
+| `env:` is read from the raw text of each file as it is loaded, so a later file sees an earlier one's | the same; a value is a text, a number or a boolean, at most 256 names a file |
+| the value is pasted into the text: ` #` in a password ends the line, `: ` adds a key, a line break adds a stream (measured: `P=live\n  other: rtsp://...` lists a second stream `other`) | the value is the scalar's text and nothing else: re-quoted where it would change the structure, a line break or a control character refused with its line |
+| expressions in a comment are replaced too | a comment is never substituted |
+| a credential file is read whatever it is (a directory is simply not found, a link is followed anywhere) and of any size | a regular file of at most 64 KiB, UTF-8, inside the directory (a link that leaves it is not followed and the process environment answers) |
+| a value found is added to the list of secrets only when it was found, and the list is scanned in full at every message | every substituted and `env:` value is registered once (at most 512, the 513th said), hidden by one pass of a precomputed matcher, longest first |
+| a value found is masked wherever it is, even one character long, and a stream named by a value is masked in the listing too (`${N}: rtsp://...` is listed as `***`) | a value of 4 bytes or more is hidden (`ab` hidden from every message would spoil them), and a stream name is the operator's label and is not scrubbed |
+| no limit | at most 4096 expressions and 16 MiB of expanded text |
 
 ## HTTP API
 

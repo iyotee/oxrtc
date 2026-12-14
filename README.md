@@ -227,6 +227,7 @@ Every row, lost ones included, is in [BENCHMARKS.md](docs/BENCHMARKS.md) and
 | Page | What |
 |---|---|
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | every key of the file: type, default, range, example |
+| [PATHS.md](docs/PATHS.md) | every key of a `paths:` entry, MediaMTX's notation |
 | [SOURCES.md](docs/SOURCES.md) | every source scheme and its options, with examples |
 | [OUTPUTS.md](docs/OUTPUTS.md) | every way to read a stream, with examples |
 | [API.md](docs/API.md) | every HTTP route; the same in OpenAPI at `/api/openapi.yaml` |

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use oxrtc_api::config::{Layer, MAX_LAYERS};
 
+pub use crate::cli_auth::{Algorithm, AuthCommand, HashArgs};
 pub use crate::cli_service::{Account, SERVICE_NAME, ServiceCommand};
 
 /// The help text, printed by `--help` and with every usage error.
@@ -23,6 +24,10 @@ pub const USAGE: &str = "usage of oxrtc:
   -v, --version  Print version and exit
       --check    Check a configuration file and exit: 0 when it is valid, 1 when it is not
   -h, --help     Print this text and exit
+
+  auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user <name>] [--m <KiB> --t <n> --p <n>] [--cost <n>]
+                 Print the pass: line to paste into auth.users for a password typed twice
+                 at the terminal (or read from standard input), never from an argument
 
   service install|uninstall|start|stop -c <file> [-name <service>]
           [-account localservice|networkservice|localsystem] [-log <file>]
@@ -75,6 +80,8 @@ pub enum Command {
     /// Install, start, stop, remove or run (what the service control manager
     /// starts) the Windows service.
     Service(ServiceCommand),
+    /// `auth hash`: print a credential line for a password read from the terminal.
+    Auth(AuthCommand),
 }
 
 /// Why the command line is unusable.
@@ -121,6 +128,18 @@ pub enum CliError {
     /// A service name the service control manager would refuse or that is not one word.
     #[error("the service name {0:?} is not 1 to 64 letters, digits, - . or _")]
     BadName(String),
+    /// `auth` with no verb.
+    #[error("auth needs a verb: hash")]
+    NoAuthVerb,
+    /// A word of `auth hash` that is no flag: never quoted, it may be a password.
+    #[error("auth hash takes flags only: the password is typed at the terminal or piped in, never an argument")]
+    AuthNoWord,
+    /// A flag of `auth hash` that wants a number and was given something else.
+    #[error("{0} wants a whole number")]
+    BadNumber(String),
+    /// `--algo` is none of argon2id, bcrypt, sha256, ha1, ha1-sha256.
+    #[error("--algo is none of argon2id, bcrypt, sha256, ha1, ha1-sha256")]
+    BadAlgorithm,
     /// `-account` is none of the three.
     #[error("the account {0:?} is none of localservice, networkservice, localsystem")]
     BadAccount(String),
@@ -137,6 +156,10 @@ pub(crate) fn flag_name(arg: &str) -> Option<&str> {
 /// error and reads at most [`MAX_LAYERS`] `-c`.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliError> {
     let mut args = args.into_iter().peekable();
+    if args.peek().map(String::as_str) == Some("auth") {
+        args.next();
+        return crate::cli_auth::parse(args).map(Command::Auth);
+    }
     if args.peek().map(String::as_str) == Some("service") {
         args.next();
         return crate::cli_service::parse(args).map(Command::Service);

@@ -14,7 +14,8 @@ const MIB: usize = 1024 * 1024;
 
 fn workspace_file(parts: &[&str]) -> String {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().chain(parts).collect();
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // A Windows checkout has CRLF line ends (`core.autocrlf`): the page is read as the repository stores it.
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 fn page() -> String {
@@ -160,8 +161,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template, a module.
-const ANY_NAME: [&str; 4] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>"];
+/// The rows that stand for any name: a stream, a template, a module, a variable, a path.
+const ANY_NAME: [&str; 6] =
+    ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>", "env.<NAME>", "paths.<name>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -183,7 +185,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 13, "{sections:?}");
+    assert_eq!(sections.len(), 15, "{sections:?}");
 }
 
 #[test]

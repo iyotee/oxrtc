@@ -7,6 +7,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+    oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
 
 On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
 console, in a process group of its own, and writes no log (`oxrtc service` is the way
@@ -28,6 +29,29 @@ never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
 and no `-c` with no file found by the search below, exit 2.
+
+`oxrtc auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user NAME]
+[--m KIB --t N --p N] [--cost N]` makes the line a user's password is kept as
+(F20, D139): the password is asked for twice at the terminal without echo, or
+read as one line from standard input when it is not a terminal (`echo hunter2 |
+oxrtc auth hash`), never from an argument, which a process list and a shell
+history keep. The default is Argon2id at m=19456 (19 MiB) t=2 p=1, OWASP's
+floor; `--algo bcrypt` is cost 12 (`--cost`); `--algo sha256` is MediaMTX's
+unsalted `sha256:<base64>`, for a file MediaMTX also reads; `ha1` and
+`ha1-sha256` need `--user` and make the Digest key of `user:oxrtc:password`,
+which lets RTSP Digest work without the password being kept. Without `--user`
+it prints the bare line (`argon2:$argon2id$v=19$m=19456,t=2,p=1$...`); with
+`--user` it prints the whole `- user: "NAME"` / `pass: "..."` entry. A line is
+refused above 64 MiB, ten passes, eight lanes or bcrypt cost 14, the bounds a
+file is read with. What `pass:` takes: a password (any characters but control
+ones, at most 1024 bytes; `plain:` in front says "literally", for a password
+that starts like one of the forms below), `sha256:<base64>`,
+`argon2:<PHC>` or a bare `$argon2id$...` / `$argon2i$...` (argon2d is refused),
+`bcrypt:$2y$...` or a bare `$2a$`, `$2b$`, `$2y$`, `ha1:<32 hex>`,
+`ha1-sha256:<64 hex>`, and `file:<path>` (the line read from a file once, a
+trailing newline trimmed, at most 1 KiB: a Docker or Kubernetes secret). The
+users section that reads these lines arrives with F20A3; until then the
+engine's `oxrtc_auth::Secret` is what the later steps build on.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
@@ -87,6 +111,70 @@ from the parser, and parses every example of this page.
   one bound) and a link-local one by its own address. Loopback is counted like
   any address. A per-address limit is effective up to its listener's total.
 
+## Substitution: `${NAME}` and `${NAME:default}`
+
+In the text of a FILE (not an inline `-c '{...}'` and not a `-c key=value`,
+as in go2rtc) every `${NAME}` is replaced by the value of `NAME`, and
+`${NAME:default}` by `default` when `NAME` has none. This is how a camera's
+password stays out of the file:
+
+```yaml
+streams:
+  garden: rtsp://${CAM_USER:admin}:${CAM_PASS}@192.168.1.20/stream1
+api:
+  token: ${API_TOKEN}
+```
+
+Where a name is looked up, in this order (go2rtc's order, read in its code:
+its README lists another):
+
+1. the `env:` section of the files read so far, this one included
+   ([`env:`](#env---values-for-name) below);
+2. the file `NAME` of `$CREDENTIALS_DIRECTORY` (systemd's `LoadCredential=` and
+   `SetCredential=`; a Docker or Kubernetes secrets directory works the same
+   when the variable names it), its text trimmed;
+3. the process environment.
+
+The grammar is go2rtc's: the expression is `${` to the first `}` with no `{`
+inside; the first `:` at the second character or later splits the name from the
+default, which runs to the `}` and may hold `:` and `-`. So `${A:-b}` has the
+default `-b` (a shell user's trap, the same in go2rtc). An empty value that is
+set is used as it is, an unset name with no default stays as written.
+
+What oxrtc does that go2rtc does not, each on purpose:
+
+- **A value cannot change the file's structure.** go2rtc pastes the value into
+  the text, so a password holding ` #` ends the line there, a `: ` makes a key
+  and a `}` closes a flow map. oxrtc writes the value as the scalar it stands
+  in: as it is when nothing in it could change the structure, else the whole
+  scalar single-quoted (`rtsp://u:${PASS}@host` with `PASS=a #b` is read as
+  `rtsp://u:a #b@host`); in `"..."` escaped; in `'...'` with `'` doubled; in a
+  block scalar as it is, a line break indented. A line break (or any control
+  character but a tab) is refused anywhere it cannot be written down, with the
+  line number. A number or a boolean that stood alone stays typed
+  (`port: ${PORT:8080}` is a number). A comment is never substituted.
+- **A name is checked.** 1 to 128 of `A-Za-z0-9_.-`, never `.` or `..`:
+  go2rtc joins `../../x` into the credentials path. Another name stays as
+  written, with a warning. A credential is a regular file of at most 64 KiB
+  inside the directory (a link that stays in it is followed, as Kubernetes
+  mounts need; one that leaves it is not) and UTF-8 text.
+- **An unset name with no default is said:** `config: ${G2PASS} is not set and
+  has no default, line 9` (the name and the line, never a value).
+- **Nothing is expanded twice** (a value that holds `${` stays text), and a
+  file holds at most 4096 expressions and expands to at most 16 MiB.
+- **Every substituted value is a secret**: it is hidden (`***`) in the log, in
+  an error, in a listing - wherever it stands, not only as a URL's password.
+  At most 512 values are kept; one more is said, not dropped silently.
+- **The file on disk keeps its placeholders.** `GET /api/config` shows the
+  text as written, a write by the API (`allow_config_write`) writes the
+  placeholders back, and `--check` and the write-time check expand with the
+  environment of the process that runs them.
+
+A plain scalar that runs over several lines is read one line at a time: an
+expression in its second line whose value needs quoting makes a file that does
+not parse (an error, never another structure). Put such a value on one line or
+in quotes.
+
 ## Reloading
 
 `POST /api/reload[?check]` (`api.allow_reload`, off by default) and SIGHUP on
@@ -107,7 +195,7 @@ What a reload applies today, and what waits:
 | Keys | Class | What happens |
 |---|---|---|
 | `streams.*` | applied | the file's delta, below |
-| `log.level` | applied | the logger's level changes at once; a level the logger does not know is refused (a start would warn and use `info`) and the running level stays |
+| `log.*` | applied | the logger's levels, format and time change at once; a level, a module, a format or a time the logger does not know is refused (a start would warn and use the default) and what runs stays |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -603,6 +691,8 @@ plaintext, as go2rtc keeps them: restrict the file's permissions.
 |---|---|---|---|---|
 | `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (`disabled`, `warning` and `none` too) | the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log`, and what passes the level is all it holds, as go2rtc's ring |
 | `log.<module>` | string | none | a level, as `log.level`; the module is one of the table below | one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's. At most 64 entries, a name of 1 to 32 of `a-z0-9_`. A name that is not a module is said in the log with the table (`log.apii is not a module: api, app, ...`) and ignored; a level that is not one is said, and `log.level` applies to that module. The dependencies that flood at debug (the WebRTC stack, the HTTP stack) stay capped at `info` whatever their module's level. Applied with the rest of the file at every start, and again at a restart |
+| `log.format` | string | empty | `text`, `color`, `json`, `jsonl` or empty | the console's layout. Empty is `color` where standard output is a terminal, `NO_COLOR` is unset and (on Windows) `WT_SESSION` or `TERM` is set, `text` otherwise (a pipe, a file, the service); a named format is taken whatever the output. `text` is go2rtc's line, `15:04:05.000 INF [rtsp] listen addr=127.0.0.1:8554` (the level is the second word: openIVR parses it); `color` is the same painted as go2rtc's (time dark grey, level green for info, yellow for warn, red for error and blue for trace, debug unpainted, the message bold, field names cyan); `json` is go2rtc's zerolog line, `{"level":"info","addr":"127.0.0.1:8554","time":1797266188429,"module":"rtsp","message":"[rtsp] listen"}`, with one key more, `module`, after `time` (a field named `level`, `time`, `message` or `module` is written `field_level`...; a name written twice keeps its first value); `jsonl` is MediaMTX's structured line, `{"timestamp":"2026-12-14T17:36:28.429+01:00","level":"INF","message":"[RTSP] listen addr=127.0.0.1:8554"}`, so a Loki or Logstash pipeline written for MediaMTX reads it unchanged (`DEB`, `INF`, `WAR`, `ERR`, and `TRC` for oxrtc's own trace; the fields follow the message as `key=value`). Every layout is one line, a control character is a space, a message is cut at 2 KiB, a value at 256 bytes, a line carries 16 fields, and what `GET /api/log` hides of a credential is hidden here too. `GET /api/log` keeps its JSON lines whatever the console says. An unknown name is said in the log (and refused by a reload) and the empty value stands |
+| `log.time` | string | the format's own | `UNIXMS`, `UNIXMICRO`, `UNIXNANO`, `RFC3339` or empty (any case) | what a line's time is. Absent: `HH:MM:SS.mmm` local for `text` and `color`, `UNIXMS` for `json`; `jsonl` always has RFC 3339. A number is milliseconds, microseconds or nanoseconds since the epoch (a JSON number, in `text` the first word); `RFC3339` is `2026-12-14T17:36:28.429+01:00` with the zone's offset (`Z` for UTC; go2rtc 1.9.15 writes the literal `RFC5559` for this value, its option being a Go layout). Empty is no time at all, as go2rtc's. An unknown value is said in the log and the default stands |
 
 The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/src/logging/modules.rs` (a crate that logs is named there, a test holds it):
 
@@ -648,6 +738,49 @@ app:
   reload_min_interval_ms: 5000
 ```
 
+## `paths:` - MediaMTX's path sections
+
+MediaMTX 1.21.3's notation, read with its keys, units and refusals
+([PATHS.md](PATHS.md) lists every key with its type and default). `pathDefaults:`
+(a map of settings, not a key of its own in the table below) is what every entry
+starts from. This reads and checks the sections; the entries meet `streams:` in
+the next step of the work (PF2), so for now a `paths:` section changes nothing a
+client sees. go2rtc 1.9.15 has no such section.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `paths.<name>` | map | none | at most 1024 entries | one path: a plain name, a name that starts with `~` (a regular expression) or `all_others`; its keys are [PATHS.md](PATHS.md)'s. An empty entry is all defaults, a key given twice or not in the table is refused naming the closest one, and an error never holds a value |
+
+```yaml
+pathDefaults:
+  sourceOnDemand: yes
+paths:
+  cam1:
+    source: rtsp://camera.local/stream
+```
+
+## `env:` - values for `${NAME}`
+
+go2rtc's section, read as it reads it: names and values that `${NAME}` finds
+before the credentials directory and the process environment. It is read from
+the raw text of each file as the file is loaded, so a later file sees an
+earlier one's. A value is a text, a number or a boolean (a list or a map is
+skipped with a warning); a name follows the rule of the substitution above;
+at most 256 names a file. Every value is registered as a secret. The values are
+used as written: a `${...}` inside one is not expanded when another name
+finds it.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `env.<NAME>` | text | none | a value of any length up to 1 MiB | what `${NAME}` becomes where no `env:` of an earlier file already gave it; hidden from the log |
+
+```yaml
+env:
+  CAM_PASS: s3cret
+streams:
+  garden: rtsp://admin:${CAM_PASS}@192.168.1.20/stream1
+```
+
 ## Not read: go2rtc's other keys
 
 A go2rtc file may carry these; oxrtc warns about each and goes on.
@@ -660,5 +793,5 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `log.format`, `log.output`, `log.time` | not read yet: standard output, one text format |
+| `log.output` | not read yet (F22LG3): standard output |
 | `preload:`, `rtmp:`, `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
