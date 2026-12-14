@@ -1803,6 +1803,7 @@ name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "futures-util",
  "if-addrs",
  "proptest",
  "rcgen",
@@ -1813,6 +1814,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
 ]
 

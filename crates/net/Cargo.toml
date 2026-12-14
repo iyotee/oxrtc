@@ -31,6 +31,11 @@ socket2 = { version = "0.6", features = ["all"] }
 if-addrs = { version = "0.15", features = ["link-local"] }
 tracing.workspace = true
 thiserror.workspace = true
+# The WebSocket client (`ws.rs`, contract C-WS): the handshake and framing of
+# tokio-tungstenite, the client the API crate's server route already builds
+# on (same version, same `handshake` feature: only a new direct edge).
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { workspace = true, features = ["sink"] }
 # The test certificate (rcgen is dimpl's, on the same aws-lc-rs feature) and
 # its PEM text: both already in the graph through the client crates' tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"], optional = true }
