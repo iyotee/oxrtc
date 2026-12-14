@@ -7057,6 +7057,33 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
+## D101 - A `-c key.sub=value` key may quote a segment that itself holds a dot (2026-12-08)
+
+F22LD1 (configuration loading). D63 gave oxrtc go2rtc's `-c key.sub=value`
+grammar (`crates/api/src/config/layers.rs` `Layer::of_argument`): the left
+part splits on every `.`, so `streams.cam.1=rtsp://h/x` sets the three-deep
+path `streams.cam.1`, not the stream named `cam.1` - there is no way to spell
+a dotted stream name on the command line at all, go2rtc included (measured:
+go2rtc's own `config.go` splits the same way, unconditionally, with no quoting
+of any kind; MediaMTX has no `key.sub=value` to compare).
+
+**Decision.** A segment of the left part may be wrapped in double quotes, and
+a quoted segment's own dots do not split it: `streams."cam.1"=rtsp://h/x` sets
+`streams.cam.1` as the two keys `streams` and `cam.1`, the stream the operator
+named. The grammar stays strict rather than permissive about the rest: a quote
+that does not close (`streams."cam=x`) or that does not start a segment
+(`a"b".c=x`) is refused outright (a clear error, naming the key, never the
+value) rather than read some way or other; a quoted segment on its own with no
+further key (`"cam.1"=x`) is still too shallow (2 to 8 keys, as every
+`key.sub=value` is). `layers.rs` `split_dotted` is the one place this grammar
+lives; `Layer::of_argument` calls it instead of a bare `.split('.')`.
+
+Changes if: a future stream (F22KY3's `OXRTC_<SECTION>_<KEY>` overrides, which
+have no quoting need since an environment variable name cannot hold a dot at
+all) turns out to need the same escaping and finds `split_dotted` worth
+sharing rather than reimplementing.
+
+
 ## D89 - A third helper crate for a vendor's REST calls, and a token store that is namespace/key, not the plan's one file (2026-12-08)
 
 F28 cld1 (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F28-VENDORS.md`,
@@ -7431,6 +7458,47 @@ Measured on both references with headless Edge 158 as the publisher (Windows, lo
 Changes if: WHIPQ2's FFmpeg proves a fixed-encoder client at equal bits on both references (it then carries PW1-PW3's
 CPU rows and the browser carries latency and the pages), or Edge's encoder choice per publisher makes the CPU rows
 unreadable on a quiet machine.
+
+## D110 - The default configuration search, `OXRTC_CONFIG`, and a missing `-c` file is a warning (2026-12-14)
+
+F22LD1 (configuration loading), second slice after D101. Measured on the
+reference binaries and their sources, not remembered:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc before | oxrtc now |
+|---|---|---|---|---|
+| no `-c` | `go2rtc.yaml` of the working directory, else its defaults | `rtsp-simple-server.yml`, `mediamtx.yml` of the working directory, then on Unix `/usr/local/etc`, `/usr/etc`, `/etc/mediamtx`; none found: defaults (`conf.go loadFromFile`) | `oxrtc.yaml`, `go2rtc.yaml` of the working directory | `OXRTC_CONFIG`, else `oxrtc.yaml` of the working directory, beside the executable, then on Unix `/usr/local/etc`, `/usr/etc`, `/etc/oxrtc`, else `go2rtc.yaml` of the working directory |
+| environment variable naming the file | none | none (`MTX_CONFKEY` is a key, not a path) | none | `OXRTC_CONFIG`, split as `PATH` is |
+| an explicit file that does not exist | skipped without a word; the line `config path=` still names the first (run: `go2rtc -c missing.yaml` starts on its defaults and writes nothing) | an error (`os.ReadFile`) | an error | a warning naming the source number and path, the file skipped; an error when nothing at all was read |
+
+**Decision.** (1) The default search is the union: MediaMTX's system places
+(same order), the working directory first as both do, and the directory of the
+executable, which neither has and a Windows service or a double click needs (its
+working directory is `System32` or wherever the shortcut points); go2rtc's
+`go2rtc.yaml` stays last and only in the working directory, so that a go2rtc
+directory runs unchanged. (2) `OXRTC_CONFIG` names the files of a run with no
+`-c`, split with the platform's own `PATH` separator (`std::env::split_paths`),
+at most 16, so that a container sets one variable and no argument; any `-c`
+replaces it, as it replaces the search. (3) A missing file among several sources
+is skipped with a warning (go2rtc's behaviour, made audible: go2rtc says nothing),
+because the reason it matters is the container started from `-c key=value` and no
+file. Where every source is a missing file the first one's path is the error: the
+alternative, a start from nothing, would end in "the API needs a credential",
+which hides the typo in a path - go2rtc starts open on port 1984 there, which
+oxrtc will not do (an API with no credential needs `allow_unauthenticated`, set on purpose). A file that exists
+and fails to parse names `source N (path)`, `inline` or the dotted key of a
+`key.sub=value`, never its value (go2rtc names nothing).
+
+Limits: the file that is the first `-c` stays the target of `/api/config` and of
+the streams routes' persistence even when it does not exist, and those writes
+read it first, so `PUT /api/streams` on a missing file answers "stream set, file
+not written" (go2rtc creates the file). Fixing that needs the write-time check
+(`Auth::from_config` on the file's own text) to run on the merged configuration
+instead, because the credential of such a container is in a `-c key=value` and
+not in the file; that belongs with the `Loaded` pipeline (F22 plan 4.2), not here.
+
+Changes if: the owner wants the unauthenticated defaults go2rtc and MediaMTX run
+on when there is no file, or a source that comes from a file's own content
+(`include:`), which the plan forbids by design.
 
 ## D106 - The browser as a camera: oxrtc's own publish page, one WHIP client proven against both references, no endpoint to choose (2026-12-13)
 

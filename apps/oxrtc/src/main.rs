@@ -6,7 +6,7 @@
 //! asked for it.
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -90,13 +90,18 @@ fn usage_error(error: &CliError) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// The pieces the command line named, or else the default file of the
-/// working directory (`oxrtc.yaml`, then `go2rtc.yaml`).
+/// The pieces the command line named, or else the default configuration
+/// (`OXRTC_CONFIG`, then `oxrtc.yaml` in the working directory, beside the
+/// executable and in the system's places, then `go2rtc.yaml`; see
+/// `cli::default_layers`).
 fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
     if !layers.is_empty() {
         return Ok(layers);
     }
-    cli::default_layer(Path::new(".")).map(|layer| vec![layer]).ok_or(CliError::NoConfig)
+    let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let system: Vec<PathBuf> =
+        if cfg!(unix) { cli::SYSTEM_FILES.iter().map(PathBuf::from).collect() } else { Vec::new() };
+    cli::default_layers(std::env::var_os(cli::CONFIG_ENV).as_deref(), Path::new("."), exe_dir.as_deref(), &system)
 }
 
 /// `--check`: what a start would say of the file, without starting.

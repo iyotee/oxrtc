@@ -3,22 +3,43 @@
 oxrtc reads one YAML file, named on the command line:
 
     oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
-    oxrtc                           # no flag: oxrtc.yaml, else go2rtc.yaml, of the working directory
+    oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
     oxrtc -d -c oxrtc.yaml          # in the background (Linux; on Windows go2rtc's refusal, exit 1)
 
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
-keys). The pieces are merged in order the way `PATCH /api/config` merges (maps
-key by key, anything else, lists included, replaced by the later one) and read
-as one document; the first file is the one `/api/config` and the streams routes
-read and write. `--check` (MediaMTX's `--validate-conf`, which is accepted as
+keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
+sets the stream named `cam.1`, which a bare `streams.cam.1` could not spell (it
+would read as the two keys `cam` and `1`). The pieces are merged in order the way
+`PATCH /api/config` merges (maps key by key, anything else, lists included,
+replaced by the later one) and read as one document; the first file is the one
+`/api/config` and the streams routes read and write. `--check` (MediaMTX's
+`--validate-conf`, which is accepted as
 well) reads the file as a start would - a key that is wrong names itself and
 never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
-and no `-c` with neither default file present, exit 2.
+and no `-c` with no file found by the search below, exit 2.
+
+With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
+is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
+first `oxrtc.yaml` that exists in the working directory, beside the executable
+(a service or a double click has no useful working directory), then on Linux in
+`/usr/local/etc`, `/usr/etc` and `/etc/oxrtc` (MediaMTX's three places, in its order), else
+`go2rtc.yaml` of the working directory, so that a go2rtc directory runs
+unchanged. Nothing found is exit 2 and the message lists every place looked in
+(MediaMTX runs on its defaults then; oxrtc cannot, its API needs a credential).
+Any `-c` replaces the search and `OXRTC_CONFIG` both.
+
+A `-c` that names a file which does not exist is a warning (`config: source 2
+(/etc/x.yaml) does not exist, skipped`) and the file is skipped, as go2rtc skips
+it: a container started from `-c api.token=...` has no file. When nothing at all
+was read - every source is a missing file - the first missing path is the error,
+since a start from no configuration would only complain of a credential. A file
+that exists and does not parse is an error that says which source it is
+(`source 2 (/etc/x.yaml): ...`), never the value of a key.
 
 The file is go2rtc's format: a file written for go2rtc 1.9.15 runs unchanged
 as far as its keys are listed here, and go2rtc, which ignores keys it does not
