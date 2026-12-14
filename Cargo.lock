@@ -1796,6 +1796,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-hls-media"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-hooks"
 version = "0.3.0"
 dependencies = [
