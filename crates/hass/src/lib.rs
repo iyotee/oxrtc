@@ -18,9 +18,14 @@
 //! `pkg/hass`, never from copying code.
 #![forbid(unsafe_code)]
 
+pub mod api;
 pub mod error;
+/// A Home Assistant in Rust, for the proofs (`fake` feature).
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 pub mod settings;
 pub mod spec;
+pub mod ws;
 
 pub use error::HassError;
 pub use settings::Settings;
