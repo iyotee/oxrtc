@@ -11,6 +11,7 @@ use super::{Config, ConfigError, layers, parse};
 pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
     let (config, warnings) = parse(text)?;
     crate::Auth::from_config(&config.api)?;
+    super::PlaybackSection::check(&config)?;
     Ok((config, warnings))
 }
 

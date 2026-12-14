@@ -416,6 +416,37 @@ sources:
   max_listeners: 16
 ```
 
+## `playback:` - recordings over HTTP (F19)
+
+MediaMTX 1.21.3's playback server (`playback`, `playbackAddress`,
+`playbackEncryption`/`playbackServerCert`/`playbackServerKey`,
+`playbackAllowOrigins`, `playbackTrustedProxies`): the keys read, oxrtc's own
+words. go2rtc 1.9.15 records nothing and has no such section. `/api/recordings/list`
+and `/api/recordings/get` are always served under `api.listen` (API.md); this
+section only adds the recordings' own listener and its bounds, and until F19P2
+wires a store both answer MediaMTX's own words for an empty one
+(`no recording segments found`) for every stream.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `playback.listen` | address | none | an address | MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone. Needs a credential (`api.username`/`api.password` or `api.token`): the start is refused otherwise, recordings never served to everyone |
+| `playback.tls_listen` | address | none | with `playback.tls_cert`/`playback.tls_key` | the same over HTTPS |
+| `playback.tls_cert` | PEM or path | none | with `playback.tls_listen` | as `api.tls_cert` |
+| `playback.tls_key` | PEM or path | none | with `playback.tls_listen` | as `api.tls_key` |
+| `playback.origin` | string or list | none (same host) | as `api.origin` (D59) | the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin` |
+| `playback.trusted_proxies` | address or list | none | as `api.trusted_proxies` | the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes |
+| `playback.max_responses` | count | `32` | 1 and up | `get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503` |
+| `playback.max_responses_per_ip` | count | `8` | 1 and up | of them, to one address |
+| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` answers; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole) |
+| `playback.max_duration_seconds` | seconds | `86400` | 1 to 31536000 | the longest `get`: a `duration` past it is cut to it |
+
+```yaml
+playback:
+  listen: ":9996"                # MediaMTX's own clients, unchanged
+  origin: ["http://ha.lan:8123"]
+  max_responses: 8
+```
+
 ## `log:`
 
 | Key | Type | Default | Range | What it does |

@@ -180,6 +180,10 @@ pub fn router(state: ApiState) -> Router {
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
+        // The recordings (F19), MediaMTX's playback answers: a store is
+        // read before the head, a recording sent under its own bounds.
+        .route("/api/recordings/list", get(crate::recordings::list))
+        .route("/api/recordings/get", get(crate::recordings::get))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, SLOW_TIMEOUT));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a

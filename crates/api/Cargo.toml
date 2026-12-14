@@ -12,6 +12,8 @@ oxrtc-core.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
+# What a request of the recordings asks, and what answers it (F19).
+oxrtc-playback.workspace = true
 # TLS for the listener (`api.tls_listen`, D62), the proxies it trusts and the
 # client address behind one: the helper crate both sides use.
 oxrtc-net.workspace = true

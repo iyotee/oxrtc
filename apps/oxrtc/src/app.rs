@@ -37,7 +37,7 @@ pub enum StartError {
     #[error("cannot listen on {addr} ({what}): {source}")]
     Bind {
         /// `api.listen`, `rtsp.listen` or `webrtc.listen` (`api.tls_listen`,
-        /// `rtsp.tls_listen`).
+        /// `rtsp.tls_listen`, `playback.listen`, `playback.tls_listen`).
         what: &'static str,
         /// The address.
         addr: SocketAddr,
@@ -59,6 +59,10 @@ pub struct Addresses {
     pub api_tls: Option<SocketAddr>,
     /// The RTSPS server (`rtsp.tls_listen`), when there is one.
     pub rtsp_tls: Option<SocketAddr>,
+    /// The playback listener (`playback.listen`), when there is one.
+    pub playback: Option<SocketAddr>,
+    /// The same over HTTPS (`playback.tls_listen`).
+    pub playback_tls: Option<SocketAddr>,
     /// The RTSP server (TCP).
     pub rtsp: SocketAddr,
     /// WebRTC media (UDP).
@@ -340,6 +344,8 @@ impl App {
             .await
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
+        let playback_listeners = crate::recordings::bind(config).await?;
+        let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
             Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
@@ -353,6 +359,8 @@ impl App {
             api: api_bound,
             api_tls: api_tls_bound,
             rtsp_tls: rtsp.tls_addr(),
+            playback: playback_bound,
+            playback_tls: playback_tls_bound,
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
         };
@@ -398,7 +406,8 @@ impl App {
             .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_base_path(&config.api.base_path)
             .with_trusted_proxies(config.api.trusted_proxies.clone())
-            .with_hls_limits(config.hls.limits());
+            .with_hls_limits(config.hls.limits())
+            .with_playback_limits(config.playback.limits());
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
@@ -448,6 +457,7 @@ impl App {
             serve("api (unix)", oxrtc_api::Binding::Unix(listener), edge(None), Some(Box::new(guard)));
             tracing::info!(path = ?config.api.unix_listen, "api: unix listen");
         }
+        playback_listeners.serve(&api, config, limits, &cancel, &tasks);
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
         if let Some(addr) = addrs.rtsp_tls {
             tracing::info!(%addr, "rtsp: rtsps listen");

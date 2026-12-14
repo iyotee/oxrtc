@@ -47,9 +47,11 @@ pub mod mjpeg;
 mod mp4;
 pub mod origins;
 mod playback;
+mod playback_server;
 mod preload;
 mod publish;
 mod rawout;
+mod recordings;
 mod resource;
 mod routes;
 mod session;
@@ -83,7 +85,9 @@ pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
+pub use playback_server::playback_router;
 pub use preload::PRELOAD_WAIT;
+pub use recordings::PlaybackLimits;
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
@@ -122,6 +126,8 @@ pub struct ApiState {
     mp4_limits: Mp4Limits,
     /// Their responses open, against those bounds (`stream.mjpeg`'s too).
     mp4: Arc<slots::Slots>,
+    /// The recordings' catalog and the bounds of their routes.
+    recordings: Arc<recordings::Recordings>,
     /// The pictures `frame.jpeg` keeps for its `cache`.
     stills: Arc<snapshot::Stills>,
     /// Query values set aside as go2rtc sets them aside, warned about at
@@ -194,6 +200,7 @@ impl ApiState {
             sockets: Arc::new(ws::sockets(&WsLimits::default())),
             mp4_limits: Mp4Limits::default(),
             mp4: Arc::new(mp4::responses(&Mp4Limits::default())),
+            recordings: Arc::default(),
             stills: Arc::default(),
             unread: unread::Unread::new(),
             hls: Arc::new(hls::Hls::new(HlsLimits::default())),
@@ -307,6 +314,19 @@ impl ApiState {
     pub fn with_mp4_limits(mut self, limits: Mp4Limits) -> Self {
         self.mp4 = Arc::new(mp4::responses(&limits));
         self.mp4_limits = limits;
+        self
+    }
+
+    /// Where the recording routes read the recordings from (none kept by
+    /// default).
+    pub fn with_recordings(mut self, catalog: Arc<dyn oxrtc_playback::Catalog>) -> Self {
+        self.recordings = Arc::new(recordings::Recordings::new(catalog, self.recordings.limits));
+        self
+    }
+
+    /// Other bounds for the recording routes than [`PlaybackLimits::default`].
+    pub fn with_playback_limits(mut self, limits: PlaybackLimits) -> Self {
+        self.recordings = Arc::new(recordings::Recordings::new(self.recordings.catalog.clone(), limits));
         self
     }
 

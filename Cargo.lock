@@ -1614,6 +1614,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-playback",
  "proptest",
  "rustls",
  "serde",
@@ -1774,6 +1775,16 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-playback"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "oxrtc-core",
+ "proptest",
 ]
 
 [[package]]

@@ -438,6 +438,17 @@ impl Walker {
         Ok(sources)
     }
 
+    fn playback(&mut self, value: &Value) -> Result<super::PlaybackSection, ConfigError> {
+        let mut playback = super::PlaybackSection::default();
+        for (key, value) in self.entries(mapping(value, "playback")?, "playback") {
+            if !super::playback::key(&mut playback, key, value, &format!("playback.{key}"))? {
+                self.warn_unknown("playback.", key);
+            }
+        }
+        playback.tls.warnings("playback", &mut self.warnings);
+        Ok(playback)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -469,6 +480,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
             "sources" => config.sources = walker.sources(value)?,
+            "playback" => config.playback = walker.playback(value)?,
             "log" => config.log = walker.log(value)?,
             other => walker.warn_unknown("", other),
         }

@@ -17,6 +17,7 @@ mod layers;
 mod origins;
 mod output_memory;
 mod permissions;
+mod playback;
 mod publish;
 mod rtsp_client;
 mod sources;
@@ -30,6 +31,7 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use output_memory::OutputMemory;
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use playback::{MAX_PLAYBACK_DURATION_SECONDS, MAX_PLAYBACK_ENTRIES, PlaybackSection};
 pub use publish::PublishSection;
 pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
 pub use sources::{SOURCES_KEYS, SourcesSection};
@@ -112,6 +114,8 @@ pub struct Config {
     pub talk: TalkSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `playback:` (F19): the recordings' listener and routes.
+    pub playback: PlaybackSection,
     /// `log:`.
     pub log: LogSection,
 }
@@ -496,6 +500,7 @@ impl fmt::Debug for Config {
             .field("hls", &self.hls)
             .field("talk", &self.talk)
             .field("sources", &self.sources)
+            .field("playback", &self.playback)
             .field("log", &self.log)
             .finish()
     }

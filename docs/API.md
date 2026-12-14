@@ -515,6 +515,40 @@ MPEG-DASH manifest (`application/dash+xml`) over the same session's fMP4
 segments, the picture and the sound in an adaptation set each; its manifest
 is reloaded at `hls/manifest.mpd?id=<session>`.
 
+## Recordings
+
+MediaMTX 1.21.3's playback server, byte for byte (its words, its statuses):
+`list` and `get` of a stream's recordings. go2rtc 1.9.15 records nothing.
+Served here under `api.listen`, and again on `playback.listen` with no
+prefix (`CONFIGURATION.md`) for MediaMTX's own clients: both answer from the
+same catalog, which has nothing until F19P2 wires a store (every request
+answers MediaMTX's own `no recording segments found`). `path` (MediaMTX's
+key) or `src` (oxrtc's own) names the stream; a name past the hub's or the
+store's alphabet is `400 invalid path name: ...`, one with no recordings kept
+and no live stream of that name `400 path '<name>' is not configured`.
+
+### `GET /api/recordings/list`
+
+The spans of a stream's recordings, oldest first: `200` with a JSON array of
+`{"start", "duration", "url"}` (MediaMTX's shape, `url` an absolute `get`
+with `duration`, `path` and `start`); `start`/`end` (RFC 3339) bound the
+range; `404 no recording segments found` for an empty one. **oxrtc only**:
+`limit`/`offset` page a long list (`playback.max_entries` at most a page,
+the rest at `Link: <...>; rel="next"`, which MediaMTX does not send: it
+answers the list whole).
+
+### `GET /api/recordings/get`
+
+The media of a range as fMP4 (`format=fmp4`, the default) or MP4
+(`format=mp4`, read but not yet muxed differently: F19P3/P4 seek and mux the
+store; this step always answers `404 no recording segments found` over the
+stub catalog), chunked, `Accept-Ranges: none` as MediaMTX sends it;
+`start` (required), `duration` (seconds, or a Go duration such as `1h30m`;
+longer than `playback.max_duration_seconds` is cut to it; a negative or
+`NaN` one is `404 no recording segments found`, MediaMTX's own answer to an
+empty range); `filename=F` adds `Content-Disposition: attachment`. `503`
+past `playback.max_responses` or `playback.max_responses_per_ip`.
+
 ## HLS and DASH sessions
 
 A session's routes take its `id` (128 random bits, handed out by

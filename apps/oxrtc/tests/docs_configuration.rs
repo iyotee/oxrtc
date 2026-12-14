@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use oxrtc_api::config::{self, ApiConfig, Permissions, RtspSection, WebRtcSection, parse};
+use oxrtc_api::config::{self, ApiConfig, Permissions, PlaybackSection, RtspSection, WebRtcSection, parse};
 
 const MIB: usize = 1024 * 1024;
 
@@ -113,7 +113,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "log"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "sources", "playback", "log"] {
             if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
                 keys.insert(format!("{section}.{literal}"));
             }
@@ -171,7 +171,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 10, "{sections:?}");
+    assert_eq!(sections.len(), 11, "{sections:?}");
 }
 
 #[test]
@@ -195,6 +195,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp = RtspSection::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let playback_limits = PlaybackSection::default().limits();
     let allow = Permissions::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
@@ -272,6 +273,16 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.takeover", s(&talk.takeover.as_str())),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("playback.listen", None),
+        ("playback.tls_listen", None),
+        ("playback.tls_cert", None),
+        ("playback.tls_key", None),
+        ("playback.origin", None),
+        ("playback.trusted_proxies", None),
+        ("playback.max_responses", s(&playback_limits.max_responses)),
+        ("playback.max_responses_per_ip", s(&playback_limits.max_responses_per_ip)),
+        ("playback.max_entries", s(&playback_limits.max_entries)),
+        ("playback.max_duration_seconds", s(&playback_limits.max_duration.as_secs())),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
     ])
 }
