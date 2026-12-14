@@ -192,6 +192,12 @@ the server runs, and `layer.rs` reads an event into a line.
   fps, file 64 MiB, image 16 MiB, `file` and `tracks` exclusive); `GapCause` is why the slot is away
   (`connecting`, `away`, `refused`, `failed`, `forced`). `NoGapMaker` makes nothing. A hub with no maker
   behaves as before.
+  In the channel (`channel_gap.rs`, D130) `gap_begin(tracks)`, `gap_publish(frame)` and `gap_end()` make the
+  slate a second producer of the same channel: its frames go through the same queues, cached group and timelines
+  but never move `last_frame`, the cadence, the picture rate, `frames`, `bytes` or `rejected`; `Channel::reset`
+  keeps a running slate; the driver's `set_tracks` is held and its sound kept (4 MiB, 2 s), and its first video
+  keyframe (first frame without video; first frame with `Item::Discontinuity` after 3 s) ends the slate and tells
+  the source's tracks. The slot's triggers and the application's maker come with F24A2 and F24G.
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different

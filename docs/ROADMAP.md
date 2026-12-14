@@ -476,7 +476,8 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] HKD4 Bench/scenario.py layout hooks (sink, churn driver, wake server, rotating-token camera; keys validated, unit tests in bench/tests)
   - [ ] HKD5 Last. docs/HOOKS.md complete (catalogue, variables, signature verification snippets Python/Node/Go run against a delivered request, examples Home Assistant webhook, …)
 - [ ] F24 Always-available streams (a placeholder while the source is away); renditions of one stream
-  - [ ] F24A1 Build crates/core/src/gap.rs with the contract types: Shape, GapCause, GapRequest, GapMaker, GapRun, GapFrame, GapConfig, GapError. Add Hub::set_gap_maker
+  - [x] F24A1 Build crates/core/src/gap.rs with the contract types: Shape, GapCause, GapRequest, GapMaker, GapRun, GapFrame, GapConfig, GapError. Add Hub::set_gap_maker
+    - F24A1 done 2026-12-14 (D130). `crates/core/src/gap.rs` (contract, `GapConfig::check`, `NoGapMaker`), `Hub::set_gap_maker`, `channel_gap.rs` (`gap_begin`/`gap_publish`/`gap_end`, hold and cutover), `Item::Discontinuity`. Proven by 10 paused-clock channel tests and a proptest of 300 sequences (time per kind never back, cache and hold bounds); the watchdog assertion is at channel level (`last_frame` stays None) - the slot-level `a_dead_source_with_a_slate_is_still_restarted` needs the triggers of F24A2. Not done: the slate's last frame is not awaited at the cutover (A3); nothing starts a slate yet (A2).
   - [ ] F24A2 Build the trigger controller in slot.rs/slot_gap.rs
   - [ ] F24A3 Make the switch invisible in both directions. The slate's last frame finishes (MediaMTX measured gap 0.04 s) and live frames continue the timeline
   - [ ] F24A4 Core extras. hold: Hub::set_gap keeps Slot::acquire guards (bounded 512) so the source stays connected with no reader, while the generator runs only with a reader

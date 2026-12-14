@@ -8329,3 +8329,47 @@ source is woken again before each run; `restart` sleeps the old run and wakes th
 starting go2rtc, the RTSP, WHEP and MP4 readers, the references on the same stand-in) belongs to the hooks half of HKC1.
 
 Changes if: the cap or the per-stream policy have to be per source, or a reload has to move a wait in progress.
+
+
+## D130 - The slate of an always-available stream lives in the source's own channel, and the contract is one trait in the core (F24 A1, 2026-12-14)
+
+**Decision.** A stream whose source is away shows a slate generated into the **same channel** the driver publishes into, not through a second
+source of the stream. `oxrtc_core::gap` (no I/O, no codec knowledge beyond `TrackInfo`) defines `GapMaker { supports(codec), open(&GapRequest) }`,
+set once on the hub (`Hub::set_gap_maker`, a `OnceLock` like `set_h264_transcode` and `set_gate`: the core knows no encoder), which opens a
+`GapRun { tracks, poll(elapsed, out), next_due, update }` producing `GapFrame`s in each track's own clock; `GapConfig` is one stream's
+`always_available` section with `check()` holding every bound. In the channel (`channel_gap.rs`) `gap_begin(tracks)` tells consumers the slate's
+track list, `gap_publish(frame)` delivers its frames through the same queues, cached group of pictures and timelines (so time never goes back across
+slate and source), and `gap_end()` stops it. While a slate runs the driver's `set_tracks` is held, its picture before a video keyframe is dropped,
+its sound is held (at most 4 MiB and 2 s, and only what arrived within 250 ms of the keyframe is delivered); the **first video keyframe** (the first
+frame when the source has no video) ends the slate: the source's tracks are told, the held sound and the keyframe follow. A source that sends no
+keyframe for 3 s is cut over at its first frame with a `Discontinuity` (a new queue item, which a subscription turns into the event it already
+has). The slate is never the source's: `last_frame`, the cadence, the picture rate, the keyframe lateness, `frames`, `bytes`, `rejected` and
+`track_frames` never see one of its frames (counters of its own: `gap_frames`, `gap_bytes`, `gap_runs`), so the watchdog still restarts a dead
+camera and `SourceState` is not made `Running` by a picture of a message. `Channel::reset` (run at each attempt) keeps a slate and forgets only
+what the last connection said and held.
+
+**What the references do** (plan section 2, measured on MediaMTX 1.21.3 and go2rtc 1.9.15). MediaMTX builds the slate as an offline sub-stream
+of the path's stream: its default segment is 1920x1080 whatever the tracks, a reader joining mid-group waits 1.4 to 2.3 s for the next slate
+keyframe (no cached group), and the switch to a publisher waits for the last offline sample (a measured gap of 0.04 s) with timestamps that never go
+back; it needs the source to be connected all the time (`sourceOnDemand` is refused for such a path). go2rtc has nothing of the kind: a stream whose
+source is away answers a new `DESCRIBE` with 404 at once and shows a viewer already attached nothing new.
+
+**Why this is the same or better.** A second source chosen by the subscription would need liveness-aware candidate selection and failover inside
+`Subscription` (a feature of its own: backup sources, which neither reference has). In the channel, consumers, `stream:` aliases, derived streams,
+the GOP cache, queues, timelines, HLS windows and every egress are unchanged: they see one source whose track list changes, which they already
+handle. A late consumer starts at once from the cached slate group (MediaMTX waits for the next keyframe); the switch back is at a keyframe with the
+source's own tracks told once; the generator runs only while someone reads (MediaMTX's costs a goroutine per track per path all the time).
+
+**Known edges, recorded.** A1 cuts over at the keyframe immediately: the slate's last frame is not allowed to finish (A3, the MediaMTX 0.04 s
+behaviour). The triggers (when a slot is away) and the shape of the slate are A2; `hold`, the opt-out, `force` and the snapshots are A4. A video
+codec the maker cannot make is the maker's answer to `supports`, not the core's. The held bounds (4 MiB, 2 s, 250 ms, 3 s) are provisional until
+the bench sweeps them.
+
+**Measured here.** Core tests on a paused clock (`channel_gap_tests.rs`, 10 and one proptest of 300 sequences of begin, slate frames, end, driver
+tracks and frames, reset, joins, leaves and time): slate frames reach a consumer in order from a keyframe; a slate never moves `last_frame`, the
+counters, the picture rate, `track_frames`, the lateness or the cadence; a late consumer starts from the slate group; the cutover is at the first
+video keyframe with no duplicate and no lost keyframe, with the sound within 250 ms before it; a source without video cuts over at its first frame;
+a source with no keyframe is cut over after 3 s (not 2.9) with a discontinuity; held sound is bounded; time strictly increases across three
+slate-live cycles; per kind it never goes back across any interleaving, the cached group stays under its cache and the held bytes under 4 MiB.
+
+Changes if: the cutover has to wait for the slate's last frame (A3), or a backup source (a second real source) is decided.

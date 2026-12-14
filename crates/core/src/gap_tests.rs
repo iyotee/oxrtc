@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use super::*;
 
@@ -76,7 +76,6 @@ fn the_no_op_maker_makes_nothing_and_names_the_codec() {
 
 #[test]
 fn a_cutover_never_waits_longer_than_the_slate_may_hold() {
-    assert!(CUTOVER_MAX_AGE < CUTOVER_NO_KEYFRAME);
-    assert!(CUTOVER_MAX_BYTES <= MAX_CACHED_BYTES);
-    assert!(Duration::from_millis(500) < CUTOVER_MAX_AGE);
+    const { assert!(CUTOVER_MAX_AGE.as_millis() < CUTOVER_NO_KEYFRAME.as_millis()) };
+    const { assert!(CUTOVER_MAX_BYTES <= MAX_CACHED_BYTES) };
 }

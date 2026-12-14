@@ -349,6 +349,16 @@ impl Subscription {
                     self.pending.push_back(Event::Discontinuity);
                 }
             }
+            Ok(Item::Discontinuity) => {
+                // Frames the source never delivered (a cutover from a slate
+                // that did not wait for a keyframe): video resumes at one.
+                if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
+                    route.need_keyframe = true;
+                }
+                if self.tracks.is_some() {
+                    self.pending.push_back(Event::Discontinuity);
+                }
+            }
             Ok(Item::Tracks(tracks)) => {
                 if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
                     route.resolve(tracks);
