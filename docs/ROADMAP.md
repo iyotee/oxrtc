@@ -778,7 +778,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   while the sound is missing, by 0.9 to 2.1 s in the runs read, and a lag of 0.96 to 1.01 s (the bound
   is 1 s) left the gap closed and wrote 50 pictures on one instant; fixed by the frame-based reopening
   (D47 amended 2026-12-13), proven by a unit test over every lag from 0 to 4 s that failed before and by
-  the real-path test run 39 times on the lane clone (done 2026-12-13, CI fix)
+  the real-path test run 25 times in a row on the merged tree with six busy loops on the PC (25 passed, 0 failed; done 2026-12-14, CI fix)
 - [x] `CONTRIBUTING.md`, `CHANGELOG.md`, issue and pull request templates, and the supported
   versions in `docs/SECURITY.md`
 - [x] The two tests that default to one machine's go2rtc path use `PATH`, or skip
