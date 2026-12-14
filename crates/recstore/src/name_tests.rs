@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use super::*;
 
 #[test]
-fn the_name_rule_is_the_cores() {
+fn the_name_rule_is_the_cores_plain_rule() {
     let long = "a".repeat(128);
     let longer = "a".repeat(129);
     let mut names: Vec<String> =
@@ -13,7 +13,7 @@ fn the_name_rule_is_the_cores() {
             .collect();
     names.extend((0u8..=127).map(|b| format!("a{}", char::from(b))));
     for name in names {
-        assert_eq!(is_stream_name(&name), oxrtc_core::hub::validate_name(&name).is_ok(), "{name:?}");
+        assert_eq!(is_stream_name(&name), oxrtc_core::paths::is_plain_name(&name), "{name:?}");
     }
     assert_eq!(MAX_NAME_LEN, long.len());
 }

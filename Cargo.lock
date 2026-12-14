@@ -1707,6 +1707,8 @@ dependencies = [
  "futures-util",
  "oxrtc-core",
  "proptest",
+ "regex",
+ "regex-syntax",
  "subtle",
  "thiserror 2.0.21",
  "tokio",

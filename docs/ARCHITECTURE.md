@@ -1633,6 +1633,30 @@ filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 
+## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
+
+MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
+alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
+the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
+pure part, with no network and no protocol; the table, the hub's resolution and the file that fills them are PC2 to PC6
+and PF1 to PF5.
+
+| File | What it holds |
+|---|---|
+| `name.rs` | `StreamName` (a configured name, go2rtc's freedom: 1 to 256 bytes, no control character, `?`, `#`, `\`, no slash at an end, no dot segment, nothing under `_publish`), `ClientPathName` (a name a client made: MediaMTX's grammar and 256 bytes; always also a `StreamName`), `is_plain_name` (the old 1 to 128 of `A-Z a-z 0-9 _ . -`, kept for what becomes a file name as it is: the recorder, `validate_publish_name`) |
+| `pattern.rs` | `PathPattern` (`parse("~^cam(\d+)$")`, `captures`, `is_match`, `groups`; bounds 1024 bytes, 32 groups, 1 MiB compiled, 250 nesting), `PathKey` (`Exact`, `Pattern`, `AllOthers` for `all`, `all_others` and `~^.*$`; `order`: patterns by byte order of their text, the alias last) |
+| `golang.rs` | Go's `regexp` dialect on the `regex` crate: the rewrite of the pattern text (ASCII `\d \w \s \b`, `\Q..\E`, stray braces, named groups as plain groups, class corner cases) and the refusals (flags `u x R`, `\u`, lone `\1`, repeat counts over 1000 or multiplying over 1000, `a**`) |
+| `template.rs` | `Template::parse` and `expand`, `PathContext{name, captures, query}`; `highest_group`, `placeholder_in_authority`; 4096 bytes in and out, `$MTX_QUERY` 1024 bytes, percent-encoded and only after a `?` |
+| `fuzzing.rs` | the harnesses of the targets `path_pattern` and `path_template` |
+
+`hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
+touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to
+`ClientPathName` (PC5 for publishers); a recorder must refuse a stream whose name is not `is_plain_name` at its own
+boundary, because the hub now accepts `a b` and `x:y`. A lane that needs a `~regex` matcher (F19's `record.streams`,
+F20's permission paths) uses `PathPattern`, not a second engine; `crates/record/src/select.rs` still has its own
+compile step and moves onto it when F19 next touches it. `crates/core/tests/data/pattern_corpus.tsv` and
+`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`).
+
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
 Every source so far is something oxrtc dials. A client that dials oxrtc and

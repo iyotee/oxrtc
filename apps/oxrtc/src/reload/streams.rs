@@ -224,17 +224,17 @@ mod tests {
             ("a", &["nope://x"]),
             ("a2", &["stream:a2"]),
             ("b", &["publisher:"]),
-            ("bad name!", &["publisher:"]),
+            ("bad?name", &["publisher:"]),
         ]);
         let done = apply(&component, &old, &new);
         let mut keys: Vec<&str> = done.refused.iter().map(|r| r.key.as_str()).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["streams.a", "streams.a2", "streams.bad name!"]);
+        assert_eq!(keys, ["streams.a", "streams.a2", "streams.bad?name"]);
         assert!(hub.get("b").is_some(), "the others go on");
         let baseline = done.baseline.expect("a refusal leaves the baseline short of the candidate");
         let named = by_name(&baseline);
         assert_eq!(named.get("a"), Some(&["publisher:".to_owned()].as_slice()), "a is still at its old entry");
-        assert!(!named.contains_key("bad name!") && !named.contains_key("a2"));
+        assert!(!named.contains_key("bad?name") && !named.contains_key("a2"));
         assert!(named.contains_key("b"));
     }
 }

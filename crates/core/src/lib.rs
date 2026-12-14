@@ -50,6 +50,7 @@ pub mod limits;
 pub mod local;
 pub mod media;
 pub mod memory;
+pub mod paths;
 pub mod peer;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer_testing;
