@@ -8236,3 +8236,48 @@ emission waits for F21O1's bus, and no second bus is built.
 
 Changes if: the owner allows command hooks (then they are a separate, allow-listed kind and the catalogue is unchanged), or MediaMTX
 adds a hook key (the table in `mediamtx.rs` and the count in `docs/HOOKS.md` are tested to agree).
+
+## D128 - One shared, bounded WebSocket connection per Home Assistant instance, and its errors as SourceError classes (N-HASS HASAPI1, 2026-12-14)
+
+**Decision.** The `hass:` source talks to Home Assistant over its WebSocket API (`/api/websocket`) through one connection per
+instance (address, certificate check and token), shared by every source of that instance, reference counted, opened by the first
+lease and closed 30 s after the last (`crates/hass/src/pool.rs`). The connection is bounded the way every outbound client of this
+server is: one budget (`hass.connect_timeout_ms`, 10 s) for the TCP connect, the TLS handshake, the upgrade and the login; the upgrade
+answer read up to 64 KiB; no redirect followed (a 3XX is `Unsupported`, so the stored token never leaves the host it was given for);
+64 commands in flight and 16 subscriptions, an answer within `hass.command_timeout_ms` (15 s), a message and a frame over
+`hass.max_message_mib` (16) ending the connection, Home Assistant's own `ping` after 30 s of quiet and the connection ended when its
+`pong` is 10 s late. The camera list is one `subscribe_entities` with an include of the `camera` domain, its first event read and the
+subscription ended; `camera/capabilities` says what a camera serves. A failure becomes the class the hub already knows: a wrong token
+(`auth_invalid`, or HTTP 401/403 when Home Assistant has banned the address after wrong logins, `http: ip_ban_enabled`) is `Auth` so the
+slow authentication backoff applies, a refusal or a lost connection is retryable, Home Assistant starting (5XX, 429) is `Busy`, an
+unknown or switched-off camera is `Declined`, a redirect or a spec that cannot work is `Unsupported`. The WebSocket client is
+`crates/net/src/ws.rs` (contract C-WS), on tokio-tungstenite's handshake and framing, already in the graph through `/api/ws`: no new crate.
+
+**What go2rtc 1.9.15 does** (read in `pkg/hass/api.go`, `client.go` and `internal/hass/hass.go` of the reference tree; the plan's own runs
+and HASRIG1's measurements are in D126): a gorilla `DefaultDialer` per call: no connect or handshake timeout, no ping, no limit on
+a message or on commands in flight, `ws://` only (no TLS, no certificate check), the token in the URL of the spec, one new WebSocket
+per request, no class of error (a wrong token and a refused connection are the same string), no protection against Home Assistant's
+IP ban. **What MediaMTX 1.21.3 does:** nothing (no Home Assistant, hass, supervisor or ingress in its sources or its API).
+
+**Why this is the same or better.** Every row go2rtc has, this has: the same two spellings (`hass://host:port?entity_id=&token=`,
+`hass://supervisor?...`) and the `hass: {config:}` key read as it is. Better on the connection: a connection is made once for many
+sources instead of once per request, it times out, pings, is bounded in every dimension, verifies its certificate over `wss://`, never
+sends a token to a host the operator did not name, and a wrong token costs exactly one attempt per slow-backoff period (proved against the
+stand-in's ban: three wrong logins ban the address, and the fourth, right, login is a 403 mapped to `Auth`, not retried in a storm).
+Better on what it learns: the camera list does not depend on a state attribute Home Assistant 2026.11 no longer sets; and an
+unknown camera says so (Home Assistant answers `home_assistant_error` with "Camera not found", read in `components/camera/helper.py`;
+this maps it to `Declined`, which backs off, rather than to a connection failure).
+
+**Measured here.** The stand-in Home Assistant (`oxrtc_hass::fake`) is a real WebSocket server speaking the framing read in
+`components/websocket_api` of 2026.11.3; 100 cameras list through one subscription; 500 concurrent commands are answered or refused
+with `Limit`, none lost, and the 65th in flight is refused at once (`ws::mux` tests); a lost pong ends a connection in under a second at
+test timings; a 200 KiB answer over a 64 KiB cap ends the connection with `TooLarge`; three sources of two instances open two
+connections. The real Home Assistant check is HASRIG1's rig (`scripts/hass/`); what it showed is in the report of this step.
+
+**Not done here and why.** The stream modes (WebRTC, the legacy protocol, HLS, MJPEG, snapshots) are HASAPI3 to 5: until they land a
+`hass:` source ends with "no stream mode yet" (`Unsupported`). The Supervisor spelling is refused with a named reason until HASAPI5
+(it needs `SUPERVISOR_TOKEN` and the proxy address, which no Home Assistant here can prove). Reconnection pacing beyond the hub's own
+backoff (a jittered, ban-aware reconnect) is HASAPI2.
+
+Changes if: Home Assistant adds a batch or a pagination to the entity subscription (the listing reads only its first event), or the
+Supervisor proxy needs more than one connection per instance.

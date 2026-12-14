@@ -254,6 +254,37 @@ the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet:
 scheme itself and the name resolution (HASIMP2), cameras written in YAML (HASIMP3),
 `homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
 
+### The live API (HASAPI1: the connection; the stream modes come with HASAPI3 to 5)
+
+A camera the files cannot serve is asked of Home Assistant itself, over its WebSocket API
+(`/api/websocket`, `ws://` or `wss://`), read from Home Assistant 2026.11.3's own source. The
+spellings (every refusal names what is wrong and never quotes the token):
+
+| Spelling | Means |
+|---|---|
+| `hass:camera.front_door` | that entity of the instance `hass.url` names ([CONFIGURATION.md](CONFIGURATION.md)) |
+| `hass:Front door` | the camera of that friendly name (case ignored) in the live listing; two of one name are refused |
+| `hass://host[:port]?entity_id=camera.x&token=...` | go2rtc's remote spelling; the port is the scheme's own (80, or 443 with `#tls`) as go2rtc reads it |
+| `hass://supervisor?entity_id=camera.x` | go2rtc's add-on spelling; refused until the Supervisor step of N-HASS |
+
+Options: `#tls` (`wss://`), `#insecure` (do not check the certificate), `#mode=auto|webrtc|hls|mjpeg|snapshot`,
+`#timeout=N` (the stall timeout, 1 to 3600 s), `#interval=MS` (the pause between snapshots, 100 to 60000),
+`#live` and `#static` (which side of the resolver; they exclude each other); other options are left for the
+source the camera resolves to. The token a `hass://` spec carries is sent only to that host; the stored
+`hass.token` is sent only to the host of `hass.url`, and never lent to another one.
+
+```yaml
+streams:
+  porch: hass://ha.example:8123?entity_id=camera.porch&token=LONG_LIVED_TOKEN
+```
+
+What a source does today: it takes one shared connection to its instance (every source of an instance
+leases the same one, opened with the first and closed 30 s after the last), logs in, resolves the camera
+and reads `camera/capabilities`; then it ends with the reason "no stream mode yet" (an `Unsupported`:
+asking again does not help) until the modes land. A wrong token is one attempt and then the slow
+authentication backoff, because Home Assistant bans an address after wrong logins. go2rtc opens a new
+WebSocket for each request and never times one out; the table is in [D128](DECISIONS.md).
+
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and

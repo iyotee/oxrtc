@@ -40,3 +40,7 @@ proptest.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "fake_ha"
+required-features = ["fake"]
