@@ -23,6 +23,7 @@ oxrtc-diag = { path = "../crates/diag", features = ["fuzzing"] }
 oxrtc-flv = { path = "../crates/flv", features = ["fuzzing"] }
 oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
+oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
@@ -268,6 +269,20 @@ bench = false
 [[bin]]
 name = "pprof_encode"
 path = "fuzz_targets/pprof_encode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metrics_render"
+path = "fuzz_targets/metrics_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metrics_query"
+path = "fuzz_targets/metrics_query.rs"
 test = false
 doc = false
 bench = false

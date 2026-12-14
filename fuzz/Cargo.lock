@@ -1621,6 +1621,7 @@ dependencies = [
  "oxrtc-ffmpeg",
  "oxrtc-flv",
  "oxrtc-http-client",
+ "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -1654,6 +1655,15 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-metrics"
+version = "0.3.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

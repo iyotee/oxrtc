@@ -501,6 +501,7 @@ The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/
 | `record` | recording |
 | `rest` | the HTTPS client the vendor cloud sources send their REST calls through |
 | `diag` | the span profiler (F21) |
+| `metrics` | the `/metrics` page writer (F21) |
 | `rtmp` | RTMP |
 | `onvif` | WS-Discovery and the ONVIF device client |
 | `tplink` | the Tapo and Vigi session layer |
