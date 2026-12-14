@@ -38,6 +38,8 @@ mod edge;
 mod fmp4;
 mod forwarded;
 mod hls;
+mod hooks;
+mod hooks_model;
 mod ice;
 mod info;
 mod linger;
@@ -72,12 +74,19 @@ pub mod ws;
 pub mod fuzzing;
 
 pub use auth::Auth;
-pub use backend::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
+pub use backend::{
+    AnswerError, Answered, HooksBackend, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+};
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]
 pub use edge::{UnixGuard, bind_unix};
 pub use hls::HlsLimits;
+pub use hooks::{MAX_DELIVERIES, TEST_IN_FLIGHT};
+pub use hooks_model::{
+    CatalogEntry, DeliveryView, EndpointState, EndpointStatus, FlushOutcome, HooksError, HooksStatus, HooksTotals,
+    TestOutcome, TestRequest,
+};
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
 pub use listener::{
     HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE,
@@ -110,6 +119,10 @@ pub struct ApiState {
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    /// The hooks engine the `/api/hooks` routes read and drive (F23).
+    hooks: Option<Arc<dyn HooksBackend>>,
+    /// The pace of `POST /api/hooks/test`.
+    hooks_test: Arc<hooks::TestPace>,
     playback: Option<Arc<dyn AudioPlayback>>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
@@ -176,6 +189,7 @@ impl std::fmt::Debug for ApiState {
             .field("auth", &self.auth)
             .field("webrtc", &self.answerer.is_some())
             .field("snapshots", &self.snapshotter.is_some())
+            .field("hooks", &self.hooks.is_some())
             .field("playback", &self.playback.is_some())
             .field("preloads", &self.preloads.len())
             .field("ws_origin", &self.ws_origin)
@@ -198,6 +212,8 @@ impl ApiState {
             auth: Arc::new(auth),
             answerer: None,
             snapshotter: None,
+            hooks: None,
+            hooks_test: Arc::new(hooks::TestPace::new()),
             playback: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
@@ -358,6 +374,12 @@ impl ApiState {
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
+        self
+    }
+
+    /// Enables the `/api/hooks` routes over the hooks engine.
+    pub fn with_hooks(mut self, hooks: Arc<dyn HooksBackend>) -> Self {
+        self.hooks = Some(hooks);
         self
     }
 

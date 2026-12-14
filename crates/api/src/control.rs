@@ -118,6 +118,7 @@ pub(crate) async fn info(
             "restart": allowed.restart && state.commands.is_some(),
             "exit": allowed.exit && state.commands.is_some(),
             "reload": allowed.reload && state.reloader.is_some(),
+            "hooks_test": allowed.hooks_test && state.hooks.is_some(),
         }),
     );
     // oxrtc only (F22RL1): the last reload's report, key paths only, where

@@ -1,0 +1,190 @@
+# Paths
+paths{name="cam",state="ready"} 1
+paths_readers{name="cam",readerType="hlsSession",state="ready"} 1
+paths_readers{name="cam",readerType="rtmpConn",state="ready"} 1
+paths_readers{name="cam",readerType="rtspSession",state="ready"} 1
+paths_readers{name="cam",readerType="srtConn",state="ready"} 1
+paths_inbound_bytes{name="cam",state="ready"} 1193417
+paths_outbound_bytes{name="cam",state="ready"} 3943982
+paths_inbound_frames_in_error{name="cam",state="ready"} 0
+
+# Paths (deprecated)
+paths_bytes_received{name="cam",state="ready"} 1193417
+paths_bytes_sent{name="cam",state="ready"} 3943982
+
+# HLS sessions
+# The remoteAddr label is deprecated.
+hls_sessions{id="111130b6-3baf-4406-b175-91081d37fc32",path="cam",remoteAddr="127.0.0.1:59818"} 1
+hls_sessions_outbound_bytes{id="111130b6-3baf-4406-b175-91081d37fc32",path="cam",remoteAddr="127.0.0.1:59818"} 867949
+
+# HLS muxers
+hls_muxers{name="cam"} 1
+hls_muxers_outbound_bytes{name="cam"} 867877
+hls_muxers_outbound_frames_discarded{name="cam"} 0
+
+# HLS muxers (deprecated)
+hls_muxers_bytes_sent{name="cam"} 867877
+
+# RTSP connections
+rtsp_conns{id="03bdcfcb-f755-49d3-8bd2-b3ac9975b225"} 1
+rtsp_conns_inbound_bytes{id="03bdcfcb-f755-49d3-8bd2-b3ac9975b225"} 1199179
+rtsp_conns_outbound_bytes{id="03bdcfcb-f755-49d3-8bd2-b3ac9975b225"} 574
+rtsp_conns{id="a5d8d4e4-2c42-4bc4-9097-9f78ddf2657e"} 1
+rtsp_conns_inbound_bytes{id="a5d8d4e4-2c42-4bc4-9097-9f78ddf2657e"} 651
+rtsp_conns_outbound_bytes{id="a5d8d4e4-2c42-4bc4-9097-9f78ddf2657e"} 987197
+
+# RTSP connections (deprecated)
+rtsp_conns_bytes_received{id="03bdcfcb-f755-49d3-8bd2-b3ac9975b225"} 1199179
+rtsp_conns_bytes_sent{id="03bdcfcb-f755-49d3-8bd2-b3ac9975b225"} 574
+rtsp_conns_bytes_received{id="a5d8d4e4-2c42-4bc4-9097-9f78ddf2657e"} 651
+rtsp_conns_bytes_sent{id="a5d8d4e4-2c42-4bc4-9097-9f78ddf2657e"} 987197
+
+# RTSP sessions
+# The remoteAddr label is deprecated.
+rtsp_sessions{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1
+rtsp_sessions_inbound_bytes{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1193446
+rtsp_sessions_inbound_rtp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1126
+rtsp_sessions_inbound_rtp_packets_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_inbound_rtp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_inbound_rtp_packets_jitter{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1069.2765848656534
+rtsp_sessions_inbound_rtcp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 6
+rtsp_sessions_inbound_rtcp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_bytes{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets_reported_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtp_packets_discarded{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_outbound_rtcp_packets{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 1
+rtsp_sessions_inbound_bytes{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtp_packets_jitter{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtcp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_inbound_rtcp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_bytes{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 982083
+rtsp_sessions_outbound_rtp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 950
+rtsp_sessions_outbound_rtp_packets_reported_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_rtp_packets_discarded{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_outbound_rtcp_packets{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 4
+
+# RTSP sessions (deprecated)
+rtsp_sessions_bytes_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1193446
+rtsp_sessions_bytes_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1126
+rtsp_sessions_rtp_packets_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_lost{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtp_packets_jitter{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 1069.2765848656534
+rtsp_sessions_rtcp_packets_received{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 6
+rtsp_sessions_rtcp_packets_sent{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_rtcp_packets_in_error{id="66f99fc2-6435-4a04-be48-8b7221c2b09c",path="cam",remoteAddr="127.0.0.1:59812",state="publish"} 0
+rtsp_sessions_bytes_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_bytes_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 982083
+rtsp_sessions_rtp_packets_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 950
+rtsp_sessions_rtp_packets_lost{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtp_packets_jitter{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtcp_packets_received{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+rtsp_sessions_rtcp_packets_sent{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 4
+rtsp_sessions_rtcp_packets_in_error{id="01c87822-0f27-48b6-a210-6b68fac75bba",path="cam",remoteAddr="127.0.0.1:59819",state="read"} 0
+
+# RTMP connections
+# The remoteAddr label is deprecated.
+rtmp_conns{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 1
+rtmp_conns_inbound_bytes{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 3432
+rtmp_conns_outbound_bytes{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 965372
+rtmp_conns_outbound_frames_discarded{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 0
+
+# RTMP connections (deprecated)
+rtmp_conns_bytes_received{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 3432
+rtmp_conns_bytes_sent{id="56d92397-d153-4dc4-929d-9a0bddaf4471",path="cam",remoteAddr="127.0.0.1:59816",state="read"} 965372
+
+# SRT connections
+# The remoteAddr label is deprecated.
+srt_conns{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1
+srt_conns_packets_sent{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 911
+srt_conns_packets_received{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_sent_unique{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 911
+srt_conns_packets_received_unique{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_send_loss{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_loss{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_retrans{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_retrans{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_sent_ack{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1
+srt_conns_packets_received_ack{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 201
+srt_conns_packets_sent_nak{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_nak{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_sent_km{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_km{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_us_snd_duration{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 7237
+srt_conns_packets_received_belated{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_send_drop{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_drop{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_undecrypt{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_sent{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1073520
+srt_conns_bytes_received{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_sent_unique{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1073520
+srt_conns_bytes_received_unique{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_received_loss{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_retrans{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_received_retrans{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_received_belated{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_send_drop{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_received_drop{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_received_undecrypt{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_us_packets_send_period{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 8.87868031955264
+srt_conns_packets_flow_window{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 25600
+srt_conns_packets_flight_size{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 4
+srt_conns_ms_rtt{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1.4814618284748433
+srt_conns_mbps_send_rate{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0.6631983388768564
+srt_conns_mbps_receive_rate{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_mbps_link_capacity{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 329.2862548828125
+srt_conns_bytes_avail_send_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_avail_receive_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_mbps_max_bw{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} -1
+srt_conns_bytes_mss{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 1500
+srt_conns_packets_send_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_send_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_ms_send_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_ms_send_tsb_pd_delay{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 120
+srt_conns_packets_receive_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_bytes_receive_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_ms_receive_buf{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_ms_receive_tsb_pd_delay{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 120
+srt_conns_packets_reorder_tolerance{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_avg_belated_time{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_send_loss_rate{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_packets_received_loss_rate{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+srt_conns_outbound_frames_discarded{id="d0209573-b172-4bfe-b002-18978c3faad2",path="cam",remoteAddr="127.0.0.1:58470",state="read"} 0
+
+# WebRTC sessions
+# The remoteAddr label is deprecated.
+webrtc_sessions 0
+webrtc_sessions_inbound_bytes 0
+webrtc_sessions_inbound_rtp_packets 0
+webrtc_sessions_inbound_rtp_packets_lost 0
+webrtc_sessions_inbound_rtp_packets_jitter 0
+webrtc_sessions_inbound_rtcp_packets 0
+webrtc_sessions_outbound_bytes 0
+webrtc_sessions_outbound_rtp_packets 0
+webrtc_sessions_outbound_rtcp_packets 0
+webrtc_sessions_outbound_frames_discarded 0
+
+# WebRTC sessions (deprecated)
+webrtc_sessions_bytes_received 0
+webrtc_sessions_bytes_sent 0
+webrtc_sessions_rtp_packets_received 0
+webrtc_sessions_rtp_packets_sent 0
+webrtc_sessions_rtp_packets_lost 0
+webrtc_sessions_rtp_packets_jitter 0
+webrtc_sessions_rtcp_packets_received 0
+webrtc_sessions_rtcp_packets_sent 0
+
+# MoQ sessions
+# The remoteAddr label is deprecated.
+moq_sessions 0
+moq_sessions_inbound_bytes 0
+moq_sessions_outbound_bytes 0
+
