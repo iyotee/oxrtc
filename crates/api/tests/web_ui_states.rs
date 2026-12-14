@@ -9,10 +9,11 @@ const STREAMS: &str = include_str!("../src/web/streams.js");
 const NET: &str = include_str!("../src/web/net.js");
 const STYLE: &str = include_str!("../src/web/style.css");
 
-fn states() -> [SourceState; 6] {
+fn states() -> [SourceState; 7] {
     let all = [
         SourceState::Idle,
         SourceState::Connecting { attempt: 1 },
+        SourceState::Waking { attempt: 1 },
         SourceState::Running,
         SourceState::Publishing,
         SourceState::Retrying { attempt: 1, error: String::new() },
@@ -23,6 +24,7 @@ fn states() -> [SourceState; 6] {
         match state {
             SourceState::Idle
             | SourceState::Connecting { .. }
+            | SourceState::Waking { .. }
             | SourceState::Running
             | SourceState::Publishing
             | SourceState::Retrying { .. }

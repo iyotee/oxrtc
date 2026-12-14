@@ -1611,6 +1611,91 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 | `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
 | `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |
 
+## Web video codecs: VP8, VP9 and AV1 on go2rtc 1.9.15 and MediaMTX 1.21.3 (F30 WEB1, D116)
+
+What each reference does with the three codecs, measured on the binaries on 2026-12-14 (Windows, FFmpeg 8.0.1 as the
+camera: libvpx, libvpx-vp9 and libaom-av1 pushed over RTSP TCP with `-strict experimental`, which FFmpeg's RTP muxer
+requires for VP9 and AV1; headless Edge 158 with the bench's frame code). The clips, the scripts and the captures are
+`bench/web_video/` and `crates/depacketize/tests/data/web_video/` (its README lists the files); the packets of every
+reference are kept as JSON, the SDP and the answers as text. Nothing here is a ranking: one pass per cell on a PC with
+other work running, so a first-picture time is a size of magnitude. WEB2 to WEB9 build oxrtc's side against this table.
+
+### Over RTSP (what a reader or a second server receives)
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | FFmpeg 8.0.1's muxer (the camera) |
+|---|---|---|---|
+| DESCRIBE, VP8 | `VP8/90000`, no fmtp | `VP8/90000`, no fmtp | same |
+| DESCRIBE, VP9 | `VP9/90000`, **no fmtp: no `profile-id` even for the 10-bit clip** | the same | no fmtp |
+| DESCRIBE, AV1 | `AV1/90000`, `profile=0;level-idx=5;tier=0` as the camera wrote it | `level-idx=5; profile=0; tier=0`: re-written, other order, spaces after the semicolons | `profile=0;level-idx=5;tier=0` |
+| the RTP | the camera's packets untouched (`vs_ffmpeg_loop`: 72 of 72, 89 of 89, 70 of 70 packets identical) | re-packetised: no packet identical, the same 50 pictures, payload at most 1440 bytes (1460 for the camera) | descriptors: VP8 X=1 with a 15-bit picture id, VP9 none (I=0, P=0, B and E only), AV1 Z, Y, W=1 |
+| VP8 descriptor | as the camera's | X=0: no picture id, no TL0PICIDX | X=1, 15-bit picture id on every packet |
+| VP9 descriptor | as the camera's | I=1 with a 15-bit picture id on every packet, P set on inter pictures, **V (a scalability structure) on the first packet of a key frame**, B and E | I=0, P=0 even on inter pictures |
+| a reader that joins | gets the packets from the next key frame on: 39 to 101 packets arrive before it on a clip with a key frame every 2 s (1.2-1.3 s), 321 to 370 with one key frame in 10 s (8.8-9.0 s) | the same (39 to 98 packets, 1.2-1.3 s; 8.9 s with the 10 s group) | |
+| ffprobe's track list | `vp8`; `vp9` Profile 0 and Profile 2 (`yuv420p10le`); `av1` Main, level 5 | the same | |
+
+The 10-bit VP9 clip and the two-temporal-layer clip are relayed by both (ffprobe reads the profile from the bitstream, not
+from the SDP). A key frame that changes the picture size (the `vp9_ressw` clip) goes through both unchanged: ffprobe reads
+1280x720 after the switch.
+
+### Over WebRTC (headless Edge 158, WHEP, the offer Edge builds itself and the same offer cut to one codec)
+
+Edge's own offer lists VP8, VP9 profile-id 0, 2, 1 and 3, AV1 (`level-idx=5;profile=0;tier=0`), H.264 and H.265 lines
+(`edge/edge_capabilities.txt`).
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Edge's whole offer (`any`) | **plays all three**: VP8 (5 clips), VP9 profile 0 and 2, AV1: 0.2-3.1 s to the first picture on a clip with a key frame every 2 s, every presented picture read back through its frame code; but the answer lists **H.264 only** (payload types 102, 108, 118) while the RTP carries the camera's codec on the payload type of Edge's own offer, which Edge decodes (`getStats` says `video/VP8`, `video/VP9 profile-id=0`, `video/AV1`). The answer does not say what is sent: the browser plays it because it remembers its own offer, a client that reads the answer does not | **plays all three**, answer and media agree: `m=video ... 96`/`100`/`45` with `VP8`, `VP9` `profile-id=2` (the offer's type for the clip's profile), `AV1` `level-idx=5;profile=0;tier=0`; 0.9-5.4 s to the first picture, every picture read |
+| the offer cut to one codec (`setCodecPreferences`) | **`500 unable to populate media section, RTPSender created with no codecs`** for VP8, VP9 (profile 0 and 2) and AV1, 14 of 14 runs: go2rtc's server registers only Opus, PCMU, PCMA, H.264 and H.265 (`pkg/webrtc/api.go:240-310`), so the answer works only when the offer also holds a codec it knows | `201`, the one codec |
+| pictures lost to the viewer | 0 to 2 gaps in the frame code per 8 s run (7 in 14 runs), 1 freeze in 14 runs | VP8 6 gaps in 10 runs, AV1 12 in 6, **VP9 48 gaps and 5 freezes in 12 runs**; the VP9 path of MediaMTX is the one that drops pictures in Edge (`edge/edge_summary.json`) |
+| a transcode to H.264 (go2rtc's documented row: a second stream `ffmpeg:cam#video=h264`, the offer cut to H.264) | plays: the answer waits 2.6-10.2 s for FFmpeg, the first picture comes 2.7-10.4 s after the offer, 168-201 pictures in 8 s, a freeze in 5 of 12 runs (the browser's own freeze counter); a second FFmpeg decode and an x264 encode per stream | none (MediaMTX has no transcode) |
+| the 10-bit VP9 clip | plays (profile-id=0 in Edge's stats: the answer does not carry the clip's profile) | plays, `profile-id=2` in the answer |
+
+Neither turns a PLI into a key frame: Edge's `pliCount` reached 1 to 3 in 8 s on a live clip and 7 to 46 in 14 s on one
+that joined 4 s after the publisher; both relay a source's packets and keep no group of pictures to replay to a viewer
+that joins late. What that costs is in the next table.
+
+### A viewer that joins between two key frames (one key frame in 10 s, joined 4 s after the publisher started)
+
+Three passes (go2rtc, Edge's whole offer: its cut offers are refused) or six (MediaMTX, whole and cut offer), 14 s each,
+the offer POSTed 4 s after FFmpeg started publishing a 10 s clip that has its only key frame at the start of each loop.
+The time is from the offer to the first picture Edge presented; nobody controls where in the loop the join falls, so the
+spread is the group of pictures, not noise. `pliCount` is Edge's own counter at the end of the run.
+
+| codec | MediaMTX: first picture | MediaMTX: PLIs | go2rtc: first picture | go2rtc: PLIs |
+|---|---|---|---|---|
+| VP8 | 4.5-13.1 s, median 8.8 s | 7-46 | 0.6-6.3 s, median 6.1 s | 2-28 |
+| VP9 | 0.6-8.7 s, median 5.1 s | 2-40 | 1.7-7.4 s, median 5.0 s | 44-183 |
+| AV1 | 1.0-8.7 s, median 4.4 s | 4-40 | 0.6-6.0 s, median 1.3 s | 1-25 |
+
+Against 0.2-3.1 s on a clip with a key frame every 2 s: a viewer that joins a camera with a long group waits for it, and
+13.1 s once is longer than the group (the first key frame after the join was not enough).
+
+### HLS, MSE, `stream.mp4`, snapshots and recording
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| HLS | `stream.m3u8` answers `200` with an empty body for all three | VP9 and AV1: fMP4 and Low-Latency HLS (`#EXT-X-VERSION:10`, 2 s segments): `CODECS="vp09.00.10.08"` (profile 0), `"vp09.02.10.10"` (profile 2), `"av01.0.01M.08.0.110.01.01.01.0"`; the init segment holds `vp09` + `vpcC` or `av01` + `av1C` (`media/hls/*.init.mp4`, boxes dumped in `media/mediamtx__*.json`); the first segment decodes in ffprobe. **VP8: `500 muxer instance not available`** (`internal/protocols/hls/from_stream.go:27` lists AV1, VP9, H.265, H.264, Opus, MPEG-4 audio, KLV). The segment of the Low-Latency variant needs the session cookie: `401` without it |
+| the `vpcC` level of VP9 | | `0x0a` (level 1.0) for a 640x360 clip: not computed from the picture (the VP9 level table puts 640x360 at 2.1 or above); `av1C`: marker/version `0x81`, `seq_profile` 0, level 1, the sequence header OBU as `configOBUs`, `initial_presentation_delay` 0 |
+| MSE (`/api/ws`, `{"type":"mse"}`) | `{"type":"error","value":"mse: streams: codecs not matched: video:VP9 => video:H264, video:H265, audio:AAC"}`: the page (`www/video-rtc.js:24-30`) offers `avc1.*`, `hvc1.*`, `mp4a.*`, `flac`, `opus` and nothing for VP8, VP9 or AV1 | no MSE |
+| `stream.mp4` | `500 streams: codecs not matched: video:VP9 => video:H264, video:H265, audio:AAC` (`pkg/mp4/muxer.go:35-95` knows H.264, H.265, AAC, Opus, MP3, PCM, FLAC) | no such output |
+| `frame.jpeg` | `200` with an empty body | no such output |
+| recording | none of its own | fMP4 recorder: VP9 (profile 0 and 2) and AV1 write `vp09`/`vpcC` and `av01`/`av1C` files that ffprobe reads (`vp9` Profile 2 `yuv420p10le`); **VP8 writes nothing**: `internal/recorder/format_fmp4.go:298` is `case *rtspformat.VP8: // TODO` (0 files in the run) |
+| the stream API's track list | `/api/streams`: `codec_name` `vp8`, `vp9`, `av1` (`pkg/core/codec.go:60-72`) | `/v3/paths/get`: `tracks ["VP9"]`, `tracks2 [{codec, codecProps{profile}}]` (VP8: `codecProps null`; AV1: `{width 0, height 0, profile, level, tier}`: the size is not read) |
+
+### What oxrtc has to match or beat (the inputs of WEB2 to WEB9 and of the CDC3 table)
+
+- RTSP out: carry the camera's rtpmap and fmtp; AV1 fmtp in FFmpeg's and go2rtc's order (`profile=0;level-idx=5;tier=0`);
+  write `profile-id` for VP9 (neither reference does: a reader cannot tell a 10-bit stream from the SDP).
+- WebRTC: a negotiated answer (MediaMTX's way, and better than go2rtc's H.264-only answer that works through the
+  browser's memory of its offer), the VP9 profile matched to the offer's own `profile-id` line, VP8, VP9 and AV1 together
+  in one answer, no `500` for an offer cut to one codec (go2rtc's), and fewer lost pictures than MediaMTX's VP9 path.
+- A viewer that joins late: both references make it wait for the next key frame (up to the whole group); oxrtc's cached
+  group of pictures (`replay.rs`) is the way to be better, for the three codecs.
+- HLS and recording: VP8 is a hole in MediaMTX (HLS refused, recorder TODO) and in go2rtc (no HLS, MSE or MP4 for any of
+  the three); VP9 and AV1 fMP4 as MediaMTX writes them, with a `vpcC` level that follows the picture.
+- MSE and `stream.mp4`: go2rtc offers none of the three; oxrtc's `MediaSource.isTypeSupported` list gains `vp09.PP.LL.DD`
+  and `av01.P.LLT.DD` and the page asks the browser.
+
 ## MPEG codecs and data tracks on the references (F30 MPG1, D119)
 
 What go2rtc 1.9.15 and MediaMTX 1.21.3 do with MPEG-4 Visual, MPEG-1/2 video, MPEG audio (MP2, MP3), AC-3, E-AC-3,
@@ -1784,3 +1869,41 @@ tables above; `n/a` = the server has no such output:
 | E-AC-3 | no / no (RTMP `unsupported fourCC`) | no / no | no / n/a | no / no | no / no | no / no |
 | AAC in LATM | relayed, SDP unreadable / relayed, decodes | no / no | no / n/a | no / plays | n/a / aac | none / fMP4, TS |
 | KLV (ST 336) | track dropped / kept (`SMPTE336M/90000`) | no / data channel `KLV` (source) | no / n/a | no / MPEG-TS variant only | n/a / skipped | none / TS |
+
+## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
+
+Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
+(2024.10.0 to 2026.12.2, from PyPI, sha256 checked, read and deleted: `python scripts/hass/releases.py`). Every cell is a
+yes or no found in the release's own `components/` list and `components/camera/*.py`.
+
+| Home Assistant releases | `rtsp_to_webrtc` integration | `camera/web_rtc_offer` | `camera/webrtc/offer` and `camera/capabilities` | `frontend_stream_type` attribute | go2rtc 1.9.15 `hass://` |
+|---|---|---|---|---|---|
+| up to 2024.10.x (last: 2024.10.4, 2024-10-25) | yes | **yes** | no | yes | works (the one window) |
+| 2024.11.0 (2024-11-06) to 2025.5.3 (2025-05-23) | yes | no | yes | yes | **fails**: `unknown command` |
+| 2025.6.0 (2025-06-11) to 2026.12.2 (2026-12-10, the newest read) | no | no | yes | no | fails (and no Home Assistant client of the shim is left) |
+
+What Home Assistant 2026.11.3 answers, as recorded by `python scripts/hass/record_fixtures.py` (the files are
+`crates/hass/tests/fixtures/real_*.json`, with the tokens and this PC's addresses replaced):
+
+| command | answer |
+|---|---|
+| `camera/capabilities` | `{frontend_stream_types: ["web_rtc","hls"], two_way_audio: false}` for an RTSP camera; `["web_rtc"]` for a camera with its own WebRTC (a Nest, Ring or Matter camera: the rig's `oxrtc_probe_cam`); `home_assistant_error "Camera not found"` for an unknown entity |
+| `camera/webrtc/get_client_config` | `{configuration: {iceServers: [{urls: ["stun:stun.home-assistant.io:3478", "stun:stun.home-assistant.io:80"]}]}}`, plus `dataChannel: "<label>"` for a camera that wants one; `webrtc_get_client_config_failed` for a camera without WebRTC |
+| `camera/webrtc/offer` | result `null`, then events `session {session_id}`, `answer {answer}` and `candidate {candidate: {candidate, sdpMLineIndex}}` as many as the provider sends (a native camera: the answer 0.5 s after the offer; through the go2rtc integration: 2.8 s with go2rtc as the provider) |
+| `camera/webrtc/candidate` | result `null` |
+| `camera/stream` | `{url: "/api/hls/<token>/master_playlist.m3u8"}`; `start_stream_failed "Camera not found"` for an unknown entity |
+| `subscribe_entities` | `{a: {camera.x: {a: {access_token, entity_picture, friendly_name, supported_features}, c, lc}}}`; an unknown entity is a success with an empty event |
+| a body of the wrong shape | `invalid_format "expected str at 'offer'. Got 7"` |
+
+What the two references do with them:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| `hass://` against 2026.11.3 | `streams: hass: wrong response` after 0.3 to 1.9 s (four runs, a shared PC), for a WebRTC camera, an RTSP camera and an unknown entity alike | no such source |
+| the token | in clear in `/api/streams` | - |
+| `GET /api/hass` | the generic entry's `stream_source` with its password and a HomeKit entry's private key in `location`, to any caller | 404 |
+| RTSPtoWeb routes | `add` 200; `info`, `edit`, `delete` 500; `/streams` always empty; `POST /stream` 307 then 400 | 404 on every route (91 API route patterns, none names Home Assistant or RTSPtoWeb) |
+
+Another fact the rig found: Home Assistant 2026.x moves a YAML `http:` block into storage as a *pending* configuration and
+reverts it, with a restart, five minutes later unless `http/config/promote` is sent. The decision is D126.
+

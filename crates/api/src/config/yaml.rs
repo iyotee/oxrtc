@@ -447,6 +447,16 @@ impl Walker {
         Ok(talk)
     }
 
+    fn hass(&mut self, value: &Value) -> Result<super::HassSection, ConfigError> {
+        let mut hass = super::HassSection::default();
+        for (key, value) in self.entries(mapping(value, "hass")?, "hass") {
+            if !super::hass::key(&mut hass, key, value, &format!("hass.{key}"))? {
+                self.warn_unknown("hass.", key);
+            }
+        }
+        Ok(hass)
+    }
+
     fn sources(&mut self, value: &Value) -> Result<super::SourcesSection, ConfigError> {
         let mut sources = super::SourcesSection::default();
         for (key, value) in self.entries(mapping(value, "sources")?, "sources") {
@@ -500,6 +510,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
+            "hass" => config.hass = walker.hass(value)?,
             "sources" => config.sources = walker.sources(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,

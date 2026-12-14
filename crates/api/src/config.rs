@@ -12,6 +12,7 @@ use thiserror::Error;
 
 mod check;
 mod edge;
+mod hass;
 mod hls;
 mod layers;
 mod log_section;
@@ -28,6 +29,10 @@ mod yaml;
 
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
+pub use hass::{
+    HASS_KEYS, HASS_MODES, HassSection, MAX_HASS_CONNECTIONS, MAX_HASS_ENTITIES, MAX_HASS_MESSAGE_MIB,
+    MAX_HASS_REFRESH_S, MAX_HASS_SESSIONS, MAX_HASS_TIMEOUT_MS,
+};
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, MAX_LAYERS, MAX_SET_DEPTH, load_layers};
 pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
@@ -114,6 +119,8 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
+    pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
     /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
@@ -501,6 +508,7 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("hass", &self.hass)
             .field("sources", &self.sources)
             .field("vendors", &self.vendors)
             .field("log", &self.log)
