@@ -74,8 +74,10 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
         let reload_task = app.reload_handle().map(|handle| {
             let mut engine = Engine::new(layers.to_vec(), &loaded);
             engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
-            let level = logs.level_setter();
-            engine.register(Box::new(LogComponent::new(Arc::new(move |text| level.set_level(text)))));
+            let applier = logs.applier();
+            engine.register(Box::new(LogComponent::new(Arc::new(move |section| {
+                applier.apply(section);
+            }))));
             tokio::spawn(reload::serve(engine, asks, handle, reloading.clone()))
         });
         ran = Some(loaded);
@@ -111,10 +113,10 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
     })
 }
 
-/// Starts the server from `config`, its log level first; the configuration
+/// Starts the server from `config`, its log levels first; the configuration
 /// is handed back with the running server.
 async fn start(loaded: LoadedTree, logs: &LogHandle, launch: Launch) -> Result<(LoadedTree, App), String> {
-    logs.set_level(&loaded.config.log.level);
+    logs.apply(&loaded.config.log);
     match App::start_with(&loaded.config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
         Ok(app) => Ok((loaded, app)),
         Err(error) => Err(error.to_string()),

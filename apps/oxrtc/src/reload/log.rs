@@ -1,37 +1,39 @@
-//! `log.level`, the first key that takes effect at once (PLAN-F22-CONFIG.md
-//! F22RL1 (7)): the logger's level changes and nothing running is touched.
-//! The other `log.*` keys (a level per module, a format, a sink) arrive with
-//! `F22LG1` to `F22LG4`, which add their own prefixes here.
+//! The `log:` section, the first keys that take effect at once (PLAN-F22-CONFIG.md
+//! F22RL1 (7)): the level of the logger and of each module changes and
+//! nothing running is touched. The other `log.*` keys (a format, a sink)
+//! arrive with `F22LG2` to `F22LG6`, which widen what this component applies.
 
 use std::sync::Arc;
 
+use oxrtc_api::config::LogSection;
+
 use super::{Applied, Change, Component, Prepared};
 
-/// What sets the level: [`crate::logging::LevelSetter::set_level`] in the
+/// What applies the section: [`crate::logging::LogApplier::apply`] in the
 /// server, a recorder in a test.
-pub type SetLevel = Arc<dyn Fn(&str) + Send + Sync>;
+pub type ApplyLog = Arc<dyn Fn(&LogSection) + Send + Sync>;
 
-/// Applies `log.level` live.
+/// Applies `log:` live.
 pub struct LogComponent {
-    set: SetLevel,
+    apply: ApplyLog,
 }
 
 impl LogComponent {
-    /// A component that calls `set` with the new level.
-    pub fn new(set: SetLevel) -> Self {
-        Self { set }
+    /// A component that calls `apply` with the new section.
+    pub fn new(apply: ApplyLog) -> Self {
+        Self { apply }
     }
 }
 
-struct PreparedLevel {
-    set: SetLevel,
-    level: String,
+struct PreparedLog {
+    apply: ApplyLog,
+    section: LogSection,
 }
 
-impl Prepared for PreparedLevel {
+impl Prepared for PreparedLog {
     fn commit(self: Box<Self>) -> Applied {
-        (self.set)(&self.level);
-        tracing::info!(level = %self.level, "reload: log.level applied");
+        (self.apply)(&self.section);
+        tracing::info!(level = %self.section.level, modules = self.section.modules.len(), "reload: log applied");
         Applied::default()
     }
 }
@@ -42,19 +44,18 @@ impl Component for LogComponent {
     }
 
     fn prefixes(&self) -> &'static [&'static str] {
-        &["log.level"]
+        &["log"]
     }
 
-    /// Refuses a level the logger does not know, where a start would warn
-    /// and use `info`: a reload that keeps the running level and says why is
-    /// better than one that silently picks another.
+    /// Refuses a level or a module the logger does not know, where a start
+    /// would warn and use the default: a reload that keeps the running
+    /// levels and says why is better than one that silently picks others.
     fn prepare(&self, change: &Change) -> Result<Box<dyn Prepared>, String> {
-        let level = change.new.log.level.clone();
-        if crate::logging::parse_level(&level).is_none() {
-            let shown: String = level.chars().take(32).collect();
-            return Err(format!("log.level: {shown:?} is not trace, debug, info, warn, error or disabled"));
+        let said = crate::logging::check(&change.new.log);
+        if !said.is_empty() {
+            return Err(said.join("; "));
         }
-        Ok(Box::new(PreparedLevel { set: self.set.clone(), level }))
+        Ok(Box::new(PreparedLog { apply: self.apply.clone(), section: change.new.log.clone() }))
     }
 }
 
@@ -66,26 +67,33 @@ mod tests {
 
     use super::*;
 
-    fn change(level: &str) -> Change {
-        let new = Config { log: oxrtc_api::config::LogSection { level: level.to_owned() }, ..Config::default() };
+    fn change(level: &str, module: Option<(&str, &str)>) -> Change {
+        let mut log = LogSection { level: level.to_owned(), ..LogSection::default() };
+        if let Some((name, text)) = module {
+            log.modules.insert(name.to_owned(), text.to_owned());
+        }
+        let new = Config { log, ..Config::default() };
         Change { keys: vec!["log.level".into()], old: Arc::default(), new: Arc::new(new) }
     }
 
     #[test]
-    fn a_known_level_is_set_at_commit_and_not_before() {
-        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    fn a_known_section_is_applied_at_commit_and_not_before() {
+        let seen = Arc::new(Mutex::new(Vec::<LogSection>::new()));
         let record = seen.clone();
-        let component = LogComponent::new(Arc::new(move |l| record.lock().expect("lock").push(l.to_owned())));
-        let prepared = component.prepare(&change("debug")).expect("debug is a level");
+        let component = LogComponent::new(Arc::new(move |s| record.lock().expect("lock").push(s.clone())));
+        let prepared = component.prepare(&change("debug", Some(("rtsp", "trace")))).expect("known");
         assert!(seen.lock().expect("lock").is_empty(), "nothing is visible before the commit");
         assert!(prepared.commit().refused.is_empty());
-        assert_eq!(*seen.lock().expect("lock"), ["debug"]);
+        let seen = seen.lock().expect("lock");
+        assert_eq!((seen[0].level.as_str(), seen[0].modules["rtsp"].as_str()), ("debug", "trace"));
     }
 
     #[test]
-    fn an_unknown_level_is_refused_and_never_set() {
+    fn an_unknown_level_or_module_is_refused_and_never_applied() {
         let component = LogComponent::new(Arc::new(|_| panic!("never called")));
-        let error = component.prepare(&change("verbose")).err().expect("refused");
+        let error = component.prepare(&change("verbose", None)).err().expect("refused");
         assert!(error.contains("log.level") && error.contains("verbose"), "{error}");
+        let error = component.prepare(&change("info", Some(("nope", "info")))).err().expect("refused");
+        assert!(error.contains("log.nope"), "{error}");
     }
 }

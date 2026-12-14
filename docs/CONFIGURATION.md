@@ -553,11 +553,35 @@ plaintext, as go2rtc keeps them: restrict the file's permissions.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` | the level written to standard output, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log` |
+| `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (`disabled`, `warning` and `none` too) | the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log`, and what passes the level is all it holds, as go2rtc's ring |
+| `log.<module>` | string | none | a level, as `log.level`; the module is one of the table below | one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's. At most 64 entries, a name of 1 to 32 of `a-z0-9_`. A name that is not a module is said in the log with the table (`log.apii is not a module: api, app, ...`) and ignored; a level that is not one is said, and `log.level` applies to that module. The dependencies that flood at debug (the WebRTC stack, the HTTP stack) stay capped at `info` whatever their module's level. Applied with the rest of the file at every start, and again at a restart |
+
+The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/src/logging/modules.rs` (a crate that logs is named there, a test holds it):
+
+| Module | What logs under it |
+|---|---|
+| `api` | the HTTP API, the web interface, WHEP, `/api/ws`, the control routes |
+| `app` | the binary itself: start, stop, the file, the supervisor |
+| `streams` | the core: sources, the relay, the hub, retries |
+| `rtsp` | the RTSP server and client, and the `retina` library's own lines |
+| `webrtc` | the WebRTC server and its `str0m` stack |
+| `ffmpeg` | the FFmpeg processes oxrtc starts |
+| `hls`, `mp4`, `mjpeg` | those outputs of the API, split from `api` as go2rtc has them (`oxrtc_api::hls`, `oxrtc_api::mp4` and `fmp4`, `oxrtc_api::mjpeg`) |
+| `http` | the HTTP client that reads `http://` sources |
+| `net` | the UDP and multicast listeners |
+| `rawfmt` | the raw byte formats read and written |
+| `record` | recording |
+| `rest` | the HTTPS client the vendor cloud sources send their REST calls through |
+| `diag` | the span profiler (F21) |
+| `rtmp` | RTMP |
+| `onvif` | WS-Discovery and the ONVIF device client |
+| `tplink` | the Tapo and Vigi session layer |
 
 ```yaml
 log:
-  level: debug
+  level: warn
+  hls: debug      # the HLS output's debug lines, besides the warnings
+  rtsp: trace
 ```
 
 ## `app:` - the process and its configuration
@@ -586,5 +610,5 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `log.<module>`, `log.format`, `log.output` | one level for the whole server, standard output only |
+| `log.format`, `log.output`, `log.time` | not read yet: standard output, one text format |
 | `preload:`, `rtmp:`, `srtp:`, `homekit:`, `hass:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |
