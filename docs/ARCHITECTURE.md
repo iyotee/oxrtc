@@ -1235,7 +1235,7 @@ waiting to be confirmed and the bytes not yet decided on, checked after every
 dropped (packets, skipped bytes, sync losses, transport errors, null packets,
 duplicates, discontinuities, CRC errors, bad and oversize sections, orphan
 packets, bad PES, truncated PES, oversize PES, lost PES, ...). Proof:
-`demux_tests.rs` (streams by hand: each rule and each bound),
+`demux_tests.rs`, `demux_limits_tests.rs` and `demux_robust_tests.rs` (streams by hand: each rule, each bound, a byte lost or added at every offset),
 `tests/demux_ffmpeg.rs` (FFmpeg 8.0.1 streams: H.264 with B-frames and AAC,
 HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
 `pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
