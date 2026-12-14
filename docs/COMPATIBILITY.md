@@ -102,6 +102,7 @@ keys it does not know, still reads a file that carries them. Today:
 | `api.allow_config_write` | `false` | `POST` and `PATCH /api/config` write the file (and its read answers) (D48) |
 | `api.allow_restart` | `false` | `POST /api/restart` answers (D48) |
 | `api.allow_exit` | `false` | `POST /api/exit` answers (D48) |
+| `api.allow_reload` | `false` | oxrtc only: `POST /api/reload` and `GET /api/reload` answer (F22RL1, D109); go2rtc has no such route |
 | `api.reported_version` | `go2rtc` | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API version with the release as build metadata (`1.9.15+oxrtc.0.2.0`), which go2rtc's clients check; `oxrtc`, the release alone (`0.2.0`), as before; `oxrtc_version` has the release either way (D48) |
 | `api.web_ui` | `true` | (**oxrtc only**, M5 F8, D50) serves the web interface (`/`, go2rtc's page names and `/ui/`); `false` leaves every page out (`404`), the API unchanged. go2rtc serves its own pages always (`static_dir` replaces them) |
 | `api.max_connections` | 256 | API connections held at once, every address together (D83) |
@@ -180,6 +181,7 @@ took the answer with it.
 | `DELETE /api/log` | `200 text/plain OK` | forgets them (the process's own output is untouched), as go2rtc |
 | `POST /api/restart` | `200 OK`, `400`, `403` | **`403` unless `api.allow_restart`**. The file is read and checked first: one the server would not start from is refused `400` and the server goes on. Then answered, and once the answer is written every listener stops and starts again from the file **in the same process** (M5 F7, D48). go2rtc replaces its process (`syscall.Exec`), which Windows does not have: there go2rtc 1.9.15 answers `200` and does nothing (measured) |
 | `POST /api/exit?code=N` | `200 OK`, `400`, `403` | **`403` unless `api.allow_exit`**; `N` from 0 to 125, else go2rtc's `400 Code must be in the range [0, 125]`. Answered, then the server stops as on a signal and the process ends with `N`; go2rtc 1.9.15 ends at once and the client's connection is reset with no answer (measured) |
+| `POST /api/reload[?check]`, `GET /api/reload[?history]` | oxrtc only | **`403` unless `api.allow_reload`**; the configuration read again and applied per component, answered with a report of key paths (F22RL1, D109). go2rtc has no equivalent: its `POST /api/restart` replaces the process (`syscall.Exec`, unsupported on Windows) and drops every reader |
 | `GET /api/openapi.yaml` | `200 application/yaml` | this server's own OpenAPI 3.1 description, its version filled in (M5 F7, D48): every route of the router, held to it both ways by `crates/api/tests/openapi.rs`. go2rtc publishes its own description at that path of its web site and its server answers `404` there (measured) |
 | `GET /api/schemes` | `200 ["ffmpeg", "http", ...]` | the schemes a source may have here, sorted (M5 F7): `ffmpeg`, `http`, `https`, `rtsp`, `rtsps`, `rtspx`, `stream`. go2rtc 1.9.15 lists its 39 in map order, `exec`, `echo` and `expr` among them; Home Assistant hands a camera over only when its source's scheme is listed |
 | `GET /api/ws?src=N` | `101` | go2rtc's WebSocket API: see "WebSocket API" below |

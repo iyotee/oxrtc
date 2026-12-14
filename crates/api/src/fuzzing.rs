@@ -24,6 +24,10 @@ pub use rtsptoweb_harness::rtsptoweb_request;
 mod origins_harness;
 pub use origins_harness::origins;
 
+#[path = "fuzzing_reload.rs"]
+mod reload_harness;
+pub use reload_harness::reload_plan;
+
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
 /// no `a=` and no line end, an `mse` codec list makes a wish of known codecs

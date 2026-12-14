@@ -75,6 +75,10 @@ pub struct Launch {
     pub logs: Option<Arc<oxrtc_api::LogRing>>,
     /// Where `POST /api/restart` and `/api/exit` send their command.
     pub commands: Option<tokio::sync::mpsc::Sender<oxrtc_api::Command>>,
+    /// Where `POST /api/reload` sends its request (the task of
+    /// [`crate::reload::serve`] reads the other end); without it the route
+    /// answers `501`.
+    pub reload: Option<tokio::sync::mpsc::Sender<oxrtc_api::ReloadAsk>>,
 }
 
 /// A running server.
@@ -87,6 +91,7 @@ pub struct App {
     cancel: CancellationToken,
     tasks: TaskTracker,
     addrs: Addresses,
+    reload: Option<oxrtc_api::ReloadHandle>,
 }
 
 impl std::fmt::Debug for App {
@@ -259,6 +264,19 @@ fn serve_limits(config: &Config) -> ServeLimits {
     }
 }
 
+/// `rtsp.client.transport`, or why a start refuses it (shared with
+/// [`crate::check::check_config`], which a reload runs before it applies).
+pub(crate) fn client_transport(config: &Config) -> Result<ClientTransport, String> {
+    let transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
+    match transport.pending() {
+        Some(step) => Err(format!(
+            "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
+            transport.as_str()
+        )),
+        None => Ok(transport),
+    }
+}
+
 fn bind_error(what: &'static str, addr: SocketAddr) -> impl FnOnce(std::io::Error) -> StartError {
     move |source| StartError::Bind { what, addr, source }
 }
@@ -281,13 +299,7 @@ impl App {
         // A default no source could be read with stops the start, as
         // `rtsp.transports` does: not a server that is up with every camera
         // refused one by one (a file may not run with a transport missing).
-        let client_transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
-        if let Some(step) = client_transport.pending() {
-            return Err(StartError::Config(format!(
-                "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
-                client_transport.as_str()
-            )));
-        }
+        let client_transport = client_transport(config).map_err(StartError::Config)?;
         // The certificates first: a bad key stops the start, naming the key.
         let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
         let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
@@ -430,6 +442,10 @@ impl App {
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
         }
+        let reload = launch.reload.map(|ask| oxrtc_api::ReloadHandle::new(ask, config.app.reload_min_interval()));
+        if let Some(handle) = &reload {
+            api = api.with_reloader(handle.clone());
+        }
 
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
@@ -476,12 +492,18 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload })
     }
 
     /// The bound addresses.
     pub fn addresses(&self) -> Addresses {
         self.addrs
+    }
+
+    /// Where reports are kept for `GET /api/reload`: what the reload task
+    /// records into. `None` when the launch had no reload channel.
+    pub fn reload_handle(&self) -> Option<oxrtc_api::ReloadHandle> {
+        self.reload.clone()
     }
 
     /// The connector of pulled WebRTC sessions, for the factories of the
@@ -501,7 +523,7 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _ } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
         api.release_preloads();

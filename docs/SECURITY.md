@@ -52,7 +52,9 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    `allow_config_read` hands out the file with every credential in it,
    `allow_config_write` lets the API rewrite it (never `api.allow_*`, the
    authentication switches nor `ffmpeg:`), `allow_restart` and `allow_exit`
-   let the API stop the server. `allow_stream_changes` (on, because openIVR
+   let the API stop the server, `allow_reload` lets it read the file again
+   (it applies only what the operator's own file says; a file that does not
+   load changes nothing). `allow_stream_changes` (on, because openIVR
    and Home Assistant add their cameras through it) can be turned off when the
    file is the only source of streams.
 5. **Leave `api.origin` empty.** It refuses a page of another site that would

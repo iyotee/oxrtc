@@ -457,6 +457,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/log"),
     ("POST", "/api/restart"),
     ("POST", "/api/exit?code=0"),
+    ("POST", "/api/reload"),
+    ("GET", "/api/reload"),
     ("DELETE", "/api/streams?src=x"),
     ("GET", "/api/preload"),
     ("PUT", "/api/preload?src=x"),
@@ -491,6 +493,11 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/stream/x/channel/0/info"),
     ("GET", "/stream/x/channel/0/codec"),
     ("POST", "/stream/x/channel/0/webrtc"),
+    ("GET", "/api/hooks"),
+    ("GET", "/api/hooks/deliveries"),
+    ("GET", "/api/hooks/catalog"),
+    ("POST", "/api/hooks/test?endpoint=x"),
+    ("POST", "/api/hooks/flush"),
     ("GET", "/no/such/route"),
 ];
 
