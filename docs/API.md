@@ -424,6 +424,108 @@ A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
 
+## RTSPtoWeb routes
+
+RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
+written against it: the client library of Home Assistant's older
+`rtsp_to_webrtc` integration (`rtsp-to-webrtc` 0.6.1) and anything that makes a
+stream, then offers it a WebRTC session, the way that server is used. They
+sit **outside** `/api` (RTSPtoWeb's own spelling, and go2rtc's), behind the
+same authentication, the same cross-site rule, the same body (64 KiB) and time
+limits as the routes above, and under `api.base_path` when one is set.
+`api.rtsp_to_web: false` removes them (`404`).
+
+Every answer but the offer's is `{"status": 1, "payload": ...}` when it
+worked and `{"status": 0, "payload": "<reason>"}` when it did not, the reason
+redacted. **The shim owns the streams it makes** (`api.rtsp_to_web_max`, 16 by
+default, at once): `list`, `info`, `edit`, `delete` and `reload` act on those
+only, and an id that names a stream the shim did not make is refused `409`
+instead of replaced (go2rtc replaces it). The id is 1 to 64 characters of
+letters, digits and `- _ . :` and names the stream (a `:` written `.`: a stream
+name has none); the body's `name` is a label. A stream the shim made is removed
+`api.rtsp_to_web_idle_s` (120 s by default) after its last viewer, and is not
+written to the configuration file. A source goes through the same checks as
+`PUT /api/streams` (a served scheme, `api.max_streams`), and every route that
+changes the server answers only while `api.allow_stream_changes` holds (`403`).
+`delete` and `reload` are `GET`s in RTSPtoWeb: a `GET` that a page of another
+site sent (its fetch metadata) is refused `403` too.
+
+### `GET /static`
+
+The heartbeat of the RTSPtoWebRTC protocol: `{"status": 1, "payload": {}}`, go2rtc's answer.
+
+### `GET /streams`
+
+The streams the shim made, by id: `{"status": 1, "payload": {"<id>": {"name": "...", "channels": {"0": {"name": "ch1", "url": "rtsp://***@..."}}}}}`
+(go2rtc's is always empty). The URL is redacted.
+
+### `POST /stream/{id}/add`
+
+Body `{"name": "...", "channels": {"0": {"name": "ch1", "url": "<source>"}}}`
+(channel `0` only: one source a stream; the fields RTSPtoWeb has beyond these
+are read and left). `200 {"status": 1, "payload": "success"}`. The same source
+again changes nothing; another one is `409` (edit it). `400` for an id,
+body or source this server refuses (the reason says which), `403` without
+`api.allow_stream_changes`, `409` for an id that names a stream of the
+operator's, `429` past `api.rtsp_to_web_max` or `api.max_streams`.
+
+### `POST /stream/{id}/edit`
+
+The same body: the stream's source changes in place, its viewers stay. `404`
+without such a stream, `409` for one that is not the shim's.
+
+### `GET /stream/{id}/delete`
+
+Removes the stream; its viewers end. `404` or `409` as `edit`.
+
+### `GET /stream/{id}/reload`
+
+Starts the stream's sources again (a camera that rebooted).
+
+### `GET /stream/{id}/info`
+
+One stream, as `/streams` lists it.
+
+### `POST /stream/{id}/channel/{channel}/add`
+
+Body `{"name": "...", "url": "<source>"}`: channel `0` is the stream's own add
+(a stream has one channel). Another channel number is `404`.
+
+### `POST /stream/{id}/channel/{channel}/edit`
+
+The channel's source changes, as `edit`.
+
+### `GET /stream/{id}/channel/{channel}/delete`
+
+Refused `400` for a stream of the shim's: a stream is its one channel, and a
+stream without it is a stream deleted (`/stream/{id}/delete`).
+
+### `GET /stream/{id}/channel/{channel}/reload`
+
+As `/stream/{id}/reload`.
+
+### `GET /stream/{id}/channel/{channel}/info`
+
+The channel: `{"name": "ch1", "url": "rtsp://***@..."}`.
+
+### `GET /stream/{id}/channel/{channel}/codec`
+
+The codecs of the stream's tracks as they are now, `[{"Type": "H264", "kind": "video"}, ...]`;
+a stream nobody reads has none yet (nothing is opened for the question).
+
+### `POST /stream/{id}/channel/{channel}/webrtc`
+
+The offer in the form field `data` (base64 of the SDP), the answer **base64 as
+plain text** (`200`, `text/plain`, the session's resource in `Location` as
+`POST /api/webrtc` names it, oxrtc only). It is answered by the same WebRTC
+egress as `POST /api/webrtc` (the offer's codecs choose the source, the H.265
+transcode, the session limits), for any stream of this server by id, the
+operator's included, behind the API's credential (RTSPtoWeb serves it to
+anyone; `?token=` and `?uuid=` are ignored). `404` for no such stream,
+`400` for a form with no `data` or one that is not base64 (`{"status": 0, ...}`),
+`500 streams: <reason>` when no source opens, `503` past the session limits,
+`501` when WebRTC is off.
+
 ## Media
 
 Each media route answers `404 stream not found` for an unknown `src` and

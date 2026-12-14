@@ -476,6 +476,21 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/streams/x/kick"),
     ("GET", "/api/v1/listeners"),
     ("GET", "/api/v1/limits"),
+    // The RTSPtoWeb routes (HASSHM1).
+    ("GET", "/static"),
+    ("GET", "/streams"),
+    ("POST", "/stream/x/add"),
+    ("POST", "/stream/x/edit"),
+    ("GET", "/stream/x/delete"),
+    ("GET", "/stream/x/reload"),
+    ("GET", "/stream/x/info"),
+    ("POST", "/stream/x/channel/0/add"),
+    ("POST", "/stream/x/channel/0/edit"),
+    ("GET", "/stream/x/channel/0/delete"),
+    ("GET", "/stream/x/channel/0/reload"),
+    ("GET", "/stream/x/channel/0/info"),
+    ("GET", "/stream/x/channel/0/codec"),
+    ("POST", "/stream/x/channel/0/webrtc"),
     ("GET", "/no/such/route"),
 ];
 

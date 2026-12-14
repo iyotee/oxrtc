@@ -8010,3 +8010,70 @@ own browser context, because a refusal on one path must not cancel the others.
 
 Changes if: a reference release names the missing codecs (go2rtc's `GetKind`, MediaMTX's HLS muxer), or MediaMTX adds an
 E-AC-3 format: the rows above are re-measured by `python bench/mpeg/matrix.py` and `docs.py --update` in one command.
+
+## D125 - The RTSPtoWeb API: the shim owns the streams it makes, refuses an id that is not its own, and removes what nobody watches (HASSHM1, 2026-12-14)
+
+`crates/api/src/rtsptoweb/`: the routes of RTSPtoWeb's API that the client library of Home Assistant's older
+`rtsp_to_webrtc` integration (`rtsp-to-webrtc` 0.6.1, the reference client here) and any program written for that
+server speak, on oxrtc's own listener. MediaMTX 1.21.3 has nothing of it (no RTSPtoWeb route, no Home Assistant
+route), so go2rtc 1.9.15 is the only contender.
+
+Measured on the go2rtc 1.9.15 binary (a free loopback port, `curl`, a configured stream `operator`; the script is
+`oxrtc-lanes/work/hasshm/g2r/probe.sh`), and read in `internal/hass/api.go`:
+
+| | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `GET /static`, `GET /streams` | `200 {"status":1,"payload":{}}` always: the list never shows what was added | `/static` the same; `/streams` lists the streams the shim made, by id, with their channel and redacted URL |
+| `POST /stream/<id>/add` | `200 {"status":1,"payload":{}}`; the stream is named by the **body's `name`**, the id of the URL is ignored (`/stream/idx/add` with `"name":"named"` makes `named`), and a stream of that name is **replaced**, the operator's included | the id of the URL names the stream (a body `name` is a label, as in RTSPtoWeb); `200 {"status":1,"payload":"success"}`; an id that names a stream the shim did not make is refused `409`, the stream untouched; the same source again changes nothing, another one is `409` (edit it) |
+| `/stream/<id>/info`, `/delete`, `POST /edit`, `/reload`, `/channel/<n>/...` | read as an offer: `500 SetRemoteDescription called with no ice-ufrag`, and each call leaves a stuck `hass/webrtc` consumer on the stream (measured: three calls, three consumers in `GET /api/streams`) | each does what RTSPtoWeb's does, on the streams the shim made, `404` for an id that is no stream and `409` for one that is not the shim's |
+| the offer, `POST /stream/<id>/channel/<n>/webrtc` | form `data` base64, the answer base64 text, `500` with a Go error for a bad offer (`sdp: syntax error at pos 1`, `EOF`) | the same wire, through the answerer of `POST /api/webrtc` (the offer's codecs, the H.265 transcode, lip sync, the session limits), `400` for a bad form with the reason, `{"status":0,"payload":...}` errors |
+| authentication | none of its own: the API's, when `api.username` is set | every route behind the API's credential (RTSPtoWeb serves the offer route to anyone) |
+| `exec:` and the like | refused from the HTTP API (`streams: source from insecure producer`) | refused: no such scheme exists |
+| how many streams a client can make | no bound | `api.rtsp_to_web_max` (16), and `api.max_streams`; removed `api.rtsp_to_web_idle_s` (120) after the last viewer |
+| `POST /stream` (RTSPtoWebRTC) | `307` to `/stream/` (measured: not the reset the audit's reading of the code suggested) | HASSHM2's |
+
+**Decision.**
+
+1. *The shim owns what it makes.* A registry bounded by `api.rtsp_to_web_max` holds each stream the shim made with the
+   source it set; an entry is the shim's only while the hub's stream of that name still reads that source, so an
+   operator's `PUT /api/streams` takes a stream over (the shim forgets it and never removes it) and a stream the
+   operator made is never listed, edited, reloaded, deleted or replaced through the shim. A check and an `upsert` are
+   not one atomic step of the hub: an operator who makes the same name in the microseconds between the shim's check
+   and its `upsert` changes the stream's source (the hub's `upsert` of an existing name replaces in place) - the
+   operator's own call would have done the same, so it is accepted.
+2. *The same gate as the other door.* `api.allow_stream_changes: false` answers `403` on every changing route (`add`,
+   `edit`, `delete`, `reload`, the channel forms); a source goes through the hub's parser and drivers as `PUT
+   /api/streams`'s does; RTSPtoWeb's `GET` spellings of `delete` and `reload` are refused when fetch metadata says a
+   page of another site sent them. They are not written to the configuration file (`api.allow_config_write` never
+   applies): they are a client's working set, not the operator's configuration.
+3. *Status codes carry what RTSPtoWeb only says in its body.* `400` for a bad request, `403`, `404`, `409`, `429`,
+   with `{"status": 0, "payload": <reason>}` always; every client of the library treats any status of 400 or more
+   as a `ResponseError` and reads the payload, as it does RTSPtoWeb's.
+4. *Idle removal by a sweep, not by a session callback.* One task, alive only while the registry holds a stream, looks
+   every eighth of the idle time (250 ms to 15 s) at each stream's consumers: a stream that had a consumer and has
+   none starts its idle time at that sweep, and a stream that never had one starts it when it was made or last
+   offered to, so the removal is `api.rtsp_to_web_idle_s` after the last viewer plus at most one sweep. No second
+   path into the WebRTC session code was needed.
+5. *The URL of a listed stream is the redacted one*, so a stream added with credentials is listed with `***` and the
+   library, which compares the listed URL to the one it holds, sends an `edit` with the same source before each
+   offer. That edit changes nothing in the hub (the same entry again) and restarts the idle time, as an offer does.
+
+Proof (the real path, 2026-12-14; scripts in `oxrtc-lanes/work/hasshm/proof/`): `rtsp-to-webrtc` 0.6.1 in a venv, run
+with `python -I`; a camera of FFmpeg 8.0.1 (`testsrc2`, H.264, 1280x720 at 25) pushed to MediaMTX 1.21.3 as the camera
+server; headless Edge 158 makes the offer (`RTCPeerConnection`, one video and one audio receiver) and applies the answer
+the library returns. Against oxrtc (debug build of this commit) and go2rtc 1.9.15: `get_adaptive_client` picks the
+RTSPtoWeb client (`WebClient`) on both; oxrtc's answer plays (1280x720, 25 fps in `getStats`, 0 packets lost, 157 frames
+decoded in the 6 s window after the answer is applied, with the server's `api.username`/`password` and a server URL
+`http://admin:...@host:port` that aiohttp turns into Basic, and again with no authentication); go2rtc's plays too (1280x720,
+0 lost, 198 frames in the same window: one run each, the window includes the connection, not a benchmark). The library's
+other calls, against oxrtc: `list_streams` shows the added stream, `get_stream_info` and `get_channel_info` answer it,
+`update_stream` changes the source (the next list and the hub agree), `reload_stream` answers, `delete_stream` removes it
+(`list_streams` then `get_stream_info` is `404`), `add_stream`, `update_stream` and `delete_stream` of an id that is the
+operator's configured stream are all `409` and the stream is untouched; against go2rtc: `list_streams` is `{}` before and
+after every add, `get_stream_info`, `update_stream`, `reload_stream`, `delete_stream` and the channel calls are all `500`,
+and `add_stream` of the operator's id **replaced the operator's stream** (`null`, no error). `get_codec_info` against
+oxrtc raises the library's own "malformed payload: []": it reads a JSON object where the answer is a list (Home Assistant
+never calls it) - noted, not changed.
+
+Changes if: a client is found that needs a second channel on one stream, or the library's `get_codec_info` has a user
+(it reads a JSON object where oxrtc answers a list; Home Assistant never calls it).

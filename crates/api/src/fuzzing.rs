@@ -16,6 +16,10 @@ pub use control_harness::control_query;
 mod login_harness;
 pub use login_harness::login_request;
 
+#[path = "fuzzing_rtsptoweb.rs"]
+mod rtsptoweb_harness;
+pub use rtsptoweb_harness::rtsptoweb_request;
+
 #[path = "fuzzing_origins.rs"]
 mod origins_harness;
 pub use origins_harness::origins;

@@ -43,6 +43,11 @@ pub(crate) struct Fail {
 }
 
 impl Fail {
+    /// The status.
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
     /// The reason, redacted.
     pub(crate) fn message(&self) -> &str {
         &self.message
@@ -164,6 +169,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
+        .merge(crate::rtsptoweb::quick(&state))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
@@ -182,6 +189,8 @@ pub fn router(state: ApiState) -> Router {
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
+        // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
+        .merge(crate::rtsptoweb::slow(&state))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, SLOW_TIMEOUT));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a

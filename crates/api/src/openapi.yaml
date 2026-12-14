@@ -28,6 +28,7 @@ tags:
   - name: Configuration
   - name: Streams
   - name: WebRTC
+  - name: RTSPtoWeb
   - name: Media
   - name: HLS
   - name: Control v1
@@ -628,6 +629,211 @@ paths:
       responses:
         "101": { description: Switched to the WebSocket protocol. }
         "403": { description: A page of another origin (api.origin). }
+
+  /static:
+    get:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWebRTC's heartbeat (go2rtc's answer: {status: 1, payload: {}})"
+      responses:
+        "200": { description: "{status: 1, payload: {}}", content: { application/json: {} } }
+
+  /streams:
+    get:
+      tags: [RTSPtoWeb]
+      summary: The streams made through the RTSPtoWeb routes, by id
+      responses:
+        "200": { description: "{status: 1, payload: {<id>: {name, channels: {0: {name, url}}}}}, the URLs redacted", content: { application/json: {} } }
+
+  /stream/{id}/add:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Make a stream of the shim's from one source (an id of a stream that exists and is not the shim's is refused)
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [channels], properties: { name: { type: string, maxLength: 128 }, channels: { type: object, properties: { "0": { type: object, required: [url], properties: { name: { type: string }, url: { type: string, maxLength: 4096 } } } } } } } }
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/edit:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Change the source of a stream of the shim's; its viewers stay
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [channels], properties: { name: { type: string, maxLength: 128 }, channels: { type: object, properties: { "0": { type: object, required: [url], properties: { name: { type: string }, url: { type: string, maxLength: 4096 } } } } } } } }
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/delete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: Remove a stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/reload:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: Start the sources of a stream of the shim's again
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/info:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: One stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/add:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Channel 0 of a stream (the stream's own add; the same source again changes nothing)
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [url], properties: { name: { type: string }, url: { type: string, maxLength: 4096 } } } }
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/edit:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Change channel 0's source
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [url], properties: { name: { type: string }, url: { type: string, maxLength: 4096 } } } }
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/delete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: Refused for a stream of the shim's (a stream is its one channel - delete the stream)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/reload:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: Start the sources again
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/info:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: Channel 0 (name, redacted url)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+
+  /stream/{id}/channel/{channel}/codec:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: The codecs of the tracks the stream has now (none are opened for the question)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "404": { description: No such stream. }
+
+  /stream/{id}/channel/{channel}/webrtc:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: A WebRTC offer for any stream of this server - form field data (base64), the answer as base64 text
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { type: object, properties: { data: { type: string, contentEncoding: base64 } } } }
+      responses:
+        "200": { description: "The answer, base64 (text/plain); the session's resource in Location", content: { text/plain: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: not an offer this server answers." }
+        "404": { description: No such stream or channel. }
+        "500": { description: "{status: 0, payload: streams: <reason>}" }
+        "501": { description: WebRTC is off. }
+        "503": { description: No session slot left. }
 
   /api/frame.jpeg:
     get:

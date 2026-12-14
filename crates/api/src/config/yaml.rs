@@ -240,6 +240,24 @@ impl Walker {
                         _ => return Err(invalid(&path, "true or false")),
                     }
                 }
+                // The RTSPtoWeb routes (HASSHM1).
+                "rtsp_to_web" => {
+                    api.rtsp_to_web.enabled = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
+                "rtsp_to_web_max" => {
+                    if let Some(max) = bounded(value, &path, crate::rtsptoweb::MAX_STREAMS_LIMIT)? {
+                        api.rtsp_to_web.max_streams = max;
+                    }
+                }
+                "rtsp_to_web_idle_s" => {
+                    if let Some(secs) = bounded(value, &path, crate::rtsptoweb::MAX_IDLE_SECS)? {
+                        api.rtsp_to_web.idle = std::time::Duration::from_secs(secs as u64);
+                    }
+                }
                 other if super::permissions::key(&mut api.permissions, other, value, &path)? => {}
                 other => self.warn_unknown("api.", other),
             }
