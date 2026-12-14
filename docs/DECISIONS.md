@@ -6929,3 +6929,55 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D97 - ONVIF's XML and SOAP foundation is a shared helper crate, never reimplemented per protocol (2026-12-08)
+
+F18 (OVA1): `crates/onvif` (`oxrtc-onvif`) holds the sans-I/O XML reader,
+tree, writer, SOAP envelope and fault types that `crates/onvif-client`
+(cameras), `crates/onvif-server` (oxrtc's own device) and `crates/wsd`
+(WS-Discovery) will each read, the way `crates/mp4` is read by `oxrtc-api`
+and `oxrtc-mpegts` rather than written three times. Measured on the
+references (`K:/LABS/CascadeProjects/refs/go2rtc`, `refs/mediamtx`, both
+read-only):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| ONVIF code at all | yes: `internal/onvif/onvif.go` plus `pkg/onvif/{helpers,server,client,envelope}.go`, about 1,350 lines | none (one documentation line names Profile S/T cameras as plain RTSP sources; no ONVIF of its own) |
+| How it reads a SOAP body | not a real parser: `pkg/onvif/helpers.go` `FindTagValue` and `GetRequestAction` scan the raw text for a tag name with a regular expression; `client.go` `GetProfilesTokens` keeps the first 10 matches of another regex and misses a token whose attributes are not in the order it assumed | n/a |
+| Namespace prefixes | `FindTagValue` matches a literal substring of the tag name (`"GetDeviceInformationResponse"`), so a camera that prefixes it `ns1:` still matches by luck, but a prefix chosen to collide with another tag's local name is not defended against: it is string matching, not namespace resolution | n/a |
+| One client role, one server role, read as one grammar | no: the client's regex scraping and the server's fixed-string answers share nothing; a fix to one (such as a new vendor's prefix) does not reach the other | n/a |
+
+**Decision.**
+
+1. *A real, bounded pull parser*, not regex scraping: `xml::Reader` reads
+   UTF-8 and ISO-8859-1 (cameras send both; go2rtc's regexes work on raw
+   bytes and never declare an encoding either way, which is luck, not a
+   decision), refuses UTF-16 by name instead of misreading it, and refuses
+   any `<!DOCTYPE` outright, so no external entity and no entity expansion
+   can exist in this codec at all - a defence go2rtc's approach never
+   needed to make and never made.
+2. *Namespaces resolved by a prefix stack to their URI*, so `SOAP-ENV`, `s`,
+   `env`, `soap-env`, `MC1`, `ns0` and a default namespace all read as the
+   same `QName`, compared by namespace and local name - never by the raw
+   prefix text go2rtc's substring match depends on.
+3. *One shared crate, sans-I/O*, like `crates/mp4`: the three protocol
+   crates of this plan (the camera-facing client, oxrtc's own device,
+   WS-Discovery) depend on it and never on one another, so a fix to the
+   parser, the writer or a fault's HTTP status reaches every one of them at
+   once - the opposite of go2rtc's client and server sharing nothing.
+4. *Every bound named in the plan enforced as the document is read*: 1 MiB,
+   depth 64, 64 attributes, a 256-byte name, 64 KiB of text, 100000 events,
+   and the tree builder's own node count - go2rtc's regex layer and
+   MediaMTX's absence have no equivalent bound to compare against; this is
+   oxrtc choosing to be no worse than an unbounded reference by being
+   bounded where none exists to measure.
+
+This crate's own choice between go2rtc's one-field `FindTagValue` answers
+and a typed, round-tripping model is section 3's contract (the typed
+messages are OVA2 onward); D97 is the foundation they are built on, pending
+the owner's answer to the plan's question 1 (whether a shared helper crate
+is the right shape at all for this gap, as it already is for `crates/mp4`).
+
+Changes if: the owner answers question 1 differently, or a later step finds
+a real camera's SOAP body this parser cannot read within its bounds (its
+fixtures are grown, the bounds are not loosened).

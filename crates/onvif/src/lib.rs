@@ -1,0 +1,26 @@
+//! Sans-I/O ONVIF codec (F18 OVA1, D97): XML, SOAP, faults and, in the steps
+//! that follow this one, WS-Security, the typed Device, Media, Media2,
+//! Imaging, PTZ, Events and WS-Discovery messages. No socket, no clock, no
+//! dependency on `oxrtc-core`: like `crates/mp4`, this crate is read by the
+//! protocol crates that do have one (`oxrtc-onvif-client`, `oxrtc-onvif-server`,
+//! `oxrtc-wsd`), never the other way around.
+//!
+//! This step lays the foundation the other three streams of the plan (the
+//! camera-facing client, oxrtc's own device, WS-Discovery) code against:
+//!
+//! - [`xml`]: a bounded pull parser over `&[u8]` (UTF-8 and ISO-8859-1, never
+//!   UTF-16; no DOCTYPE, so no external entity and no entity expansion).
+//! - [`tree`]: a small bounded tree built on it, with the namespace-aware
+//!   helpers `first_child`, `find_path`, `text_of` and `attr`.
+//! - [`writer`]: the matching writer, with the fixed ONVIF prefix set.
+//! - [`soap`]: the SOAP 1.1/1.2 envelope (parse and build).
+//! - [`fault`]: SOAP faults, in both versions, with the ONVIF subcodes.
+
+pub mod fault;
+pub mod soap;
+pub mod tree;
+pub mod writer;
+pub mod xml;
+
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing;

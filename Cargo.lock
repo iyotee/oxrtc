@@ -1786,6 +1786,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
