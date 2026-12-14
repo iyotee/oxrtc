@@ -394,6 +394,12 @@ impl App {
         let rtsp_client = RtspClientConfig {
             loopback_ports: vec![addrs.rtsp.port()],
             transport: client_transport,
+            udp: oxrtc_rtsp_client::UdpSettings {
+                ports: config.rtsp.client.udp_ports,
+                read_buffer_kib: config.rtsp.client.udp_read_buffer_kib,
+                reorder_ms: config.rtsp.client.udp_reorder_ms,
+            },
+            bind: config.rtsp.client.bind,
             ..RtspClientConfig::default()
         };
         let ffmpeg_defaults = FfmpegConfig::default();

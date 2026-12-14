@@ -499,8 +499,14 @@ media packet, loss, control packet and jitter counters), polled when a stream is
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
 `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source (`crates/rtsp-client/src/jitter.rs`: the RFC 3550 interarrival jitter of each set-up stream, the mean of them, over TCP as over UDP). `crates/rtsp-client/src/options.rs`
-reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
-file's `rtsp.client.transport` is the default) without any I/O, and refuses what
+reads how a camera source is read (`#transport`, `#media`, `#backchannel`, `#any_port`; the
+file's `rtsp.client.transport` is the default) without any I/O. A source read over UDP (F13C2, D140) sets up
+its sockets from `rtsp.client.udp_ports`, asks the OS for `udp_read_buffer_kib` of buffer, sends the RTCP
+receiver reports retina's `ReceiverReportPolicy::Always` writes (loss and jitter counted on arrival) and puts
+each stream's packets in order in retina's patched UDP path (`third_party/retina/src/client/udp_reorder.rs`: a
+bounded sans-io buffer; datagrams are checked for the server's address, the SSRC and the payload type first);
+`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s.
+It refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
 connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of
 `third_party/retina`) is where the driver learns the address it is connected to.

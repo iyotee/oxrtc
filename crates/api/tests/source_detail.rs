@@ -20,6 +20,7 @@ fn detail() -> SourceDetail {
         lost: 5,
         control_packets: 7,
         jitter_us: 7_470,
+        udp: None,
     }
 }
 

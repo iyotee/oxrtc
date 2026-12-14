@@ -500,3 +500,10 @@ path = "fuzz_targets/slate_text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rtsp_udp_client"
+path = "fuzz_targets/rtsp_udp_client.rs"
+test = false
+doc = false
+bench = false

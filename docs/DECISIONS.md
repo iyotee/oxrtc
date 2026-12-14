@@ -8695,3 +8695,85 @@ Proven on the real path (`crates/slate/tests/audio_ffmpeg.rs`, FFmpeg 8.0.1, `-x
 L16, L24 at 8000 to 48000 Hz in 1, 2 and 6 channels; G.722; MPEG audio layers II and III; Opus mono and stereo and AAC at all 13 sampling indices
 and channel configurations 1 to 7, written by the MP4 writer: every frame decodes and every sample is 0 within the
 floors above.
+
+## D140 - UDP unicast read of a camera: ports from a range, a bounded reorder buffer, receiver reports, a source that is the server's (F13C2, 2026-12-14)
+
+F13C2 of the RTSP client plan (F13): `#transport=udp` and `rtsp.client.transport: udp` now play. retina 0.4.22's
+`Transport::Udp` calls itself experimental and was: no reorder buffer (every packet out of order was dropped, and
+logged at `info` each time), ports chosen from 5000-65000 with ten tries, no hint of the loss to the camera, a
+`source=` the server names followed wherever it points, a corrupt packet from the server's address ending the
+session. The owner's rule (2026-11-23): where go2rtc or MediaMTX does a thing, oxrtc does it too or better.
+
+**Measured** (2026-12-14, go2rtc 1.9.15 and MediaMTX 1.21.3 on Windows, each the client of a scripted camera that
+serves H.264 over UDP at 25 fps with every tenth packet dropped, and writes down every request and datagram it gets):
+
+| | go2rtc 1.9.15 (`#transport=udp`) | MediaMTX 1.21.3 (`rtspTransport: udp`) |
+|---|---|---|
+| SETUP `Transport` | `RTP/AVP;unicast;client_port=60966-60967` | `RTP/AVP;unicast;client_port=39124-39125` |
+| local ports | no key; 60966 in the measure | per path, `rtspUDPSourcePortRange: [32768, 60999]` (`mediamtx.yml:636`); 39124 in the measure |
+| hole punch | RTP port gets `80 00 00 00`, RTCP port `80 c8 00 01` (4 bytes each), at PLAY | RTP port gets a 12-byte RTP header with everything zero, RTCP port `80 c9 00 01 00 00 00 00` (an empty receiver report), at PLAY |
+| receiver reports | none in 14 s | first 5.0 s after PLAY, then every 5.00 s, with the real fraction lost, cumulative lost, highest sequence and jitter (22/256 and 7 lost for the 10 % drop) |
+| loss said | nothing | `[path cam] [RTSP source] 7 RTP packets lost` at WARN, about every 3 s while it lasts |
+| a server that omits or lies about `server_port` | not measured | `rtspAnyPort: false` by default (`mediamtx.yml:619`); `yes` takes it from any port (not measured) |
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **Ports.** A pair (even RTP, next RTCP) from `rtsp.client.udp_ports`, default MediaMTX's range
+   `[32768, 60999]`; the rotation tries every pair of the range once at most (up to 256), where retina tried ten
+   random ones, so a small range is not "unlucky"; an exhausted range is a clear error
+   (`no free even/odd UDP port pair in 30500-30501 on 127.0.0.1 after 1 tries`). Two sockets per track, nothing
+   more. `rtsp.client.udp_read_buffer_kib` (default 4096, MediaMTX's `udpReadBufferSize` defaults to the OS's,
+   which a 4K keyframe burst overflows) and `rtsp.client.bind` for a host with several addresses.
+2. **Reorder.** `third_party/retina/src/client/udp_reorder.rs`, sans-io and tested without a socket: the packet
+   expected is delivered at once and with no copy; one ahead is copied and held; the gap is given up after
+   `rtsp.client.udp_reorder_ms` (default 50 ms: a LAN reorders by microseconds, a bad path by tens of
+   milliseconds; the test's packets arrive 6 and 10 ms late; 50 ms is a gap the viewer cannot see at 25 fps) or when
+   512 packets or 1 MiB a stream are held, whichever comes first, and what was held behind it is released in order;
+   the gap is counted lost through the packets' own sequence numbers, so `rtp_lost` is the same figure as over
+   TCP. A packet behind the expected one is a repeat (`rtp_duplicate`, remembered for 256 numbers) or too late
+   (`rtp_late`); a sequence jump past the buffer releases it and goes on from the new number (`resync`, the way
+   a camera that restarts its counter is followed). 100,000 packets with future sequence numbers hold no more than
+   the bound, as a test says. A gap is also given up on time, so a camera that sends one packet in three seconds
+   does not hold a picture back.
+3. **Receiver reports.** retina's RFC 3550 statistics, switched on for UDP (`ReceiverReportPolicy::Always`):
+   counted when a datagram arrives (a reordered or repeated packet counts, as appendix A.1 says), not when it is
+   delivered, so the jitter and the loss are the network's; first report 1 to 3 s after PLAY and then every
+   2 to 6 s (the randomised interval of RFC 3550 6.3.1, 5 s on average; MediaMTX's are at exactly 5.00 s from PLAY,
+   go2rtc sends none).
+   The test reads a report that says 10 to 60/256 for one packet in ten dropped.
+4. **Source validation.** Each socket is connected to the server's announced address and port: the kernel drops
+   everything else, and a stranger's flood costs no CPU of ours. The `source=` a server names in `Transport` is
+   used only when it is the server's own address (retina followed it: a camera could make us send to a
+   third party; the datagrams are only receiver reports and the hole punch, but there is no reason to send them
+   anywhere else). On arrival a datagram that is not RTP, or whose payload type is another stream's, or whose SSRC
+   is not the one locked (by the `ssrc=` of SETUP, else the first packet) is dropped and counted (`rtp_dropped`):
+   where retina ended the session on the first corrupt packet of its own server. A datagram the kernel could not
+   drop is not an error either: Windows reports the ICMP answer to the hole punch as `ConnectionReset` (WSAECONNRESET,
+   10054), which ended every session whose RTCP port was closed; it is ignored as `ConnectionRefused` was.
+5. **`#any_port`** (MediaMTX's `rtspAnyPort`, default off, one source at a time, `#transport=udp` only): the sockets
+   are not connected, a datagram is accepted from any port of the server's address (never another address:
+   counted `rtp_dropped`), a server that omits `server_port` is read, the RTCP destination being the port that sent
+   an RTCP datagram or else the RTP source's next port. Without it a server that omits `server_port` is refused
+   naming the option, and one that announces other ports than it sends from plays nothing and the stall timeout ends it.
+6. **Counters.** `rtp_packets`, `rtp_lost`, `rtcp_packets`, `jitter_ms` as before, plus `rtp_reordered`,
+   `rtp_duplicate`, `rtp_late`, `rtp_dropped` on a source read over UDP, in `SourceDetail::udp` (`crates/core`),
+   and the log says `N RTP packets lost` at WARN at most once every 5 s per source (MediaMTX's came every 2 to 3 s in the measure).
+7. **The tool of the proof.** The plan asked for an impairment proxy; the loss of the packets is done where the
+   scripted camera sends them (`crates/rtsp-client/tests/common/udp_camera.rs`: drop, repeat and delay a packet by
+   its index, the camera writing down what it did), because a proxy needs a RTSP-aware relay to learn the ports and
+   the camera knows its drops exactly. The netem lab of R03 is Linux namespaces and is the place for a path with
+   jitter; the figures here are deterministic.
+
+**Proof.** `crates/rtsp-client/tests/udp.rs` (9 tests, no external program): frames out equal frames in with the
+hole punch seen on both ports; two dropped, two repeated and two late packets leave the frames in order and the
+counts exactly (`lost` 2, `reordered` 2, `duplicate` 2, `late` 0); with `reorder_ms: 0` the same late packet is lost
+(the test that fails without the buffer); the port range and the exhausted range; `server_port` omitted and wrong, with
+and without `#any_port`; another SSRC with the stream's payload type, a short packet and a version-0 packet leave the
+session running; a receiver report with the camera's SSRC and a fraction lost. `crates/rtsp-client/tests/udp_real.rs`:
+MediaMTX 1.21.3 serving a path FFmpeg publishes over TCP (its log says `with UDP`; 100 frames read over UDP are
+byte for byte frames read over TCP by a second source) (FFmpeg 8.0.1 is no second camera: `-rtsp_flags listen` only receives a publication).
+`third_party/retina` unit tests of the buffer (wrap, duplicates, late, zero window, bounds, a jump, a shuffle) run with
+`cargo test --manifest-path third_party/retina/Cargo.toml --lib udp_reorder`. Fuzz target `rtsp_udp_client` with its
+proptest twin. **Not done** (listed in the ROADMAP): the proof in a WHEP browser and as an RTSP reader of oxrtc's own
+server, the 1 % impaired path through the netem lab, and the bench row RS05 (F13C9).
+

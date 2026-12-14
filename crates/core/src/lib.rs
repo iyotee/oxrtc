@@ -98,7 +98,7 @@ pub use gap::{
 };
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
-pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot};
+pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot, UdpDetail};
 pub use ingest::{Ingest, IngestBuilder};
 pub use ingest_lease::{CloseReason, PublishLease};
 pub use ingest_names::{

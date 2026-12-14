@@ -46,6 +46,17 @@ struct SourceInfo {
     rtcp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     jitter_ms: Option<f64>,
+    /// What a source read over UDP has put back in order, dropped twice-sent
+    /// or too-late packets of, and refused (oxrtc only, F13C2; written with
+    /// `transport=udp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_reordered: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_duplicate: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_late: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_dropped: Option<u64>,
     /// The client that publishes into the source, while one does (oxrtc
     /// only): a stream's `publisher:` source, taken through the ingest
     /// registry.
@@ -322,6 +333,10 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_lost: s.detail.as_ref().map(|d| d.lost),
             rtcp_packets: s.detail.as_ref().map(|d| d.control_packets),
             jitter_ms: s.detail.as_ref().map(|d| d.jitter_us as f64 / 1000.0),
+            rtp_reordered: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.reordered),
+            rtp_duplicate: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.duplicate),
+            rtp_late: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.late),
+            rtp_dropped: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.dropped),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,
                 remote_addr: p.remote.clone(),

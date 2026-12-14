@@ -4,7 +4,11 @@ const PORTS: &[u16] = &[8554, 18_123];
 const DEFAULT: Duration = Duration::from_secs(15);
 
 fn target(raw: &str) -> Result<Target, SpecError> {
-    parse(&SourceSpec::parse(raw).unwrap(), PORTS, Defaults { stall_timeout: DEFAULT, transport: ClientTransport::Tcp })
+    parse(
+        &SourceSpec::parse(raw).unwrap(),
+        PORTS,
+        Defaults { stall_timeout: DEFAULT, transport: ClientTransport::Tcp, udp: UdpSettings::default(), bind: None },
+    )
 }
 
 fn camera(raw: &str) -> CameraTarget {
@@ -206,7 +210,11 @@ fn the_options_that_say_how_it_is_read_are_parsed_with_the_url() {
     assert_eq!(c.transport.name(), "tcp");
     assert_eq!(c.media, MediaFilter { video: true, audio: false });
     assert_eq!(camera("rtsp://cam/x").media, MediaFilter::ALL);
-    assert!(matches!(target("rtsp://cam/x#transport=udp"), Err(SpecError::Unsupported(_))));
+    assert!(matches!(target("rtsp://cam/x#transport=multicast"), Err(SpecError::Unsupported(_))));
+    let udp = camera("rtsp://cam/x#transport=udp#any_port");
+    assert_eq!((udp.transport.name(), udp.any_port, udp.udp), ("udp", true, UdpSettings::default()));
+    assert!(!camera("rtsp://cam/x#transport=udp").any_port);
+    assert!(matches!(target("rtsp://cam/x#any_port"), Err(SpecError::Invalid(_))), "any_port is UDP's");
     assert!(matches!(target("rtsp://cam/x#backchannel=1"), Err(SpecError::Unsupported(_))));
     assert!(matches!(target("rtsp://cam/x#media=text"), Err(SpecError::Invalid(_))));
     // A loopback relay takes none of it: the stream it names has its own.
