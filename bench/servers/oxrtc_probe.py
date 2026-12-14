@@ -8,6 +8,8 @@ binary is started and tried as the scenarios will use it:
 - `whip-ingest`: `/api/webrtc` takes `dst` (WHIP: the OpenAPI description of the route says so);
 - `whip-page`: `GET /webrtc.html?dst=...` is a page that reads `dst` (go2rtc's publish page, which a browser camera
   is published through; PW4);
+- `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
+  does, a pulled scenario has no oxrtc run and the session says why;
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -19,6 +21,7 @@ half), which lands apart from the listener.
 from __future__ import annotations
 
 import functools
+import json
 import shutil
 import subprocess
 import tempfile
@@ -63,6 +66,15 @@ def describes_whip(description: bytes) -> bool:
     return "parameters/dst" in block or "name: dst" in block
 
 
+def lists_webrtc_source(schemes: bytes) -> bool:
+    """Whether `GET /api/schemes` (a JSON list of the schemes a source may have) names `webrtc`."""
+    try:
+        listed = json.loads(schemes.decode("utf-8", "replace"))
+    except ValueError:
+        return False
+    return isinstance(listed, list) and "webrtc" in listed
+
+
 def is_publish_page(status: int, body: bytes) -> bool:
     """Whether `GET /webrtc.html` answered with a page that reads the `dst` query (a browser camera's page)."""
     return status == 200 and b"dst" in body
@@ -85,6 +97,9 @@ def missing(server_cls) -> dict[str, str]:
         page = server.request("GET", f"http://127.0.0.1:{server.api_port}/webrtc.html?dst={STREAM}")
         if not is_publish_page(*page):
             out["whip-page"] = "this oxrtc binary serves no publish page yet (/webrtc.html does not read dst)"
+        status, schemes = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/schemes")
+        if status != 200 or not lists_webrtc_source(schemes):
+            out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
             return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
@@ -109,7 +124,8 @@ def missing(server_cls) -> dict[str, str]:
         return out
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
-        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page"), why)
+        return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
+                              "webrtc-pull"), why)
     finally:
         if publisher is not None:
             publisher.stop()

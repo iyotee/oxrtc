@@ -7612,3 +7612,43 @@ Measured by reading go2rtc 1.9.15's `pkg/onvif/client.go` and `helpers.go`
 Changes if: a camera is found that announces a service on a second host that
 the operator did name (a separate media server), which would need the rule to
 take a list of trusted hosts.
+
+## D113 - Pulled sources in the bench: signalling on the loopback address, media on the LAN address, two camera servers (2026-12-14)
+
+F29-WEBRTCSRC, WQ1. The rows of a pulled source (WR01-WR08) must run on go2rtc 1.9.15 and MediaMTX
+1.21.3 before oxrtc has the feature, and must not be go2rtc-to-go2rtc alone. D111 recorded that
+go2rtc cannot pull over the loopback address (measured 2026-12-01). The bench needs the exact
+condition, because the camera server's control API must not be opened to the network (go2rtc's API
+can start any program it is told to), and a pulling contender must meet the same candidates whoever
+it is. Measured on 2026-12-14 on this PC, go2rtc 1.9.15 as the camera server and a go2rtc 1.9.15
+or MediaMTX 1.21.3 pulling `cam` (first frame readable on the puller's own RTSP port):
+
+| camera server's API, WebRTC listener, signalling address | go2rtc pulls | MediaMTX pulls |
+|---|---|---|
+| API 127.0.0.1, `webrtc.listen` the LAN address, signalling 127.0.0.1 | 5.0 s | 1.9 s |
+| API 127.0.0.1, `webrtc.listen` `:port` with the LAN address as candidate, signalling 127.0.0.1 | 5.5 s | 3.1 s |
+| API and `webrtc.listen` the LAN address, signalling the LAN address | 5.6 s | 2.1 s |
+| API and `webrtc.listen` 127.0.0.1, signalling 127.0.0.1 | nothing in 40 s (the producer starts and is retried) | not measured here (2026-12-01: pulls) |
+
+So what go2rtc's client refuses is a loopback *candidate*, not a loopback signalling address. MediaMTX
+1.21.3 has no WebSocket dialect: a source `ws://...` or `webrtc:...` in its configuration is refused
+as `invalid source` (measured), so go2rtc's `/api/ws` dialect (WR06) has a go2rtc and an oxrtc row
+and MediaMTX's cell says why.
+
+**Chosen.** `camera_source: whep | ws` and `upstream: go2rtc | mediamtx` (`bench/pull_keys.py`).
+The camera server's WebRTC listener is on the PC's LAN address (`common.lan_address`: the default
+route's interface, or `OXRTC_BENCH_LAN_ADDRESS`), with no STUN server, and the signalling, the
+RTSP port and the control API stay on 127.0.0.1; every contender pulls the same way, and the run
+records the network with its last octet stripped, never the address. A second camera server kind, a
+MediaMTX (`bench/cams/mtx_server.py`), is the same role on the same two FFmpeg publications, so a
+row is reported against each upstream apart. A contender that cannot do a dialect has no run, and
+the session names the measured cause; oxrtc has no run until its binary lists `webrtc` in
+`/api/schemes` (probed, `oxrtc_probe.py`), so a missing feature is said and never a failed run.
+
+Why this is the same or better than both: it is the one set-up where all three clients meet the
+same candidates and the same upstream, it exposes nothing of the camera server beyond its media
+port, and the oxrtc rows compare against each reference on the reference's own terms.
+
+Changes if: a go2rtc release pulls over loopback (the LAN address then becomes a choice, not a
+need), or oxrtc's candidate admission (WP3) refuses a LAN candidate named by a loopback signalling
+address, which would make the bench's set-up the one that fails first.
