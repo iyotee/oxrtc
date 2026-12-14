@@ -141,7 +141,10 @@ impl SectionAsm {
             }
         }
         while let Some(&first) = fresh.first() {
-            if first == 0xFF {
+            // Stuffing is 0xFF; go2rtc fills with 0x00, which no section
+            // starts with (its table_id would be a PAT with no syntax
+            // indicator), so an all-zero rest is stuffing and not a bad section.
+            if first == 0xFF || fresh.iter().all(|b| *b == 0) {
                 break;
             }
             let used = self.absorb(fresh, max, out, counters);
@@ -205,6 +208,24 @@ mod tests {
         p2.extend_from_slice(&t);
         let (out, _, _) = run(&[(&p1, true), (&p2, true)]);
         assert_eq!(out, vec![s, t]);
+    }
+
+    #[test]
+    fn zero_stuffing_after_a_section_is_stuffing_as_go2rtc_writes_it() {
+        // The first packet of go2rtc 1.9.15's GET /api/stream.ts: its PAT, then zeros.
+        let pat =
+            [0x00, 0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x00, 0x01, 0xF0, 0x00, 0x2A, 0xB1, 0x04, 0xB2];
+        let mut p = pat.to_vec();
+        p.resize(184, 0x00);
+        let (out, c, held) = run(&[(&p, true)]);
+        assert_eq!(out.len(), 1);
+        assert_eq!((c.sections, c.bad_sections, held), (1, 0, 0), "{c:?}");
+        // A zero that begins something else than stuffing is still read as a table.
+        let mut q = pat.to_vec();
+        q.extend_from_slice(&[0, 0, 0, 7]);
+        q.resize(184, 0xFF);
+        let (_, c, _) = run(&[(&q, true)]);
+        assert_eq!(c.bad_sections, 1);
     }
 
     #[test]

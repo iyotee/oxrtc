@@ -150,6 +150,8 @@ class Server:
         "rtmp-ingest": "the adapter has no RTMP",
         "rtmp-play": "the adapter has no RTMP",
         "flv": "the adapter has no HTTP-FLV",
+        "whip-ingest": "the adapter has no WHIP",
+        "whip-page": "the adapter has no publish page",
     }
 
     @classmethod
@@ -166,7 +168,23 @@ class Server:
         return None
 
     def ingest_url(self, protocol: str, stream: str) -> str | None:
+        if protocol == "whip":
+            return self.publish_url(stream)
         return self.rtmp_url(stream) if protocol == "rtmp" else None
+
+    # -- WHIP and the browser as a camera (whip_keys.py) -------------------------
+    def publish_url(self, stream: str) -> str | None:
+        """Where a WHIP publisher POSTs its offer for `stream` (the stream must exist: no source, a publisher's), or None."""
+        return None
+
+    def publish_page(self, stream: str) -> dict | None:
+        """The server's OWN publish page for `stream`, as {driver, url} (clients/whip_publisher.mjs drives it), or None."""
+        return None
+
+    def publish_ready(self) -> bool:
+        """True once a WHIP POST would reach its handler. A server can answer its API before its WebRTC part is
+        up (go2rtc's route exists only after its WebRTC listener opened, 3-5 s later on a busy machine)."""
+        return self.healthy()
 
     # -- lifecycle -----------------------------------------------------------
     def config_text(self, wants: set[str]) -> str:

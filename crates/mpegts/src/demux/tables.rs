@@ -9,6 +9,14 @@ use crate::program::{self, ProgramInfo};
 use crate::section::{self, Long};
 use crate::sink::{PidState, Role};
 
+/// PAT sections that may go by without the PMT of the first listed program
+/// before the first listed one whose PMT has come is followed instead (a PAT
+/// every 100 ms and a PMT every 400 ms is common: 32 sections is 3.2 s, far
+/// past a PMT's repeat of at most 500 ms, and a capture whose first service
+/// has no tables of its own gives its picture then, as go2rtc and MediaMTX's
+/// "first PMT read" do at once).
+pub(crate) const PMT_PATIENCE: u32 = 32;
+
 /// PIDs a PMT or a stream may be on (0x00 to 0x0F are the standard's own).
 fn usable(pid: u16) -> bool {
     (0x10..0x1FFF).contains(&pid)
@@ -19,6 +27,7 @@ impl Demuxer {
     /// is told by the next call.
     pub fn select(&mut self, selection: Selection) {
         self.selection = selection;
+        self.fallback = None;
         self.refused = false;
         self.dirty = true;
     }
@@ -43,6 +52,7 @@ impl Demuxer {
     }
 
     fn on_pat(&mut self, sec: &Long<'_>, events: &mut Vec<DemuxEvent>) {
+        self.pats = self.pats.saturating_add(1).min(PMT_PATIENCE);
         let mut old = Vec::new();
         if self.pat_version != Some(sec.version) {
             self.pat_version = Some(sec.version);
@@ -91,11 +101,30 @@ impl Demuxer {
         self.refollow(events);
     }
 
+    /// The first listed program, or, when its PMT has not come in
+    /// `PMT_PATIENCE` PAT sections, the first listed one whose PMT has (kept
+    /// once chosen, so that the PMT arriving late does not move the stream).
+    fn first_program(&mut self) -> Option<u16> {
+        let first = self.programs.first()?;
+        if let Some(kept) = self.fallback {
+            if self.programs.iter().any(|p| p.number == kept && p.version.is_some()) {
+                return Some(kept);
+            }
+            self.fallback = None;
+        }
+        if first.version.is_some() || self.pats < PMT_PATIENCE {
+            return Some(first.number);
+        }
+        let read = self.programs.iter().find(|p| p.version.is_some()).map(|p| p.number);
+        self.fallback = read;
+        Some(read.unwrap_or(first.number))
+    }
+
     /// Settles which program is followed and which PIDs that follows, and
     /// says its streams when they are not what was last said.
     pub(super) fn refollow(&mut self, events: &mut Vec<DemuxEvent>) {
         let selected = match self.selection {
-            Selection::First => self.programs.first().map(|p| p.number),
+            Selection::First => self.first_program(),
             Selection::Number(n) => self.programs.iter().find(|p| p.number == n).map(|p| p.number),
         };
         if selected != self.selected {
