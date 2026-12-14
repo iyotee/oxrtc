@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{ACCEPT, CONTENT_TYPE, HOST, LOCATION};
-use http::{HeaderValue, Request, Response, StatusCode};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST, LOCATION, WWW_AUTHENTICATE};
+use http::{HeaderValue, Request, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
@@ -51,6 +51,38 @@ pub const MAX_IN_FLIGHT: usize = 4;
 
 /// The content type a SOAP envelope is sent and read as.
 const SOAP_CONTENT_TYPE: &str = "application/soap+xml; charset=utf-8";
+
+/// A device's answer, whatever its status: the ladder of `OVB1` needs the
+/// head of a `401` (its `WWW-Authenticate` challenges) as much as a body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// The HTTP status code.
+    pub status: u16,
+    /// Every `WWW-Authenticate` header value, in order.
+    pub www_authenticate: Vec<String>,
+    /// The body, at most [`MAX_BODY_BYTES`].
+    pub body: Bytes,
+}
+
+impl Reply {
+    /// The body of a 2xx answer, or the transport-level error of any other
+    /// status: `404` is [`SourceError::Declined`], a `5xx` is
+    /// [`SourceError::Busy`], a `401` is [`SourceError::Auth`] and another
+    /// `4xx` is a [`SourceError::Protocol`]. (A SOAP fault that rides on a
+    /// `500` is for the caller to read from the body before calling this.)
+    ///
+    /// # Errors
+    /// As described above.
+    pub fn into_body(self) -> Result<Bytes, SourceError> {
+        match self.status {
+            200..=299 => Ok(self.body),
+            401 => Err(SourceError::Auth),
+            404 => Err(SourceError::Declined(format!("HTTP {}", self.status))),
+            500..=599 => Err(SourceError::Busy(format!("HTTP {}", self.status))),
+            other => Err(SourceError::Protocol(format!("HTTP {other}"))),
+        }
+    }
+}
 
 /// Where a connection goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,22 +162,65 @@ impl SoapTransport {
 
     /// Posts one SOAP envelope to `path` (empty to reuse the current one)
     /// with the given `SOAPAction`, and returns the device's answer body,
-    /// capped at [`MAX_BODY_BYTES`].
+    /// capped at [`MAX_BODY_BYTES`]; a non-2xx status is an error
+    /// ([`Reply::into_body`]).
     ///
     /// Refuses at once with [`SourceError::Busy`] when [`MAX_IN_FLIGHT`]
     /// exchanges are already admitted; otherwise bounds the whole exchange
     /// to [`TOTAL_TIMEOUT`].
+    ///
+    /// # Errors
+    /// See above and [`SoapTransport::send`].
     pub async fn post(&self, path: &str, soap_action: &str, envelope: Bytes) -> Result<Bytes, SourceError> {
+        self.send(path, soap_action, envelope, None).await?.into_body()
+    }
+
+    /// Like [`SoapTransport::post`], but returns the answer whatever its
+    /// status, and adds an `Authorization` header when one is given (the
+    /// HTTP Digest/Basic layer of the ladder, [`crate::httpauth`]). The
+    /// admission limit, the deadline, the answer cap and the redirect policy
+    /// are the same.
+    ///
+    /// # Errors
+    /// [`SourceError::Busy`] when [`MAX_IN_FLIGHT`] exchanges are already
+    /// admitted, [`SourceError::Unreachable`] on a transport failure or the
+    /// deadline, [`SourceError::Protocol`] on an answer over the cap or a
+    /// refused redirect.
+    pub async fn send(
+        &self,
+        path: &str,
+        soap_action: &str,
+        envelope: Bytes,
+        authorization: Option<HeaderValue>,
+    ) -> Result<Reply, SourceError> {
         let _permit = self
             .admission
             .try_acquire()
             .map_err(|_| SourceError::Busy(format!("{MAX_IN_FLIGHT} requests already in flight")))?;
-        tokio::time::timeout(TOTAL_TIMEOUT, self.exchange(path, soap_action, envelope))
+        tokio::time::timeout(TOTAL_TIMEOUT, self.exchange(path, soap_action, envelope, authorization))
             .await
             .map_err(|_| unreachable(format!("no answer within {}s", TOTAL_TIMEOUT.as_secs())))?
     }
 
-    async fn exchange(&self, path: &str, soap_action: &str, envelope: Bytes) -> Result<Bytes, SourceError> {
+    /// The request-target (path and query) the next exchange will use, for
+    /// the digest `uri` of an HTTP authentication answer.
+    pub async fn target(&self, path: &str) -> Result<String, SourceError> {
+        let session = self.session.lock().await;
+        let url = if path.is_empty() {
+            session.url.clone()
+        } else {
+            session.url.join(path).map_err(|_| SourceError::Protocol("not a URL path".into()))?
+        };
+        Ok(url[Position::BeforePath..Position::AfterQuery].to_owned())
+    }
+
+    async fn exchange(
+        &self,
+        path: &str,
+        soap_action: &str,
+        envelope: Bytes,
+        authorization: Option<HeaderValue>,
+    ) -> Result<Reply, SourceError> {
         let mut session = self.session.lock().await;
         if !path.is_empty() {
             session.url = session.url.join(path).map_err(|_| SourceError::Protocol("not a URL path".into()))?;
@@ -153,7 +228,7 @@ impl SoapTransport {
         let mut redirected = false;
         loop {
             let reused = Self::ensure_connection(&mut session, &self.tls, self.insecure).await?;
-            let request = Self::request(&session.url, soap_action, envelope.clone())?;
+            let request = Self::request(&session.url, soap_action, envelope.clone(), authorization.clone())?;
             let Some(conn) = session.conn.as_mut() else {
                 return Err(unreachable("no connection"));
             };
@@ -226,19 +301,29 @@ impl SoapTransport {
         Ok(Conn { origin, sender, task })
     }
 
-    fn request(url: &Url, soap_action: &str, body: Bytes) -> Result<Request<Full<Bytes>>, SourceError> {
+    fn request(
+        url: &Url,
+        soap_action: &str,
+        body: Bytes,
+        authorization: Option<HeaderValue>,
+    ) -> Result<Request<Full<Bytes>>, SourceError> {
         let path = url[Position::BeforePath..Position::AfterQuery].to_owned();
         let mut host = url.host_str().unwrap_or_default().to_owned();
         if let Some(port) = url.port() {
             host.push_str(&format!(":{port}"));
         }
-        Request::builder()
+        let mut builder = Request::builder()
             .method("POST")
             .uri(&path)
             .header(HOST, host)
             .header(ACCEPT, SOAP_CONTENT_TYPE)
             .header(CONTENT_TYPE, SOAP_CONTENT_TYPE)
-            .header("SOAPAction", soap_action)
+            .header("SOAPAction", soap_action);
+        if let Some(mut value) = authorization {
+            value.set_sensitive(true);
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        builder
             .body(Full::new(body))
             .map_err(|_| SourceError::Protocol("a SOAP request this client cannot build".into()))
     }
@@ -262,12 +347,17 @@ impl SoapTransport {
         Ok(())
     }
 
-    /// The answer's body, bounded by [`MAX_BODY_BYTES`]; a 5xx or an
-    /// `ActionNotSupported`/`ServiceNotSupported` SOAP fault is for the
-    /// caller to tell apart once it can parse the body (`OVA1`), so only the
-    /// transport-level mapping runs here.
-    async fn read_capped(response: Response<Incoming>) -> Result<Bytes, SourceError> {
-        let status = response.status();
+    /// The answer, its body bounded by [`MAX_BODY_BYTES`]; mapping a status
+    /// to an error is [`Reply::into_body`]'s, so that the ladder can read the
+    /// head of a `401` and the SOAP fault of a `500`.
+    async fn read_capped(response: Response<Incoming>) -> Result<Reply, SourceError> {
+        let status = response.status().as_u16();
+        let www_authenticate = response
+            .headers()
+            .get_all(WWW_AUTHENTICATE)
+            .iter()
+            .filter_map(|value| value.to_str().ok().map(str::to_owned))
+            .collect();
         let mut body = response.into_body();
         let mut data = Vec::new();
         loop {
@@ -284,16 +374,7 @@ impl SoapTransport {
                 }
             }
         }
-        if status == StatusCode::NOT_FOUND {
-            return Err(SourceError::Declined(format!("HTTP {}", status.as_u16())));
-        }
-        if status.is_server_error() {
-            return Err(SourceError::Busy(format!("HTTP {}", status.as_u16())));
-        }
-        if status.is_client_error() {
-            return Err(SourceError::Protocol(format!("HTTP {}", status.as_u16())));
-        }
-        Ok(Bytes::from(data))
+        Ok(Reply { status, www_authenticate, body: Bytes::from(data) })
     }
 }
 
