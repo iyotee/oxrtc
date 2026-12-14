@@ -13,6 +13,7 @@
 //! | [`head`] | A bounded HTTP/1.1 response head reader: status line and headers, no body |
 //! | [`multipart`] | A bounded multipart-with-headers reader for the device's stream parts |
 //! | [`request`] | The JSON session request this crate sends, and the `session_id` it reads back |
+//! | `fake` | A camera in Rust behind the `fake` feature, for the proofs; never in a server build |
 //! | [`session`] | Dials a camera, authenticates, exchanges keys and reads decrypted parts |
 //!
 //! The wire facts (challenge shape, Key-Exchange header, the two JSON
@@ -23,6 +24,9 @@
 mod aes_cbc;
 pub mod config;
 mod digest;
+/// A Tapo or Vigi camera in Rust, for proofs (`fake` feature).
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 /// The harness of the fuzz target (`fuzz/`) and its stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]

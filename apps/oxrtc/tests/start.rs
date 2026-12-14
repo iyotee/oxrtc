@@ -48,6 +48,29 @@ async fn the_api_needs_credentials_unless_explicitly_opened() {
     assert!(app.shutdown().await);
 }
 
+/// `rtsp.client.transport` is the default of every camera source: one this
+/// client does not do yet would refuse them one by one while the server ran,
+/// so the start is refused naming the step, as `rtsp.transports` does.
+#[tokio::test]
+async fn a_client_transport_that_is_not_done_yet_stops_the_start() {
+    for (name, step) in [("udp", "F13C2"), ("auto", "F13C3"), ("automatic", "F13C3"), ("multicast", "F13C4")] {
+        let text = format!(
+            "api:\n  listen: \"{ANY}\"\n  username: \"u\"\n  password: \"p\"\nwebrtc:\n  listen: \"{ANY}\"\n\
+             rtsp:\n  listen: \"{ANY}\"\n  client:\n    transport: {name}\n"
+        );
+        let error = App::start(&parse(&text).unwrap().0, None).await.unwrap_err();
+        assert!(matches!(error, StartError::Config(_)), "{name}: {error}");
+        let said = error.to_string();
+        assert!(said.contains("rtsp.client.transport") && said.contains(step), "{name}: {said}");
+    }
+    let tcp = format!(
+        "api:\n  listen: \"{ANY}\"\n  username: \"u\"\n  password: \"p\"\nwebrtc:\n  listen: \"{ANY}\"\n\
+         rtsp:\n  listen: \"{ANY}\"\n  client:\n    transport: tcp\n"
+    );
+    let app = App::start(&parse(&tcp).unwrap().0, None).await.unwrap();
+    assert!(app.shutdown().await);
+}
+
 #[tokio::test]
 async fn a_bad_listen_address_is_refused_before_binding() {
     let error = App::start(&config(ANY, "8554", ANY, ""), None).await.unwrap_err();

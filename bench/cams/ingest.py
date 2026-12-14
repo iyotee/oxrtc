@@ -21,7 +21,9 @@ from cams.publisher import Publisher  # noqa: E402
 from common import Child, binary  # noqa: E402
 
 #: protocol -> the output arguments that push to a URL. Each protocol of ingest_keys.PROTOCOLS has one.
-OUTPUTS = {"rtmp": ["-c", "copy", "-f", "flv"]}
+#: WHIP: the picture copied, the sound made Opus at 48 kHz in two channels (what FFmpeg's whip muxer takes).
+OUTPUTS = {"rtmp": ["-c", "copy", "-f", "flv"],
+           "whip": ["-c:v", "copy", "-c:a", "libopus", "-ar", "48000", "-ac", "2", "-b:a", "32k", "-f", "whip"]}
 #: A publisher the server keeps refusing is not restarted for ever.
 MAX_RESTARTS = 50
 #: The pause before a publisher that ended is started again.
@@ -60,9 +62,9 @@ class IngestPublisher(Publisher):
     def start(self) -> "IngestPublisher":
         import time
 
-        ffmpeg = binary("ffmpeg")
+        ffmpeg = binary("ffmpeg_whip" if self.protocol == "whip" else "ffmpeg")
         if ffmpeg is None:
-            raise FileNotFoundError("ffmpeg not found (set OXRTC_FFMPEG)")
+            raise FileNotFoundError("ffmpeg not found (set OXRTC_FFMPEG; OXRTC_FFMPEG_WHIP for WHIP)")
         self.child = self._spawn(ffmpeg)
         self.started_wall_ms = time.time() * 1000
         self._thread = threading.Thread(target=self._supervise, args=(ffmpeg,), daemon=True,

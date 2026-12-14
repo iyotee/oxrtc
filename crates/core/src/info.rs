@@ -72,9 +72,9 @@ pub struct SourceDetail {
     /// Control packets the peer sent beside its media (a camera's sender
     /// reports), on the current connection.
     pub control_packets: u64,
-    /// The interarrival jitter, in milliseconds, when the transport measures it
-    /// (zero otherwise).
-    pub jitter_ms: u64,
+    /// The interarrival jitter of the media (RFC 3550, 6.4.1), in microseconds:
+    /// zero until two packets have come.
+    pub jitter_us: u64,
 }
 
 impl SourceDetail {

@@ -70,7 +70,11 @@ pub(crate) struct PartsReader {
 
 impl PartsReader {
     /// `boundary` without its own leading dashes (e.g. `device-stream-boundary--`);
-    /// the delimiter line itself is `--` followed by it.
+    /// the delimiter searched for is `--` followed by it. A camera's boundary
+    /// parameter is `--device-stream-boundary--` and its delimiter lines are
+    /// `--` before that (four dashes), a CRLF after each body: the two-dash
+    /// search finds the delimiter inside the four-dash line, and the dashes and
+    /// CRLF before it go with the other bytes that are not a part.
     pub(crate) fn new(boundary: &str) -> Self {
         let mut delimiter = Vec::with_capacity(boundary.len() + 2);
         delimiter.extend_from_slice(b"--");
