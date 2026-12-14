@@ -136,6 +136,30 @@ not yet an ingress crate: tpl2 registers `tapo://` and `vigi://` as
 `SourceFactory`s over an incremental MPEG-TS demuxer (C-TS) and wires it into
 the shape above ("Tapo and Vigi" below).
 
+`crates/codec` (`oxrtc-codec`, F30 CDC1, D114) is a helper crate, beside `crates/net`,
+`crates/depacketize` and `crates/rest`: the bitstream parsers of the codecs, pure
+functions over bytes. It depends on `oxrtc-core` and `bytes` only, does no I/O, and
+holds one module per codec (`vp8`, `vp9`, `av1`, `mpeg4v`, `mpeg12v`, `mpa`, `ac3`,
+`latm`, `klv`, `flac`), each empty until the step of F30 that owns it (WEB2, MPG2,
+AUD5) fills it, so that the three codec streams add files to the crate and never
+lines to a shared one. Its rules are the workspace's, stated in its crate doc: total
+(no panic on any bytes), bounded (every loop), honest (`None` or an error for what
+it does not understand). `fuzzing.rs` is the harness of the `codec_params` fuzz
+target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
+
+`crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
+web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
+Today it holds the vocabulary the rest of F23 codes against: `kind.rs` (`EventKind`, the
+catalogue, defined once by a macro so the names and `ALL` cannot drift; a name is never
+renamed, only added), `event.rs` (`HookEvent`, the envelope, and `EventFactory`, which owns
+the process's `seq` and `boot_id`, makes 32-hex ids from the operating system's random
+source and caps `data` at 16 KiB, flagging the truncation), `rfc3339.rs` (the timestamps,
+no date crate) and `mediamtx.rs` (MediaMTX 1.21.3's thirteen hooks, their variables and
+type strings mapped onto the catalogue). A test holds `docs/HOOKS.md`'s Events table to
+`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. The selectors, the
+templates, the `hooks:` section, the delivery engine and the transport are the next
+steps; the core's emission waits for F21O1's bus (no second bus is built).
+
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
@@ -152,6 +176,20 @@ nothing else), swapped whole through a reload handle by `LogHandle::apply` while
 the server runs, and `layer.rs` reads an event into a line.
 
 ## The core (`crates/core`)
+
+- **Vocabulary** (`media.rs`, `codec_params.rs`, `codec_params_check.rs`, F30 CDC1,
+  D114): `MediaKind` (video, audio and, for the code that asks for it, `Data`:
+  `MediaKind::ALL` is video and audio, `MediaKind::WITH_DATA` the three), `Codec`
+  (every codec oxrtc names, 25 of them: the eight it carries, VP8, VP9, AV1, MPEG-4
+  Part 2, MPEG-1/2 video, G.722, G.726, MPEG audio, AC-3, E-AC-3, FLAC, L8, L24, KLV
+  and the three pass-through names), `CodecParams` (one variant per codec that needs
+  out-of-band facts, built by constructors that refuse nonsense and rechecked by
+  `validate`), `TrackInfo` (with `validate` and `sample_rate`) and the clock
+  contract (`Codec::clock_rule`: video and KLV at 90 kHz, Opus 48 kHz, G.722 and
+  G.726 8 kHz with G.722's sound at 16 kHz, MPEG audio 90 kHz with its sample rate
+  in the params, the rest at their sample rate). Naming a codec carries nothing: a
+  crate that does not carry one answers "unsupported" with a reason that names
+  the step which will.
 
 - **Hub**: named streams. `upsert` with identical sources is a no-op (viewers
   keep watching - go2rtc tears the stream down and cuts them); a different
@@ -171,7 +209,7 @@ the server runs, and `layer.rs` reads an event into a line.
   offers an accepted codec wins. An egress that reads which codecs its client
   takes (a WebRTC offer, an MSE codec list) makes its `Want` with
   `Want::preferred`, in the one order every egress shares
-  (`oxrtc_core::PREFERENCE`: H.265 before H.264; Opus, AAC, then the PCM family). Offers come from the running connection's
+  (`oxrtc_core::PREFERENCE`: H.265, H.264, VP9, AV1, VP8, MPEG-4, MPEG-1/2; Opus, AAC, G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24, L16, L8, G.726; a reader still gets only what its `Want` lists). Offers come from the running connection's
   tracks, else from the driver's `declared()` output, else the slot is probed.
   A slot that only declares, with another candidate after it, is started and
   passed over at its first failed attempt, as go2rtc falls through its sources
@@ -368,6 +406,13 @@ the server runs, and `layer.rs` reads an event into a line.
   with `#threads=N`), the camera held by a subscription to its H.265 until
   the transcode has its tracks; none set, such a reader gets what it got
   before.
+- **The gate of a source** (`gate.rs`, D129, F23 HKC1): `SourceGate`, set once on the
+  hub (`Hub::set_gate`), is asked by a source's supervisor before each attempt of its
+  driver (`before_start`, the state `waking` meanwhile, at most 60 s, cancelled with
+  the demand) and told once the supervisor ended (`after_stop`); `policy(stream)`
+  gives the stream's start timeout (what its readers wait for tracks) and
+  `close_after` (the idle grace of its sources). No I/O here: the web-hook engine
+  of `oxrtc-hooks` implements it.
 - **JPEG pictures** (`jpeg.rs`, M5 F5, D46): what every Motion JPEG egress reads
   from a picture's markers (ITU-T T.81 annex B) - its size and whether it
   carries Huffman tables (`header`), the standard tables of annex K.3 written
@@ -1676,6 +1721,34 @@ what go2rtc does with a bad pad (D96). The only camera-side facts not proven
 against a real device are the ones no device was available for (the ROADMAP's
 "real device limit").
 
+## Home Assistant (`crates/hass`, N-HASS HASIMP1 and HASAPI1)
+
+`oxrtc-hass` is a protocol crate (`oxrtc-core` and `oxrtc-net`, plus `serde_json`; never another protocol crate).
+It holds the file side, no network, and the live client (D128, below): `files/` reads Home Assistant's `.storage` and turns every camera config entry into
+a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the live API client and the
+`hass:` driver to the same crate; `crates/api` never depends on it (a trait carries the listing).
+
+| Module | What it holds |
+|---|---|
+| `files::storage` | The `.storage` envelope `{version, minor_version, key, data}`; `StorageFile` (the only three files that can be named), `read_file` (32 MiB cap, one re-read of a half-written file), `read_records` (streaming: a record is a byte range, its size is known before it is parsed; per-array caps, skipped and truncated counts) |
+| `files::depth` | The JSON nesting depth, found on the bytes before anything is built |
+| `files::config_entries`, `registry`, `lenient` | `ConfigEntry` (its `Debug` prints key counts, never values), the camera `Entity` and the `Device`; a field of the wrong type is no value, not a lost record |
+| `files::adapters` | One row per domain: `generic`, `mjpeg`, `foscam` (each cites the Home Assistant `camera.py` lines it was read from) and `live`, the 20 integrations whose address is computed at run time; `url` is the few text operations (percent-encoding, user information) |
+| `files::candidates`, `model` | The join of entries, camera entities and devices into `Candidate { entry_id, domain, title, device_name, entities, kind: Static \| NeedsLive \| Unsupported, info }`; a static source is a `SourceSpec` (redacted `Debug`) |
+| `fuzzing` (feature `fuzzing`) | `storage_bytes`, `entries_bytes` and `ws_message`, the harnesses of the `hass_storage`, `hass_entries` and `hass_ws_message` fuzz targets and their proptest twins |
+| `spec` | The three spellings of a `hass:` source and their options, each refusal named; `Target::Remote`'s token is a `Secret` |
+| `settings` | `Settings`: the bounds and the trust (the connections, the sessions, the timeouts, the message cap, the ping), built by `apps/oxrtc/src/hass.rs` from the `hass:` section |
+| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting Home Assistant `Busy`, an unknown camera `Declined`, a redirect `Unsupported` |
+| `ws::conn` | Home Assistant's framing (`auth_required`, `auth`, `auth_ok`/`auth_invalid`, numbered commands, results, events, ping/pong, a coalesced batch), parsed bounded and tidied |
+| `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
+| `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
+| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances |
+| `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
+| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503; never in a server build |
+
+The API crate holds the file's text (`config/hass.rs`, fifteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token and CA
+files and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
+
 ## Processes
 
 One process. FFmpeg runs as child processes only when a transcode or a still
@@ -1932,6 +2005,15 @@ Where the servers listen beyond a plain port, and who a peer really is.
   harnesses of the two fuzz targets (`proxy_header`, `forwarded_headers`),
   `testing.rs` (feature `testing`, dev-dependencies only) a self-signed
   certificate and a client that trusts it.
+- **`crates/net/src/ws.rs`** (contract C-WS) is the one outbound WebSocket
+  client: `ws://` and `wss://` over `connect` and `Tls`, on tokio-tungstenite's
+  handshake and framing (the engine the API crate's `/api/ws` route already
+  uses; a new direct edge, no new crate). One timeout covers the connect, the
+  TLS handshake and the upgrade; the upgrade answer is read up to 64 KiB; a
+  redirect is a refusal (`WsError::Status`), never followed, so a stored token
+  stays with the host it was given for; a message or frame over `max_message`
+  ends the connection (`WsError::TooLarge`); request headers are marked
+  sensitive and no error quotes the URL or a header value.
 - **`crates/net`, datagram sockets (F14 RAWNET1, D71)**: `udp.rs` is
   `UdpListener::bind(UdpSpec { addr, source, interface, rcvbuf_kib, reuse })`,
   a bound, non-blocking socket (socket2 for the options tokio does not reach,

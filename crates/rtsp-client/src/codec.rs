@@ -70,6 +70,10 @@ pub(crate) fn track_of(codec: Codec, stream: &Stream, params: CodecParams) -> Tr
             let channels = stream.channels().map_or(1, std::num::NonZeroU16::get);
             TrackInfo::audio(codec, stream.clock_rate_hz(), channels).with_params(params)
         }
+        // `map_codec` names no data codec yet (KLV is MPG7's, pass-through CDC7's).
+        MediaKind::Data => {
+            TrackInfo { clock_rate: stream.clock_rate_hz(), ..TrackInfo::data(codec) }.with_params(params)
+        }
     }
 }
 

@@ -43,8 +43,8 @@ harness's `skip` function, never with its own message
 - **English** for code, comments, documents and commit messages.
 - **`crates/core` has no network I/O and no protocol knowledge.** Protocol
   crates depend on it, never on each other; the binary wires them together. The
-  exceptions are the helper crates both sides use, such as `crates/net` and
-  `crates/depacketize`.
+  exceptions are the helper crates both sides use, such as `crates/net`,
+  `crates/depacketize` and `crates/codec` (pure bitstream parsers over bytes).
 - **No panic on input.** The workspace denies `unwrap`, `expect`, `panic`,
   indexing and slicing outside tests: use `get()`, `split_at_checked`,
   `split_first_chunk` and `?`.

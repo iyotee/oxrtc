@@ -1,0 +1,160 @@
+{
+ "auth": {
+  "type": "auth_ok"
+ },
+ "ha_version": "2026.11.3",
+ "steps": [
+  {
+   "name": "subscribe_entities cameras",
+   "received": [
+    {
+     "dt_ms": 2,
+     "message": {
+      "id": 1,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    },
+    {
+     "dt_ms": 2,
+     "message": {
+      "event": {
+       "a": {
+        "camera.cam1": {
+         "a": {
+          "access_token": "<entity-token>",
+          "entity_picture": "/api/camera_proxy/camera.cam1?token=<entity-token>",
+          "friendly_name": "127_0_0_1 cam1",
+          "supported_features": 2
+         },
+         "c": "01M9T9M1WAPKYHEM6YRAW893WV",
+         "lc": 1797252581.258211,
+         "s": "idle"
+        },
+        "camera.cam2": {
+         "a": {
+          "access_token": "<entity-token>",
+          "entity_picture": "/api/camera_proxy/camera.cam2?token=<entity-token>",
+          "friendly_name": "cam2",
+          "supported_features": 2
+         },
+         "c": "01M9T9KNCFN6D0Y0SQ8XMY6XXV",
+         "lc": 1797252568.463798,
+         "s": "idle"
+        },
+        "camera.cam3": {
+         "a": {
+          "access_token": "<entity-token>",
+          "entity_picture": "/api/camera_proxy/camera.cam3?token=<entity-token>",
+          "friendly_name": "cam3",
+          "supported_features": 0
+         },
+         "c": "01M9T9KZ5CN6CDW7GFGRC5H9GZ",
+         "lc": 1797252578.476663,
+         "s": "idle"
+        },
+        "camera.probe": {
+         "a": {
+          "access_token": "<entity-token>",
+          "entity_picture": "/api/camera_proxy/camera.probe?token=<entity-token>",
+          "friendly_name": "probe",
+          "supported_features": 2
+         },
+         "c": "01M9T9KNCVSFSXF23HGBHQH6ZA",
+         "lc": 1797252568.475431,
+         "s": "idle"
+        }
+       }
+      },
+      "id": 1,
+      "type": "event"
+     }
+    }
+   ],
+   "sent": {
+    "id": 1,
+    "include": {
+     "domains": [
+      "camera"
+     ]
+    },
+    "type": "subscribe_entities"
+   }
+  },
+  {
+   "name": "subscribe_entities one entity",
+   "received": [
+    {
+     "dt_ms": 2,
+     "message": {
+      "id": 2,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    },
+    {
+     "dt_ms": 4,
+     "message": {
+      "event": {
+       "a": {
+        "camera.cam1": {
+         "a": {
+          "access_token": "<entity-token>",
+          "entity_picture": "/api/camera_proxy/camera.cam1?token=<entity-token>",
+          "friendly_name": "127_0_0_1 cam1",
+          "supported_features": 2
+         },
+         "c": "01M9T9M1WAPKYHEM6YRAW893WV",
+         "lc": 1797252581.258211,
+         "s": "idle"
+        }
+       }
+      },
+      "id": 2,
+      "type": "event"
+     }
+    }
+   ],
+   "sent": {
+    "entity_ids": [
+     "camera.cam1"
+    ],
+    "id": 2,
+    "type": "subscribe_entities"
+   }
+  },
+  {
+   "name": "missing entity in a subscription",
+   "received": [
+    {
+     "dt_ms": 5,
+     "message": {
+      "id": 3,
+      "result": null,
+      "success": true,
+      "type": "result"
+     }
+    },
+    {
+     "dt_ms": 5,
+     "message": {
+      "event": {
+       "a": {}
+      },
+      "id": 3,
+      "type": "event"
+     }
+    }
+   ],
+   "sent": {
+    "entity_ids": [
+     "camera.nothere"
+    ],
+    "id": 3,
+    "type": "subscribe_entities"
+   }
+  }
+ ]
+}

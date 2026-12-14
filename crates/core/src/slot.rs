@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::channel::{Channel, ProducerSink};
 use crate::driver::{Declared, SourceDriver, SourceError};
+use crate::gate::{GateLink, GatePolicy, MAX_WAIT, Verdict};
 use crate::info::SourceState;
 use crate::limits::Limits;
 use crate::media::{MediaKind, TrackInfo};
@@ -70,6 +71,9 @@ pub(crate) struct Slot {
     /// stream was removed, or its sources were replaced and this one is not
     /// among them. A reader holding the slot resolves its media again.
     retired: CancellationToken,
+    /// Its tie to the gate of its stream, when the hub has one
+    /// ([`crate::gate`]): set once, before the first demand.
+    gate: OnceLock<GateLink>,
 }
 
 impl Slot {
@@ -90,7 +94,20 @@ impl Slot {
             limits: limits.clone(),
             publisher: OnceLock::new(),
             retired: CancellationToken::new(),
+            gate: OnceLock::new(),
         })
+    }
+
+    /// Ties this source to its stream's gate (the hub, when it builds it).
+    pub(crate) fn bind_gate(&self, link: GateLink) {
+        let _ = self.gate.set(link);
+    }
+
+    /// The gate's say on this source, when its stream is gated.
+    fn gated(&self) -> Option<(&GateLink, GatePolicy)> {
+        let link = self.gate.get()?;
+        let policy = link.policy();
+        policy.gated.then_some((link, policy))
     }
 
     /// Whether a client publishes into this source and nothing runs it.
@@ -293,8 +310,11 @@ impl Slot {
         match Handle::try_current() {
             Ok(handle) => {
                 let slot = self.clone();
-                let grace =
-                    if self.driver.transcodes() { self.limits.transcode_idle_grace } else { self.limits.idle_grace };
+                let grace = match self.gated().and_then(|(_, policy)| policy.close_after) {
+                    Some(close_after) => close_after,
+                    None if self.driver.transcodes() => self.limits.transcode_idle_grace,
+                    None => self.limits.idle_grace,
+                };
                 handle.spawn(async move {
                     tokio::time::sleep(grace).await;
                     slot.stop_if_idle(generation);
@@ -360,17 +380,33 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
     // changes, then at attempts 2, 4, 8...: a camera down for a day is not
     // 17,000 identical lines. The others are debug.
     let mut warned: Option<String> = None;
+    // Whether the gate was asked in this supervisor: it is told when it ends.
+    let mut woken = false;
     loop {
-        slot.set_state(SourceState::Connecting { attempt });
         slot.channel.reset();
         let run_cancel = cancel.child_token();
+        let gate = match slot.gated() {
+            Some((link, _)) => {
+                woken = true;
+                slot.set_state(SourceState::Waking { attempt });
+                wake(link, attempt, &cancel).await
+            }
+            None => Gate::Go,
+        };
+        slot.set_state(SourceState::Connecting { attempt });
         let started = Instant::now();
-        let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
-        let outcome = tokio::select! {
-            biased;
-            () = cancel.cancelled() => None,
-            result = driver_run => Some(result),
-            error = watchdog(&slot, &limits, started) => Some(Err(error)),
+        let outcome = match gate {
+            Gate::Cancelled => None,
+            Gate::Failed(error) => Some(Err(error)),
+            Gate::Go => {
+                let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => None,
+                    result = driver_run => Some(result),
+                    error = watchdog(&slot, &limits, started) => Some(Err(error)),
+                }
+            }
         };
         run_cancel.cancel();
         let Some(outcome) = outcome else { break };
@@ -436,6 +472,32 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         slot.set_state(SourceState::Idle);
     }
     slot.finished(run);
+    if woken && let Some(link) = slot.gate.get() {
+        link.gate.after_stop(link.ctx(attempt));
+    }
+}
+
+/// What the gate said of an attempt.
+enum Gate {
+    Go,
+    Failed(SourceError),
+    /// The demand went or the stream closed while the gate was asked.
+    Cancelled,
+}
+
+/// Asks the gate before an attempt: held, not failed, while it answers; at
+/// most [`MAX_WAIT`]; dropped (and so cancelled) with the demand.
+async fn wake(link: &GateLink, attempt: u32, cancel: &CancellationToken) -> Gate {
+    let asked = tokio::time::timeout(MAX_WAIT, link.gate.before_start(link.ctx(attempt)));
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Gate::Cancelled,
+        answer = asked => match answer {
+            Ok(Verdict::Go) => Gate::Go,
+            Ok(Verdict::Fail(text)) => Gate::Failed(SourceError::Unreachable(text)),
+            Err(_) => Gate::Failed(SourceError::Unreachable("the gate did not answer in time".to_owned())),
+        },
+    }
 }
 
 async fn watchdog(slot: &Slot, limits: &Limits, started: Instant) -> SourceError {

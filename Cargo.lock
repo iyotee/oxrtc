@@ -1623,6 +1623,7 @@ dependencies = [
  "oxrtc-audio",
  "oxrtc-core",
  "oxrtc-ffmpeg",
+ "oxrtc-hass",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-mp4",
@@ -1683,6 +1684,15 @@ version = "0.3.0"
 dependencies = [
  "opus",
  "opusic-sys",
+ "proptest",
+]
+
+[[package]]
+name = "oxrtc-codec"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-core",
  "proptest",
 ]
 
@@ -1765,6 +1775,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-hass"
+version = "0.3.0"
+dependencies = [
+ "futures-util",
+ "oxrtc-core",
+ "oxrtc-hass",
+ "oxrtc-net",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-hooks"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "getrandom 0.3.4",
+ "proptest",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxrtc-http-client"
 version = "0.3.0"
 dependencies = [
@@ -1840,6 +1879,7 @@ name = "oxrtc-net"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "futures-util",
  "if-addrs",
  "proptest",
  "rcgen",
@@ -1850,6 +1890,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
 ]
 

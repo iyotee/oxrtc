@@ -253,7 +253,7 @@ async fn what_cannot_be_served_is_refused_with_go2rtcs_words() {
     for (uri, status, text) in [
         ("/api/stream.mp4?src=nope", StatusCode::NOT_FOUND, "stream not found"),
         ("/api/stream.mp4", StatusCode::BAD_REQUEST, "src is required"),
-        ("/api/stream.mp4?src=cam&video=vp9", StatusCode::BAD_REQUEST, "unknown codec"),
+        ("/api/stream.mp4?src=cam&video=vp7", StatusCode::BAD_REQUEST, "unknown codec"),
         ("/api/stream.mp4?src=cam&queue=fast", StatusCode::BAD_REQUEST, "queue"),
         ("/api/stream.mp4?src=jpeg", StatusCode::INTERNAL_SERVER_ERROR, "codecs not matched"),
         ("/api/stream.mp4?src=cam&video=jpeg", StatusCode::INTERNAL_SERVER_ERROR, "codecs not matched"),

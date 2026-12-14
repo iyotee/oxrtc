@@ -161,6 +161,25 @@ impl Packetizer {
             Codec::Pcma | Codec::Pcmu | Codec::L16 => self.samples(&frame.data, ts, out),
             Codec::Opus => usize::from(self.packet(out, ts, true, &[&frame.data])),
             Codec::Jpeg => self.jpeg(&frame.data, ts, out),
+            // Named by F30 CDC1; each gets its payloader in a later step (F13's matrix, WEB, MPG, AUD, CDC7).
+            // Until then nothing is sent for it: unsupported here, no packet, no report.
+            Codec::Vp8
+            | Codec::Vp9
+            | Codec::Av1
+            | Codec::Mpeg4Video
+            | Codec::Mpeg12Video
+            | Codec::G722
+            | Codec::G726
+            | Codec::MpegAudio
+            | Codec::Ac3
+            | Codec::Eac3
+            | Codec::Flac
+            | Codec::L8
+            | Codec::L24
+            | Codec::Klv
+            | Codec::PassVideo
+            | Codec::PassAudio
+            | Codec::PassData => 0,
         };
         if written == 0 {
             // Nothing sent: no report either, the next frame is the first.
