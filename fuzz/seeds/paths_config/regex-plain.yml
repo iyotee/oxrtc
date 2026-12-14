@@ -1,0 +1,4 @@
+paths:
+  '~^cam(\d+)$':
+    source: rtsp://h/$G1
+    sourceOnDemand: yes

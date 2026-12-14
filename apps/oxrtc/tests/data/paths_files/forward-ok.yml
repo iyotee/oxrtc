@@ -1,0 +1,4 @@
+paths:
+  a:
+    forward:
+      - dest: rtmp://h/live/$MTX_PATH

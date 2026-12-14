@@ -1,0 +1,3 @@
+paths:
+  a:
+    sourceOnDemandCloseAfter: ".5s"

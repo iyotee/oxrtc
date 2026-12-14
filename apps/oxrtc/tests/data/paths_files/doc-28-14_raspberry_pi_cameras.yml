@@ -1,0 +1,11 @@
+paths:
+  cam:
+    source: rpiCamera
+
+  cam_with_audio:
+    runOnInit: >
+      gst-launch-1.0
+      rtspclientsink name=s location=rtsp://localhost:$RTSP_PORT/cam_with_audio
+      rtspsrc location=rtsp://127.0.0.1:$RTSP_PORT/cam latency=0 ! rtph264depay ! s.
+      alsasrc device=default:CARD=U0x46d0x809 ! opusenc bitrate=16000 ! s.
+    runOnInitRestart: yes
