@@ -23,6 +23,8 @@ oxrtc-http-client = { path = "../../crates/http-client" }
 oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
 oxrtc-mp4.workspace = true
+# The `onvif://` source: asks a camera where its stream is (F18, OVB2).
+oxrtc-onvif-client = { path = "../../crates/onvif-client" }
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 oxrtc-webrtc = { path = "../../crates/webrtc" }
