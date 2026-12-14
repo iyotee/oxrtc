@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "hooks_test": false},
   "log": true,
   "web_ui": true,
   "session": false
@@ -630,6 +630,65 @@ Every bound the API and the hub enforce, `name`, `value` and, for those the
 server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
+
+## Hooks
+
+oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook
+engine of F23: what each endpoint of the `hooks:` section has sent, what it
+could not, and a way to try one. The same credential (loopback included),
+cross-site guard and 10 s deadline as the rest of the API; plain-text
+failures as go2rtc's routes; JSON in `snake_case` with `Cache-Control:
+no-store`. An endpoint's URL is a secret in its path (Slack, Discord, ntfy
+and Telegram carry a token there), so every answer shows it as scheme, host
+and port with `/...` for the rest, never the path, the query or the user
+information; a receiver's answer is shown cleaned, 1 KiB at most; no header
+value or signing secret is ever in an answer. A server with no `hooks:`
+section answers `GET /api/hooks` with `"enabled": false` and the others `501
+hooks are not enabled`. An unknown endpoint is `404 endpoint not found`
+(never the name asked for), a name over 256 bytes or with a control character
+`400`.
+
+### `GET /api/hooks`
+
+`{"enabled", "endpoints": [...], "totals": {...}}`. Per endpoint: `name`,
+`url` (redacted as above), `events`, `streams`, `state` (`ok`, or `suspect`
+once it has failed five times in a row and is tried one request at a time),
+`queue_depth`, `outcomes` and `drops` (counts by the engine's words: a drop
+is `full`, `expired`, `shutdown`, `rate` or `flushed`), `last_success_ms` and
+`last_failure_ms` (Unix milliseconds), `last_status`, `last_error_class` (a
+class such as `timeout`, never the receiver's words), `latency_p50_ms` and
+`latency_p99_ms`. `totals`: `events`, `queued`, `in_flight`, `outcomes`,
+`drops`.
+
+### `GET /api/hooks/deliveries`
+
+The engine's ring of deliveries, newest first: `id` (the event id, the same
+on each retry), `endpoint`, `event`, `stream`, `seq`, `time_ms`, `attempts`,
+`outcome`, `status`, `error_class`, `latency_ms`, `excerpt`. `?endpoint=`
+keeps one endpoint's, `?limit=` is **1 to 200** (default 50; `400` outside
+it, never cut).
+
+### `GET /api/hooks/catalog`
+
+Every kind of event: `name`, `mediamtx` (the `runOn*` hook it replaces, or
+null), `variables` (what a template may read), `fired_by`, and `fired`,
+which is `false` while nothing in this build emits it (its lane has not
+landed): such an event can be listed in a rule and works the day it is.
+
+### `POST /api/hooks/test`
+
+**`api.allow_hooks_test`** (default `false`; `403` otherwise). `?endpoint=`
+(required, a configured one: `400` without, `404` unknown), `?event=` (an
+event of the catalogue, `400` otherwise) and `?stream=`. Sends one synthetic
+event, with `data.test: true`, to that endpoint only, and answers `{"id",
+"outcome", "status", "error_class", "latency_ms"}`: a receiver that refuses
+is a `200` saying so. At most one a second and 8 under way, in all (`429`).
+
+### `POST /api/hooks/flush`
+
+**`api.allow_kick`** (`403` otherwise: it drops events the operator may want).
+`?endpoint=` for one endpoint's queue, none for every one. The events are
+never delivered and are counted as `flushed`; answers `{"dropped": N}`.
 
 ## Web interface
 

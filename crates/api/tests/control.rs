@@ -41,6 +41,7 @@ fn allow_all() -> Permissions {
         restart: true,
         exit: true,
         allow_kick: true,
+        hooks_test: true,
     }
 }
 

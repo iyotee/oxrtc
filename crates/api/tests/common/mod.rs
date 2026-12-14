@@ -476,6 +476,11 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/streams/x/kick"),
     ("GET", "/api/v1/listeners"),
     ("GET", "/api/v1/limits"),
+    ("GET", "/api/hooks"),
+    ("GET", "/api/hooks/deliveries"),
+    ("GET", "/api/hooks/catalog"),
+    ("POST", "/api/hooks/test?endpoint=x"),
+    ("POST", "/api/hooks/flush"),
     ("GET", "/no/such/route"),
 ];
 

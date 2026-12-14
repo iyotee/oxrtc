@@ -164,6 +164,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // The hooks engine's surface (F23 HKB1).
+        .merge(crate::hooks::router())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
