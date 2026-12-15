@@ -324,6 +324,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pprof_query"
+path = "fuzz_targets/pprof_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pprof_encode"
 path = "fuzz_targets/pprof_encode.rs"
 test = false
@@ -347,6 +354,13 @@ bench = false
 [[bin]]
 name = "auth_credential"
 path = "fuzz_targets/auth_credential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwt_token"
+path = "fuzz_targets/jwt_token.rs"
 test = false
 doc = false
 bench = false

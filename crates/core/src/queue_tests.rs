@@ -153,7 +153,7 @@ fn tiny_frames_are_bounded_by_their_overhead() {
     for _ in 0..1_000_000 {
         queue.push(frame(0, true, 1), None, now);
     }
-    let (items, bytes) = queue.queued();
+    let (items, bytes) = queue.held();
     assert!(bytes <= 64 * 1024, "{bytes} bytes queued");
     assert!(items <= 64 * 1024 / ITEM_OVERHEAD, "{items} one-byte frames queued");
 }

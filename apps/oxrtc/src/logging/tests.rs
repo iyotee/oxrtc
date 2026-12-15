@@ -236,3 +236,39 @@ fn what_is_wrong_with_the_section_is_said_and_the_rest_applies() {
     assert!(said[2].starts_with("log.apii is not a module: api, app, "), "{}", said[2]);
     assert_eq!(levels.most_verbose(), LevelFilter::DEBUG);
 }
+
+/// The real stack (`build`, what `init` installs) with a profiler span read
+/// through it: a capture sees the span, the console and the log ring never
+/// do, and with no capture the span is not even created (D152).
+#[test]
+fn the_profiler_reads_its_spans_through_the_real_stack_and_nothing_else_does() {
+    #[derive(Clone, Default)]
+    struct Memory(Arc<Mutex<Vec<u8>>>);
+    impl oxrtc_logsink::sink::Sink for Memory {
+        fn write_line(&mut self, line: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().extend_from_slice(line);
+            Ok(())
+        }
+    }
+    let out = Memory::default();
+    let (subscriber, handle) = build(Box::new(out.clone()), Terminal::default()).unwrap();
+    let work = || {
+        let span = oxrtc_core::prof_span!("stack_test_span");
+        tracing::info!(target: "oxrtc_api::routes", "api: inside the span");
+        drop(span);
+    };
+    tracing::subscriber::with_default(subscriber, || {
+        // No capture: nothing is recorded, the event is logged as ever.
+        work();
+        let guard = oxrtc_diag::start().expect("no other capture runs in this binary's tests at once");
+        work();
+        let (table, _) = guard.stop();
+        let names: Vec<String> = table.rows().iter().map(|r| r.path.join(";")).collect();
+        assert_eq!(names, ["stack_test_span"], "one span, from the capture only");
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let console = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(console.matches("inside the span").count(), 2, "{console}");
+    assert!(!console.contains("stack_test_span"), "the console never reads a profiler span: {console}");
+    assert!(!handle.memory().text().contains("stack_test_span"));
+}

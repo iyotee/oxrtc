@@ -40,6 +40,8 @@ pub(crate) type Reply = Result<Response, Fail>;
 pub(crate) struct Fail {
     status: StatusCode,
     message: String,
+    /// Seconds a `429` or a `503` tells the client to wait (`Retry-After`).
+    pub(crate) retry_after: Option<u64>,
 }
 
 impl Fail {
@@ -56,12 +58,17 @@ impl Fail {
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
-        (self.status, self.message).into_response()
+        let retry_after = self.retry_after;
+        let mut response = (self.status, self.message).into_response();
+        if let Some(seconds) = retry_after {
+            response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
 }
 
 pub(crate) fn text(status: StatusCode, message: impl AsRef<str>) -> Fail {
-    Fail { status, message: oxrtc_core::spec::redact(message.as_ref()) }
+    Fail { status, message: oxrtc_core::spec::redact(message.as_ref()), retry_after: None }
 }
 
 pub(crate) fn json<T: Serialize>(value: &T) -> Response {
@@ -84,6 +91,11 @@ impl Query {
             pairs.push((key.into_owned(), value.into_owned()));
         }
         Ok(Self(pairs))
+    }
+
+    /// Every pair, in order.
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     pub(crate) fn first(&self, key: &str) -> Option<&str> {
@@ -151,6 +163,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api", get(crate::control::info))
         .route("/api/schemes", get(crate::control::schemes))
         .route("/api/openapi.yaml", get(crate::control::openapi))
+        .route("/api/schema.json", get(crate::control::schema))
+        .route("/schema.json", get(crate::control::schema))
         .route(
             "/api/streams",
             get(crate::streams::list)
@@ -239,12 +253,20 @@ pub fn router(state: ApiState) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .merge(config)
+        // `GET /api/v1/profile`, when `profiling:` is on (F21D2).
+        .merge(crate::debug_routes::extra(&state))
         .merge(web)
         .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
+        .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
+            crate::debug_routes::pprof(&state)
+        } else {
+            Router::new()
+        })
         // Outside authentication: a preflight carries no credential (D54).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         // The first thing a request meets: counted under the client a trusted

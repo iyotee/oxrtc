@@ -7,6 +7,8 @@
 
 use crate::credential::{Options, Secret, SecretKind};
 
+pub use crate::jwt::fuzzing::token as jwt_token;
+
 /// The bounds of the harness.
 fn options() -> Options {
     Options { argon2_max_memory_kib: 64, argon2_max_passes: 2, argon2_max_lanes: 2, bcrypt_max_cost: 5, base_dir: None }

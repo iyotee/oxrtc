@@ -135,6 +135,17 @@ impl MemoryBudget {
         }
     }
 
+    /// The bytes waiting in the queues that draw from the budget (what the
+    /// rest of what it holds, [`Held`]'s, is not): the memory accounts'
+    /// split of `held` ([`crate::accounts`]).
+    pub fn queued_bytes(&self) -> u64 {
+        let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        queues.iter().filter_map(Weak::upgrade).fold(0u64, |sum, queue| {
+            let (_, bytes) = queue.held();
+            sum.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX))
+        })
+    }
+
     fn readers(&self) -> usize {
         self.readers.load(Ordering::Relaxed)
     }

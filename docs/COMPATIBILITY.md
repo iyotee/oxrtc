@@ -205,6 +205,7 @@ took the answer with it.
 | `POST /api/restart` | `200 OK`, `400`, `403` | **`403` unless `api.allow_restart`**. The file is read and checked first: one the server would not start from is refused `400` and the server goes on. Then answered, and once the answer is written every listener stops and starts again from the file **in the same process** (M5 F7, D48). go2rtc replaces its process (`syscall.Exec`), which Windows does not have: there go2rtc 1.9.15 answers `200` and does nothing (measured) |
 | `POST /api/exit?code=N` | `200 OK`, `400`, `403` | **`403` unless `api.allow_exit`**; `N` from 0 to 125, else go2rtc's `400 Code must be in the range [0, 125]`. Answered, then the server stops as on a signal and the process ends with `N`; go2rtc 1.9.15 ends at once and the client's connection is reset with no answer (measured) |
 | `POST /api/reload[?check]`, `GET /api/reload[?history]` | oxrtc only | **`403` unless `api.allow_reload`**; the configuration read again and applied per component, answered with a report of key paths (F22RL1, D109). go2rtc has no equivalent: its `POST /api/restart` replaces the process (`syscall.Exec`, unsupported on Windows) and drops every reader |
+| `GET /schema.json` | `200 application/json` | the JSON Schema of the configuration file (F22KY2, D151), at go2rtc's path: its `www/schema.json` is 19,432 bytes, no oxrtc key, `log` levels with `fatal` and `panic`; oxrtc's is a superset (every key path of go2rtc's schema is a row, a `deprecated` not-read key, or a go2rtc-only section), generated from the key registry, so an editor's `# yaml-language-server: $schema=` comment works as it does for go2rtc. Also at `/api/schema.json` (go2rtc answers `404` there, measured); MediaMTX has no schema. Behind the API's credential like every route |
 | `GET /api/openapi.yaml` | `200 application/yaml` | this server's own OpenAPI 3.1 description, its version filled in (M5 F7, D48): every route of the router, held to it both ways by `crates/api/tests/openapi.rs`. go2rtc publishes its own description at that path of its web site and its server answers `404` there (measured) |
 | `GET /api/schemes` | `200 ["ffmpeg", "http", ...]` | the schemes a source may have here, sorted (M5 F7): `ffmpeg`, `http`, `https`, `rtsp`, `rtsps`, `rtspx`, `stream`. go2rtc 1.9.15 lists its 39 in map order, `exec`, `echo` and `expr` among them; Home Assistant hands a camera over only when its source's scheme is listed |
 | `GET /api/ws?src=N` | `101` | go2rtc's WebSocket API: see "WebSocket API" below |
@@ -2007,3 +2008,20 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 <!-- hls-src-matrix -->
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
+
+## The profiler against MediaMTX's `pprofAddress` (F21D2, D152)
+
+Measured on MediaMTX 1.21.3 with `pprof: yes` and `pprofAddress: 127.0.0.1:<port>`
+(Windows, loopback) and against oxrtc's `profiling:`.
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| Default | off (`pprof: no`); on, loopback callers profile with no credential (`/debug/pprof/` 200 with none) | off; on, a credential of its own is required or `allow_unauthenticated: true` is written (and logged) |
+| Listener | `pprofAddress` (default `127.0.0.1:9999`), always its own | `profiling.listen` of its own, or empty for the API's listener |
+| `go tool pprof .../profile?seconds=N` | CPU samples of N seconds; **any N is accepted** (`seconds=100` is held), a `seconds` that is not a number is read as 30 | span profile (`busy`/`nanoseconds` and `count` per span path); N from 1 to `profiling.max_seconds` (60), above it or not a number is `400`, `0` or none is 30 |
+| `.../heap` | Go allocation sites, `inuse_space` | owners, `inuse_space` and `inuse_objects`: `stream <name>;gop cache`, `;consumer queues`, `api.output_memory;held outside queues`, `api.log ring`, `api.stills cache`, `process;unattributed` (the process's resident memory no account claims) |
+| `allocs`, `goroutine`, `threadcreate`, `block`, `mutex`, `trace` | 200 | `threadcreate` a thread table (Linux), the others `404` with what oxrtc has instead (it has no Go runtime) |
+| `cmdline` | the whole command line, arguments included | the program's file name, never an argument |
+| Second capture while one runs | CPU profile already running: `500` | `429` with `Retry-After` |
+| CORS (`pprofAllowOrigins`), TLS (`pprofEncryption`) | yes | on the API's listener, the API's (`api.origin`, `api.tls_listen`); on `profiling.listen`, neither: a loopback or tunnelled tool, not a browser |
+| Extra | none | `GET /api/v1/profile?seconds=N&format=folded|top|pprof` for a person with `curl` |

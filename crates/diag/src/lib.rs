@@ -30,9 +30,11 @@ pub mod fuzzing;
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod fuzzing_tests;
+pub mod heap;
 pub mod intern;
 pub mod layer;
 pub mod pprof;
+mod proto;
 pub mod table;
 #[cfg(test)]
 mod test_lock {
@@ -51,5 +53,6 @@ pub mod top;
 pub mod wire;
 
 pub use capture::{Busy, CaptureGuard, is_capturing, start};
+pub use heap::{Account, Heap};
 pub use layer::layer;
 pub use table::{Entry, MAX_PATHS, OVERFLOW_PATH, Row, SpanTable};
