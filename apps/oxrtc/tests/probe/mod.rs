@@ -27,6 +27,9 @@ pub fn literals() -> BTreeSet<String> {
             let tail = after[end + 1..].trim_start();
             if tail.starts_with("=>")
                 && !literal.is_empty()
+                // A word a value is read from (`"false" =>` of a boolean), which YAML reads as
+                // something other than text where a key would go: never a key.
+                && !["true", "false", "yes", "no", "on", "off", "null"].contains(&literal)
                 && literal.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
                 && literal.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             {
