@@ -167,34 +167,7 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// go2rtc's (SDP's) upper-case codec name.
-fn sdp_name(codec: Codec) -> &'static str {
-    match codec {
-        Codec::H264 => "H264",
-        Codec::H265 => "H265",
-        Codec::Jpeg => "JPEG",
-        Codec::Opus => "OPUS",
-        Codec::Pcma => "PCMA",
-        Codec::Pcmu => "PCMU",
-        Codec::Aac => "MPEG4-GENERIC",
-        Codec::L16 => "L16",
-        Codec::Vp8 => "VP8",
-        Codec::Vp9 => "VP9",
-        Codec::Av1 => "AV1",
-        Codec::Mpeg4Video => "MP4V-ES",
-        Codec::Mpeg12Video => "MPV",
-        Codec::G722 => "G722",
-        Codec::G726 => "G726-32",
-        Codec::MpegAudio => "MPA",
-        Codec::Ac3 => "AC3",
-        Codec::Eac3 => "EAC3",
-        Codec::Flac => "FLAC",
-        Codec::L8 => "L8",
-        Codec::L24 => "L24",
-        Codec::Klv => "KLV",
-        Codec::PassVideo | Codec::PassAudio | Codec::PassData => "PASS-THROUGH",
-    }
-}
+use crate::codecs::sdp_name;
 
 /// `video, recvonly, H265` / `audio, recvonly, PCMA/16000` / `audio, recvonly, OPUS/48000/2`.
 fn producer_media(track: &TrackInfo) -> String {

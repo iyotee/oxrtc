@@ -21,32 +21,7 @@ use crate::paths_json::{
     AudioProps, Av1Props, CodecProps, G711Props, LpcmProps, OpusProps, PathTrack, VideoProps, Vp9Props,
 };
 
-/// MediaMTX's label of a codec (`formatlabel.FormatToLabel`).
-pub(crate) fn label(codec: Codec) -> &'static str {
-    match codec {
-        Codec::H264 => "H264",
-        Codec::H265 => "H265",
-        Codec::Jpeg => "M-JPEG",
-        Codec::Opus => "Opus",
-        Codec::Pcma | Codec::Pcmu => "G711",
-        Codec::Aac => "MPEG-4 Audio",
-        Codec::L8 | Codec::L16 | Codec::L24 => "LPCM",
-        Codec::Vp8 => "VP8",
-        Codec::Vp9 => "VP9",
-        Codec::Av1 => "AV1",
-        Codec::Mpeg4Video => "MPEG-4 Video",
-        Codec::Mpeg12Video => "MPEG-1/2 Video",
-        Codec::G722 => "G722",
-        Codec::G726 => "G726",
-        Codec::MpegAudio => "MPEG-1/2 Audio",
-        Codec::Ac3 => "AC3",
-        // MediaMTX has no E-AC-3: it relays one as a generic format.
-        Codec::Eac3 => "E-AC3",
-        Codec::Flac => "FLAC",
-        Codec::Klv => "KLV",
-        _ => "Generic",
-    }
-}
+pub(crate) use crate::codecs::label;
 
 /// One track of the stream.
 pub(crate) fn track(info: &TrackInfo) -> PathTrack {
