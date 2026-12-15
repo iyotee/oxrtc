@@ -1148,6 +1148,7 @@ file is read as it is); `main.rs` looks for `oxrtc.yaml`, then `go2rtc.yaml`,
 when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
+The keys the parser accepts are also data: `config/keys/` (`mod.rs`, one file per section, `not_read.rs`) is the registry, one `Key` per path with its `Kind`, default, secret mark, summary and `Reload`; `apps/oxrtc/tests/registry.rs` holds it to the parser both ways (every key the parser's match arms name is a row, every row's valid samples parse, every refused sample is refused naming the key and not the value) and `docs_configuration.rs` holds the page to it (F22KY1, D151).
 Each FILE layer is read as `layers::read_expanded`: its `env:` section is learned from the raw text, then 
 `${NAME}` and `${NAME:default}` are replaced (`config/expand.rs`: the grammar, the lookup in the order `env:`, 
 `$CREDENTIALS_DIRECTORY`, the process, the limits; `config/expand_yaml.rs`: the line walk that writes each value as the 

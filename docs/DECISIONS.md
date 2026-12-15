@@ -9265,6 +9265,39 @@ accepted, 1 MiB refused) and at 100 headers, so a flood of 101 `Set-Cookie` line
 Changes if: HSPR1 shows MediaMTX or a CDN needing a cookie across subdomains, or a packager whose
 segments take longer than 4 times their duration to download steadily.
 
+## D148 - `GET /api/paths`: MediaMTX's path object in its own notation, paged to 1,000, with the words oxrtc has no MediaMTX word for (N-PATHS-REGEX, PA1, 2026-12-15)
+
+What MediaMTX 1.21.3 does, read in `internal/api/api_paths.go`, `internal/api/paginate.go`, `internal/defs/api_path*.go`
+and `internal/core/path.go`, and measured on the binary (`scripts/paths_golden_diff.py record`, the goldens in
+`crates/api/tests/data/paths_api/`): the list is unbounded and sorted by name; `itemsPerPage` and `page` are Go's
+`ParseUint(s, 10, 31)` and its words are quoted back whole; a path whose static source nobody started is listed `online:
+true, available: false` with its source; every key of a path is always written; the H.264 profile is named by
+`profile_idc` alone. go2rtc 1.9.15 has no such route (`GET /api/streams` is one unbounded object by name).
+
+oxrtc writes the same object, in the same order, with the same JSON types, from the hub's streams, at `GET /api/paths`
+(and `?name=` for one, since the route has no wildcard). Four choices where it is not a copy:
+
+1. **The notation is MediaMTX's camelCase**, though the rest of the API is snake_case: it is what a client written for
+   MediaMTX reads and what the file's `paths:` uses. The native control API v1 keeps its snake_case for a client that is
+   written for oxrtc.
+2. **A page is 1 to 1,000 paths, refused above**, as the control API v1's lists are: MediaMTX answers a page of a million
+   whole. Refused, not cut, so that a client counting on a wide page is told. A refused number quotes at most 64
+   characters of what was sent (MediaMTX quotes it whole).
+3. **A word MediaMTX has no name for is the scheme or the kind with `Source` or `Session`** (`ffmpegSource`,
+   `onvifSource`, `mp4Session`), so that nothing is hidden from the caller who asked what is attached; the server's own
+   readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides its `hidden` type. A client with
+   a closed enum of types would meet an unknown word: none of MediaMTX's own words changes.
+4. **The three times are `null` and `confName` is the stream's name** until the hub dates its states and the path table
+   resolves patterns (PC6, PC3): `null` is a value MediaMTX's schema allows, and a made-up time would be a lie.
+
+Same or better than the references: MediaMTX's keys, types and words are held to goldens recorded from the binary, which
+a test reads and writes back identical; oxrtc's page is bounded where MediaMTX's is not; a number is read by Go's rule.
+Behind it: a client of MediaMTX's `/v3/paths/list` reads oxrtc's answer after changing the path and the route only
+(`/api/paths`; PA4 serves `/v3` itself).
+
+Changes if: PC6's `Hub::paths_snapshot` lands (the builder reads it, the mapping stays), a client of MediaMTX turns out
+to depend on a page wider than 1,000, or MediaMTX adds a source or reader type oxrtc names differently.
+
 ## D144 - The automatic transport: UDP first, TCP when UDP does not work, and a source that remembers it (F13C3, 2026-12-15)
 
 **What the reference binaries do**, measured with `scripts/rtsp_auto_measure.py` (MediaMTX 1.21.3 as the camera, a

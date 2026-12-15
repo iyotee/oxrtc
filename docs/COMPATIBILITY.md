@@ -1636,6 +1636,45 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 | `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
 | `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |
 
+## Runtime paths: `GET /api/paths` against MediaMTX's `/v3/paths` (N-PATHS-REGEX PA1, D148)
+
+MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` recorded from the binary
+(`scripts/paths_golden_diff.py record`: eight publications that between them carry H.264 at two profiles, H.265, Motion
+JPEG, VP9, AV1, AAC, G.711 of both laws, Opus and 16-bit PCM, one FFmpeg reader, and a configured on-demand source nobody
+reads), committed in `crates/api/tests/data/paths_api/`; `crates/api/tests/paths_api.rs` reads each golden into oxrtc's
+model and writes it back to the same JSON, so a key, a type or a null that differs fails there. What the binary does that
+the documentation does not say, measured:
+
+- a path nobody reads whose source is configured is listed `online: true, available: false` with `source:
+  {"type":"rtspSource","id":""}`, no track and `readyTime: null`: `online` means "a source is attached", not "it is
+  playing";
+- every key is always present (Go's encoder here has no `omitempty`): a codec with no properties is `"codecProps":
+  null`, a path with no track `[]`;
+- the times are RFC 3339 in the host's local zone with up to nine fraction digits (`2026-12-15T01:34:14.7792058+01:00`);
+  oxrtc's will be UTC with milliseconds when it dates its states;
+- the H.264 profile is named by `profile_idc` alone (`Baseline` whatever the constraint flags: no `Constrained
+  Baseline`), an unnamed one is the number, the level is `level_idc / 10` and a dot and the rest unless the rest is 0 (level
+  1b is `0.9`); an H.265 level is `general_level_idc / 30` with one decimal; AV1's `width` and `height` are always 0;
+- a number of the query is `strconv.ParseUint(s, 10, 31)`: `-1`, `+5`, `1_0` and `abc` are `strconv.ParseUint: parsing
+  "<value>": invalid syntax`, `2147483648` is `... value out of range`, `itemsPerPage=0` is `invalid items per page`, an
+  empty value is the default, a page past the end is an empty list with the real `pageCount`.
+
+| MediaMTX `/v3/paths/list` and `get` | oxrtc `GET /api/paths[?name=]` | |
+|---|---|---|
+| every key above | every key above, in the same order, same JSON types | same |
+| `readyTime`, `availableTime`, `onlineTime` | `null` | **missing**: the hub does not date its states (ROADMAP, PC6) |
+| `confName` the pattern, `all_others` | the stream's name | until the path table resolves patterns (PC3) |
+| `source.type` of a publisher: `rtspSession`, `rtmpConn`, `srtConn`, `webRTCSession` | the same words, by the protocol the publisher came in on | same |
+| `source.type` of a configured source: `rtspSource`, `rtmpSource`, `hlsSource`, `srtSource`, `mpegtsSource`, `rtpSource`, `webRTCSource`, `moqSource`, `rpiCameraSource` | the same words by scheme (`rtsps`, `rtspx` are `rtspSource`); any other scheme is `<scheme>Source` | oxrtc has sources MediaMTX has none of (`ffmpeg:`, `onvif:`, `exec`...) |
+| `readers[].type`: `rtspSession`, `rtspsSession`, `webRTCSession`, `hlsSession`, `rtmpConn`, `srtConn`, `moqSession`, `hidden` (never listed) | the same words by kind; `<kind>Session` for a reader only oxrtc has (`mp4`, `mjpeg`); its own probes, preloads, keep-alives and talk lines are not listed | |
+| `readers[].id` a random UUID | a UUID of the stream and the reader, stable | |
+| `tracks`, `tracks2[].codec` the label (`H264`, `MPEG-4 Audio`, `M-JPEG`, `G711`, `LPCM`...) | the same labels; E-AC-3, which MediaMTX has no format for, is `E-AC3` | |
+| `tracks2[].codecProps` read from the SPS, the SDP or the config | read from the track's parameter sets: H.264 and H.265 the SPS (size, profile, level), AV1 the sequence header's profile, level and tier (zeros when it carries timing information), VP9 the profile, sound the track's rate and channels | |
+| a list is unbounded (`itemsPerPage` up to 2^31-1) | 1 to 1,000, refused above, not cut | a page of a million paths is a million items in one answer; the native control API v1 has the same bound |
+| the error echoes the value it refused, in full | the value quoted at 64 characters | |
+| `inboundBytes` and the others reset when a source restarts | cumulative since the stream was made (the hub's counters) | |
+| `GET /v3/paths/get/<name>` | `GET /api/paths?name=<name>`; `/v3/...` itself is PA4's | |
+
 ## Web video codecs: VP8, VP9 and AV1 on go2rtc 1.9.15 and MediaMTX 1.21.3 (F30 WEB1, D116)
 
 What each reference does with the three codecs, measured on the binaries on 2026-12-14 (Windows, FFmpeg 8.0.1 as the
