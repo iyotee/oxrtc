@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod caps;
 mod confine;
 #[cfg(windows)]
 mod console;
@@ -49,7 +50,6 @@ mod spawner;
 pub mod split;
 mod stills;
 mod templates;
-mod version;
 mod x264;
 
 use std::collections::BTreeMap;
@@ -58,6 +58,7 @@ use std::time::Duration;
 
 use oxrtc_core::ProducerSink;
 
+pub use caps::Caps;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};

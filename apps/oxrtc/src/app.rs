@@ -460,6 +460,15 @@ impl App {
             FfmpegFactory::new(ffmpeg.clone(), Arc::new(ServerTarget(rtsp.publishers())))
                 .with_audio_http(Arc::new(WavBodies(bodies))),
         );
+        // What this FFmpeg can do is asked now, off the start path, so that a source that
+        // needs an encoder it lacks is refused when it is built (F16 FFIN2). Not a
+        // failure when there is no FFmpeg: sources that need none work without it.
+        tokio::spawn({
+            let factory = factory.clone();
+            async move {
+                let _ = factory.caps().await;
+            }
+        });
         // The sounds played on a speaker count in the same process cap (F12C1).
         let playback = Playback { player: Arc::new(factory.audio_player()), policy: InputPolicy::default() };
         let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);

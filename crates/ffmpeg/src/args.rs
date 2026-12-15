@@ -14,6 +14,7 @@ use oxrtc_core::paths::is_plain_name;
 use oxrtc_core::spec::{MAX_TIMEOUT_SECS, timeout_secs};
 use oxrtc_core::{Codec, ConsumerClass, Declared, MediaKind, QUEUE_QUERY_KEY, SourceSpec, SpecError};
 
+use crate::Caps;
 use crate::split::quote_split;
 use crate::templates::Templates;
 
@@ -78,21 +79,18 @@ impl Plan {
     /// credential of the run's: what the tests compare to go2rtc's.
     #[cfg(test)]
     pub(crate) fn args(&self, output: &str) -> Vec<String> {
-        self.args_reading_as(output, None, true)
+        self.args_reading_as(output, None, &Caps::modern())
     }
 
     /// The same, reading the relay as `credential` (user name, password) when
     /// the input is the relay's and says no user of its own: the run's own
     /// credential, never the operator's. A camera's URL is never touched.
     ///
-    /// `skip_rate_guess`: FFmpeg reads the rate the relay says, so a stream
-    /// of the relay read by name starts with [`RELAY_INPUT`].
-    pub(crate) fn args_reading_as(
-        &self,
-        output: &str,
-        credential: Option<(&str, &str)>,
-        skip_rate_guess: bool,
-    ) -> Vec<String> {
+    /// `caps` is what the FFmpeg that runs can do ([`Caps`]): when it reads the
+    /// rate the relay says, a stream of the relay read by name starts with
+    /// [`RELAY_INPUT`]; and a `-re` input gets the flag that turns off the
+    /// burst of the FFmpeg releases that have one.
+    pub(crate) fn args_reading_as(&self, output: &str, credential: Option<(&str, &str)>, caps: &Caps) -> Vec<String> {
         let mut args = self.args.clone();
         for &slot in &self.output_slots {
             if let Some(arg) = args.get_mut(slot) {
@@ -107,12 +105,13 @@ impl Plan {
                 *arg = arg.replace(url.as_str(), &with);
             }
         }
-        if let Some(at) = self.rate_guess_at.filter(|_| skip_rate_guess)
+        if let Some(at) = self.rate_guess_at.filter(|_| caps.reads_framerate())
             && at <= args.len()
         {
             let flags = RELAY_INPUT.split_whitespace().map(str::to_owned);
             args.splice(at..at, flags);
         }
+        caps.pace_inputs(&mut args);
         args
     }
 

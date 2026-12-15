@@ -1965,7 +1965,7 @@ against 569 (W4).
    `a=framerate:2` read `0/0`). With an older FFmpeg the one-picture-a-second
    webcam would be encoded as if it sent 90000, so `-fpsprobesize 0` is
    given only to an FFmpeg of 8 or later, asked once with `ffmpeg -version`
-   when the first transcode starts (`crates/ffmpeg/src/version.rs`; a
+   when the first transcode starts (`crates/ffmpeg/src/caps/`, which replaced `version.rs`; a
    development build `N-...` counts as new, an unreadable answer as old).
    With 6.1 and 7.1 (Ubuntu 24.04, Debian 13: what a Raspberry Pi installs)
    the transcodes keep FFmpeg's guess and its wait, as before; the

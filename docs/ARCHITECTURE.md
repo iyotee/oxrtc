@@ -607,8 +607,8 @@ nothing above 120 a second, pictures that arrived together; the owner, 2026-11-2
 D36: a 30-a-second webcam on an uneven minute, which FFmpeg's guess reads
 nothing of, is said 30 where its median read 26 to 29). The relay's `ffmpeg:`
 transcodes of a stream read by name read it with `-fpsprobesize 0` when
-FFmpeg is 8.0 or later (the first to read `a=framerate`; `version.rs` asks
-`ffmpeg -version` once): FFmpeg's own guess read 20 pictures (20 s on a
+FFmpeg is 8.0 or later (the first to read `a=framerate`; `caps/` asks
+`ffmpeg -version` once, with the six listings): FFmpeg's own guess read 20 pictures (20 s on a
 webcam of one a second). Such a reader says what it is (`source=ffmpeg:` in
 its query), and its `DESCRIBE` is held until the pace is known, 4 s at most
 and never past its FFmpeg's own timeout less a second, the source's start
@@ -2177,6 +2177,42 @@ as its source's error: confined or not at all). Missing on Linux, it warns
 that FFmpeg runs unconfined and outlives a killed oxrtc, and starts FFmpeg
 directly. A set-user-ID launcher of FFmpeg (snap's) cannot run under
 no-new-privileges: use the distribution's FFmpeg or a static build.
+
+**What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
+`CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
+replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
+object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
+`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+(`hardware::run::read_stdout`, the reader the hardware probe already had). The
+answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
+and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
+decoder lines by `hardware::run::parse_encoders`, shared with the hardware
+probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
+most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
+`has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
+what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
+Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
+`-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
+60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds
+of a file; go2rtc 1.9.15 does the same, `pkg/ffmpeg`), never on an older FFmpeg
+(it refuses the option) nor on one that did not say its libraries.
+`Plan::args_reading_as` takes the `Caps` and applies both. And a source whose
+command line names an encoder after its last `-i` (`-c:v libx264`, `-c:a:1
+libopus`, `-vcodec`...) that `-encoders` does not list is refused, naming the
+encoder and the release: with `SpecError::Invalid` when it is built once the
+probe is read (building never waits for a process), with the non-retryable
+`SourceError::Unsupported` when it runs (a source built before the probe, or an
+FFmpeg that changed); a listing that could not be read refuses nothing. The
+probe is started from `oxrtc` at start-up in a task of its own and logs one info
+line (release, libavformat, the usual encoders, `no flite`, hwaccels) and a
+warning for a missing `libx264` or `libopus`. A probe that could not read the
+release is not kept: the next use asks again. Proven on this PC's 8.0.1 listings
+(captured whole), reduced 7.1.5 and 6.1.1 ones, the installed FFmpeg of each CI
+line (libavformat major = FFmpeg major + 54), a fake `ffmpeg` script without
+`libx264` (refused at build, at run, and not for MJPEG), and the fuzz target
+`ffmpeg_caps` with its proptest twins.
 
 **The hardware probe** (`crates/ffmpeg/src/hardware/`, F16 FFHW1). Which video
 encoders this machine's FFmpeg can really use is found by trying, as go2rtc
