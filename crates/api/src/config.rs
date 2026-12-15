@@ -18,6 +18,7 @@ mod expand_yaml;
 mod hass;
 mod hls;
 pub mod key_paths;
+pub mod keys;
 mod layers;
 mod log_section;
 mod origins;

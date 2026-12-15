@@ -32,6 +32,10 @@ pub use origins_harness::origins;
 mod paths_harness;
 pub use paths_harness::paths_config;
 
+#[path = "fuzzing_paths_query.rs"]
+mod paths_query_harness;
+pub use paths_query_harness::paths_query;
+
 #[path = "fuzzing_reload.rs"]
 mod reload_harness;
 pub use reload_harness::reload_plan;

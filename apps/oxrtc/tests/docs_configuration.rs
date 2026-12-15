@@ -8,7 +8,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+mod probe;
+
 use oxrtc_api::config::{self, ApiConfig, Permissions, RtspSection, WebRtcSection, parse};
+use probe::accepted;
 
 const MIB: usize = 1024 * 1024;
 
@@ -70,96 +73,6 @@ fn documented(page: &str) -> BTreeMap<String, Vec<String>> {
         assert!(rows.insert(key.clone(), row).is_none(), "{key} documented twice");
     }
     rows
-}
-
-/// Every string literal that opens a match arm (`"name" =>`) in the parser:
-/// every file of `crates/api/src/config/` and `config.rs`, so that a key read
-/// in a file of its own is probed too.
-fn literals() -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "crates", "api", "src", "config"].iter().collect();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
-    files.push(dir.with_extension("rs"));
-    for file in files.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
-        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-        let mut rest = text.as_str();
-        while let Some(start) = rest.find('"') {
-            let after = &rest[start + 1..];
-            let Some(end) = after.find('"') else { break };
-            let literal = &after[..end];
-            let tail = after[end + 1..].trim_start();
-            if tail.starts_with("=>")
-                && !literal.is_empty()
-                && literal.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-                && literal.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            {
-                found.insert(literal.to_owned());
-            }
-            rest = &after[end + 1..];
-        }
-    }
-    assert!(found.len() > 40, "the parser's arms were not found: {found:?}");
-    found
-}
-
-fn warnings(yaml: &str) -> Vec<String> {
-    parse(yaml).unwrap_or_else(|e| panic!("{yaml}: {e}")).1
-}
-
-/// The keys the parser accepts: each literal tried in each place a key goes.
-fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut keys = BTreeSet::new();
-    let mut sections = BTreeSet::new();
-    for literal in literals() {
-        if warnings(&format!("{literal}:\n")).is_empty() {
-            sections.insert(literal.clone());
-        }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app", "profiling"] {
-            // Any module's name is a key of `log:` (`log.<module>`, one row
-            // for them all): only the keys that are not a module count.
-            // (A key with a number of its own refuses the word, and is not a module.)
-            if section == "log"
-                && parse(&format!("log:\n  {literal}: info\n")).is_ok_and(|p| p.0.log.modules.contains_key(&literal))
-            {
-                continue;
-            }
-            if warnings(&format!("{section}:\n  {literal}:\n")).is_empty() {
-                keys.insert(format!("{section}.{literal}"));
-            }
-        }
-        // `rtsp.client:` is a map of its own.
-        if warnings(&format!("rtsp:\n  client:\n    {literal}:\n")).is_empty() {
-            keys.insert(format!("rtsp.client.{literal}"));
-        }
-        if warnings(&format!("webrtc:\n  ice_servers:\n    - {literal}:\n")).is_empty() {
-            keys.insert(format!("webrtc.ice_servers[].{literal}"));
-        }
-        // Every key of `publish:` is accepted: the ones that do not name a
-        // stream are the bounds.
-        let (parsed, said) = parse(&format!(
-            "publish:
-  {literal}: 3
-"
-        ))
-        .unwrap();
-        assert!(said.is_empty(), "{literal}: {said:?}");
-        if !parsed.publish.pushes.iter().any(|(name, _)| name == &literal) {
-            keys.insert(format!("publish.{literal}"));
-        }
-        // Every key of `ffmpeg:` is accepted: the ones that are not a
-        // template are the parser's own.
-        let (parsed, said) = parse(&format!("ffmpeg:\n  {literal}:\n")).unwrap();
-        assert!(said.is_empty(), "{literal}: {said:?}");
-        if !parsed.ffmpeg.templates.contains_key(&literal) {
-            keys.insert(format!("ffmpeg.{literal}"));
-        }
-        // `vendors.<name>:` is a map of its own, keyed by an arbitrary vendor
-        // name (never matched against a literal): probed under a fixed name.
-        if warnings(&format!("vendors:\n  x:\n    {literal}:\n")).is_empty() {
-            keys.insert(format!("vendors.<name>.{literal}"));
-        }
-    }
-    (keys, sections)
 }
 
 /// The rows that stand for any name: a stream, a template, a module, a variable, a path.
@@ -374,5 +287,42 @@ fn the_other_pages_examples_parse_without_a_warning() {
             assert!(said.is_empty(), "{page:?}: {said:?} in {}", &body[..end]);
             rest = &body[end + 3..];
         }
+    }
+}
+
+/// The page and the registry (`oxrtc_api::config::keys`) say the same about
+/// every key: the same rows, the same default, the numbers of the range and
+/// the summary (the first sentence of the last cell).
+#[test]
+fn the_page_and_the_registry_agree_on_every_row() {
+    use oxrtc_api::config::keys::{self, Kind};
+    let documented = documented(&page());
+    let rows: BTreeSet<&str> = keys::all().map(|k| k.path).collect();
+    let page_rows: BTreeSet<&str> = documented.keys().map(String::as_str).collect();
+    assert_eq!(page_rows, rows, "the page's rows against the registry's");
+    for key in keys::all() {
+        let row = &documented[key.path];
+        // The page's default is a code span, or a word for none; a few rows
+        // say a computed default in words.
+        let on_page = match (code(&row[2]).as_deref(), row[2].as_str()) {
+            (Some("absent"), _) => None,
+            (_, "empty") => key.default.filter(|d| d.is_empty()).map(str::to_owned),
+            (other, _) => other.map(str::to_owned),
+        };
+        if key.default.is_some() || on_page.is_some() {
+            assert_eq!(key.default.map(str::to_owned), on_page, "the default of {} (page: `{}`)", key.path, row[2]);
+        }
+        if let Kind::Int { min, max, .. } = key.kind {
+            assert!(row[3].contains(&min.to_string()), "{}: the page's range `{}` lacks {min}", key.path, row[3]);
+            if let Some(max) = max {
+                assert!(row[3].contains(&max.to_string()), "{}: the page's range `{}` lacks {max}", key.path, row[3]);
+            }
+        }
+        assert!(
+            row[4].replace("**", "").replace("\\|", "|").contains(key.summary),
+            "{}: the summary is not the page's first sentence: {}",
+            key.path,
+            key.summary
+        );
     }
 }

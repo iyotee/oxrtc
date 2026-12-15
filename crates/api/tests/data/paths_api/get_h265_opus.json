@@ -1,0 +1,44 @@
+{
+ "status": 200,
+ "response": {
+  "name": "h265_opus",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:45.9984046+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:45.9984046+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:45.9984046+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "6dc29740-368f-47a5-98ef-b38cdce1ef18"
+  },
+  "tracks": [
+   "H265",
+   "Opus"
+  ],
+  "tracks2": [
+   {
+    "codec": "H265",
+    "codecProps": {
+     "width": 640,
+     "height": 360,
+     "profile": "Main",
+     "level": "2.1"
+    }
+   },
+   {
+    "codec": "Opus",
+    "codecProps": {
+     "channelCount": 2
+    }
+   }
+  ],
+  "readers": [],
+  "inboundBytes": 116099,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 116099,
+  "bytesSent": 0
+ }
+}
