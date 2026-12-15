@@ -102,7 +102,8 @@ fn every_key_is_held_at_its_limits() {
         for ok in [low, high] {
             assert!(config::parse(&relaxed(ok)).is_ok(), "{key}: {ok}: {:?}", config::parse(&relaxed(ok)).err());
         }
-        for bad in [low - 1, high + 1] {
+        // A key whose floor is 0 (the OS's own value) has nothing below it.
+        for bad in low.checked_sub(1).into_iter().chain([high + 1]) {
             let error = config::parse(&yaml(&bad.to_string())).unwrap_err();
             assert!(
                 matches!(&error, ConfigError::Invalid(t) if t.contains(key) && t.contains(&format!("from {low} to {high}"))),

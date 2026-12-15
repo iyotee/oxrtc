@@ -45,6 +45,11 @@ fn every_valid_sample_parses_without_a_warning() {
             if key.path == "api.local_auth" && value == oxrtc_api::config::Tree::Bool(false) {
                 continue;
             }
+            // `udp` in the list needs `rtsp.udp_listen`, which the same file would
+            // then have to name beside it: that pair is held in config/transports.rs.
+            if key.path == "rtsp.transports" && format!("{value:?}").contains("udp") {
+                continue;
+            }
             let text = key.document_text(value);
             let (_, said) = parse(&text).unwrap_or_else(|e| panic!("{}: {e}\n{text}", key.path));
             assert!(said.is_empty(), "{}: {said:?}\n{text}", key.path);
