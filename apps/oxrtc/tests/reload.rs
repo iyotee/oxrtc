@@ -10,6 +10,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use common::launch::{API_PASS, API_USER, Ports, wait_healthy};
 use common::reader::Reader;
