@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use oxrtc_core::{Codec, GapText, MediaKind, TrackInfo};
+use oxrtc_core::{Codec, GapCause, GapText, MediaKind, TrackInfo};
 
 use super::super::{Config, ConfigError};
 use super::*;
@@ -186,14 +186,19 @@ fn an_unknown_key_is_warned_about_and_a_section_key_in_a_stream_is_refused() {
 
 #[test]
 fn a_stream_selector_is_a_name_of_the_rule_or_a_star() {
-    for bad in ["has space", "a/b", "caf\u{e9}", "", &"a".repeat(129)] {
+    for bad in ["a?b", "a#b", "a\\\\b", "..", "/a", "", "_publish/x", &"a".repeat(257)] {
         let error = refusal(&format!("always_available:\n  streams: [\"{bad}\"]\n"));
         assert!(error.contains("always_available.streams[0]: expected a stream name"), "{error}");
-        assert!(!error.contains("has space"), "{error}");
+        assert!(!error.contains("_publish"), "{error}");
         let error = refusal(&format!("always_available:\n  streams:\n    \"{bad}\":\n"));
         assert!(error.contains("always_available.streams: expected a stream name"), "{error}");
     }
-    parsed(&format!("always_available:\n  streams: [{}, a.b-c_d]\n", "a".repeat(128))).unwrap();
+    // the rule of every stream name: go2rtc's freedom, 256 bytes
+    parsed(&format!(
+        "always_available:\n  streams: [{}, a.b-c_d, \"has space\", a/b, \"caf\u{e9}\"]\n",
+        "a".repeat(256)
+    ))
+    .unwrap();
     assert!(refusal("always_available:\n  streams: [1]\n").contains("always_available.streams[0]"));
     assert!(refusal("always_available:\n  streams: 3\n").contains("always_available.streams"));
     assert!(refusal("always_available:\n  streams: [a, a]\n").contains("a stream is listed twice"));
@@ -209,16 +214,34 @@ fn the_entries_are_bounded() {
     assert!(error.contains("at most 4096 entries"), "{error}");
 }
 
-/// The day the regular-expression path lane's matcher lands, `PATTERN_SELECTORS`
-/// turns on, `Selector::Pattern` gains its `matches`, and this test is replaced
-/// by one that lists a pattern and a stream it selects.
+/// A `~pattern` is the `paths:` table's matcher: Go's syntax, bounded, matching
+/// anywhere in the name. An exact name wins over a pattern, a pattern over `*`.
 #[test]
-fn a_pattern_is_refused_with_the_reason_until_the_matcher_exists() {
-    const { assert!(!PATTERN_SELECTORS, "the matcher has landed: wire the selector and rewrite this test") };
-    for yaml in ["always_available:\n  streams: [\"~^cam\"]\n", "always_available:\n  streams:\n    \"~^cam\":\n"] {
+fn a_pattern_selects_streams_by_the_paths_matcher() {
+    let section = parsed("always_available:\n  streams:\n    \"~^cam\\\\d+$\":\n      text: PATTERN\n    cam1:\n      text: NAMED\n    \"*\":\n      text: ANY\n")
+        .unwrap()
+        .0
+        .always_available;
+    let text = |name: &str| section.options_for(name).and_then(|o| o.text.of(GapCause::Away).map(str::to_owned));
+    assert_eq!(text("cam1").as_deref(), Some("NAMED"));
+    assert_eq!(text("cam22").as_deref(), Some("PATTERN"));
+    assert_eq!(text("camera").as_deref(), Some("ANY"));
+    let only = parsed("always_available:\n  streams: [\"~^cam\"]\n").unwrap().0.always_available;
+    assert!(only.options_for("cam9").is_some());
+    assert!(only.options_for("porch").is_none());
+}
+
+#[test]
+fn a_pattern_that_does_not_compile_is_refused_without_its_text() {
+    for yaml in [
+        "always_available:\n  streams: [\"~(unclosed\"]\n",
+        "always_available:\n  streams:\n    \"~(unclosed\":\n",
+        "always_available:\n  streams: [\"~\"]\n",
+        "always_available:\n  streams: [\"~a**\"]\n",
+    ] {
         let error = refusal(yaml);
-        assert!(error.contains("regular-expression paths"), "{error}");
-        assert!(!error.contains("^cam"), "{error}");
+        assert!(error.contains("always_available.streams"), "{error}");
+        assert!(!error.contains("unclosed"), "{error}");
     }
 }
 

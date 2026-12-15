@@ -608,7 +608,7 @@ and `image` with both, as in MediaMTX). An error names the key and never the val
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `always_available.streams` | name, list or map | none | each name 1 to 128 characters of `A-Z a-z 0-9 _ . -`, or `*`; 4096 entries at most | which streams have a slate; `streams: "*"` is every stream no entry names, `streams: [garden, porch]` two, and `streams: {garden: {text: BACK SOON}}` one with its own keys. Empty (the default) is off for every stream. A `~pattern` is refused for now, with the reason |
+| `always_available.streams` | name, list or map | none | each a stream name (the rule of every stream: 1 to 256 bytes), `*` or a `~pattern`; 4096 entries at most | which streams have a slate; `streams: "*"` is every stream no entry names, `streams: [garden, porch]` two, and `streams: {garden: {text: BACK SOON}}` one with its own keys. Empty (the default) is off for every stream. A `~pattern` is read by the matcher of the `paths:` table (Go's syntax, bounded, matched anywhere in the name; MediaMTX's regular-expression path): an exact name wins over a pattern, the first pattern in file order that matches wins over `*`. A pattern that does not compile is refused with the reason and never its text |
 | `always_available.max_active` | count | `64` | 1 to 1024 | slates generated at once; a stream past it behaves as before and says so once |
 | `always_available.after_ms` | milliseconds | `500` | 0 to 600000 | a source that was delivering and went away: how long before the slate |
 | `always_available.connect_ms` | milliseconds | `2000` | 0 to 600000 | a source being connected for a reader that has no picture yet: how long before the slate (`0` is at once, MediaMTX's behaviour) |

@@ -21,15 +21,13 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::gap::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
+use oxrtc_core::paths::PathPattern;
 use oxrtc_core::{Codec, GapConfig, GapFile, GapText, TrackInfo};
 use serde_norway::Value;
 
 use super::ConfigError;
 use super::always_keys as keys;
 
-/// Whether `~pattern` selectors are read: the regular-expression path lane's
-/// matcher is not in this tree yet, so they are refused with the reason.
-const PATTERN_SELECTORS: bool = false;
 /// The most entries `streams` lists.
 pub const MAX_ENTRIES: usize = 4096;
 
@@ -63,8 +61,9 @@ pub enum Selector {
     All,
     /// A stream by its name.
     Name(String),
-    /// `~pattern`: MediaMTX's regular-expression path.
-    Pattern(String),
+    /// `~pattern`: MediaMTX's regular-expression path, read by the same matcher
+    /// as the `paths:` table (Go's syntax, bounded).
+    Pattern(PathPattern),
 }
 
 impl Selector {
@@ -72,19 +71,17 @@ impl Selector {
         if text == "*" {
             return Ok(Self::All);
         }
-        if let Some(pattern) = text.strip_prefix('~') {
-            if !PATTERN_SELECTORS || pattern.is_empty() {
-                return Err(ConfigError::Invalid(format!(
-                    "{path}: a ~pattern needs the regular-expression paths, which this build does not have yet: \
-                     list the stream names or use *"
-                )));
-            }
-            return Ok(Self::Pattern(pattern.to_owned()));
+        if text.starts_with('~') {
+            return match PathPattern::parse(text) {
+                Ok(pattern) if !text.strip_prefix('~').unwrap_or_default().is_empty() => Ok(Self::Pattern(pattern)),
+                Ok(_) => Err(keys::invalid(path, "a stream name, * or a ~pattern that is not empty")),
+                Err(error) => Err(ConfigError::Invalid(format!("{path}: expected a ~pattern that compiles ({error})"))),
+            };
         }
         if oxrtc_core::hub::validate_name(text).is_err() {
             return Err(keys::invalid(
                 path,
-                "a stream name (1 to 128 characters of A-Z a-z 0-9 _ . -), * or a ~pattern",
+                "a stream name (1 to 256 bytes, the rule of every other key), * or a ~pattern",
             ));
         }
         Ok(Self::Name(text.to_owned()))
@@ -253,7 +250,8 @@ impl AlwaysSection {
     /// entry over the section's keys; failing a name, the `*` entry.
     pub fn options_for(&self, name: &str) -> Option<AlwaysOptions> {
         let named = self.entries.iter().find(|e| matches!(&e.selector, Selector::Name(n) if n == name));
-        let entry = named.or_else(|| self.entries.iter().find(|e| e.selector == Selector::All))?;
+        let matching = || self.entries.iter().find(|e| matches!(&e.selector, Selector::Pattern(p) if p.is_match(name)));
+        let entry = named.or_else(matching).or_else(|| self.entries.iter().find(|e| e.selector == Selector::All))?;
         Some(entry.options.over(&self.defaults))
     }
 
