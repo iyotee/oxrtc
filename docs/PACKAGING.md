@@ -53,6 +53,9 @@ hardware floating point, Debian's armhf being ARMv7, and the ARMv7 one stops a
 Pi Zero at its first instruction. On a Pi Zero or Pi 1 use the `linux-armv6`
 archive with the unit below.
 
+After the first push of a tag, check the visibility of the package `ghcr.io/iyotee/oxrtc`:
+GitHub may create a new package private (Package settings, Change visibility, public, once),
+and `docker pull` needs a login for as long as it is.
 A pre-release tag (`0.4.0-rc1`) is published under its own name only. The images
 are made from the release archives (the checksum of each is read from
 `SHA256SUMS` before it is unpacked), by the release workflow, after each image

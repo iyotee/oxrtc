@@ -298,6 +298,11 @@ fn serve(run: &Run) {
             if code == 0 { ServiceExitCode::Win32(0) } else { ServiceExitCode::ServiceSpecific(u32::from(code)) };
         report(ServiceState::Stopped, ServiceControlAccept::empty(), exit, Duration::default());
     };
+    // From System32 a relative path of the configuration would name the system's
+    // directory: work beside the configuration, as the operator expects.
+    if let Some(directory) = crate::cli_service::working_directory(&run.config) {
+        let _ = std::env::set_current_dir(directory);
+    }
     let log = log_path(&run.config, run.log.as_deref());
     let sink = match RotatingFile::open(&log, DEFAULT_LIMIT) {
         Ok(file) => file,
