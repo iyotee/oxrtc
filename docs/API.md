@@ -137,6 +137,21 @@ was authenticated by the web interface's session cookie, D58) are oxrtc only.
 This API in OpenAPI 3.1, its version filled in. `200` `application/yaml`.
 go2rtc publishes its own on its web site; its server answers `404` here.
 
+### `GET /api/schema.json`
+
+The JSON Schema (draft-07) of the configuration file, generated from the key
+registry: one property per key with its type, default, range and summary, the
+go2rtc keys oxrtc does not serve present and `deprecated`, `additionalProperties:
+false` in every section so that a typo is a red line in an editor. `200`
+`application/json`, about 90 KB, the same bytes for every caller (under the
+API's authentication like every route: the schema holds no secret, but the API is
+never open by default). `oxrtc --schema` prints it and `docs/oxrtc.schema.json`
+is the committed copy (`# yaml-language-server: $schema=...`).
+
+### `GET /schema.json`
+
+The same schema at go2rtc's path (its web interface fetches it from there).
+
 ### `GET /api/schemes`
 
 The schemes a source may have here, sorted: `200`

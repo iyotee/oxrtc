@@ -151,6 +151,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api", get(crate::control::info))
         .route("/api/schemes", get(crate::control::schemes))
         .route("/api/openapi.yaml", get(crate::control::openapi))
+        .route("/api/schema.json", get(crate::control::schema))
+        .route("/schema.json", get(crate::control::schema))
         .route(
             "/api/streams",
             get(crate::streams::list)

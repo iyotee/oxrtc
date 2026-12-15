@@ -9478,3 +9478,56 @@ a change takes effect is, for now, the set of prefixes the components claim.
 Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
+
+## D151 - The key registry is the one source of the keys, and the JSON Schema is generated from it, superset of go2rtc's (F22KY1 part 1 and F22KY2, 2026-12-15)
+
+The keys the parser accepts were known in three places that could disagree: the parser's match arms, the page
+`docs/CONFIGURATION.md` and the probe of `docs_configuration.rs` that held the two together. They are now also
+data: `crates/api/src/config/keys/` holds one `Key` per path (`api.listen`; `streams.<name>` for a map keyed by any
+name; `webrtc.ice_servers[].urls` for a list of maps) with its `Kind`, its default, its secret mark, its one-sentence
+summary and its `Reload`, one file per section, so that a lane that adds a section adds a file. 134 rows today.
+`apps/oxrtc/tests/registry.rs` holds the registry to the parser both ways: every string literal that opens a match
+arm of the parser, tried in every section, is a row and every row is accepted; every valid sample of a row's `Kind`
+parses without a warning; every refused sample (`min - 1`, `max + 1`, a word for a number, a list for a scalar, a
+word outside an enum) is refused with an error that names the key and never the value. Five rows are listed as not
+refused at parse, each with its reason in the test (the two `publish` bounds, which read a text as a stream's name;
+the log levels, checked when the logger applies them; the `env:` values, read as raw text). The page is held to the
+registry by `the_page_and_the_registry_agree_on_every_row` (rows, default, the numbers of the range, the summary).
+The go2rtc keys oxrtc does not serve are registry data too (`NOT_READ`), and a test fails when the parser starts
+serving one, so that its row is written.
+
+The JSON Schema (draft-07: go2rtc's, and the draft every YAML language server reads) is generated from the registry:
+`config/schema.rs`, `schema_kind.rs` for what each `Kind` allows, `schema_paths.rs` for one path of `paths:` read
+from `paths_keys::KEYS` (the table of MediaMTX's path keys that the parser, the suggestion and the page already
+read, shared by `paths:` and `pathDefaults:` through one `definitions.path`). One property per row with `type`,
+`default`, `description` (the summary), `enum`, `minimum` and `maximum`, and a `pattern` for an address; the maps as
+`additionalProperties`; `additionalProperties: false` at the top and in every section, as go2rtc's, so that a typo
+is a red line. The go2rtc keys oxrtc does not serve are present and `deprecated`, the hint as their description:
+the schema never calls a key unknown that go2rtc itself accepts, so a go2rtc file does not light up red.
+
+What the references do, measured on the binaries of the bench (go2rtc 1.9.15, MediaMTX 1.21.3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a schema | `GET /schema.json` `200 application/json`, 19,432 bytes: names, types, no range, no default, no summary, no oxrtc key | none (`/schema.json` `404`; its API has `/v3/config/global/get` only) | `GET /schema.json` and `GET /api/schema.json` (go2rtc answers `404` at the second), 86,798 bytes, `oxrtc --schema`, and `docs/oxrtc.schema.json` |
+| an unknown key | ignored silently | refused at start | warned, and a red line in an editor |
+
+Decisions: (1) the registry is the single source and the page is checked against it, not the other way (the page
+is written by hand; a row costs nothing at run time: it is read by tools, never by a request). (2) The schema is a
+superset of go2rtc's: every top-level section and key path of go2rtc's `www/schema.json` is a row, a `NOT_READ`
+row or one of the vendor sections the parser accepts silently (`VENDOR_SECTIONS`). (3) The route is behind the
+API's authentication like `/api/openapi.yaml`: the schema holds no secret (a test holds that no secret row has a
+default), but the API is never open by default (D7); an editor that cannot send a credential uses the committed
+file. (4) The schema is committed and held to the generator by a test that is rewritten only with
+`OXRTC_BLESS_SCHEMA=1`, never silently. (5) The proofs that need a Python and a Node the repository does not
+depend on are scripts run by a CI job (`config-schema`): `scripts/check_schema.py` (the `jsonschema` library
+over the documents' examples, 39 mistakes each caught at its key, and, with a go2rtc checkout, 95 configuration
+examples of go2rtc's own documentation: none is refused that go2rtc's schema accepts) and
+`scripts/check_schema_lsp.mjs` (yaml-language-server 2.0.0 over stdio: a typo, an out-of-range number and a wrong
+type are diagnostics at their lines, a go2rtc-only key is none, hover gives the summary, completion offers the
+section's keys). No crate was added: `jsonschema` is not a dependency of the workspace.
+
+Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX reads them, go2rtc does not;
+`paths:` already does through `paths_value::parse_bool`) and the closest-key hint of the unknown-key warning are the
+rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
+between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.

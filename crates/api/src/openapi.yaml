@@ -407,6 +407,25 @@ paths:
       responses:
         "200": { description: OK, content: { application/yaml: {} } }
 
+  /api/schema.json:
+    get:
+      tags: [Application]
+      summary: The JSON Schema of the configuration file (draft-07)
+      description: |
+        Generated from the key registry, the same bytes for every caller,
+        under the API's authentication like every route. go2rtc's own
+        spelling is /schema.json. `oxrtc --schema` prints it and
+        docs/oxrtc.schema.json is the committed copy an editor can name.
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+
+  /schema.json:
+    get:
+      tags: [Application]
+      summary: The JSON Schema of the configuration file, at go2rtc's path
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+
   /api/schemes:
     get:
       tags: [Application]

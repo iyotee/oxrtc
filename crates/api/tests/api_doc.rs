@@ -36,7 +36,7 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
 
 /// An RTSPtoWeb route (HASSHM1): outside `/api`, RTSPtoWeb's own spelling.
 fn is_shim(path: &str) -> bool {
-    path == "/static" || path == "/streams" || path.starts_with("/stream/")
+    path == "/static" || path == "/streams" || path == "/schema.json" || path.starts_with("/stream/")
 }
 
 /// A `ROUTES` entry of the RTSPtoWeb routes (`/stream/x/channel/0/add`) as
