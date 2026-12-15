@@ -283,14 +283,16 @@ def build_environment(platform: Platform, environ: dict[str, str]) -> dict[str, 
     rustflags = [f"--remap-path-prefix={source}={replacement}" for source, replacement in maps]
     if platform.windows:
         rustflags.append("-C target-feature=+crt-static")
+        trims = [f"/d1trimfile:{source}" for source, _ in maps]
         if platform.target.startswith("aarch64"):
-            # Windows on ARM builds the C code with clang-cl (aws-lc), which has
-            # no /d1trimfile: its own option goes through /clang: (measured on
-            # the windows-11-arm runner: the objects of aws-lc-sys name no path
-            # with it, and name the short cargo directory with /d1trimfile).
-            trims = [f"/clang:-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
-        else:
-            trims = [f"/d1trimfile:{source}" for source, _ in maps]
+            # Windows on ARM compiles aws-lc with clang-cl, which has no
+            # /d1trimfile (its own option goes through /clang:), and libopus
+            # with MSVC's cl, which has no /clang: (a warning, ignored): both
+            # are given, each compiler takes its own (measured on the
+            # windows-11-arm runner: with /d1trimfile alone aws-lc-sys's objects
+            # name the short cargo directory, with /clang: alone opusic-sys's
+            # name the long one).
+            trims += [f"/clang:-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
         cflags = " ".join(filter(None, (environ.get(variable_for("CFLAGS_", platform.target)), *trims)))
     else:
         flags = [f"-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
