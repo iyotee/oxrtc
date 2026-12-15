@@ -13,8 +13,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bytes::Bytes;
-use oxrtc_audio::transcode::{Input, Output, OutputCodec, Packet, TranscodeError, Transcoder};
-use oxrtc_core::{Codec, Frame, ProducerSink, SourceError, TrackInfo};
+use oxrtc_audio::transcode::{Input, Output, Packet, TranscodeError, Transcoder};
+use oxrtc_core::{Frame, ProducerSink, SourceError, TrackInfo};
 use tokio::time::Instant;
 
 /// The output's track, as FFmpeg's RTSP muxer describes it.
