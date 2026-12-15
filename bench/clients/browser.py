@@ -77,8 +77,11 @@ class BrowserProbe:
     """One headless browser holding every WebRTC viewer of a run."""
 
     def __init__(self, workdir: Path, origin: str, viewers: list[Viewer], seconds: float,
-                 channel: str = "msedge", tile_width: int | None = None):
+                 channel: str = "msedge", tile_width: int | None = None, wrap: list[str] | None = None):
         self.workdir = workdir
+        #: A command prefix the probe is run behind: R03's shaped viewer runs in the netem lab's namespace
+        #: (netem_lab.Lab.wrap), as root, so its Chromium is started without the sandbox it refuses to run as root.
+        self.wrap = list(wrap or [])
         self.job_path = workdir / "probe-job.json"
         self.out_path = workdir / "probe-out.json"
         self.seconds = seconds
@@ -86,6 +89,8 @@ class BrowserProbe:
             "origin": origin, "channel": channel, "seconds": seconds,
             "viewers": [v.job() for v in viewers], "maxFramesPerViewer": 200_000,
         }
+        if self.wrap:
+            self.job["noSandbox"] = True
         if tile_width:
             # Each viewer a tile of that width at 16:9 on a 1920x1080 page (RC5).
             self.job["tileWidth"] = int(tile_width)
@@ -105,7 +110,7 @@ class BrowserProbe:
             raise FileNotFoundError("node not found (set OXRTC_NODE)")
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.job_path.write_text(json.dumps(self.job), encoding="utf-8")
-        self.child = Child("browser", [node, str(PROBE), str(self.job_path), str(self.out_path)],
+        self.child = Child("browser", [*self.wrap, node, str(PROBE), str(self.job_path), str(self.out_path)],
                            self.workdir / "browser.log").start()
         return self
 

@@ -382,7 +382,10 @@ api:
 | `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
 | `rtsp.max_connections` | count | `256` | 1 and up | (**oxrtc only**, D83) RTSP connections held at once, every address together; one more takes the place of a connection that has sent nothing, else it is closed. go2rtc and MediaMTX have no such bound: raise it, `rtsp.max_connections_per_ip` and `api.max_consumers_per_stream` for hundreds of readers of one stream |
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to `rtsp.max_connections` | RTSP connections one address holds |
-| `rtsp.transports` | list | `[tcp]` | `tcp`; `udp` and `multicast` are refused at start | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP). Only `tcp` runs today: a file naming `udp` (roadmap F13S2) or `multicast` (F13S4) is refused at start, naming the key and the step, so that it never runs with a transport silently missing. go2rtc answers `461` to everything but TCP |
+| `rtsp.transports` | list | `[tcp]`, or `[tcp, udp]` when `rtsp.udp_listen` is set and this key is not | `tcp` and `udp`; `multicast` is refused at start; `udp` needs `rtsp.udp_listen` | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78, D161): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists and the server runs, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP). `tcp` always runs; `udp` runs when `rtsp.udp_listen` is set and its sockets bind. A file that names `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` and a list without `udp`, is refused at start naming both keys; `multicast` (roadmap F13S4) is refused at start. go2rtc answers `461` to everything but TCP |
+| `rtsp.udp_listen` | address | none | an address (`:8000`, `127.0.0.1:8000`) | RTP over UDP for readers (D161): where the shared RTP socket listens, MediaMTX's `rtpAddress`; the RTCP socket takes the next port (MediaMTX's `rtcpAddress`), so a firewall or a container publishes two ports however many readers there are (`0` picks a free even port and its neighbour). Unset: no UDP. Set alone, it turns `udp` on in `rtsp.transports`. A pair that cannot be bound (Windows reserves ranges of ports) leaves the server up without UDP and the log says so once. A reader's datagrams go only to the address of its own TCP connection, whatever a `destination=` says |
+| `rtsp.udp_max_payload` | bytes | `1472` | 200 to 1472 | the largest datagram sent over UDP, an RTP packet with its 12-byte header, MediaMTX's `udpMaxPayloadSize` (1500 less the IP and UDP headers: a larger one would fragment); the packetizers of a UDP reader size to it when it is below `rtsp.pkt_size` |
+| `rtsp.udp_buffer_kib` | KiB | `512` | 0 to 16384 | (**oxrtc only**) the send and receive buffer of each of the two UDP sockets; `0` leaves the system's (Linux caps it at `net.core.rmem_max` and `wmem_max`) |
 | `rtsp.tls_listen` | address | none | an address | RTSPS (MediaMTX's `rtspsAddress`): a second RTSP listener where each connection speaks TLS first, the same readers, publishers, authentication and bounds as `rtsp.listen` (they share the totals and the per-address bound). Needs `rtsp.tls_cert` and `rtsp.tls_key`; a handshake that takes more than 5 s is cut (D62) |
 | `rtsp.tls_cert` | PEM or path | none | with `rtsp.tls_listen` | its certificate chain, PEM text or a path |
 | `rtsp.tls_key` | PEM or path | none | with `rtsp.tls_listen` | its private key, PEM text or a path |
@@ -433,8 +436,8 @@ rtsp:
 | `webrtc.filters.udp_ports` | `[first, last]` | none | two ports, first at most last | the range the UDP port is taken from when `webrtc.listen` has port 0, the first free one from a random start. go2rtc takes a random port of it for each connection; one shared socket has no use for that, and a `listen` with a port ignores it |
 | `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs. The same list is the base of every pulled WebRTC source (`#ice_servers=` adds to it): a session opened or reopened after the change uses the new one |
 | `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]`, `turns:host[:port]` | the server's URLs (port 3478 by default, 5349 for `turns:`). `turns:` (R43, RFC 7065) is TURN over TLS on one TCP connection, for a network that lets only TLS through (443 or 5349): the server's certificate must be one the system trusts and carry the URL's name; a TURN server with a certificate of its own is not served yet. `stuns:` is said at start and not used (a reflexive address learned over TCP is not the UDP one a peer reaches) |
-| `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |
-| `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
+| `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used); the word `AUTH_SECRET` asks for time-limited credentials made from the shared secret in `credential`, as MediaMTX's `webrtcICEServers2` does and coturn's `use-auth-secret` checks. For each allocation oxrtc makes the user name `<expiry>:<20 random characters of a-z0-9>` (the expiry is the Unix time 24 hours ahead) and the password, the base64 of the HMAC-SHA1 of that user name under the secret: the secret never goes on the wire, and a pair that leaks stops working at its expiry. A pair is replaced when half of its day is left: a new allocation is made beside the old one, which ends with the last session it carries, so no viewer is cut. An empty secret leaves the server out, said by its position in the log. MediaMTX's `password` is `credential` here (WebRTC's own name for it) |
+| `webrtc.ice_servers[].credential` | string | none | | the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
 | `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
@@ -460,6 +463,16 @@ webrtc:
       credential: "secret"
   max_sessions: 32
   lip_sync: true
+```
+
+A TURN server run with a shared secret (coturn's `use-auth-secret` and `static-auth-secret=...`) takes time-limited credentials: write the word `AUTH_SECRET` for the user name and the secret for the credential, and oxrtc makes the pair itself (the secret stays in this file, which holds every other credential: keep it readable by the service only).
+
+```yaml
+webrtc:
+  ice_servers:
+    - urls: ["turn:turn.example.net:3478?transport=udp"]
+      username: AUTH_SECRET
+      credential: "the static-auth-secret of the TURN server"
 ```
 
 ## `streams:` - the cameras

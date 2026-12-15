@@ -178,3 +178,25 @@ fn nothing_of_the_offer_text_is_written_back() {
         "RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=00000001;mode=play"
     );
 }
+
+#[test]
+fn a_server_that_runs_udp_takes_it_where_the_client_asks_for_it_first() {
+    let running = [LowerTransport::Tcp, LowerTransport::Udp];
+    let udp_first = parse("RTP/AVP/UDP;unicast;client_port=5000-5001, RTP/AVP/TCP;unicast;interleaved=4-5").unwrap();
+    let chosen = choose_among(&udp_first, &ALL, &running, Role::Reader).unwrap();
+    assert_eq!((chosen.lower, chosen.client_ports), (Some(LowerTransport::Udp), Some((5000, 5001))));
+    // `rtsp.transports` still decides: UDP not listed, TCP is taken.
+    let chosen = choose_among(&udp_first, &[LowerTransport::Tcp], &running, Role::Reader).unwrap();
+    assert_eq!(chosen.lower, Some(LowerTransport::Tcp));
+    // Multicast is not run.
+    let multicast = parse("RTP/AVP;multicast").unwrap();
+    assert_eq!(choose_among(&multicast, &ALL, &running, Role::Reader), None);
+}
+
+#[test]
+fn the_udp_answer_is_the_clients_ports_the_servers_pair_and_the_ssrc() {
+    assert_eq!(
+        udp_answer((5000, 5001), (8000, 8001), 0xAB),
+        "RTP/AVP;unicast;client_port=5000-5001;server_port=8000-8001;ssrc=000000AB;mode=play"
+    );
+}

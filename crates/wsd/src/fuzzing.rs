@@ -9,6 +9,8 @@
 use crate::collector::{Collector, MAX_DEVICES};
 use crate::message::{self, parse_envelope};
 
+pub use crate::fuzzing_responder::wsd_responder;
+
 /// At most this many (source, datagram) pairs are read out of one fuzzer
 /// input: long enough to exercise the collector's own 1024-device bound
 /// (each pair can add at most one device), short enough that a very long
@@ -22,7 +24,7 @@ const MAX_STREAM: usize = 1200;
 /// pairs have been read. This framing is this target's own: it only needs
 /// to put several datagrams from several sources in front of the collector,
 /// not round-trip anything, so it does not reuse [`message::build_probe`].
-fn decode_stream(data: &[u8]) -> Vec<(u8, Vec<u8>)> {
+pub(crate) fn decode_stream(data: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut out = Vec::new();
     let mut rest = data;
     while out.len() < MAX_STREAM {
