@@ -9310,3 +9310,51 @@ documents tell the operator to set it under his threshold.
 
 Changes if: the real Home Assistant (HASRIG) counts a refusal over a WebSocket differently from an HTTP login, or an add-on needs a
 `hass.supervisor_url` spelling the proxy does not take.
+
+## D147 - Live limits: nine keys move while the server runs, a lowered limit refuses and never cuts (F21G2, 2026-12-15)
+
+The hub's limits used to be a plain `Limits` value copied into every stream and slot at the moment they were
+built, so every limit needed a restart. They are now one shared cell (`LimitsCell`) that the hub, each stream
+and each slot read at the moment they need a limit, and `Hub::set_limits` replaces the live part of it:
+`max_streams`, `max_consumers_per_stream`, `idle_grace`, `transcode_idle_grace`, the two queue budgets and
+`gop_cache_bytes` (`oxrtc_core::LIVE_LIMITS`, held to the diff by a test). The reload engine's `limits`
+component (`apps/oxrtc/src/reload/limits.rs`) claims the nine configuration keys that feed them
+(`api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`,
+`api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`,
+`rtsp.queue_max_seconds`), so a reload applies them where it reported them pending restart before. Every other
+limit (`api.max_frame_mib`, every timing a running source has already taken) stays pending restart: no
+component claims it.
+
+When each takes effect, and why none of them can cut a session:
+
+| Limit | Read by | Raised | Lowered |
+|---|---|---|---|
+| `max_consumers_per_stream` | the next admission to a stream | the next viewer or reader is admitted | consumers held stay, whatever their number; the next newcomer is refused (or, as at any full stream, takes the place of an evictable reader of the address that holds the most, X01) |
+| `max_streams` | the next stream created | the next stream is created | streams held stay; the next creation is refused |
+| `idle_grace`, `transcode_idle_grace` | the idle check of a source that lost its last consumer | a source waits longer | a source waits less, from its next idle check |
+| `live_queue`, `recorder_queue` | the next subscription | a new consumer gets the bigger queue | a new consumer gets the smaller one; queues already made keep theirs |
+| `gop_cache_bytes` | the next frame of each source | the group held stays, the next may be bigger | a cached group that no longer fits is dropped at once, so that no new consumer starts from a cache the setting forbids; 0 turns the cache off |
+
+A change is atomic for a reader: `LimitsCell::get` returns a snapshot, so a reader never sees half of a patch.
+
+What the references do, read in their sources (not measured on the binaries in this step; MET2 measures the
+longest inter-frame gap of an unrelated stream during a patch):
+
+- go2rtc 1.9.15 has no live limits: its `PUT /api/config` merges YAML into the file and applies nothing.
+- MediaMTX 1.21.3 hot-reloads a path's configuration only for the fields `pathConfCanBeUpdated`
+  (`internal/core/path_manager.go`) lists (recording, forwarding, Raspberry Pi camera settings). `maxReaders`
+  is not among them: changing it closes the path and recreates it, which ends every reader and publisher of
+  that path. A change of a global address or transport recreates the server (`closeResources`).
+
+oxrtc moves a limit with no session ended, which is better on every one of these rows.
+
+Not done here: `max_frame_mib` and the channel-level sizes (a channel takes them at creation, and a hot change
+would need every running source's channel visited); listen addresses (`F22RL5`); `webrtc.max_sessions`, the
+per-address limits of the API listener, `api.origin`, `api.frame_ancestors`, `hls.*` for new sessions and
+`webrtc.ice_servers` (they live in the API crate's state, which `F22RL3` makes replaceable); `metrics.*` and
+`profiling.*` (their listeners do not exist yet). `F21G1`'s `classify.rs` has not landed, so the table of how
+a change takes effect is, for now, the set of prefixes the components claim.
+
+Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
+or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
+own route, not a side effect of a limit).
