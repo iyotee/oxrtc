@@ -5,6 +5,7 @@
 
 pub mod http;
 pub mod launch;
+pub mod reader;
 pub mod webcam;
 pub mod whep;
 
