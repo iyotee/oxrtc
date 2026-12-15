@@ -1642,6 +1642,25 @@
           "maximum": 3600000,
           "minimum": 0,
           "type": "integer"
+        },
+        "watch": {
+          "default": true,
+          "description": "the files are watched and reloaded when they change",
+          "type": "boolean"
+        },
+        "watch_poll_ms": {
+          "default": 500,
+          "description": "how often the watcher looks at each file",
+          "maximum": 60000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "watch_settle_ms": {
+          "default": 300,
+          "description": "a changed file must stay as it is for this long before it is read",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
