@@ -1,5 +1,8 @@
 name: p8r-debug
-on: workflow_dispatch
+on:
+  push:
+    branches: [pkg-review-dry-run]
+    paths: [".github/workflows/p8r-debug.yml"]
 permissions:
   contents: read
 jobs:
@@ -11,6 +14,7 @@ jobs:
           persist-credentials: false
       - shell: bash
         run: |
+          echo rerun1
           python --version; python -c "import sys,platform;print(sys.platform, platform.machine())"
           env | grep -i -E "^(HOME|USERPROFILE|CARGO_HOME|RUSTUP_HOME|TEMP|TMP|CC|CXX|GITHUB_WORKSPACE)=" || true
           python - <<'PY'
