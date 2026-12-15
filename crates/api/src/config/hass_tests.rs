@@ -17,12 +17,14 @@ fn go2rtcs_own_key_is_read_as_it_is() {
 #[test]
 fn each_key_is_read() {
     let s = parsed(
-        "hass:\n  url: https://ha.example:8123\n  token: abc\n  token_file: /run/secrets/ha\n  supervisor: false\n  verify: false\n  ca_file: /ca.pem\n  mode: hls\n  refresh_s: 30\n  max_connections: 2\n  max_sessions: 4\n  connect_timeout_ms: 5000\n  command_timeout_ms: 8000\n  max_message_mib: 8\n  entities:\n    Porch: rtsp://cam/porch\n",
+        "hass:\n  url: https://ha.example:8123\n  token: abc\n  token_file: /run/secrets/ha\n  supervisor: false\n  supervisor_url: http://127.0.0.1:9\n  verify: false\n  ca_file: /ca.pem\n  mode: hls\n  refresh_s: 30\n  auth_attempts: 2\n  max_connections: 2\n  max_sessions: 4\n  connect_timeout_ms: 5000\n  command_timeout_ms: 8000\n  max_message_mib: 8\n  entities:\n    Porch: rtsp://cam/porch\n",
     )
     .unwrap();
     assert_eq!(s.url.as_deref(), Some("https://ha.example:8123"));
     assert_eq!(s.token.as_ref().map(Secret::expose), Some("abc"));
     assert_eq!((s.supervisor, s.verify), (Some(false), Some(false)));
+    assert_eq!(s.supervisor_url.as_deref(), Some("http://127.0.0.1:9"));
+    assert_eq!(s.auth_attempts, Some(2));
     assert_eq!(
         (s.max_connections, s.max_sessions, s.connect_timeout_ms, s.command_timeout_ms, s.max_message_mib),
         (Some(2), Some(4), Some(5000), Some(8000), Some(8))

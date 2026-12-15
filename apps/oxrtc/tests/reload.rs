@@ -10,6 +10,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use common::launch::{API_PASS, API_USER, Ports, wait_healthy};
 use common::reader::Reader;
@@ -30,7 +32,7 @@ fn text(ports: &Ports, ffmpeg: Option<&Path>, edit: &Edit) -> String {
         "api:\n  listen: \"127.0.0.1:{api}\"\n  username: \"{user}\"\n  password: \"{API_PASS}\"\n  allow_reload: true\n{limits}\
          rtsp:\n  listen: \"127.0.0.1:{rtsp}\"\n\
          webrtc:\n  listen: \"127.0.0.1:{webrtc}\"\n  candidates: []\n\
-         app:\n  reload_min_interval_ms: 0\n\
+         app:\n  watch: false\n  reload_min_interval_ms: 0\n\
          log:\n  level: {level}\n\
          {bin}streams:\n{streams}",
         api = ports.api,

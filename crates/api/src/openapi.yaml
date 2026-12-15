@@ -32,6 +32,7 @@ tags:
   - name: Media
   - name: HLS
   - name: Control v1
+  - name: Paths
   - name: Hooks
 
 components:
@@ -111,6 +112,24 @@ components:
       required: false
       description: Items a page of a native v1 list holds; more than 1000 is refused (400), not cut.
       schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    pathsItemsPerPage:
+      name: itemsPerPage
+      in: query
+      required: false
+      description: Paths a page holds, as MediaMTX reads it (Go's ParseUint of 31 bits), but 1 to 1000 here; more than 1000 is refused (400), not cut.
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    pathsPage:
+      name: page
+      in: query
+      required: false
+      description: The page of the list, counted from 0; one past the end is an empty page.
+      schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+    pathsName:
+      name: name
+      in: query
+      required: false
+      description: One path instead of a page of them; 404 for a name no stream has.
+      schema: { type: string }
     v1Name:
       name: name
       in: path
@@ -135,6 +154,66 @@ components:
       description: "Done: {\"status\":\"ok\"}."
       content: { application/json: { schema: { $ref: "#/components/schemas/V1Status" } } }
   schemas:
+    PathItem:
+      type: object
+      description: MediaMTX 1.21.3's runtime path (APIPath), in its own camelCase notation. Every key is always present; a time is null while this server does not date it.
+      required: [name, confName, ready, readyTime, available, availableTime, online, onlineTime, source, tracks, tracks2, readers, inboundBytes, outboundBytes, inboundFramesInError, bytesReceived, bytesSent]
+      properties:
+        name: { type: string }
+        confName: { type: string, description: The entry of the file the name resolves to. }
+        ready: { type: boolean, deprecated: true, description: Twin of available. }
+        readyTime: { type: [string, "null"], format: date-time, deprecated: true }
+        available: { type: boolean, description: A source delivers tracks now. }
+        availableTime: { type: [string, "null"], format: date-time }
+        online: { type: boolean, description: A source is attached (configured, or a publisher holds the path); a path can be online and not available. }
+        onlineTime: { type: [string, "null"], format: date-time }
+        source:
+          oneOf:
+            - { type: "null" }
+            - { $ref: "#/components/schemas/PathSource" }
+        tracks: { type: array, deprecated: true, items: { type: string }, description: The codec labels of tracks2. }
+        tracks2: { type: array, items: { $ref: "#/components/schemas/PathTrack" } }
+        readers: { type: array, items: { $ref: "#/components/schemas/PathReader" } }
+        inboundBytes: { type: integer, minimum: 0 }
+        outboundBytes: { type: integer, minimum: 0 }
+        inboundFramesInError: { type: integer, minimum: 0 }
+        bytesReceived: { type: integer, minimum: 0, deprecated: true }
+        bytesSent: { type: integer, minimum: 0, deprecated: true }
+    PathSource:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, description: "rtspSource, rtspSession, rtmpConn, webRTCSession... MediaMTX's words where it has the thing; <scheme>Source for a source only oxrtc has." }
+        id: { type: string, description: A session's id (a UUID); empty for a source the file configures. }
+    PathReader:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, description: "rtspSession, webRTCSession, hlsSession, rtmpConn... ; <kind>Session for a reader only oxrtc has (mp4Session, mjpegSession)." }
+        id: { type: string, description: A UUID. }
+    PathTrack:
+      type: object
+      required: [codec, codecProps]
+      properties:
+        codec: { type: string, description: "MediaMTX's label: H264, H265, AV1, VP9, M-JPEG, Opus, MPEG-4 Audio, G711, LPCM..." }
+        codecProps:
+          description: What the codec carries (width, height, profile, level, sampleRate, channelCount, muLaw, bitDepth, tier by codec), null for a codec MediaMTX shows nothing of.
+          oneOf:
+            - { type: "null" }
+            - { type: object, additionalProperties: true }
+    PathList:
+      type: object
+      required: [itemCount, pageCount, items]
+      properties:
+        itemCount: { type: integer, minimum: 0, description: Paths in all. }
+        pageCount: { type: integer, minimum: 0, description: Pages of the asked size; 0 for no path. }
+        items: { type: array, items: { $ref: "#/components/schemas/PathItem" } }
+    PathError:
+      type: object
+      required: [status, error]
+      properties:
+        status: { type: string, enum: [error] }
+        error: { type: string }
     HooksStatus:
       type: object
       properties:
@@ -271,7 +350,7 @@ components:
       required: [at, trigger, check, ok, elapsed_ms, applied, pending_restart, failed, warnings, sources]
       properties:
         at: { type: integer, description: Unix milliseconds }
-        trigger: { type: string, enum: [api, signal] }
+        trigger: { type: string, enum: [api, signal, watch] }
         check: { type: boolean }
         ok: { type: boolean, description: Nothing failed }
         elapsed_ms: { type: integer }
@@ -1169,6 +1248,30 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/V1Limit" } }
+
+  /api/paths:
+    get:
+      tags: [Paths]
+      summary: The runtime paths in MediaMTX's notation (GET /v3/paths/list and /v3/paths/get/<name>), a page at a time or one by name
+      parameters:
+        - { $ref: "#/components/parameters/pathsItemsPerPage" }
+        - { $ref: "#/components/parameters/pathsPage" }
+        - { $ref: "#/components/parameters/pathsName" }
+      responses:
+        "200":
+          description: A page of paths, or with name the one path.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/PathList" }
+                  - { $ref: "#/components/schemas/PathItem" }
+        "400":
+          description: A number Go's ParseUint refuses (the words are its own), itemsPerPage 0 or over 1000.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } }
+        "404":
+          description: "name names no stream: {\"status\":\"error\",\"error\":\"path not found\"}."
+          content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } }
 
   /api/hooks:
     get:

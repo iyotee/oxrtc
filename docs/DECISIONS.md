@@ -9265,6 +9265,205 @@ accepted, 1 MiB refused) and at 100 headers, so a flood of 101 `Set-Cookie` line
 Changes if: HSPR1 shows MediaMTX or a CDN needing a cookie across subdomains, or a packager whose
 segments take longer than 4 times their duration to download steadily.
 
+## D148 - `GET /api/paths`: MediaMTX's path object in its own notation, paged to 1,000, with the words oxrtc has no MediaMTX word for (N-PATHS-REGEX, PA1, 2026-12-15)
+
+What MediaMTX 1.21.3 does, read in `internal/api/api_paths.go`, `internal/api/paginate.go`, `internal/defs/api_path*.go`
+and `internal/core/path.go`, and measured on the binary (`scripts/paths_golden_diff.py record`, the goldens in
+`crates/api/tests/data/paths_api/`): the list is unbounded and sorted by name; `itemsPerPage` and `page` are Go's
+`ParseUint(s, 10, 31)` and its words are quoted back whole; a path whose static source nobody started is listed `online:
+true, available: false` with its source; every key of a path is always written; the H.264 profile is named by
+`profile_idc` alone. go2rtc 1.9.15 has no such route (`GET /api/streams` is one unbounded object by name).
+
+oxrtc writes the same object, in the same order, with the same JSON types, from the hub's streams, at `GET /api/paths`
+(and `?name=` for one, since the route has no wildcard). Four choices where it is not a copy:
+
+1. **The notation is MediaMTX's camelCase**, though the rest of the API is snake_case: it is what a client written for
+   MediaMTX reads and what the file's `paths:` uses. The native control API v1 keeps its snake_case for a client that is
+   written for oxrtc.
+2. **A page is 1 to 1,000 paths, refused above**, as the control API v1's lists are: MediaMTX answers a page of a million
+   whole. Refused, not cut, so that a client counting on a wide page is told. A refused number quotes at most 64
+   characters of what was sent (MediaMTX quotes it whole).
+3. **A word MediaMTX has no name for is the scheme or the kind with `Source` or `Session`** (`ffmpegSource`,
+   `onvifSource`, `mp4Session`), so that nothing is hidden from the caller who asked what is attached; the server's own
+   readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides its `hidden` type. A client with
+   a closed enum of types would meet an unknown word: none of MediaMTX's own words changes.
+4. **The three times are `null` and `confName` is the stream's name** until the hub dates its states and the path table
+   resolves patterns (PC6, PC3): `null` is a value MediaMTX's schema allows, and a made-up time would be a lie.
+
+Same or better than the references: MediaMTX's keys, types and words are held to goldens recorded from the binary, which
+a test reads and writes back identical; oxrtc's page is bounded where MediaMTX's is not; a number is read by Go's rule.
+Behind it: a client of MediaMTX's `/v3/paths/list` reads oxrtc's answer after changing the path and the route only
+(`/api/paths`; PA4 serves `/v3` itself).
+
+Changes if: PC6's `Hub::paths_snapshot` lands (the builder reads it, the mapping stays), a client of MediaMTX turns out
+to depend on a page wider than 1,000, or MediaMTX adds a source or reader type oxrtc names differently.
+
+## D144 - The automatic transport: UDP first, TCP when UDP does not work, and a source that remembers it (F13C3, 2026-12-15)
+
+**What the reference binaries do**, measured with `scripts/rtsp_auto_measure.py` (MediaMTX 1.21.3 as the camera, a
+second MediaMTX 1.21.3 pulling it with its default `rtspTransport: automatic`; go2rtc 1.9.15 read from its code and its
+answer):
+
+| Case | MediaMTX 1.21.3 `automatic` | go2rtc 1.9.15 |
+|---|---|---|
+| the camera answers 461 to the UDP SETUP (`rtspTransports: [tcp]`) | `WAR switching to TCP because server requested it`, then the same SETUP again with `RTP/AVP/TCP;unicast;interleaved=0-1` **on the same connection**: one round trip, picture at once | has no automatic mode: `#transport` is `tcp`, `udp` or `ws` and its own RTSP server answers 461 to anything but `RTP/AVP/TCP` |
+| the camera accepts UDP and its datagrams never arrive (a proxy rewrote `client_port` to a dead port) | `WAR no UDP packets received, switching to TCP` **3 s after PLAY** (two runs: 47 s to 50 s and 19 s to 22 s, one-second log), then TEARDOWN and OPTIONS, DESCRIBE, SETUP, PLAY again: the picture is 3 s late | none |
+| after the switch, the connection drops | the next run, 5 s later, is a new client: **UDP again**, 3 s of silence again (measured: `connecting` at 19 s, switch at 22 s), forever | none |
+
+**What oxrtc does, and why it is the same or better.** `#transport=auto` and `rtsp.client.transport: auto` (MediaMTX's
+word `automatic` is read as `auto`); the default stays `tcp`.
+
+1. **A 461 is answered at once, as MediaMTX does.** A UDP SETUP the camera refuses with 461 (and with 400 and 406, which
+   are what cameras that only know TCP answer; MediaMTX switches on 461, not measured on the others) is asked again over TCP on the same
+   connection, for the first stream only. This needed one line in the retina copy (`third_party/README.md`, item 7):
+   the session's carrier flag was set before the camera had answered, so a refused SETUP left it set. Measured on this
+   PC: first picture 124 ms after the start against go2rtc as the camera, 248 to 867 ms against MediaMTX
+   `[tcp]` (the keyframe, one a second, is most of it).
+2. **Silence: a TCP session beside the UDP one after a grace.** MediaMTX waits 3 s. Here, when no UDP packet has come
+   `rtsp.client.udp_grace_ms` (750) after PLAY, a TCP session is opened beside the UDP one, and **the first of the two
+   to deliver is kept**, the other torn down; when nothing came within `rtsp.client.udp_silence_ms` (3000, MediaMTX's)
+   UDP is given up. A camera whose UDP works answers within the grace and opens nothing (test: one connection, one
+   SETUP). A camera behind a network that drops UDP shows its picture about the grace plus a handshake after PLAY:
+   **722 ms** behind the black-holing proxy (grace 500 ms), where MediaMTX's own client takes 3 s and a handshake.
+   `udp_grace_ms: 0` waits the silence out as MediaMTX does; `udp_silence_ms: 0` never switches for silence.
+   A camera that rations its sessions (503 to the second connection) loses nothing: UDP is given up at the end of the
+   silence and TCP asked again alone (test).
+3. **It remembers.** UDP failing (a refusal, or silence, or TCP delivering first) puts the source on TCP for a minute,
+   then UDP is tried again; each failure in a row doubles the minute, to an hour (60, 120, 240, 480, 960, 1920, 3600 s).
+   A UDP session that played 30 s and delivered forgets all of it. So a camera or a network that cannot do UDP costs
+   **a probe an hour**, not one 3 s silence per reconnection: over two simulated hours of reconnections every 5 s with UDP
+   never working the policy probes 7 to 9 times (test, paused clock). A network that carries UDP for a moment and
+   drops it does not reset the spacing (the reset is the 30 s).
+4. **Never silent.** `/api/streams` carries `transport` (the one in use), `transport_fallback` (`udp: the camera
+   answered 461 to SETUP`, `udp: no packet in 3000 ms`, `udp: failed before, tried again in 58 s`) while the source is
+   on a fallback, and the log says it at WARN with when UDP is tried again.
+5. **Forcing wins.** `#transport=udp` never falls back (test: a camera that answers 461 gives the error); `tcp` never
+   tries UDP.
+6. **Liveness.** A UDP session is kept alive by retina's keepalive, at half the session's timeout capped at 30 s,
+   GET_PARAMETER when the camera lists it in Public and OPTIONS when not (test: `timeout=2` gives a GET_PARAMETER a
+   second); go2rtc's code sends OPTIONS every timeout minus 5 s (the plan's reading, not measured).
+
+**Limits.** At most two connections to a camera at once, only while UDP is silent and only after the grace; the probe
+spacing above bounds the retries to six an hour; the supervisor's backoff (D34) governs reconnection as for any source.
+**Threat.** The downgrade is by design and logged: a network position that drops UDP forces TCP, which is the safe
+carrier (an on-path attacker could read or change UDP anyway); `#transport=udp` is what an operator who never wants TCP
+writes.
+
+**Proof.** `crates/rtsp-client/tests/auto.rs` (10 tests, a scripted camera that serves, refuses or swallows UDP and
+records every request): one connection and one SETUP when UDP works; 461, 400 and 406 answered on the same connection
+(SETUPs `udp`, `tcp` on connection 0, no second connection); forced UDP gives the error; silent UDP opens TCP about the
+grace later and the picture is long before the silence; no grace waits the silence out; zero silence never switches;
+a slow camera keeps UDP when it delivers before the session beside it (and that session is torn down); three
+reconnections after a fallback open no UDP SETUP; a rationing camera ends on TCP; the keepalive. `transport.rs` unit
+tests (paused clock). `tests/auto_real.rs`: MediaMTX 1.21.3 `[tcp]` and go2rtc 1.9.15 as cameras (TCP at once, the
+fallback names the 461) and MediaMTX behind the proxy that rewrites `client_port` (switch inside the bound, the stream
+continues, MediaMTX's log says `with TCP`). **Not done**: the bench row RS05 (F13C9), a WHEP browser on an auto source,
+the 30 s forgetting measured on a real camera (the policy is tested on a paused clock).
+
+Changes if: the owner's cameras show a refusal status other than 400, 406 and 461 for UDP, or a camera that drops the
+UDP session when a second connection opens (then `udp_grace_ms: 0`).
+
+## D149 - One bounded queue and thread per sink, a file that refuses the start when it cannot be opened, and rotation built in (F22LG3, 2026-12-15)
+
+F22LG3: `crates/logsink/src/{sink,file,rotation,queue}.rs`, `apps/oxrtc/src/logging/{sinks,writer}.rs`, `log.output`,
+`log.destinations`, `log.file`, `log.file_max_mib` and `log.file_keep` in `crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows; every listener off or on port 0):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Destinations | `log.output`: `stdout`, `stderr`, `file[:path]` (default `go2rtc.log`), empty for the in-memory ring only | `logDestinations`: `stdout`, `file`, `syslog` (a list; none on Windows for syslog), `logFile` (default `mediamtx.log`) |
+| A file that cannot be opened (a directory in its place) | starts and runs; every event prints `zerolog: could not write event: invalid argument` on standard error and is lost | refuses the start: `ERR: open blocked.log: is a directory`, exit 1 |
+| A file in a directory that is missing | the same as above, nothing is made | refused: `open sub/m.log: ... path not found`, exit 1 (the directory is not made) |
+| Rotation | none | none; the documentation says to use `logrotate` with `copytruncate` (lines between the copy and the truncate are lost; no such tool on Windows) |
+| Reopen after an external rotation | none | none |
+| Where a line is written | in the caller, under the logger's lock | in the caller, under a mutex |
+| Several destinations | one | a list, each written in turn in the caller |
+
+**Decision.**
+
+1. *Every sink has a queue and a writer thread of its own* (`queue::spawn`, D38's design kept for each): a file on a stuck disk
+   fills its own 4096 lines and drops them, counted and said ahead of the next line that gets through, and standard output goes
+   on. Neither reference can say that: both write in the caller. A reload keeps the sink of a destination that did not change
+   (an unread standard output keeps its queue), opens the new ones before anything changes and lets the removed ones write out
+   what they hold on a thread of their own, so a stuck pipe never holds a reload.
+2. *A file that cannot be opened refuses the start* (exit 1, the path named), as MediaMTX does and go2rtc does not: a log nobody
+   notices is missing is worse than a server that does not start. A reload to such a file is a failed prepare (`LogComponent`)
+   that changes nothing, which is MediaMTX's "restore the previous instance" without ever having changed it. One level of
+   directory is made (a typo is not a tree), which MediaMTX does not do: `log.file: logs/oxrtc.log` works on a first run.
+3. *Rotation is built in and in the writer thread.* `log.file_max_mib` (0 never, the references' behaviour, the default) and
+   `log.file_keep` (7, at most 100): at the limit the file is renamed up as `logrotate` names it (`.1` newest) and a new one
+   opened. The plan of renames is a pure function of the files that exist (`rotation::plan`), proptested: any sequence of
+   rotations keeps exactly `keep` files in order, no rename lands on an existing name, and a rotation that was cut short
+   leaves a gap that the next one fills before it deletes anything. A rotation that is refused (Windows, a reader without
+   share-delete) writes on to the current file, says so once a minute and tries again after another tenth of the limit. No
+   compression: a dependency for little (owner question 6 of PLAN-F22-CONFIG).
+4. *The file is opened for append, mode 0640 on Unix, share-delete on Windows* (a shipper can read it and a tool can rename it
+   while it is open). `Sink::reopen` opens the path again (`SIGUSR1`, the signal `logrotate`'s `postrotate` sends; `SIGHUP`
+   stays reload): the old handle is kept if the new open fails, so no line is lost between the rename and the signal. The log
+   API's `POST /api/log/reopen` is F22LG6's.
+5. *`log.output` and `log.destinations` both, and both at once if both are given.* go2rtc's single value stays valid
+   (`file:<path>` names the file in place; empty is the ring only); MediaMTX's list is read as a list. An unknown name is said
+   at a start and refuses a reload, and standard output stands if no valid name is left rather than a log that goes nowhere.
+   `syslog` and `journald` are F22LG4 and F22LG5's names: until they land they are unknown, not silently ignored.
+6. *One layout for every sink.* `log.format` applies to all of them; an empty format is colour only where standard output is a
+   terminal, so a file stays plain unless the operator names `color` (his choice, written down in the configuration page).
+7. *The Windows service's file is the same sink* (`FileSink`, 10 MiB, one older file): the service gave a file where a console
+   program has standard output, and `log.destinations: [stdout]` in a service writes to it.
+
+Not measured here: a disk that is full (a 1 MiB tmpfs: F22LG3's proof names WSL1; the writer thread's handling of a refused
+line is a unit test with a sink that refuses: the line is dropped, counted and the next one that gets through carries the
+count), and MediaMTX's behaviour on the same volume.
+
+Changes if: a collector needs compressed rotated files (a `flate2` dependency, owner question 6) or an operator wants the
+default file limit on (one line and one test).
+
+## D145 - TLS verified by default for Home Assistant, a token only to its own host, read from its file at each connection, and a ban-safe count of wrong logins (N-HASS HASAPI2, 2026-12-15)
+
+**Decision.** (1) `https://` and `#tls` are `wss://`, the certificate verified against the system's roots plus `hass.ca_file` and
+against the host named, SNI included; `#insecure` (one source) and `hass.verify: false` (all) take any certificate and warn at every
+connection; a rejected certificate is `HassError::Certificate`, whose text names the cause (issuer not trusted, wrong name, expired,
+not yet valid) and the remedy, never the token. (2) The stored token (`hass.token`, `hass.token_file`) is sent only to the host and
+port of `hass.url`, over TLS where `hass.url` is `http`, never in clear where it is `https`; a `hass://` spec of any other host brings
+its own `token=` or is refused "no token for this host". The Supervisor's token goes only to `hass.supervisor_url`
+(`http://supervisor`), a key of the file that no source fragment can move. (3) `hass.token_file` is the configuration's path (never
+a source's), a plain file of at most 4096 bytes, read at each connection and never cached, so a rotated secret is followed by the
+next connection; its errors name the key, never the path; on Unix a file readable by group or others is warned about once.
+(4) `hass.supervisor: true`, or `SUPERVISOR_TOKEN` set with no `hass.url` (the add-on), sends `hass:<camera>` through
+`ws://supervisor/core/websocket`; `hass://supervisor` works whenever that token exists. (5) A token Home Assistant refused
+(`auth_invalid`, or the 403 of its ban) `hass.auth_attempts` (3) times for an address is not sent again until the token changes
+(a rotated file, an edited spec): the source keeps the hub's slow authentication backoff, but each turn of it costs no connection,
+because Home Assistant bans an address after wrong logins and the ban locks the operator's own browser out. (6) A close frame with
+code 1001, 1012 or 1013 is Home Assistant stopping or restarting: `Busy`, asked again on the backoff; a refused or reset
+connection keeps the ordinary retry cadence.
+
+**What go2rtc 1.9.15 does** (read in `pkg/hass/client.go` of the reference tree; measured on the binary against the stand-in,
+2026-12-15): the URI is `ws://` + the spec's host, always: no TLS at all, so a Home Assistant on `https` is out of reach and the
+token of a remote one crosses the network in clear; the token comes from the URL's query and the whole URL is kept as the source's
+own, so `GET /api/streams` lists it (token included: measured, `true`); against a TLS-only server its request got no answer in 15 s
+(its dialer has no timeout). The Supervisor spelling is the same fixed address, with `SUPERVISOR_TOKEN`. It has no count of wrong
+logins: a client asking again sends a wrong token again, as many times as it is asked. **What MediaMTX 1.21.3 does:** nothing (no
+Home Assistant, hass or supervisor).
+
+**Why this is the same or better.** Every row go2rtc has stays: the two spellings, the supervisor address and its token variable.
+More: TLS with a verified certificate, a private authority and an explicit unchecked mode that says so at each connection; a stored
+token that cannot be lent to another host by a source an API caller adds; no token in any listing, log, error or `Debug`; a secret
+file that is followed when it rotates; a count of wrong logins that keeps the address, and the operator's own browser, from being
+banned; a Home Assistant restart told from a Home Assistant that is down.
+
+**Measured here.** Against the stand-in, over real sockets (`crates/hass/tests/connect.rs`, 12 tests; the stand-in serves a
+self-signed certificate made by rcgen, or the Supervisor's `/core/websocket` path, or a close with code 1001): an untrusted
+certificate is refused with its cause and not one login is sent; a private authority and `#insecure` log in; a certificate for another
+name is refused even with the right authority; 20 attempts with a wrong token send 3 logins and open 3 connections, the ban (set at 5)
+never fires, and the right token then gets in; the same through a real hub on a 50 ms backoff: 3 logins in 3 s; a token file replaced
+between two connections is read the second time. Not measured: a real Home Assistant 2026.11.3 (the rig's WSL distribution `ivr-test`
+is not installed on this PC any more) and its real `ip_ban_enabled` counting: whether the third wrong login of `login_attempts_threshold: 3`
+is the one that bans is Home Assistant's to say, which is why the count is a key (`hass.auth_attempts`, 1 to 10) and the
+documents tell the operator to set it under his threshold.
+
+Changes if: the real Home Assistant (HASRIG) counts a refusal over a WebSocket differently from an HTTP login, or an add-on needs a
+`hass.supervisor_url` spelling the proxy does not take.
+
 ## D147 - Live limits: nine keys move while the server runs, a lowered limit refuses and never cuts (F21G2, 2026-12-15)
 
 The hub's limits used to be a plain `Limits` value copied into every stream and slot at the moment they were
@@ -9312,3 +9511,53 @@ a change takes effect is, for now, the set of prefixes the components claim.
 Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
+
+## D150 - The configuration file is watched by polling: settle before reading, a hash before loading, and a vanished file is not a reload (F22RL2, 2026-12-15)
+
+F22 RL2: oxrtc reloads by itself when its configuration file changes. What the references do. go2rtc 1.9.15 reads its file
+once (its `POST /api/restart` replaces the process). MediaMTX 1.21.3 (`internal/confwatcher`, read; and the same writers run
+against `mediamtx.exe` with its log counted, 2026-12-15) uses fsnotify on the file's DIRECTORY, ignores events inside one
+second of the last signal, waits 10 ms ("allow the writer to complete its job") and reloads: a redirection, a rename over the
+file and a copy are one reload each, 0.03 s after the write; a `touch` is one reload; a delete then create is one reload
+0.33 s later; a writer of one byte every 10 ms made it read the HALF file and the process EXITED (code 0); a file gone 3 s and
+put back found it gone already. A bad save exits it too (D109).
+
+**Chosen.**
+
+- **Polling, no dependency.** Every `app.watch_poll_ms` (500, 100 to 60000) `reload::watch` takes, per file source and per
+  file of `$CREDENTIALS_DIRECTORY`, the length, the modification time, the file's identity (inode and device on Unix, the
+  creation time on Windows: std has no volume serial on stable) and its canonical path; two files with the same stamp are
+  the same file. `notify` is CC0 and `deny.toml` allows none; polling also keeps working where an event API loses events
+  (a Docker bind mount, a network file system, a Windows share mode, `fs.inotify.max_user_watches` on a small system). The
+  cost is two `stat`s per file per look (16 files at most) on a blocking thread, and a latency of one poll plus the settle
+  time (500 to 1000 ms by default), where fsnotify's is 30 ms: written down as the price.
+- **The settle window is stricter than MediaMTX's 10 ms.** A changed file is read only after `app.watch_settle_ms` (300,
+  0 to 10000) in which its stamp did not move again, so a half-written file is never parsed (the measured MediaMTX
+  failure). A writer that never stops is waited for 10 s and then read once as it is and reported as it is, rather than
+  never; the file's next change starts the wait again.
+- **A hash decides, not the stamp.** When a change is due the files are read (1 MiB each at most) and hashed; the same
+  bytes as the last load is no reload (a `touch`, an editor's save of the same text; MediaMTX reloads on both). A file put
+  back with the bytes it had is no reload either.
+- **A vanished file is NOT a change.** An editor deletes then writes; a deployment swaps a directory. The server keeps
+  what it has, says once `configuration file X is gone: keeping the running configuration`, and reloads when it is back
+  with different bytes. MediaMTX reloads nothing too while it is gone (it waits for a write event), but it has already
+  exited in the measured sequence.
+- **A reload is a reload.** The watcher asks the engine as `POST /api/reload` does (`trigger: "watch"`), so a bad file
+  changes nothing and is one report and one error line (the same bytes are not read again: the hash), the next good write
+  applies against the last good one, and `app.reload_min_interval_ms` bounds the rate (a burst is one reload). The log says
+  MediaMTX's words, `reloading configuration (file changed)`, before the reload's own line.
+- **A snapshot before the read.** Every reload takes the stamps and the hash BEFORE the engine reads, and the watcher adopts
+  them afterwards: a write that lands during the read is a change at the next look (at worst one reload that finds nothing
+  to do), and a reload by the API or SIGHUP is never repeated by the watcher.
+- **Live.** `WatchComponent` claims `app.watch`, `app.watch_poll_ms` and `app.watch_settle_ms`, so a reload moves them
+  (`tokio::sync::watch`) and they are never "pending restart"; `app.reload_min_interval_ms` stays read at start, like the route
+  it shares with. Default on, MediaMTX's own, which the plan chose (owner question 1: one line and one test flip it).
+- **Credentials.** The files directly inside `$CREDENTIALS_DIRECTORY` (64 at most) are stamped like the others, because a
+  `${}` may read one; the loader does not say which it read, so a change to an unread credential starts a reload that
+  reports nothing changed. Measured cost: none worth a hook into the loader.
+
+Same as MediaMTX on every writer it handles; better on four: a half-written file, a `touch`, a file that vanishes, a bad
+save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
+
+Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
+`app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).

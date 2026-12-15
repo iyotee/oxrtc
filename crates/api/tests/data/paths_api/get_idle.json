@@ -1,0 +1,25 @@
+{
+ "status": 200,
+ "response": {
+  "name": "idle",
+  "confName": "idle",
+  "ready": false,
+  "readyTime": null,
+  "available": false,
+  "availableTime": null,
+  "online": true,
+  "onlineTime": "0001-01-01T00:00:00Z",
+  "source": {
+   "type": "rtspSource",
+   "id": ""
+  },
+  "tracks": [],
+  "tracks2": [],
+  "readers": [],
+  "inboundBytes": 0,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 0,
+  "bytesSent": 0
+ }
+}

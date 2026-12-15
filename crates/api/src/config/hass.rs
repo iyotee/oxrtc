@@ -17,6 +17,8 @@ use serde_norway::Value;
 use super::ConfigError;
 use super::yaml::{bounded, optional, scalar};
 
+/// `hass.auth_attempts`: wrong logins sent before the token is held back.
+pub const MAX_HASS_AUTH_ATTEMPTS: usize = 10;
 /// `hass.max_connections`: instances held at once.
 pub const MAX_HASS_CONNECTIONS: usize = 64;
 /// `hass.max_sessions`: WebRTC sessions through Home Assistant at once.
@@ -47,6 +49,8 @@ pub struct HassSection {
     pub token_file: Option<String>,
     /// `hass.supervisor`: reach Home Assistant through the Supervisor (the add-on).
     pub supervisor: Option<bool>,
+    /// `hass.supervisor_url`: where the Supervisor is (`http://supervisor`).
+    pub supervisor_url: Option<String>,
     /// `hass.verify`: check the certificate of an `https://` instance.
     pub verify: Option<bool>,
     /// `hass.ca_file`: a PEM file of certificates trusted besides the system's.
@@ -55,6 +59,8 @@ pub struct HassSection {
     pub mode: Option<String>,
     /// `hass.refresh_s`: how often the camera listing is read again.
     pub refresh_s: Option<usize>,
+    /// `hass.auth_attempts`: how many times a refused token is sent (3).
+    pub auth_attempts: Option<usize>,
     /// `hass.max_connections`.
     pub max_connections: Option<usize>,
     /// `hass.max_sessions`.
@@ -79,10 +85,12 @@ impl std::fmt::Debug for HassSection {
             .field("token", &self.token)
             .field("token_file", &self.token_file)
             .field("supervisor", &self.supervisor)
+            .field("supervisor_url", &self.supervisor_url)
             .field("verify", &self.verify)
             .field("ca_file", &self.ca_file)
             .field("mode", &self.mode)
             .field("refresh_s", &self.refresh_s)
+            .field("auth_attempts", &self.auth_attempts)
             .field("max_connections", &self.max_connections)
             .field("max_sessions", &self.max_sessions)
             .field("connect_timeout_ms", &self.connect_timeout_ms)
@@ -94,16 +102,18 @@ impl std::fmt::Debug for HassSection {
 }
 
 /// Every key of `hass:`, in the order the documents list them.
-pub const HASS_KEYS: [&str; 15] = [
+pub const HASS_KEYS: [&str; 17] = [
     "config",
     "url",
     "token",
     "token_file",
     "supervisor",
+    "supervisor_url",
     "verify",
     "ca_file",
     "mode",
     "refresh_s",
+    "auth_attempts",
     "max_connections",
     "max_sessions",
     "connect_timeout_ms",
@@ -183,10 +193,12 @@ pub(super) fn key(hass: &mut HassSection, key: &str, value: &Value, path: &str) 
         "token" => hass.token = text(value, path, "a token of up to 4096 characters")?.map(Secret::new),
         "token_file" => hass.token_file = text(value, path, "a file path")?,
         "supervisor" => hass.supervisor = boolean(value, path)?,
+        "supervisor_url" => hass.supervisor_url = url(value, path)?,
         "verify" => hass.verify = boolean(value, path)?,
         "ca_file" => hass.ca_file = text(value, path, "a file path")?,
         "mode" => hass.mode = mode(value, path)?,
         "refresh_s" => hass.refresh_s = bounded(value, path, MAX_HASS_REFRESH_S)?,
+        "auth_attempts" => hass.auth_attempts = bounded(value, path, MAX_HASS_AUTH_ATTEMPTS)?,
         "max_connections" => hass.max_connections = bounded(value, path, MAX_HASS_CONNECTIONS)?,
         "max_sessions" => hass.max_sessions = bounded(value, path, MAX_HASS_SESSIONS)?,
         "connect_timeout_ms" => hass.connect_timeout_ms = bounded(value, path, MAX_HASS_TIMEOUT_MS)?,
