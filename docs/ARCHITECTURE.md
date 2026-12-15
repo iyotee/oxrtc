@@ -173,6 +173,12 @@ it does not understand). `fuzzing.rs` is the harness of the `codec_params` fuzz
 target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
 `fuzzing_mpeg.rs` is the harness of `codec_mpeg_headers`: every MPEG parser on arbitrary bytes (D133).
 The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/tests/mpeg_oracle.rs`).
+WEB2 (D153) filled `vp8`, `vp9` (with `vp9/superframe.rs`, `level.rs`, `tracker.rs`) and `av1` (with `av1/obu.rs`,
+`sequence.rs`, `frame.rs`, `config.rs`), plus `vpcc` (the `vpcC` box, written and read) and `webvideo` (their error type
+and subsampling names): frame tags and key frames, VP9 uncompressed headers, superframes and the level estimate, AV1 OBUs,
+sequence headers and temporal units, `av1C` and the RFC 6381 strings. `fuzzing_web.rs` is the harness of
+`codec_web_video`; the parsers are checked against `ffprobe` and `trace_headers` on the WEB2 clips
+(`crates/codec/tests/web_video_oracle.rs`, made by `bench/web_video/fixtures.py`).
 
 `crates/slate` (`oxrtc-slate`, F24 G1, D135) is a helper crate for always-available streams, on the
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since

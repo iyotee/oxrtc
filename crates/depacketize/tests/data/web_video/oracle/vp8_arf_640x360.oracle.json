@@ -1,0 +1,318 @@
+{
+ "clip": "vp8_arf_640x360",
+ "codec": "vp8",
+ "pix_fmt": "yuv420p",
+ "stream": {
+  "codec_name": "vp8",
+  "profile": "0",
+  "width": 640,
+  "height": 360,
+  "coded_width": 640,
+  "coded_height": 360,
+  "pix_fmt": "yuv420p",
+  "level": -99,
+  "has_b_frames": 0
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 0,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 2,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 3,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 4,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 5,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 6,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 7,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 8,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 9,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 10,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 11,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 12,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 13,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 14,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 15,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 16,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 17,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 18,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 19,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 20,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 21,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 22,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 23,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 24,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 25,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 26,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 27,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 28,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 29,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 30,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  }
+ ]
+}

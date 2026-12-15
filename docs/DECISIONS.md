@@ -9561,3 +9561,71 @@ save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
 
 Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
 `app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).
+
+## D153 - The web video parsers: written from the specifications, what they refuse, and where oxrtc's `vpcC` differs from MediaMTX's (F30-CODECS, WEB2, 2026-12-15)
+
+WEB2 puts the bitstream readers of VP8, VP9 and AV1 into `crates/codec` (`vp8`, `vp9` with `superframe`, `level` and
+`tracker`, `av1` with `obu`, `sequence`, `frame` and `config`, `vpcc` and `webvideo` shared by them). They are pure functions
+over bytes, total and bounded, and every `CodecParams` they build passed the core's constructor. They were checked on 31 FFmpeg
+8.0.1 clips (`bench/web_video/fixtures.py`: VP8, VP9 profiles 0 to 3 at 8, 10 and 12 bits in 4:2:0, 4:2:2, 4:4:0 and 4:4:4,
+AV1 profiles 0 to 2 including monochrome, odd sizes, a colour description, error resilience, hidden alternate references
+in superframes and as AV1 `show_existing_frame`, temporal layers, a change of size in the middle) against `ffprobe` and
+`-bsf:v trace_headers` (`crates/codec/tests/web_video_oracle.rs`): the key flag, size and shown/hidden state of every
+picture, every header field the trace prints, the OBU types of every temporal unit, profile, level, bit depth and pixel
+format, and the `av1C` against MediaMTX's own for the same encode (byte for byte).
+
+**No crate.** `vp9-parser` 0.3.2 (Zlib/MIT/Apache) reads the compressed header, the segmentation and the loop filter of every
+frame and keeps decoder state: far more than a gateway needs, with allocations that depend on what the stream declares, and
+no fuzz target held to this workspace's rules. `av1-obu-parser` is 0.1.0-alpha.1. Nothing was added to `Cargo.toml`: no
+`cargo deny` change.
+
+**What the references do (measured in WEB1/D116, not remembered).** go2rtc 1.9.15 builds no `vpcC` or `av1C` (it serves
+neither codec in MP4, MSE or HLS). MediaMTX 1.21.3 writes, for the same 640x360 25 fps clip, an `av1C` byte-identical to
+this one (`81 01 0c 00` and the sequence header OBU) and a `vpcC` of profile 0, **level 10**, 8-bit 4:2:0, colour codes
+**0 0 0**.
+
+**Where oxrtc chooses differently, and why.**
+
+- **The VP9 level is estimated from the picture and the rate (Annex A), not left at 10.** A level 1.0 stream has at most
+  36 864 luma samples a picture; the 640x360 clip has 230 400, so MediaMTX's box (and its codec string `vp09.00.10.08`) says
+  something the stream is not. A decoder reads the level as an upper bound; under-stating it is the error to avoid.
+  `level_for(w, h, fps)` takes the lowest level whose sample rate, picture size and side (at most
+  `sqrt(8 * MaxPictureSize)`) hold: 640x360 at 25 is 2.1 (`vp09.00.21.08`), 1280x720 at 25 is 3.1, 1080p30 is 4.0, 2160p60
+  is 5.1; an unknown rate is read as 30; beyond 6.2 is 6.2. It is an **estimate** (the bit rate and the tile limits are not
+  seen by a gateway) and is called so in the code.
+- **The colour codes are written, not zeroed.** The VP9 header's `color_space` becomes ITU-T H.273 primaries, transfer and
+  matrix (BT.601 5/6/5, BT.709 1/1/1, SMPTE 170 6/6/6, SMPTE 240 7/7/7, BT.2020 9/14 or 15/9 by bit depth, RGB 1/13/0,
+  unknown 2/2/2 "unspecified"); 0 is a reserved value, not "unknown". The chroma code is 1 (co-located) for 4:2:0, which both
+  MediaMTX and FFmpeg write when the stream does not say where its chroma sits.
+- **4:4:0 has no `vpcC` code**, so a VP9 4:4:0 stream is `Unsupported` for the box and still carried for everything else.
+- **VP8 version 4 to 7 is refused** (libvpx decodes it as version 3): no encoder writes it and a refused frame is an honest
+  failure. VP8 has no level; its `vpcC` says 0.
+- **A VP9 key frame is a `KEY_FRAME` only.** An intra-only frame refreshes some slots, not all, so a viewer cannot start on
+  it; ffprobe flags the same. A `show_existing_frame` is a shown picture and not a key frame.
+- **A VP9 superframe with an empty frame in its index is refused**, and bytes between the last frame and the index are
+  ignored as libvpx ignores them. A last byte that looks like a marker without its twin where the sizes say is one frame, not
+  an error.
+- **An inter frame's size** comes from a reference slot, which a header alone cannot know: `Header::size_from_slot` says
+  which, `Tracker` replays `refresh_frame_flags` and fills the size in (and the size of a `show_existing_frame`), `None`
+  until a key frame was seen.
+- **AV1: a forward key frame is not recognised.** A key frame coded hidden and shown later by `show_existing_frame` is a
+  random access point only through decoder state the reader does not keep; libaom writes none unless asked to
+  (`enable-fwd-kf`). `UnitInfo::is_key_frame` is a shown `KEY_FRAME` in the unit, which is what FFmpeg's packet flag was on
+  all 11 AV1 clips including the lag-in-frames one with hidden frames.
+- **AV1 level and tier are those of operating point 0**; the OBU extension (temporal and spatial ids) is kept on every OBU
+  and summed per unit, a scalable stream is carried whole. A unit of more than 256 OBUs is refused.
+- **An OBU without a size field** (an RTP payload strips it) gets one with `Obu::sized()`, the form `av1C` and an MP4 sample
+  need; WEB3 decides at its own boundary which form the core's AV1 unit has.
+
+**Bounds.** The VP9 superframe holds 8 frames, an AV1 unit 256 OBUs, a `leb128` 8 bytes and 32 bits, the AV1 operating
+points 32; no loop depends on a length the input declares (the `uvlc` of the timing information ends with the data). The
+fuzz target `codec_web_video` (every parser on arbitrary bytes, the pieces adding up to the input, `vpcC`, `av1C`,
+superframe, sized OBU and `leb128` read back) has its proptest twins and replays 79 seeds cut from the fixtures in `cargo
+test`.
+
+Not proven here, and said: Edge's `isTypeSupported` on the codec strings (WEB6 reads them through MSE), VP9 spatial layers
+(FFmpeg's libvpx wrapper cannot make them; the parser reads their headers), a real inter frame that takes its size from a
+slot in a resolution-switching stream beyond the key-frame change (the tracker is covered by hand-built headers).
+
+Changes if: a camera sends a VP9 stream whose level a decoder refuses (the estimate would then take the bit rate), or a
+reader finds a forward AV1 key frame in the wild (the unit would need the slot table).
