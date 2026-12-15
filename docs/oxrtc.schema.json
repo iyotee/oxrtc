@@ -2019,6 +2019,61 @@
       "deprecated": true,
       "description": "Not served: a preload is asked with PUT /api/preload"
     },
+    "profiling": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_unauthenticated": {
+          "default": false,
+          "description": "the explicit opt-in to a profiler with no credential, said in the log at every start",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": false,
+          "description": "whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404`",
+          "type": "boolean"
+        },
+        "listen": {
+          "description": "empty: the routes are on the API's own listener under `/debug/pprof`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "max_seconds": {
+          "default": 60,
+          "description": "the longest capture: `seconds=N` above it is `400`, never a capture of that length",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "password": {
+          "description": "its password; needs `profiling.username`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "token": {
+          "description": "a bearer token for the profiler alone: `Authorization: Bearer <token>`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "username": {
+          "description": "HTTP Basic user name for the profiler (`go tool pprof http://user:pass@host:9999/debug/pprof/heap`); needs `profiling.password`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "publish": {
       "additionalProperties": {
         "anyOf": [
