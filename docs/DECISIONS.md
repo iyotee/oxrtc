@@ -9862,6 +9862,40 @@ Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX r
 rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
 between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
 
+## D159 - When a slot is away: the triggers, the shape, and the bounds of a slate (F24 A2, 2026-12-15)
+
+**Decision.** A task per slot, alive only while the slot has demand and the hub has a maker and a configuration for the stream, decides when the
+slate starts (`crates/core/src/slot_gap_control.rs`, the pure function `decide`). The slot is away: at once when the operator forces a slate or the
+source stopped for a reason retrying cannot fix (`SourceError::Unsupported`); `after` (default 500 ms, the quick-retry cadence) after the **first**
+failure since it last delivered (a failure that follows another does not start the wait again); `connect` (default 2000 ms) after the demand began when
+it never delivered since, or `after` when it was already known to be failing (its last error is kept until a run delivers) as the demand began; `quiet`
+(default: the larger of 2 s and four times its longest gap, at most its stall timeout, so sooner than the watchdog) without a frame while it lives.
+The cause is the last error's: `Auth` is `refused`, `Unsupported` and `Declined` are `failed`, anything else `away`, and `connecting` for a source
+that never delivered and has not failed; a change of cause is passed to the generator. The generator stops at once when demand reaches 0 (no
+grace), when the channel has cut over, when the stream loses its configuration or when a maintenance slate is lifted and the source is not away.
+`min_slate` (1000 ms) is held by the channel: a source that returns sooner keeps its first keyframe and what follows, and takes over when the minimum
+has passed (the first frame after it, or the task at that instant), so a flapping source does not flash and no frame of it is lost. The shape is the
+configured tracks, else the source's declared codecs, else the last list it announced in this process, else H.264; a video codec the maker cannot
+make becomes the configured `codec` or H.264, a sound it cannot make is dropped, and a shape that is empty gives no slate. Bounds: 64 generators at
+once (`max_active`, over the hub), 1,024 frames a poll, 4,096 configured streams, each said once in the log.
+
+**What the references do** (plan section 2, measured on MediaMTX 1.21.3 and go2rtc 1.9.15 when the plan was written; not measured again here).
+MediaMTX has no trigger: an `alwaysAvailable` path shows its offline stream whenever no publisher is there, the source being connected all the
+time (`sourceOnDemand` is refused for such a path), so a reader of a path whose camera is down sees the slate at once and one whose camera drops sees
+it as soon as the sub-stream notices. go2rtc answers `DESCRIBE` of a stream whose source is away with 404 after 0.08 s and shows an attached
+viewer nothing new. oxrtc (before this step) answered the same viewer 404 after the probe deadline, 8.18 s on a refused port.
+
+**Why this is the same or better.** With `connect_ms: 0` the slate is at once, as MediaMTX's; the defaults wait 2 s (a camera that is about to answer
+is not announced as offline) and 500 ms after a drop (the quick retry's own cadence), and a viewer of a dead source is answered in `connect`, not
+at the probe deadline (measured in `crates/core/tests/gap_triggers.rs` on the paused clock: 300 ms against 2000 ms with the same source, and the
+stream with no slate behaves as it did, frame for frame). The source is not connected without a reader (MediaMTX's always is): the generator runs
+only while someone reads. The defaults 500/2000 ms are provisional: B5 sweeps them on the bench.
+
+**Known edges, recorded.** A slate forced on a source that is delivering is cut over at the source's next keyframe like any other (the channel
+does not yet hold a forced slate against a live source: F24A4). The slate's last frame does not finish at the cutover (F24A3). `hold` (the source
+connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first source keyframe that arrives within 2 s before it passes (the cutover
+buffer's age bound), so up to one group of pictures longer.
+
 
 ## D161 - RTP over UDP to the RTSP server's readers: one shared socket pair, a session told apart by where its client listens, a report believed only about the stream it was sent (2026-12-15)
 
@@ -9996,6 +10030,16 @@ does not declare is skipped. Bounds: 4096 boxes a level, a `moof` of 16 MiB, 409
 Not done: a `mdat` that comes before its `moof` (legal with an explicit base offset; no recorder writes it) is
 skipped, not read; `meta`/`stsd` entries after the first are not read; a QuickTime audio entry of version 2 is read
 only as far as its fields every version has.
+
+## D162 - TURN time-limited credentials: `username: AUTH_SECRET`, MediaMTX's constants, one pair per allocation renewed half-way (F20P2, 2026-12-15)
+
+A TURN server run with a shared secret (coturn's `use-auth-secret`, draft-uberti-behave-turn-rest) takes a user name that is a Unix expiry, `:`, anything, with the base64 of the HMAC-SHA1 of that name under the secret as its password; nothing long-lived is ever sent. An entry of `webrtc.ice_servers` whose `username` is the word `AUTH_SECRET` now asks for that: its `credential` is the secret, and oxrtc makes the pair itself (`crates/webrtc/src/turn_rest.rs`, no new dependency: str0m's HMAC provider, `getrandom`, and a 12-line base64 held to RFC 4648's vectors; `turn/wanted.rs` puts it where a plain credential goes).
+
+What the references do, measured on the binaries (`scripts/turn_rest_check.py`, MediaMTX 1.21.3 with `webrtcICEServers2: [{url: turn:..., username: AUTH_SECRET, password: <secret>}]`, three `OPTIONS /cam/whep` in a row): each answer's `Link: rel="ice-server"` header carries a new pair `<expiry>:<20 random of a-z0-9>`, the expiry 86400 s ahead, the credential 28 characters of base64 (20 bytes), and every pair is accepted by a verifier written from the draft; go2rtc 1.9.15 has static credentials only (a `username: AUTH_SECRET` there would be sent as that literal word). oxrtc's pair has the same fields: 24 h ahead, 20 characters of `a-z0-9` drawn without modulo bias (a byte at or past 252 is thrown away), a 28-character base64 password, and the same verifier accepts it (one allocation at the verifier, user name `<now+86399>:<20>`); with a wrong secret the verifier refuses it and no allocation is made.
+
+Where oxrtc's choice differs and why it is the same or better. (1) MediaMTX makes a pair for each session because its pion peer connection owns its relay and hands the pair to the browser; oxrtc's TURN allocations are shared by every session and a viewer keeps the address it was offered (D13, D22), so the pair belongs to the allocation, and an allocation that lived a day would fail its Refresh once the expiry has passed (coturn checks the expiry at every request). So the pair is **renewed when half of its day is left**: `renew_loop` replaces the servers as `PUT /api/webrtc/ice` does (D22), the new allocation holds before the old one is retired, and no viewer is cut. MediaMTX does not meet the problem because its pair belongs to a session (read from its source, not run for 24 h). (2) Replacing the servers with the same entry again keeps the allocation and its pair (the pair of the allocation alive is verified against the secret and reused while more than 12 h is left): MediaMTX would make a new one each time, harmlessly, oxrtc would make a new allocation each time, which is what D22 avoids. (3) MediaMTX's `clientOnly` is not a thing here: oxrtc hands no ICE server to the browser (its TURN allocations are the server's own relayed candidates), so there is nothing a pair could be for. (4) The secret key is `credential`, WebRTC's own name and go2rtc's; MediaMTX's `password` is the same field under another name, and its `url` (one) is `urls` (a list). (5) An empty secret, or a failing random source, leaves the server out with a warning that names its position and never a value: MediaMTX, read from its source, would sign with an empty key. (6) Pulled WebRTC sources read the same list but read no user name or credential from it (no code outside `turn/` does), so the word `AUTH_SECRET` is never sent anywhere as a user name.
+
+Proven: `turn_rest_tests.rs` (RFC 4648's seven vectors, RFC 2202 case 2, a pair computed with Python's hmac, the shape, the unbiased draw, a failing source), `turn/servers_rest_tests.rs` (the pair of an entry, kept by a replacement that changes nothing, replaced by another secret, due at 12 h and not a minute before, the timer following a replacement to and from an `AUTH_SECRET` entry, an empty or missing secret), `crates/webrtc/tests/turn_rest.rs` against a test TURN server that checks as coturn does (an expired pair and another secret's pair are refused; a session whose only path is the relay plays; a wrong secret leaves the host candidates and delays no offer; the same entry again makes no new allocation), `scripts/turn_rest_check.py` on the real binaries. Not proven: coturn itself (not installed on this PC; the WSL distributions here have no `turnserver`), and a renewal at the real 12 h (the clock is read through `turn_rest::now_unix` and the logic is run at a fake time: `renew(now_unix)`).
 
 ## D163 - The G.726 codec follows FFmpeg's arithmetic where the recommendation leaves room, and saturates where FFmpeg wraps (F30 AUD3, 2026-12-15)
 

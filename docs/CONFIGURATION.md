@@ -436,8 +436,8 @@ rtsp:
 | `webrtc.filters.udp_ports` | `[first, last]` | none | two ports, first at most last | the range the UDP port is taken from when `webrtc.listen` has port 0, the first free one from a random start. go2rtc takes a random port of it for each connection; one shared socket has no use for that, and a `listen` with a port ignores it |
 | `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs. The same list is the base of every pulled WebRTC source (`#ice_servers=` adds to it): a session opened or reopened after the change uses the new one |
 | `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]`, `turns:host[:port]` | the server's URLs (port 3478 by default, 5349 for `turns:`). `turns:` (R43, RFC 7065) is TURN over TLS on one TCP connection, for a network that lets only TLS through (443 or 5349): the server's certificate must be one the system trusts and carry the URL's name; a TURN server with a certificate of its own is not served yet. `stuns:` is said at start and not used (a reflexive address learned over TCP is not the UDP one a peer reaches) |
-| `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |
-| `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
+| `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used); the word `AUTH_SECRET` asks for time-limited credentials made from the shared secret in `credential`, as MediaMTX's `webrtcICEServers2` does and coturn's `use-auth-secret` checks. For each allocation oxrtc makes the user name `<expiry>:<20 random characters of a-z0-9>` (the expiry is the Unix time 24 hours ahead) and the password, the base64 of the HMAC-SHA1 of that user name under the secret: the secret never goes on the wire, and a pair that leaks stops working at its expiry. A pair is replaced when half of its day is left: a new allocation is made beside the old one, which ends with the last session it carries, so no viewer is cut. An empty secret leaves the server out, said by its position in the log. MediaMTX's `password` is `credential` here (WebRTC's own name for it) |
+| `webrtc.ice_servers[].credential` | string | none | | the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
 | `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
@@ -463,6 +463,16 @@ webrtc:
       credential: "secret"
   max_sessions: 32
   lip_sync: true
+```
+
+A TURN server run with a shared secret (coturn's `use-auth-secret` and `static-auth-secret=...`) takes time-limited credentials: write the word `AUTH_SECRET` for the user name and the secret for the credential, and oxrtc makes the pair itself (the secret stays in this file, which holds every other credential: keep it readable by the service only).
+
+```yaml
+webrtc:
+  ice_servers:
+    - urls: ["turn:turn.example.net:3478?transport=udp"]
+      username: AUTH_SECRET
+      credential: "the static-auth-secret of the TURN server"
 ```
 
 ## `streams:` - the cameras

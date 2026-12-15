@@ -35,7 +35,7 @@ pub struct Hub {
     h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
     /// What makes the slate of a stream whose source is away, once the
     /// application set it ([`crate::gap`]); never set, there is none.
-    gap_maker: std::sync::OnceLock<Arc<dyn crate::gap::GapMaker>>,
+    gap: Arc<crate::slot::GapHub>,
     /// What is asked before a source starts and said after it stopped, once
     /// the application set it ([`crate::gate`]); never set, there is none.
     gate: std::sync::OnceLock<Arc<dyn crate::gate::SourceGate>>,
@@ -74,7 +74,7 @@ impl Hub {
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
-            gap_maker: std::sync::OnceLock::new(),
+            gap: Arc::default(),
             gate: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
             pushers: crate::push_registry::Pushers::default(),
@@ -109,6 +109,7 @@ impl Hub {
         if let Some(link) = link {
             slot.bind_gate(link);
         }
+        slot.bind_gap(crate::slot::GapLink::new(self.gap.clone(), stream));
         slot
     }
 
@@ -120,12 +121,32 @@ impl Hub {
     /// Sets what makes a stream's slate, once: a later call is ignored and
     /// returns `false` ([`crate::gap`]).
     pub fn set_gap_maker(&self, maker: Arc<dyn crate::gap::GapMaker>) -> bool {
-        self.gap_maker.set(maker).is_ok()
+        self.gap.set_maker(maker)
     }
 
     /// What makes a stream's slate, when one was set.
     pub fn gap_maker(&self) -> Option<Arc<dyn crate::gap::GapMaker>> {
-        self.gap_maker.get().cloned()
+        self.gap.maker()
+    }
+
+    /// Gives `stream` a slate (`Some`) or takes it away (`None`): while a source
+    /// of the stream is away and someone reads it, the application's maker
+    /// ([`Self::set_gap_maker`]) makes the slate its readers see
+    /// ([`crate::gap`]). The same configuration again changes nothing, and a
+    /// reader is never dropped by a change: a slate that lost its configuration
+    /// stops, the stream goes on. The stream need not exist yet.
+    pub fn set_gap(&self, stream: &str, config: Option<crate::gap::GapConfig>) -> Result<(), crate::gap::GapError> {
+        self.gap.set(stream, config)
+    }
+
+    /// The slate configuration of `stream`, when it has one.
+    pub fn gap_config(&self, stream: &str) -> Option<Arc<crate::gap::GapConfig>> {
+        self.gap.config(stream)
+    }
+
+    /// Slates running now, over every stream.
+    pub fn gaps_running(&self) -> usize {
+        self.gap.running()
     }
 
     /// Sets the output memory budget, once: a later call is ignored and

@@ -39,11 +39,8 @@ pub(crate) struct Counters {
     pub(crate) rejected: AtomicU64,
     /// What the slate published (never in `frames`/`bytes`: those are the
     /// source's): its frames, their bytes, the runs of the slate.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
     pub(crate) gap_frames: AtomicU64,
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
     pub(crate) gap_bytes: AtomicU64,
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the snapshot of F24A4"))]
     pub(crate) gap_runs: AtomicU64,
 }
 
@@ -139,6 +136,10 @@ pub(crate) struct Channel {
     /// Whether a group of pictures larger than the cache was logged: once
     /// per source, reconnections included.
     gop_overflow_logged: AtomicBool,
+    /// The last track list the source itself announced in this process, kept
+    /// across reconnections and never set from a slate: the shape a slate
+    /// takes when nothing else says ([`Channel::last_shape`]).
+    last_shape: Mutex<Option<Vec<TrackInfo>>>,
 }
 
 /// What a new consumer starts from: the current tracks, the cached group of
@@ -168,6 +169,7 @@ impl Channel {
             epoch,
             label,
             gop_overflow_logged: AtomicBool::new(false),
+            last_shape: Mutex::new(None),
         })
     }
 
@@ -223,6 +225,7 @@ impl Channel {
         if tracks.len() > self.max_tracks {
             return Err(PublishError::InvalidTracks("too many tracks"));
         }
+        *self.last_shape.lock().unwrap_or_else(PoisonError::into_inner) = Some(tracks.clone());
         let tracks: Arc<[TrackInfo]> = tracks.into();
         {
             let mut inner = self.lock();
@@ -423,6 +426,11 @@ impl Channel {
     /// Frames published per track on the current connection.
     pub(crate) fn track_frames(&self) -> Vec<u64> {
         self.lock().track_frames.clone()
+    }
+
+    /// The last track list the source announced, if it ever did.
+    pub(crate) fn last_shape(&self) -> Option<Vec<TrackInfo>> {
+        self.last_shape.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub(crate) fn last_frame(&self) -> Option<Instant> {

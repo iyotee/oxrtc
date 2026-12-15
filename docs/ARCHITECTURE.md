@@ -276,7 +276,31 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   but never move `last_frame`, the cadence, the picture rate, `frames`, `bytes` or `rejected`; `Channel::reset`
   keeps a running slate; the driver's `set_tracks` is held and its sound kept (4 MiB, 2 s), and its first video
   keyframe (first frame without video; first frame with `Item::Discontinuity` after 3 s) ends the slate and tells
-  the source's tracks. The slot's triggers and the application's maker come with F24A2 and F24G.
+  the source's tracks. A minimum length (`gap_begin_for(tracks, min)`,
+  `GapConfig::min_slate`) holds a source that comes back sooner: its first keyframe and what follows are kept (the
+  same 4 MiB and 2 s) and the first frame after the minimum, or the slate's controller at that instant
+  (`gap_release`), makes the cutover from the held keyframe on.
+  The slot's side is `slot_gap.rs` and `slot_gap_control.rs` (F24A2, D159). `Hub::set_gap(stream, Some(config))`
+  gives a stream its `GapConfig` (checked; the same one again changes nothing; `None` takes it away; 4096 streams
+  at most); the hub keeps the configurations, the maker and the count of generators running (`GapHub`, one
+  per hub; `Hub::gaps_running`). A slot made by the hub knows its stream's name (`GapLink`); the first demand on it
+  starts one task (`control`) that lives while demand lasts and is cancelled at the last release, with no grace.
+  The task reads the supervisor's facts (the failure count, the state, `last_frame`, the last run's last delivery
+  kept past the channel's reset, the cause of the last error, `Slot::set_present` for a passive source,
+  `Slot::set_forced`) and decides with the pure function `decide`: away at once when forced or when the source
+  stopped for a reason retrying cannot fix; `after` (500 ms) from the first failure since it last delivered; `connect`
+  (2000 ms) from the demand when it never delivered (`after` when it was known to be failing as the demand began);
+  `quiet` without a frame while it lives (default: the larger of 2 s and four times its longest gap, at most its
+  stall timeout). The cause is the last error's (`Auth` is `refused`, `Unsupported` and `Declined` are `failed`, else
+  `away`; `connecting` before any delivery) and a change is passed to the generator (`GapRun::update`). The shape
+  is the stream's configured tracks, else what the source declares, else the last list it announced in this
+  process (`Channel::last_shape`, never from a slate), else H.264 alone; a video codec the maker cannot make becomes
+  `codec` or H.264, a sound it cannot make is dropped. The task publishes what the generator has due (1,024 frames
+  a poll at most, 5 ms to 1 s between polls) and stops it when the channel cut over, when the stream lost its
+  configuration or when a maintenance slate was lifted; `always_available.max_active` generators run at once over
+  the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
+  has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
+  probe deadline for a codec it already knows.
   The file's section is `crates/api/src/config/always.rs` (F24P1; the value parsers are in `always_keys.rs`):
   `AlwaysSection` (the section's keys as defaults, one `AlwaysEntry` per `streams` selector, an entry's keys over
   them, `tracks`/`file`/`image` replaced as one unit), `AlwaysSection::load` (reads each named file once, size
@@ -741,6 +765,16 @@ picks one:
   and no session has a route through its relayed address
   (`Registry::uses_relay`). A STUN server is a probe with a stop of its own and
   is added or removed in the same call.
+- **A TURN pair that is generated** (`username: AUTH_SECRET`, D162). The entry's
+  `credential` is a shared secret, not a password: `turn_rest.rs` makes, for each
+  allocation, the user name `<expiry>:<20 characters of a-z0-9>` (the expiry 24 h
+  ahead) and the base64 of its HMAC-SHA1 under the secret, and `turn/wanted.rs`
+  puts the pair where a plain credential would be, so the allocation, its
+  retirement and the replacement above are unchanged. An allocation keeps its
+  pair while more than half of its day is left (a replacement that changes
+  nothing makes nothing new); `renew_loop` in `server.rs` wakes when the first
+  pair is half spent and replaces the servers as `PUT /api/webrtc/ice` would,
+  so a new allocation holds before the old one is retired and no viewer is cut.
 
 **The session resource** (`resource.rs`, R45, D23). Each answered offer is a
 resource, `Location: /api/webrtc/<id>` (under the path a reverse proxy names
