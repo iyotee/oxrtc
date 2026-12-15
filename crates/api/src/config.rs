@@ -47,7 +47,10 @@ pub use hass::{
 };
 pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
-pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
+pub use log_section::{
+    DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
+    MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
+};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,

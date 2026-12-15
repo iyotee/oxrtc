@@ -130,7 +130,7 @@ webrtc:
   filters: {candidates: [x]}
   ice_servers: [{urls: [stun:x], password: leaked-value}]
 log:
-  output: color
+  Verbosity: color
   level: debug
 rtsp:
   default_query: video
@@ -142,7 +142,7 @@ rtsp:
     assert_eq!(cfg.api.origin, oxrtc_api::OriginPolicy::Any);
     assert_eq!(cfg.log.level, "debug");
     let all = warnings.join("\n");
-    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.output", "rtsp.default_query"] {
+    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.Verbosity", "rtsp.default_query"] {
         assert!(all.contains(key), "{key} not warned: {all}");
     }
     assert!(!all.contains("api.origin"), "{all}");
@@ -547,12 +547,13 @@ fn a_module_has_a_level_of_its_own_as_in_go2rtc() {
     let modules: Vec<(&str, &str)> = cfg.log.modules.iter().map(|(m, l)| (m.as_str(), l.as_str())).collect();
     assert_eq!(modules, [("hls", "debug"), ("rtsp", "trace")]);
     // go2rtc's other keys are not modules: `format` and `time` are read
-    // (F22LG2), `output` is not yet and is said, like a name that is no module.
+    // (F22LG2), `output` since F22LG3; only a name that is no module is said.
     let (cfg, warnings) =
         config::parse("log:\n  format: json\n  output: stderr\n  time: UNIXMS\n  Not A Module: 1\n").unwrap();
     assert!(cfg.log.modules.is_empty());
     assert_eq!((cfg.log.format.as_str(), cfg.log.time.as_deref()), ("json", Some("UNIXMS")));
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(cfg.log.output.as_deref(), Some("stderr"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     // An empty `time` is a value (no time at all); an absent one is the format's own.
     let (cfg, _) = config::parse("log:\n  time: ''\n").unwrap();
     assert_eq!(cfg.log.time.as_deref(), Some(""));
@@ -577,4 +578,39 @@ fn the_modules_of_a_file_are_bounded() {
     let long = "x".repeat(config::MAX_LOG_MODULE_BYTES + 1);
     let (cfg, warnings) = config::parse(&format!("log:\n  {long}: info\n")).unwrap();
     assert!(cfg.log.modules.is_empty() && warnings.len() == 1, "{warnings:?}");
+}
+
+/// `log.output`, `log.destinations`, `log.file*` (F22LG3).
+#[test]
+fn the_log_sinks_are_read_with_their_limits() {
+    let (cfg, warnings) = config::parse(
+        "log:\n  output: 'file:/var/log/o.log'\n  destinations: [stdout, file]\n  file: x.log\n  file_max_mib: 5\n  file_keep: 3\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let log = &cfg.log;
+    assert_eq!(log.output.as_deref(), Some("file:/var/log/o.log"));
+    assert_eq!(log.destinations.as_deref(), Some(&["stdout".to_owned(), "file".to_owned()][..]));
+    assert_eq!((log.file.as_deref(), log.file_max_mib, log.file_keep), (Some("x.log"), 5, 3));
+    // Absent: nothing decided, no rotation, seven kept.
+    let (cfg, _) = config::parse("log:\n  level: info\n").unwrap();
+    let log = &cfg.log;
+    assert_eq!((log.output.clone(), log.destinations.clone(), log.file.clone()), (None, None, None));
+    assert_eq!((log.file_max_mib, log.file_keep), (0, 7));
+    // An empty output is a value (the ring only), and an empty list is no sink.
+    let (cfg, _) = config::parse("log:\n  output: ''\n  destinations: []\n").unwrap();
+    assert_eq!((cfg.log.output.as_deref(), cfg.log.destinations.as_deref()), (Some(""), Some(&[][..])));
+    // `destinations` takes one name as a list of one.
+    let (cfg, _) = config::parse("log:\n  destinations: file\n").unwrap();
+    assert_eq!(cfg.log.destinations.as_deref(), Some(&["file".to_owned()][..]));
+}
+
+#[test]
+fn the_log_file_limits_are_bounded() {
+    for text in ["file_keep: 101", "file_keep: -1", "file_keep: many", "file_max_mib: 4097", "file_max_mib: 1.5"] {
+        assert!(config::parse(&format!("log:\n  {text}\n")).is_err(), "{text}");
+    }
+    let many = (0..17).map(|_| "stdout").collect::<Vec<_>>().join(", ");
+    assert!(config::parse(&format!("log:\n  destinations: [{many}]\n")).is_err());
+    assert!(config::parse("log:\n  file_keep: 100\n  file_max_mib: 4096\n").is_ok());
 }

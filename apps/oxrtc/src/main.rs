@@ -79,6 +79,7 @@ fn main() -> ExitCode {
             stop_signal().await;
             on_signal.cancel();
         });
+        reopen_logs_on_signal(logs.reopener());
         ExitCode::from(supervisor::serve(&layers, &logs, stop, || {}).await)
     });
     // Nothing left to wait for once the servers are down; with the 4 s task
@@ -158,6 +159,28 @@ fn service(_: cli::ServiceCommand) -> ExitCode {
     eprintln!("oxrtc: a service is a Windows thing; on Linux run packaging/systemd/oxrtc.service (docs/PACKAGING.md)");
     ExitCode::from(2)
 }
+
+/// `SIGUSR1` reopens the log files: what `logrotate`'s `postrotate` sends
+/// after it renamed one (`SIGHUP` keeps meaning reload). No other system has
+/// the signal; `POST /api/log/reopen` is for them.
+#[cfg(unix)]
+fn reopen_logs_on_signal(reopener: logging::Reopener) {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::user_defined1()) {
+        Ok(mut usr1) => {
+            tokio::spawn(async move {
+                while usr1.recv().await.is_some() {
+                    let files = reopener.reopen();
+                    tracing::info!(sinks = files, "SIGUSR1: reopening the log files");
+                }
+            });
+        }
+        Err(error) => tracing::warn!("cannot listen for SIGUSR1: {error}"),
+    }
+}
+
+#[cfg(not(unix))]
+fn reopen_logs_on_signal(_reopener: logging::Reopener) {}
 
 /// Waits for Ctrl+C, or SIGTERM on Unix (Ctrl+Break, console close and
 /// system shutdown on Windows). If no signal can be listened to, waits

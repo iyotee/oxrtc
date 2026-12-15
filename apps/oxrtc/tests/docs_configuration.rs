@@ -117,8 +117,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
+            // (A key with a number of its own refuses the word, and is not a module.)
             if section == "log"
-                && parse(&format!("log:\n  {literal}: info\n")).unwrap().0.log.modules.contains_key(&literal)
+                && parse(&format!("log:\n  {literal}: info\n")).is_ok_and(|p| p.0.log.modules.contains_key(&literal))
             {
                 continue;
             }

@@ -9264,3 +9264,58 @@ accepted, 1 MiB refused) and at 100 headers, so a flood of 101 `Set-Cookie` line
 
 Changes if: HSPR1 shows MediaMTX or a CDN needing a cookie across subdomains, or a packager whose
 segments take longer than 4 times their duration to download steadily.
+
+## D149 - One bounded queue and thread per sink, a file that refuses the start when it cannot be opened, and rotation built in (F22LG3, 2026-12-15)
+
+F22LG3: `crates/logsink/src/{sink,file,rotation,queue}.rs`, `apps/oxrtc/src/logging/{sinks,writer}.rs`, `log.output`,
+`log.destinations`, `log.file`, `log.file_max_mib` and `log.file_keep` in `crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows; every listener off or on port 0):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Destinations | `log.output`: `stdout`, `stderr`, `file[:path]` (default `go2rtc.log`), empty for the in-memory ring only | `logDestinations`: `stdout`, `file`, `syslog` (a list; none on Windows for syslog), `logFile` (default `mediamtx.log`) |
+| A file that cannot be opened (a directory in its place) | starts and runs; every event prints `zerolog: could not write event: invalid argument` on standard error and is lost | refuses the start: `ERR: open blocked.log: is a directory`, exit 1 |
+| A file in a directory that is missing | the same as above, nothing is made | refused: `open sub/m.log: ... path not found`, exit 1 (the directory is not made) |
+| Rotation | none | none; the documentation says to use `logrotate` with `copytruncate` (lines between the copy and the truncate are lost; no such tool on Windows) |
+| Reopen after an external rotation | none | none |
+| Where a line is written | in the caller, under the logger's lock | in the caller, under a mutex |
+| Several destinations | one | a list, each written in turn in the caller |
+
+**Decision.**
+
+1. *Every sink has a queue and a writer thread of its own* (`queue::spawn`, D38's design kept for each): a file on a stuck disk
+   fills its own 4096 lines and drops them, counted and said ahead of the next line that gets through, and standard output goes
+   on. Neither reference can say that: both write in the caller. A reload keeps the sink of a destination that did not change
+   (an unread standard output keeps its queue), opens the new ones before anything changes and lets the removed ones write out
+   what they hold on a thread of their own, so a stuck pipe never holds a reload.
+2. *A file that cannot be opened refuses the start* (exit 1, the path named), as MediaMTX does and go2rtc does not: a log nobody
+   notices is missing is worse than a server that does not start. A reload to such a file is a failed prepare (`LogComponent`)
+   that changes nothing, which is MediaMTX's "restore the previous instance" without ever having changed it. One level of
+   directory is made (a typo is not a tree), which MediaMTX does not do: `log.file: logs/oxrtc.log` works on a first run.
+3. *Rotation is built in and in the writer thread.* `log.file_max_mib` (0 never, the references' behaviour, the default) and
+   `log.file_keep` (7, at most 100): at the limit the file is renamed up as `logrotate` names it (`.1` newest) and a new one
+   opened. The plan of renames is a pure function of the files that exist (`rotation::plan`), proptested: any sequence of
+   rotations keeps exactly `keep` files in order, no rename lands on an existing name, and a rotation that was cut short
+   leaves a gap that the next one fills before it deletes anything. A rotation that is refused (Windows, a reader without
+   share-delete) writes on to the current file, says so once a minute and tries again after another tenth of the limit. No
+   compression: a dependency for little (owner question 6 of PLAN-F22-CONFIG).
+4. *The file is opened for append, mode 0640 on Unix, share-delete on Windows* (a shipper can read it and a tool can rename it
+   while it is open). `Sink::reopen` opens the path again (`SIGUSR1`, the signal `logrotate`'s `postrotate` sends; `SIGHUP`
+   stays reload): the old handle is kept if the new open fails, so no line is lost between the rename and the signal. The log
+   API's `POST /api/log/reopen` is F22LG6's.
+5. *`log.output` and `log.destinations` both, and both at once if both are given.* go2rtc's single value stays valid
+   (`file:<path>` names the file in place; empty is the ring only); MediaMTX's list is read as a list. An unknown name is said
+   at a start and refuses a reload, and standard output stands if no valid name is left rather than a log that goes nowhere.
+   `syslog` and `journald` are F22LG4 and F22LG5's names: until they land they are unknown, not silently ignored.
+6. *One layout for every sink.* `log.format` applies to all of them; an empty format is colour only where standard output is a
+   terminal, so a file stays plain unless the operator names `color` (his choice, written down in the configuration page).
+7. *The Windows service's file is the same sink* (`FileSink`, 10 MiB, one older file): the service gave a file where a console
+   program has standard output, and `log.destinations: [stdout]` in a service writes to it.
+
+Not measured here: a disk that is full (a 1 MiB tmpfs: F22LG3's proof names WSL1; the writer thread's handling of a refused
+line is a unit test with a sink that refuses: the line is dropped, counted and the next one that gets through carries the
+count), and MediaMTX's behaviour on the same volume.
+
+Changes if: a collector needs compressed rotated files (a `flate2` dependency, owner question 6) or an operator wants the
+default file limit on (one line and one test).
