@@ -118,6 +118,23 @@ async fn a_pong_and_a_close_are_handled() {
     let mut ws = connect(&format!("ws://127.0.0.1:{port}/"), &WsOptions::default(), &tls()).await.unwrap();
     assert_eq!(ws.recv().await.unwrap(), Some(WsMessage::Text("after".into())));
     assert_eq!(ws.recv().await.unwrap(), None);
+    assert_eq!(ws.close_code(), None, "a close with no frame has no code");
+}
+
+#[tokio::test]
+async fn the_close_code_of_a_going_away_is_kept() {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    let (l, port) = listener().await;
+    tokio::spawn(async move {
+        let (tcp, _) = l.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        ws.close(Some(CloseFrame { code: CloseCode::Away, reason: "stopping".into() })).await.unwrap();
+    });
+    let mut ws = connect(&format!("ws://127.0.0.1:{port}/"), &WsOptions::default(), &tls()).await.unwrap();
+    assert_eq!(ws.close_code(), None, "nothing is closed yet");
+    assert_eq!(ws.recv().await.unwrap(), None);
+    assert_eq!(ws.close_code(), Some(1001));
 }
 
 async fn raw_server(answer: &'static [u8]) -> u16 {

@@ -17,6 +17,17 @@ pub use mux::{Answer, Client, MuxLimits, Subscription};
 /// Where an instance's WebSocket API is, for a base URL (`http://host:8123`,
 /// `https://host/prefix`): the scheme turned into `ws`/`wss` and `/api/websocket` added.
 pub fn websocket_url(base: &str) -> Result<String, HassError> {
+    Ok(format!("{}/api/websocket", socket_base(base)?))
+}
+
+/// Where the Supervisor's proxy to Home Assistant's WebSocket is, for the
+/// Supervisor's address (`http://supervisor`): `ws://supervisor/core/websocket`.
+pub fn supervisor_websocket_url(base: &str) -> Result<String, HassError> {
+    Ok(format!("{}/core/websocket", socket_base(base)?))
+}
+
+/// `base` with its scheme turned into `ws`/`wss`, and no trailing slash.
+fn socket_base(base: &str) -> Result<String, HassError> {
     let trimmed = base.trim().trim_end_matches('/');
     let rest = if let Some(rest) = strip(trimmed, "https://") {
         format!("wss://{rest}")
@@ -27,7 +38,7 @@ pub fn websocket_url(base: &str) -> Result<String, HassError> {
     } else {
         return Err(HassError::Unsupported("hass.url must start with http:// or https://".to_owned()));
     };
-    Ok(format!("{rest}/api/websocket"))
+    Ok(rest)
 }
 
 fn strip<'a>(text: &'a str, scheme: &str) -> Option<&'a str> {
@@ -79,6 +90,17 @@ pub async fn connect(
     Ok(Client::start(socket, limits, version))
 }
 
+/// A close of the connection, as the code of its close frame tells: 1001
+/// (going away), 1012 (service restart) and 1013 (try again later) are Home
+/// Assistant stopping or restarting, which takes a minute or two and is
+/// asked again on the backoff, not at once.
+pub(crate) fn closed(socket: &ws::WebSocket, what: &str) -> HassError {
+    match socket.close_code() {
+        Some(1001 | 1012 | 1013) => HassError::Busy("Home Assistant is stopping or restarting".to_owned()),
+        _ => HassError::Closed(what.to_owned()),
+    }
+}
+
 async fn next_text(socket: &mut ws::WebSocket) -> Result<conn::Frame, HassError> {
     match socket.recv().await? {
         Some(WsMessage::Text(text)) => {
@@ -89,6 +111,6 @@ async fn next_text(socket: &mut ws::WebSocket) -> Result<conn::Frame, HassError>
             Ok(frames.remove(0))
         }
         Some(WsMessage::Binary(_)) => Err(HassError::Protocol("a binary message during the login".to_owned())),
-        None => Err(HassError::Closed("Home Assistant closed the connection during the login".to_owned())),
+        None => Err(closed(socket, "Home Assistant closed the connection during the login")),
     }
 }
