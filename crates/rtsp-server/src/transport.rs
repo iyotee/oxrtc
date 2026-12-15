@@ -52,9 +52,9 @@ impl LowerTransport {
     }
 }
 
-/// What this server can run today: TCP alone. UDP is the next step of the
-/// RTSP server's roadmap (F13S2), multicast the one after (F13S4); a set that
-/// names them still answers `461` to their offers until they run.
+/// What always runs: TCP. UDP runs when the shared sockets are bound
+/// (`rtsp.udp_listen`, F13S2); multicast is the step after (F13S4), and a set
+/// that names it still answers `461` to its offers until it runs.
 const RUNNING: [LowerTransport; 1] = [LowerTransport::Tcp];
 
 /// Which end of a session asks.
@@ -308,8 +308,20 @@ pub(crate) fn parse(value: &str) -> Result<Vec<Offer>, Bad> {
 
 /// The first offer, in the client's order, that `allowed` (`rtsp.transports`)
 /// lets in, this server can run, and `role` can use: plain RTP/AVP, and a
-/// mode that is not the other end's (a reader does not `RECORD`).
+/// mode that is not the other end's (a reader does not `RECORD`). TCP is what
+/// always runs; [`choose_among`] names the others that do.
 pub(crate) fn choose<'a>(offers: &'a [Offer], allowed: &[LowerTransport], role: Role) -> Option<&'a Offer> {
+    choose_among(offers, allowed, &RUNNING, role)
+}
+
+/// [`choose`] for a server that runs `running` (TCP, and UDP when its sockets
+/// are bound and the client's address can be sent to).
+pub(crate) fn choose_among<'a>(
+    offers: &'a [Offer],
+    allowed: &[LowerTransport],
+    running: &[LowerTransport],
+    role: Role,
+) -> Option<&'a Offer> {
     offers.iter().find(|offer| {
         let mode_fits = match role {
             Role::Reader => offer.mode_play || !offer.mode_record,
@@ -317,7 +329,7 @@ pub(crate) fn choose<'a>(offers: &'a [Offer], allowed: &[LowerTransport], role: 
         };
         offer.profile == Profile::Avp
             && mode_fits
-            && offer.lower.is_some_and(|lower| allowed.contains(&lower) && RUNNING.contains(&lower))
+            && offer.lower.is_some_and(|lower| allowed.contains(&lower) && running.contains(&lower))
     })
 }
 
@@ -346,6 +358,16 @@ pub(crate) fn tcp_answer(channels: (u8, u8), ssrc: Option<u32>, role: Role) -> S
         }
         None => format!("RTP/AVP/TCP;unicast;interleaved={}-{};mode={mode}", channels.0, channels.1),
     }
+}
+
+/// The `Transport` answer for RTP over UDP to a reader: the client's own
+/// ports, the server's pair, and the SSRC. The one place numbers a client
+/// wrote are written back, and only a `u16` pair that passed as a real pair.
+pub(crate) fn udp_answer(client: (u16, u16), server: (u16, u16), ssrc: u32) -> String {
+    format!(
+        "RTP/AVP;unicast;client_port={}-{};server_port={}-{};ssrc={ssrc:08X};mode=play",
+        client.0, client.1, server.0, server.1
+    )
 }
 
 #[cfg(test)]

@@ -1965,7 +1965,7 @@ against 569 (W4).
    `a=framerate:2` read `0/0`). With an older FFmpeg the one-picture-a-second
    webcam would be encoded as if it sent 90000, so `-fpsprobesize 0` is
    given only to an FFmpeg of 8 or later, asked once with `ffmpeg -version`
-   when the first transcode starts (`crates/ffmpeg/src/version.rs`; a
+   when the first transcode starts (`crates/ffmpeg/src/caps/`, which replaced `version.rs`; a
    development build `N-...` counts as new, an unreadable answer as old).
    With 6.1 and 7.1 (Ubuntu 24.04, Debian 13: what a Raspberry Pi installs)
    the transcodes keep FFmpeg's guess and its wait, as before; the
@@ -9862,7 +9862,170 @@ Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX r
 rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
 between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
 
+## D160 - The playlist layer of an HLS source: what is read, tolerated and refused, and which variant is chosen (HSPL1 and HSPL2, 2026-12-15)
 
+`crates/hls-playlist` reads the playlists of an HLS **source**. Two behaviours are decisions, the rest follows
+RFC 8216 and what encoders write.
+
+**Tolerated, each flagged in `Quirks` and tested:** a byte order mark; CR LF and a lone CR; blank lines,
+comments and padding on any line; `#EXTM3U` preceded by whitespace; a last line with no line break; no
+`EXT-X-VERSION`, `EXT-X-TARGETDURATION` or `EXT-X-MEDIA-SEQUENCE` (0); `EXTINF` of 0, negative (read as 0), an
+integer, `.5`, without the comma or with a title that has commas; an `EXTINF` above the target duration (flagged
+per segment, and counted again above 1.5 times); `EXT-X-BYTERANGE` before or after `EXTINF` (FFmpeg writes it
+after); an omitted offset (after the previous range of the same resource, else 0 and counted); URIs with
+spaces, `#` and non-ASCII; a URI line with no `EXTINF` (ignored); an unreadable program date (ignored); an
+`EXT-X-STREAM-INF` whose URI never comes (dropped, counted); unknown tags (RFC 8216 4.1).
+
+**Refused, with a reason that quotes nothing:** a body over 8 MiB; an HTML or XML page; binary data; a first
+line other than `#EXTM3U`; text that is not UTF-8; an IPTV channel list (`EXTINF` with `tvg-*` or `group-title`);
+segments and variants in one file; a quoted attribute never closed; a key with an IV over 16 bytes or not hex; a
+map without a URI; a variable defined twice, with an invalid name or never defined; expansion past 64 KiB a
+line or 32 MiB in all; every count limit of `limits.rs`. go2rtc 1.9.15 reads the body with `io.ReadAll`, no bound
+and no check that it is a playlist (`refs/go2rtc/pkg/hls/reader.go:103`).
+
+**Which variant (HSPL2).** go2rtc takes the first `EXT-X-STREAM-INF` by regular expression, whatever it is, and
+ignores `EXT-X-MEDIA`, so a stream whose sound is a rendition is silent (`reader.go:31-41`, read in the source).
+MediaMTX 1.21.3 (measured: a master listing a 80x60 variant before a 160x120 one, read through MediaMTX's HLS
+source and `ffprobe` on its RTSP output) reads the higher one, 160x120 H.264 with its AAC track; given a master
+whose 80x60 variant has `BANDWIDTH=900000,AVERAGE-BANDWIDTH=100000` against 523391 and 498325 for the 160x120,
+it reads the 80x60: it ranks by **`BANDWIDTH`**, the peak. oxrtc's default: among the variants whose pictures and
+sounds `codec_support` carries (a variant without `CODECS` is kept and probed at run time), a picture before sound
+only, then the highest **`AVERAGE-BANDWIDTH`** (else `BANDWIDTH`), the first listed on a tie. It agrees with
+MediaMTX wherever peak and average rank the variants alike, and where they do not it follows the average: the peak
+of a variable-rate encode says how large a burst can be, not how good the picture is. A variant that carries the
+picture but not all the sound (H.264 with AC-3) is chosen only when no variant carries everything, and one that
+carries only some sound only after that; MediaMTX skips the track it cannot carry and plays the rest, and so do we,
+but a variant that loses nothing wins. When nothing is carried the reason is MediaMTX's wording, "the stream doesn't
+contain any supported codec". The demuxed audio rendition of the variant's group is chosen as RFC 8216 says
+(`DEFAULT`, then `AUTOSELECT`, then the first listed; go2rtc reads none). `#variant`, `#bandwidth`, `#resolution`,
+`#audio` and `#video` override it; the same stream listed at several URIs (RFC 8216 6.3.4) is the chosen variant's
+backup list, and the other streams are an ordered failover list for the engine (HSEN6).
+
+**The support table** (`codec_support`) says H.264, H.265 (`hvc1`, `hev1`, and Dolby Vision `dvh1`/`dvhe` on its
+HEVC base layer), AAC-LC, HE-AAC and HE-AACv2, Opus and FLAC are carried, and AV1, VP9, VP8, MP3, AC-3, E-AC-3,
+other AAC object types and subtitles are not, until the codec lane (F30) flips each entry; `crates/hls-media`'s table
+(`unsupported.rs`) says the same of the segments, and the two are one place to edit per family.
+
+
+## D159 - When a slot is away: the triggers, the shape, and the bounds of a slate (F24 A2, 2026-12-15)
+
+**Decision.** A task per slot, alive only while the slot has demand and the hub has a maker and a configuration for the stream, decides when the
+slate starts (`crates/core/src/slot_gap_control.rs`, the pure function `decide`). The slot is away: at once when the operator forces a slate or the
+source stopped for a reason retrying cannot fix (`SourceError::Unsupported`); `after` (default 500 ms, the quick-retry cadence) after the **first**
+failure since it last delivered (a failure that follows another does not start the wait again); `connect` (default 2000 ms) after the demand began when
+it never delivered since, or `after` when it was already known to be failing (its last error is kept until a run delivers) as the demand began; `quiet`
+(default: the larger of 2 s and four times its longest gap, at most its stall timeout, so sooner than the watchdog) without a frame while it lives.
+The cause is the last error's: `Auth` is `refused`, `Unsupported` and `Declined` are `failed`, anything else `away`, and `connecting` for a source
+that never delivered and has not failed; a change of cause is passed to the generator. The generator stops at once when demand reaches 0 (no
+grace), when the channel has cut over, when the stream loses its configuration or when a maintenance slate is lifted and the source is not away.
+`min_slate` (1000 ms) is held by the channel: a source that returns sooner keeps its first keyframe and what follows, and takes over when the minimum
+has passed (the first frame after it, or the task at that instant), so a flapping source does not flash and no frame of it is lost. The shape is the
+configured tracks, else the source's declared codecs, else the last list it announced in this process, else H.264; a video codec the maker cannot
+make becomes the configured `codec` or H.264, a sound it cannot make is dropped, and a shape that is empty gives no slate. Bounds: 64 generators at
+once (`max_active`, over the hub), 1,024 frames a poll, 4,096 configured streams, each said once in the log.
+
+**What the references do** (plan section 2, measured on MediaMTX 1.21.3 and go2rtc 1.9.15 when the plan was written; not measured again here).
+MediaMTX has no trigger: an `alwaysAvailable` path shows its offline stream whenever no publisher is there, the source being connected all the
+time (`sourceOnDemand` is refused for such a path), so a reader of a path whose camera is down sees the slate at once and one whose camera drops sees
+it as soon as the sub-stream notices. go2rtc answers `DESCRIBE` of a stream whose source is away with 404 after 0.08 s and shows an attached
+viewer nothing new. oxrtc (before this step) answered the same viewer 404 after the probe deadline, 8.18 s on a refused port.
+
+**Why this is the same or better.** With `connect_ms: 0` the slate is at once, as MediaMTX's; the defaults wait 2 s (a camera that is about to answer
+is not announced as offline) and 500 ms after a drop (the quick retry's own cadence), and a viewer of a dead source is answered in `connect`, not
+at the probe deadline (measured in `crates/core/tests/gap_triggers.rs` on the paused clock: 300 ms against 2000 ms with the same source, and the
+stream with no slate behaves as it did, frame for frame). The source is not connected without a reader (MediaMTX's always is): the generator runs
+only while someone reads. The defaults 500/2000 ms are provisional: B5 sweeps them on the bench.
+
+**Known edges, recorded.** A slate forced on a source that is delivering is cut over at the source's next keyframe like any other (the channel
+does not yet hold a forced slate against a live source: F24A4). The slate's last frame does not finish at the cutover (F24A3). `hold` (the source
+connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first source keyframe that arrives within 2 s before it passes (the cutover
+buffer's age bound), so up to one group of pictures longer.
+
+
+## D161 - RTP over UDP to the RTSP server's readers: one shared socket pair, a session told apart by where its client listens, a report believed only about the stream it was sent (2026-12-15)
+
+F13S2. The RTSP server answered `461` to a UDP offer (D78), so FFmpeg's
+`-rtsp_transport udp`, MediaMTX with `rtspTransport: udp` and go2rtc with
+`#transport=udp` all fell back to TCP or failed. `rtsp.udp_listen` now serves them.
+
+**Measured on 2026-12-15** (go2rtc 1.9.15, MediaMTX 1.21.3 `rtspTransports: [tcp, udp]` with
+`rtpAddress`/`rtcpAddress` on probed ports, FFmpeg 8.0.1 publishing a 1080p25 x264 test pattern into
+it over TCP; a raw Python reader, `SETUP` over UDP, a receive buffer of 64 KiB or 4 MB; oxrtc pulling the same
+stream from MediaMTX and serving it):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| UDP offer to its server | `461` (D78) | `200`, `RTP/AVP;unicast;client_port=a-b;server_port=P-P+1;ssrc=..` (no `mode=`) | `200`, the same plus `;mode=play` |
+| sockets | none | one pair for every session (`rtpAddress`, `rtcpAddress`, RTCP = RTP + 1) | one pair (`rtsp.udp_listen`, the next port for RTCP) |
+| the same client ports twice, from one address | | second `SETUP` `400` | second `SETUP` `400` |
+| a keyframe of 65 KB (47 to 59 packets) | | all packets within 0.4 to 0.8 ms of each other | 3.2 to 6.4 ms (a burst of 24 KiB, then 100 Mbit/s) |
+| a keyframe of 150 KB, a receiver buffer of 64 KiB, loopback, one run each | | 8.31 % of the packets lost | 0.01 to 2.7 % lost paced, 0.6 to 1.0 % unpaced |
+| as a UDP client of oxrtc | pulls and relays the stream over UDP (`#transport=udp`) | pulls and relays it (`rtspTransport: udp`): a hole-punch datagram to the RTP port, then a report with no block (nothing received yet) | read, and not believed as a sign of life |
+
+The loss figures come from a machine other lanes were compiling on: the spread between runs of one
+program (0.01 % to 2.7 %) is larger than the gap between pacing and none, so **no claim is made for the
+pacing** beyond what the table says (MediaMTX sends a keyframe at once and loses the most on a small
+buffer; oxrtc does not). RS01 (F13S9) decides the burst and the rate on a quiet machine; they are two constants
+(`BURST_BYTES`, `RATE_BYTES_PER_SECOND` in `udp/send.rs`).
+
+**What oxrtc does.**
+
+1. **One pair of sockets** (`udp/mod.rs`), the RTP socket on `rtsp.udp_listen` and the RTCP socket on the next
+   port (port 0 probes an even port and its odd neighbour, 64 tries), `rtsp.udp_buffer_kib` of buffer each,
+   dual-stack on `[::]`. A pair that cannot be bound leaves the server up without UDP and says so once
+   (Windows reserves ranges of ports, os error 10013). UDP runs when `rtsp.transports` lists it **and** a
+   pair is bound; a file that lists `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` with a list
+   that leaves `udp` out, is refused at start naming both keys; `rtsp.udp_listen` alone makes the list
+   `[tcp, udp]`. `rtsp.transports` still defaults to `[tcp]` (owner question Q1).
+2. **A session is told apart by where its client listens** (`udp/table.rs`): the address of its TCP
+   connection and its `client_port` pair, one table for both sockets. The same ports of one address cannot be
+   taken twice (`400`, as MediaMTX), nor an RTP port of one that is the RTCP port of another. The table is
+   bounded (16384 tracks) and a track leaves it when its session ends, however it ends.
+3. **Media goes only to the address of the TCP connection.** A `destination=` in the offer is never read as an
+   address to send to (D78 keeps it as an IP and never follows it); the answer carries the client's own `u16`
+   pair and the server's, nothing else of the offer. A client behind a NAT whose observed port differs from its
+   announced one is not followed (not done, below).
+4. **A report is believed only about the stream it was sent.** An RTCP datagram from a registered address and
+   port must open with a report (RFC 3550 A.2: version 2, no padding on the first packet) and carry a block whose
+   source is the SSRC this server chose for that track (32 random bits) to refresh the session; the SSRC the
+   client reports with is locked by its first such report, and a goodbye ends the session only from it. A host
+   that spoofs the client's address and port and cannot read the stream can neither keep a session alive nor
+   end it. A report with no block (a client that has received nothing yet, as gortsplib's first) is read and
+   counted, and keeps nothing: the RTSP keepalives do.
+5. **The session timeout** (`rtsp.session_timeout_seconds`) restarts at any RTSP request (as before) and at
+   each believed report (MediaMTX: either); a UDP reader silent past it on both is closed. An RTCP goodbye from
+   the reporter closes the connection without a `TEARDOWN`.
+6. **Sending never waits for the network** (`udp/send.rs`): the reader's own queue (the same bounded `Outbox`
+   as TCP: 256 items, 1 MiB) feeds one task that cuts the packetizers' framing off, sends each packet by
+   `try_send_to` (a full system buffer is waited for at most 5 ms, then the datagram is dropped and counted,
+   `dropped_full`), and drops a datagram larger than `rtsp.udp_max_payload` (`dropped_big`). A frame the queue
+   refuses is dropped and the picture resumes at the next keyframe, as for a slow TCP reader: a reader that
+   cannot be sent to costs frames, never memory, and slows neither the hub nor another reader. A token bucket
+   spaces a keyframe's packets (24 KiB at once, then 12.5 MB/s) and so holds no packet for longer than
+   the keyframe takes at that rate.
+7. **Strangers**: a datagram from an address and port no session listens on costs one hash lookup and one
+   count (and a log line at most every 5 s, at debug); no per-source state is kept, so a flood from any number of
+   addresses holds no memory and the sessions' own reports are read among it (tested at 200 000 datagrams). A
+   per-source token bucket was not built: it costs a lookup of its own to protect a lookup, and its table is
+   either unbounded or a hash that strangers share.
+8. **Payload size.** A UDP reader's packetizers size to `rtsp.udp_max_payload` (1472, MediaMTX's
+   `udpMaxPayloadSize`, a datagram that fits a 1500-byte link without fragmenting) less the 12 bytes of RTP
+   header, when that is below `rtsp.pkt_size` (go2rtc's key, 1200 by default). Tracks of one session all travel
+   the same way (gortsplib refuses a mix as well: `400`).
+
+**Proven** by `tests/udp.rs` (a raw client on real sockets: the media on its ports from the server's pair, SSRC
+and sender report as promised, reports keeping a session twice past its timeout and the lack of them ending it,
+a report about another stream and an impostor's report keeping nothing, a goodbye, ports in use, `461` when not
+listed or not bound, `400` without ports; FFmpeg 8.0.1 `-rtsp_transport udp` reading as many pictures as over
+TCP with no message on stderr, its default order now served over UDP; MediaMTX 1.21.3 with `rtspTransport:
+udp` and go2rtc 1.9.15 with `#transport=udp` pulling and relaying the stream), the unit tests of `udp/`
+(RTCP parsing at its edges, the table, the pacer, the mux on real sockets, the flood) and the fuzz target
+`udp_datagram` with its two proptest twins.
+
+**Not done** (named, not hidden): UDP publishers (RECORD over UDP, F13S3); multicast (F13S4); a client behind
+a NAT that rewrites its ports (MediaMTX does not follow one either); the keyframe pacing's numbers on a quiet
+machine (RS01, F13S9); the sessions' receiver statistics in the API listing (F13P4: `ReceiverStats` is kept per
+session and logged at debug when it ends).
 ## D157 - Every route of the API has a class, and the class is data (F20H2, 2026-12-15)
 
 `crates/api/src/authz/table.rs` lists each route the API registers with what a credential must be allowed to do (F20-AUTH plan 3.4): `Public` (the login and its page, which check themselves), `Grant` (any valid grant: the version, the schemes, the OpenAPI file and the interface's files), `Checks` (an action, the protocol it arrives by and where the stream name comes from: a query key, a path segment, the name a `PUT` derives from `src`, or a listing filtered to the names the grant may read), `Capability` (a WHEP resource or an HLS session: the id and the creating user, or Api), `Socket` (each message checked as the route of its type) and `Own` (the profiler's credential, D152). A lane that adds a route adds its row in the same commit: `crates/api/tests/authz_routes.rs` fails for a route with no row, a row with no route, and a method the router answers that no row lists.
@@ -10014,3 +10177,91 @@ the web editor. Held by `tests/config_print.rs` (twenty secrets by five routes i
 server's log; the text read back is the same configuration; a mask fed back is refused), `tests/config_validate.rs` (the
 contract over forty files, strict on a run, the report, sixteen mistakes through MediaMTX's own binary) and the fuzz target
 `config_print`.
+## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
+
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
+`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+
+Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
+(its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
+ONVIF in any role. An NVR or Home Assistant that scans the LAN therefore never finds either. oxrtc is the first
+of the three that can be found.
+
+**Decision.**
+
+1. *Off by default, on by the operator* (`onvif.discovery.enabled`): announcing a device on a LAN is the
+   operator's choice (owner question 2). It refuses to start, saying why, when no device listens beyond
+   loopback (it would advertise an address nobody can use) and when the selected interface has no address.
+2. *Only addresses the host has, only ones the recipient can reach.* `XAddrs` are built from the host's own
+   up, non-loopback addresses the device service is bound to: an answer lists the addresses on the prober's
+   own subnet, a multicast `Hello` those of the interface it leaves by (IPv6 link-local never). A `Hello` that
+   names an address of someone else is impossible by construction.
+3. *Answers are paid for.* At most 2 answers a second and 10 a minute to one source address, 50 a second to
+   everyone, 4096 bytes an answer (addresses are cut to one a device, then devices dropped, then nothing is sent
+   and `dropped_size` counted), a `Probe` from a source on no local subnet dropped (the spoofing guard), a
+   repeated `MessageID` from one source answered once (a prober repeats its Probe and two interfaces may
+   deliver one datagram), 4096 sources and 256 message ids remembered at most. A request that matches nothing
+   costs no token. What was dropped is counted by reason and logged once a minute.
+4. *As the specification says.* Hello after 0-500 ms (`APP_MAX_DELAY`) and repeated twice with the 50-250 ms
+   then up to 450 ms back-off; ProbeMatches unicast to the prober's address and port after 0-500 ms; Resolve
+   answered; Bye at stop (repeated, concurrent on every interface), when a device goes and on
+   `SetDiscoveryMode NonDiscoverable`; `MetadataVersion` bumped when a device's scopes or service change or
+   the host's addresses do, with a Hello; `AppSequence` (instance = start time, message numbers counting).
+   Types match by namespace, not by prefix; scopes by RFC 3986 segment prefix (scheme and authority without
+   case, percent-escapes normalised, dot segments removed) unless the Probe names `uuid` (case-insensitive,
+   whole), `strcmp0` (exact) or `ldap` (read as a case-insensitive whole match: ONVIF defines no LDAP scope),
+   `none` and unknown rules matching nothing. An empty Probe matches every device, as go2rtc's client sends.
+5. *`hello` false is a real mode*: nothing is ever announced, Bye included; Probes are answered. It is what
+   the proofs on the owner's LAN use.
+6. *Answers leave from an ephemeral port of the interface's own address* (as `MulticastSender` already does
+   for the client), not from 3702: the group port is shared with the host's own discovery service
+   (`dasHost.exe` on Windows holds it twice) and nothing reads unicast answers from a socket bound there.
+
+**Why this is the same or better.** It does what neither reference does, so it cannot be worse on a row they
+have; against an ONVIF device's own firmware it is stricter on amplification (a camera answers every Probe it
+hears, from any source). Not done in this decision, left to the wiring step: the configuration keys
+(`onvif.discovery.*`) and `SetDiscoveryMode`, which need `OVC1`'s identity and `OVC3`'s listener.
+
+## D167 - Inline `#raw=` and `#input=` arguments are read against a table, never run as written (F16 FFRAW1-FFRAW2, 2026-12-15)
+
+**The question.** go2rtc splits what follows `#raw=` or `#input=` by shell rules and runs it
+(`configTemplate` in `internal/ffmpeg/ffmpeg.go`, `pkg/shell.QuoteSplit`): `ffmpeg:cam#raw=-vf transpose=1`,
+`#raw=-ss 00:00:20` (its issue 509) and `#input=-timeout {timeout} -i {input}` are its README's lines, and
+`#raw=-y out.mp4` or `-vf movie=file` run too. oxrtc took template names only (D6), so the README's lines failed
+with "no template named". MediaMTX has nothing of its own: its operator writes the whole command (`runOnInit`).
+
+**Measured on go2rtc 1.9.15 and FFmpeg 8.0.1.** Through the configuration file, `ffmpeg:virtual?video=testsrc&size=320x240#video=h264#raw=-metadata title=x -t 1`
+runs as `... -i testsrc=size=320x240 -metadata title=x -t 1 -c:v libx264 ...` (its `[exec] run` line, trace level) and
+`frame.jpeg` answers 200: every token is the operator's own. Through `PUT /api/streams`, the same line is refused `400`
+`streams: source with spaces may be insecure` (`internal/streams/handlers.go` `Validate`: any whitespace in a source),
+so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by the file.
+
+**Decision.**
+
+1. A `#raw=` or `#input=` value is, in this order: a template of the file (free text, the operator wrote it, D6);
+   for `#raw=` a built-in Home Assistant layout (D67); otherwise inline arguments, split as go2rtc splits them
+   (`split::quote_split`) and read by `crates/ffmpeg/src/rawargs` against a table of 82 options with a type each
+   (flags, bounded numbers, `WxH`, bitrates, `[HH:]MM:SS[.ms]` times, frame rates, word lists, codec names, `-map 0:v:N`
+   or `0:a:N`, `-x265-params` pairs, `-user_agent`, `-timeout {timeout}`, `-f` from decklink, v4l2, alsa, dshow,
+   avfoundation, gdigrab, x11grab) and 25 allow-listed filters plus `pan`, `drawtext` only through the FFHW2 builder.
+   A bare word that is no template says "no template named" as before.
+2. Refused for good, the reason in the sentence: every `-i` but the input template's own `-i {input}` (last, once),
+   `-filter_complex`, `-lavfi`, `-filter_script`, `-y`, `-n`, `-protocol_whitelist`, `-headers`, `-metadata`, `-attach`,
+   `-dump_attachment`, the hardware flags (they belong to `#hardware=`), `-f` in `#raw=` (the output is oxrtc's), `-f lavfi`
+   in `#input=` (FFIN5's), every filter that reads a file or opens a connection (movie, amovie, subtitles, ass, sendcmd,
+   lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
+   `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
+   as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
+   two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
+4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
+   filters, the output. A source with `#raw=-ss 00:00:20` gives go2rtc's vector (its issue 509 test).
+5. The inline form is accepted over `PUT /api/streams` too (go2rtc refuses it there), because what it accepts is
+   harmless by table and not by the absence of a space.
+
+**Why this is the same or better.** Every harmless line go2rtc's README, templates and tests write (50 for `#raw=`, 14
+for `#input=`) is accepted and gives its argument vector; what go2rtc would run and could harm (a file written or
+read, a second input, a graph that opens a connection) is refused with the token named; MediaMTX offers nothing here.
+The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
+(FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
+`#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.

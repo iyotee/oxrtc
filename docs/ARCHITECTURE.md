@@ -276,7 +276,31 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   but never move `last_frame`, the cadence, the picture rate, `frames`, `bytes` or `rejected`; `Channel::reset`
   keeps a running slate; the driver's `set_tracks` is held and its sound kept (4 MiB, 2 s), and its first video
   keyframe (first frame without video; first frame with `Item::Discontinuity` after 3 s) ends the slate and tells
-  the source's tracks. The slot's triggers and the application's maker come with F24A2 and F24G.
+  the source's tracks. A minimum length (`gap_begin_for(tracks, min)`,
+  `GapConfig::min_slate`) holds a source that comes back sooner: its first keyframe and what follows are kept (the
+  same 4 MiB and 2 s) and the first frame after the minimum, or the slate's controller at that instant
+  (`gap_release`), makes the cutover from the held keyframe on.
+  The slot's side is `slot_gap.rs` and `slot_gap_control.rs` (F24A2, D159). `Hub::set_gap(stream, Some(config))`
+  gives a stream its `GapConfig` (checked; the same one again changes nothing; `None` takes it away; 4096 streams
+  at most); the hub keeps the configurations, the maker and the count of generators running (`GapHub`, one
+  per hub; `Hub::gaps_running`). A slot made by the hub knows its stream's name (`GapLink`); the first demand on it
+  starts one task (`control`) that lives while demand lasts and is cancelled at the last release, with no grace.
+  The task reads the supervisor's facts (the failure count, the state, `last_frame`, the last run's last delivery
+  kept past the channel's reset, the cause of the last error, `Slot::set_present` for a passive source,
+  `Slot::set_forced`) and decides with the pure function `decide`: away at once when forced or when the source
+  stopped for a reason retrying cannot fix; `after` (500 ms) from the first failure since it last delivered; `connect`
+  (2000 ms) from the demand when it never delivered (`after` when it was known to be failing as the demand began);
+  `quiet` without a frame while it lives (default: the larger of 2 s and four times its longest gap, at most its
+  stall timeout). The cause is the last error's (`Auth` is `refused`, `Unsupported` and `Declined` are `failed`, else
+  `away`; `connecting` before any delivery) and a change is passed to the generator (`GapRun::update`). The shape
+  is the stream's configured tracks, else what the source declares, else the last list it announced in this
+  process (`Channel::last_shape`, never from a slate), else H.264 alone; a video codec the maker cannot make becomes
+  `codec` or H.264, a sound it cannot make is dropped. The task publishes what the generator has due (1,024 frames
+  a poll at most, 5 ms to 1 s between polls) and stops it when the channel cut over, when the stream lost its
+  configuration or when a maintenance slate was lifted; `always_available.max_active` generators run at once over
+  the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
+  has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
+  probe deadline for a codec it already knows.
   The file's section is `crates/api/src/config/always.rs` (F24P1; the value parsers are in `always_keys.rs`):
   `AlwaysSection` (the section's keys as defaults, one `AlwaysEntry` per `streams` selector, an entry's keys over
   them, `tracks`/`file`/`image` replaced as one unit), `AlwaysSection::load` (reads each named file once, size
@@ -607,8 +631,8 @@ nothing above 120 a second, pictures that arrived together; the owner, 2026-11-2
 D36: a 30-a-second webcam on an uneven minute, which FFmpeg's guess reads
 nothing of, is said 30 where its median read 26 to 29). The relay's `ffmpeg:`
 transcodes of a stream read by name read it with `-fpsprobesize 0` when
-FFmpeg is 8.0 or later (the first to read `a=framerate`; `version.rs` asks
-`ffmpeg -version` once): FFmpeg's own guess read 20 pictures (20 s on a
+FFmpeg is 8.0 or later (the first to read `a=framerate`; `caps/` asks
+`ffmpeg -version` once, with the six listings): FFmpeg's own guess read 20 pictures (20 s on a
 webcam of one a second). Such a reader says what it is (`source=ffmpeg:` in
 its query), and its `DESCRIBE` is held until the pace is known, 4 s at most
 and never past its FFmpeg's own timeout less a second, the source's start
@@ -1964,7 +1988,7 @@ destination for the same stream twice is one push; a destination is a
 The first piece of the ONVIF gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F18-ONVIF.md`):
 a protocol crate that finds cameras on the LAN with the OASIS WS-Discovery
 1.1 `Probe`/`ProbeMatches` exchange ONVIF's Core discovery chapter uses. The
-responder half (oxrtc answering a `Probe`, D102's `OVD2`), the typed
+responder half (oxrtc answering a `Probe` and announcing itself, D164, `OVD2`) lives in the same crate; the typed
 messages of the planned `oxrtc-onvif` helper crate (`OVA4`), and the `onvif`
 scheme's source and device (`crates/onvif-client`, `crates/onvif-server`,
 `OVB`/`OVC`) are later steps of the same gap; `crates/wsd` does not depend
@@ -1976,6 +2000,16 @@ on them, or on each other protocol crate, as `CLAUDE.md` asks.
 | `message.rs` | A small, bounded reader and writer of the handful of WS-Discovery elements the client needs (`Probe`, `ProbeMatches`, `Hello`, `Bye`): not a validating XML parser, written because this step runs before `OVA4`'s typed messages land, and meant to be replaced by them |
 | `collector.rs` | `Collector`/`DiscoveredDevice`: merges answers by endpoint reference or by a shared `XAddrs`, fixes an `http://0.0.0.0/...` `XAddrs` to the sender's address (the bug go2rtc's own client has for exactly that string), keeps every `XAddrs` of a multi-address camera (go2rtc keeps one and breaks), 1024 devices at most |
 | `probe.rs` | `Probe::run(ProbeSpec)`: sends on every selected interface 3 times with a jittered 50-250 ms gap (the OASIS repeat schedule), reads every sender's own unicast port and, when asked, the multicast group for `Hello`, drops any answer whose `RelatesTo` is not the sent `Probe`'s own `MessageID` |
+| `request.rs` | Reads a datagram a prober sent: a `Probe` (types resolved against the `xmlns` in scope, scopes and their `MatchBy`) or a `Resolve`; bounded to 16 KiB and 16 tokens, never panics |
+| `matching.rs` | When a `Probe` matches a device: types by namespace, scopes by RFC 3986 prefix (or `uuid`, `strcmp0`, `ldap`; `none` matches nothing) |
+| `announce.rs` | The messages the responder writes: `Hello`, `Bye`, `ProbeMatches`, `ResolveMatches`, with `AppSequence` |
+| `device.rs` | `DeviceEntry` (identity, scopes, where the device service listens) and the `XAddrs` it can honestly list for a prober or an interface |
+| `subnets.rs` | The host's addresses with their prefixes: the choice of address and the spoofing guard (a source on no local subnet is dropped) |
+| `limiter.rs` | `RateLimiter` (2 a second and 10 a minute per source, 50 a second overall, 4096 sources) and `Recent` (a repeated `MessageID` answered once) |
+| `counters.rs` | What was answered and what was dropped, by reason |
+| `responder.rs` | `Responder`: a datagram in, at most one `Reply` out; devices and addresses in, the `Hello`/`Bye` they call for out; no socket, no clock (D164) |
+| `service.rs` | `ResponderService`: the group joined on the selected interfaces, answers sent after their jitter, `Hello`/`Bye` repeated, refuses to start with nothing reachable |
+| `fuzzing_responder.rs` | The `wsd_responder` harness: datagrams from sources on and off the local subnets at moments the input chooses, with the limits written out as constants |
 | `fuzzing.rs` | The `wsd_datagram` harness: a stream of `(source, datagram)` pairs decoded out of the fuzzer's bytes, fed through `message.rs` and `collector.rs` the way the read loop does |
 
 **Reused, not rewritten.** `oxrtc-net`'s `UdpListener` already joins a
@@ -2198,6 +2232,42 @@ that FFmpeg runs unconfined and outlives a killed oxrtc, and starts FFmpeg
 directly. A set-user-ID launcher of FFmpeg (snap's) cannot run under
 no-new-privileges: use the distribution's FFmpeg or a static build.
 
+**What the FFmpeg that runs can do** (`crates/ffmpeg/src/caps/`, F16 FFIN2).
+`CapsProbe` (one per `FfmpegFactory`, a `OnceCell` as `version.rs` was, which it
+replaces) asks the operator's `ffmpeg.bin` seven questions at once through the
+same `Launch` as every FFmpeg (cleared environment, confined on Linux, a job
+object on Windows): `-version`, `-encoders`, `-decoders`, `-filters`,
+`-hwaccels`, `-devices` and `-protocols`, each bounded to 10 s and 256 KiB
+(`hardware::run::read_stdout`, the reader the hardware probe already had). The
+answer is `Caps`: the release word, its major, libavformat's `(major, minor)`
+and the sets of names, read by hand in `parse.rs` (no crate; the encoder and
+decoder lines by `hardware::run::parse_encoders`, shared with the hardware
+probe) - a name is at most 64 bytes of letters, digits and `_ + - .`, a set at
+most 4096, and a text that is no listing gives nothing. `Caps::has_encoder`,
+`has_decoder`, `has_filter`, `has_hwaccel`, `has_indev` and `has_protocol` are
+what FFIN3 to FFIN8 and the routes of FFAPI1 ask (`FfmpegFactory::caps()`).
+Three decisions already hang on it. The relay's `-fpsprobesize 0` goes to an
+FFmpeg of 8 or later (`reads_framerate`, as before). An input that starts with
+`-re` is given `-readrate_initial_burst 0.001` in front of it on libavformat
+60.16 and later (FFmpeg 6.1: its default 0.5 s burst skipped the first seconds
+of a file; go2rtc 1.9.15 does the same, `pkg/ffmpeg`), never on an older FFmpeg
+(it refuses the option) nor on one that did not say its libraries.
+`Plan::args_reading_as` takes the `Caps` and applies both. And a source whose
+command line names an encoder after its last `-i` (`-c:v libx264`, `-c:a:1
+libopus`, `-vcodec`...) that `-encoders` does not list is refused, naming the
+encoder and the release: with `SpecError::Invalid` when it is built once the
+probe is read (building never waits for a process), with the non-retryable
+`SourceError::Unsupported` when it runs (a source built before the probe, or an
+FFmpeg that changed); a listing that could not be read refuses nothing. The
+probe is started from `oxrtc` at start-up in a task of its own and logs one info
+line (release, libavformat, the usual encoders, `no flite`, hwaccels) and a
+warning for a missing `libx264` or `libopus`. A probe that could not read the
+release is not kept: the next use asks again. Proven on this PC's 8.0.1 listings
+(captured whole), reduced 7.1.5 and 6.1.1 ones, the installed FFmpeg of each CI
+line (libavformat major = FFmpeg major + 54), a fake `ffmpeg` script without
+`libx264` (refused at build, at run, and not for MJPEG), and the fuzz target
+`ffmpeg_caps` with its proptest twins.
+
 **The hardware probe** (`crates/ffmpeg/src/hardware/`, F16 FFHW1). Which video
 encoders this machine's FFmpeg can really use is found by trying, as go2rtc
 does (`internal/ffmpeg/hardware/hardware_*.go`): one second of `testsrc2`
@@ -2222,6 +2292,18 @@ its caller. H.265 is probed and chosen like the others (go2rtc skips it in its
 automatic choice, "temporary disable probe for H265"). The probe is not
 reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
 (FFAPI1) are built on it.
+
+**Inline arguments** (`crates/ffmpeg/src/rawargs/`, `args_inline.rs`, F16 FFRAW1-FFRAW2, D167).
+`Checker::raw(text)` and `Checker::input(text)` split a `#raw=` or `#input=` value with
+`split::quote_split` and return the argument vector or the first thing wrong. `table.rs` is the 82 options (a
+`Kind` each: flag, bounded int or float, size, bitrate, time, rate, word list, name, flag names, codec, map,
+filter chain, pairs, agent, timeout, demuxer; a scope: output, input or both; a stream specifier where FFmpeg
+takes one) and the list of those refused with the reason. `filter.rs` reads `-vf` and `-af` chains filter by
+filter against 25 entries with typed options (positional first, then named) and `pan`; `drawtext` goes to the
+FFHW2 builder. `expr.rs` is the expression grammar of `iw/2` and `trunc(ih/2)*2`; `time.rs` the strict numbers.
+`args_inline.rs` is the plan's side: a template of the file first, a layout (`#raw=` only), then the checker, and
+the `-vf` of an inline `#raw=` is taken out to join the plan's own filters. `fuzz.rs` is the harness of the target
+`ffmpeg_rawargs`.
 
 **The drawtext builder** (`crates/ffmpeg/src/filters/drawtext/`, F16 FFHW2).
 go2rtc pastes a source's `#drawtext=<value>` into the filter graph as
@@ -2407,6 +2489,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
+  sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
+  `table.rs` tells a session by the address of its connection and its
+  `client_port` pair and believes a report only about the SSRC the server
+  chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
+  never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
+  is a session's half of it and `egress.rs` the packetizers and drop
+  policy both transports share.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and
@@ -2567,6 +2657,33 @@ The contract HSFM2 and HSFM3 build on: an `Init` has 1 to 8 tracks; a track the 
 which the first keyframe completes: `Entry::in_band`); the NAL length size of each video track is kept
 (`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
 HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
+
+## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
+
+`crates/hls-playlist` (`oxrtc-hls-playlist`) is the playlist layer of HLS **as a source**: the bytes of a
+playlist in, plain data out, no I/O, no clock, no task. The engine (HSEN3, `crates/http-client`) fetches,
+this crate reads and answers. It depends on `oxrtc-core` (the `Codec` of the support table) and `thiserror`.
+
+| File | Holds |
+|---|---|
+| `parse.rs` | `parse` / `parse_in`: what a body is (media, multivariant, HTML, binary, an IPTV channel list), the framing quirks (BOM, CR LF, a lone CR, no final line break); the refusal reasons are fixed texts that quote nothing |
+| `media_parse.rs`, `media.rs` | the media playlist: segments with their map, keys (one per key format, in force until replaced), byte ranges (an omitted offset follows the previous range of the same resource), discontinuity, program date, gap, bitrate; date ranges with every attribute; vendor markers (`EXT-X-TWITCH-PREFETCH`, `EXT-X-CUE-OUT/IN`, `EXT-OATCLS-SCTE35`) listed with the segment they stood before; `Quirks` counts what was tolerated |
+| `master_parse.rs`, `master.rs` | the multivariant playlist: variants, renditions, keyframe variants, session data and keys, content steering; `Master::single` makes the one-variant master of a media playlist given where a master was expected |
+| `attr.rs`, `text.rs`, `time.rs` | the one attribute-list parser (quoted strings with commas, hex, decimal, `WxH`), line splitting, decimal seconds as microseconds, ISO 8601 dates |
+| `define.rs` | `EXT-X-DEFINE` (`NAME`/`VALUE`, `IMPORT`, `QUERYPARAM`) substituted in both kinds; `Context` carries what a media playlist imports from its master and its own URL's query |
+| `codecs.rs` | `CODECS` read into families, and `codec_support`: the one table of what an HLS source carries |
+| `select.rs` | `select`: the variant, the demuxed audio rendition, the redundant-stream backups and the failover list; `Overrides::from_options` reads `#variant`, `#bandwidth`, `#resolution`, `#audio`, `#video` |
+| `write.rs` | `to_text` of both kinds: the canonical text, which reads back equal (the fuzz harness holds that) |
+| `limits.rs` | every bound, as constants and as `Limits` |
+| `fuzzing.rs` | the `hls_playlist` fuzz harness (feature `fuzzing` and tests only) |
+
+The contract HSPL3, HSPL4 and the engine build on: a `Playlist` is `Media` or `Master`; a `Segment` carries the
+`EXT-X-MAP` and the `EXT-X-KEY`s in force at it (shared, not copied), its byte range with the offset resolved
+and its duration in whole microseconds; `Media::sequence_of` gives the media sequence number a default IV
+needs; URIs are kept as written (HSPL4 resolves and redacts them); `Quirks` is what the engine may log once.
+Limits: 8 MiB a body, 100 000 segments, 16 KiB a line, 64 attributes a tag, 1000 date ranges, 1000 variants
+and 1000 renditions, 256 variables, 64 KiB a line once variables are expanded and 32 MiB of expansion in all.
+D160 says what is read, tolerated and refused, and how a variant is chosen.
 
 ## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
 

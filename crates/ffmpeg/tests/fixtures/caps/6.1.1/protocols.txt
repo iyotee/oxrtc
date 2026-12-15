@@ -1,0 +1,26 @@
+Supported file protocols:
+Input:
+  async
+  concat
+  crypto
+  data
+  file
+  ftp
+  hls
+  http
+  https
+  pipe
+  rtmp
+  rtp
+  srt
+  tcp
+  tls
+  udp
+Output:
+  file
+  http
+  pipe
+  rtmp
+  srt
+  tcp
+  udp
