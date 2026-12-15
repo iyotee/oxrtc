@@ -794,6 +794,43 @@ server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
 
+## Runtime paths in MediaMTX's notation
+
+`GET /api/paths` answers what MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` answer, for the
+streams of this server (N-PATHS-REGEX PA1, D148): the same keys, the same types, the same words where both servers have
+the thing. The notation is MediaMTX's camelCase on purpose (it is the notation of the file's `paths:` too, and a client
+written for MediaMTX reads these keys); every other route of this API is snake_case. The same credential, cross-site
+guard and 10 s deadline as the rest, `Cache-Control: no-store`.
+
+### `GET /api/paths`
+
+`?itemsPerPage=` (default 100, **1 to 1,000**: MediaMTX takes up to 2^31-1, a larger value is refused with `400 items per page is over 1000`, never cut) and `?page=` (from 0) answer `{"itemCount", "pageCount", "items"}`,
+the paths by name, only the paths of the page being read from the hub; `pageCount` is 0 for no path at all and a page past
+the end is an empty `items`, not an error. Both numbers are read as Go's `strconv.ParseUint(s, 10, 31)` reads them, and a
+refusal is its words, `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\": invalid syntax"}` (or `value
+out of range`; a sign, a space and an underscore are syntax errors), the quoted value cut at 64 characters. An empty value
+is the default. `?name=live/cam` answers that one path (`itemsPerPage` and `page` are ignored), `404
+{"status":"error","error":"path not found"}` for a name no stream has.
+
+An item has, always and in this order: `name`; `confName` (the entry of the file the name resolves to: the name itself
+until the path table resolves patterns); `ready`, `readyTime` (deprecated twins of `available`); `available` (a source
+delivers tracks now) and `availableTime`; `online` (a source is attached: configured, even one nobody has asked to start,
+or a publisher that holds the path; so a camera nobody watches is `online: true, available: false`, as on MediaMTX) and
+`onlineTime`; `source` (`{"type","id"}` or `null`); `tracks` (deprecated: the codec labels) and `tracks2` (`codec` and
+`codecProps` by codec: H.264 and H.265 `width`, `height`, `profile`, `level`; AV1 `width`, `height`, `profile`, `level`,
+`tier`; VP9 `profile`; Opus `channelCount`; MPEG-4 Audio and AC-3 `sampleRate`, `channelCount`; G.711 `muLaw`,
+`sampleRate`, `channelCount`; LPCM `bitDepth`, `sampleRate`, `channelCount`; `null` for a codec MediaMTX shows nothing of);
+`readers` (`{"type","id"}`, by type then id); `inboundBytes`, `outboundBytes`, `inboundFramesInError` and the deprecated
+`bytesReceived`, `bytesSent`. A path with no track has `[]`, a time that is not known is `null`. **The three times are
+`null` for now**: the hub does not date its states (ROADMAP, PC6).
+
+`source.type` and the readers' `type` are MediaMTX's words where it has the thing (`rtspSource`, `rtmpSource`,
+`hlsSource`, `srtSource`, `webRTCSource`, `rtspSession`, `rtmpConn`, `srtConn`, `webRTCSession`, `hlsSession`), and
+`<scheme>Source` or `<kind>Session` for what only oxrtc has (`ffmpegSource`, `onvifSource`, `mp4Session`,
+`mjpegSession`). The server's own readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides
+its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
+answer: nothing here carries a credential.
+
 ## Hooks
 
 oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook

@@ -1,0 +1,34 @@
+{
+ "status": 200,
+ "response": {
+  "name": "vp9",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:45.6874048+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:45.6874048+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:45.6874048+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "bea1d6a5-cb74-460b-9e90-be2b3fa9a5eb"
+  },
+  "tracks": [
+   "VP9"
+  ],
+  "tracks2": [
+   {
+    "codec": "VP9",
+    "codecProps": {
+     "profile": 0
+    }
+   }
+  ],
+  "readers": [],
+  "inboundBytes": 80603,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 80603,
+  "bytesSent": 0
+ }
+}
