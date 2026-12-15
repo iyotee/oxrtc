@@ -277,7 +277,7 @@ fn own_stream(state: &ApiState, src: &str) -> Option<String> {
 
 /// The name of a stream set from `src` alone: the same for the same source
 /// (FNV-1a, 64 bits).
-fn named_after(src: &str) -> String {
+pub(crate) fn named_after(src: &str) -> String {
     let hash = src
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
