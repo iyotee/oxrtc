@@ -82,7 +82,7 @@ async fn every_route_of_the_router_is_described() {
 
 #[tokio::test]
 async fn every_described_route_is_answered() {
-    let api = Api::new();
+    let api = profiled();
     let doc = description(&api).await;
     let Value::Mapping(paths) = &doc["paths"] else { panic!("no paths") };
     let mut seen = 0;

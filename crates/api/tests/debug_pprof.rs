@@ -198,6 +198,9 @@ async fn cmdline_names_the_program_and_never_its_arguments_and_the_rest_answers_
     let threads = get(&api, "/debug/pprof/threadcreate", &bearer()).await;
     assert!(threads.text().starts_with("threadcreate profile: total 5\n"), "{}", threads.text());
     assert_eq!(get(&api, "/debug/pprof/symbol", &bearer()).await.text(), "num_symbols: 0\n");
+    let slashless = get(&api, "/debug/pprof", &bearer()).await;
+    assert_eq!(slashless.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(slashless.headers.get(header::LOCATION).unwrap(), "pprof/", "relative, so a base_path in front stays");
     let index = get(&api, "/debug/pprof/", &bearer()).await;
     assert!(index.content_type().starts_with("text/html") && index.text().contains("heap"), "{}", index.text());
     for (path, says) in [

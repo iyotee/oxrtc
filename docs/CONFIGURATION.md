@@ -758,6 +758,37 @@ app:
   reload_min_interval_ms: 5000
 ```
 
+## `profiling:` - the profiler's routes
+
+oxrtc only (D152). go2rtc 1.9.15 has no profiler (its `/api/stack` is a
+goroutine dump). MediaMTX 1.21.3 has `pprof: yes` and `pprofAddress`, and its
+default lets a loopback caller profile with no credential (measured:
+`/debug/pprof/` answers 200 to 127.0.0.1 under the default `authInternalUsers`).
+oxrtc's section is off, has a credential of its own, and has no default that
+opens it.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `profiling.enabled` | boolean | `false` | `true` or `false` | whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404` |
+| `profiling.listen` | string | empty | an address (`":9999"`, `"127.0.0.1:9999"`) or empty | empty: the routes are on the API's own listener under `/debug/pprof` (and under `api.base_path`, with the API's connection limits, `X-Forwarded-For` and CORS). An address: a listener of its own, MediaMTX's `pprofAddress`, that serves the profiler and nothing else (a request for another path is `404`), with the listeners' limits (1,024 connections, 128 per address), timeouts and shutdown. Read at start |
+| `profiling.token` | string | none | any text | a bearer token for the profiler alone: `Authorization: Bearer <token>`. The API's credential does not open the profiler, and this one does not open the API |
+| `profiling.username` | string | none | any text | HTTP Basic user name for the profiler (`go tool pprof http://user:pass@host:9999/debug/pprof/heap`); needs `profiling.password` |
+| `profiling.password` | string | none | any text | its password; needs `profiling.username` |
+| `profiling.max_seconds` | seconds | `60` | 1 to 60 | the longest capture: `seconds=N` above it is `400`, never a capture of that length (Go's `net/http/pprof`, so MediaMTX, holds a request for any number of seconds). A request without `seconds`, or with `0`, is 30 seconds (`go tool pprof`'s own default), cut to this limit |
+| `profiling.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a profiler with no credential, said in the log at every start. `profiling.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+
+A change of the section waits for a restart. What the routes answer is in
+`docs/API.md` ("The profiler"), and how a profile is read is in
+`docs/ARCHITECTURE.md` ("Profiling").
+
+```yaml
+profiling:
+  enabled: true
+  listen: "127.0.0.1:9999"   # its own listener, loopback only
+  token: ${PROFILER_TOKEN}
+  max_seconds: 30
+```
+
 ## `paths:` - MediaMTX's path sections
 
 MediaMTX 1.21.3's notation, read with its keys, units and refusals

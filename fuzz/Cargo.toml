@@ -317,6 +317,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pprof_query"
+path = "fuzz_targets/pprof_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pprof_encode"
 path = "fuzz_targets/pprof_encode.rs"
 test = false

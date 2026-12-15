@@ -779,6 +779,95 @@ server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
 
+### `GET /api/v1/profile`
+
+oxrtc only; the route exists when `profiling.enabled` is true (`404`
+otherwise) and is behind the API's own credential, not the profiler's. A span
+profile of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
+above), for a person with `curl`. `format=pprof` (the default) is
+`profile.proto`, `format=folded` is collapsed stacks (`a;b;c N`, what
+`flamegraph.pl` and speedscope read) and `format=top` is a table of the paths by
+own time. One capture at a time, shared with
+`/debug/pprof/profile`: a second is `429` with `Retry-After`.
+
+## The profiler
+
+oxrtc only (D152): what `go tool pprof` asks of MediaMTX 1.21.3's
+`pprofAddress`, answered from oxrtc's span profiler and its memory accounts.
+`profiling.enabled` turns the routes on; they are on the API's listener or on
+`profiling.listen`, behind the profiler's own credential (`profiling.token` as
+`Authorization: Bearer`, or `profiling.username` and `profiling.password` as
+HTTP Basic: the API's credential does not open them), never open by default.
+A request without it is `401`. A capture is one at a time (`429` and
+`Retry-After` for a second), at most `profiling.max_seconds` (`400` above, and
+for a `seconds` that is not a whole number), ends early and cleanly when the
+server stops or the client leaves, and is a line of the log with the caller's
+address. `go tool pprof -top -seconds=10 http://host:9999/debug/pprof/profile`
+and `go tool pprof -top http://host:9999/debug/pprof/heap` read it.
+
+### `GET /debug/pprof/`
+
+An index of what the profiler answers, as Go's.
+
+### `GET /debug/pprof`
+
+The same, without the final slash.
+
+### `GET /debug/pprof/profile`
+
+The span profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
+(uncompressed, `application/octet-stream`, which `go tool pprof` reads), whose
+samples are span paths (`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`)
+with `busy`/`nanoseconds` (own time) and `count`. The workspace forbids the
+`unsafe` a CPU sampler needs, so time is attributed to the spans the code opens
+at its hot paths, not to a stack the process happens to be in.
+
+### `GET /debug/pprof/heap`
+
+`inuse_space` from oxrtc's own memory accounts, as `profile.proto`; with
+`debug=1`, a text table. Each sample is an owner chain and the bytes it holds:
+`stream <name>;gop cache` (`api.gop_cache_mib`), `stream <name>;consumer
+queues` (the frames waiting for the readers), `api.output_memory;held outside
+queues` (the HLS windows), `api.log ring`, `api.stills cache`, and
+`process;unattributed` (the resident memory no account claims, so that the
+total is the process's resident size). A Go heap profile says which allocation
+site holds the memory; this one says which budget does. An account that holds
+nothing is not listed.
+
+### `GET /debug/pprof/threadcreate`
+
+The process's threads by name, as text (`threadcreate profile: total N`, then
+`count name`). Linux only; elsewhere `501`.
+
+### `GET /debug/pprof/cmdline`
+
+The program's name, never its arguments (they may carry a password; Go and
+MediaMTX answer the whole command line).
+
+### `GET /debug/pprof/symbol`
+
+`num_symbols: 0`: the profiles name spans, there is no address to look up.
+
+### `GET /debug/pprof/allocs`
+
+`404` with what oxrtc has instead (`heap`): it has no allocator profile.
+
+### `GET /debug/pprof/goroutine`
+
+`404` with what oxrtc has instead (`threadcreate`): it has no goroutines.
+
+### `GET /debug/pprof/block`
+
+`404` with what oxrtc has instead (`profile`): it has no lock profile.
+
+### `GET /debug/pprof/mutex`
+
+`404`, as `block`.
+
+### `GET /debug/pprof/trace`
+
+`404` with what oxrtc has instead (`profile?seconds=N`): it has no execution trace.
+
 ## Hooks
 
 oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook

@@ -9478,3 +9478,55 @@ a change takes effect is, for now, the set of prefixes the components claim.
 Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
+
+## D152 - The profiler's routes: their own credential, never open by default, one capture, a longest capture, a heap profile of owners (F21D2, 2026-12-15)
+
+F21 D2: `/debug/pprof` (what `go tool pprof` asks of MediaMTX's `pprofAddress`)
+and `GET /api/v1/profile`, over D108's profiler.
+
+Measured on the references (Windows, loopback): MediaMTX 1.21.3 with
+`pprof: yes` answers `/debug/pprof/` 200 to a loopback caller with no
+credential, holds a request for `profile?seconds=100` (no longest capture: the
+client gave up after 5 s), reads `seconds=abc` as 30 (no answer within 8 s),
+and answers `cmdline` with the whole command line (D108). go2rtc 1.9.15 has no
+profiler (`/api/stack` is a goroutine dump).
+
+Decided:
+
+1. **A credential of its own, and no default that opens it.** `profiling.enabled`
+   is off; on, it needs `profiling.token`, or `username` and `password`, or the
+   explicit `allow_unauthenticated`, said in the log at every start. MediaMTX's
+   default opens it to loopback, and a profile tells what the server serves and
+   what it costs; the API's credential neither opens it nor is opened by it.
+2. **A longest capture (`profiling.max_seconds`, at most 60) and a `400` for a
+   `seconds` that is not a whole number.** Go reads garbage as 30 and holds any
+   number of seconds: a client that mistypes gets a profile it did not ask for,
+   and a stray `seconds=100000` holds a connection and the process-wide capture
+   flag for a day. `0` is 30, as Go's, so a tool that sends it works.
+3. **One capture at a time, `429` with the remaining time as `Retry-After`.**
+   MediaMTX's second request fails with a 500 and no hint. The capture is the
+   process-wide flag of D108, so the extra route and `/debug/pprof/profile` share
+   it, and a capture that is cut (the server stops, the client leaves) ends and
+   frees the flag.
+4. **The routes are on the API's listener or on a listener of their own**
+   (`profiling.listen`, MediaMTX's own-listener shape), with the listeners'
+   limits either way. On its own listener it serves nothing else.
+5. **The heap profile is of owners, not allocation sites.** A Go heap profile
+   says which allocation site holds the memory; an oxrtc operator tunes
+   budgets (`api.output_memory`, `api.gop_cache_mib`, a reader's `queue=`), so
+   the profile says which budget holds it. The accounts are what the code
+   already counts (the core's queues and caches under locks the hot path takes
+   for a moment, the budget, the log ring, the stills cache) plus the process's
+   resident memory, and what no account claims is shown as `process;unattributed`
+   so that the total is `top`'s number. A reader's queue is counted per stream.
+6. **`cmdline` is the program's file name.** Arguments may carry a password.
+7. **`allocs`, `goroutine`, `block`, `mutex` and `trace` answer `404` with what oxrtc
+   has instead**; the task census (`goroutine`) is F21D4's.
+8. **The subscriber's two event layers filter the profiler's spans out** (a
+   per-layer filter on each) and the module filter lets them through, so a capture
+   does not make the console and the log ring format spans, and with no capture
+   every per-layer filter answers "never" (D108's cost is kept).
+
+Not done in this step: the sites in the protocol crates (RTSP packetize, WebRTC
+poll, MP4/HLS mux, FFmpeg audio), a native sampler (F21D3), the task census
+(F21D4), an event beside the log line of a capture.

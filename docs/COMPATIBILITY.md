@@ -1967,3 +1967,20 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 <!-- hls-src-matrix -->
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
+
+## The profiler against MediaMTX's `pprofAddress` (F21D2, D152)
+
+Measured on MediaMTX 1.21.3 with `pprof: yes` and `pprofAddress: 127.0.0.1:<port>`
+(Windows, loopback) and against oxrtc's `profiling:`.
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| Default | off (`pprof: no`); on, loopback callers profile with no credential (`/debug/pprof/` 200 with none) | off; on, a credential of its own is required or `allow_unauthenticated: true` is written (and logged) |
+| Listener | `pprofAddress` (default `127.0.0.1:9999`), always its own | `profiling.listen` of its own, or empty for the API's listener |
+| `go tool pprof .../profile?seconds=N` | CPU samples of N seconds; **any N is accepted** (`seconds=100` is held), a `seconds` that is not a number is read as 30 | span profile (`busy`/`nanoseconds` and `count` per span path); N from 1 to `profiling.max_seconds` (60), above it or not a number is `400`, `0` or none is 30 |
+| `.../heap` | Go allocation sites, `inuse_space` | owners, `inuse_space` and `inuse_objects`: `stream <name>;gop cache`, `;consumer queues`, `api.output_memory;held outside queues`, `api.log ring`, `api.stills cache`, `process;unattributed` (the process's resident memory no account claims) |
+| `allocs`, `goroutine`, `threadcreate`, `block`, `mutex`, `trace` | 200 | `threadcreate` a thread table (Linux), the others `404` with what oxrtc has instead (it has no Go runtime) |
+| `cmdline` | the whole command line, arguments included | the program's file name, never an argument |
+| Second capture while one runs | CPU profile already running: `500` | `429` with `Retry-After` |
+| CORS (`pprofAllowOrigins`), TLS (`pprofEncryption`) | yes | on the API's listener, the API's (`api.origin`, `api.tls_listen`); on `profiling.listen`, neither: a loopback or tunnelled tool, not a browser |
+| Extra | none | `GET /api/v1/profile?seconds=N&format=folded|top|pprof` for a person with `curl` |

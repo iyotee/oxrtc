@@ -114,7 +114,7 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app", "profiling"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
             // (A key with a number of its own refuses the word, and is not a module.)
@@ -186,7 +186,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 15, "{sections:?}");
+    assert_eq!(sections.len(), 16, "{sections:?}");
 }
 
 #[test]

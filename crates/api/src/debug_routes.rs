@@ -104,7 +104,7 @@ pub(crate) fn pprof(state: &ApiState) -> Router<ApiState> {
     let timeout =
         TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(profiler.max_seconds) + GRACE);
     Router::new()
-        .route("/debug/pprof", get(index))
+        .route("/debug/pprof", get(without_slash))
         .route("/debug/pprof/", get(index))
         .route("/debug/pprof/profile", get(profile))
         .route("/debug/pprof/heap", get(heap))
@@ -271,6 +271,12 @@ async fn cmdline() -> Response {
 /// (the profiles name spans, not addresses).
 async fn symbol() -> Response {
     plain("num_symbols: 0\n".into())
+}
+
+/// `/debug/pprof` is `/debug/pprof/`, as Go redirects it: relative, so that a
+/// `base_path` in front stays.
+async fn without_slash() -> Response {
+    (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, "pprof/")]).into_response()
 }
 
 async fn index(State(state): State<ApiState>) -> Reply {
