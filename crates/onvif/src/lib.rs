@@ -17,13 +17,30 @@
 //! - [`fault`]: SOAP faults, in both versions, with the ONVIF subcodes.
 //! - [`wsse`]: WS-Security `UsernameToken`: parse, build and verify, with a
 //!   bounded nonce cache.
+//! - [`op`], [`value`]: the typed-message trait and what every typed parser
+//!   shares; [`device`], [`media`], [`media2`] (with [`profile`], [`config`],
+//!   [`encoder`]) are the typed Device, Media and Media2 messages, and [`uri`]
+//!   the surgery on the addresses they carry.
 //! - [`clock`]: the device's clock (`GetSystemDateAndTime`, POSIX `TZ`) and
 //!   the offset a client applies to the `Created` time of its tokens.
 
 pub mod clock;
+pub mod config;
+pub mod device;
+pub mod device_net;
+pub mod device_sys;
+pub mod device_time;
+pub mod encoder;
 pub mod fault;
+pub mod media;
+pub mod media2;
+pub mod op;
+pub mod profile;
 pub mod soap;
+pub mod svc_caps;
 pub mod tree;
+pub mod uri;
+pub mod value;
 pub mod writer;
 pub mod wsse;
 mod wsse_verify;
