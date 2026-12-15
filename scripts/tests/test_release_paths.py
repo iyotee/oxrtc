@@ -87,5 +87,34 @@ class Scan(unittest.TestCase):
             self.assertIn("names /srv/secret-build-dir", errors.getvalue())
 
 
+class ShortNames(unittest.TestCase):
+    """A path in its 8.3 form names the builder as well as the long one does,
+    and no needle made from the long name finds it."""
+
+    def test_a_short_windows_path_in_a_binary_is_found(self):
+        data = b"\x00C:\\Users\\RUNNER~1\\CARGO~1\\registry\\src\\INDEXC~1.IO-\\AWS-LC~2.0\\aws-lc\\crypto/bio/bio.c\x00"
+        self.assertEqual(paths.find(data, []), ["C:\\Users\\RUNNER~1\\CARGO~1\\registry\\src\\INDEXC~1.IO-\\AWS-LC~2"])
+        self.assertTrue(paths.find(b"d:/a/work/PROGRA~1", []))
+
+    def test_what_a_binary_may_legitimately_name_is_not(self):
+        for data in (
+            b"C:\\ProgramData\\oxrtc",
+            b"C:\\Windows\\System32",
+            b"a tilde~1 in prose, not C: a path",
+            b"C:\\a path with spaces\\and~1 a tilde",
+            b"~/oxrtc.yaml and /etc/oxrtc~2",
+        ):
+            self.assertEqual(paths.find(data, []), [], data)
+
+    def test_an_archive_that_holds_one_is_refused(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            archive = Path(scratch) / "oxrtc.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("oxrtc/oxrtc.exe", b"MZ\x00C:\\Users\\RUNNER~1\\x.c\x00")
+                z.writestr("oxrtc/README.md", b"clean")
+            found = paths.scan(archive, [])
+            self.assertEqual(list(found), ["oxrtc/oxrtc.exe"])
+
+
 if __name__ == "__main__":
     unittest.main()
