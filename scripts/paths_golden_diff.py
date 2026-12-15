@@ -181,8 +181,9 @@ def compare(mtx: dict, ox: dict, where: str, notes: list[str], failures: list[st
             elif type(a) is not type(b) and not (a is None or b is None):
                 failures.append(f"{here}: {type(a).__name__} on MediaMTX, {type(b).__name__} on oxrtc")
             elif key == "type" and a != b:
-                notes.append(f"{here}: {a!r} on MediaMTX, {b!r} on oxrtc ({EXPECTED.get(here, 'no excuse written')})")
-                if here not in EXPECTED:
+                shown = here.split(".", 1)[-1]  # the path's name is not part of where the key is
+                notes.append(f"{here}: {a!r} on MediaMTX, {b!r} on oxrtc ({EXPECTED.get(shown, 'no excuse written')})")
+                if shown not in EXPECTED:
                     failures.append(f"{here}: {a!r} against {b!r}")
 
 
@@ -236,7 +237,8 @@ def diff(args: argparse.Namespace) -> int:
             for query in BAD_QUERIES:
                 m = gateway.api("GET", f"/v3/paths/list?{query}")
                 o = get_json(ox_http, f"/api/paths?{query}")
-                if m[0] != o[0] or shape(m[1]) != shape(o[1]):
+                same_shape = shape(m[1]) == shape(o[1]) if m[0] != 200 else sorted(m[1]) == sorted(o[1])
+                if m[0] != o[0] or not same_shape:
                     failures.append(f"?{query}: {m[0]} {m[1]} on MediaMTX, {o[0]} {o[1]} on oxrtc")
             m_missing, o_missing = gateway.api("GET", "/v3/paths/get/nope"), get_json(ox_http, "/api/paths?name=nope")
             if m_missing != tuple(o_missing):
