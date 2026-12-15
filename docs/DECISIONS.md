@@ -9330,6 +9330,107 @@ the 30 s forgetting measured on a real camera (the policy is tested on a paused 
 Changes if: the owner's cameras show a refusal status other than 400, 406 and 461 for UDP, or a camera that drops the
 UDP session when a second connection opens (then `udp_grace_ms: 0`).
 
+## D149 - One bounded queue and thread per sink, a file that refuses the start when it cannot be opened, and rotation built in (F22LG3, 2026-12-15)
+
+F22LG3: `crates/logsink/src/{sink,file,rotation,queue}.rs`, `apps/oxrtc/src/logging/{sinks,writer}.rs`, `log.output`,
+`log.destinations`, `log.file`, `log.file_max_mib` and `log.file_keep` in `crates/api/src/config/log_section.rs`.
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3 (Windows; every listener off or on port 0):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 |
+|---|---|---|
+| Destinations | `log.output`: `stdout`, `stderr`, `file[:path]` (default `go2rtc.log`), empty for the in-memory ring only | `logDestinations`: `stdout`, `file`, `syslog` (a list; none on Windows for syslog), `logFile` (default `mediamtx.log`) |
+| A file that cannot be opened (a directory in its place) | starts and runs; every event prints `zerolog: could not write event: invalid argument` on standard error and is lost | refuses the start: `ERR: open blocked.log: is a directory`, exit 1 |
+| A file in a directory that is missing | the same as above, nothing is made | refused: `open sub/m.log: ... path not found`, exit 1 (the directory is not made) |
+| Rotation | none | none; the documentation says to use `logrotate` with `copytruncate` (lines between the copy and the truncate are lost; no such tool on Windows) |
+| Reopen after an external rotation | none | none |
+| Where a line is written | in the caller, under the logger's lock | in the caller, under a mutex |
+| Several destinations | one | a list, each written in turn in the caller |
+
+**Decision.**
+
+1. *Every sink has a queue and a writer thread of its own* (`queue::spawn`, D38's design kept for each): a file on a stuck disk
+   fills its own 4096 lines and drops them, counted and said ahead of the next line that gets through, and standard output goes
+   on. Neither reference can say that: both write in the caller. A reload keeps the sink of a destination that did not change
+   (an unread standard output keeps its queue), opens the new ones before anything changes and lets the removed ones write out
+   what they hold on a thread of their own, so a stuck pipe never holds a reload.
+2. *A file that cannot be opened refuses the start* (exit 1, the path named), as MediaMTX does and go2rtc does not: a log nobody
+   notices is missing is worse than a server that does not start. A reload to such a file is a failed prepare (`LogComponent`)
+   that changes nothing, which is MediaMTX's "restore the previous instance" without ever having changed it. One level of
+   directory is made (a typo is not a tree), which MediaMTX does not do: `log.file: logs/oxrtc.log` works on a first run.
+3. *Rotation is built in and in the writer thread.* `log.file_max_mib` (0 never, the references' behaviour, the default) and
+   `log.file_keep` (7, at most 100): at the limit the file is renamed up as `logrotate` names it (`.1` newest) and a new one
+   opened. The plan of renames is a pure function of the files that exist (`rotation::plan`), proptested: any sequence of
+   rotations keeps exactly `keep` files in order, no rename lands on an existing name, and a rotation that was cut short
+   leaves a gap that the next one fills before it deletes anything. A rotation that is refused (Windows, a reader without
+   share-delete) writes on to the current file, says so once a minute and tries again after another tenth of the limit. No
+   compression: a dependency for little (owner question 6 of PLAN-F22-CONFIG).
+4. *The file is opened for append, mode 0640 on Unix, share-delete on Windows* (a shipper can read it and a tool can rename it
+   while it is open). `Sink::reopen` opens the path again (`SIGUSR1`, the signal `logrotate`'s `postrotate` sends; `SIGHUP`
+   stays reload): the old handle is kept if the new open fails, so no line is lost between the rename and the signal. The log
+   API's `POST /api/log/reopen` is F22LG6's.
+5. *`log.output` and `log.destinations` both, and both at once if both are given.* go2rtc's single value stays valid
+   (`file:<path>` names the file in place; empty is the ring only); MediaMTX's list is read as a list. An unknown name is said
+   at a start and refuses a reload, and standard output stands if no valid name is left rather than a log that goes nowhere.
+   `syslog` and `journald` are F22LG4 and F22LG5's names: until they land they are unknown, not silently ignored.
+6. *One layout for every sink.* `log.format` applies to all of them; an empty format is colour only where standard output is a
+   terminal, so a file stays plain unless the operator names `color` (his choice, written down in the configuration page).
+7. *The Windows service's file is the same sink* (`FileSink`, 10 MiB, one older file): the service gave a file where a console
+   program has standard output, and `log.destinations: [stdout]` in a service writes to it.
+
+Not measured here: a disk that is full (a 1 MiB tmpfs: F22LG3's proof names WSL1; the writer thread's handling of a refused
+line is a unit test with a sink that refuses: the line is dropped, counted and the next one that gets through carries the
+count), and MediaMTX's behaviour on the same volume.
+
+Changes if: a collector needs compressed rotated files (a `flate2` dependency, owner question 6) or an operator wants the
+default file limit on (one line and one test).
+
+## D145 - TLS verified by default for Home Assistant, a token only to its own host, read from its file at each connection, and a ban-safe count of wrong logins (N-HASS HASAPI2, 2026-12-15)
+
+**Decision.** (1) `https://` and `#tls` are `wss://`, the certificate verified against the system's roots plus `hass.ca_file` and
+against the host named, SNI included; `#insecure` (one source) and `hass.verify: false` (all) take any certificate and warn at every
+connection; a rejected certificate is `HassError::Certificate`, whose text names the cause (issuer not trusted, wrong name, expired,
+not yet valid) and the remedy, never the token. (2) The stored token (`hass.token`, `hass.token_file`) is sent only to the host and
+port of `hass.url`, over TLS where `hass.url` is `http`, never in clear where it is `https`; a `hass://` spec of any other host brings
+its own `token=` or is refused "no token for this host". The Supervisor's token goes only to `hass.supervisor_url`
+(`http://supervisor`), a key of the file that no source fragment can move. (3) `hass.token_file` is the configuration's path (never
+a source's), a plain file of at most 4096 bytes, read at each connection and never cached, so a rotated secret is followed by the
+next connection; its errors name the key, never the path; on Unix a file readable by group or others is warned about once.
+(4) `hass.supervisor: true`, or `SUPERVISOR_TOKEN` set with no `hass.url` (the add-on), sends `hass:<camera>` through
+`ws://supervisor/core/websocket`; `hass://supervisor` works whenever that token exists. (5) A token Home Assistant refused
+(`auth_invalid`, or the 403 of its ban) `hass.auth_attempts` (3) times for an address is not sent again until the token changes
+(a rotated file, an edited spec): the source keeps the hub's slow authentication backoff, but each turn of it costs no connection,
+because Home Assistant bans an address after wrong logins and the ban locks the operator's own browser out. (6) A close frame with
+code 1001, 1012 or 1013 is Home Assistant stopping or restarting: `Busy`, asked again on the backoff; a refused or reset
+connection keeps the ordinary retry cadence.
+
+**What go2rtc 1.9.15 does** (read in `pkg/hass/client.go` of the reference tree; measured on the binary against the stand-in,
+2026-12-15): the URI is `ws://` + the spec's host, always: no TLS at all, so a Home Assistant on `https` is out of reach and the
+token of a remote one crosses the network in clear; the token comes from the URL's query and the whole URL is kept as the source's
+own, so `GET /api/streams` lists it (token included: measured, `true`); against a TLS-only server its request got no answer in 15 s
+(its dialer has no timeout). The Supervisor spelling is the same fixed address, with `SUPERVISOR_TOKEN`. It has no count of wrong
+logins: a client asking again sends a wrong token again, as many times as it is asked. **What MediaMTX 1.21.3 does:** nothing (no
+Home Assistant, hass or supervisor).
+
+**Why this is the same or better.** Every row go2rtc has stays: the two spellings, the supervisor address and its token variable.
+More: TLS with a verified certificate, a private authority and an explicit unchecked mode that says so at each connection; a stored
+token that cannot be lent to another host by a source an API caller adds; no token in any listing, log, error or `Debug`; a secret
+file that is followed when it rotates; a count of wrong logins that keeps the address, and the operator's own browser, from being
+banned; a Home Assistant restart told from a Home Assistant that is down.
+
+**Measured here.** Against the stand-in, over real sockets (`crates/hass/tests/connect.rs`, 12 tests; the stand-in serves a
+self-signed certificate made by rcgen, or the Supervisor's `/core/websocket` path, or a close with code 1001): an untrusted
+certificate is refused with its cause and not one login is sent; a private authority and `#insecure` log in; a certificate for another
+name is refused even with the right authority; 20 attempts with a wrong token send 3 logins and open 3 connections, the ban (set at 5)
+never fires, and the right token then gets in; the same through a real hub on a 50 ms backoff: 3 logins in 3 s; a token file replaced
+between two connections is read the second time. Not measured: a real Home Assistant 2026.11.3 (the rig's WSL distribution `ivr-test`
+is not installed on this PC any more) and its real `ip_ban_enabled` counting: whether the third wrong login of `login_attempts_threshold: 3`
+is the one that bans is Home Assistant's to say, which is why the count is a key (`hass.auth_attempts`, 1 to 10) and the
+documents tell the operator to set it under his threshold.
+
+Changes if: the real Home Assistant (HASRIG) counts a refusal over a WebSocket differently from an HTTP login, or an add-on needs a
+`hass.supervisor_url` spelling the proxy does not take.
+
 ## D147 - Live limits: nine keys move while the server runs, a lowered limit refuses and never cuts (F21G2, 2026-12-15)
 
 The hub's limits used to be a plain `Limits` value copied into every stream and slot at the moment they were

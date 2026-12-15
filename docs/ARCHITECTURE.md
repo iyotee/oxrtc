@@ -199,7 +199,7 @@ no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
 character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
 sixteen fields at most), the bounded, lossy queue to a writer thread
-(`queue`), the four layouts of a line (`format`: `text`, `color`, `json` and
+(`queue`; one per sink, F22LG3), the `Sink` a queue writes to with its reopen and its own notices (`sink`), the file with built-in rotation (`file`, `rotation`: the pure plan of renames), the four layouts of a line (`format`: `text`, `color`, `json` and
 `jsonl`, every piece of an event handed to the caller's scrubber first, so no
 sink shows a credential another hides; F22LG2) and the time they show
 (`time`: an instant and its zone's offset as `HH:MM:SS.mmm`, an epoch number
@@ -213,7 +213,7 @@ when a workspace crate that depends on `tracing` has no module), `filter.rs`
 holds the levels and the one tracing layer that applies them to every sink at
 once (so the console, the file and the `GET /api/log` ring see what passes and
 nothing else), swapped whole through a reload handle by `LogHandle::apply` while
-the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`).
+the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`). `sinks.rs` holds the sinks in force (`log.output`, `log.destinations`, `log.file*`: F22LG3): each destination has a queue and a writer thread of its own (`writer.rs`), an event is written to every queue by the `Fanout` the formatter writes through, a reload keeps the sink of a destination that did not change, opens the new ones before it changes anything (a file that cannot be opened is a failed prepare) and drops the old ones on a thread of their own; `SIGUSR1` asks every sink to reopen its file (`main.rs`).
 
 ## The core (`crates/core`)
 
@@ -1947,16 +1947,17 @@ a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the
 | `fuzzing` (feature `fuzzing`) | `storage_bytes`, `entries_bytes` and `ws_message`, the harnesses of the `hass_storage`, `hass_entries` and `hass_ws_message` fuzz targets and their proptest twins |
 | `spec` | The three spellings of a `hass:` source and their options, each refusal named; `Target::Remote`'s token is a `Secret` |
 | `settings` | `Settings`: the bounds and the trust (the connections, the sessions, the timeouts, the message cap, the ping), built by `apps/oxrtc/src/hass.rs` from the `hass:` section |
-| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting Home Assistant `Busy`, an unknown camera `Declined`, a redirect `Unsupported` |
+| `token` | `TokenSource`: a written token, or `hass.token_file` read at each connection (plain file, 4096 bytes, no path or token in any message) |
+| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting or stopping Home Assistant `Busy`, a rejected certificate `Unreachable` naming its cause, an unknown camera `Declined`, a redirect `Unsupported` |
 | `ws::conn` | Home Assistant's framing (`auth_required`, `auth`, `auth_ok`/`auth_invalid`, numbered commands, results, events, ping/pong, a coalesced batch), parsed bounded and tidied |
 | `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
 | `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
-| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances |
+| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token source), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances; the ban-safe policy (a token refused three times for an address is not sent again until it changes) |
 | `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
-| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503; never in a server build |
+| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503, a TLS certificate, the Supervisor's `/core/websocket` path and a close with code 1001; never in a server build |
 
-The API crate holds the file's text (`config/hass.rs`, fifteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token and CA
-files and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
+The API crate holds the file's text (`config/hass.rs`, sixteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token file (first check), the Supervisor's token from `SUPERVISOR_TOKEN` and the CA
+file and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
 
 ## Processes
 
@@ -2493,7 +2494,7 @@ architecture (`scripts/smoke_image.py`) before it pushes it to
 a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 `serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
 `oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
-a log in a file (`logging/file.rs`: 10 MiB, one predecessor) since a service has no
+a log in a file (`logsink::file::FileSink`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
 

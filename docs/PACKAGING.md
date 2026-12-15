@@ -158,6 +158,28 @@ Changes the unit does not make for you, as a drop-in
   set is empty, so the ambient line alone changes nothing: the service still fails with
   `cannot listen ... Permission denied (os error 13)` (measured on Debian 13, systemd 257).
 
+### Rotating the log file
+
+`log.output: file` (or `log.destinations: [file]`) writes `oxrtc.log` in the working directory and, with
+`log.file_max_mib` and `log.file_keep` set, rotates it itself: at the limit it is renamed to `oxrtc.log.1`, the older files up
+by one and the oldest beyond `file_keep` removed, in the writer thread and on Windows too. To let `logrotate` do it instead
+leave `log.file_max_mib` at `0` and send `SIGUSR1`, which makes oxrtc open the file again after `logrotate` renamed it (no
+line is lost between the rename and the signal, and none is written twice; `copytruncate` is not needed):
+
+```
+/var/log/oxrtc/oxrtc.log {
+    weekly
+    rotate 8
+    missingok
+    notifempty
+    postrotate
+        systemctl kill --signal=SIGUSR1 oxrtc.service
+    endscript
+}
+```
+
+`SIGHUP` keeps meaning "read the configuration again".
+
 ## Windows service
 
 ```bat

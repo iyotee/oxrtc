@@ -5,8 +5,11 @@
 
 use std::time::Duration;
 
-use oxrtc_core::Secret;
+use crate::token::TokenSource;
 
+/// Times a token Home Assistant refused is sent again before it is held back
+/// until it changes (`hass.auth_attempts`).
+pub const DEFAULT_AUTH_ATTEMPTS: u32 = 3;
 /// Most Home Assistant instances held at once (`hass.max_connections`).
 pub const DEFAULT_MAX_CONNECTIONS: usize = 4;
 /// Most WebRTC sessions at once (`hass.max_sessions`); used by the WebRTC mode.
@@ -31,13 +34,32 @@ pub const PONG_WITHIN: Duration = Duration::from_secs(10);
 pub const IDLE_CLOSE: Duration = Duration::from_secs(30);
 
 /// A Home Assistant instance the configuration names.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Instance {
     /// `hass.url`: `http://host:8123` or `https://host`.
     pub url: String,
-    /// `hass.token` or the content of `hass.token_file`.
-    pub token: Secret,
+    /// `hass.token`, or `hass.token_file` (read at each connection).
+    pub token: TokenSource,
 }
+
+/// The Supervisor's proxy to Home Assistant, which an add-on reaches at
+/// `http://supervisor/core` with the token the Supervisor gave it.
+#[derive(Clone)]
+pub struct Supervisor {
+    /// `hass.supervisor_url`: the Supervisor's address (`http://supervisor`).
+    pub url: String,
+    /// `SUPERVISOR_TOKEN` (or `hass.token`/`hass.token_file`, for a proof).
+    pub token: TokenSource,
+}
+
+impl std::fmt::Debug for Supervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Supervisor").field("token", &"***").finish_non_exhaustive()
+    }
+}
+
+/// Where the Supervisor is unless `hass.supervisor_url` says otherwise.
+pub const DEFAULT_SUPERVISOR_URL: &str = "http://supervisor";
 
 impl std::fmt::Debug for Instance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -51,12 +73,19 @@ impl std::fmt::Debug for Instance {
 pub struct Settings {
     /// The instance of `hass.url` and its token, if configured.
     pub instance: Option<Instance>,
-    /// Whether `hass.supervisor` is on: the add-on's proxy and `SUPERVISOR_TOKEN` (HASAPI5).
-    pub supervisor: bool,
+    /// The Supervisor's proxy, when this server runs as an add-on or the file
+    /// asks for it; `hass://supervisor` sources use it.
+    pub supervisor: Option<Supervisor>,
+    /// Whether `hass:<name>` goes to the Supervisor rather than to
+    /// `hass.url`: `hass.supervisor: true`, or the Supervisor's token set
+    /// with no `hass.url`.
+    pub supervisor_first: bool,
     /// `hass.verify`: check the certificate of a `wss://` instance.
     pub verify: bool,
     /// `hass.ca_file`, as DER certificates.
     pub extra_roots: Vec<Vec<u8>>,
+    /// `hass.auth_attempts`: times a refused token is sent before it is held back.
+    pub auth_attempts: u32,
     /// `hass.max_connections`.
     pub max_connections: usize,
     /// `hass.max_sessions`.
@@ -79,9 +108,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             instance: None,
-            supervisor: false,
+            supervisor: None,
+            supervisor_first: false,
             verify: true,
             extra_roots: Vec::new(),
+            auth_attempts: DEFAULT_AUTH_ATTEMPTS,
             max_connections: DEFAULT_MAX_CONNECTIONS,
             max_sessions: DEFAULT_MAX_SESSIONS,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,

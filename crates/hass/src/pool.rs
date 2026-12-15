@@ -8,19 +8,28 @@
 //! connection is replaced by the next lease, never retried by the pool (the
 //! caller's backoff is what spaces the attempts, and Home Assistant counts
 //! wrong logins per address).
+//!
+//! The ban-safe policy lives here, at the one place every connection goes
+//! through: a token Home Assistant refused [`Settings::auth_attempts`] (3) times is not
+//! sent to it again until the token changes (a rotated `hass.token_file`, an
+//! edited spec). Home Assistant bans the address after a few wrong logins when
+//! `http: ip_ban_enabled` is set (`login_attempts_threshold`, the operator's own number),
+//! and the ban also locks the operator's own browser out.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use oxrtc_core::Secret;
 use oxrtc_net::Tls;
 
 use crate::api::HassApi;
 use crate::error::HassError;
 use crate::settings::Settings;
+use crate::token::{TokenSource, fingerprint};
 use crate::ws::{self, Client};
+
+/// Refused (instance, token) pairs remembered at most.
+const MAX_REFUSED: usize = 256;
 
 struct Slot {
     client: tokio::sync::Mutex<Option<Client>>,
@@ -32,6 +41,8 @@ pub struct Pool {
     settings: Settings,
     tls: Tls,
     slots: Mutex<HashMap<String, Arc<Slot>>>,
+    /// Refusals per (address, token fingerprint).
+    refused: Mutex<HashMap<String, u32>>,
 }
 
 impl std::fmt::Debug for Pool {
@@ -87,17 +98,11 @@ impl Drop for Lease {
     }
 }
 
-fn fingerprint(token: &Secret) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    token.expose().hash(&mut hasher);
-    hasher.finish()
-}
-
 impl Pool {
     /// A pool with `settings`' bounds and `settings.extra_roots` as extra trust.
     pub fn new(settings: Settings) -> Arc<Self> {
         let tls = Tls::new(settings.extra_roots.clone());
-        Arc::new(Self { settings, tls, slots: Mutex::new(HashMap::new()) })
+        Arc::new(Self { settings, tls, slots: Mutex::new(HashMap::new()), refused: Mutex::new(HashMap::new()) })
     }
 
     /// The settings it runs with.
@@ -111,32 +116,80 @@ impl Pool {
     }
 
     /// The connection to the instance whose WebSocket is `ws_url`, opened with
-    /// `token` unless one is already open for the same address, certificate
-    /// check and token.
-    pub async fn lease(self: &Arc<Self>, ws_url: &str, token: &Secret, verify: bool) -> Result<Lease, HassError> {
-        let key = format!("{ws_url}|{verify}|{:016x}", fingerprint(token));
+    /// the token `token` gives (a file is read now) unless one is already open
+    /// for the same address, certificate check and token source.
+    pub async fn lease(self: &Arc<Self>, ws_url: &str, token: &TokenSource, verify: bool) -> Result<Lease, HassError> {
+        let key = format!("{ws_url}|{verify}|{}", token.id());
         let slot = self.slot(&key)?;
         let mut held = slot.client.lock().await;
         let client = match held.as_ref().filter(|c| c.is_alive()) {
             Some(client) => client.clone(),
-            None => {
-                let fresh = ws::connect(ws_url, token, verify && self.settings.verify, &self.settings, &self.tls).await;
-                match fresh {
-                    Ok(client) => {
-                        *held = Some(client.clone());
-                        client
-                    }
-                    Err(error) => {
-                        *held = None;
-                        self.forget_if_unused(&key, &slot);
-                        return Err(error);
-                    }
+            None => match self.open(ws_url, token, verify).await {
+                Ok(client) => {
+                    *held = Some(client.clone());
+                    client
                 }
-            }
+                Err(error) => {
+                    *held = None;
+                    self.forget_if_unused(&key, &slot);
+                    return Err(error);
+                }
+            },
         };
         slot.users.fetch_add(1, Ordering::SeqCst);
         drop(held);
         Ok(Lease { pool: self.clone(), key, slot, client })
+    }
+
+    /// A fresh connection: the token read, the refusals counted, the login.
+    async fn open(&self, ws_url: &str, token: &TokenSource, verify: bool) -> Result<Client, HassError> {
+        let secret = token.read()?;
+        let memo = format!("{ws_url}|{:016x}", fingerprint(&secret));
+        if self.refusals(&memo) >= self.settings.auth_attempts {
+            return Err(HassError::AuthInvalid);
+        }
+        let check = verify && self.settings.verify;
+        if ws_url.starts_with("wss://") && !check {
+            // Every connection, not once: an unchecked certificate is a standing choice to remember.
+            tracing::warn!("hass: the certificate of {} is not checked", host_of(ws_url));
+        }
+        match ws::connect(ws_url, &secret, check, &self.settings, &self.tls).await {
+            Ok(client) => {
+                self.clear_refusals(&memo);
+                Ok(client)
+            }
+            Err(HassError::AuthInvalid) => {
+                if self.refuse(&memo) >= self.settings.auth_attempts {
+                    tracing::warn!(
+                        "hass: {} refused the token {} times; it is not tried again until the token changes (Home Assistant bans an address after repeated wrong logins)",
+                        host_of(ws_url),
+                        self.settings.auth_attempts
+                    );
+                }
+                Err(HassError::AuthInvalid)
+            }
+            Err(other) => Err(other),
+        }
+    }
+
+    fn refusals(&self, memo: &str) -> u32 {
+        self.refused.lock().map_or(0, |r| r.get(memo).copied().unwrap_or(0))
+    }
+
+    fn refuse(&self, memo: &str) -> u32 {
+        let Ok(mut refused) = self.refused.lock() else { return u32::MAX };
+        if refused.len() >= MAX_REFUSED && !refused.contains_key(memo) {
+            refused.clear();
+        }
+        let count = refused.entry(memo.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+        *count
+    }
+
+    fn clear_refusals(&self, memo: &str) {
+        if let Ok(mut refused) = self.refused.lock() {
+            refused.remove(memo);
+        }
     }
 
     fn slot(&self, key: &str) -> Result<Arc<Slot>, HassError> {
@@ -175,6 +228,12 @@ impl Pool {
             slots.remove(key);
         }
     }
+}
+
+/// The host part of a `ws://`/`wss://` address, for a log line (no path, no query).
+fn host_of(ws_url: &str) -> &str {
+    let rest = ws_url.split_once("://").map_or(ws_url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 #[cfg(test)]

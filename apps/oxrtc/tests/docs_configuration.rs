@@ -117,8 +117,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
+            // (A key with a number of its own refuses the word, and is not a module.)
             if section == "log"
-                && parse(&format!("log:\n  {literal}: info\n")).unwrap().0.log.modules.contains_key(&literal)
+                && parse(&format!("log:\n  {literal}: info\n")).is_ok_and(|p| p.0.log.modules.contains_key(&literal))
             {
                 continue;
             }
@@ -293,12 +294,14 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hass.verify", s(&hass.verify)),
         ("hass.mode", Some("auto".to_owned())),
         ("hass.refresh_s", s(&oxrtc_hass::settings::DEFAULT_REFRESH.as_secs())),
+        ("hass.auth_attempts", s(&hass.auth_attempts)),
         ("hass.max_connections", s(&hass.max_connections)),
         ("hass.max_sessions", s(&hass.max_sessions)),
         ("hass.connect_timeout_ms", s(&hass.connect_timeout.as_millis())),
         ("hass.command_timeout_ms", s(&hass.command_timeout.as_millis())),
         ("hass.max_message_mib", s(&(hass.max_message >> 20))),
-        ("hass.supervisor", s(&hass.supervisor)),
+        ("hass.supervisor", s(&hass.supervisor_first)),
+        ("hass.supervisor_url", Some(oxrtc_hass::settings::DEFAULT_SUPERVISOR_URL.to_owned())),
         ("talk.max_lines", s(&talk.max_total)),
         ("talk.queue_kib", s(&(talk.queue.max_bytes / 1024))),
         ("talk.queue_ms", s(&talk.queue.max_age.as_millis())),

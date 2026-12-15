@@ -32,7 +32,7 @@ use oxrtc_api::config::Config;
 
 pub use engine::Engine;
 pub use limits::LimitsComponent;
-pub use log::LogComponent;
+pub use log::{CommitLog, LogComponent};
 pub use serve::serve;
 pub use streams::StreamsComponent;
 
