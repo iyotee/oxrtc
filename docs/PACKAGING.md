@@ -186,4 +186,8 @@ checkout, cargo's and rustup's directories to `/oxrtc`, `/cargo` and `/rustup`.
 `scripts/release_paths.py` looks for the builder's home, workspace, cargo and
 target directories in every binary `release_local.py` builds and in every
 archive the release workflow is about to publish, and fails on one; CI's
-`release-paths` job does the same on a release build of every push.
+`release-paths` job does the same on a release build of every push. A path is
+looked for in its 8.3 form too (`C:\Users\RUNNER~1\CARGO~1\...`: cmake hands the C
+compiler short paths, and the first workflow run's Windows binaries carried aws-lc's
+source paths that way past a check that knew only the long names), and the Windows
+build trims the short form of each directory as well as the long one.

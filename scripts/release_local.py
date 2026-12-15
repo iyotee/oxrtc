@@ -226,6 +226,23 @@ def variable_for(prefix: str, target: str) -> str:
     return prefix + (name.upper() if prefix == "CARGO_TARGET_" else name)
 
 
+def short_form(path: str) -> str | None:
+    """The 8.3 form of an existing Windows path (`C:\\Users\\RUNNER~1\\CARGO~1`
+    for `C:\\Users\\runneradmin\\.cargo`), or None: off Windows, no such path, or
+    a path that is its own short form. cmake hands a C compiler short paths, and
+    `__FILE__` then names the builder in a form `/d1trimfile:<long path>` does not
+    match (found in the Windows binaries of the first workflow run)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    length = ctypes.windll.kernel32.GetShortPathNameW(path, buffer, 1024)  # type: ignore[attr-defined]
+    if length == 0 or length >= 1024 or buffer.value == path:
+        return None
+    return buffer.value
+
+
 def path_prefix_maps(environ: dict[str, str]) -> list[tuple[str, str]]:
     """What the builder's paths become in what it writes: the checkout `/oxrtc`,
     cargo's directory `/cargo`, rustup's `/rustup`. Both separators of each, since
@@ -244,9 +261,11 @@ def path_prefix_maps(environ: dict[str, str]) -> list[tuple[str, str]]:
         # built elsewhere).
         if any(character.isspace() for character in source):
             continue
-        for variant in (source, source.replace("\\", "/"), source.replace("/", "\\")):
-            if (variant, replacement) not in maps:
-                maps.append((variant, replacement))
+        short = short_form(source)
+        for base in (source, short) if short else (source,):
+            for variant in (base, base.replace("\\", "/"), base.replace("/", "\\")):
+                if (variant, replacement) not in maps:
+                    maps.append((variant, replacement))
     return maps
 
 
