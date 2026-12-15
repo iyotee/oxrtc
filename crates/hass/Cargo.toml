@@ -14,7 +14,7 @@ fuzzing = []
 # A Home Assistant in Rust (`oxrtc_hass::fake`, `examples/fake_ha.rs`): a real
 # WebSocket server for the proofs and the bench. Never in a release build of
 # the server.
-fake = ["dep:tokio-tungstenite", "dep:futures-util"]
+fake = ["dep:tokio-tungstenite", "dep:futures-util", "oxrtc-net/testing"]
 
 [dependencies]
 oxrtc-core.workspace = true
@@ -37,6 +37,7 @@ futures-util = { workspace = true, features = ["sink"], optional = true }
 oxrtc-hass = { path = ".", features = ["fake"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "net", "io-util", "sync"] }
 proptest.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

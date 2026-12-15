@@ -88,13 +88,24 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("COSIGN_PRIVATE_KEY", RELEASE)
 
     def test_every_archive_and_the_checksums_get_a_bundle(self):
-        step = RELEASE.split("- name: Sign\n", 1)[1].split("- name: Release", 1)[0]
+        step = RELEASE.split("- name: Sign\n", 1)[1].split("- uses: actions/upload-artifact", 1)[0]
         for pattern in ("oxrtc-*.tar.gz", "oxrtc-*.zip", "SHA256SUMS"):
             self.assertIn(pattern, step)
 
-    def test_the_images_are_pushed_only_after_every_image_has_run_and_the_release_is_made(self):
-        images = RELEASE.split("\n  images:\n", 1)[1]
-        self.assertRegex(images, r"needs: \[checksums, smoke, publish\]")
+    def test_the_release_is_made_last_so_that_a_failed_image_leaves_the_tag_re_runnable(self):
+        # guard leaves a tag that has a release alone: a release made before the
+        # images were pushed and signed would make a failure of theirs final.
+        release = RELEASE.split("\n  release:\n", 1)[1]
+        self.assertRegex(release, r"needs: \[publish, images\]")
+        self.assertIn("gh release create", release)
+        self.assertEqual(RELEASE.count("gh release create"), 1)
+        self.assertNotIn("gh release create", RELEASE.split("\n  release:\n", 1)[0])
+        publish = RELEASE.split("\n  publish:\n", 1)[1].split("\n  smoke:\n", 1)[0]
+        self.assertNotIn("contents: write", publish)
+
+    def test_the_images_are_pushed_only_after_every_image_has_run(self):
+        images = RELEASE.split("\n  images:\n", 1)[1].split("\n  release:\n", 1)[0]
+        self.assertRegex(images, r"needs: \[checksums, smoke\]")
         self.assertIn("github.event_name == 'push'", images)
         smoke = RELEASE.split("\n  smoke:\n", 1)[1].split("\n  images:\n", 1)[0]
         self.assertIn("scripts/smoke_image.py", smoke)
@@ -127,6 +138,19 @@ class Workflow(unittest.TestCase):
     def test_the_archives_are_scanned_for_the_runner_s_paths_before_they_are_uploaded(self):
         build = RELEASE.split("\n  checksums:\n", 1)[0]
         self.assertLess(build.index("scripts/release_paths.py"), build.index("actions/upload-artifact"))
+
+
+class SystemdDocTests(unittest.TestCase):
+    def test_a_port_under_1024_needs_the_bounding_set_as_well_as_the_ambient_one(self):
+        # The unit empties CapabilityBoundingSet: an ambient capability outside it
+        # is dropped, so the documented drop-in must name both (measured under
+        # systemd 257: the ambient line alone leaves the bind refused).
+        unit = (ROOT / "packaging/systemd/oxrtc.service").read_text(encoding="utf-8")
+        self.assertRegex(unit, r"(?m)^CapabilityBoundingSet=\s*$")
+        docs = (ROOT / "docs/PACKAGING.md").read_text(encoding="utf-8")
+        line = docs.split("- ports under 1024:", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("CapabilityBoundingSet=CAP_NET_BIND_SERVICE", line)
+        self.assertIn("AmbientCapabilities=CAP_NET_BIND_SERVICE", line)
 
 
 if __name__ == "__main__":

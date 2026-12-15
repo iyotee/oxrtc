@@ -196,6 +196,7 @@ What a reload applies today, and what waits:
 |---|---|---|
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
+| `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -592,22 +593,27 @@ client ([SOURCES.md](SOURCES.md) has the spellings). go2rtc 1.9.15 reads only
 its client has no timeout, no ping, no TLS and one connection per request;
 MediaMTX 1.21.3 has nothing of the kind. Here one connection per instance is
 shared by every source, opened with the first and closed 30 seconds after the
-last, over `ws://` and `wss://`. A wrong token is one attempt, never a storm:
-Home Assistant bans an address after wrong logins (`http: ip_ban_enabled`), so
-the source backs off slowly on a refused token. An error names the key and
+last, over `ws://` and `wss://` (the certificate is checked unless the file or
+the source says otherwise). A wrong token is never a storm: Home Assistant bans
+an address after wrong logins (`http: ip_ban_enabled`, after its own
+`login_attempts_threshold`), so a refused token backs off slowly and is sent
+`hass.auth_attempts` times (3) at most until the token changes (a rotated
+`hass.token_file`, an edited source). An error names the key and
 never its value; the token is never printed, logged or listed.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
 | `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS) |
 | `hass.url` | string | none | `http://` or `https://`, no user, query or fragment | the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket` |
-| `hass.token` | string | none | up to 4096 characters | a long-lived access token (Home Assistant profile, "Long-lived access tokens"); sent only to the host of `hass.url` |
-| `hass.token_file` | path | none | a file | the token read from a file, so that the configuration holds none |
-| `hass.supervisor` | bool | `false` | `true`, `false` | reach Home Assistant through the Supervisor, as the add-on does (the token is the add-on's own); read now, served by the Supervisor step of N-HASS (a warning says so) |
-| `hass.verify` | bool | `true` | `true`, `false` | check the certificate of an `https://` instance; a source's `#insecure` turns it off for that source |
-| `hass.ca_file` | path | none | a PEM file | certificates trusted besides the system's (a Home Assistant with its own authority) |
+| `hass.token` | string | none | up to 4096 characters | a long-lived access token (Home Assistant profile, "Long-lived access tokens"); sent only to the host of `hass.url`, a `hass://` source of another host brings its own `token=` |
+| `hass.token_file` | path | none | a plain file of at most 4096 bytes | the token read from a file at each connection (a Docker or Kubernetes secret, rotated without a restart), so that the configuration holds none; excludes `hass.token`; on Unix a file readable by group or others is warned about once |
+| `hass.supervisor` | bool | `false` | `true`, `false` | `hass:<camera>` goes through the Supervisor's proxy (`ws://supervisor/core/websocket`) with the add-on's `SUPERVISOR_TOKEN` (or `hass.token`); excludes `hass.url`; with no `hass.url` and `SUPERVISOR_TOKEN` set it is on by itself, `false` turns the proxy off altogether; the add-on's own interface and ingress path are not this key's |
+| `hass.supervisor_url` | string | `http://supervisor` | `http://` or `https://`, no user, query or fragment | where the Supervisor is, for tests and unusual networks; only this key moves it, never a source |
+| `hass.verify` | bool | `true` | `true`, `false` | check the certificate of an `https://` instance; `false` takes any certificate and warns at every connection; a source's `#insecure` turns the check off for that source alone |
+| `hass.ca_file` | path | none | a PEM file | certificates trusted besides the system's (Home Assistant's own self-signed `http: ssl_certificate`, or a private authority) |
 | `hass.mode` | string | `auto` | `auto`, `webrtc`, `hls`, `mjpeg`, `snapshot` | how a camera is fetched when the source has no `#mode=` |
 | `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often the camera listing is read again |
+| `hass.auth_attempts` | count | `3` | 1 to 10 | how many times a token Home Assistant refused (`auth_invalid`, or a 403 from its ban) is sent again before it is held back until the token changes (a rotated `hass.token_file`, an edited source); set it under your `login_attempts_threshold` (1 where Home Assistant bans at the first wrong login) |
 | `hass.max_connections` | count | `4` | 1 to 64 | Home Assistant instances connected at once, one connection each |
 | `hass.max_sessions` | count | `16` | 1 to 256 | WebRTC sessions through Home Assistant at once, every source together |
 | `hass.connect_timeout_ms` | milliseconds | `10000` | 1 to 120000 | the connect, the TLS handshake, the upgrade and the login together |

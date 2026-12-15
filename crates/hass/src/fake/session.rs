@@ -8,16 +8,22 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
 
 use super::State;
 
-type Socket = tokio_tungstenite::WebSocketStream<TcpStream>;
+/// What a connection is read and written through: the TCP stream, or TLS over it.
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
 async fn refuse(mut tcp: TcpStream, status: &str) {
     let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
@@ -40,8 +46,16 @@ pub(super) async fn serve(tcp: TcpStream, ip: IpAddr, state: Arc<State>, cancel:
     if state.controls.starting.load(Ordering::SeqCst) {
         return refuse(tcp, "503 Service Unavailable").await;
     }
+    let stream: Box<dyn Io> = match &state.config.tls {
+        Some(tls) => match tls.acceptor().accept(tcp).await {
+            Ok(secured) => Box::new(secured),
+            Err(_) => return,
+        },
+        None => Box::new(tcp),
+    };
+    let path = state.config.ws_path.clone();
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-        if request.uri().path() == "/api/websocket" {
+        if request.uri().path() == path {
             Ok(response)
         } else {
             let mut refusal = ErrorResponse::new(Some("not found".to_owned()));
@@ -49,7 +63,7 @@ pub(super) async fn serve(tcp: TcpStream, ip: IpAddr, state: Arc<State>, cancel:
             Err(refusal)
         }
     };
-    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(tcp, check).await else { return };
+    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await else { return };
     state.counters.open.fetch_add(1, Ordering::SeqCst);
     let mut cut = state.cut.subscribe();
     tokio::select! {
@@ -81,6 +95,12 @@ async fn session(socket: &mut Socket, ip: IpAddr, state: &State) {
     }
     state.counters.logins_ok.fetch_add(1, Ordering::SeqCst);
     if !send(socket, &json!({"type":"auth_ok","ha_version":state.config.version})).await {
+        return;
+    }
+    if state.controls.going_away.load(Ordering::SeqCst) {
+        // Home Assistant stopping: a close frame with code 1001 (going away).
+        let frame = CloseFrame { code: CloseCode::Away, reason: "Home Assistant is stopping".into() };
+        let _ = socket.close(Some(frame)).await;
         return;
     }
     while let Some(Ok(message)) = socket.next().await {

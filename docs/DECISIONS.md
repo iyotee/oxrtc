@@ -9319,3 +9319,97 @@ count), and MediaMTX's behaviour on the same volume.
 
 Changes if: a collector needs compressed rotated files (a `flate2` dependency, owner question 6) or an operator wants the
 default file limit on (one line and one test).
+
+## D145 - TLS verified by default for Home Assistant, a token only to its own host, read from its file at each connection, and a ban-safe count of wrong logins (N-HASS HASAPI2, 2026-12-15)
+
+**Decision.** (1) `https://` and `#tls` are `wss://`, the certificate verified against the system's roots plus `hass.ca_file` and
+against the host named, SNI included; `#insecure` (one source) and `hass.verify: false` (all) take any certificate and warn at every
+connection; a rejected certificate is `HassError::Certificate`, whose text names the cause (issuer not trusted, wrong name, expired,
+not yet valid) and the remedy, never the token. (2) The stored token (`hass.token`, `hass.token_file`) is sent only to the host and
+port of `hass.url`, over TLS where `hass.url` is `http`, never in clear where it is `https`; a `hass://` spec of any other host brings
+its own `token=` or is refused "no token for this host". The Supervisor's token goes only to `hass.supervisor_url`
+(`http://supervisor`), a key of the file that no source fragment can move. (3) `hass.token_file` is the configuration's path (never
+a source's), a plain file of at most 4096 bytes, read at each connection and never cached, so a rotated secret is followed by the
+next connection; its errors name the key, never the path; on Unix a file readable by group or others is warned about once.
+(4) `hass.supervisor: true`, or `SUPERVISOR_TOKEN` set with no `hass.url` (the add-on), sends `hass:<camera>` through
+`ws://supervisor/core/websocket`; `hass://supervisor` works whenever that token exists. (5) A token Home Assistant refused
+(`auth_invalid`, or the 403 of its ban) `hass.auth_attempts` (3) times for an address is not sent again until the token changes
+(a rotated file, an edited spec): the source keeps the hub's slow authentication backoff, but each turn of it costs no connection,
+because Home Assistant bans an address after wrong logins and the ban locks the operator's own browser out. (6) A close frame with
+code 1001, 1012 or 1013 is Home Assistant stopping or restarting: `Busy`, asked again on the backoff; a refused or reset
+connection keeps the ordinary retry cadence.
+
+**What go2rtc 1.9.15 does** (read in `pkg/hass/client.go` of the reference tree; measured on the binary against the stand-in,
+2026-12-15): the URI is `ws://` + the spec's host, always: no TLS at all, so a Home Assistant on `https` is out of reach and the
+token of a remote one crosses the network in clear; the token comes from the URL's query and the whole URL is kept as the source's
+own, so `GET /api/streams` lists it (token included: measured, `true`); against a TLS-only server its request got no answer in 15 s
+(its dialer has no timeout). The Supervisor spelling is the same fixed address, with `SUPERVISOR_TOKEN`. It has no count of wrong
+logins: a client asking again sends a wrong token again, as many times as it is asked. **What MediaMTX 1.21.3 does:** nothing (no
+Home Assistant, hass or supervisor).
+
+**Why this is the same or better.** Every row go2rtc has stays: the two spellings, the supervisor address and its token variable.
+More: TLS with a verified certificate, a private authority and an explicit unchecked mode that says so at each connection; a stored
+token that cannot be lent to another host by a source an API caller adds; no token in any listing, log, error or `Debug`; a secret
+file that is followed when it rotates; a count of wrong logins that keeps the address, and the operator's own browser, from being
+banned; a Home Assistant restart told from a Home Assistant that is down.
+
+**Measured here.** Against the stand-in, over real sockets (`crates/hass/tests/connect.rs`, 12 tests; the stand-in serves a
+self-signed certificate made by rcgen, or the Supervisor's `/core/websocket` path, or a close with code 1001): an untrusted
+certificate is refused with its cause and not one login is sent; a private authority and `#insecure` log in; a certificate for another
+name is refused even with the right authority; 20 attempts with a wrong token send 3 logins and open 3 connections, the ban (set at 5)
+never fires, and the right token then gets in; the same through a real hub on a 50 ms backoff: 3 logins in 3 s; a token file replaced
+between two connections is read the second time. Not measured: a real Home Assistant 2026.11.3 (the rig's WSL distribution `ivr-test`
+is not installed on this PC any more) and its real `ip_ban_enabled` counting: whether the third wrong login of `login_attempts_threshold: 3`
+is the one that bans is Home Assistant's to say, which is why the count is a key (`hass.auth_attempts`, 1 to 10) and the
+documents tell the operator to set it under his threshold.
+
+Changes if: the real Home Assistant (HASRIG) counts a refusal over a WebSocket differently from an HTTP login, or an add-on needs a
+`hass.supervisor_url` spelling the proxy does not take.
+
+## D147 - Live limits: nine keys move while the server runs, a lowered limit refuses and never cuts (F21G2, 2026-12-15)
+
+The hub's limits used to be a plain `Limits` value copied into every stream and slot at the moment they were
+built, so every limit needed a restart. They are now one shared cell (`LimitsCell`) that the hub, each stream
+and each slot read at the moment they need a limit, and `Hub::set_limits` replaces the live part of it:
+`max_streams`, `max_consumers_per_stream`, `idle_grace`, `transcode_idle_grace`, the two queue budgets and
+`gop_cache_bytes` (`oxrtc_core::LIVE_LIMITS`, held to the diff by a test). The reload engine's `limits`
+component (`apps/oxrtc/src/reload/limits.rs`) claims the nine configuration keys that feed them
+(`api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`,
+`api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`,
+`rtsp.queue_max_seconds`), so a reload applies them where it reported them pending restart before. Every other
+limit (`api.max_frame_mib`, every timing a running source has already taken) stays pending restart: no
+component claims it.
+
+When each takes effect, and why none of them can cut a session:
+
+| Limit | Read by | Raised | Lowered |
+|---|---|---|---|
+| `max_consumers_per_stream` | the next admission to a stream | the next viewer or reader is admitted | consumers held stay, whatever their number; the next newcomer is refused (or, as at any full stream, takes the place of an evictable reader of the address that holds the most, X01) |
+| `max_streams` | the next stream created | the next stream is created | streams held stay; the next creation is refused |
+| `idle_grace`, `transcode_idle_grace` | the idle check of a source that lost its last consumer | a source waits longer | a source waits less, from its next idle check |
+| `live_queue`, `recorder_queue` | the next subscription | a new consumer gets the bigger queue | a new consumer gets the smaller one; queues already made keep theirs |
+| `gop_cache_bytes` | the next frame of each source | the group held stays, the next may be bigger | a cached group that no longer fits is dropped at once, so that no new consumer starts from a cache the setting forbids; 0 turns the cache off |
+
+A change is atomic for a reader: `LimitsCell::get` returns a snapshot, so a reader never sees half of a patch.
+
+What the references do, read in their sources (not measured on the binaries in this step; MET2 measures the
+longest inter-frame gap of an unrelated stream during a patch):
+
+- go2rtc 1.9.15 has no live limits: its `PUT /api/config` merges YAML into the file and applies nothing.
+- MediaMTX 1.21.3 hot-reloads a path's configuration only for the fields `pathConfCanBeUpdated`
+  (`internal/core/path_manager.go`) lists (recording, forwarding, Raspberry Pi camera settings). `maxReaders`
+  is not among them: changing it closes the path and recreates it, which ends every reader and publisher of
+  that path. A change of a global address or transport recreates the server (`closeResources`).
+
+oxrtc moves a limit with no session ended, which is better on every one of these rows.
+
+Not done here: `max_frame_mib` and the channel-level sizes (a channel takes them at creation, and a hot change
+would need every running source's channel visited); listen addresses (`F22RL5`); `webrtc.max_sessions`, the
+per-address limits of the API listener, `api.origin`, `api.frame_ancestors`, `hls.*` for new sessions and
+`webrtc.ice_servers` (they live in the API crate's state, which `F22RL3` makes replaceable); `metrics.*` and
+`profiling.*` (their listeners do not exist yet). `F21G1`'s `classify.rs` has not landed, so the table of how
+a change takes effect is, for now, the set of prefixes the components claim.
+
+Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
+or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
+own route, not a side effect of a limit).

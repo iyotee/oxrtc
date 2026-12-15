@@ -103,7 +103,7 @@ impl Client {
     }
 
     fn gone(&self) -> HassError {
-        HassError::Closed(self.reason().map_or_else(|| "closed".to_owned(), |e| e.to_string()))
+        self.reason().map_or_else(|| HassError::Closed("closed".to_owned()), |e| ended(&e))
     }
 
     /// Runs a command and waits for its answer, within the command timeout.
@@ -176,10 +176,20 @@ async fn run(ws: WebSocket, mut rx: mpsc::Receiver<Cmd>, limits: MuxLimits) -> H
     task.ws.close(Duration::from_secs(2)).await;
     for (_, pending) in task.pending.drain() {
         if let Some(reply) = pending.reply {
-            let _ = reply.send(Err(HassError::Closed(reason.to_string())));
+            let _ = reply.send(Err(ended(&reason)));
         }
     }
     reason
+}
+
+/// What a command that was waiting, or came too late, is told: the connection
+/// ended. Home Assistant stopping stays `Busy` (the caller asks again on its
+/// backoff, not at once); any other reason is `Closed` with its text.
+fn ended(reason: &HassError) -> HassError {
+    match reason {
+        HassError::Busy(_) => reason.clone(),
+        other => HassError::Closed(other.to_string()),
+    }
 }
 
 impl Task {
@@ -196,7 +206,7 @@ impl Task {
                 heard = self.ws.recv() => match heard {
                     Ok(Some(WsMessage::Text(text))) => self.heard(&text).await,
                     Ok(Some(WsMessage::Binary(_))) => Err(HassError::Protocol("a binary message".to_owned())),
-                    Ok(None) => Err(HassError::Closed("Home Assistant closed the connection".to_owned())),
+                    Ok(None) => Err(super::closed(&self.ws, "Home Assistant closed the connection")),
                     Err(e) => Err(e.into()),
                 },
                 _ = tick.tick() => self.tick().await,

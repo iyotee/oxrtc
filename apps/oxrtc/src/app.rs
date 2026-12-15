@@ -237,7 +237,7 @@ fn queue_budget(configured: QueueLimits, default: QueueBudget) -> QueueBudget {
 
 /// The hub's limits: the oxrtc-only keys of `api:` (D16) and the queue
 /// budgets of `rtsp:` and `webrtc:` (D15), each over its default.
-fn hub_limits(config: &Config) -> Limits {
+pub(crate) fn hub_limits(config: &Config) -> Limits {
     let defaults = Limits::default();
     let streams = config.api.streams;
     Limits {

@@ -12,7 +12,7 @@ use oxrtc_api::config::{Layer, LoadedTree};
 use oxrtc_core::CancellationToken;
 
 use crate::logging::LogHandle;
-use crate::reload::{self, Engine, LogComponent, StreamsComponent};
+use crate::reload::{self, Engine, LimitsComponent, LogComponent, StreamsComponent};
 use crate::{App, Launch, VERSION};
 
 /// Runs the server until `stop` is cancelled, or until `POST /api/exit`; `POST
@@ -93,6 +93,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
         let reload_task = app.reload_handle().map(|handle| {
             let mut engine = Engine::new(layers.to_vec(), &loaded);
             engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
+            engine.register(Box::new(LimitsComponent::new(app.hub().clone())));
             let applier = logs.applier();
             engine.register(Box::new(LogComponent::new(Arc::new(move |section| {
                 let prepared = applier.prepare(section)?;

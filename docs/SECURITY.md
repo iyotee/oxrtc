@@ -214,9 +214,12 @@ the GitHub command line checks with no other tool (as MediaMTX's archives can
 be): `gh attestation verify $asset --repo iyotee/oxrtc`, and `gh attestation
 verify oci://ghcr.io/iyotee/oxrtc:0.3.1 --repo iyotee/oxrtc` for an image. `SHA256SUMS` is signed too, and covers every other asset (the
 SBOMs among them): `sha256sum -c --ignore-missing SHA256SUMS` after verifying
-its bundle checks them all. The archives are rebuilt byte for byte from the same
-commit by `scripts/release_local.py`, and name no path of the machine that
-built them (D64, [PACKAGING.md](PACKAGING.md)).
+its bundle checks them all. `scripts/release_local.py` makes the same archives on
+a developer's machine (fixed file order and timestamps, so the same binaries
+make the same archive), and none names a path of the machine that built it
+(D64, [PACKAGING.md](PACKAGING.md)). The compiled binaries themselves are not
+claimed to be bit-for-bit reproducible across machines (D33): what ties an
+asset to its source is the signature, not a rebuild.
 
 Releases up to 0.3.0 are not signed (the version in the commands above is an example: use a release's own). A release made on a developer's
 machine because Actions could not run (D33) is not signed either, and says so.
