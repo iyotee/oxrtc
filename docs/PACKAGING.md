@@ -190,4 +190,6 @@ archive the release workflow is about to publish, and fails on one; CI's
 looked for in its 8.3 form too (`C:\Users\RUNNER~1\CARGO~1\...`: cmake hands the C
 compiler short paths, and the first workflow run's Windows binaries carried aws-lc's
 source paths that way past a check that knew only the long names), and the Windows
-build trims the short form of each directory as well as the long one.
+build trims the short form of each directory as well as the long one (Windows on ARM
+compiles aws-lc with clang-cl and libopus with MSVC's cl: each is given its own option,
+`/clang:-ffile-prefix-map` and `/d1trimfile`).
