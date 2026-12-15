@@ -86,6 +86,13 @@ harness of the `auth_credential` target. The users, permissions, patterns, the
 `auth:` section and the `Authorizer` that A3 builds on them come after; D139
 holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
 
+`jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
+`alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
+JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is the signature check by aws-lc-rs,
+`claims.rs` reads the payload (through `json.rs`, a reader that refuses a repeated key) into an `Identity`, and `mod.rs`'s
+`Verifier` runs them in that order with a bounded memory of verified tokens. It reads no clock and opens no socket: the
+caller passes `now` and the keys.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -1151,6 +1158,12 @@ when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
 The keys the parser accepts are also data: `config/keys/` (`mod.rs`, one file per section, `not_read.rs`) is the registry, one `Key` per path with its `Kind`, default, secret mark, summary and `Reload`; `apps/oxrtc/tests/registry.rs` holds it to the parser both ways (every key the parser's match arms name is a row, every row's valid samples parse, every refused sample is refused naming the key and not the value) and `docs_configuration.rs` holds the page to it (F22KY1, D151).
+The JSON Schema of the file is generated from the registry (`config/schema.rs`, with `schema_kind.rs` for what each `Kind` allows and
+`schema_paths.rs` for one path of `paths:`, read from `paths_keys::KEYS`, the table the parser already reads): `oxrtc --schema` prints it,
+`GET /schema.json` and `GET /api/schema.json` (`control::schema`, one `OnceLock` of text) serve it behind the API's credential, and
+`docs/oxrtc.schema.json` is the committed copy `the_committed_schema_is_current` holds to the generator. `scripts/check_schema.py` (the
+`jsonschema` library: every example of the documents, 39 mistakes, go2rtc's own documentation) and `scripts/check_schema_lsp.mjs` (the real
+YAML language server over stdio) are the proofs that need a Python and a Node the repository does not depend on (F22KY2, D151).
 Each FILE layer is read as `layers::read_expanded`: its `env:` section is learned from the raw text, then 
 `${NAME}` and `${NAME:default}` are replaced (`config/expand.rs`: the grammar, the lookup in the order `env:`, 
 `$CREDENTIALS_DIRECTORY`, the process, the limits; `config/expand_yaml.rs`: the line walk that writes each value as the 

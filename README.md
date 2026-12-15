@@ -52,7 +52,9 @@ row of a public bench. What it changes today:
   browser that decodes the camera's H.265 gets it with no FFmpeg running, and
   one that does not gets the H.264 transcode, started for it alone.
 - **go2rtc's API, unchanged.** The same configuration file, routes, query
-  parameters and answers.
+  parameters and answers. An editor checks the file as it is typed: a JSON
+  Schema generated from the key registry (`oxrtc --schema`,
+  [docs/oxrtc.schema.json](docs/oxrtc.schema.json), `GET /schema.json`).
 
 ## Not there yet
 

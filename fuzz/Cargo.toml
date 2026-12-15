@@ -359,6 +359,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jwt_token"
+path = "fuzz_targets/jwt_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
 test = false

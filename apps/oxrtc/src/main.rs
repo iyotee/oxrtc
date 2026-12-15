@@ -33,6 +33,10 @@ fn main() -> ExitCode {
             println!("{}", cli::USAGE);
             return ExitCode::SUCCESS;
         }
+        Ok(Command::Schema) => {
+            print!("{}", oxrtc_api::config::schema::schema_text());
+            return ExitCode::SUCCESS;
+        }
         Ok(Command::Check(path)) => return check(&path),
         Ok(Command::Service(command)) => return service(command),
         Ok(Command::Auth(command)) => return auth(command),

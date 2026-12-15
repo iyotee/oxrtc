@@ -1,0 +1,2586 @@
+{
+  "$id": "https://raw.githubusercontent.com/iyotee/oxrtc/main/docs/oxrtc.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "path": {
+      "additionalProperties": false,
+      "properties": {
+        "allowCaptureInHost": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `allowCaptureInHost` (oxrtc family of the path keys)."
+        },
+        "alwaysAvailable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `alwaysAvailable` (always available family of the path keys)."
+        },
+        "alwaysAvailableFile": {
+          "description": "MediaMTX's `alwaysAvailableFile` (always available family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "alwaysAvailableRecorded": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": true,
+          "description": "MediaMTX's `alwaysAvailableRecorded` (always available family of the path keys)."
+        },
+        "alwaysAvailableTracks": {
+          "description": "MediaMTX's `alwaysAvailableTracks` (always available family of the path keys).",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "captureHosts": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `captureHosts` (oxrtc family of the path keys)."
+        },
+        "disablePublisherOverride": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "deprecated": true,
+          "description": "Deprecated: replaced by `overridePublisher`, with the opposite meaning."
+        },
+        "fallback": {
+          "deprecated": true,
+          "description": "Deprecated: the 'fallback' feature is deprecated, use 'alwaysAvailable' instead.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "forward": {
+          "description": "MediaMTX's `forward` (forward family of the path keys).",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "maxDynamic": {
+          "default": 0,
+          "description": "MediaMTX's `maxDynamic` (oxrtc family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxReaders": {
+          "default": 0,
+          "description": "MediaMTX's `maxReaders` (general family of the path keys).",
+          "type": "integer"
+        },
+        "moqTransport": {
+          "default": "quic",
+          "description": "MediaMTX's `moqTransport` (MoQ source family of the path keys).",
+          "enum": [
+            "",
+            "quic",
+            "webtransport"
+          ]
+        },
+        "mpegtsUDPReadBufferSize": {
+          "default": 0,
+          "deprecated": true,
+          "description": "Deprecated: accepted, no effect.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "overridePublisher": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": true,
+          "description": "MediaMTX's `overridePublisher` (publisher family of the path keys)."
+        },
+        "playback": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "deprecated": true,
+          "description": "Deprecated: accepted, no effect."
+        },
+        "publishIPs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `publishIPs` (authentication family of the path keys)."
+        },
+        "publishPass": {
+          "description": "MediaMTX's `publishPass` (authentication family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "publishUser": {
+          "description": "MediaMTX's `publishUser` (authentication family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "readIPs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `readIPs` (authentication family of the path keys)."
+        },
+        "readPass": {
+          "description": "MediaMTX's `readPass` (authentication family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "readUser": {
+          "description": "MediaMTX's `readUser` (authentication family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `record` (record family of the path keys)."
+        },
+        "recordDeleteAfter": {
+          "default": "1d",
+          "description": "MediaMTX's `recordDeleteAfter` (record family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "recordFormat": {
+          "default": "fmp4",
+          "description": "MediaMTX's `recordFormat` (record family of the path keys).",
+          "enum": [
+            "fmp4",
+            "mpegts"
+          ]
+        },
+        "recordMaxPartSize": {
+          "default": "50M",
+          "description": "MediaMTX's `recordMaxPartSize` (record family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "recordPartDuration": {
+          "default": "1s",
+          "description": "MediaMTX's `recordPartDuration` (record family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "recordPath": {
+          "default": "./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z",
+          "description": "MediaMTX's `recordPath` (record family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "recordSegmentDuration": {
+          "default": "1h",
+          "description": "MediaMTX's `recordSegmentDuration` (record family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "rpiCameraAWB": {
+          "default": "auto",
+          "description": "MediaMTX's `rpiCameraAWB` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraAWBGains": {
+          "description": "MediaMTX's `rpiCameraAWBGains` (Raspberry Pi camera family of the path keys).",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "rpiCameraAfMode": {
+          "default": "continuous",
+          "description": "MediaMTX's `rpiCameraAfMode` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraAfRange": {
+          "default": "normal",
+          "description": "MediaMTX's `rpiCameraAfRange` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraAfSpeed": {
+          "default": "normal",
+          "description": "MediaMTX's `rpiCameraAfSpeed` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraAfWindow": {
+          "description": "MediaMTX's `rpiCameraAfWindow` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraBitrate": {
+          "default": 5000000,
+          "description": "MediaMTX's `rpiCameraBitrate` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraBrightness": {
+          "default": 0.0,
+          "description": "MediaMTX's `rpiCameraBrightness` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraCamID": {
+          "default": 0,
+          "description": "MediaMTX's `rpiCameraCamID` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraCodec": {
+          "default": "auto",
+          "description": "MediaMTX's `rpiCameraCodec` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraContrast": {
+          "default": 1.0,
+          "description": "MediaMTX's `rpiCameraContrast` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraDenoise": {
+          "default": "off",
+          "description": "MediaMTX's `rpiCameraDenoise` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraEV": {
+          "default": 0.0,
+          "description": "MediaMTX's `rpiCameraEV` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraExposure": {
+          "default": "normal",
+          "description": "MediaMTX's `rpiCameraExposure` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraFPS": {
+          "default": 30.0,
+          "description": "MediaMTX's `rpiCameraFPS` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraFlickerPeriod": {
+          "default": 0,
+          "description": "MediaMTX's `rpiCameraFlickerPeriod` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraGain": {
+          "default": 0.0,
+          "description": "MediaMTX's `rpiCameraGain` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraH264Level": {
+          "default": "4.1",
+          "description": "MediaMTX's `rpiCameraH264Level` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraH264Profile": {
+          "default": "auto",
+          "description": "MediaMTX's `rpiCameraH264Profile` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraHDR": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rpiCameraHDR` (Raspberry Pi camera family of the path keys)."
+        },
+        "rpiCameraHFlip": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rpiCameraHFlip` (Raspberry Pi camera family of the path keys)."
+        },
+        "rpiCameraHardwareH264Level": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraH264Level`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraHardwareH264Profile": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraH264Profile`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraHeight": {
+          "default": 1080,
+          "description": "MediaMTX's `rpiCameraHeight` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraIDRPeriod": {
+          "default": 60,
+          "description": "MediaMTX's `rpiCameraIDRPeriod` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraJPEGQuality": {
+          "default": 0,
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraMJPEGQuality`.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraLensPosition": {
+          "default": 0.0,
+          "description": "MediaMTX's `rpiCameraLensPosition` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraLevel": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraHardwareH264Level`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraMJPEGQuality": {
+          "default": 60,
+          "description": "MediaMTX's `rpiCameraMJPEGQuality` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraMetering": {
+          "default": "centre",
+          "description": "MediaMTX's `rpiCameraMetering` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraMode": {
+          "description": "MediaMTX's `rpiCameraMode` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraProfile": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraHardwareH264Profile`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraROI": {
+          "description": "MediaMTX's `rpiCameraROI` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraSaturation": {
+          "default": 1.0,
+          "description": "MediaMTX's `rpiCameraSaturation` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraSecondary": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rpiCameraSecondary` (Raspberry Pi camera family of the path keys)."
+        },
+        "rpiCameraSharpness": {
+          "default": 1.0,
+          "description": "MediaMTX's `rpiCameraSharpness` (Raspberry Pi camera family of the path keys).",
+          "type": "number"
+        },
+        "rpiCameraShutter": {
+          "default": 0,
+          "description": "MediaMTX's `rpiCameraShutter` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rpiCameraSoftwareH264Level": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraH264Level`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraSoftwareH264Profile": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rpiCameraH264Profile`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraTextOverlay": {
+          "default": "%Y-%m-%d %H:%M:%S - MediaMTX",
+          "description": "MediaMTX's `rpiCameraTextOverlay` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraTextOverlayEnable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rpiCameraTextOverlayEnable` (Raspberry Pi camera family of the path keys)."
+        },
+        "rpiCameraTuningFile": {
+          "description": "MediaMTX's `rpiCameraTuningFile` (Raspberry Pi camera family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rpiCameraVFlip": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rpiCameraVFlip` (Raspberry Pi camera family of the path keys)."
+        },
+        "rpiCameraWidth": {
+          "default": 1920,
+          "description": "MediaMTX's `rpiCameraWidth` (Raspberry Pi camera family of the path keys).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rtpSDP": {
+          "description": "MediaMTX's `rtpSDP` (RTP source family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rtpUDPReadBufferSize": {
+          "default": 0,
+          "deprecated": true,
+          "description": "Deprecated: accepted, no effect.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rtspAnyPort": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rtspAnyPort` (RTSP source family of the path keys)."
+        },
+        "rtspDemuxMpegts": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `rtspDemuxMpegts` (publisher family of the path keys)."
+        },
+        "rtspRangeStart": {
+          "description": "MediaMTX's `rtspRangeStart` (RTSP source family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rtspRangeType": {
+          "description": "MediaMTX's `rtspRangeType` (RTSP source family of the path keys).",
+          "enum": [
+            "",
+            "clock",
+            "npt",
+            "smpte"
+          ]
+        },
+        "rtspScale": {
+          "description": "MediaMTX's `rtspScale` (RTSP source family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "rtspTransport": {
+          "default": "automatic",
+          "description": "MediaMTX's `rtspTransport` (RTSP source family of the path keys).",
+          "enum": [
+            "udp",
+            "multicast",
+            "tcp",
+            "automatic"
+          ]
+        },
+        "rtspUDPReadBufferSize": {
+          "default": 0,
+          "deprecated": true,
+          "description": "Deprecated: accepted, no effect.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rtspUDPSourcePortRange": {
+          "description": "MediaMTX's `rtspUDPSourcePortRange` (RTSP source family of the path keys).",
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "runOnAvailable": {
+          "description": "MediaMTX's `runOnAvailable` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnAvailableRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `runOnAvailableRestart` (hooks family of the path keys)."
+        },
+        "runOnDemand": {
+          "description": "MediaMTX's `runOnDemand` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnDemandCloseAfter": {
+          "default": "10s",
+          "description": "MediaMTX's `runOnDemandCloseAfter` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "runOnDemandRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `runOnDemandRestart` (hooks family of the path keys)."
+        },
+        "runOnDemandStartTimeout": {
+          "default": "10s",
+          "description": "MediaMTX's `runOnDemandStartTimeout` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "runOnInit": {
+          "description": "MediaMTX's `runOnInit` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnInitRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `runOnInitRestart` (hooks family of the path keys)."
+        },
+        "runOnNotReady": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `runOnUnavailable`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnOffline": {
+          "description": "MediaMTX's `runOnOffline` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnOnline": {
+          "description": "MediaMTX's `runOnOnline` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnOnlineRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `runOnOnlineRestart` (hooks family of the path keys)."
+        },
+        "runOnRead": {
+          "description": "MediaMTX's `runOnRead` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnReadRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `runOnReadRestart` (hooks family of the path keys)."
+        },
+        "runOnReady": {
+          "deprecated": true,
+          "description": "Deprecated: replaced by `runOnAvailable`.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnReadyRestart": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "deprecated": true,
+          "description": "Deprecated: replaced by `runOnAvailableRestart`."
+        },
+        "runOnRecordSegmentComplete": {
+          "description": "MediaMTX's `runOnRecordSegmentComplete` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnRecordSegmentCreate": {
+          "description": "MediaMTX's `runOnRecordSegmentCreate` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnUnDemand": {
+          "description": "MediaMTX's `runOnUnDemand` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnUnavailable": {
+          "description": "MediaMTX's `runOnUnavailable` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "runOnUnread": {
+          "description": "MediaMTX's `runOnUnread` (hooks family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "source": {
+          "default": "publisher",
+          "description": "MediaMTX's `source` (general family of the path keys).",
+          "type": "string"
+        },
+        "sourceAnyPortEnable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rtspAnyPort`."
+        },
+        "sourceFingerprint": {
+          "description": "MediaMTX's `sourceFingerprint` (general family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "sourceOnDemand": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `sourceOnDemand` (general family of the path keys)."
+        },
+        "sourceOnDemandCloseAfter": {
+          "default": "10s",
+          "description": "MediaMTX's `sourceOnDemandCloseAfter` (general family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "sourceOnDemandStartTimeout": {
+          "default": "10s",
+          "description": "MediaMTX's `sourceOnDemandStartTimeout` (general family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "sourceProtocol": {
+          "default": "automatic",
+          "deprecated": true,
+          "description": "Deprecated: replaced by `rtspTransport`.",
+          "enum": [
+            "udp",
+            "multicast",
+            "tcp",
+            "automatic"
+          ]
+        },
+        "sourceRedirect": {
+          "description": "MediaMTX's `sourceRedirect` (redirect family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `sources` (oxrtc family of the path keys)."
+        },
+        "srtPublishPassphrase": {
+          "description": "MediaMTX's `srtPublishPassphrase` (publisher family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "srtReadPassphrase": {
+          "description": "MediaMTX's `srtReadPassphrase` (general family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "useAbsoluteTimestamp": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "yes",
+                "Yes",
+                "YES",
+                "no",
+                "No",
+                "NO",
+                "on",
+                "On",
+                "ON",
+                "off",
+                "Off",
+                "OFF"
+              ]
+            }
+          ],
+          "default": false,
+          "description": "MediaMTX's `useAbsoluteTimestamp` (general family of the path keys)."
+        },
+        "whepBearerToken": {
+          "description": "MediaMTX's `whepBearerToken` (WHEP source family of the path keys).",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "whepHandshakeTimeout": {
+          "default": "10s",
+          "description": "MediaMTX's `whepHandshakeTimeout` (WHEP source family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "whepSTUNGatherTimeout": {
+          "default": "5s",
+          "description": "MediaMTX's `whepSTUNGatherTimeout` (WHEP source family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "whepTrackGatherTimeout": {
+          "default": "2s",
+          "description": "MediaMTX's `whepTrackGatherTimeout` (WHEP source family of the path keys).",
+          "type": [
+            "string",
+            "number"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "The configuration file of oxrtc (oxrtc.yaml, or a go2rtc.yaml): generated from the key registry, docs/CONFIGURATION.md has each key's page.",
+  "properties": {
+    "api": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_config_read": {
+          "default": false,
+          "description": "`GET /api/config` answers the file as written, credentials included",
+          "type": "boolean"
+        },
+        "allow_config_write": {
+          "default": false,
+          "description": "`POST` and `PATCH /api/config` write the file (and its read answers), and `PUT`/`DELETE /api/streams` write their change into it",
+          "type": "boolean"
+        },
+        "allow_exit": {
+          "default": false,
+          "description": "`POST /api/exit?code=N` answers and the process ends with `N`",
+          "type": "boolean"
+        },
+        "allow_hooks_test": {
+          "default": false,
+          "description": "`POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23)",
+          "type": "boolean"
+        },
+        "allow_kick": {
+          "default": true,
+          "description": "`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too",
+          "type": "boolean"
+        },
+        "allow_paths": {
+          "deprecated": true,
+          "description": "Not served: use the api.allow_* switches: each route that changes the server is off until the file allows it"
+        },
+        "allow_reload": {
+          "default": false,
+          "description": "`POST /api/reload[?check]` and `GET /api/reload` answer (\"Reloading\" below): the configuration file is read again and applied per component, without stopping anything a change does not touch",
+          "type": "boolean"
+        },
+        "allow_restart": {
+          "default": false,
+          "description": "`POST /api/restart` answers: the file is read again and every listener restarted in the same process",
+          "type": "boolean"
+        },
+        "allow_stream_changes": {
+          "default": true,
+          "description": "`PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's \"get or patch\"), answer; `false` refuses them `403`",
+          "type": "boolean"
+        },
+        "allow_unauthenticated": {
+          "default": false,
+          "description": "without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start",
+          "type": "boolean"
+        },
+        "base_path": {
+          "description": "every route and page under this prefix (go2rtc's key): `/rtc` serves `/rtc/api/streams`, `/rtc/`, `/rtc/api/webrtc`; a path outside it is `404`; the prefix alone is redirected to itself with a slash",
+          "type": "string"
+        },
+        "frame_ancestors": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "the sites whose pages may frame the web interface's pages (`<iframe>`: a Home Assistant Webpage card, a dashboard on another port): none, this server's own pages only (`frame-ancestors 'self'`); listed, the Content-Security-Policy's `frame-ancestors` names them besides (`*.` before a host: it and every name under it); `*`, any site, as go2rtc and MediaMTX let any site frame theirs"
+        },
+        "gop_cache_mib": {
+          "default": 8,
+          "description": "the current group of pictures kept per source: what a new viewer starts from at once and what a viewer's keyframe request is answered with",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "idle_grace_ms": {
+          "default": 5000,
+          "description": "how long a source with no consumer left keeps running: a viewer who comes back within it finds the camera's session open",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "listen": {
+          "default": "127.0.0.1:1984",
+          "description": "where the HTTP API, the web interface, MP4, MJPEG, HLS and DASH are served",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "local_auth": {
+          "default": true,
+          "description": "go2rtc's switch to authenticate loopback callers too",
+          "type": "boolean"
+        },
+        "max_connections": {
+          "default": 256,
+          "description": "(oxrtc only, D83) API connections held at once, every address together; one more waits to be accepted, and the oldest connection that has sent nothing is let go for it",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_connections_per_ip": {
+          "default": 128,
+          "description": "API connections one address keeps open; more are closed when accepted",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_consumers_per_stream": {
+          "default": 64,
+          "description": "viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`)",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_frame_mib": {
+          "default": 8,
+          "description": "the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_streams": {
+          "default": 512,
+          "description": "streams at once, from the file and the API together; one more is refused",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "which web pages may open `/api/ws`, change the server (any method but `GET`, `HEAD`, `OPTIONS`) and read the API: empty, a page of the request's own `Host` (any port when the `Host` names none, as behind a reverse proxy); `*`, any page, the credential then being the only guard, and every answer carries `Access-Control-Allow-Origin: *` so that such a page can read the API (a CORS preflight answered `204` without a credential, D54; a WHEP answer's `Location`, `Accept-Patch` and `ETag` exposed and `If-Match` allowed, D55); an origin or a list of them (`[http://nvr.lan:8123, \"https://*.example.org\"]`, as MediaMTX's `apiAllowOrigins`, D59), the server's own pages and the pages of those origins, each given what `*` gives every page with its own origin echoed in `Access-Control-Allow-Origin`, every answer saying `Vary: Origin`, a page of another origin nothing (`*.` before a host names it and every name under it; a host of `*` alone is any host on that scheme and port, and a `*` within a name of the host (`http://192.168.1.*:8123`, `http://cam*.lan`) any characters of that name only, where MediaMTX's `*` also crosses dots; a host name may hold `_` (a container's name); a port left out is the scheme's default; no path, user or query, checked when the file is read; `*` in the list is `*`); any other text, a page of exactly the request's `Host` (go2rtc's)"
+        },
+        "output_memory": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?%$",
+              "type": "string"
+            },
+            {
+              "pattern": "^[0-9]+ ?([KkMmGg]i?[Bb])?$",
+              "type": "string"
+            },
+            {
+              "maximum": 4096,
+              "minimum": 1,
+              "type": "integer"
+            }
+          ],
+          "default": "12.5%",
+          "description": "one memory budget for every reader that writes over HTTP or a WebSocket (MP4, MSE, MJPEG, HLS): a share of what the process may still take (its control group's limit less its use, else the memory available), read again every 5 s, at least 32 MiB; when it is full the reader furthest behind skips to its next keyframe"
+        },
+        "password": {
+          "description": "HTTP Basic password",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "reported_version": {
+          "default": "go2rtc",
+          "description": "what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone",
+          "enum": [
+            "go2rtc",
+            "oxrtc"
+          ]
+        },
+        "rtsp_to_web": {
+          "default": true,
+          "description": "serves RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, [API.md](API.md#rtsptoweb-routes)) for the programs written against it (the client library of Home Assistant's `rtsp_to_webrtc`); `false` answers `404` there",
+          "type": "boolean"
+        },
+        "rtsp_to_web_idle_s": {
+          "default": 120,
+          "description": "how long a stream the RTSPtoWeb routes made is kept after its last viewer (or after its last offer, when it never had one) before it is removed, to within an eighth of the time; they are never written to the configuration file",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rtsp_to_web_max": {
+          "default": 16,
+          "description": "streams the RTSPtoWeb routes may make at once (they never count a stream of the operator's); one more is refused `429`; every one also counts against `api.max_streams`",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "static_dir": {
+          "deprecated": true,
+          "description": "Not served: the web interface is served from the binary; a directory of files is never read"
+        },
+        "tls_cert": {
+          "description": "the certificate chain, as go2rtc reads it: the PEM text itself, or the path of a file holding it",
+          "type": "string"
+        },
+        "tls_key": {
+          "description": "the private key (PKCS#8, PKCS#1 or SEC1), PEM text or a path; it must be the certificate's, or the start is refused naming both keys",
+          "type": "string"
+        },
+        "tls_listen": {
+          "description": "HTTPS (go2rtc's key): the same API, web interface, WHEP, `/api/ws` (`wss`), MP4, MJPEG, HLS and DASH served over TLS on this address, beside `api.listen` (an empty `api.listen` with this or `api.unix_listen` set serves no plain port)",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "token": {
+          "description": "a bearer token (`Authorization: Bearer <token>`) taken besides Basic, for programs; in a browser, typed once on the web interface's login page (`login.html`), which opens a session cookie the pages carry (D58)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "transcode_idle_grace_ms": {
+          "default": 0,
+          "description": "the same for an `ffmpeg:` source that encodes (a transcode costs a core while it waits); one that only copies keeps `api.idle_grace_ms`",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "trusted_proxies": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `apiTrustedProxies`: the peers whose `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) names the client behind them"
+        },
+        "unix_listen": {
+          "description": "a Unix socket the same API is served on (go2rtc's key; on Windows warned about and not served)",
+          "type": "string"
+        },
+        "username": {
+          "description": "HTTP Basic user name every request must give, loopback included (go2rtc trusts loopback by default)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "web_ui": {
+          "default": true,
+          "description": "serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "app": {
+      "additionalProperties": false,
+      "properties": {
+        "modules": {
+          "deprecated": true,
+          "description": "Not served: no module can run a program"
+        },
+        "reload_min_interval_ms": {
+          "default": 1000,
+          "description": "at most one reload runs per interval: `POST /api/reload` asked sooner is answered `429` with `Retry-After`",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "watch": {
+          "default": true,
+          "description": "the files are watched and reloaded when they change",
+          "type": "boolean"
+        },
+        "watch_poll_ms": {
+          "default": 500,
+          "description": "how often the watcher looks at each file",
+          "maximum": 60000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "watch_settle_ms": {
+          "default": 300,
+          "description": "a changed file must stay as it is for this long before it is read",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "echo": {
+      "deprecated": true,
+      "description": "Not served: no source runs a program: exec:, echo: and expr: sources are refused (CLAUDE.md forbids a shell)"
+    },
+    "env": {
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      },
+      "properties": {},
+      "type": "object"
+    },
+    "exec": {
+      "deprecated": true,
+      "description": "Not served: no source runs a program: exec:, echo: and expr: sources are refused (CLAUDE.md forbids a shell)"
+    },
+    "expr": {
+      "deprecated": true,
+      "description": "Not served: no source runs a program: exec:, echo: and expr: sources are refused (CLAUDE.md forbids a shell)"
+    },
+    "ffmpeg": {
+      "additionalProperties": {
+        "description": "an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one",
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one",
+      "properties": {
+        "bin": {
+          "default": "ffmpeg",
+          "description": "the FFmpeg program; without it `$OXRTC_FFMPEG`, else `ffmpeg` from the `PATH`",
+          "type": "string"
+        },
+        "h265_to_h264": {
+          "default": true,
+          "description": "an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level",
+          "type": "boolean"
+        },
+        "max_memory_mib": {
+          "default": 4096,
+          "description": "the address space of each FFmpeg, on Linux, where FFmpeg runs confined through `oxrtc-exec`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_processes": {
+          "default": 64,
+          "description": "FFmpeg processes at once, stills included; a source past it fails its start (`ffmpeg: 64 processes already running`, in its `error`) and is retried on its backoff",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "native_audio": {
+          "default": true,
+          "description": "a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "hass": {
+      "additionalProperties": false,
+      "properties": {
+        "auth_attempts": {
+          "default": 3,
+          "description": "how many times a token Home Assistant refused (`auth_invalid`, or a 403 from its ban) is sent again before it is held back until the token changes (a rotated `hass.token_file`, an edited source); set it under your `login_attempts_threshold` (1 where Home Assistant bans at the first wrong login)",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "ca_file": {
+          "description": "certificates trusted besides the system's (Home Assistant's own self-signed `http: ssl_certificate`, or a private authority)",
+          "type": "string"
+        },
+        "command_timeout_ms": {
+          "default": 15000,
+          "description": "how long a command waits for its answer",
+          "maximum": 120000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "config": {
+          "description": "Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS)",
+          "type": "string"
+        },
+        "connect_timeout_ms": {
+          "default": 10000,
+          "description": "the connect, the TLS handshake, the upgrade and the login together",
+          "maximum": 120000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "entities": {
+          "description": "a camera's name and the source that serves it (each a valid source, at most 4096 characters)",
+          "type": "object"
+        },
+        "max_connections": {
+          "default": 4,
+          "description": "Home Assistant instances connected at once, one connection each",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_message_mib": {
+          "default": 16,
+          "description": "the largest message taken from Home Assistant; a larger one ends the connection",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sessions": {
+          "default": 16,
+          "description": "WebRTC sessions through Home Assistant at once, every source together",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mode": {
+          "default": "auto",
+          "description": "how a camera is fetched when the source has no `#mode=`",
+          "enum": [
+            "auto",
+            "webrtc",
+            "hls",
+            "mjpeg",
+            "snapshot"
+          ]
+        },
+        "refresh_s": {
+          "default": 60,
+          "description": "how often the camera listing is read again",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "supervisor": {
+          "default": false,
+          "description": "`hass:<camera>` goes through the Supervisor's proxy (`ws://supervisor/core/websocket`) with the add-on's `SUPERVISOR_TOKEN` (or `hass.token`); excludes `hass.url`; with no `hass.url` and `SUPERVISOR_TOKEN` set it is on by itself, `false` turns the proxy off altogether; the add-on's own interface and ingress path are not this key's",
+          "type": "boolean"
+        },
+        "supervisor_url": {
+          "default": "http://supervisor",
+          "description": "where the Supervisor is, for tests and unusual networks; only this key moves it, never a source",
+          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+          "type": "string"
+        },
+        "token": {
+          "description": "a long-lived access token (Home Assistant profile, \"Long-lived access tokens\"); sent only to the host of `hass.url`, a `hass://` source of another host brings its own `token=`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "token_file": {
+          "description": "the token read from a file at each connection (a Docker or Kubernetes secret, rotated without a restart), so that the configuration holds none; excludes `hass.token`; on Unix a file readable by group or others is warned about once",
+          "type": "string"
+        },
+        "url": {
+          "description": "the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket`",
+          "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+          "type": "string"
+        },
+        "verify": {
+          "default": true,
+          "description": "check the certificate of an `https://` instance; `false` takes any certificate and warns at every connection; a source's `#insecure` turns the check off for that source alone",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "hls": {
+      "additionalProperties": false,
+      "properties": {
+        "idle_seconds": {
+          "default": 5,
+          "description": "a session no request has touched for this long ends, or after three of its longest segments when that is longer",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sessions": {
+          "default": 64,
+          "description": "HLS and DASH sessions at once, every client together; one more `stream.m3u8`, `stream.mpd` or `hls` message is refused `503`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sessions_per_ip": {
+          "default": 16,
+          "description": "sessions one address holds",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_wait_seconds": {
+          "default": 30,
+          "description": "the longest a request waits, whatever the segments' length (under the 60 s deadline of the slow routes)",
+          "maximum": 55,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_waiting": {
+          "default": 128,
+          "description": "requests waiting at once on every session (a blocking playlist reload, a part not complete yet, a first playlist)",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_waiting_per_ip": {
+          "default": 32,
+          "description": "the same from one address",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "homekit": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "log": {
+      "additionalProperties": {
+        "description": "one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's",
+        "enum": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error",
+          "off"
+        ]
+      },
+      "description": "one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's",
+      "properties": {
+        "destinations": {
+          "description": "MediaMTX's list (`logDestinations`), at most 16. Each destination has its own queue and writer thread, so a file on a stuck disk never starves standard output, and none of them ever blocks a request (a full queue drops the line and the next line written says how many were lost)",
+          "items": {
+            "enum": [
+              "stdout",
+              "stderr",
+              "file"
+            ]
+          },
+          "type": "array"
+        },
+        "file": {
+          "default": "oxrtc.log",
+          "description": "the file of the `file` destination, relative to the working directory (as go2rtc's `go2rtc.log` and MediaMTX's `mediamtx.log`)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "file_keep": {
+          "default": 7,
+          "description": "the rotated files kept; `0` keeps none (the file starts over)",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_max_mib": {
+          "default": 0,
+          "description": "the size at which the file is rotated; `0` never (both references never rotate)",
+          "maximum": 4096,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "format": {
+          "default": "",
+          "description": "the console's layout",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "level": {
+          "default": "info",
+          "description": "the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels)",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error",
+            "off"
+          ]
+        },
+        "output": {
+          "description": "go2rtc's single destination",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "time": {
+          "description": "what a line's time is",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "nest": {
+      "description": "go2rtc's `nest:` section, accepted and not read: a cloud vendor's settings are `vendors.nest`.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "ngrok": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "pathDefaults": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/path"
+        }
+      ],
+      "description": "MediaMTX's `pathDefaults`: the values every path of `paths:` starts from (docs/PATHS.md)."
+    },
+    "paths": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/path"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "one path: a plain name, a name that starts with `~` (a regular expression) or `all_others`; its keys are [PATHS.md](PATHS.md)'s",
+      "properties": {},
+      "type": "object"
+    },
+    "pinggy": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "preload": {
+      "deprecated": true,
+      "description": "Not served: a preload is asked with PUT /api/preload"
+    },
+    "publish": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          {
+            "items": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "pushes the stream to each address from the start, and starts it again whenever it ends ([ARCHITECTURE.md](ARCHITECTURE.md): 500 ms doubling to 30 s; 30 s to 10 min after refused credentials; 5 s to 1 min after a refused publication)",
+      "properties": {
+        "max_per_stream": {
+          "default": 8,
+          "description": "pushes of one stream, those added by the API included (oxrtc only)",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_total": {
+          "default": 64,
+          "description": "pushes of the server (oxrtc only)",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ring": {
+      "description": "go2rtc's `ring:` section, accepted and not read: a cloud vendor's settings are `vendors.ring`.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "rtmp": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "rtsp": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "additionalProperties": false,
+          "description": "the defaults of the RTSP sources (the cameras oxrtc reads, not the readers it serves): what a source with no `#` option of that name does",
+          "properties": {
+            "bind": {
+              "anyOf": [
+                {
+                  "format": "ipv4",
+                  "type": "string"
+                },
+                {
+                  "format": "ipv6",
+                  "type": "string"
+                }
+              ],
+              "description": "the local address the RTSP connections and the UDP sockets of a camera source are bound to, for a host with several"
+            },
+            "transport": {
+              "default": "tcp",
+              "description": "how a camera's media reaches oxrtc when its URL has no `#transport=`: go2rtc's default (TCP interleaved in the RTSP connection) and what cameras of a cheap kind need",
+              "enum": [
+                "tcp",
+                "udp",
+                "multicast",
+                "auto"
+              ]
+            },
+            "udp_grace_ms": {
+              "default": 750,
+              "description": "for a source read with `auto`: after how long without a UDP packet a TCP session is opened beside the UDP one, the first of the two to deliver being kept and the other closed, so that a camera behind a network that drops UDP shows its first picture about a round trip after this grace, not after `udp_silence_ms`; 0 never opens it (the silence is waited out, as MediaMTX does) (D144)",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "udp_ports": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maximum": 65535,
+                    "minimum": 1024,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                {
+                  "pattern": "^[0-9]{4,5}-[0-9]{4,5}$",
+                  "type": "string"
+                }
+              ],
+              "default": [
+                32768,
+                60999
+              ],
+              "description": "the local ports a source read over UDP binds (an even one for RTP, the next for RTCP), as MediaMTX's `rtspUDPSourcePortRange` (`mediamtx.yml:643`); go2rtc takes a random pair (measured 60966 on Windows)"
+            },
+            "udp_read_buffer_kib": {
+              "default": 4096,
+              "description": "the receive buffer asked of the OS for each UDP socket (MediaMTX's `udpReadBufferSize`, whose default leaves the OS's, too small for a 4K keyframe burst); 0 leaves the OS's",
+              "maximum": 65536,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "udp_reorder_ms": {
+              "default": 50,
+              "description": "how long a gap in a UDP stream is waited for before its packets are counted lost and what was held behind it is released in order; 0 holds nothing (a packet out of order is lost)",
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "udp_silence_ms": {
+              "default": 3000,
+              "description": "for a source read with `auto`: how long UDP may send nothing after PLAY before the source reads over TCP instead (MediaMTX 1.21.3's `automatic` waits 3 s, measured); 0 never switches for silence (a camera that answers 461 to a UDP SETUP still reads over TCP at once)",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "default_query": {
+          "deprecated": true,
+          "description": "Not served: a reader with no query gets every track; give the query in the URL (?video&audio)"
+        },
+        "listen": {
+          "default": "127.0.0.1:8554",
+          "description": "where RTSP readers (recorders, FFmpeg, VLC) read the streams, and where oxrtc's own transcoders publish",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "local_auth": {
+          "default": true,
+          "description": "whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does",
+          "type": "boolean"
+        },
+        "max_connections": {
+          "default": 256,
+          "description": "(oxrtc only, D83) RTSP connections held at once, every address together; one more takes the place of a connection that has sent nothing, else it is closed",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_connections_per_ip": {
+          "default": 128,
+          "description": "RTSP connections one address holds",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "password": {
+          "description": "its password",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "pkt_size": {
+          "deprecated": true,
+          "description": "Not served: RTP payloads are sized for a 1500-byte link with room for a tunnel"
+        },
+        "queue_max_mib": {
+          "default": 32,
+          "description": "what one RTSP reader's queue holds (a recorder's: it loses nothing while it pauses within this)",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_max_seconds": {
+          "default": 10,
+          "description": "how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tls_cert": {
+          "description": "its certificate chain, PEM text or a path",
+          "type": "string"
+        },
+        "tls_key": {
+          "description": "its private key, PEM text or a path",
+          "type": "string"
+        },
+        "tls_listen": {
+          "description": "RTSPS (MediaMTX's `rtspsAddress`): a second RTSP listener where each connection speaks TLS first, the same readers, publishers, authentication and bounds as `rtsp.listen` (they share the totals and the per-address bound)",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "transports": {
+          "default": [
+            "tcp"
+          ],
+          "description": "how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP)",
+          "items": {
+            "enum": [
+              "tcp"
+            ]
+          },
+          "type": "array"
+        },
+        "trusted_proxies": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          ],
+          "description": "MediaMTX's `rtspTrustedProxies`: the peers that write a PROXY protocol header (version 1 or 2) before anything else on a connection"
+        },
+        "username": {
+          "description": "the credential every RTSP reader must give, as Digest or Basic; both or neither (one alone refuses the file)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "sources": {
+      "additionalProperties": false,
+      "properties": {
+        "max_listeners": {
+          "default": 64,
+          "description": "listening sockets held at once, every listening source together; the next one is refused with `at most N listening sources at once` and the source retries as any source does",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "udp_read_buffer_kib": {
+          "default": 4096,
+          "description": "the receive buffer asked for each UDP listener: 4 MiB holds about 1.6 s of a 20 Mbit/s stream while the server is busy elsewhere",
+          "maximum": 262144,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "srtp": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "streams": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          {
+            "items": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md))",
+      "properties": {},
+      "type": "object"
+    },
+    "talk": {
+      "additionalProperties": false,
+      "properties": {
+        "idle_seconds": {
+          "default": 20,
+          "description": "a line with no frame for this long closes its speaker's session; the next frame opens it again (a muted page keeps its line)",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_lines": {
+          "default": 8,
+          "description": "lines open at once, every speaker together; one more is refused; `0` turns talk off",
+          "maximum": 64,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_live_seconds": {
+          "default": 1800,
+          "description": "how long a line that someone speaks into (a microphone) lasts",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_play_seconds": {
+          "default": 3600,
+          "description": "how long a file, a live stream or a text played on a camera lasts",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "negative_cache_seconds": {
+          "default": 600,
+          "description": "how long \"this camera has no speaker\" is remembered, so that it is not asked again at every request (go2rtc asks every time)",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "open_timeout_seconds": {
+          "default": 10,
+          "description": "how long a probe of a camera's speaker or an open of its session may take before it is abandoned",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "probe_cache_seconds": {
+          "default": 60,
+          "description": "how long what a speaker takes is remembered",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_kib": {
+          "default": 64,
+          "description": "what one line's queue holds, on each side of the converter; past it the line loses its oldest frames, which it counts, and its sender is never made to wait",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_ms": {
+          "default": 500,
+          "description": "how long a frame may wait in a line: older sound is dropped, not played late",
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "takeover": {
+          "default": "replace",
+          "description": "what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy`",
+          "enum": [
+            "replace",
+            "refuse"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "vendors": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {
+            "description": "overrides the built-in API host the driver named `<name>` (`ring`, `wyze`, `xiaomi`...) uses, for every request it makes",
+            "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "properties": {},
+      "type": "object"
+    },
+    "webrtc": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_microphone": {
+          "default": true,
+          "description": "`true`: a page's microphone (an audio line it only sends on, go2rtc's `video+audio+microphone`) is answered when the stream has a speaker it can reach, and its sound goes to that speaker; the line is the only one a session takes, and it never joins the viewer's stream",
+          "type": "boolean"
+        },
+        "candidates": {
+          "description": "addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`\"203.0.113.5:8555\"`); an address with its own port is advertised at it for UDP and for ICE-TCP both, as go2rtc does, so a container started with `-p 46974:8555/tcp -p 46974:8555/udp` names `\"<host ip>:46974\"` and a viewer behind a firewall that lets TCP through only still connects",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array"
+        },
+        "filters": {
+          "deprecated": true,
+          "description": "Not served: the candidates' addresses are webrtc.listen's and webrtc.candidates"
+        },
+        "ice_servers": {
+          "description": "STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "credential": {
+                "description": "the TURN credential; neither is ever logged",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "urls": {
+                "description": "the server's URLs (port 3478 by default)",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "type": "array"
+              },
+              "username": {
+                "description": "the TURN user name (a `turn:` URL without a user name and credential is not used)",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "required": [
+              "urls"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "lip_sync": {
+          "default": true,
+          "description": "`true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as \"show it as soon as it is decoded\"; the sound then trails it by its own buffer",
+          "type": "boolean"
+        },
+        "listen": {
+          "default": ":8555",
+          "description": "the UDP port every WebRTC session shares, and a TCP listener on the same port for ICE over TCP (a TCP port that cannot be bound is warned about, and only TCP is lost)",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "max_pull_sessions": {
+          "default": 16,
+          "description": "WebRTC sessions this server opens as a client at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sessions": {
+          "default": 64,
+          "description": "WebRTC sessions at once, every caller together; one more offer is answered `503`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sessions_per_ip": {
+          "default": 32,
+          "description": "sessions one caller address holds",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_sound_late_ms": {
+          "default": 400,
+          "description": "sound further behind its stream's clock than this is not sent to a viewer (what a stalled camera delivers at once when it comes back, which a browser would buffer and hold the picture for); `0` sends all of it",
+          "maximum": 60000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_handshake_timeout_ms": {
+          "default": 10000,
+          "description": "how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pull_stun_timeout_ms": {
+          "default": 5000,
+          "description": "how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pull_tracks_timeout_ms": {
+          "default": 2000,
+          "description": "how long a pulled session waits for its tracks",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_max_mib": {
+          "default": 8,
+          "description": "the queue of a live consumer: a WebRTC viewer, a still, a preload, an RTSP reader that says `queue=live`, a video transcode's own read",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "queue_max_seconds": {
+          "default": 2,
+          "description": "its age bound; past either bound the consumer resumes at a keyframe",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sound_lag_ms": {
+          "default": 20,
+          "description": "with lip sync on, how much later than the picture that arrived with it the sound is dated, so that the browser shows the picture it holds that much sooner; `0` dates both when they arrived",
+          "maximum": 40,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stall_hold_ms": {
+          "default": 500,
+          "description": "the most a viewer's picture is held, by the `playout-delay` header extension, while its source's keyframes come more than 300 ms late (the owner's XM cameras: 0.4 to 0.9 s every 6.4 s), so that the browser's picture rides over the stall instead of freezing; a hold is as long as the latest keyframes were late, never past this; `0` never holds one; a source whose keyframes come on time is never held and carries no extension (D70, W8)",
+          "maximum": 500,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "webtorrent": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "wyoming": {
+      "deprecated": true,
+      "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "wyze": {
+      "description": "go2rtc's `wyze:` section, accepted and not read: a cloud vendor's settings are `vendors.wyze`.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "xiaomi": {
+      "description": "go2rtc's `xiaomi:` section, accepted and not read: a cloud vendor's settings are `vendors.xiaomi`.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "yandex": {
+      "description": "go2rtc's `yandex:` section, accepted and not read: a cloud vendor's settings are `vendors.yandex`.",
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "title": "oxrtc configuration",
+  "type": [
+    "object",
+    "null"
+  ]
+}

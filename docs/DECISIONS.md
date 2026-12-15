@@ -9613,3 +9613,121 @@ save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
 
 Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
 `app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).
+
+## D155 - JSON Web Tokens: what is verified, in which order, and where oxrtc is stricter than golang-jwt (F20X2, 2026-12-15)
+
+`crates/auth/src/jwt/` is the `jwt` method's verification half: a token goes in, an `Identity` (the user, the end, the
+permissions, the networks) or a refusal comes out. The key set arrives from the caller (a file now, a fetched JWKS in
+F20X3), the clock is a parameter (every expiry rule is tested without sleeping) and nothing opens a socket. What the
+references do, measured with `scripts/auth_jwt_golden_mtx.py` (MediaMTX 1.21.3 started on a JWKS the script serves,
+`authMethod: jwt`, the claim key `oxrtc_permissions`, issuer and audience set; the 43 tokens of
+`crates/auth/tests/fixtures/jwt/`, minted by PyJWT 2.14 with cryptography 50, sent as `Authorization: Bearer` to a stream
+that does not exist: 404 is "authenticated", 401 is "refused"): go2rtc 1.9.15 has no JWT. MediaMTX allows all 13 good
+tokens its JWKS can verify (RS/PS 256-512, ES 256-512, EdDSA; HS256/384/512 cannot be given to it through a JWKS: "key is
+of invalid type"), the string-shaped permissions claim, `aud` as an array, a token without `sub` or `exp`; refuses the
+expired, not-yet-valid, wrong-issuer and wrong-audience tokens, `alg: none`, an unsigned token, HS256 signed with the RSA
+public key, a DER ECDSA signature, a cut or flipped signature, an unknown kid, a signature by another key, a token whose
+permission names another path, a permission with an unknown action or an unknown field; and lets through four things
+oxrtc refuses.
+
+- **Order.** Size and shape (16 KiB, three base64url parts without padding, canonical), header (1 KiB once decoded, one
+  JSON object, no repeated key, `alg` a string, `crit` refused), the algorithm against the allow-list, the key family,
+  the `kid`, the signature, then the claims. The first failure ends it; no primitive runs for a token that cannot pass
+  the cheap checks, and a flood of garbage costs a split and a refusal.
+- **Algorithms.** RS256/384/512, PS256/384/512, ES256/384/512 (raw `r || s`: a DER signature is the wrong length and is
+  refused before any primitive), EdDSA, HS256/384/512, through aws-lc-rs (`signature` and `hmac`; a direct dependency of
+  `oxrtc-auth` with the features the workspace already builds it with: no new package, `prebuilt-nasm` so the crate builds
+  alone on Windows). `none` is not a value of the type, so no list can allow it. The default allow-list is RS256, PS256,
+  ES256, EdDSA: a shared secret is never allowed unless the configuration says HS and gives one.
+- **Keys.** Public keys from PEM (`PUBLIC KEY`, `RSA PUBLIC KEY`, `CERTIFICATE`: the key is taken, the dates and the
+  signature are not looked at; several blocks make several keys; a private key is refused by name), a JWK's numbers, or a
+  shared secret. RSA under 2048 or over 8192 bits and an even or 1 exponent, a coordinate of the wrong length, a shared
+  secret under 32 bytes: refused when the key is made. MediaMTX accepts a 1024-bit key (measured: the 1024-bit token
+  verifies).
+- **Algorithm confusion is a type, not a check.** A key is one of four families and has no way to become another; the
+  verifier hands a key only to algorithms of its family, so an HS256 token whose "secret" is the RSA public key's PEM
+  finds no HMAC key and is refused with no primitive run (a test counts the signatures checked). golang-jwt refuses it
+  too ("key is of invalid type"): same verdict, no dependence on the library's type switch.
+- **Claims.** `exp` ends the token at `exp + leeway` (golang-jwt's rule), `nbf` and `iat` in the future beyond the leeway
+  are refused (golang-jwt does not check `iat`), `iss` and `aud` (a string or an array) when configured, `sub` is the user
+  (`jwt` when absent or empty; control characters and over 256 bytes refused), `require_exp` refuses a token that never
+  ends. The permissions claim is the first present of `claim_key`s: an array of rules, or the text of one (a Keycloak
+  mapper's shape), each rule `{action, path, except, protocols}` with MediaMTX's `action` and `path` and oxrtc's `path`
+  as a list, `except` and `protocols`; `oxrtc_ips` binds the token to networks.
+- **Stricter than MediaMTX, each measured or pinned by a test.** (1) A repeated key in the header or the payload, at any
+  depth, is a refusal: MediaMTX keeps the last (`{"exp":1,"exp":4102444800}` is accepted, measured), so a proxy that
+  reads the first and the verifier that reads the last disagree about the same token. (2) `exp`, `nbf`, `iat`, `iss`, `sub`,
+  `aud` of the wrong JSON type are refused: MediaMTX lets `"exp":"4102444800"` through (measured; whether it ignores it
+  or reads it, a token meant to end must not depend on that). (3) A `crit` header is refused: MediaMTX accepts it
+  (measured), RFC 7515 4.1.11 says to refuse what is not understood. (4) A 1024-bit RSA key is refused where MediaMTX
+  verifies with it (measured). (5) A rule with a field nobody knows, an unknown action or protocol, an empty list, a
+  pattern over 256 bytes, over 64 rules: MediaMTX refuses the first two as well (measured: "could not JSON decode") and has
+  no bound on the rest. (6) A token over 16 KiB, a header over 1 KiB, a `kid` with control characters or over 256 bytes.
+  The verdict table is the `golden` test: 35 equal, 4 stricter (1-4 above), 4 not comparable (the three HS tokens, which
+  MediaMTX cannot be given, and the token whose permission names another path, which verifies and is refused at the
+  permission by both).
+- **A verified token is remembered by its SHA-256** until the sooner of its `exp` and `cache_ttl` (60 s default), at most
+  4096 of them, and forgotten when the key set is replaced (a revoked key stops vouching at once). A refused token is not
+  remembered. Measured on the corpus's test: 50 requests with one token cost one signature check.
+- **Not decided here.** What a user in a token may do on a path is the permission engine's (A3); `exclude` and the
+  chain are A5's; a JWKS and its rotation are X3's. This step ends at `Identity`.
+
+Same as MediaMTX on every verdict it can give (35 of 43), better on four, equal on the three it cannot be asked.
+
+Changes if: an identity server in the field emits `exp` as a string or a `crit` header (an option beside `require_exp`,
+off by default), or measuring shows the 4096-entry memory thrashes under a real flood of distinct valid tokens (then a
+sharded or LRU table).
+
+## D151 - The key registry is the one source of the keys, and the JSON Schema is generated from it, superset of go2rtc's (F22KY1 part 1 and F22KY2, 2026-12-15)
+
+The keys the parser accepts were known in three places that could disagree: the parser's match arms, the page
+`docs/CONFIGURATION.md` and the probe of `docs_configuration.rs` that held the two together. They are now also
+data: `crates/api/src/config/keys/` holds one `Key` per path (`api.listen`; `streams.<name>` for a map keyed by any
+name; `webrtc.ice_servers[].urls` for a list of maps) with its `Kind`, its default, its secret mark, its one-sentence
+summary and its `Reload`, one file per section, so that a lane that adds a section adds a file. 134 rows today.
+`apps/oxrtc/tests/registry.rs` holds the registry to the parser both ways: every string literal that opens a match
+arm of the parser, tried in every section, is a row and every row is accepted; every valid sample of a row's `Kind`
+parses without a warning; every refused sample (`min - 1`, `max + 1`, a word for a number, a list for a scalar, a
+word outside an enum) is refused with an error that names the key and never the value. Five rows are listed as not
+refused at parse, each with its reason in the test (the two `publish` bounds, which read a text as a stream's name;
+the log levels, checked when the logger applies them; the `env:` values, read as raw text). The page is held to the
+registry by `the_page_and_the_registry_agree_on_every_row` (rows, default, the numbers of the range, the summary).
+The go2rtc keys oxrtc does not serve are registry data too (`NOT_READ`), and a test fails when the parser starts
+serving one, so that its row is written.
+
+The JSON Schema (draft-07: go2rtc's, and the draft every YAML language server reads) is generated from the registry:
+`config/schema.rs`, `schema_kind.rs` for what each `Kind` allows, `schema_paths.rs` for one path of `paths:` read
+from `paths_keys::KEYS` (the table of MediaMTX's path keys that the parser, the suggestion and the page already
+read, shared by `paths:` and `pathDefaults:` through one `definitions.path`). One property per row with `type`,
+`default`, `description` (the summary), `enum`, `minimum` and `maximum`, and a `pattern` for an address; the maps as
+`additionalProperties`; `additionalProperties: false` at the top and in every section, as go2rtc's, so that a typo
+is a red line. The go2rtc keys oxrtc does not serve are present and `deprecated`, the hint as their description:
+the schema never calls a key unknown that go2rtc itself accepts, so a go2rtc file does not light up red.
+
+What the references do, measured on the binaries of the bench (go2rtc 1.9.15, MediaMTX 1.21.3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a schema | `GET /schema.json` `200 application/json`, 19,432 bytes: names, types, no range, no default, no summary, no oxrtc key | none (`/schema.json` `404`; its API has `/v3/config/global/get` only) | `GET /schema.json` and `GET /api/schema.json` (go2rtc answers `404` at the second), 86,798 bytes, `oxrtc --schema`, and `docs/oxrtc.schema.json` |
+| an unknown key | ignored silently | refused at start | warned, and a red line in an editor |
+
+Decisions: (1) the registry is the single source and the page is checked against it, not the other way (the page
+is written by hand; a row costs nothing at run time: it is read by tools, never by a request). (2) The schema is a
+superset of go2rtc's: every top-level section and key path of go2rtc's `www/schema.json` is a row, a `NOT_READ`
+row or one of the vendor sections the parser accepts silently (`VENDOR_SECTIONS`). (3) The route is behind the
+API's authentication like `/api/openapi.yaml`: the schema holds no secret (a test holds that no secret row has a
+default), but the API is never open by default (D7); an editor that cannot send a credential uses the committed
+file. (4) The schema is committed and held to the generator by a test that is rewritten only with
+`OXRTC_BLESS_SCHEMA=1`, never silently. (5) The proofs that need a Python and a Node the repository does not
+depend on are scripts run by a CI job (`config-schema`): `scripts/check_schema.py` (the `jsonschema` library
+over the documents' examples, 39 mistakes each caught at its key, and, with a go2rtc checkout, 95 configuration
+examples of go2rtc's own documentation: none is refused that go2rtc's schema accepts) and
+`scripts/check_schema_lsp.mjs` (yaml-language-server 2.0.0 over stdio: a typo, an out-of-range number and a wrong
+type are diagnostics at their lines, a go2rtc-only key is none, hover gives the summary, completion offers the
+section's keys). No crate was added: `jsonschema` is not a dependency of the workspace.
+
+Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX reads them, go2rtc does not;
+`paths:` already does through `paths_value::parse_bool`) and the closest-key hint of the unknown-key warning are the
+rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
+between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
+

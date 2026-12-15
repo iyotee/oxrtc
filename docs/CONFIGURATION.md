@@ -6,6 +6,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
+    oxrtc --schema                  # the JSON Schema of the file (draft-07) on standard output, see "Editor support"
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
     oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
 
@@ -245,6 +246,42 @@ A report:
   together.
 - The log has one line per reload, key paths only: `reload (api): applied
   [streams.garden] pending restart [api.listen] in 4 ms`.
+
+## Editor support: the JSON Schema
+
+The keys of this page are also data (the key registry, `crates/api/src/config/keys/`), and a
+JSON Schema (draft-07, go2rtc's draft and the one every YAML language server reads) is made
+from it: one property per key with its type, default, range, summary and, for an address, its
+pattern; the maps (`streams`, `ffmpeg`, `log` modules, `env`, `vendors`, `paths`) with their
+value's schema; and `additionalProperties: false` at the top and in every section, so that a
+typo is a red line. The go2rtc keys oxrtc does not serve (the table at the end of this page) are in
+it too, marked `deprecated` with the hint as their description: a go2rtc file never lights up
+red for a key go2rtc itself accepts.
+
+Name it in the first line of the file, and VS Code (the Red Hat YAML extension), Neovim and
+Helix check the file as it is typed, hover each key's summary and complete the keys of a section:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/iyotee/oxrtc/main/docs/oxrtc.schema.json
+api:
+  listen: 127.0.0.1:1984
+```
+
+Three ways to get it, the same bytes each time:
+
+| From | Where |
+|---|---|
+| the repository | `docs/oxrtc.schema.json`, the file the comment above names; a test (`the_committed_schema_is_current`) holds it to the generator, and `OXRTC_BLESS_SCHEMA=1 cargo test -p oxrtc --test config_schema` rewrites it, never silently |
+| the binary | `oxrtc --schema` |
+| a running server | `GET /schema.json` (go2rtc's path, whose own schema its web page loads from there) and `GET /api/schema.json`, behind the API's credential like every route: the schema holds no secret, but the API is never open by default. An editor that cannot send a credential uses the file |
+
+For a file next to a running server, `# yaml-language-server: $schema=http://127.0.0.1:1984/schema.json`
+works in an editor that can reach it with the credential. The schema is about 90 KB (go2rtc's is
+19 KB: it holds no ranges, defaults or summaries), static text, the same for every caller.
+
+What the schema does not know: a value an environment variable fills in (`${NAME}`, see above) is
+text to an editor, so a `max_streams: ${LIMIT}` is flagged; and a rule between two keys (`api.username`
+with `api.password`; `api.tls_listen` with its certificate) is the server's, said by `--check`.
 
 ## A complete file
 

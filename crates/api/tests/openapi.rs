@@ -53,7 +53,9 @@ async fn every_route_of_the_router_is_described() {
     let paths = &doc["paths"];
     let mut routes: Vec<(String, String)> = ROUTES
         .iter()
-        .filter(|(_, uri)| uri.starts_with("/api") || uri.starts_with("/stream") || *uri == "/static")
+        .filter(|(_, uri)| {
+            uri.starts_with("/api") || uri.starts_with("/stream") || *uri == "/static" || *uri == "/schema.json"
+        })
         .map(|(method, uri)| {
             let path = uri.split('?').next().unwrap();
             // The RTSPtoWeb routes (HASSHM1) as the description spells them.

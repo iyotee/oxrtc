@@ -69,3 +69,10 @@ fn the_secret_rows_are_the_credentials() {
         assert!(secrets.contains(&expected), "{expected} is not marked secret: {secrets:?}");
     }
 }
+
+#[test]
+fn a_secret_row_has_no_default() {
+    for key in all().filter(|k| k.secret) {
+        assert!(key.default.is_none(), "{} is a secret with a default: the schema would publish it", key.path);
+    }
+}
