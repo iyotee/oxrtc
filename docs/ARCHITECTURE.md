@@ -1947,16 +1947,17 @@ a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the
 | `fuzzing` (feature `fuzzing`) | `storage_bytes`, `entries_bytes` and `ws_message`, the harnesses of the `hass_storage`, `hass_entries` and `hass_ws_message` fuzz targets and their proptest twins |
 | `spec` | The three spellings of a `hass:` source and their options, each refusal named; `Target::Remote`'s token is a `Secret` |
 | `settings` | `Settings`: the bounds and the trust (the connections, the sessions, the timeouts, the message cap, the ping), built by `apps/oxrtc/src/hass.rs` from the `hass:` section |
-| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting Home Assistant `Busy`, an unknown camera `Declined`, a redirect `Unsupported` |
+| `token` | `TokenSource`: a written token, or `hass.token_file` read at each connection (plain file, 4096 bytes, no path or token in any message) |
+| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting or stopping Home Assistant `Busy`, a rejected certificate `Unreachable` naming its cause, an unknown camera `Declined`, a redirect `Unsupported` |
 | `ws::conn` | Home Assistant's framing (`auth_required`, `auth`, `auth_ok`/`auth_invalid`, numbered commands, results, events, ping/pong, a coalesced batch), parsed bounded and tidied |
 | `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
 | `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
-| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances |
+| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token source), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances; the ban-safe policy (a token refused three times for an address is not sent again until it changes) |
 | `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
-| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503; never in a server build |
+| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503, a TLS certificate, the Supervisor's `/core/websocket` path and a close with code 1001; never in a server build |
 
-The API crate holds the file's text (`config/hass.rs`, fifteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token and CA
-files and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
+The API crate holds the file's text (`config/hass.rs`, sixteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token file (first check), the Supervisor's token from `SUPERVISOR_TOKEN` and the CA
+file and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
 
 ## Processes
 

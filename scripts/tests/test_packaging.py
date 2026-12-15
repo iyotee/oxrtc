@@ -140,5 +140,18 @@ class Workflow(unittest.TestCase):
         self.assertLess(build.index("scripts/release_paths.py"), build.index("actions/upload-artifact"))
 
 
+class SystemdDocTests(unittest.TestCase):
+    def test_a_port_under_1024_needs_the_bounding_set_as_well_as_the_ambient_one(self):
+        # The unit empties CapabilityBoundingSet: an ambient capability outside it
+        # is dropped, so the documented drop-in must name both (measured under
+        # systemd 257: the ambient line alone leaves the bind refused).
+        unit = (ROOT / "packaging/systemd/oxrtc.service").read_text(encoding="utf-8")
+        self.assertRegex(unit, r"(?m)^CapabilityBoundingSet=\s*$")
+        docs = (ROOT / "docs/PACKAGING.md").read_text(encoding="utf-8")
+        line = docs.split("- ports under 1024:", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("CapabilityBoundingSet=CAP_NET_BIND_SERVICE", line)
+        self.assertIn("AmbientCapabilities=CAP_NET_BIND_SERVICE", line)
+
+
 if __name__ == "__main__":
     unittest.main()
