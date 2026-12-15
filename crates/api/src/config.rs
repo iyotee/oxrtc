@@ -35,7 +35,10 @@ mod transports;
 mod vendors;
 mod yaml;
 
-pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
+pub use app::{
+    APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS, DEFAULT_WATCH, DEFAULT_WATCH_POLL_MS,
+    DEFAULT_WATCH_SETTLE_MS, MAX_WATCH_POLL_MS, MAX_WATCH_SETTLE_MS, MIN_WATCH_POLL_MS,
+};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 #[cfg(any(test, feature = "fuzzing"))]

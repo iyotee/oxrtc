@@ -1222,7 +1222,7 @@ builds the table from it.
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
-`POST /api/reload`, SIGHUP on Unix (and the watcher of F22RL2, once it lands)
+`POST /api/reload`, SIGHUP on Unix and the file watcher (F22RL2, D150)
 ask one task - `reload::serve`, one per running `App`, started by
 `supervisor.rs` next to the server and ended before it - to read the
 configuration again. The API side is `crates/api/src/reload_routes.rs`: a
@@ -1241,7 +1241,9 @@ report (`ReloadReport`) is the whole interface.
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
 | `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
-| `reload/serve.rs` | the task: the channel, SIGHUP, the log line, the report ring |
+| `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
+| `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |
+| `reload/watch.rs` | `Watcher` (the stamps of the `-c` files and of `$CREDENTIALS_DIRECTORY`, the content hash, the snapshot taken before a reload reads) and `WatchComponent` (claims `app.watch`, `app.watch_poll_ms`, `app.watch_settle_ms`) |
 
 **The candidate** is read by `config::load_layers_tree` (every `-c` piece merged as a
 start merges them, with the merged tree kept beside the typed `Config`), then
@@ -1257,6 +1259,21 @@ who is asked), the tree the process started with (what an unclaimed key is
 compared with, so that it stays "pending restart" in every report until the
 file says what the server started with again) and, per component, the
 `Config` it last committed against.
+
+**The watcher** (`reload/watch.rs`, `reload/track.rs`, D150) polls: no event
+dependency (`notify` is CC0 and `deny.toml` allows none; polling also survives a
+Docker bind mount, a network file system and a Windows share mode). `serve`
+sleeps `app.watch_poll_ms` between looks as one more arm of its `select!`, and a
+look is a `spawn_blocking` of a few `metadata` and `canonicalize` calls. The
+`Tracker` turns the stamps into `Idle`, `Waiting` or `Reload`; a reload is
+asked only after the stamps stayed for `app.watch_settle_ms` (or 10 s of
+continuous change), at most once per `app.reload_min_interval_ms`, and only if
+the content hash moved. Every reload, whoever asked for it, takes a snapshot
+BEFORE it reads and hands it to the watcher afterwards, so a write that lands
+while the engine reads is a change at the next look and a reload by the API is
+never repeated by the watcher. The settings are a `tokio::sync::watch` channel
+that `WatchComponent` writes on commit: turning the watcher off or on in the
+file takes effect after that reload.
 
 ### Contracts for other lanes
 

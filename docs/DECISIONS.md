@@ -9478,3 +9478,53 @@ a change takes effect is, for now, the set of prefixes the components claim.
 Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (it is one short write lock),
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
+
+## D150 - The configuration file is watched by polling: settle before reading, a hash before loading, and a vanished file is not a reload (F22RL2, 2026-12-15)
+
+F22 RL2: oxrtc reloads by itself when its configuration file changes. What the references do. go2rtc 1.9.15 reads its file
+once (its `POST /api/restart` replaces the process). MediaMTX 1.21.3 (`internal/confwatcher`, read; and the same writers run
+against `mediamtx.exe` with its log counted, 2026-12-15) uses fsnotify on the file's DIRECTORY, ignores events inside one
+second of the last signal, waits 10 ms ("allow the writer to complete its job") and reloads: a redirection, a rename over the
+file and a copy are one reload each, 0.03 s after the write; a `touch` is one reload; a delete then create is one reload
+0.33 s later; a writer of one byte every 10 ms made it read the HALF file and the process EXITED (code 0); a file gone 3 s and
+put back found it gone already. A bad save exits it too (D109).
+
+**Chosen.**
+
+- **Polling, no dependency.** Every `app.watch_poll_ms` (500, 100 to 60000) `reload::watch` takes, per file source and per
+  file of `$CREDENTIALS_DIRECTORY`, the length, the modification time, the file's identity (inode and device on Unix, the
+  creation time on Windows: std has no volume serial on stable) and its canonical path; two files with the same stamp are
+  the same file. `notify` is CC0 and `deny.toml` allows none; polling also keeps working where an event API loses events
+  (a Docker bind mount, a network file system, a Windows share mode, `fs.inotify.max_user_watches` on a small system). The
+  cost is two `stat`s per file per look (16 files at most) on a blocking thread, and a latency of one poll plus the settle
+  time (500 to 1000 ms by default), where fsnotify's is 30 ms: written down as the price.
+- **The settle window is stricter than MediaMTX's 10 ms.** A changed file is read only after `app.watch_settle_ms` (300,
+  0 to 10000) in which its stamp did not move again, so a half-written file is never parsed (the measured MediaMTX
+  failure). A writer that never stops is waited for 10 s and then read once as it is and reported as it is, rather than
+  never; the file's next change starts the wait again.
+- **A hash decides, not the stamp.** When a change is due the files are read (1 MiB each at most) and hashed; the same
+  bytes as the last load is no reload (a `touch`, an editor's save of the same text; MediaMTX reloads on both). A file put
+  back with the bytes it had is no reload either.
+- **A vanished file is NOT a change.** An editor deletes then writes; a deployment swaps a directory. The server keeps
+  what it has, says once `configuration file X is gone: keeping the running configuration`, and reloads when it is back
+  with different bytes. MediaMTX reloads nothing too while it is gone (it waits for a write event), but it has already
+  exited in the measured sequence.
+- **A reload is a reload.** The watcher asks the engine as `POST /api/reload` does (`trigger: "watch"`), so a bad file
+  changes nothing and is one report and one error line (the same bytes are not read again: the hash), the next good write
+  applies against the last good one, and `app.reload_min_interval_ms` bounds the rate (a burst is one reload). The log says
+  MediaMTX's words, `reloading configuration (file changed)`, before the reload's own line.
+- **A snapshot before the read.** Every reload takes the stamps and the hash BEFORE the engine reads, and the watcher adopts
+  them afterwards: a write that lands during the read is a change at the next look (at worst one reload that finds nothing
+  to do), and a reload by the API or SIGHUP is never repeated by the watcher.
+- **Live.** `WatchComponent` claims `app.watch`, `app.watch_poll_ms` and `app.watch_settle_ms`, so a reload moves them
+  (`tokio::sync::watch`) and they are never "pending restart"; `app.reload_min_interval_ms` stays read at start, like the route
+  it shares with. Default on, MediaMTX's own, which the plan chose (owner question 1: one line and one test flip it).
+- **Credentials.** The files directly inside `$CREDENTIALS_DIRECTORY` (64 at most) are stamped like the others, because a
+  `${}` may read one; the loader does not say which it read, so a change to an unread credential starts a reload that
+  reports nothing changed. Measured cost: none worth a hook into the loader.
+
+Same as MediaMTX on every writer it handles; better on four: a half-written file, a `touch`, a file that vanishes, a bad
+save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
+
+Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
+`app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).

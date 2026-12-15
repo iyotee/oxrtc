@@ -1702,6 +1702,7 @@ dependencies = [
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-webrtc",
+ "proptest",
  "rpassword",
  "serde_json",
  "socket2 0.6.5",

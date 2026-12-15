@@ -12,7 +12,7 @@ use oxrtc_api::config::{Layer, LoadedTree};
 use oxrtc_core::CancellationToken;
 
 use crate::logging::LogHandle;
-use crate::reload::{self, Engine, LimitsComponent, LogComponent, StreamsComponent};
+use crate::reload::{self, Engine, LimitsComponent, LogComponent, StreamsComponent, WatchComponent, Watcher, Watching};
 use crate::{App, Launch, VERSION};
 
 /// Runs the server until `stop` is cancelled, or until `POST /api/exit`; `POST
@@ -101,7 +101,12 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
                     prepared.commit();
                 }) as reload::CommitLog)
             }))));
-            tokio::spawn(reload::serve(engine, asks, handle, reloading.clone()))
+            // The watcher looks at the files the server was loaded from; its
+            // settings are the file's, and a reload moves them.
+            let (settings, current) = tokio::sync::watch::channel(reload::WatchSettings::of(&loaded.config.app));
+            engine.register(Box::new(WatchComponent::new(settings)));
+            let watching = Watching { watcher: Watcher::new(layers), settings: current };
+            tokio::spawn(reload::serve(engine, asks, handle, Some(watching), reloading.clone()))
         });
         ran = Some(loaded);
         if !announced {

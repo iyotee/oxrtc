@@ -271,7 +271,7 @@ components:
       required: [at, trigger, check, ok, elapsed_ms, applied, pending_restart, failed, warnings, sources]
       properties:
         at: { type: integer, description: Unix milliseconds }
-        trigger: { type: string, enum: [api, signal] }
+        trigger: { type: string, enum: [api, signal, watch] }
         check: { type: boolean }
         ok: { type: boolean, description: Nothing failed }
         elapsed_ms: { type: integer }
