@@ -153,7 +153,10 @@ Changes the unit does not make for you, as a drop-in
   `-config /var/lib/oxrtc/oxrtc.yaml` (an empty `ExecStart=` line first, then the
   new one, and drop the `LoadCredential` line), the file owned by the service's
   user (`systemd-run`'s `DynamicUser` is mapped to a name by `ls -l /var/lib/private`);
-- ports under 1024: `AmbientCapabilities=CAP_NET_BIND_SERVICE`, or keep them above.
+- ports under 1024: **both** `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` and
+  `AmbientCapabilities=CAP_NET_BIND_SERVICE`, or keep them above. The unit's bounding
+  set is empty, so the ambient line alone changes nothing: the service still fails with
+  `cannot listen ... Permission denied (os error 13)` (measured on Debian 13, systemd 257).
 
 ## Windows service
 
