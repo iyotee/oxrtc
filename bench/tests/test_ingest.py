@@ -62,6 +62,7 @@ class Keys(unittest.TestCase):
         self.assert_refused(ingest=[{"protocol": "rtmp", "audio": "pcma16"}])
         self.assert_refused(ingest=[{"protocol": "rtmp", "suffix": "_x"}])
         self.assert_refused(ingest=[{"protocol": "rtmp", "surprise": 1}])
+        self.assert_refused(ingest=[{"protocol": "rtmp", "partial": "yes"}])
         self.assert_refused(ingest=[{"protocol": "rtmp", "cameras": [1]}, {"protocol": "rtmp", "cameras": [1]}])
         self.assert_refused(ingest=[])
         self.assert_refused(rtmp=[{"tool": "vlc"}])
@@ -189,6 +190,20 @@ class Publication(unittest.TestCase):
         self.assertEqual(ingest_run.fed_cameras(wanted), {2})
         self.assertEqual(ingest_run.fed_cameras(data()), set())
 
+    def test_a_partial_group_tolerates_refusals_and_a_plain_one_does_not(self):
+        profile = media.Profile(audio="none")
+        shown = {"live_ms": 1.0, "first_frame_ms": 2.0}
+        refused = {"live_ms": None, "first_frame_ms": None}
+        server = adapter(go2rtc.ADAPTER)
+        for partial, wanted in ((False, ["camera_2"]), (True, [])):
+            group = {"protocol": "rtmp", "cameras": "all", "audio": "none", "partial": partial}
+            feeds = ingest_run.feeds(data(cameras={"count": 2}, ingest=[group]), server, profile)
+            self.assertEqual(ingest_run.missing(feeds, {"camera_1": shown, "camera_2": refused}), wanted)
+        # a partial group where nothing showed is still an error: there is nothing to measure
+        self.assertEqual(ingest_run.missing(feeds, {"camera_1": refused, "camera_2": refused}), ["camera_1", "camera_2"])
+        # a skipped publication (a codec the output is not asked for) is not missing
+        self.assertEqual(ingest_run.missing(feeds, {"camera_1": shown, "camera_2": {"skipped": "codec vp8"}}), [])
+
     def test_the_wait_for_the_output(self):
         server = adapter(go2rtc.ADAPTER)
         asked = []
@@ -302,6 +317,14 @@ class Rows(unittest.TestCase):
         self.assertEqual(figures["rtmp_first_packet_ms"], 500.0)
         self.assertIsNone(figures["flv_per_s"])
         self.assertEqual(work.frames_delivered(run), 250.0)
+
+    def test_publications_shown_count_only_where_a_group_is_partial(self):
+        both = {"camera_1": {"first_frame_ms": 1.0, "partial": True}, "camera_2": {"first_frame_ms": None, "partial": True}}
+        self.assertEqual(report.run_metrics(run_record("go2rtc", ingest=both))["ingest_shown"], 1)
+        plain = {"camera_1": {"first_frame_ms": 1.0}, "camera_2": {"first_frame_ms": None}}
+        self.assertIsNone(report.run_metrics(run_record("go2rtc", ingest=plain))["ingest_shown"])
+        syn = {"RM97": {"go2rtc": [run_record("go2rtc", ingest=both)]}}
+        self.assertIn("publications shown at the output (of those pushed)", [r.label for r in ingest_rows.rows(syn)])
 
     def test_a_scenario_is_found_by_its_keys_and_empty_figures_are_no_rows(self):
         syn = {"RM99": {"go2rtc": [run_record("go2rtc", ingest={"camera_1": {"live_ms": 1.0, "first_frame_ms": 2.0}})]},
