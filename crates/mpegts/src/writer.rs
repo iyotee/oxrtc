@@ -61,16 +61,14 @@ impl Writer {
             }
             let es = Es::of(info)?;
             let (stream_type, descriptors) = es.stream_type(info.channels);
-            let stream_id = match &es {
-                Es::Opus => pes::PRIVATE_1,
-                es if es.video() => {
-                    video += 1;
-                    pes::VIDEO + video - 1
-                }
-                _ => {
-                    audio += 1;
-                    pes::AUDIO + audio - 1
-                }
+            let stream_id = if es.private_stream() {
+                pes::PRIVATE_1
+            } else if es.video() {
+                video += 1;
+                pes::VIDEO + video - 1
+            } else {
+                audio += 1;
+                pes::AUDIO + audio - 1
             };
             entries.push(Entry { stream_type, pid, descriptors });
             built.push(Track { es, pid: Pid::new(pid), stream_id, clock: info.clock_rate });
