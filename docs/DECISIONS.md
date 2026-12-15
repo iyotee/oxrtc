@@ -9896,3 +9896,104 @@ does not yet hold a forced slate against a live source: F24A4). The slate's last
 connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first source keyframe that arrives within 2 s before it passes (the cutover
 buffer's age bound), so up to one group of pictures longer.
 
+
+## D157 - Every route of the API has a class, and the class is data (F20H2, 2026-12-15)
+
+`crates/api/src/authz/table.rs` lists each route the API registers with what a credential must be allowed to do (F20-AUTH plan 3.4): `Public` (the login and its page, which check themselves), `Grant` (any valid grant: the version, the schemes, the OpenAPI file and the interface's files), `Checks` (an action, the protocol it arrives by and where the stream name comes from: a query key, a path segment, the name a `PUT` derives from `src`, or a listing filtered to the names the grant may read), `Capability` (a WHEP resource or an HLS session: the id and the creating user, or Api), `Socket` (each message checked as the route of its type) and `Own` (the profiler's credential, D152). A lane that adds a route adds its row in the same commit: `crates/api/tests/authz_routes.rs` fails for a route with no row, a row with no route, and a method the router answers that no row lists.
+
+What the references do (from the plan's section 2 measurements of 2026-12-14, not measured again in this step): go2rtc 1.9.15 has one credential for every route, so a viewer can add a stream, read the file and stop the server; MediaMTX 1.21.3 grants `read`, `publish` and `playback` per path and the whole of its API to the one `api` action, a list included (all or nothing). oxrtc's table is MediaMTX's rule with two refinements it can afford: a listing (`/api/streams`, `/api/preload`, `/api/paths`, `/streams`) is filtered to the names the grant may read, so a viewer of `cam1` sees `cam1` only, and a route that makes the server open a source (go2rtc's `GetOrPatch`: `src=` a URL with `name=`) needs `Streams` on the new name as well as `Read`, so a Read-only grant is no longer a way to make the server connect anywhere (the web player's SSRF primitive, F8 review). Choices this table makes: every `/api/v1/*` route, `/api/hooks/*`, `/api/streams.dot`, the log, restart, exit and the ICE servers are `Api`; `/api/config` and `/api/reload` are `Config` (the `api.allow_*` file switches stay caps over any grant, D48); a push (`POST /api/streams?src=&dst=`) needs `Streams` and `Read` on its stream and `GET /api/publish` is a `Streams` listing, because a destination URL is topology; `/api/v1/profile` is `Pprof`; RTSPtoWeb's `delete` and `reload` (GET routes that change the server) need `Streams`.
+
+Not decided here: the 401 or 403 a refusal gets (plan 3.6 rule 2) and how a session ends at its grant's expiry belong to the enforcement, which waits for the contract (F20A1) and the middleware (F20H1). `names.rs` carries the action and protocol names until `oxrtc_core::auth` exists; it is deleted then.
+
+## D156 - Reading a recording: one production reader, independent of the writer, that drops a torn last part instead of failing (F19S2, 2026-12-15)
+
+**Decided.** `oxrtc_mp4::read` is the one reader of fragmented MP4 that recording and playback use: `Init::parse`
+(`ftyp` and `moov`, at most 4 MiB and 8 tracks), `Scanner` over a positional `ReadAt` (a file or a slice) and
+`patch_mvhd_duration`. It is written from ISO/IEC 14496-12 apart from the writer (`boxes.rs`, `init.rs`) and apart
+from the test reader (`reader.rs`), which stays what it was, the oracle the new one is checked against: the three
+share `MAX_TRACKS` and nothing else. `moov/udta/mtxi` is read with S1's `oxrtc_recstore::Mtxi`.
+
+**What the references do (MediaMTX 1.21.3's code read, its files measured; go2rtc 1.9.15's code read).** go2rtc has no reader (it writes fMP4 and never reads
+one back). MediaMTX's `SegmentFMP4ReadHeaderAndDuration` wants `ftyp` first and `moov` right after it, reads
+`mvhd`'s duration in its version-0 field only, and, when that is 0 (a segment whose recorder died), walks every `moof`
+for the largest `tfdt` plus the durations of its `trun`; a file that does not read is an error, and a part cut short
+fails the read of its boxes (not run: the code was read). Its two M-JPEG segments in `crates/recstore/tests/fixtures` declare a Motion JPEG track and hold no picture:
+ffprobe 8.0.1 counts 47 and 31 packets, all of the G.711 track (so no test can read a MediaMTX M-JPEG picture; S4
+writes them itself).
+
+**Why oxrtc's choice is the same or better.** (1) It reads the same files: every segment of the fixtures scans to
+the packets ffprobe lists (stream, position, size, decode time, key flag), and so do oxrtc's own, from real
+encoders. (2) A torn last part (the PC lost power, the copy stopped) does not make the file unreadable: the scan
+ends at the last complete `moof` and `mdat`, says so (`ScanEnd::Torn`) and says where (`valid_len`), so that a
+recorder can cut the file there and a playback server can serve what is whole; MediaMTX's read of such a file is an error. (3) A
+duration from the parts is a track's last end minus its first decode time, the longest track: the same as
+MediaMTX's for its own files (their first `tfdt` is 0) and right for a segment whose clock does not start at 0
+(a run that continues: `mtxi` carries the run's decode time). (4) Both `mvhd` versions are read
+(MediaMTX reads version 0). (5) An entry the reader does not convert (`mp4v`, `ipcm`: S4) is
+`ReadError::UnsupportedEntry` with its four letters from `InitTrack::track_info`, while the file's other tracks
+and every sample stay readable. (6) Nothing a file contains is an error: a part that does not add up (a sample
+outside its `mdat`, a `trun` over 4096 samples, a `moof` over 16 MiB, a `moof` with no `mdat`) ends the scan before
+it with `ScanEnd::Corrupt(reason)`; only a failed read of the source is an `Err`.
+
+**Rules the scanner keeps.** Sync is "not non-sync and not `sample_depends_on` 1", as FFmpeg reads it; a
+version-0 `trun` has unsigned composition offsets, a version-1 signed ones; a run without a data offset follows the
+one before it; a `traf` with no base flag starts at the end of the previous `traf` (the first at the `moof`);
+`tfdt` absent continues the track's clock from the part before. A `free` or `skip` box between a `moof` and its
+`mdat` is stepped over (4 at most); an `mdat` of size 0 runs to the end of the file. A `traf` of a track the init
+does not declare is skipped. Bounds: 4096 boxes a level, a `moof` of 16 MiB, 4096 samples a `trun`, 16384 a part,
+1 << 20 parts a file; a sample's memory is never read (`SampleRef` holds where it is).
+
+Not done: a `mdat` that comes before its `moof` (legal with an explicit base offset; no recorder writes it) is
+skipped, not read; `meta`/`stsd` entries after the first are not read; a QuickTime audio entry of version 2 is read
+only as far as its fields every version has.
+
+## D162 - TURN time-limited credentials: `username: AUTH_SECRET`, MediaMTX's constants, one pair per allocation renewed half-way (F20P2, 2026-12-15)
+
+A TURN server run with a shared secret (coturn's `use-auth-secret`, draft-uberti-behave-turn-rest) takes a user name that is a Unix expiry, `:`, anything, with the base64 of the HMAC-SHA1 of that name under the secret as its password; nothing long-lived is ever sent. An entry of `webrtc.ice_servers` whose `username` is the word `AUTH_SECRET` now asks for that: its `credential` is the secret, and oxrtc makes the pair itself (`crates/webrtc/src/turn_rest.rs`, no new dependency: str0m's HMAC provider, `getrandom`, and a 12-line base64 held to RFC 4648's vectors; `turn/wanted.rs` puts it where a plain credential goes).
+
+What the references do, measured on the binaries (`scripts/turn_rest_check.py`, MediaMTX 1.21.3 with `webrtcICEServers2: [{url: turn:..., username: AUTH_SECRET, password: <secret>}]`, three `OPTIONS /cam/whep` in a row): each answer's `Link: rel="ice-server"` header carries a new pair `<expiry>:<20 random of a-z0-9>`, the expiry 86400 s ahead, the credential 28 characters of base64 (20 bytes), and every pair is accepted by a verifier written from the draft; go2rtc 1.9.15 has static credentials only (a `username: AUTH_SECRET` there would be sent as that literal word). oxrtc's pair has the same fields: 24 h ahead, 20 characters of `a-z0-9` drawn without modulo bias (a byte at or past 252 is thrown away), a 28-character base64 password, and the same verifier accepts it (one allocation at the verifier, user name `<now+86399>:<20>`); with a wrong secret the verifier refuses it and no allocation is made.
+
+Where oxrtc's choice differs and why it is the same or better. (1) MediaMTX makes a pair for each session because its pion peer connection owns its relay and hands the pair to the browser; oxrtc's TURN allocations are shared by every session and a viewer keeps the address it was offered (D13, D22), so the pair belongs to the allocation, and an allocation that lived a day would fail its Refresh once the expiry has passed (coturn checks the expiry at every request). So the pair is **renewed when half of its day is left**: `renew_loop` replaces the servers as `PUT /api/webrtc/ice` does (D22), the new allocation holds before the old one is retired, and no viewer is cut. MediaMTX does not meet the problem because its pair belongs to a session (read from its source, not run for 24 h). (2) Replacing the servers with the same entry again keeps the allocation and its pair (the pair of the allocation alive is verified against the secret and reused while more than 12 h is left): MediaMTX would make a new one each time, harmlessly, oxrtc would make a new allocation each time, which is what D22 avoids. (3) MediaMTX's `clientOnly` is not a thing here: oxrtc hands no ICE server to the browser (its TURN allocations are the server's own relayed candidates), so there is nothing a pair could be for. (4) The secret key is `credential`, WebRTC's own name and go2rtc's; MediaMTX's `password` is the same field under another name, and its `url` (one) is `urls` (a list). (5) An empty secret, or a failing random source, leaves the server out with a warning that names its position and never a value: MediaMTX, read from its source, would sign with an empty key. (6) Pulled WebRTC sources read the same list but read no user name or credential from it (no code outside `turn/` does), so the word `AUTH_SECRET` is never sent anywhere as a user name.
+
+Proven: `turn_rest_tests.rs` (RFC 4648's seven vectors, RFC 2202 case 2, a pair computed with Python's hmac, the shape, the unbiased draw, a failing source), `turn/servers_rest_tests.rs` (the pair of an entry, kept by a replacement that changes nothing, replaced by another secret, due at 12 h and not a minute before, the timer following a replacement to and from an `AUTH_SECRET` entry, an empty or missing secret), `crates/webrtc/tests/turn_rest.rs` against a test TURN server that checks as coturn does (an expired pair and another secret's pair are refused; a session whose only path is the relay plays; a wrong secret leaves the host candidates and delays no offer; the same entry again makes no new allocation), `scripts/turn_rest_check.py` on the real binaries. Not proven: coturn itself (not installed on this PC; the WSL distributions here have no `turnserver`), and a renewal at the real 12 h (the clock is read through `turn_rest::now_unix` and the logic is run at a fake time: `renew(now_unix)`).
+
+## D163 - The G.726 codec follows FFmpeg's arithmetic where the recommendation leaves room, and saturates where FFmpeg wraps (F30 AUD3, 2026-12-15)
+
+**What the references do.** MediaMTX 1.21.3 knows G.726 as a label only (`internal/formatlabel`): the RTP payload is
+relayed, no sample is decoded or coded. go2rtc 1.9.15 relays it by its rtpmap name and decodes nothing; a browser
+cannot play it, so with go2rtc the sound is lost unless the operator writes `ffmpeg:cam#audio=opus` and pays for an
+FFmpeg process. FFmpeg 8.0.1's `adpcm_g726` / `adpcm_g726le` are the codecs every camera vendor's output is checked
+against in practice.
+
+**What oxrtc does.** `oxrtc_audio::g726` is an encoder and a decoder at 16, 24, 32 and 40 kbit/s, in both packings
+(`Packing::Le`, rtpmap name `G726-xx`, what FFmpeg's `g726le` writes; `Packing::Be`, `AAL2-G726-xx`, ITU-T I.366.2,
+what `g726` writes), written from the recommendation's blocks and held to FFmpeg bit for bit by `tests/g726.rs`:
+every code word FFmpeg's encoder writes for five signals of 20 s (speech-like, silence, a full-scale square, a modem
+tone that stops, white noise) at the four rates in both packings is the code word ours writes, and every sample
+FFmpeg's decoder gives for what its encoder wrote, for bytes no encoder writes, for an endless 0x00 and 0xFF, is the
+sample ours gives (6.2 million samples compared on the first run).
+
+**Where the recommendation leaves room, FFmpeg's choice is followed, each found by measuring its decoder on probe
+streams (a code word, then silence reads the estimate back) and not by remembering it:** the quantizer's decision
+levels are FFmpeg's (one below the usual table's, counted with a strict comparison); the step of the next sample is
+`(yl + (yu - (yl >> 6)) * al) >> 6` with the slow factor at full precision, which is not the usual reference's
+`yl >> 6` rounded toward zero (the two differ by one step in about half the streams: measured, the usual form
+fails at the sixth sample of a stream that starts with a zero code); the leak of the zero predictor's coefficients
+is 2^-8 at all four rates (the reference of the 40 kbit/s G.723 uses 2^-9); a code word of zero magnitude keeps its
+sign in the predictor's history; the 2-bit quantizer has no negative zero.
+
+**Where oxrtc differs on purpose.** FFmpeg's decoder returns the signal times four bounded to +-65535 and stored in
+sixteen bits, so a loud overload (a full-scale square makes the coder overshoot; random bytes do it all the time)
+comes out as a click of the other sign: 100 444 samples of the test streams. `Decoder::decode_code` saturates to
++-32767 instead, and `decode_code_wide` returns the value FFmpeg wraps, so that the test holds both rules sample
+for sample. A real G.726 stream stays inside 14 bits and the two are equal on it. And past 16 bits of reconstructed
+signal FFmpeg's floating format reads beyond its logarithm table (`av_log2_16bit` of a value above 65535): its
+state is not a rule there, and a stream that random bytes drive that far is compared only up to that sample. The
+whole of every stream FFmpeg's own encoder wrote is compared.
+
+**Why this is the same or better.** Equal to FFmpeg on every valid stream, and what FFmpeg leaves undefined or
+wraps is saturated (a click is a worse failure than a clip). It costs nothing at run time (fixed arrays, no
+allocation; the bounds are the caller's: one sample a code word) and runs in process: the sound of a G.726 camera
+can become Opus for a browser (CDC6) without an FFmpeg process, which neither reference offers. Not done in this
+decision: the camera quirks (owner question 5: no G.726 camera on this PC; only FFmpeg's own streams are the
+fixtures).

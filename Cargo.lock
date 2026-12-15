@@ -1967,6 +1967,7 @@ dependencies = [
  "bytes",
  "oxrtc-audio",
  "oxrtc-core",
+ "oxrtc-recstore",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
@@ -2230,6 +2231,7 @@ name = "oxrtc-wsd"
 version = "0.3.0"
 dependencies = [
  "fastrand",
+ "if-addrs",
  "oxrtc-net",
  "proptest",
  "socket2 0.6.5",

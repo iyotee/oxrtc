@@ -46,7 +46,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: true,
         reload: Reload::Restart,
         with: &[("webrtc.ice_servers[].urls", "turn:turn.example.net:3478")],
-        summary: r##"the TURN user name (a `turn:` URL without a user name and credential is not used)"##,
+        summary: r##"the TURN user name (a `turn:` URL without a user name and credential is not used); the word `AUTH_SECRET` asks for time-limited credentials made from the shared secret in `credential`, as MediaMTX's `webrtcICEServers2` does and coturn's `use-auth-secret` checks"##,
     },
     Key {
         path: "webrtc.ice_servers[].credential",
@@ -55,7 +55,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: true,
         reload: Reload::Restart,
         with: &[("webrtc.ice_servers[].urls", "turn:turn.example.net:3478")],
-        summary: r##"the TURN credential; neither is ever logged"##,
+        summary: r##"the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged"##,
     },
     Key {
         path: "webrtc.max_sessions",

@@ -6,53 +6,14 @@
 
 mod common;
 
-use common::{request_back, response_back};
-use oxrtc_onvif::config::{AudioSourceConfig, Bounds, MetadataConfig, PtzConfig, VideoSourceConfig};
+use common::{full_profile, request_back, response_back};
 use oxrtc_onvif::device::{
     Capabilities, DeviceInfo, GetCapabilities, GetDeviceInformation, GetServices, Service, ServiceList,
 };
-use oxrtc_onvif::encoder::{AudioEncoderConfig, AudioEncoding, VideoEncoderConfig, VideoEncoding};
+use oxrtc_onvif::encoder::{AudioEncoding, VideoEncoding};
 use oxrtc_onvif::media::{self, MediaUri, ProfileList, StreamType, StreamUriRequest, TransportProtocol};
 use oxrtc_onvif::media2::{self, ProfilesRequest, Protocol};
 use oxrtc_onvif::profile::Profile;
-
-fn full_profile(token: &str) -> Profile {
-    Profile {
-        token: token.into(),
-        name: format!("name of {token}"),
-        fixed: true,
-        video_source: Some(VideoSourceConfig {
-            token: "vsc".into(),
-            name: "VSC".into(),
-            source_token: "vs0".into(),
-            bounds: Some(Bounds { x: 0, y: 0, width: 1920, height: 1080 }),
-        }),
-        audio_source: Some(AudioSourceConfig { token: "asc".into(), name: "ASC".into(), source_token: "as0".into() }),
-        video_encoder: Some(VideoEncoderConfig {
-            token: "vec".into(),
-            name: "VEC".into(),
-            encoding: VideoEncoding::H264,
-            width: 1920,
-            height: 1080,
-            fps: Some(25.0),
-            bitrate: Some(4096),
-            gov_length: Some(50),
-            profile: Some("High".into()),
-            quality: Some(5.0),
-            encoding_interval: None,
-            constant_bitrate: None,
-        }),
-        audio_encoder: Some(AudioEncoderConfig {
-            token: "aec".into(),
-            name: "AEC".into(),
-            encoding: AudioEncoding::G711,
-            bitrate: Some(64),
-            sample_rate: Some(8),
-        }),
-        ptz: Some(PtzConfig { token: "ptz".into(), name: "PTZ".into(), node_token: "node".into() }),
-        metadata: Some(MetadataConfig { token: "md".into(), name: "MD".into() }),
-    }
-}
 
 #[test]
 fn device_information_round_trips() {

@@ -47,6 +47,7 @@ pub mod source;
 mod stun;
 mod tcp;
 mod turn;
+mod turn_rest;
 mod unreached;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.

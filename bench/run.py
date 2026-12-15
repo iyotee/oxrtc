@@ -41,6 +41,7 @@ import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
+import netem_lab  # noqa: E402
 import pull_keys  # noqa: E402
 import pull_run  # noqa: E402
 import real  # noqa: E402
@@ -131,6 +132,9 @@ class Run:
         #: The Edge a group of browser publishers lives in (whip_run.py), one a group.
         self.browsers: list = []
         self._server = None
+        #: R03: the netem lab of this run and the labels of the viewers that live behind it (netem_lab.py).
+        self._lab: netem_lab.Lab | None = None
+        self._shaped: set[str] = set()
         self.events: list[dict] = []
         self._e0: dict[str, float | None] = {}
         #: Set when the run ends: the fault thread must not restart a publisher after it.
@@ -182,6 +186,11 @@ class Run:
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
+            if netem := scenarios.netem(self.data):
+                # One viewer behind a shaped link: the lab comes up before the server is configured, which then
+                # listens for viewers on the lab's address too (servers/base.py viewer_host).
+                self._lab = netem_lab.Lab(netem).start()
+                server.viewer_host = netem_lab.SERVER_ADDR
             wants = scenarios.wants(self.data)
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
@@ -217,8 +226,13 @@ class Run:
             viewers = self._viewers(server)
             if viewers:
                 origin = server.whep_url("x").split("/", 3)
-                probe = BrowserProbe(self.dir / "clients", "/".join(origin[:3]), viewers, self.duration,
-                                     channel=os.environ.get("OXRTC_BROWSER_CHANNEL", "msedge")).start()
+                channel = os.environ.get("OXRTC_BROWSER_CHANNEL", "msedge")
+                if self._lab is not None:
+                    probe = self._shaped_probes(viewers, "/".join(origin[:3]), channel)
+                    record["netem"] = {**self._lab.facts(), "shaped_viewers": sorted(self._shaped)}
+                else:
+                    probe = BrowserProbe(self.dir / "clients", "/".join(origin[:3]), viewers, self.duration,
+                                         channel=channel).start()
             faults = threading.Thread(target=self._faults, args=(t0, cam_server, media_path), daemon=True)
             faults.start()
             whip_run.go(self.browsers, t0 * 1000)
@@ -276,6 +290,8 @@ class Run:
                 p.stop()
             if server is not None:
                 server.stop()
+            if self._lab is not None:
+                self._lab.stop()  # after the server and the probes: nothing is left inside the namespace
             with self._lock:
                 for pub in self.publishers.values():
                     pub.stop()
@@ -288,6 +304,19 @@ class Run:
         self.json_path.parent.mkdir(parents=True, exist_ok=True)
         self.json_path.write_text(json.dumps(record), encoding="utf-8")
         return record
+
+    def _shaped_probes(self, viewers: list[Viewer], origin: str, channel: str) -> netem_lab.ProbePair:
+        """R03: two browsers, the shaped viewer's inside the lab's namespace and everyone else's outside it."""
+        assert self._lab is not None
+        shaped, others = netem_lab.split(viewers, scenarios.netem(self.data) or {})
+        for viewer in viewers:
+            netem_lab.check_target(viewer.url)  # a viewer can only be pointed at loopback or the lab
+        self._shaped = {v.label for v in shaped}
+        inside = BrowserProbe(self.dir / "clients" / "netem", origin, shaped, self.duration, channel=channel,
+                              wrap=self._lab.wrap([]))
+        probes = [inside] + ([BrowserProbe(self.dir / "clients", origin, others, self.duration, channel=channel)]
+                             if others else [])
+        return netem_lab.ProbePair(probes, [v.label for v in viewers]).start()
 
     def _decoded_cameras(self) -> list[int]:
         cams: set[int] = set()
@@ -384,6 +413,7 @@ class Run:
             cam = (v.get("label") or "cam0").split("-")[0][3:]
             e0 = self._e0.get(cam)
             figures = analyze_viewer(v, e0, self.profile.frame_ms)
+            figures["shaped"] = v.get("label") in self._shaped
             figures["recovery_ms"] = self._recovery(v)
             viewers.append(figures)
         return {

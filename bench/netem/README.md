@@ -4,9 +4,9 @@ R03 measures one viewer behind a bad link (delay, jitter, loss, a rate cap)
 against each contender. Windows has no equivalent of Linux's `netem`, so the
 scenario is `needs-linux` (`bench/scenario.py`) and runs in a WSL2 Debian.
 This folder holds the lab's script, `lab.sh`, and this description of the
-one-time setup and of the teardown. The harness piece that uses it and the
-first measurements are the next steps of the same item (see "What is not here
-yet").
+one-time setup and of the teardown. The harness piece that uses it
+is "The harness" below; the first measurements are the next step (see "What is not
+here yet").
 
 ## What was confirmed (2026-12-14)
 
@@ -123,12 +123,52 @@ wsl.exe -d Debian -u root -- bash -c "ip netns list; ip -o link | grep -c oxn-"
 - Any process: nothing is killed by the script; the driver stops the
   processes it started by their own PIDs.
 
+## The harness: one viewer behind the link (NT2)
+
+`bench/netem_lab.py` is what `bench/run.py` calls; it runs `lab.sh` and nothing else (no `tc`, `ip` or `nft` command
+of its own, no device name: `test_netem_harness.py` holds it to that). A scenario asks for it with a `netem:` key
+(`bench/netem_keys.py`), as R03 does:
+
+```yaml
+netem:
+  viewer: 1       # the 1st of the scenario's WebRTC viewers lives in the namespace; no other does
+  delay_ms: 300   # in each direction (lab.sh shapes both ends)
+  loss_pct: 2     # in each direction
+  # jitter_ms: 0, rate_kbit: none
+```
+
+On Linux as root, in a run of such a scenario:
+
+1. `Lab.start()` runs `lab.sh check`, `up` and `shape delay 300ms loss 2%` before the server is configured.
+2. The server under test gets `viewer_host = 10.77.0.1` (`servers/base.py`): WHEP URLs name that address, the
+   WHEP listener (go2rtc's and oxrtc's `api.listen`, MediaMTX's `webrtcAddress`) listens on every address and the
+   WebRTC candidates include `10.77.0.1` (go2rtc's and oxrtc's `webrtc.candidates`, MediaMTX's
+   `webrtcAdditionalHosts`; MediaMTX's `authInternalUsers` also lets 10.77.0.0/30 in). RTSP, the camera side and
+   every other listener stay on `127.0.0.1`. Every viewer URL is checked by `check_target`: loopback or
+   10.77.0.0/30, nothing else.
+3. Two browsers are started: the shaped viewer's, run as `lab.sh run node whep_probe.mjs ...` (inside
+   `oxn-viewer`, with `--no-sandbox` because it runs as root), and the other viewers' in the root namespace. The
+   others reach the same address over the machine's local route, which no qdisc sits on, so they are not shaped.
+4. The two answers are merged in the order the viewers were built, and each viewer of the record carries
+   `shaped: true|false`; `record["netem"]` says what was applied (arguments, addresses, which viewer).
+5. `Lab.stop()` (`lab.sh down`) runs in the run's cleanup after the server and the browsers have stopped, an error
+   or not.
+
+A WSL2 distribution runs the whole bench, the contenders included, for this scenario: the lab keeps both ends in
+WSL (see "Where the servers run"). Off Linux, `needs-linux` skips R03 as before; on Linux without root the run
+is an error that says so.
+
+What was run on the real path (2026-12-15, WSL2 Debian, `bench/tests/test_netem_harness_live.py`, the same `Lab`
+class the runner uses, a python client in place of the browser): behind `Lab.wrap` a TCP connect to 10.77.0.1
+takes 0.61 s (the 300 ms each way), beside it 6-19 ms; 2000 datagrams sent from inside arrive 1964-1969 (1.6-1.8 %
+lost), 2000 of 2000 from beside; `stop()` leaves no `oxn-` object. While a lab run lasts, the contenders' WHEP
+listener is on every address of the distribution (WSL2's NAT does not forward the LAN to it; on a distribution in
+mirrored networking mode, run R03 with the Windows firewall on).
+
 ## What is not here yet
 
-This is step NT1 of three of the ROADMAP's R-ROBUST item. NT2 is the harness
-piece that shapes exactly one WebRTC viewer's traffic (2 % loss, 300 ms delay)
-while the other viewers of the same scenario run unshaped, with the Linux build
-of each contender in the distribution; it may add a second namespace per
-viewer to this lab. NT3 is the R03 smoke run against go2rtc, oxrtc and
-MediaMTX. Until NT2 lands R03 stays `needs-linux` and the scoreboard counts it
-as a row without verdict, said as such.
+NT3 is the R03 smoke run against go2rtc, oxrtc and MediaMTX, and it needs what the reference distribution does not
+have yet: `node`, a Chromium-family browser (`OXRTC_BROWSER_CHANNEL`) with Playwright, FFmpeg's camera
+publisher inputs, and Linux builds of oxrtc, go2rtc and MediaMTX, all under the distribution's own home, never
+on a Windows drive and never in the owner's tree. Until NT3 runs the scenario R03 stays `needs-linux` and the
+scoreboard counts it as a row without verdict, said as such.

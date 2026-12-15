@@ -3,7 +3,7 @@
 //! attributes are flags (`SnapshotUri="true"`) and whose children are groups
 //! of flags (`StreamingCapabilities`, `Network`, `Security`...). The shape is
 //! the same in every service, so it is one model; each service's operation
-//! is a unit struct made by [`service_capabilities_op`].
+//! is a unit struct made by the `service_capabilities_op` macro.
 
 use crate::tree::Node;
 use crate::value::{Error, MAX_ENTRIES, is_name, limited};

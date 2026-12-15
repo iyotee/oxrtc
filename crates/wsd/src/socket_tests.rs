@@ -6,10 +6,11 @@ use std::time::Duration;
 use oxrtc_net::Interface;
 
 use super::*;
-use crate::test_support::{live_interface, skip};
+use crate::test_support::{LIVE, live_interface, skip};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_datagram_sent_on_a_hyperv_interface_is_heard_by_a_listener_joined_there() {
+    let _live = LIVE.lock().await;
     let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
 
     let mut listener = DiscoveryListener::bind(Interface::Addr(IpAddr::V4(interface))).await.unwrap();
@@ -29,6 +30,7 @@ async fn two_listeners_share_port_3702_on_the_same_interface() {
     // Measured 2026-12-01: dasHost.exe already holds 0.0.0.0:3702 twice on
     // this PC; a second oxrtc-side listener (two onvif:// sources, or a
     // client and a later responder, OVD2) must bind alongside it too.
+    let _live = LIVE.lock().await;
     let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let a = DiscoveryListener::bind(Interface::Addr(IpAddr::V4(interface))).await.unwrap();
     let b = DiscoveryListener::bind(Interface::Addr(IpAddr::V4(interface))).await.unwrap();
@@ -40,6 +42,7 @@ async fn two_listeners_share_port_3702_on_the_same_interface() {
 async fn a_sender_with_ttl_zero_never_leaves_the_host() {
     // Not a LAN courtesy case (TTL 0 cannot reach the LAN either way) but a
     // bound worth pinning: a misconfigured ttl must not silently become 1.
+    let _live = LIVE.lock().await;
     let Some(interface) = live_interface() else { return skip("no interface to multicast on") };
     let mut listener = DiscoveryListener::bind(Interface::Addr(IpAddr::V4(interface))).await.unwrap();
     let sender = MulticastSender::bind_v4(interface, 1).unwrap();
