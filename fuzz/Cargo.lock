@@ -1991,6 +1991,7 @@ dependencies = [
  "oxrtc-net",
  "rtsp-types",
  "sdp-types",
+ "socket2 0.6.5",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
