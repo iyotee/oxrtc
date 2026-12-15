@@ -199,6 +199,12 @@ pub(crate) struct Stills {
 }
 
 impl Stills {
+    /// The pictures kept and their bytes, for the memory accounts (F21D2).
+    pub(crate) fn held(&self) -> (usize, usize) {
+        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        (entries.iter().map(|e| e.jpeg.len()).sum(), entries.len())
+    }
+
     /// The picture of `stream` in `shape` made no longer than `age` ago.
     pub(crate) fn get(&self, stream: &str, shape: Shape, age: Duration) -> Option<Bytes> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);

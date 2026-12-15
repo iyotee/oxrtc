@@ -27,6 +27,7 @@ mod paths_keys;
 mod paths_rules;
 mod paths_value;
 mod permissions;
+mod profiling;
 mod publish;
 mod rtsp_client;
 mod sources;
@@ -61,6 +62,7 @@ pub use paths_keys::{
 };
 pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
 pub use publish::PublishSection;
 pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
@@ -156,6 +158,8 @@ pub struct Config {
     pub vendors: VendorsSection,
     /// `log:`.
     pub log: LogSection,
+    /// `profiling:` (oxrtc only, D152): the `/debug/pprof` routes.
+    pub profiling: ProfilingSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
     /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).

@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aac;
+pub mod accounts;
 pub mod authz;
 pub mod backoff;
 pub mod bits;
@@ -89,6 +90,7 @@ pub mod timeline;
 pub mod token_store;
 pub mod want;
 
+pub use accounts::{Holding, StreamMemory};
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use channel::ProducerSink;
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
