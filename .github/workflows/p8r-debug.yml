@@ -12,18 +12,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - shell: bash
+      - name: experiment
+        shell: bash
         run: |
-          echo rerun1
-          python --version; python -c "import sys,platform;print(sys.platform, platform.machine())"
-          env | grep -i -E "^(HOME|USERPROFILE|CARGO_HOME|RUSTUP_HOME|TEMP|TMP|CC|CXX|GITHUB_WORKSPACE)=" || true
-          python - <<'PY'
-          import sys
+          echo rerun2
+          rustup toolchain install >/dev/null 2>&1; rustup target add aarch64-pc-windows-msvc
+          cat > /tmp/exp.py <<'PY'
+          import os, sys, subprocess, glob
           sys.path.insert(0, "scripts")
-          import os, release_local as r
-          print(r.path_prefix_maps(dict(os.environ)))
-          for k in ("CARGO_HOME","USERPROFILE"):
-              print(k, os.environ.get(k), r.short_form(os.environ.get(k) or ""))
+          import release_local as r, release_paths as rp
+          from pathlib import Path
+          maps = r.path_prefix_maps(dict(os.environ))
+          variants = {
+            "d1trim": " ".join(f"/d1trimfile:{s}" for s, _ in maps),
+            "clangfp": " ".join(f"/clang:-ffile-prefix-map={s}={d}" for s, d in maps),
+          }
+          for name, flags in variants.items():
+              env = dict(os.environ, CFLAGS_aarch64_pc_windows_msvc=flags, CARGO_TARGET_DIR=f"exp-{name}")
+              rust = " ".join(f"--remap-path-prefix={s}={d}" for s, d in maps)
+              env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS"] = rust
+              res = subprocess.run(["cargo", "build", "--release", "--locked", "-p", "aws-lc-sys", "--target", "aarch64-pc-windows-msvc", "-vv"], env=env, capture_output=True, text=True)
+              print("==", name, "exit", res.returncode)
+              out = res.stdout + res.stderr
+              for line in out.splitlines():
+                  if "CMAKE_C_COMPILER" in line or "CMAKE_C_FLAGS" in line or "clang-cl" in line.lower() and "-D" in line:
+                      print("   ", line[:260])
+                      break
+              hits = {}
+              for f in glob.glob(f"exp-{name}/**/*", recursive=True):
+                  q = Path(f)
+                  if q.is_file() and q.suffix in (".lib", ".rlib", ".obj", ".o", ".a"):
+                      found = rp.find(q.read_bytes(), rp.candidates())
+                      if found: hits[q.name] = found[:2]
+              print("   leaks:", hits)
           PY
-          where cl || true; where clang-cl || true; where cmake || true
-          fsutil 8dot3name query C: || true
+          python /tmp/exp.py 2>&1 | tail -40
