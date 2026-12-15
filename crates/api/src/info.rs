@@ -57,6 +57,11 @@ struct SourceInfo {
     rtp_late: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp_dropped: Option<u64>,
+    /// Why the connection is carried by TCP though the source began with UDP
+    /// (the automatic transport's switch, oxrtc only, F13C3); written only
+    /// while it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport_fallback: Option<String>,
     /// The client that publishes into the source, while one does (oxrtc
     /// only): a stream's `publisher:` source, taken through the ingest
     /// registry.
@@ -337,6 +342,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_duplicate: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.duplicate),
             rtp_late: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.late),
             rtp_dropped: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.dropped),
+            transport_fallback: s.detail.as_ref().and_then(|d| d.fallback.clone()),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,
                 remote_addr: p.remote.clone(),

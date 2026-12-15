@@ -393,7 +393,7 @@ proptest! {
                     }
                 }
                 let inner = channel.lock();
-                assert!(inner.gop_bytes <= channel.gop_cache_bytes);
+                assert!(inner.gop_bytes <= channel.gop_cache_bytes.load(Ordering::Relaxed));
                 if let Some(gap) = &inner.gap {
                     assert!(gap.held_bytes <= CUTOVER_MAX_BYTES);
                 }

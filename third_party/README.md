@@ -93,6 +93,12 @@ to) could not be read (D20, R8). The patch makes the stream the caller's, in
    third_party/retina/Cargo.toml --lib` builds again; its fixtures need LF line
    endings (a Windows checkout with `core.autocrlf=true` fails 50 of them, before
    and after the patch).
+7. `client/mod.rs`, `Session::setup` (F13C3, D144): the session's carrier flag
+   (`TcpStreams` / `UdpStreams`) is recorded after the camera has accepted the
+   SETUP, not before it is sent. A SETUP the camera refuses (461 to a UDP
+   transport) used to leave the flag set, so the same stream could not be asked
+   again over TCP on the same session; now it can, which is what the automatic
+   transport does (MediaMTX does the same on the connection it has);
 
 Nothing else differs: no code of the TCP path, the parser's logic, the
 depacketizers or the session logic is touched. `tests/rtsps.rs` in `crates/rtsp-client` runs

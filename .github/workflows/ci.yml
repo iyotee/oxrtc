@@ -20,9 +20,12 @@ on:
 permissions:
   contents: read
 
+# A pull request's older run is cancelled by its next push. A run on main is
+# never cancelled: its group is its own commit, so every commit pushed to main
+# gets a complete result, even when many lanes push within minutes of each other.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

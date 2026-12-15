@@ -33,7 +33,9 @@
 //! expected to demote that target's warnings to debug (see [`RETINA_LOG_TARGET`]).
 #![forbid(unsafe_code)]
 
+mod auto;
 mod codec;
+mod codec_table;
 mod driver;
 /// Harness of the fuzz target `source_spec` (`fuzz/`) and its property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -44,6 +46,7 @@ mod options;
 mod stale;
 mod target;
 mod tls;
+mod transport;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +55,7 @@ use oxrtc_core::local::LocalDriver;
 use oxrtc_core::{FactoryCtx, SourceDriver, SourceFactory, SourceSpec, SpecError};
 use oxrtc_net::Tls;
 
+pub use codec_table::carries;
 pub use driver::MAX_RTSP_MESSAGE_BYTES;
 pub use options::{ClientTransport, UdpSettings};
 pub use oxrtc_core::spec::MAX_TIMEOUT_SECS;

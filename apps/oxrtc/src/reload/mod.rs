@@ -21,6 +21,7 @@
 //!   task that owns the engine for the life of one [`crate::App`].
 
 mod engine;
+mod limits;
 mod log;
 mod serve;
 mod streams;
@@ -30,7 +31,8 @@ use std::sync::Arc;
 use oxrtc_api::config::Config;
 
 pub use engine::Engine;
-pub use log::LogComponent;
+pub use limits::LimitsComponent;
+pub use log::{CommitLog, LogComponent};
 pub use serve::serve;
 pub use streams::StreamsComponent;
 

@@ -85,6 +85,10 @@ pub struct SourceDetail {
     /// What the reorder buffer of a source read over UDP has counted on the
     /// current connection; none for any other transport (F13C2).
     pub udp: Option<UdpDetail>,
+    /// Why the current connection is not carried the way the source first
+    /// tried, when it is not: the automatic transport's switch from UDP to TCP
+    /// (`udp: no packet in 3000 ms`); none otherwise (F13C3).
+    pub fallback: Option<String>,
 }
 
 /// What a UDP source's reorder buffer has done on the current connection.
@@ -106,7 +110,7 @@ impl SourceDetail {
     /// and any control character replaced by a space: what the hub keeps of
     /// what a driver reports.
     pub fn bounded(mut self) -> Self {
-        for text in [&mut self.peer, &mut self.protocol, &mut self.transport] {
+        for text in [&mut self.peer, &mut self.protocol, &mut self.transport, &mut self.fallback] {
             if let Some(value) = text.as_mut() {
                 *value = value.chars().take(MAX_DETAIL_TEXT).map(|c| if c.is_control() { ' ' } else { c }).collect();
             }

@@ -7,9 +7,9 @@
 //! | `filter.rs` | the levels (`log.level`, `log.<module>`) and the layer that applies them live |
 //! | `layer.rs` | the console's line, built from a tracing event, in the layout in force |
 //! | `style.rs` | `log.format` and `log.time`: the layout and the time, applied live |
-//! | `writer.rs` | the bounded, lossy queue to the sink |
+//! | `sinks.rs` | `log.output` / `log.destinations`: the sinks in force, each with its own queue and thread |
+//! | `writer.rs` | the bounded, lossy queue to one sink |
 //! | `memory.rs` | the ring `GET /api/log` answers |
-//! | `file.rs` | the rotating file of the Windows service |
 //!
 //! The `log` crate (retina's) is bridged into `tracing`, and retina's warnings
 //! are demoted to debug: with cheap cameras they are routine ("unexpected RTSP
@@ -22,11 +22,11 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{Registry, reload};
 
-pub mod file;
 pub mod filter;
 pub mod layer;
 pub mod memory;
 pub mod modules;
+pub mod sinks;
 pub mod style;
 pub mod writer;
 
@@ -35,7 +35,11 @@ pub use layer::{ConsoleFormat, line};
 pub use modules::{module, named};
 pub use oxrtc_logsink::line::level_word;
 
+use std::sync::Arc;
+
 use filter::{Levels, ModuleFilter};
+use oxrtc_logsink::sink::{Plain, Sink};
+use sinks::{Fanout, SinkSet};
 use style::{Style, Terminal, choose};
 
 /// The `log` crate's bridge into `tracing`, demoting retina's warnings.
@@ -82,17 +86,17 @@ fn log_max(level: LevelFilter) -> log::LevelFilter {
     }
 }
 
-/// Changes the levels of the installed logger.
+/// Changes the levels, the layout and the sinks of the installed logger.
 pub struct LogHandle {
     reload: reload::Handle<ModuleFilter, Registry>,
-    /// The layout and the time of the console's lines.
-    style: std::sync::Arc<Style>,
+    /// The layout and the time of the lines.
+    style: Arc<Style>,
     /// What the empty `log.format` is decided from.
     terminal: Terminal,
-    /// Writes out the queued lines when the handle is dropped, at exit.
-    _flush: writer::LogFlush,
+    /// Where the lines go: written out when the handle is dropped, at exit.
+    sinks: Arc<SinkSet>,
     /// The lines `GET /api/log` answers.
-    memory: std::sync::Arc<oxrtc_api::LogRing>,
+    memory: Arc<oxrtc_api::LogRing>,
 }
 
 impl std::fmt::Debug for LogHandle {
@@ -101,42 +105,116 @@ impl std::fmt::Debug for LogHandle {
     }
 }
 
+impl Drop for LogHandle {
+    fn drop(&mut self) {
+        // What the last error before exit 1 queued must reach its reader.
+        self.sinks.shutdown();
+    }
+}
+
 impl LogHandle {
     /// The lines kept in memory for `GET /api/log` (go2rtc's 1 MiB).
-    pub fn memory(&self) -> std::sync::Arc<oxrtc_api::LogRing> {
+    pub fn memory(&self) -> Arc<oxrtc_api::LogRing> {
         self.memory.clone()
     }
 
-    /// Applies `log:` while the server runs: `log.level` for every module
-    /// that has no entry, `log.<module>` for those that do, then `log.format`
-    /// and `log.time`. An unknown level, module, format or time is said in
-    /// the log and returned, never a failure.
+    /// Applies `log:` while the server runs: the levels, then `log.format`
+    /// and `log.time`, then the destinations. An unknown level, module,
+    /// format, time or destination is said in the log and returned, never a
+    /// failure; a file that cannot be opened keeps the sinks as they were.
     pub fn apply(&self, section: &LogSection) -> Vec<String> {
         self.applier().apply(section)
+    }
+
+    /// [`LogApplier::prepare`].
+    pub fn prepare(&self, section: &LogSection) -> Result<LogPrepared, String> {
+        self.applier().prepare(section)
     }
 
     /// A handle that applies `log:` from elsewhere (the reload engine's
     /// `log` component keeps one for the life of the server).
     pub fn applier(&self) -> LogApplier {
-        LogApplier { reload: self.reload.clone(), style: self.style.clone(), terminal: self.terminal }
+        LogApplier {
+            reload: self.reload.clone(),
+            style: self.style.clone(),
+            terminal: self.terminal,
+            sinks: self.sinks.clone(),
+        }
+    }
+
+    /// A handle that asks the file sinks to open their files again, for
+    /// `SIGUSR1` and the log API.
+    pub fn reopener(&self) -> Reopener {
+        Reopener(self.sinks.clone())
     }
 }
 
-/// What changes the installed logger's levels: [`LogHandle::apply`] on its
-/// own, cloneable and `'static`.
+/// Reopens the log files: what `logrotate`'s `postrotate` asks after it
+/// renamed one.
+#[derive(Clone)]
+pub struct Reopener(Arc<SinkSet>);
+
+impl Reopener {
+    /// Asks every sink to reopen its file; how many were asked.
+    pub fn reopen(&self) -> usize {
+        self.0.reopen()
+    }
+}
+
+/// What changes the installed logger: [`LogHandle::apply`] on its own,
+/// cloneable and `'static`.
 #[derive(Clone)]
 pub struct LogApplier {
     reload: reload::Handle<ModuleFilter, Registry>,
-    style: std::sync::Arc<Style>,
+    style: Arc<Style>,
     terminal: Terminal,
+    sinks: Arc<SinkSet>,
+}
+
+/// A `log:` section whose sinks are opened and which nothing yet uses.
+pub struct LogPrepared {
+    applier: LogApplier,
+    section: LogSection,
+    planned: sinks::Planned,
+}
+
+impl LogPrepared {
+    /// Puts it in force; what [`check`] says is said in the log and returned.
+    pub fn commit(self) -> Vec<String> {
+        self.applier.sinks.commit(self.planned);
+        self.applier.apply_levels(&self.section)
+    }
 }
 
 impl LogApplier {
-    /// Applies `log:`; what [`check`] says is said in the log and returned.
+    /// Opens the sinks `section` asks for without changing anything: a file
+    /// that cannot be opened is an error that names it, and the start or the
+    /// reload that asked is refused with what ran before still running.
+    pub fn prepare(&self, section: &LogSection) -> Result<LogPrepared, String> {
+        let (wanted, _) = sinks::destinations(section);
+        let planned = self.sinks.plan(&wanted, &self.style)?;
+        Ok(LogPrepared { applier: self.clone(), section: section.clone(), planned })
+    }
+
+    /// Applies `log:`; a sink that cannot be opened is said (an error in the
+    /// log, the old sinks kept) and the rest still applies.
     pub fn apply(&self, section: &LogSection) -> Vec<String> {
+        match self.prepare(section) {
+            Ok(prepared) => prepared.commit(),
+            Err(error) => {
+                let mut said = self.apply_levels(section);
+                tracing::error!("{error}");
+                said.push(error);
+                said
+            }
+        }
+    }
+
+    fn apply_levels(&self, section: &LogSection) -> Vec<String> {
         let (levels, mut said) = Levels::from_section(section);
         let (layout, time, style_said) = choose(section, self.terminal);
         said.extend(style_said);
+        said.extend(sinks::destinations(section).1);
         self.style.set(layout, time);
         let most_verbose = levels.most_verbose();
         if let Err(error) = self.reload.reload(ModuleFilter::new(levels)) {
@@ -151,40 +229,42 @@ impl LogApplier {
 }
 
 /// What `section` has that [`LogHandle::apply`] would only warn about (an
-/// unknown level or module), without applying anything: a reload refuses
-/// such a file where a start warns and goes on.
+/// unknown level, module, format, time or destination), without applying
+/// anything: a reload refuses such a file where a start warns and goes on.
 pub fn check(section: &LogSection) -> Vec<String> {
     let mut said = Levels::from_section(section).1;
     said.extend(choose(section, Terminal::default()).2);
+    said.extend(sinks::destinations(section).1);
     said
 }
 
 /// Installs the logger at `info` (until [`LogHandle::apply`]). Fails if a
 /// logger is already installed.
 pub fn init() -> Result<LogHandle, String> {
-    init_with(Box::new(std::io::stdout()), Terminal::detect())
+    init_with(Box::new(Plain(std::io::stdout())), Terminal::detect())
 }
 
-/// [`init`], with the lines written to `sink` (a file: the Windows service).
-pub fn init_to(sink: Box<dyn std::io::Write + Send>) -> Result<LogHandle, String> {
+/// [`init`], with the lines of the `stdout` destination written to `sink`
+/// (a file: the Windows service, which has no console).
+pub fn init_to(sink: Box<dyn Sink>) -> Result<LogHandle, String> {
     init_with(sink, Terminal::default())
 }
 
-fn init_with(sink: Box<dyn std::io::Write + Send>, terminal: Terminal) -> Result<LogHandle, String> {
-    let style = std::sync::Arc::new(Style::default());
+fn init_with(first: Box<dyn Sink>, terminal: Terminal) -> Result<LogHandle, String> {
+    let style = Arc::new(Style::default());
     let (filter, reload) = reload::Layer::new(ModuleFilter::new(Levels::default()));
     // Never on the sink directly: a slow reader of a pipe would block the
     // runtime's workers (writer.rs).
-    let (writer, flush) = writer::spawn(sink, writer::QUEUE_LINES, style.clone())
-        .map_err(|e| format!("cannot start the log writer: {e}"))?;
-    let format = tracing_subscriber::fmt::layer().event_format(ConsoleFormat(style.clone())).with_writer(writer);
-    let memory = std::sync::Arc::new(oxrtc_api::LogRing::default());
+    let sinks = SinkSet::new(first, &style).map_err(|e| format!("cannot start the log writer: {e}"))?;
+    let format =
+        tracing_subscriber::fmt::layer().event_format(ConsoleFormat(style.clone())).with_writer(Fanout(sinks.clone()));
+    let memory = Arc::new(oxrtc_api::LogRing::default());
     let kept = memory::MemoryLayer::new(memory.clone());
     let subscriber = tracing_subscriber::registry().with(filter).with(format).with(kept);
     tracing::subscriber::set_global_default(subscriber).map_err(|e| e.to_string())?;
     log::set_boxed_logger(Box::new(Bridge)).map_err(|e| e.to_string())?;
     log::set_max_level(log_max(LevelFilter::INFO));
-    Ok(LogHandle { reload, style, terminal, _flush: flush, memory })
+    Ok(LogHandle { reload, style, terminal, sinks, memory })
 }
 
 #[cfg(test)]
