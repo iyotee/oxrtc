@@ -423,6 +423,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_caps"
+path = "fuzz_targets/ffmpeg_caps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ffmpeg_drawtext"
 path = "fuzz_targets/ffmpeg_drawtext.rs"
 test = false
