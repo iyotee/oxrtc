@@ -1,0 +1,38 @@
+name: p8r-debug
+on:
+  push:
+    branches: [pkg-review-dry-run]
+    paths: [".github/workflows/p8r-debug.yml"]
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-pc-windows-msvc
+      - name: Build
+        shell: bash
+        continue-on-error: true
+        run: python scripts/release_local.py --platform windows-arm64 --version dbg --no-sums --out dist
+      - name: Where
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          d = open("target/aarch64-pc-windows-msvc/release/oxrtc.exe", "rb").read()
+          seen = set()
+          for m in re.finditer(rb"[ -~]{0,70}(?i:C:\\Users\\runneradmin)[ -~]{0,90}", d):
+              s = m.group().decode()
+              key = s[:60]
+              if key not in seen:
+                  seen.add(key)
+                  print(s)
+          print("total distinct", len(seen))
+          PY
