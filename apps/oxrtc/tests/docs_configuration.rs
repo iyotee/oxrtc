@@ -229,6 +229,9 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
         ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
+        ("app.watch", s(&config::DEFAULT_WATCH)),
+        ("app.watch_poll_ms", s(&config::DEFAULT_WATCH_POLL_MS)),
+        ("app.watch_settle_ms", s(&config::DEFAULT_WATCH_SETTLE_MS)),
     ])
 }
 

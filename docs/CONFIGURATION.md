@@ -102,7 +102,8 @@ from the parser, and parses every example of this page.
 - **The file is read at start,** again by `POST /api/restart` (every
   listener restarted in the same process) and again by `POST /api/reload`
   or SIGHUP, without stopping anything a change does not touch ("Reloading"
-  below); nothing watches it for changes yet. A stream added or changed
+  below), and again by itself whenever it changes (`app.watch`, on by default:
+  the watcher polls, `app:` below). A stream added or changed
   through the API lives in the running server only, unless
   `api.allow_config_write` lets the API write the file (see
   [API.md](API.md)).
@@ -185,10 +186,10 @@ anything a change does not touch (go2rtc has neither: its "restart" is
 every stream path on almost any change - a log level included, measured by
 the plan of this gap). `GET /api/reload` answers the most recent report
 without starting one (`?history`: the last 16); `GET /api` carries it as
-`reload` where the API lets a client reload. The watcher that reloads on its
-own when the file changes, and the live settings and listener rebinding, are
-later steps of this same gap (`docs/plans/handoff-2026-11-15/oxrtc-programme/
-PLAN-F22-CONFIG.md`, `F22RL2` to `F22RL7`).
+`reload` where the API lets a client reload. The watcher (`app.watch`, below)
+reloads by itself when the file changes; the live settings and listener
+rebinding are later steps of this same gap (`docs/plans/handoff-2026-11-15/
+oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL3` to `F22RL7`).
 
 What a reload applies today, and what waits:
 
@@ -746,16 +747,36 @@ log:
 
 ## `app:` - the process and its configuration
 
-oxrtc only. go2rtc 1.9.15 has no such section; MediaMTX 1.21.3 reloads its
-file on any change with no limit on how often.
+oxrtc only. go2rtc 1.9.15 has no such section and reads its file once;
+MediaMTX 1.21.3 reloads its file on any change with no limit on how often.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `app.reload_min_interval_ms` | milliseconds | `1000` | 0 to 3600000 | at most one reload runs per interval: `POST /api/reload` asked sooner is answered `429` with `Retry-After`. Read at start (a change of it waits for a restart). `0` turns the limit off; the one-at-a-time rule (`409`) stays. SIGHUP is not counted: a signal is the operator's own hand on the process |
+| `app.reload_min_interval_ms` | milliseconds | `1000` | 0 to 3600000 | at most one reload runs per interval: `POST /api/reload` asked sooner is answered `429` with `Retry-After`. Read at start (a change of it waits for a restart). `0` turns the limit off; the one-at-a-time rule (`409`) stays. SIGHUP is not counted: a signal is the operator's own hand on the process. The watcher counts it too |
+| `app.watch` | `true`/`false` | `true` | | the files are watched and reloaded when they change, as MediaMTX's are (its default too). Live: a reload that turns it off or on takes effect at the next look. `POST /api/reload` and SIGHUP work either way |
+| `app.watch_poll_ms` | milliseconds | `500` | 100 to 60000 | how often the watcher looks at each file: the length, the modification time, which file it is (inode and device on Unix, creation time on Windows) and where its path leads (a link swapped for another, as a Kubernetes volume does, is a change). A file is read only when one of them moved. No event API is used, so it works on a Docker bind mount, a network file system and a Windows share. Live |
+| `app.watch_settle_ms` | milliseconds | `300` | 0 to 10000 | a changed file must stay as it is for this long before it is read, so that a half-written file is never parsed. A writer that never stops (a byte every 10 ms) is waited for 10 seconds, then the file is read once as it is. Live |
+
+The watcher looks at every file given with `-c` (at most 16, 1 MiB read of each)
+and at the files directly inside `$CREDENTIALS_DIRECTORY` (at most 64), which a
+`${}` may read. A reload follows a change only when the bytes changed: a `touch`
+or a save of the same text does nothing (MediaMTX reloads, measured). A file
+that vanishes (an editor's delete then create) is not a reload and stops nothing:
+the log says once `configuration file X is gone: keeping the running
+configuration`, and the file's return is a reload if its bytes differ. A file
+that does not parse is one report and one error line, never repeated while the
+bytes stay the same, and the next good write applies (MediaMTX exits on it,
+measured). The log line a change leaves is MediaMTX's own,
+`reloading configuration (file changed)`, followed by the reload's line
+(`trigger` is `watch` in `GET /api/reload`). At most one reload runs per
+`app.reload_min_interval_ms`, and a burst of writes is one reload.
 
 ```yaml
 app:
   reload_min_interval_ms: 5000
+  watch: true
+  watch_poll_ms: 500
+  watch_settle_ms: 300
 ```
 
 ## `paths:` - MediaMTX's path sections
