@@ -281,7 +281,13 @@ class CheckBinary(unittest.TestCase):
             c = made[release.variable_for("CFLAGS_", platform.target)]
             for source, replacement in (("/home/builder/.cargo", "/cargo"), ("/home/builder/.rustup", "/rustup"), (str(release.ROOT), "/oxrtc")):
                 self.assertIn(f"--remap-path-prefix={source}={replacement}", rust, name)
-                if platform.windows:
+                if platform.windows and platform.target.startswith("aarch64"):
+                    # clang-cl has no /d1trimfile: its own option, through /clang:
+                    # (the windows-arm64 binary of a dry run named the runner's
+                    # cargo directory in its 8.3 form with the cl option).
+                    self.assertIn(f"/clang:-ffile-prefix-map={source}={replacement}", c, name)
+                    self.assertNotIn("/d1trimfile", c, name)
+                elif platform.windows:
                     self.assertIn(f"/d1trimfile:{source}", c, name)
                 else:
                     self.assertIn(f"-ffile-prefix-map={source}={replacement}", c, name)
