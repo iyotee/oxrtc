@@ -7,11 +7,14 @@
 
 use crate::clock::{DeviceClock, format_utc, parse_posix_tz, parse_xs_datetime};
 use crate::fault::Fault;
+use crate::op::Operation;
 use crate::soap::Envelope;
 use crate::tree;
+use crate::tree::Node;
 use crate::writer::Writer;
 use crate::wsse::{self, AuthFault, NonceCache, PasswordForm, Token, Window};
 use crate::xml::{Event, Limits, Reader};
+use crate::{device, device_net, device_sys, device_time, media, media_cfg, media_opt, media2, media2_cfg, uri, value};
 
 /// `data` through the pull reader alone, to its end or its first error.
 pub fn reader_bytes(data: &[u8], limits: Limits) -> Result<(), String> {
@@ -160,6 +163,127 @@ pub fn wsse_roundtrip(user: &str, pass: &str, nonce: [u8; 16], now: i64, skew: i
         return Err(format!("a token 1000 s old was not refused: {built:?}"));
     }
     Ok(())
+}
+
+/// Feeds `node` to the request and response parser of every typed message.
+macro_rules! feed_all {
+    ($node:expr, $($op:ty),* $(,)?) => {
+        $( let _ = <$op as Operation>::parse_request($node); let _ = <$op as Operation>::parse_response($node); )*
+    };
+}
+
+fn typed(node: &Node) -> Result<(), String> {
+    feed_all!(
+        node,
+        device::GetDeviceInformation,
+        device::GetServices,
+        device::GetCapabilities,
+        device_net::GetHostname,
+        device_net::GetDns,
+        device_net::GetNtp,
+        device_net::GetNetworkInterfaces,
+        device_net::GetNetworkProtocols,
+        device_net::GetNetworkDefaultGateway,
+        device_sys::GetServiceCapabilities,
+        device_sys::GetScopes,
+        device_sys::AddScopes,
+        device_sys::SetScopes,
+        device_sys::RemoveScopes,
+        device_sys::GetDiscoveryMode,
+        device_sys::SetDiscoveryMode,
+        device_sys::GetEndpointReference,
+        device_sys::GetWsdlUrl,
+        device_sys::GetUsers,
+        device_sys::SystemReboot,
+        device_time::GetSystemDateAndTime,
+        device_time::SetSystemDateAndTime,
+        media::GetProfile,
+        media::GetStreamUri,
+        media::GetSnapshotUri,
+        media::GetServiceCapabilities,
+        media2::GetProfiles,
+        media2::GetStreamUri,
+        media2::GetSnapshotUri,
+        media2::GetServiceCapabilities,
+        media_cfg::GetVideoSources,
+        media_cfg::GetAudioSources,
+        media_cfg::GetVideoSourceConfigurations,
+        media_cfg::GetAudioSourceConfigurations,
+        media_cfg::GetVideoEncoderConfigurations,
+        media_cfg::GetAudioEncoderConfigurations,
+        media_cfg::GetMetadataConfigurations,
+        media_cfg::GetVideoSourceConfiguration,
+        media_cfg::GetAudioSourceConfiguration,
+        media_cfg::GetVideoEncoderConfiguration,
+        media_cfg::GetAudioEncoderConfiguration,
+        media_opt::GetVideoEncoderConfigurationOptions,
+        media_opt::GetAudioEncoderConfigurationOptions,
+        media_opt::GetVideoSourceConfigurationOptions,
+        media_opt::GetAudioSourceConfigurationOptions,
+        media_opt::v20::GetVideoEncoderConfigurationOptions,
+        media_opt::v20::GetAudioEncoderConfigurationOptions,
+        media2_cfg::GetVideoEncoderConfigurations,
+        media2_cfg::GetVideoSourceConfigurations,
+        media2_cfg::GetAudioEncoderConfigurations,
+        media2_cfg::GetMetadataConfigurations,
+    );
+    // The lists the plan bounds hold their bounds, and say when they cut.
+    if let Ok(l) = media::GetProfiles::parse_response(node)
+        && (l.profiles.len() > value::MAX_PROFILES || (l.truncated && l.profiles.len() != value::MAX_PROFILES))
+    {
+        return Err(format!("{} profiles, truncated {}", l.profiles.len(), l.truncated));
+    }
+    if let Ok(l) = device::GetServices::parse_response(node)
+        && l.services.len() > value::MAX_SERVICES
+    {
+        return Err(format!("{} services", l.services.len()));
+    }
+    if let Ok(l) = device_sys::GetScopes::parse_response(node)
+        && l.scopes.len() > value::MAX_SCOPES
+    {
+        return Err(format!("{} scopes", l.scopes.len()));
+    }
+    for uri in [media::GetStreamUri::parse_response(node).map(|u| u.uri), media2::GetStreamUri::parse_response(node)]
+        .into_iter()
+        .flatten()
+    {
+        if uri.is_empty() || uri.contains(['\n', '\r', '\t']) {
+            return Err(format!("an unclean uri: {uri:?}"));
+        }
+        // Cutting and rebasing a URI never panics and keeps its shape.
+        if let Some(p) = uri::split(&uri) {
+            let rebased = p.with_host("h.example");
+            let again = uri::split(&rebased);
+            if again.is_none_or(|a| a.rest != p.rest || a.scheme != p.scheme) {
+                return Err(format!("with_host changed {uri:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn walk(node: &Node, budget: &mut usize) -> Result<(), String> {
+    if *budget == 0 {
+        return Ok(());
+    }
+    *budget -= 1;
+    typed(node)?;
+    node.children.iter().try_for_each(|c| walk(c, budget))
+}
+
+/// The fuzz target's entry point for the typed messages (F18 OVA3): `data`
+/// as an envelope, then every element of it, body or not, as the body of
+/// every typed request and answer; no parser panics, the bounded lists stay
+/// bounded and say so, and a URI read is clean and survives a host swap.
+pub fn onvif_response(data: &[u8]) -> Result<(), String> {
+    let Some((&pick, rest)) = data.split_first() else { return Ok(()) };
+    let mut limits = Limits::DEFAULT;
+    limits.max_depth = 4 + usize::from(pick % 60);
+    let Ok(root) = tree::tree(rest, limits, 4000) else { return Ok(()) };
+    if let Ok(envelope) = Envelope::parse(rest, limits) {
+        typed(&envelope.body)?;
+    }
+    walk(&root, &mut 400)
 }
 
 #[cfg(test)]

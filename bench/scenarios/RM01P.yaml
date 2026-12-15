@@ -1,0 +1,17 @@
+id: RM01P
+title: One RTMP publisher with A-law sound, one WebRTC viewer - H.264 1080p25
+measures: [first-frame, latency, cpu, rss, delivery]
+status: ready
+notes: >
+  RM01 with A-law (G.711 PCMA, FLV's legacy sound id 7) in the FLV. MediaMTX carries G.711; go2rtc's FLV reader takes
+  AAC only and ignores A-law, so its publication has no sound: a sound row is "no verdict because the reference does not
+  carry it", with that cause, and the picture rows compare. oxrtc's native audio (D37) is what reaches the viewer
+  from oxrtc.
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+ingest:
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: pcma}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

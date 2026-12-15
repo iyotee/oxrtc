@@ -1864,6 +1864,7 @@ dependencies = [
  "bytes",
  "oxrtc-audio",
  "oxrtc-core",
+ "oxrtc-recstore",
  "thiserror 2.0.21",
 ]
 
