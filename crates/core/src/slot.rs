@@ -21,6 +21,11 @@ use crate::retry::{Retry, RunEnd};
 use crate::spec::SourceSpec;
 use crate::want::MediaWant;
 
+#[path = "slot_gap.rs"]
+mod gap;
+
+pub(crate) use gap::{GapHub, GapLink};
+
 const WATCHDOG_TICK: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Default)]
@@ -29,6 +34,9 @@ struct Demand {
     generation: u64,
     next_run: u64,
     running: Option<(CancellationToken, u64)>,
+    /// The task that decides this slot's slate, while demand lasts
+    /// ([`gap::control`]).
+    gap: Option<CancellationToken>,
     closed: bool,
 }
 
@@ -74,6 +82,8 @@ pub(crate) struct Slot {
     /// Its tie to the gate of its stream, when the hub has one
     /// ([`crate::gate`]): set once, before the first demand.
     gate: OnceLock<GateLink>,
+    /// What it keeps for its slate ([`gap`]).
+    gap: gap::SlotGap,
 }
 
 impl Slot {
@@ -100,7 +110,29 @@ impl Slot {
             publisher: OnceLock::new(),
             retired: CancellationToken::new(),
             gate: OnceLock::new(),
+            gap: gap::SlotGap::default(),
         })
+    }
+
+    /// Ties this source to its hub's slates and its stream's name (the hub,
+    /// when it builds it).
+    pub(crate) fn bind_gap(&self, link: GapLink) {
+        let _ = self.gap.link.set(link);
+    }
+
+    /// Tells the slate whether a client holds this passive source: a client
+    /// publishing into it ([`crate::Ingest`]). A passive source with none is
+    /// away.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the ingest lanes call it (F24A5)"))]
+    pub(crate) fn set_present(&self, present: bool) {
+        self.gap.present.send_if_modified(|current| std::mem::replace(current, present) != present);
+    }
+
+    /// The operator's maintenance slate: on, the slate runs whatever the
+    /// source does (`GapCause::Forced`); off, it follows the source again.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the maintenance route calls it (F24A4)"))]
+    pub(crate) fn set_forced(&self, forced: bool) {
+        self.gap.forced.send_if_modified(|current| std::mem::replace(current, forced) != forced);
     }
 
     /// Ties this source to its stream's gate (the hub, when it builds it).
@@ -278,7 +310,18 @@ impl Slot {
                     Offer::No
                 }
             }
-            None => Offer::Unknown,
+            // A source nobody has read yet whose stream has a slate of a
+            // shape it is sure of (configured tracks, or what the source
+            // itself last announced) is answered by that slate, not by the
+            // probe deadline.
+            None => match self.gap.configured() {
+                Some((maker, config))
+                    if gap::known_shape(self, &config, maker.as_ref()).is_some_and(|shape| matches(&shape)) =>
+                {
+                    Offer::Yes
+                }
+                _ => Offer::Unknown,
+            },
         }
     }
 
@@ -287,6 +330,16 @@ impl Slot {
         let mut demand = self.lock();
         demand.count += 1;
         demand.generation += 1;
+        if demand.count == 1
+            && demand.gap.is_none()
+            && !demand.closed
+            && self.gap.link.get().is_some()
+            && let Ok(handle) = Handle::try_current()
+        {
+            let cancel = CancellationToken::new();
+            demand.gap = Some(cancel.clone());
+            handle.spawn(gap::control::control(self.clone(), cancel));
+        }
         if demand.running.is_none()
             && !demand.closed
             && !self.passive()
@@ -307,6 +360,12 @@ impl Slot {
     fn release(self: &Arc<Self>) {
         let mut demand = self.lock();
         demand.count = demand.count.saturating_sub(1);
+        if demand.count == 0
+            && let Some(cancel) = demand.gap.take()
+        {
+            // No one reads: the slate ends at once, with no grace.
+            cancel.cancel();
+        }
         if demand.count > 0 || self.passive() {
             return;
         }
@@ -344,6 +403,9 @@ impl Slot {
         self.retired.cancel();
         let mut demand = self.lock();
         demand.closed = true;
+        if let Some(cancel) = demand.gap.take() {
+            cancel.cancel();
+        }
         if let Some((cancel, _)) = demand.running.take() {
             cancel.cancel();
         }
@@ -416,7 +478,13 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         run_cancel.cancel();
         let Some(outcome) = outcome else { break };
         let ran = started.elapsed();
-        let run_delivered = slot.channel.last_frame().is_some();
+        // Before the next attempt's reset forgets it: what the slate's task
+        // reads of a run that delivered and ended.
+        let last_frame = slot.channel.last_frame();
+        if let Some(at) = last_frame {
+            slot.gap.note_delivery(at);
+        }
+        let run_delivered = last_frame.is_some();
         let healthy = run_delivered && ran >= limits.healthy_after;
         if run_delivered {
             delivered = true;
@@ -431,6 +499,7 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         slot.last_declined.store(declined, Ordering::SeqCst);
         slot.failures.send_modify(|n| *n = n.saturating_add(1));
         slot.set_last_error(Some(error.to_string()));
+        slot.gap.note_error(Some(&error));
         if !error.is_retryable() {
             tracing::warn!(source = %slot.spec, %error, "source failed and will not be retried");
             slot.set_state(SourceState::Failed { error: error.to_string() });
@@ -527,6 +596,7 @@ async fn watchdog(slot: &Slot, limits: &Limits, started: Instant) -> SourceError
                     running = true;
                     slot.set_state(SourceState::Running);
                     slot.set_last_error(None);
+                    slot.gap.note_error(None);
                     *slot.declined_said.lock().unwrap_or_else(PoisonError::into_inner) = None;
                 }
                 let (silence, longest) = if judged {

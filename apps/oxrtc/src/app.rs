@@ -12,7 +12,7 @@ use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, PushOrigin, QueueBudge
 use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, RawVideo, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
-use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
+use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig, UdpSettings};
 use oxrtc_webrtc::source::PullFactory;
 use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
@@ -172,8 +172,22 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
         setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),
         max_payload: config.rtsp.pkt_size.unwrap_or(defaults.max_payload),
+        // An address that does not parse is refused at start, before this.
+        udp: udp_settings(config).ok().flatten(),
         ..defaults
     }
+}
+
+/// The shared UDP sockets of `rtsp.udp_listen`, `udp_max_payload` and
+/// `udp_buffer_kib`; none when no address is given.
+fn udp_settings(config: &Config) -> Result<Option<UdpSettings>, String> {
+    let Some(text) = &config.rtsp.udp_listen else { return Ok(None) };
+    let listen = listen::parse("rtsp.udp_listen", text)?;
+    Ok(Some(UdpSettings {
+        listen,
+        max_datagram: config.rtsp.udp_max_payload.unwrap_or(oxrtc_rtsp_server::DEFAULT_MAX_DATAGRAM),
+        buffer_kib: config.rtsp.udp_buffer_kib.unwrap_or(oxrtc_rtsp_server::DEFAULT_BUFFER_KIB),
+    }))
 }
 
 /// What the RTSP server names a transport of `rtsp.transports`.
@@ -352,6 +366,7 @@ impl App {
             _ => None,
         };
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
+        udp_settings(config).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
         // Before the drivers: a pulled source's factory is built on it.

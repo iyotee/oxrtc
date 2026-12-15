@@ -224,10 +224,10 @@ fn timeout_is_the_stall_timeout() {
 #[test]
 fn text_from_the_source_never_becomes_arguments() {
     // go2rtc would run each of these values as FFmpeg arguments.
-    assert!(refused("ffmpeg:camera_1_src#raw=-y C:/Windows/x").contains("no template"));
+    assert!(refused("ffmpeg:camera_1_src#raw=-y C:/Windows/x").contains("-y"));
     assert!(refused("ffmpeg:camera_1_src#video=-c:v libx264 -f mp4 out.mp4").contains("no template"));
     assert!(refused("ffmpeg:camera_1_src#audio=-c:a aac").contains("no template"));
-    assert!(refused("ffmpeg:rtsp://cam/x#input=-f lavfi -i {input}").contains("no template"));
+    assert!(refused("ffmpeg:rtsp://cam/x#input=-f lavfi -i {input}").contains("lavfi"));
     assert!(refused("ffmpeg:camera_1_src#video=h264#width=640,movie=secret").contains("width"));
     assert!(refused("ffmpeg:camera_1_src#video=h264#height=0").contains("height"));
     assert!(refused("ffmpeg:rtsp://cam/x#timeout=5 -y").contains("timeout"));

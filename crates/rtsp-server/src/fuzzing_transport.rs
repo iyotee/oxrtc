@@ -4,7 +4,8 @@ use rtsp_types::headers::TRANSPORT;
 use rtsp_types::{Message, StatusCode};
 
 use crate::transport::{
-    self, Bad, LowerTransport, MAX_HEADER_BYTES, MAX_OFFERS, Offer, Profile, Role, assign_channels, choose, tcp_answer,
+    self, Bad, LowerTransport, MAX_HEADER_BYTES, MAX_OFFERS, Offer, Profile, Role, assign_channels, choose,
+    choose_among, tcp_answer, udp_answer,
 };
 use crate::wire::{encode, reply};
 
@@ -59,6 +60,34 @@ pub fn transport_header(data: &[u8]) -> Result<(), String> {
             if ports.0 == 0 || ports.0 >= ports.1 {
                 return Err(format!("ports {ports:?} are no pair"));
             }
+        }
+    }
+    // A server that runs UDP too: the first offer that fits is still the one
+    // taken, and the answer to a UDP one holds the client's ports as numbers.
+    for allowed in allowed_sets() {
+        let running = [LowerTransport::Tcp, LowerTransport::Udp];
+        let chosen = choose_among(&offers, &allowed, &running, Role::Reader);
+        let first = offers.iter().find(|offer| {
+            offer.profile == Profile::Avp
+                && (offer.mode_play || !offer.mode_record)
+                && offer.lower.is_some_and(|lower| running.contains(&lower) && allowed.contains(&lower))
+        });
+        if chosen != first {
+            return Err(format!("{allowed:?} with UDP: chose {chosen:?}, the first that fits is {first:?}"));
+        }
+        let Some(offer) = chosen.filter(|offer| offer.lower == Some(LowerTransport::Udp)) else { continue };
+        let Some(ports) = offer.client_ports else { continue };
+        let answer = udp_answer(ports, (8000, 8001), 0xDEAD_BEEF);
+        if !answer.bytes().all(|b| b.is_ascii_alphanumeric() || b"/;=-_".contains(&b)) {
+            return Err(format!("the answer {answer:?} holds more than numbers and the grammar"));
+        }
+        match transport::parse(&answer).map_err(|why| format!("our answer {answer:?} is refused: {why:?}"))?.as_slice()
+        {
+            [one]
+                if one.lower == Some(LowerTransport::Udp)
+                    && one.client_ports == Some(ports)
+                    && one.server_ports == Some((8000, 8001)) => {}
+            other => return Err(format!("our answer {answer:?} reads back as {other:?}")),
         }
     }
     for allowed in allowed_sets() {

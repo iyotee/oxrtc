@@ -26,6 +26,7 @@ oxrtc-flv = { path = "../crates/flv", features = ["fuzzing"] }
 oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-hass = { path = "../crates/hass", features = ["fuzzing"] }
 oxrtc-hls-media = { path = "../crates/hls-media", features = ["fuzzing"] }
+oxrtc-hls-playlist = { path = "../crates/hls-playlist", features = ["fuzzing"] }
 oxrtc-logsink = { path = "../crates/logsink", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
@@ -548,6 +549,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "wsd_responder"
+path = "fuzz_targets/wsd_responder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "set_cookie"
 path = "fuzz_targets/set_cookie.rs"
 test = false
@@ -639,8 +647,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "udp_datagram"
+path = "fuzz_targets/udp_datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "onvif_response"
 path = "fuzz_targets/onvif_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffmpeg_rawargs"
+path = "fuzz_targets/ffmpeg_rawargs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hls_playlist"
+path = "fuzz_targets/hls_playlist.rs"
 test = false
 doc = false
 bench = false

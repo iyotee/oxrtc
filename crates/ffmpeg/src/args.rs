@@ -5,7 +5,9 @@
 //!
 //! Where go2rtc would take text from the source as FFmpeg arguments (an
 //! unknown `#video=`/`#audio=`/`#raw=`/`#input=` value is used verbatim), the
-//! source is refused instead (D6), and every value that ends up inside an
+//! source is refused instead (D6): `#video=` and `#audio=` name templates,
+//! `#raw=` and `#input=` name one or are inline arguments read against the
+//! allow-list of `rawargs` (FFRAW2), and every value that ends up inside an
 //! argument (`#width=`, `#timeout=`, `#bitrate=`) must be a number.
 
 use std::time::Duration;
@@ -159,7 +161,7 @@ fn invalid(message: impl Into<String>) -> SpecError {
 }
 
 /// A value from the source, safe to quote in an error.
-fn shown(value: &str) -> String {
+pub(crate) fn shown(value: &str) -> String {
     oxrtc_core::spec::redact(&value.chars().take(48).collect::<String>())
 }
 
@@ -217,10 +219,18 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     // The built-in layouts (Home Assistant's mirrored camera) join the video
     // filter chain below; a template of the operator's of the same text wins.
     let mut layouts: Vec<&str> = Vec::new();
+    // The `-vf` chains of inline `#raw=` arguments (FFRAW2), which join the filters below.
+    let mut inline_filters: Vec<String> = Vec::new();
     for raw in query.all("raw") {
         match (templates.get(raw), crate::orientation::layout(raw)) {
             (None, Some(chain)) => layouts.push(chain),
-            _ => codecs.push(named(templates, raw)?.to_owned()),
+            _ => {
+                let (text, chain) = crate::args_inline::raw(templates, raw)?;
+                if !text.is_empty() {
+                    codecs.push(text);
+                }
+                inline_filters.extend(chain);
+            }
         }
     }
     let mut filters: Vec<String> = Vec::new();
@@ -238,6 +248,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         }
     }
     filters.extend(layouts.iter().map(|chain| (*chain).to_owned()));
+    filters.extend(inline_filters);
     for video in &videos {
         codecs.push(codec_args(templates, MediaKind::Video, video)?);
     }
@@ -325,8 +336,11 @@ fn build_input(
     let base = spec.target();
     let template = |default: &str| -> Result<String, SpecError> {
         let text = match query.first("input") {
-            Some(name) => named(templates, name)?,
-            None => templates.get(default).ok_or_else(|| invalid(format!("ffmpeg: no {default} input template")))?,
+            Some(name) => crate::args_inline::input(templates, name)?,
+            None => templates
+                .get(default)
+                .ok_or_else(|| invalid(format!("ffmpeg: no {default} input template")))?
+                .to_owned(),
         };
         Ok(text.replacen("{timeout}", &format!("{timeout}000000"), 1))
     };
@@ -501,6 +515,9 @@ pub(crate) fn query_escape(text: &str) -> String {
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_inline_tests.rs"]
+mod inline_tests;
 #[cfg(test)]
 #[path = "args_layout_tests.rs"]
 mod layout_tests;

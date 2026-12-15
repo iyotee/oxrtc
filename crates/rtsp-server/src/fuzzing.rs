@@ -472,6 +472,10 @@ pub use jpeg_harness::jpeg_frame;
 mod auth_harness;
 pub use auth_harness::authorization;
 
+#[path = "fuzzing_udp.rs"]
+mod udp_harness;
+pub use udp_harness::udp_datagram;
+
 #[path = "fuzzing_transport.rs"]
 mod transport_harness;
 pub use transport_harness::transport_header;

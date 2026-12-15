@@ -243,6 +243,19 @@ pub fn drawtext_value(data: &[u8]) -> Result<(), String> {
     crate::filters::drawtext::fuzz::drawtext_bytes(data)
 }
 
+/// The checker of inline `#raw=` and `#input=` arguments (its first byte the
+/// flags: bit 0 reads an input template, bit 1 gives it a font): read or
+/// refused without a panic, the same way twice; what is accepted is options
+/// of the table with values of their kinds, no path, no second input, and it
+/// reads back as itself.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn rawargs_text(data: &[u8]) -> Result<(), String> {
+    crate::rawargs::fuzz::rawargs_bytes(data)
+}
+
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;
