@@ -43,6 +43,7 @@ METRICS = [
     ("ingest_live_ms", "Publisher start -> stream described at the output", "ms", True),
     ("ingest_first_frame_ms", "Publisher start -> first keyframe at the output", "ms", True),
     ("ingest_restarts", "Publisher restarts", "count", True),
+    ("ingest_shown", "Publications shown at the output (partial groups)", "count", False),
     # Browsers that publish by WHIP (whip_run.py, clients/whip_browser.py).
     ("whip_connect_ms", "WHIP publisher: connected (POST or offer -> connected)", "ms", True),
     ("whip_answer_ms", "WHIP publisher: answer (POST -> response)", "ms", True),
@@ -61,6 +62,13 @@ METRICS = [
 def _mean(values):
     values = [v for v in values if v is not None]
     return sum(values) / len(values) if values else None
+
+
+def _shown(ingest: list[dict]) -> int | None:
+    """The publications of a `partial` group that showed at the server's output (None: no such group)."""
+    if not any(i.get("partial") for i in ingest):
+        return None
+    return sum(1 for i in ingest if i.get("first_frame_ms") is not None)
 
 
 def run_metrics(record: dict) -> dict:
@@ -83,6 +91,7 @@ def run_metrics(record: dict) -> dict:
         "ingest_live_ms": _mean([i.get("live_ms") for i in ingest]),
         "ingest_first_frame_ms": _mean([i.get("first_frame_ms") for i in ingest]),
         "ingest_restarts": record.get("ingest_restarts"),
+        "ingest_shown": _shown(ingest),
         "rtmp_first_packet_ms": _mean([r.get("first_packet_ms") for r in rtmp]),
         "rtmp_per_s": _mean([r.get("per_s") for r in rtmp]),
         "flv_first_packet_ms": _mean([r.get("first_packet_ms") for r in flv]),
