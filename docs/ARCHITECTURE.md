@@ -51,7 +51,7 @@ dated on the input's clock.
 `crates/mp4` (`oxrtc-mp4`, M5 F1, D38) is a fourth: a fragmented MP4 writer
 with no I/O, which depends on the core (its `TrackInfo` and `Frame` in, bytes
 out) and on `oxrtc-audio` (the G.711 and L16 decoders it packs the PCM family
-with). MSE over `/api/ws` and MP4 over HTTP use it (F3, D40; F4, D42: `oxrtc-api`
+with); since F19S2 it also reads recordings (`read/`, D156) and so depends on `oxrtc-recstore` for the `mtxi` box. MSE over `/api/ws` and MP4 over HTTP use it (F3, D40; F4, D42: `oxrtc-api`
 depends on it, still on neither WebRTC nor FFmpeg), through one subscription
 and muxer of the API's (`crates/api/src/fmp4.rs`, below); HLS, DASH and
 recording (F6, F19) are to be written with it ("Fragmented MP4" below).
@@ -105,7 +105,7 @@ and RTMP" below).
 
 `crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
 codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
-and the device's clock; the typed Device, Media, Media2, Imaging, PTZ, Events
+and the device's clock; the typed Device, Media and Media2 messages of OVA3, each a unit struct implementing `op::Operation` in four directions, over one profile model, with `uri` for the address surgery; the Imaging, PTZ, Events
 and WS-Discovery messages in the steps that follow), with no dependency on the core, like `crates/mp4`. It is the one
 shared helper this gap adds: `crates/onvif-client` (the camera-facing
 `onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
@@ -1421,6 +1421,8 @@ parameter sets) takes a new writer.
 | `flac.rs` | G.711 and L16 as FLAC frames of verbatim subframes, `dfLa` |
 | `init.rs`, `fragment.rs`, `boxes.rs` | the boxes (the bit reader of the parameter sets and the H.265 profile, tier and level are the core's, `bits.rs` and `h265.rs`) |
 | `reader.rs`, `reader_fragment.rs`, `fuzzing.rs` | tests and fuzz targets only: an independent reader of what was written, and the harnesses of `mp4_reader` and `mp4_writer` |
+| `read/` (`mod.rs`, `init.rs`, `entry.rs`, `scan.rs`, `scan_part.rs`, `summary.rs`, `mvhd.rs`, `input.rs`, `cursor.rs`) | the production reader (F19S2, D156), public: `Init::parse`/`read` (`ftyp`+`moov`, 8 tracks, `mtxi`, each track's sample entry and its core `TrackInfo`), `Scanner` over `ReadAt` (every sample's place, a torn last part dropped, `valid_len`), `summarize` (duration from the parts), `patch_mvhd_duration`; written apart from the writer and from `reader.rs` |
+| `fuzzing_read.rs` | the harness of `mp4_scan`: any bytes into `oxrtc_mp4::read` |
 
 | Track | Sample entry | Codec string |
 |---|---|---|

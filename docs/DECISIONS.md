@@ -9870,3 +9870,45 @@ between two keys or a `${NAME}` value (an editor sees text). `log.<module>` name
 What the references do (from the plan's section 2 measurements of 2026-12-14, not measured again in this step): go2rtc 1.9.15 has one credential for every route, so a viewer can add a stream, read the file and stop the server; MediaMTX 1.21.3 grants `read`, `publish` and `playback` per path and the whole of its API to the one `api` action, a list included (all or nothing). oxrtc's table is MediaMTX's rule with two refinements it can afford: a listing (`/api/streams`, `/api/preload`, `/api/paths`, `/streams`) is filtered to the names the grant may read, so a viewer of `cam1` sees `cam1` only, and a route that makes the server open a source (go2rtc's `GetOrPatch`: `src=` a URL with `name=`) needs `Streams` on the new name as well as `Read`, so a Read-only grant is no longer a way to make the server connect anywhere (the web player's SSRF primitive, F8 review). Choices this table makes: every `/api/v1/*` route, `/api/hooks/*`, `/api/streams.dot`, the log, restart, exit and the ICE servers are `Api`; `/api/config` and `/api/reload` are `Config` (the `api.allow_*` file switches stay caps over any grant, D48); a push (`POST /api/streams?src=&dst=`) needs `Streams` and `Read` on its stream and `GET /api/publish` is a `Streams` listing, because a destination URL is topology; `/api/v1/profile` is `Pprof`; RTSPtoWeb's `delete` and `reload` (GET routes that change the server) need `Streams`.
 
 Not decided here: the 401 or 403 a refusal gets (plan 3.6 rule 2) and how a session ends at its grant's expiry belong to the enforcement, which waits for the contract (F20A1) and the middleware (F20H1). `names.rs` carries the action and protocol names until `oxrtc_core::auth` exists; it is deleted then.
+
+## D156 - Reading a recording: one production reader, independent of the writer, that drops a torn last part instead of failing (F19S2, 2026-12-15)
+
+**Decided.** `oxrtc_mp4::read` is the one reader of fragmented MP4 that recording and playback use: `Init::parse`
+(`ftyp` and `moov`, at most 4 MiB and 8 tracks), `Scanner` over a positional `ReadAt` (a file or a slice) and
+`patch_mvhd_duration`. It is written from ISO/IEC 14496-12 apart from the writer (`boxes.rs`, `init.rs`) and apart
+from the test reader (`reader.rs`), which stays what it was, the oracle the new one is checked against: the three
+share `MAX_TRACKS` and nothing else. `moov/udta/mtxi` is read with S1's `oxrtc_recstore::Mtxi`.
+
+**What the references do (MediaMTX 1.21.3's code read, its files measured; go2rtc 1.9.15's code read).** go2rtc has no reader (it writes fMP4 and never reads
+one back). MediaMTX's `SegmentFMP4ReadHeaderAndDuration` wants `ftyp` first and `moov` right after it, reads
+`mvhd`'s duration in its version-0 field only, and, when that is 0 (a segment whose recorder died), walks every `moof`
+for the largest `tfdt` plus the durations of its `trun`; a file that does not read is an error, and a part cut short
+fails the read of its boxes (not run: the code was read). Its two M-JPEG segments in `crates/recstore/tests/fixtures` declare a Motion JPEG track and hold no picture:
+ffprobe 8.0.1 counts 47 and 31 packets, all of the G.711 track (so no test can read a MediaMTX M-JPEG picture; S4
+writes them itself).
+
+**Why oxrtc's choice is the same or better.** (1) It reads the same files: every segment of the fixtures scans to
+the packets ffprobe lists (stream, position, size, decode time, key flag), and so do oxrtc's own, from real
+encoders. (2) A torn last part (the PC lost power, the copy stopped) does not make the file unreadable: the scan
+ends at the last complete `moof` and `mdat`, says so (`ScanEnd::Torn`) and says where (`valid_len`), so that a
+recorder can cut the file there and a playback server can serve what is whole; MediaMTX's read of such a file is an error. (3) A
+duration from the parts is a track's last end minus its first decode time, the longest track: the same as
+MediaMTX's for its own files (their first `tfdt` is 0) and right for a segment whose clock does not start at 0
+(a run that continues: `mtxi` carries the run's decode time). (4) Both `mvhd` versions are read
+(MediaMTX reads version 0). (5) An entry the reader does not convert (`mp4v`, `ipcm`: S4) is
+`ReadError::UnsupportedEntry` with its four letters from `InitTrack::track_info`, while the file's other tracks
+and every sample stay readable. (6) Nothing a file contains is an error: a part that does not add up (a sample
+outside its `mdat`, a `trun` over 4096 samples, a `moof` over 16 MiB, a `moof` with no `mdat`) ends the scan before
+it with `ScanEnd::Corrupt(reason)`; only a failed read of the source is an `Err`.
+
+**Rules the scanner keeps.** Sync is "not non-sync and not `sample_depends_on` 1", as FFmpeg reads it; a
+version-0 `trun` has unsigned composition offsets, a version-1 signed ones; a run without a data offset follows the
+one before it; a `traf` with no base flag starts at the end of the previous `traf` (the first at the `moof`);
+`tfdt` absent continues the track's clock from the part before. A `free` or `skip` box between a `moof` and its
+`mdat` is stepped over (4 at most); an `mdat` of size 0 runs to the end of the file. A `traf` of a track the init
+does not declare is skipped. Bounds: 4096 boxes a level, a `moof` of 16 MiB, 4096 samples a `trun`, 16384 a part,
+1 << 20 parts a file; a sample's memory is never read (`SampleRef` holds where it is).
+
+Not done: a `mdat` that comes before its `moof` (legal with an explicit base offset; no recorder writes it) is
+skipped, not read; `meta`/`stsd` entries after the first are not read; a QuickTime audio entry of version 2 is read
+only as far as its fields every version has.
