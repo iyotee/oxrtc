@@ -240,7 +240,6 @@ pub(super) static OPTIONS: &[Def] = &[
     def("x265-params", Pairs, Output, false),
     def("vf", VideoFilter, Output, false),
     def("af", AudioFilter, Output, false),
-    def("filter", Kind::VideoFilter, Output, true),
     Def { name: "map", kind: Map, scope: Output, spec: false, repeat: true },
     def("f", Kind::Demuxer, Input, false),
 ];

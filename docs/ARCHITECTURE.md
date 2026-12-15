@@ -2247,6 +2247,18 @@ automatic choice, "temporary disable probe for H265"). The probe is not
 reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
 (FFAPI1) are built on it.
 
+**Inline arguments** (`crates/ffmpeg/src/rawargs/`, `args_inline.rs`, F16 FFRAW1-FFRAW2, D167).
+`Checker::raw(text)` and `Checker::input(text)` split a `#raw=` or `#input=` value with
+`split::quote_split` and return the argument vector or the first thing wrong. `table.rs` is the 82 options (a
+`Kind` each: flag, bounded int or float, size, bitrate, time, rate, word list, name, flag names, codec, map,
+filter chain, pairs, agent, timeout, demuxer; a scope: output, input or both; a stream specifier where FFmpeg
+takes one) and the list of those refused with the reason. `filter.rs` reads `-vf` and `-af` chains filter by
+filter against 25 entries with typed options (positional first, then named) and `pan`; `drawtext` goes to the
+FFHW2 builder. `expr.rs` is the expression grammar of `iw/2` and `trunc(ih/2)*2`; `time.rs` the strict numbers.
+`args_inline.rs` is the plan's side: a template of the file first, a layout (`#raw=` only), then the checker, and
+the `-vf` of an inline `#raw=` is taken out to join the plan's own filters. `fuzz.rs` is the harness of the target
+`ffmpeg_rawargs`.
+
 **The drawtext builder** (`crates/ffmpeg/src/filters/drawtext/`, F16 FFHW2).
 go2rtc pastes a source's `#drawtext=<value>` into the filter graph as
 `drawtext=<value>`; FFmpeg then reads the value as a filter graph, so it can

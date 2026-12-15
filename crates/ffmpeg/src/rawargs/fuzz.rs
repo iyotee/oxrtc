@@ -4,7 +4,7 @@
 //! of options of the table with values of their kinds, none of them a path or
 //! a second input, and reading the vector again gives the same vector.
 
-use super::{Checker, INPUT, MAX_TOKENS, table};
+use super::{Checker, INPUT, MAX_TOKENS, join, table};
 use crate::filters::drawtext::FontSet;
 
 /// The checker of the harness: fonts under the temporary directory (they need
@@ -17,24 +17,6 @@ fn checker(with_fonts: bool) -> Checker {
     } else {
         checker
     }
-}
-
-/// Tokens as a text that [`crate::split::quote_split`] reads back as them.
-pub(super) fn join(tokens: &[String]) -> Option<String> {
-    let mut parts = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        let plain = !token.is_empty() && !token.starts_with(['"', '\'']) && !token.contains([' ', '\t', '\r', '\n']);
-        if plain {
-            parts.push(token.clone());
-        } else if !token.contains('"') && !token.is_empty() {
-            parts.push(format!("\"{token}\""));
-        } else if !token.contains('\'') && !token.is_empty() {
-            parts.push(format!("'{token}'"));
-        } else {
-            return None;
-        }
-    }
-    Some(parts.join(" "))
 }
 
 /// Whether a value is a path as FFmpeg would open it.

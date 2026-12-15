@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod args_inline;
 mod confine;
 #[cfg(windows)]
 mod console;
@@ -44,7 +45,6 @@ mod play_process;
 mod play_url;
 mod process;
 mod raw;
-#[allow(dead_code)] // read by the plan from FFRAW2 on; the fuzz target reads it now
 mod rawargs;
 mod relay;
 mod spawner;

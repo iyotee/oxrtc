@@ -10126,3 +10126,47 @@ of the three that can be found.
 have; against an ONVIF device's own firmware it is stricter on amplification (a camera answers every Probe it
 hears, from any source). Not done in this decision, left to the wiring step: the configuration keys
 (`onvif.discovery.*`) and `SetDiscoveryMode`, which need `OVC1`'s identity and `OVC3`'s listener.
+
+## D167 - Inline `#raw=` and `#input=` arguments are read against a table, never run as written (F16 FFRAW1-FFRAW2, 2026-12-15)
+
+**The question.** go2rtc splits what follows `#raw=` or `#input=` by shell rules and runs it
+(`configTemplate` in `internal/ffmpeg/ffmpeg.go`, `pkg/shell.QuoteSplit`): `ffmpeg:cam#raw=-vf transpose=1`,
+`#raw=-ss 00:00:20` (its issue 509) and `#input=-timeout {timeout} -i {input}` are its README's lines, and
+`#raw=-y out.mp4` or `-vf movie=file` run too. oxrtc took template names only (D6), so the README's lines failed
+with "no template named". MediaMTX has nothing of its own: its operator writes the whole command (`runOnInit`).
+
+**Measured on go2rtc 1.9.15 and FFmpeg 8.0.1.** Through the configuration file, `ffmpeg:virtual?video=testsrc&size=320x240#video=h264#raw=-metadata title=x -t 1`
+runs as `... -i testsrc=size=320x240 -metadata title=x -t 1 -c:v libx264 ...` (its `[exec] run` line, trace level) and
+`frame.jpeg` answers 200: every token is the operator's own. Through `PUT /api/streams`, the same line is refused `400`
+`streams: source with spaces may be insecure` (`internal/streams/handlers.go` `Validate`: any whitespace in a source),
+so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by the file.
+
+**Decision.**
+
+1. A `#raw=` or `#input=` value is, in this order: a template of the file (free text, the operator wrote it, D6);
+   for `#raw=` a built-in Home Assistant layout (D67); otherwise inline arguments, split as go2rtc splits them
+   (`split::quote_split`) and read by `crates/ffmpeg/src/rawargs` against a table of 82 options with a type each
+   (flags, bounded numbers, `WxH`, bitrates, `[HH:]MM:SS[.ms]` times, frame rates, word lists, codec names, `-map 0:v:N`
+   or `0:a:N`, `-x265-params` pairs, `-user_agent`, `-timeout {timeout}`, `-f` from decklink, v4l2, alsa, dshow,
+   avfoundation, gdigrab, x11grab) and 25 allow-listed filters plus `pan`, `drawtext` only through the FFHW2 builder.
+   A bare word that is no template says "no template named" as before.
+2. Refused for good, the reason in the sentence: every `-i` but the input template's own `-i {input}` (last, once),
+   `-filter_complex`, `-lavfi`, `-filter_script`, `-y`, `-n`, `-protocol_whitelist`, `-headers`, `-metadata`, `-attach`,
+   `-dump_attachment`, the hardware flags (they belong to `#hardware=`), `-f` in `#raw=` (the output is oxrtc's), `-f lavfi`
+   in `#input=` (FFIN5's), every filter that reads a file or opens a connection (movie, amovie, subtitles, ass, sendcmd,
+   lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
+   `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
+   as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
+   two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
+4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
+   filters, the output. A source with `#raw=-ss 00:00:20` gives go2rtc's vector (its issue 509 test).
+5. The inline form is accepted over `PUT /api/streams` too (go2rtc refuses it there), because what it accepts is
+   harmless by table and not by the absence of a space.
+
+**Why this is the same or better.** Every harmless line go2rtc's README, templates and tests write (50 for `#raw=`, 14
+for `#input=`) is accepted and gives its argument vector; what go2rtc would run and could harm (a file written or
+read, a second input, a graph that opens a connection) is refused with the token named; MediaMTX offers nothing here.
+The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
+(FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
+`#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
