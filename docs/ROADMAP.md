@@ -438,7 +438,7 @@ The 15 lost rows and 6 ties-behind of the session of 2026-11-17 (PARITY.md, "The
   - [ ] F22LD3 Validate, print, strict. WHAT: oxrtc --validate-conf (SOURCE...)
   - [ ] F22LD4 Encrypted configuration, MediaMTX's format. WHAT: OXRTC_CONFKEY set => every FILE source is base64(24-byte nonce || NaCl crypto_secretbox XSalsa20-Poly1305 of the YAML), key = the …
   - [ ] F22LD5 Service integration: systemd notify, --reload, --healthcheck, unit file
-  - [ ] F22KY1 The key registry held to the parser both ways; YAML 1.1 booleans; did-you-mean
+  - [ ] F22KY1 The key registry held to the parser both ways; YAML 1.1 booleans; did-you-mean (PARTLY, 2026-12-15, D151: `config/keys/` registry of 134 rows + `NOT_READ` rows, `tests/registry.rs` probe both ways with valid and refused samples, the page held to it; NOT DONE: `config::boolean` YAML 1.1 words, did-you-mean in warnings, the warning from `NOT_READ` rows, the secret mark feeding `secrets`)
   - [ ] F22KY2 JSON Schema generated from the registry, served, committed, checked with a real editor
   - [ ] F22KY3 Environment overrides OXRTC_<SECTION>_<KEY>. WHAT: config/overrides.rs: for each OXRTC_* variable
   - [ ] F22KY4 The web configuration editor. WHAT: crates/api/src/web/config.js (today a textarea + POST /api/config?check): (1) ?check answers JSON on Accept: application/json {ok, …
