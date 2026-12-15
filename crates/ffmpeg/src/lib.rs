@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod args_inline;
 mod confine;
 #[cfg(windows)]
 mod console;
@@ -44,6 +45,7 @@ mod play_process;
 mod play_url;
 mod process;
 mod raw;
+mod rawargs;
 mod relay;
 mod spawner;
 pub mod split;

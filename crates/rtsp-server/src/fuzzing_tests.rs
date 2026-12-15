@@ -180,7 +180,7 @@ fn harnesses_accept_their_own_valid_inputs() {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 8] = [
+    let harnesses: [(&str, Harness); 9] = [
         ("rtsp_request", rtsp_stream_bytes),
         ("sdp_announce", sdp_announce),
         ("sdp_describe", |data| sdp_roundtrip(&tracks_from_bytes(data))),
@@ -189,6 +189,7 @@ fn fuzz_seeds_replay() {
         ("jpeg_frame", jpeg_frame),
         ("authorization", authorization),
         ("transport_header", transport_header),
+        ("udp_datagram", udp_datagram),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {
@@ -466,5 +467,58 @@ proptest! {
     ) {
         let text: Vec<String> = offers.iter().map(|(spec, params)| format!("{spec};{}", params.join(";"))).collect();
         prop_assert_eq!(transport_header(text.join(",").as_bytes()), Ok(()));
+    }
+}
+
+/// An RTCP packet of `kind` from `reporter`, with `blocks` report blocks about
+/// `source`, or a goodbye of `source`.
+fn rtcp_packet(kind: u8, reporter: u32, source: u32, blocks: u8) -> Vec<u8> {
+    let mut packet = match kind {
+        203 => vec![0x81, 203, 0, 1],
+        200 => vec![0x80 | blocks, 200, 0, 6 + 6 * u16::from(blocks) as u8],
+        _ => vec![0x80 | blocks, 201, 0, 1 + 6 * u16::from(blocks) as u8],
+    };
+    if kind == 200 {
+        packet.extend_from_slice(&reporter.to_be_bytes());
+        packet.extend_from_slice(&[0; 20]);
+    } else if kind == 201 {
+        packet.extend_from_slice(&reporter.to_be_bytes());
+    }
+    if kind == 203 {
+        packet.extend_from_slice(&source.to_be_bytes());
+        return packet;
+    }
+    for _ in 0..blocks {
+        packet.extend_from_slice(&source.to_be_bytes());
+        packet.extend_from_slice(&[0; 20]);
+    }
+    packet
+}
+
+proptest! {
+    /// Random bytes as a datagram of the RTCP port.
+    #[test]
+    fn udp_datagram_random_bytes(data in prop::collection::vec(any::<u8>(), 0..1600)) {
+        prop_assert_eq!(udp_datagram(&data), Ok(()));
+    }
+
+    /// Compounds of the packets a client sends, about our stream or another,
+    /// from one reporter or two, and cut anywhere.
+    #[test]
+    fn udp_datagram_plausible_compounds(
+        parts in prop::collection::vec(
+            (
+                prop::sample::select(vec![200u8, 201, 203, 202, 205]),
+                prop::sample::select(vec![7u32, 8]),
+                prop::sample::select(vec![0xA1B2_C3D4u32, 1]),
+                0u8..4,
+            ),
+            0..10,
+        ),
+        cut in 0usize..400,
+    ) {
+        let mut data: Vec<u8> = parts.iter().flat_map(|&(k, r, s, b)| rtcp_packet(k, r, s, b)).collect();
+        data.truncate(cut.max(data.len().min(8)));
+        prop_assert_eq!(udp_datagram(&data), Ok(()));
     }
 }

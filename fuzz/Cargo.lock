@@ -1768,6 +1768,7 @@ dependencies = [
  "oxrtc-flv",
  "oxrtc-hass",
  "oxrtc-hls-media",
+ "oxrtc-hls-playlist",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-metrics",
@@ -1808,6 +1809,14 @@ name = "oxrtc-hls-media"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-hls-playlist"
+version = "0.3.0"
+dependencies = [
  "oxrtc-core",
  "thiserror 2.0.21",
 ]
@@ -1992,6 +2001,7 @@ dependencies = [
  "oxrtc-net",
  "rtsp-types",
  "sdp-types",
+ "socket2 0.6.5",
  "subtle",
  "thiserror 2.0.21",
  "tokio",

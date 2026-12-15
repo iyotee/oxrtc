@@ -46,7 +46,7 @@ pub const MIN_PKT_SIZE: usize = 188;
 /// The largest: an Ethernet frame less its IP, UDP and RTP headers.
 pub const MAX_PKT_SIZE: usize = 1460;
 
-const RTP_HEADER: usize = 12;
+pub(crate) const RTP_HEADER: usize = 12;
 /// Seconds between 1900 (NTP) and 1970 (Unix).
 const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
 

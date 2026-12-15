@@ -6,18 +6,13 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::tools::{copied_frames, encode, ffmpeg, run, skip, try_copied_frames};
+use common::reference::{DEFAULT_GO2RTC, DEFAULT_MEDIAMTX, Reference, binary, free_port};
+use common::tools::{copied_frames, encode, ffmpeg, run, try_copied_frames};
 use common::{Clip, Factory, config, hub, start};
 use oxrtc_core::{Codec, Hub};
-use tokio::process::{Child, Command};
-
-const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
-const DEFAULT_MEDIAMTX: &str = "K:/LABS/CascadeProjects/bench-bin/mediamtx-v1.21.3/mediamtx.exe";
 
 /// What a three-second copy through a relay must hold: 75 pictures of the 25
 /// fps clip, less at most its one second between keyframes, which FFmpeg
@@ -34,68 +29,6 @@ async fn clip_hub() -> Option<Arc<Hub>> {
     let hub = hub(factory);
     hub.upsert("cam", &["clip:cam"]).unwrap();
     Some(hub)
-}
-
-/// A TCP port that was free a moment ago.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-}
-
-fn binary(var: &str, default: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var(var).unwrap_or_else(|_| default.to_owned()));
-    if path.is_file() {
-        Some(path)
-    } else {
-        skip(&format!("{} not found (set {var})", path.display()));
-        None
-    }
-}
-
-/// A reference server running on a configuration of the test's, killed when dropped.
-struct Reference {
-    child: Child,
-    _dir: tempfile::TempDir,
-    rtsp_port: u16,
-}
-
-impl Reference {
-    async fn start(
-        program: &Path,
-        args: impl FnOnce(&Path) -> Vec<String>,
-        name: &str,
-        text: &str,
-        rtsp_port: u16,
-    ) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join(name);
-        std::fs::write(&config, text).unwrap();
-        let child = Command::new(program)
-            .args(args(&config))
-            .current_dir(dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let me = Self { child, _dir: dir, rtsp_port };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        while tokio::net::TcpStream::connect(("127.0.0.1", rtsp_port)).await.is_err() {
-            assert!(tokio::time::Instant::now() < deadline, "the reference did not listen on {rtsp_port}");
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        me
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("rtsp://127.0.0.1:{}/{path}", self.rtsp_port)
-    }
-}
-
-impl Drop for Reference {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

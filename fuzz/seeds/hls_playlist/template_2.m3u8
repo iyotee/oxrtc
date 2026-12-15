@@ -1,0 +1,7 @@
+#EXTM3U
+#EXT-X-DEFINE:NAME="base",VALUE="https://cdn.example/x"
+#EXTINF:2,
+{$base}/1.ts
+#EXT-X-GAP
+#EXTINF:2,
+{$base}/2.ts

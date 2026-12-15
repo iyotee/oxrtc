@@ -174,12 +174,16 @@ impl Conn {
             } else {
                 self.shared.config.session_timeout
             };
-            let idle = last_activity.checked_add(idle_for);
+            let idle = self.heard(last_activity).checked_add(idle_for);
             let slow = message_since.and_then(|since| since.checked_add(self.shared.config.request_timeout));
             let (deadline, session_end) = match &self.state {
                 State::Idle => (None, None),
                 State::Reader(reader) => (reader.deadline(), None),
                 State::Recorder(recorder) => (recorder.deadline(), Some(recorder.session_token())),
+            };
+            let goodbye = match &self.state {
+                State::Reader(reader) => reader.udp_goodbye(),
+                _ => None,
             };
             let evicted = match &self.state {
                 State::Reader(reader) => Some(reader.eviction()),
@@ -193,8 +197,15 @@ impl Conn {
                 () = writer_done.cancelled() => return "write failed",
                 () = let_go(silent) => return "let go for a newcomer",
                 () = ended(evicted) => return "reader let go for a newcomer",
+                () = ended(goodbye) => return "client said goodbye over RTCP",
                 () = ended(session_end) => return "publication ended",
-                () = sleep_until(idle) => return "session timeout",
+                () = sleep_until(idle) => {
+                    // A UDP reader's report may have come while this slept.
+                    if self.heard(last_activity).checked_add(idle_for).is_some_and(|at| at > Instant::now()) {
+                        continue;
+                    }
+                    return "session timeout";
+                }
                 () = sleep_until(slow) => {
                     let _ = self.outbox.send(bare(StatusCode::RequestTimeout), RESPONSE_WAIT).await;
                     return "request too slow";
@@ -220,6 +231,16 @@ impl Conn {
                     }
                 }
             }
+        }
+    }
+
+    /// When the peer was last heard: its last bytes on the connection, or,
+    /// for a reader over UDP, its last receiver report (MediaMTX keeps a
+    /// session alive by either).
+    fn heard(&self, last_activity: Instant) -> Instant {
+        match &self.state {
+            State::Reader(reader) => reader.last_udp_report().map_or(last_activity, |at| at.max(last_activity)),
+            _ => last_activity,
         }
     }
 
@@ -318,7 +339,7 @@ impl Conn {
                 }
             }
             Method::Setup => match &mut self.state {
-                State::Reader(reader) => reader.setup(request, &session, &self.shared.config.transports),
+                State::Reader(reader) => reader.setup(request, &session, &self.shared, self.peer.addr.ip()),
                 State::Recorder(recorder) => recorder.setup(request, &session, &self.shared.config.transports),
                 State::Idle => reply(request, StatusCode::MethodNotValidInThisState).build(Vec::new()),
             },

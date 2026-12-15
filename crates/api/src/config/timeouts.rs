@@ -85,6 +85,12 @@ pub(super) fn rtsp_key(rtsp: &mut RtspSection, key: &str, value: &Value, path: &
         "setup_play_timeout_seconds" => {
             rtsp.setup_play_timeout_seconds = ranged(value, path, 1, MAX_RTSP_TIMEOUT_SECONDS)?;
         }
+        "udp_max_payload" => {
+            rtsp.udp_max_payload = ranged(value, path, MIN_UDP_MAX_PAYLOAD, MAX_UDP_MAX_PAYLOAD)?;
+        }
+        "udp_buffer_kib" => {
+            rtsp.udp_buffer_kib = ranged(value, path, 0, MAX_UDP_BUFFER_KIB)?;
+        }
         "pkt_size" => {
             rtsp.pkt_size = ranged(value, path, MIN_PKT_SIZE, MAX_PKT_SIZE)?;
         }
@@ -96,6 +102,14 @@ pub(super) fn rtsp_key(rtsp: &mut RtspSection, key: &str, value: &Value, path: &
 /// The RTP payload bounds of `rtsp.pkt_size`: the RTSP server's own (held
 /// together by the binary's tests).
 pub const MIN_PKT_SIZE: usize = 188;
+/// The bounds of `rtsp.udp_max_payload` (the largest datagram sent over UDP:
+/// 1500 less the IP and UDP headers) and of `rtsp.udp_buffer_kib`, also held
+/// to the RTSP server's by the binary's tests.
+pub const MIN_UDP_MAX_PAYLOAD: usize = 200;
+/// The largest `rtsp.udp_max_payload`.
+pub const MAX_UDP_MAX_PAYLOAD: usize = 1472;
+/// The largest `rtsp.udp_buffer_kib`.
+pub const MAX_UDP_BUFFER_KIB: usize = 16 * 1024;
 /// The largest `rtsp.pkt_size`.
 pub const MAX_PKT_SIZE: usize = 1460;
 

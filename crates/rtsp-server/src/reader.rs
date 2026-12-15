@@ -1,13 +1,12 @@
 //! A reading session: `DESCRIBE` subscribes, `SETUP` chooses the tracks,
 //! `PLAY` starts sending.
 
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
-use bytes::BytesMut;
 use oxrtc_core::{
-    ConsumerClass, ConsumerTag, Event, Frame, MediaKind, SubEnd, SubscribeError, Subscription, TrackInfo, Want,
+    CancellationToken, ConsumerClass, ConsumerTag, Event, MediaKind, SubEnd, SubscribeError, Subscription, TrackInfo,
+    Want,
 };
 use rtsp_types::StatusCode;
 use rtsp_types::headers::{CONTENT_BASE, CONTENT_TYPE, RANGE, RTP_INFO, SESSION, TRANSPORT, USER_AGENT};
@@ -15,105 +14,18 @@ use tokio::time::Instant;
 
 use crate::Shared;
 use crate::conn::{Reply, Req, target};
+use crate::egress::Egress;
 use crate::outbox::Outbox;
 use crate::pace::{pace_wait, pace_within, reads_for_a_transcode};
 use crate::packetize::{Packetizer, payload_type};
 use crate::publish::PUBLISH_PREFIX;
 use crate::sdp::describe;
 use crate::transport::{self, LowerTransport, Role};
+use crate::udp_leg::UdpLeg;
 use crate::wire::reply;
 
 /// Longest wait for a stream's tracks on `DESCRIBE`.
 pub(crate) const DESCRIBE_WAIT: Duration = Duration::from_secs(29);
-/// Interval between RTCP sender reports.
-const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-
-/// The sending side of a reader: packetizers and the drop policy.
-#[derive(Debug)]
-pub(crate) struct Egress {
-    tracks: Arc<[TrackInfo]>,
-    packetizers: Vec<Option<Packetizer>>,
-    waiting_key: bool,
-    dropped: u64,
-    next_report: Instant,
-    /// Largest RTP payload its packetizers make (`rtsp.pkt_size`).
-    max_payload: usize,
-}
-
-impl Egress {
-    pub(crate) fn new(tracks: Arc<[TrackInfo]>) -> Self {
-        let packetizers = tracks.iter().map(|_| None).collect();
-        Self {
-            tracks,
-            packetizers,
-            waiting_key: false,
-            dropped: 0,
-            next_report: Instant::now() + REPORT_INTERVAL,
-            max_payload: crate::packetize::MAX_PAYLOAD,
-        }
-    }
-
-    /// The same with RTP payloads of at most `bytes`.
-    pub(crate) fn with_max_payload(mut self, bytes: usize) -> Self {
-        self.max_payload = bytes;
-        self
-    }
-
-    /// Frames dropped because the reader was too slow.
-    pub(crate) fn dropped(&self) -> u64 {
-        self.dropped
-    }
-
-    /// Packetizes `frame` of `track` and offers it to the queue. When the queue
-    /// is full the frame is dropped and video waits for the next keyframe.
-    pub(crate) fn send(&mut self, track: usize, frame: &Frame, outbox: &Outbox) {
-        let Some(info) = self.tracks.get(track) else { return };
-        if self.packetizers.get(track).is_none_or(Option::is_none) {
-            return;
-        }
-        let video = info.kind == MediaKind::Video;
-        if video && self.waiting_key && !frame.keyframe {
-            self.dropped += 1;
-            return;
-        }
-        let mut out = BytesMut::with_capacity(frame.data.len() + 128);
-        let now = Instant::now();
-        let report_due = now >= self.next_report;
-        if report_due {
-            self.next_report = now + REPORT_INTERVAL;
-            let wall = SystemTime::now();
-            for packetizer in self.packetizers.iter().flatten() {
-                packetizer.sender_report(wall, &mut out);
-            }
-        }
-        let mut first = false;
-        if let Some(Some(packetizer)) = self.packetizers.get_mut(track) {
-            first = !packetizer.started();
-            packetizer.packetize(frame, &info.params, &mut out);
-        }
-        if out.is_empty() {
-            return;
-        }
-        if outbox.try_media(out.freeze()) {
-            if video && frame.keyframe {
-                self.waiting_key = false;
-            }
-        } else {
-            self.dropped += 1;
-            self.waiting_key = true;
-            // The reports went with the frame: the track's first one is what
-            // dates its packets for the reader (FFmpeg dates a track without
-            // one by its own first packet, then moves it when one comes), so
-            // it goes again with the next frame, as a due periodic one does.
-            if first && let Some(Some(packetizer)) = self.packetizers.get_mut(track) {
-                packetizer.unsent_first();
-            }
-            if report_due {
-                self.next_report = now;
-            }
-        }
-    }
-}
 
 /// A reading session.
 pub(crate) struct Reader {
@@ -122,6 +34,11 @@ pub(crate) struct Reader {
     egress: Egress,
     playing: bool,
     deadline: Option<Instant>,
+    /// Whether the tracks travel over UDP (`Some(true)`) or interleaved in the
+    /// connection; none until the first `SETUP`.
+    over_udp: Option<bool>,
+    /// The UDP half, from the first `SETUP` that chose it.
+    udp: Option<UdpLeg>,
 }
 
 impl Drop for Reader {
@@ -214,7 +131,7 @@ impl Reader {
             .build(sdp);
         let deadline = Instant::now().checked_add(shared.config.setup_play_timeout);
         let egress = Egress::new(tracks).with_max_payload(shared.config.max_payload);
-        Ok((Self { sub, base, egress, playing: false, deadline }, response))
+        Ok((Self { sub, base, egress, playing: false, deadline, over_udp: None, udp: None }, response))
     }
 
     /// When the session is dropped for not reaching `PLAY`.
@@ -228,6 +145,16 @@ impl Reader {
         self.sub.eviction()
     }
 
+    /// When this session's client last reported over UDP, if it did.
+    pub(crate) fn last_udp_report(&self) -> Option<Instant> {
+        self.udp.as_ref().and_then(UdpLeg::last_report).map(Instant::from_std)
+    }
+
+    /// Cancelled when the client says goodbye over RTCP.
+    pub(crate) fn udp_goodbye(&self) -> Option<CancellationToken> {
+        self.udp.as_ref().map(UdpLeg::goodbye)
+    }
+
     pub(crate) fn playing(&self) -> bool {
         self.playing
     }
@@ -236,7 +163,7 @@ impl Reader {
         self.sub.recv().await
     }
 
-    pub(crate) fn setup(&mut self, request: &Req, session: &str, allowed: &[LowerTransport]) -> Reply {
+    pub(crate) fn setup(&mut self, request: &Req, session: &str, shared: &Shared, ip: IpAddr) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
         let offers = match transport::offers(request) {
             Ok(Some(offers)) => offers,
@@ -246,9 +173,18 @@ impl Reader {
                 return fail(StatusCode::BadRequest);
             }
         };
-        let Some(offer) = transport::choose(&offers, allowed, Role::Reader) else {
+        // UDP runs when its sockets are bound and this client can be sent to.
+        let mux = shared.udp.as_ref().filter(|mux| mux.serves(ip));
+        let running: &[LowerTransport] =
+            if mux.is_some() { &[LowerTransport::Tcp, LowerTransport::Udp] } else { &[LowerTransport::Tcp] };
+        let Some(offer) = transport::choose_among(&offers, &shared.config.transports, running, Role::Reader) else {
             return fail(StatusCode::UnsupportedTransport);
         };
+        let over_udp = offer.lower == Some(LowerTransport::Udp);
+        // A session's tracks travel the same way (gortsplib refuses a mix).
+        if self.over_udp.is_some_and(|first| first != over_udp) {
+            return fail(StatusCode::BadRequest);
+        }
         let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
         let index = match track_of(&uri) {
             Some(index) => index,
@@ -268,13 +204,34 @@ impl Reader {
         // Two tracks on one channel could not be told apart by the client.
         let taken: Vec<(u8, u8)> =
             self.egress.packetizers.iter().flatten().map(|p| (p.channel(), p.rtcp_channel())).collect();
-        let Some(channels) = transport::assign_channels(offer.channels, &taken) else {
+        // Over UDP the channels are only the packetizers' own names for
+        // the two sockets: the client's `interleaved` is not asked for.
+        let asked = if over_udp { None } else { offer.channels };
+        let Some(channels) = transport::assign_channels(asked, &taken) else {
             return fail(StatusCode::BadRequest);
         };
+        let mut max_payload = self.egress.max_payload;
+        if let (true, Some(mux)) = (over_udp, mux) {
+            max_payload = max_payload.min(mux.max_datagram().saturating_sub(crate::packetize::RTP_HEADER));
+        }
         let packetizer = Packetizer::new(track, payload_type(index, track), channels.0)
             .with_rtcp_channel(channels.1)
-            .with_max_payload(self.egress.max_payload);
-        let header = transport::tcp_answer(channels, Some(packetizer.ssrc()), Role::Reader);
+            .with_max_payload(max_payload);
+        let header = match (over_udp, mux, offer.client_ports) {
+            (true, Some(mux), Some(client_ports)) => {
+                let leg = self.udp.get_or_insert_with(|| UdpLeg::new(mux.clone()));
+                // The datagrams go to the address of this connection, whatever
+                // a `destination=` says: the offer's address is never read.
+                if let Err(status) = leg.setup(ip, client_ports, &packetizer, channels) {
+                    return fail(status);
+                }
+                transport::udp_answer(client_ports, mux.ports(), packetizer.ssrc())
+            }
+            // UDP without ports to send to is no offer.
+            (true, _, _) => return fail(StatusCode::BadRequest),
+            (false, _, _) => transport::tcp_answer(channels, Some(packetizer.ssrc()), Role::Reader),
+        };
+        self.over_udp = Some(over_udp);
         if let Some(slot) = self.egress.packetizers.get_mut(index) {
             *slot = Some(packetizer);
         }
@@ -295,6 +252,9 @@ impl Reader {
             })
             .collect();
         self.playing = true;
+        if let Some(leg) = &mut self.udp {
+            leg.start();
+        }
         self.deadline = None;
         reply(request, StatusCode::Ok)
             .header(SESSION, session)
@@ -306,7 +266,10 @@ impl Reader {
     /// Handles one subscription event. An error ends the connection.
     pub(crate) fn on_event(&mut self, event: Result<Event, SubEnd>, outbox: &Outbox) -> Result<(), &'static str> {
         match event {
-            Ok(Event::Frame { track, frame }) => self.egress.send(track, &frame, outbox),
+            Ok(Event::Frame { track, frame }) => {
+                let out = self.udp.as_ref().and_then(UdpLeg::outbox).unwrap_or(outbox);
+                self.egress.send(track, &frame, out);
+            }
             Ok(Event::Tracks(tracks)) => {
                 // Same media, codecs, clock rates and channels: the
                 // description still holds (new parameter sets are inserted in
@@ -330,11 +293,7 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use bytes::Bytes;
-    use oxrtc_core::{Codec, CodecParams};
-
     use super::*;
-    use crate::outbox::outbox;
 
     #[test]
     fn track_numbers_from_setup_urls() {
@@ -343,95 +302,5 @@ mod tests {
         assert_eq!(track_of("rtsp://h/trackID=1/x"), Some(1));
         assert_eq!(track_of("rtsp://h/cam"), None);
         assert_eq!(track_of("rtsp://h/cam/trackID=99999999999"), Some(999));
-    }
-
-    fn egress() -> Egress {
-        let tracks: Arc<[TrackInfo]> =
-            vec![TrackInfo::video(Codec::H264), TrackInfo::audio(Codec::Pcma, 8000, 1)].into();
-        let mut egress = Egress::new(tracks.clone());
-        egress.packetizers =
-            tracks.iter().enumerate().map(|(i, t)| Some(Packetizer::new(t, 96, 2 * i as u8))).collect();
-        egress
-    }
-
-    fn video(key: bool) -> Frame {
-        Frame::new(0, 0, key, Bytes::from_static(&[0, 0, 0, 3, 0x65, 1, 2]))
-    }
-
-    #[test]
-    fn a_full_queue_drops_until_the_next_keyframe() {
-        let (out, _inbox) = outbox(3, usize::MAX);
-        let mut e = egress();
-        for _ in 0..3 {
-            e.send(0, &video(false), &out);
-        }
-        assert_eq!(e.dropped(), 0);
-        // Queue full: dropped, and now waiting for a keyframe.
-        e.send(0, &video(false), &out);
-        assert_eq!(e.dropped(), 1);
-        drop(_inbox);
-        let (out, _inbox) = outbox(16, usize::MAX);
-        e.send(0, &video(false), &out);
-        assert_eq!(e.dropped(), 2, "delta frames dropped while waiting");
-        e.send(1, &Frame::new(1, 0, true, Bytes::from_static(&[0xd5; 160])), &out);
-        assert_eq!(e.dropped(), 2, "audio keeps flowing");
-        e.send(0, &video(true), &out);
-        e.send(0, &video(false), &out);
-        assert_eq!(e.dropped(), 2, "resumed at the keyframe");
-    }
-
-    /// Whether an interleaved item is a sender report on `channel`.
-    fn is_report(item: &[u8], channel: u8) -> bool {
-        item.get(1) == Some(&channel) && item.get(5) == Some(&200)
-    }
-
-    #[test]
-    fn a_tracks_first_report_is_sent_again_when_its_frame_was_dropped() {
-        // The queue is full of the cached GOP when the sound's first frame
-        // comes: that frame and the report before it are dropped.
-        let (out, _full) = outbox(1, usize::MAX);
-        let mut e = egress();
-        let sound = Frame::new(1, 0, true, Bytes::from_static(&[0xd5; 160]));
-        e.send(0, &video(true), &out);
-        e.send(1, &sound, &out);
-        assert_eq!(e.dropped(), 1);
-        // Room again: the next sound frame is the first the reader gets, and
-        // it must come after its report, not 5 s later.
-        let (out, mut inbox) = outbox(16, usize::MAX);
-        e.send(1, &sound, &out);
-        let item = inbox.try_recv_for_test().unwrap();
-        assert!(is_report(&item, 3), "the sound's first packet went out without a sender report");
-    }
-
-    #[test]
-    fn periodic_reports_dropped_with_a_frame_are_sent_with_the_next_one() {
-        let (out, mut inbox) = outbox(16, usize::MAX);
-        let mut e = egress();
-        e.send(0, &video(true), &out);
-        while inbox.try_recv_for_test().is_some() {}
-        // A report is due, and the frame that would carry it is dropped.
-        e.next_report = Instant::now();
-        let (full, _full) = outbox(1, usize::MAX);
-        assert!(full.try_media(Bytes::from_static(b"queued")));
-        e.send(0, &video(false), &full);
-        assert_eq!(e.dropped(), 1);
-        e.send(0, &video(true), &out);
-        let item = inbox.try_recv_for_test().unwrap();
-        assert!(is_report(&item, 1), "the report waited another interval");
-    }
-
-    #[test]
-    fn tracks_not_set_up_are_not_sent() {
-        let (out, mut inbox) = outbox(16, usize::MAX);
-        let tracks: Arc<[TrackInfo]> = vec![TrackInfo::video(Codec::H264).with_params(CodecParams::None)].into();
-        let mut e = Egress::new(tracks);
-        e.send(0, &video(true), &out);
-        e.send(5, &video(true), &out);
-        drop(out);
-        assert!(inbox_is_empty(&mut inbox));
-    }
-
-    fn inbox_is_empty(inbox: &mut crate::outbox::Inbox) -> bool {
-        inbox.try_recv_for_test().is_none()
     }
 }
