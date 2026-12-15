@@ -623,3 +623,10 @@ path = "fuzz_targets/rtsp_udp_client.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "onvif_response"
+path = "fuzz_targets/onvif_response.rs"
+test = false
+doc = false
+bench = false

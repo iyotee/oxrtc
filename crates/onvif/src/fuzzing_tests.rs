@@ -70,3 +70,46 @@ proptest! {
         prop_assert!(roundtrip(&local, &text).is_ok());
     }
 }
+
+/// `doc` with the pick byte the harness reads first.
+fn picked(pick: u8, doc: &[u8]) -> Vec<u8> {
+    let mut v = vec![pick];
+    v.extend_from_slice(doc);
+    v
+}
+
+#[test]
+fn onvif_response_on_garbage_and_on_real_answers_never_panics() {
+    assert!(onvif_response(&[]).is_ok());
+    assert!(onvif_response(b"\x05junk").is_ok());
+    let uri = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:t="http://www.onvif.org/ver10/media/wsdl"><s:Body><t:GetStreamUriResponse><t:MediaUri><Uri> rtsp://u:p@h:554/a?b=1&amp;amp;c=2 </Uri></t:MediaUri></t:GetStreamUriResponse></s:Body></s:Envelope>"#;
+    assert!(onvif_response(&picked(0x20, uri)).is_ok());
+}
+
+#[test]
+fn a_hundred_profiles_are_cut_and_the_harness_accepts_the_cut() {
+    let one = |i: usize| format!(r#"<Profiles token="p{i}"><Name>n</Name></Profiles>"#);
+    let body: String = (0..100).map(one).collect();
+    let doc = format!(
+        r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><GetProfilesResponse>{body}</GetProfilesResponse></s:Body></s:Envelope>"#
+    );
+    assert!(onvif_response(&picked(0x20, doc.as_bytes())).is_ok());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn any_bytes_as_a_typed_answer_never_panic(data in proptest::collection::vec(any::<u8>(), 0..2048)) {
+        prop_assert!(onvif_response(&data).is_ok());
+    }
+
+    #[test]
+    fn any_text_in_an_answer_element_never_panics(tag in "[A-Za-z]{1,16}", text in "\\PC{0,200}") {
+        let esc = crate::writer::escape_text(&text);
+        let doc = format!(
+            r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><{tag}><Uri>{esc}</Uri><Profiles token="{esc}"/></{tag}></s:Body></s:Envelope>"#
+        );
+        prop_assert!(onvif_response(&picked(8, doc.as_bytes())).is_ok());
+    }
+}
