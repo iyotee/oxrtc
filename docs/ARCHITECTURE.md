@@ -2383,6 +2383,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
+  sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
+  `table.rs` tells a session by the address of its connection and its
+  `client_port` pair and believes a report only about the SSRC the server
+  chose, `rtcp.rs` reads reports and goodbyes, `send.rs` is the paced,
+  never-waiting sender fed by the reader's own bounded queue; `udp_leg.rs`
+  is a session's half of it and `egress.rs` the packetizers and drop
+  policy both transports share.
 - **`apps/oxrtc`** loads both certificates before it binds anything (a bad
   one stops the start naming its key), binds the listeners, and serves the API
   once per listener it has (plain, HTTPS, Unix), all with the same router and

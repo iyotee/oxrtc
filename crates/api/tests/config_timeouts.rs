@@ -79,6 +79,8 @@ fn every_key_is_held_at_its_limits() {
         ("rtsp.session_timeout_seconds", 1, config::MAX_RTSP_TIMEOUT_SECONDS),
         ("rtsp.setup_play_timeout_seconds", 1, config::MAX_RTSP_TIMEOUT_SECONDS),
         ("rtsp.pkt_size", config::MIN_PKT_SIZE, config::MAX_PKT_SIZE),
+        ("rtsp.udp_max_payload", config::MIN_UDP_MAX_PAYLOAD, config::MAX_UDP_MAX_PAYLOAD),
+        ("rtsp.udp_buffer_kib", 0, config::MAX_UDP_BUFFER_KIB),
     ] {
         let (section, name) = key.split_once('.').unwrap();
         let yaml = |value: &str| format!("{section}:\n  {name}: {value}\n");

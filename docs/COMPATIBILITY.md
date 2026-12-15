@@ -423,7 +423,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   beyond; go2rtc has no such deadline). A connection silent for 60 s closes.
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
-  UDP is optional.
+  UDP is served when `rtsp.udp_listen` is set (D161, below).
 - The `Transport` header of a `SETUP` is read whole (D78): every offer of the
   list (`RTP/AVP/TCP`, `RTP/AVP;unicast`, `RTP/AVP;multicast`; `interleaved`,
   `client_port`, `server_port`, `destination`, `source`, `ttl`, `ssrc`, `mode`;
@@ -440,6 +440,18 @@ is the one `POST /api/webrtc?dst=` gives today).
   `AVPF` offers are not answered yet (`461`). A lone quote in `mode=` or
   `dest_addr=` is a `400`: the `rtsp-types` reader the server used before indexes
   and asserts on it, which ended the connection's task.
+- **RTP over UDP to readers** (`rtsp.udp_listen`, D161): `RTP/AVP;unicast;client_port=a-b` is
+  answered `client_port=a-b;server_port=P-P+1;ssrc=..;mode=play` where `P` and `P+1`
+  are the one shared pair of sockets (MediaMTX's `rtpAddress` and `rtcpAddress`; go2rtc
+  answers `461`). The same client ports of one address twice is `400`, as MediaMTX. Media
+  goes only to the address of the reader's TCP connection (a `destination=` is ignored); a
+  client's receiver report keeps its session alive only when it is about the SSRC this
+  server sent, and its goodbye
+  ends the session; a report with no block (gortsplib's first) is read and keeps nothing.
+  A keyframe's packets are paced (24 KiB, then 12.5 MB/s) where MediaMTX sends them at
+  once. FFmpeg `-rtsp_transport udp`, MediaMTX `rtspTransport: udp` and go2rtc
+  `#transport=udp` read it. Tracks of one session all use the same transport (`400` for a
+  mix, as gortsplib).
 - Path: `/<stream name>`; query: the consumer's want - `?video`, `?audio`,
   `?video=copy`, `?audio=opus`, `?video=h264&audio=opus`. A query naming one
   media excludes the other. Tracks are described video first.

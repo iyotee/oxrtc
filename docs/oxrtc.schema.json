@@ -2488,10 +2488,11 @@
           "default": [
             "tcp"
           ],
-          "description": "how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP)",
+          "description": "how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78, D161): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists and the server runs, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP)",
           "items": {
             "enum": [
-              "tcp"
+              "tcp",
+              "udp"
             ]
           },
           "type": "array"
@@ -2512,6 +2513,25 @@
             }
           ],
           "description": "MediaMTX's `rtspTrustedProxies`: the peers that write a PROXY protocol header (version 1 or 2) before anything else on a connection"
+        },
+        "udp_buffer_kib": {
+          "default": 512,
+          "description": "(oxrtc only) the send and receive buffer of each of the two UDP sockets; `0` leaves the system's (Linux caps it at `net.core.rmem_max` and `wmem_max`)",
+          "maximum": 16384,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "udp_listen": {
+          "description": "RTP over UDP for readers (D161): where the shared RTP socket listens, MediaMTX's `rtpAddress`; the RTCP socket takes the next port (MediaMTX's `rtcpAddress`), so a firewall or a container publishes two ports however many readers there are (`0` picks a free even port and its neighbour)",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "udp_max_payload": {
+          "default": 1472,
+          "description": "the largest datagram sent over UDP, an RTP packet with its 12-byte header, MediaMTX's `udpMaxPayloadSize` (1500 less the IP and UDP headers: a larger one would fragment)",
+          "maximum": 1472,
+          "minimum": 200,
+          "type": "integer"
         },
         "username": {
           "description": "the credential every RTSP reader must give, as Digest or Basic; both or neither (one alone refuses the file)",

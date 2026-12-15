@@ -623,3 +623,10 @@ path = "fuzz_targets/rtsp_udp_client.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "udp_datagram"
+path = "fuzz_targets/udp_datagram.rs"
+test = false
+doc = false
+bench = false

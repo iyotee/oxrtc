@@ -4,7 +4,7 @@
 //! A list of `tcp`, `udp` and `multicast` (a single name is a list of one).
 //! The server answers a `SETUP` with the first offer of the client's
 //! `Transport` header that the list allows, and `461` when none is. Only
-//! `tcp` runs today: a file that names `udp` or `multicast` is refused at
+//! `tcp` and `udp` run (`udp` needs `rtsp.udp_listen`, F13S2); a file that names `multicast` is refused at
 //! start and says which roadmap step brings it, so that it does not run with a
 //! transport silently missing.
 
@@ -12,8 +12,8 @@ use std::fmt;
 
 use serde_norway::Value;
 
-use super::ConfigError;
 use super::yaml::string_list;
+use super::{ConfigError, RtspSection};
 
 /// How an RTSP session's media travel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,11 +85,7 @@ pub(super) fn transports(value: &Value, path: &str) -> Result<RtspTransports, Co
     for (at, entry) in entries.iter().enumerate() {
         let transport = match entry.trim().to_ascii_lowercase().as_str() {
             "tcp" => RtspTransport::Tcp,
-            "udp" => {
-                return Err(ConfigError::Invalid(format!(
-                    "{path}[{at}]: udp is not served yet (RTSP over UDP is the roadmap's F13S2); only tcp runs"
-                )));
-            }
+            "udp" => RtspTransport::Udp,
             "multicast" => {
                 return Err(ConfigError::Invalid(format!(
                     "{path}[{at}]: multicast is not served yet (RTSP multicast is the roadmap's F13S4); only tcp runs"
@@ -102,6 +98,32 @@ pub(super) fn transports(value: &Value, path: &str) -> Result<RtspTransports, Co
         }
     }
     Ok(RtspTransports(listed))
+}
+
+/// `rtsp.udp_listen` and `rtsp.transports` have to agree: UDP is served when
+/// both say so. A listen address with no `transports` key makes it `[tcp,
+/// udp]` (the operator who says where the sockets are wants them used); one
+/// with a `transports` that leaves `udp` out, or `udp` with nowhere to
+/// listen, is a mistake that says which key to change.
+pub(super) fn udp_agrees(rtsp: &mut RtspSection, transports_given: bool) -> Result<(), ConfigError> {
+    let listed = rtsp.transports.contains(RtspTransport::Udp);
+    match (rtsp.udp_listen.is_some(), transports_given, listed) {
+        (true, false, _) => rtsp.transports = RtspTransports(vec![RtspTransport::Tcp, RtspTransport::Udp]),
+        (true, true, false) => {
+            return Err(ConfigError::Invalid(
+                "rtsp.udp_listen is set but rtsp.transports does not list udp: add it, or drop rtsp.udp_listen".into(),
+            ));
+        }
+        (false, _, true) => {
+            return Err(ConfigError::Invalid(
+                "rtsp.transports lists udp but rtsp.udp_listen is not set: it says where the RTP socket listens \
+                 (MediaMTX's rtpAddress, the RTCP socket takes the next port)"
+                    .into(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -123,11 +145,31 @@ mod tests {
     }
 
     #[test]
-    fn udp_and_multicast_say_which_step_brings_them() {
-        let udp = read("[tcp, udp]").unwrap_err();
-        assert!(udp.contains("rtsp.transports[1]") && udp.contains("F13S2"), "{udp}");
+    fn udp_is_a_name_and_multicast_says_which_step_brings_it() {
+        assert_eq!(read("[tcp, udp]").unwrap().to_string(), "[tcp, udp]");
+        assert_eq!(read("udp").unwrap().to_string(), "[udp]");
         let multicast = read("multicast").unwrap_err();
         assert!(multicast.contains("rtsp.transports[0]") && multicast.contains("F13S4"), "{multicast}");
+    }
+
+    fn agree(listen: Option<&str>, transports: Option<&str>) -> Result<String, String> {
+        let mut rtsp = RtspSection { udp_listen: listen.map(str::to_owned), ..RtspSection::default() };
+        if let Some(text) = transports {
+            rtsp.transports = read(text)?;
+        }
+        udp_agrees(&mut rtsp, transports.is_some()).map_err(|e| e.to_string())?;
+        Ok(rtsp.transports.to_string())
+    }
+
+    #[test]
+    fn udp_listen_and_transports_agree_or_say_which_to_change() {
+        assert_eq!(agree(None, None).unwrap(), "[tcp]");
+        assert_eq!(agree(Some(":8000"), None).unwrap(), "[tcp, udp]", "a listen address alone turns UDP on");
+        assert_eq!(agree(Some(":8000"), Some("[udp, tcp]")).unwrap(), "[udp, tcp]", "the file's order is kept");
+        let off = agree(Some(":8000"), Some("tcp")).unwrap_err();
+        assert!(off.contains("rtsp.udp_listen") && off.contains("rtsp.transports"), "{off}");
+        let nowhere = agree(None, Some("[tcp, udp]")).unwrap_err();
+        assert!(nowhere.contains("rtsp.udp_listen is not set"), "{nowhere}");
     }
 
     #[test]
