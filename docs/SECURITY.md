@@ -66,7 +66,12 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    to frame the pages; leave it empty unless a dashboard frames them.
 6. **Open the WebRTC port, and only it,** to viewers outside the LAN (UDP and
    TCP 8555), or give them a TURN server (`webrtc.ice_servers`). The API need
-   not be reachable by them directly.
+   not be reachable by them directly. A TURN server that runs with a shared
+   secret (coturn's `use-auth-secret`) is used without a long-lived password:
+   `username: AUTH_SECRET` and the secret as `credential` make oxrtc generate
+   a pair that dies in 24 hours (renewed after 12), so a log or a leaked file
+   shows a credential that has expired by the time anyone uses it; the secret
+   itself is as sensitive as any password of the file (point 7).
 7. **Keep the file private** (`chmod 600`, the service's own user): it holds
    the cameras' and the API's passwords. oxrtc never writes it unless
    `api.allow_config_write` says so, and then with the file's own permissions.

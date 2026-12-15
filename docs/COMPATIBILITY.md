@@ -51,8 +51,8 @@ webrtc:
   candidates: ["192.168.1.42"]        # extra host candidates, with or without :port
   ice_servers:                        # STUN/TURN for viewers outside the LAN
     - urls: ["stun:relay.example:3478", "turn:relay.example:3478?transport=udp", "turn:relay.example:3478?transport=tcp"]
-      username: "..."
-      credential: "..."
+      username: "..."                 # or the word AUTH_SECRET with the TURN server's shared secret as the
+      credential: "..."               # credential: time-limited pairs, as MediaMTX's webrtcICEServers2 (D162)
 streams:
   camera_1_src: ["rtsp://user:pass@192.168.1.100:554/live/ch00_0#timeout=15"]
   camera_1: [
