@@ -16,6 +16,7 @@
 
 use serde_norway::Value;
 
+mod always;
 mod api;
 mod app;
 mod env;
@@ -26,6 +27,7 @@ mod log;
 mod not_read;
 mod paths;
 mod preload;
+mod profiling;
 mod publish;
 mod rtsp;
 mod samples;
@@ -76,6 +78,11 @@ pub enum Kind {
     Ip,
     /// An IP address or a network (`192.168.1.5`, `10.0.0.0/8`).
     Network,
+    /// A colour written `#rrggbb`.
+    Color,
+    /// A value of several shapes (a name, a list or a map), described by the
+    /// key's own page: the schema does not restrict it.
+    Any,
     /// A file or directory path.
     Path,
     /// A PEM text, or the path of a file holding it.
@@ -173,7 +180,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 16] = [
+pub const SECTIONS: [&[Key]; 18] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
@@ -183,11 +190,13 @@ pub const SECTIONS: [&[Key]; 16] = [
     ffmpeg::KEYS,
     hls::KEYS,
     talk::KEYS,
+    always::KEYS,
     hass::KEYS,
     sources::KEYS,
     vendors::KEYS,
     log::KEYS,
     app::KEYS,
+    profiling::KEYS,
     paths::KEYS,
     env::KEYS,
 ];

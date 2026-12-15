@@ -31,6 +31,8 @@ pub mod mpeg4v;
 pub(crate) mod startcode;
 pub mod vp8;
 pub mod vp9;
+pub mod vpcc;
+pub mod webvideo;
 
 /// The harness of the fuzz target (`fuzz/`) and its stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -40,3 +42,7 @@ pub mod fuzzing;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing_mpeg;
+/// The harness of the `codec_web_video` fuzz target and its property twin.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing_web;

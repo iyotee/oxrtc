@@ -6,6 +6,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
+    oxrtc --schema                  # the JSON Schema of the file (draft-07) on standard output, see "Editor support"
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
     oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
 
@@ -245,6 +246,42 @@ A report:
   together.
 - The log has one line per reload, key paths only: `reload (api): applied
   [streams.garden] pending restart [api.listen] in 4 ms`.
+
+## Editor support: the JSON Schema
+
+The keys of this page are also data (the key registry, `crates/api/src/config/keys/`), and a
+JSON Schema (draft-07, go2rtc's draft and the one every YAML language server reads) is made
+from it: one property per key with its type, default, range, summary and, for an address, its
+pattern; the maps (`streams`, `ffmpeg`, `log` modules, `env`, `vendors`, `paths`) with their
+value's schema; and `additionalProperties: false` at the top and in every section, so that a
+typo is a red line. The go2rtc keys oxrtc does not serve (the table at the end of this page) are in
+it too, marked `deprecated` with the hint as their description: a go2rtc file never lights up
+red for a key go2rtc itself accepts.
+
+Name it in the first line of the file, and VS Code (the Red Hat YAML extension), Neovim and
+Helix check the file as it is typed, hover each key's summary and complete the keys of a section:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/iyotee/oxrtc/main/docs/oxrtc.schema.json
+api:
+  listen: 127.0.0.1:1984
+```
+
+Three ways to get it, the same bytes each time:
+
+| From | Where |
+|---|---|
+| the repository | `docs/oxrtc.schema.json`, the file the comment above names; a test (`the_committed_schema_is_current`) holds it to the generator, and `OXRTC_BLESS_SCHEMA=1 cargo test -p oxrtc --test config_schema` rewrites it, never silently |
+| the binary | `oxrtc --schema` |
+| a running server | `GET /schema.json` (go2rtc's path, whose own schema its web page loads from there) and `GET /api/schema.json`, behind the API's credential like every route: the schema holds no secret, but the API is never open by default. An editor that cannot send a credential uses the file |
+
+For a file next to a running server, `# yaml-language-server: $schema=http://127.0.0.1:1984/schema.json`
+works in an editor that can reach it with the credential. The schema is about 90 KB (go2rtc's is
+19 KB: it holds no ranges, defaults or summaries), static text, the same for every caller.
+
+What the schema does not know: a value an environment variable fills in (`${NAME}`, see above) is
+text to an editor, so a `max_streams: ${LIMIT}` is flagged; and a rule between two keys (`api.username`
+with `api.password`; `api.tls_listen` with its certificate) is the server's, said by `--check`.
 
 ## A complete file
 
@@ -630,6 +667,70 @@ talk:
   takeover: refuse
 ```
 
+## `always_available:` - a slate for a stream whose source is away
+
+A stream listed here never goes dark: while its source is connecting for the first reader,
+has dropped, has stalled or is refused, the stream carries a generated picture (and sound
+when it has any) in the shape the source had, and goes back to the source at its first
+keyframe, without any reader reconnecting (F24; [ARCHITECTURE.md](ARCHITECTURE.md), "Gap
+filler"). A stream that is not listed behaves exactly as before. go2rtc 1.9.15 has nothing
+of the kind (the picture freezes, then the stream ends); MediaMTX 1.21.3 has it per path
+(`alwaysAvailable`, `alwaysAvailableTracks`, `alwaysAvailableFile`, `alwaysAvailableRecorded`),
+refused on a regular-expression path and with `sourceOnDemand`. Here a stream is selected by
+name, by `*`, and (once the regular-expression paths of the later steps land) by `~pattern`,
+and an on-demand source is fine: `hold` is the explicit choice to keep a source connected with
+no reader.
+
+`streams` takes a name, a list of names, or a map of names to the overrides of that stream
+(the map's value may be empty). The other keys of the section are what every listed stream
+starts from; a map entry may set any of them for its own stream, except `streams` and
+`max_active`. An exact name wins over `*`, and an entry that names `tracks`, `file` or `image`
+replaces all three of the section's (they are one choice: `file` is exclusive with `tracks`,
+and `image` with both, as in MediaMTX). An error names the key and never the value:
+`invalid configuration: always_available.after_ms: expected a whole number from 0 to 600000`.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `always_available.streams` | name, list or map | none | each a stream name (the rule of every stream: 1 to 256 bytes), `*` or a `~pattern`; 4096 entries at most | which streams have a slate; `streams: "*"` is every stream no entry names, `streams: [garden, porch]` two, and `streams: {garden: {text: BACK SOON}}` one with its own keys. Empty (the default) is off for every stream. A `~pattern` is read by the matcher of the `paths:` table (Go's syntax, bounded, matched anywhere in the name; MediaMTX's regular-expression path): an exact name wins over a pattern, the first pattern in file order that matches wins over `*`. A pattern that does not compile is refused with the reason and never its text |
+| `always_available.max_active` | count | `64` | 1 to 1024 | slates generated at once; a stream past it behaves as before and says so once |
+| `always_available.after_ms` | milliseconds | `500` | 0 to 600000 | a source that was delivering and went away: how long before the slate |
+| `always_available.connect_ms` | milliseconds | `2000` | 0 to 600000 | a source being connected for a reader that has no picture yet: how long before the slate (`0` is at once, MediaMTX's behaviour) |
+| `always_available.quiet_ms` | milliseconds | derived | 500 to 600000 | a live source silent this long is away; by default four times its longest gap, 2 s at least and never past the stall timeout |
+| `always_available.min_ms` | milliseconds | `1000` | 0 to 600000 | the shortest slate, so that a flapping source does not flash |
+| `always_available.hold` | true/false | `false` | | keep the source connected with no reader, as MediaMTX always does; the slate itself is generated only while someone reads |
+| `always_available.recorded` | true/false | `false` | | whether the recorder records the slate (MediaMTX's `alwaysAvailableRecorded`; its default there is yes, here the recording stays the camera's) |
+| `always_available.tracks` | list | none | 1 to 8 tracks, at most one video: `h264`, `h265`, `jpeg`, `av1`, `vp9`, `opus`, `aac`, `pcma`, `pcmu`, `l16` | fixes the slate's shape (MediaMTX's `alwaysAvailableTracks`); without it the shape follows the source. A track is a name, or a map of `codec`, `sample_rate`, `channels` and `mu_law`; `aac` and `l16` need `sample_rate` (22050 and 8000 or more) and `channels`, `pcma` and `pcmu` default to 8000 Hz and 1 channel, `opus` takes neither (48000 Hz, 2 channels). MediaMTX's spellings are read: `H264`, `MPEG4Audio`, `LPCM`, and `G711` with `muLaw: true` for mu-law, with `sampleRate` and `channelCount` |
+| `always_available.codec` | text | `same` | `same`, `h264`, `h265`, `jpeg` | the video codec of a slate whose source's codec cannot be made; `same` is the source's |
+| `always_available.width` | pixels | `1280` | 16 to 8192 | the picture's width when the source's is not known |
+| `always_available.height` | pixels | `720` | 16 to 4320 | the picture's height when the source's is not known |
+| `always_available.fps` | pictures a second | derived | 1 to 30 | the slate's picture rate (10 when left out, 1 for JPEG) |
+| `always_available.text` | text or map | built-in | 256 bytes a text; the keys `connecting`, `offline`, `refused`, `failed`, `forced` | what the slate says: one text for every cause, or one per cause (`offline` is a source that went away; an error text of the source never goes on the picture). A stream with no text says `STREAM IS OFFLINE`; the letters the font has are printable ASCII and Latin-1, anything else shows as `?` |
+| `always_available.clock` | true/false | `true` | | a second line with the time the source has been away, updated each second |
+| `always_available.background` | colour | `#202020` | `#rrggbb`, quoted | the picture's background |
+| `always_available.foreground` | colour | `#e0e0e0` | `#rrggbb`, quoted | the text's colour |
+| `always_available.file` | path | none | a progressive or fragmented MP4 or MOV of at most 64 MiB; the configuration file only, never the API | the operator's own segment, played in a loop (MediaMTX's `alwaysAvailableFile`); read once when the server starts and again at a restart, a file that is missing, empty, too large or not a file stops the start naming this key |
+| `always_available.image` | path | none | JPEG, PNG or any still FFmpeg reads, at most 16 MiB; the configuration file only | a still as the slate, encoded once at the start; exclusive with `tracks` and `file` |
+
+MediaMTX's four path keys map one to one: `alwaysAvailable: yes` is an entry of `streams`,
+`alwaysAvailableTracks` is `tracks` (its own spellings are read as they are), `alwaysAvailableFile` is
+`file`, `alwaysAvailableRecorded` is `recorded`. `PATCH /api/config` cannot change `file` or
+`image` (a file that the server reads from the disk at the start is for the operator to name,
+never for a client of the API; `POST /api/config` is held to the same rule).
+
+```yaml
+always_available:
+  after_ms: 500
+  text:
+    offline: "CAMERA OFFLINE"
+    forced: "BACK AT 5"
+  streams:
+    "*":
+    garden:
+      hold: true
+    porch:
+      tracks: [h264, {codec: aac, sample_rate: 48000, channels: 2}]
+```
+
 ## `hass:` - Home Assistant
 
 The Home Assistant instance the `hass:` sources talk to, and the bounds of the
@@ -819,6 +920,37 @@ app:
   watch: true
   watch_poll_ms: 500
   watch_settle_ms: 300
+```
+
+## `profiling:` - the profiler's routes
+
+oxrtc only (D152). go2rtc 1.9.15 has no profiler (its `/api/stack` is a
+goroutine dump). MediaMTX 1.21.3 has `pprof: yes` and `pprofAddress`, and its
+default lets a loopback caller profile with no credential (measured:
+`/debug/pprof/` answers 200 to 127.0.0.1 under the default `authInternalUsers`).
+oxrtc's section is off, has a credential of its own, and has no default that
+opens it.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `profiling.enabled` | boolean | `false` | `true` or `false` | whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404` |
+| `profiling.listen` | string | empty | an address (`":9999"`, `"127.0.0.1:9999"`) or empty | empty: the routes are on the API's own listener under `/debug/pprof` (and under `api.base_path`, with the API's connection limits, `X-Forwarded-For` and CORS). An address: a listener of its own, MediaMTX's `pprofAddress`, that serves the profiler and nothing else (a request for another path is `404`), with the listeners' limits (1,024 connections, 128 per address), timeouts and shutdown. Read at start |
+| `profiling.token` | string | none | any text | a bearer token for the profiler alone: `Authorization: Bearer <token>`. The API's credential does not open the profiler, and this one does not open the API |
+| `profiling.username` | string | none | any text | HTTP Basic user name for the profiler (`go tool pprof http://user:pass@host:9999/debug/pprof/heap`); needs `profiling.password` |
+| `profiling.password` | string | none | any text | its password; needs `profiling.username` |
+| `profiling.max_seconds` | seconds | `60` | 1 to 60 | the longest capture: `seconds=N` above it is `400`, never a capture of that length (Go's `net/http/pprof`, so MediaMTX, holds a request for any number of seconds). A request without `seconds`, or with `0`, is 30 seconds (`go tool pprof`'s own default), cut to this limit |
+| `profiling.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a profiler with no credential, said in the log at every start. `profiling.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+
+A change of the section waits for a restart. What the routes answer is in
+`docs/API.md` ("The profiler"), and how a profile is read is in
+`docs/ARCHITECTURE.md` ("Profiling").
+
+```yaml
+profiling:
+  enabled: true
+  listen: "127.0.0.1:9999"   # its own listener, loopback only
+  token: ${PROFILER_TOKEN}
+  max_seconds: 30
 ```
 
 ## `paths:` - MediaMTX's path sections

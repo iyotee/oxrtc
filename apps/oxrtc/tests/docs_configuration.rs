@@ -106,7 +106,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 16, "{sections:?}");
+    assert_eq!(sections.len(), 18, "{sections:?}");
 }
 
 #[test]
@@ -133,6 +133,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let talk = oxrtc_core::talk::TalkLimits::default();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
+    let gap = oxrtc_core::GapConfig::default();
     let address_space = oxrtc_ffmpeg::FFMPEG_LIMITS.address_space.unwrap() as usize;
     let s = |v: &dyn ToString| Some(v.to_string());
     BTreeMap::from([
@@ -250,6 +251,31 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
         ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
         ("talk.takeover", s(&talk.takeover.as_str())),
+        ("always_available.streams", None),
+        ("always_available.max_active", s(&gap.max_active)),
+        ("always_available.after_ms", Some(millis(gap.after))),
+        ("always_available.connect_ms", Some(millis(gap.connect))),
+        ("always_available.quiet_ms", None),
+        ("always_available.min_ms", Some(millis(gap.min_slate))),
+        ("always_available.hold", s(&gap.hold)),
+        ("always_available.recorded", s(&gap.recorded)),
+        ("always_available.tracks", None),
+        ("always_available.codec", s(&"same")),
+        ("always_available.width", s(&gap.width)),
+        ("always_available.height", s(&gap.height)),
+        ("always_available.fps", None),
+        ("always_available.text", None),
+        ("always_available.clock", s(&gap.clock)),
+        (
+            "always_available.background",
+            s(&format!("#{:02x}{:02x}{:02x}", gap.background[0], gap.background[1], gap.background[2])),
+        ),
+        (
+            "always_available.foreground",
+            s(&format!("#{:02x}{:02x}{:02x}", gap.foreground[0], gap.foreground[1], gap.foreground[2])),
+        ),
+        ("always_available.file", None),
+        ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),

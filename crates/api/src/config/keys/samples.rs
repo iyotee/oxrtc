@@ -86,6 +86,8 @@ pub(super) fn valid(kind: &Kind) -> Vec<Value> {
         Kind::Url => vec![text("http://host.example.net:8123"), text("https://host.example.net")],
         Kind::Ip => vec![text("127.0.0.1"), text("::1")],
         Kind::Network => vec![text("192.168.1.5"), text("10.0.0.0/8"), text("fd00::/8")],
+        Kind::Color => vec![text("#202020"), text("#E0E0E0")],
+        Kind::Any => vec![text("sample")],
         Kind::Path => vec![text("/some/path")],
         Kind::Pem => vec![text("some/file.pem")],
         Kind::Enum(words) => words.iter().map(|w| text(w)).collect(),
@@ -135,10 +137,11 @@ pub(super) fn refused(kind: &Kind) -> Vec<Value> {
         Kind::Url => vec![text("zq9x"), text("ftp://host.example.net")],
         Kind::Ip => vec![text("zq9x"), text("127.0.0.1:80")],
         Kind::Network => vec![text("zq9x"), text("10.0.0.0/99")],
+        Kind::Color => vec![text("zq9x"), text("#12345"), text("202020"), seq(vec![text("#202020")])],
         Kind::Text | Kind::Address | Kind::Path | Kind::Pem => vec![seq(vec![text("zq9x")])],
         Kind::List(_) => vec![seq(vec![seq(vec![text("zq9x")])])],
         Kind::Ports => vec![text("zq9x"), seq(vec![number(1)]), seq(vec![number(50000), number(40000)])],
         Kind::Memory => vec![text("zq9x"), text("0%"), text("101%")],
-        Kind::OneOrMany(_) | Kind::Origins | Kind::Records | Kind::Section => Vec::new(),
+        Kind::OneOrMany(_) | Kind::Origins | Kind::Records | Kind::Section | Kind::Any => Vec::new(),
     }
 }

@@ -9532,6 +9532,58 @@ Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
 
+## D152 - The profiler's routes: their own credential, never open by default, one capture, a longest capture, a heap profile of owners (F21D2, 2026-12-15)
+
+F21 D2: `/debug/pprof` (what `go tool pprof` asks of MediaMTX's `pprofAddress`)
+and `GET /api/v1/profile`, over D108's profiler.
+
+Measured on the references (Windows, loopback): MediaMTX 1.21.3 with
+`pprof: yes` answers `/debug/pprof/` 200 to a loopback caller with no
+credential, holds a request for `profile?seconds=100` (no longest capture: the
+client gave up after 5 s), reads `seconds=abc` as 30 (no answer within 8 s),
+and answers `cmdline` with the whole command line (D108). go2rtc 1.9.15 has no
+profiler (`/api/stack` is a goroutine dump).
+
+Decided:
+
+1. **A credential of its own, and no default that opens it.** `profiling.enabled`
+   is off; on, it needs `profiling.token`, or `username` and `password`, or the
+   explicit `allow_unauthenticated`, said in the log at every start. MediaMTX's
+   default opens it to loopback, and a profile tells what the server serves and
+   what it costs; the API's credential neither opens it nor is opened by it.
+2. **A longest capture (`profiling.max_seconds`, at most 60) and a `400` for a
+   `seconds` that is not a whole number.** Go reads garbage as 30 and holds any
+   number of seconds: a client that mistypes gets a profile it did not ask for,
+   and a stray `seconds=100000` holds a connection and the process-wide capture
+   flag for a day. `0` is 30, as Go's, so a tool that sends it works.
+3. **One capture at a time, `429` with the remaining time as `Retry-After`.**
+   MediaMTX's second request fails with a 500 and no hint. The capture is the
+   process-wide flag of D108, so the extra route and `/debug/pprof/profile` share
+   it, and a capture that is cut (the server stops, the client leaves) ends and
+   frees the flag.
+4. **The routes are on the API's listener or on a listener of their own**
+   (`profiling.listen`, MediaMTX's own-listener shape), with the listeners'
+   limits either way. On its own listener it serves nothing else.
+5. **The heap profile is of owners, not allocation sites.** A Go heap profile
+   says which allocation site holds the memory; an oxrtc operator tunes
+   budgets (`api.output_memory`, `api.gop_cache_mib`, a reader's `queue=`), so
+   the profile says which budget holds it. The accounts are what the code
+   already counts (the core's queues and caches under locks the hot path takes
+   for a moment, the budget, the log ring, the stills cache) plus the process's
+   resident memory, and what no account claims is shown as `process;unattributed`
+   so that the total is `top`'s number. A reader's queue is counted per stream.
+6. **`cmdline` is the program's file name.** Arguments may carry a password.
+7. **`allocs`, `goroutine`, `block`, `mutex` and `trace` answer `404` with what oxrtc
+   has instead**; the task census (`goroutine`) is F21D4's.
+8. **The subscriber's two event layers filter the profiler's spans out** (a
+   per-layer filter on each) and the module filter lets them through, so a capture
+   does not make the console and the log ring format spans, and with no capture
+   every per-layer filter answers "never" (D108's cost is kept).
+
+Not done in this step: the sites in the protocol crates (RTSP packetize, WebRTC
+poll, MP4/HLS mux, FFmpeg audio), a native sampler (F21D3), the task census
+(F21D4), an event beside the log line of a capture.
+
 ## D150 - The configuration file is watched by polling: settle before reading, a hash before loading, and a vanished file is not a reload (F22RL2, 2026-12-15)
 
 F22 RL2: oxrtc reloads by itself when its configuration file changes. What the references do. go2rtc 1.9.15 reads its file
@@ -9581,3 +9633,232 @@ save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
 
 Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
 `app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).
+
+## D153 - The web video parsers: written from the specifications, what they refuse, and where oxrtc's `vpcC` differs from MediaMTX's (F30-CODECS, WEB2, 2026-12-15)
+
+WEB2 puts the bitstream readers of VP8, VP9 and AV1 into `crates/codec` (`vp8`, `vp9` with `superframe`, `level` and
+`tracker`, `av1` with `obu`, `sequence`, `frame` and `config`, `vpcc` and `webvideo` shared by them). They are pure functions
+over bytes, total and bounded, and every `CodecParams` they build passed the core's constructor. They were checked on 31 FFmpeg
+8.0.1 clips (`bench/web_video/fixtures.py`: VP8, VP9 profiles 0 to 3 at 8, 10 and 12 bits in 4:2:0, 4:2:2, 4:4:0 and 4:4:4,
+AV1 profiles 0 to 2 including monochrome, odd sizes, a colour description, error resilience, hidden alternate references
+in superframes and as AV1 `show_existing_frame`, temporal layers, a change of size in the middle) against `ffprobe` and
+`-bsf:v trace_headers` (`crates/codec/tests/web_video_oracle.rs`): the key flag, size and shown/hidden state of every
+picture, every header field the trace prints, the OBU types of every temporal unit, profile, level, bit depth and pixel
+format, and the `av1C` against MediaMTX's own for the same encode (byte for byte).
+
+**No crate.** `vp9-parser` 0.3.2 (Zlib/MIT/Apache) reads the compressed header, the segmentation and the loop filter of every
+frame and keeps decoder state: far more than a gateway needs, with allocations that depend on what the stream declares, and
+no fuzz target held to this workspace's rules. `av1-obu-parser` is 0.1.0-alpha.1. Nothing was added to `Cargo.toml`: no
+`cargo deny` change.
+
+**What the references do (measured in WEB1/D116, not remembered).** go2rtc 1.9.15 builds no `vpcC` or `av1C` (it serves
+neither codec in MP4, MSE or HLS). MediaMTX 1.21.3 writes, for the same 640x360 25 fps clip, an `av1C` byte-identical to
+this one (`81 01 0c 00` and the sequence header OBU) and a `vpcC` of profile 0, **level 10**, 8-bit 4:2:0, colour codes
+**0 0 0**.
+
+**Where oxrtc chooses differently, and why.**
+
+- **The VP9 level is estimated from the picture and the rate (Annex A), not left at 10.** A level 1.0 stream has at most
+  36 864 luma samples a picture; the 640x360 clip has 230 400, so MediaMTX's box (and its codec string `vp09.00.10.08`) says
+  something the stream is not. A decoder reads the level as an upper bound; under-stating it is the error to avoid.
+  `level_for(w, h, fps)` takes the lowest level whose sample rate, picture size and side (at most
+  `sqrt(8 * MaxPictureSize)`) hold: 640x360 at 25 is 2.1 (`vp09.00.21.08`), 1280x720 at 25 is 3.1, 1080p30 is 4.0, 2160p60
+  is 5.1; an unknown rate is read as 30; beyond 6.2 is 6.2. It is an **estimate** (the bit rate and the tile limits are not
+  seen by a gateway) and is called so in the code.
+- **The colour codes are written, not zeroed.** The VP9 header's `color_space` becomes ITU-T H.273 primaries, transfer and
+  matrix (BT.601 5/6/5, BT.709 1/1/1, SMPTE 170 6/6/6, SMPTE 240 7/7/7, BT.2020 9/14 or 15/9 by bit depth, RGB 1/13/0,
+  unknown 2/2/2 "unspecified"); 0 is a reserved value, not "unknown". The chroma code is 1 (co-located) for 4:2:0, which both
+  MediaMTX and FFmpeg write when the stream does not say where its chroma sits.
+- **4:4:0 has no `vpcC` code**, so a VP9 4:4:0 stream is `Unsupported` for the box and still carried for everything else.
+- **VP8 version 4 to 7 is refused** (libvpx decodes it as version 3): no encoder writes it and a refused frame is an honest
+  failure. VP8 has no level; its `vpcC` says 0.
+- **A VP9 key frame is a `KEY_FRAME` only.** An intra-only frame refreshes some slots, not all, so a viewer cannot start on
+  it; ffprobe flags the same. A `show_existing_frame` is a shown picture and not a key frame.
+- **A VP9 superframe with an empty frame in its index is refused**, and bytes between the last frame and the index are
+  ignored as libvpx ignores them. A last byte that looks like a marker without its twin where the sizes say is one frame, not
+  an error.
+- **An inter frame's size** comes from a reference slot, which a header alone cannot know: `Header::size_from_slot` says
+  which, `Tracker` replays `refresh_frame_flags` and fills the size in (and the size of a `show_existing_frame`), `None`
+  until a key frame was seen.
+- **AV1: a forward key frame is not recognised.** A key frame coded hidden and shown later by `show_existing_frame` is a
+  random access point only through decoder state the reader does not keep; libaom writes none unless asked to
+  (`enable-fwd-kf`). `UnitInfo::is_key_frame` is a shown `KEY_FRAME` in the unit, which is what FFmpeg's packet flag was on
+  all 11 AV1 clips including the lag-in-frames one with hidden frames.
+- **AV1 level and tier are those of operating point 0**; the OBU extension (temporal and spatial ids) is kept on every OBU
+  and summed per unit, a scalable stream is carried whole. A unit of more than 256 OBUs is refused.
+- **An OBU without a size field** (an RTP payload strips it) gets one with `Obu::sized()`, the form `av1C` and an MP4 sample
+  need; WEB3 decides at its own boundary which form the core's AV1 unit has.
+
+**Bounds.** The VP9 superframe holds 8 frames, an AV1 unit 256 OBUs, a `leb128` 8 bytes and 32 bits, the AV1 operating
+points 32; no loop depends on a length the input declares (the `uvlc` of the timing information ends with the data). The
+fuzz target `codec_web_video` (every parser on arbitrary bytes, the pieces adding up to the input, `vpcC`, `av1C`,
+superframe, sized OBU and `leb128` read back) has its proptest twins and replays 79 seeds cut from the fixtures in `cargo
+test`.
+
+Not proven here, and said: Edge's `isTypeSupported` on the codec strings (WEB6 reads them through MSE), VP9 spatial layers
+(FFmpeg's libvpx wrapper cannot make them; the parser reads their headers), a real inter frame that takes its size from a
+slot in a resolution-switching stream beyond the key-frame change (the tracker is covered by hand-built headers).
+
+Changes if: a camera sends a VP9 stream whose level a decoder refuses (the estimate would then take the bit rate), or a
+reader finds a forward AV1 key frame in the wild (the unit would need the slot table).
+
+## D154 - A codec family is a file and one line, at every place the code decides per codec (F30 CDC2, 2026-12-15)
+
+F30 CDC2. D114 named every codec once; this step makes each place that decides per codec take a codec family as a file and a registration
+line, so that the three streams that add codecs at once (the pictures of WEB and MPG, the sounds of AUD, the pass-through of CDC7) edit
+different files and not the arms of one match. No behaviour changed: the existing suites of every crate pass untouched, and each moved
+dispatch keeps the sentences of its refusals.
+
+The shape, the same in every crate: a **table of rows** (one per family, or one per codec where the data is a name) and a **`carries(Codec) ->
+Carry`** built from it with `oxrtc_core::Carry::from_tables(codec, carried, unsupported)`. `Carry::No(reason)` carries the reason
+the codec is not served, with the lane that adds it; a codec in neither table answers `UNLISTED`, and the one ratchet test of the crate
+(`oxrtc_core::carry::assert_every_codec_listed`) fails naming it. A lane that adds a variant of `Codec` therefore cannot forget a
+crate, and a lane that carries a codec moves its row from the unsupported table to the carried one in the same commit. CDC3's
+`docs/CODECS.md` is held to these functions.
+
+| where | the seam | what a lane adds |
+|---|---|---|
+| `rtsp-client/codec_table.rs` | `ENCODINGS` (media, rtpmap name, codec) and `STATIC_TYPES` (RFC 3551, for a media section with no rtpmap) | a row |
+| `depacketize/own.rs` | `trait FrameRtp` and `REGISTRY` of `Entry { codecs, build }`, asked after retina has none; the same `max_frame` cap and loss accounting as retina's path | a file and a line |
+| `rtsp-server/packetize/` | `trait Payloader` and `Family { codecs, payloader, static_type, fmtp, publishable }`, one file per family; the SDP asks the registry for the `a=fmtp` and `ANNOUNCE` for `publishable` | a file and a line |
+| `webrtc/codecs/` | `Row { codec, rtc, sendable, offered, enable, answer, mic }`: the payload chooser, the offer reader, the answer's configuration, the client's three maps and the microphone's two all read it | a row |
+| `mp4/entries/` | `Entry { codecs, build }` behind one `entry()` | a file and a line |
+| `mpegts/es/` | `trait Elementary` and `Family { codecs, build }` behind `Es::of` | a file and a line |
+| `api/codecs.rs` | one row per codec: go2rtc's SDP name, MediaMTX's label, the MSE `codecs=` families | the row's fields |
+| `ffmpeg/native/table.rs` | one row per codec of the native sound transcode: its input coding and the output codings published as it | a row |
+
+**Duplicates found and merged** (CLAUDE.md: a duplicate of a feature, not of a line). The same fact, "which core codec is str0m's
+`PCMA` at this clock rate", was decided five times in `crates/webrtc` (the payload chooser, the offer reader, the WHEP client's
+`rtc_codec` and `track_codec`, the microphone's `media` and the microphone offer's `scan`), and the codec's fmtp in two places of
+the RTSP server (`sdp.rs` and the payloader). Each now reads one row. The G.711 rule (8 kHz only) was written twice (`choose` and the
+offer reader) and is one `offered`/`sendable` pair.
+
+**Not merged, and why.** `mp4.rs`'s and `ws/mse.rs`'s preferred lists (`writable()`, the `mp4=` sets, the default MSE wish) are go2rtc's
+query semantics, not a per-codec fact: a codec joins them with its lane's own commit (WEB6, MPG5, AUD4), where the order that go2rtc
+documents is the decision. `audio/transcode.rs`'s `InputCodec` and `OutputCodec` are the audio crate's own codings and belong to
+AUD2 to AUD4; `ffmpeg/stills.rs` names FFmpeg demuxers for three picture codecs and is not a dispatch a codec lane extends.
+
+go2rtc 1.9.15 and MediaMTX 1.21.3 decide per codec in one Go switch per protocol (`pkg/core/codec.go`, `internal/stream`,
+`format.go`): adding a codec there edits those switches, which is what produced the drift this step removes. oxrtc's registry costs
+a trait object per track and one table walk per frame's dispatch (a handful of slice comparisons), below any bench row's noise.
+
+Changes if: a seam turns out to need per-frame state the trait cannot hold (then the family's own struct carries it: `Payloader` and
+`Elementary` already may), or a crate gains a dispatch the ratchet does not cover (its `carries` is the place to add).
+
+## D155 - JSON Web Tokens: what is verified, in which order, and where oxrtc is stricter than golang-jwt (F20X2, 2026-12-15)
+
+`crates/auth/src/jwt/` is the `jwt` method's verification half: a token goes in, an `Identity` (the user, the end, the
+permissions, the networks) or a refusal comes out. The key set arrives from the caller (a file now, a fetched JWKS in
+F20X3), the clock is a parameter (every expiry rule is tested without sleeping) and nothing opens a socket. What the
+references do, measured with `scripts/auth_jwt_golden_mtx.py` (MediaMTX 1.21.3 started on a JWKS the script serves,
+`authMethod: jwt`, the claim key `oxrtc_permissions`, issuer and audience set; the 43 tokens of
+`crates/auth/tests/fixtures/jwt/`, minted by PyJWT 2.14 with cryptography 50, sent as `Authorization: Bearer` to a stream
+that does not exist: 404 is "authenticated", 401 is "refused"): go2rtc 1.9.15 has no JWT. MediaMTX allows all 13 good
+tokens its JWKS can verify (RS/PS 256-512, ES 256-512, EdDSA; HS256/384/512 cannot be given to it through a JWKS: "key is
+of invalid type"), the string-shaped permissions claim, `aud` as an array, a token without `sub` or `exp`; refuses the
+expired, not-yet-valid, wrong-issuer and wrong-audience tokens, `alg: none`, an unsigned token, HS256 signed with the RSA
+public key, a DER ECDSA signature, a cut or flipped signature, an unknown kid, a signature by another key, a token whose
+permission names another path, a permission with an unknown action or an unknown field; and lets through four things
+oxrtc refuses.
+
+- **Order.** Size and shape (16 KiB, three base64url parts without padding, canonical), header (1 KiB once decoded, one
+  JSON object, no repeated key, `alg` a string, `crit` refused), the algorithm against the allow-list, the key family,
+  the `kid`, the signature, then the claims. The first failure ends it; no primitive runs for a token that cannot pass
+  the cheap checks, and a flood of garbage costs a split and a refusal.
+- **Algorithms.** RS256/384/512, PS256/384/512, ES256/384/512 (raw `r || s`: a DER signature is the wrong length and is
+  refused before any primitive), EdDSA, HS256/384/512, through aws-lc-rs (`signature` and `hmac`; a direct dependency of
+  `oxrtc-auth` with the features the workspace already builds it with: no new package, `prebuilt-nasm` so the crate builds
+  alone on Windows). `none` is not a value of the type, so no list can allow it. The default allow-list is RS256, PS256,
+  ES256, EdDSA: a shared secret is never allowed unless the configuration says HS and gives one.
+- **Keys.** Public keys from PEM (`PUBLIC KEY`, `RSA PUBLIC KEY`, `CERTIFICATE`: the key is taken, the dates and the
+  signature are not looked at; several blocks make several keys; a private key is refused by name), a JWK's numbers, or a
+  shared secret. RSA under 2048 or over 8192 bits and an even or 1 exponent, a coordinate of the wrong length, a shared
+  secret under 32 bytes: refused when the key is made. MediaMTX accepts a 1024-bit key (measured: the 1024-bit token
+  verifies).
+- **Algorithm confusion is a type, not a check.** A key is one of four families and has no way to become another; the
+  verifier hands a key only to algorithms of its family, so an HS256 token whose "secret" is the RSA public key's PEM
+  finds no HMAC key and is refused with no primitive run (a test counts the signatures checked). golang-jwt refuses it
+  too ("key is of invalid type"): same verdict, no dependence on the library's type switch.
+- **Claims.** `exp` ends the token at `exp + leeway` (golang-jwt's rule), `nbf` and `iat` in the future beyond the leeway
+  are refused (golang-jwt does not check `iat`), `iss` and `aud` (a string or an array) when configured, `sub` is the user
+  (`jwt` when absent or empty; control characters and over 256 bytes refused), `require_exp` refuses a token that never
+  ends. The permissions claim is the first present of `claim_key`s: an array of rules, or the text of one (a Keycloak
+  mapper's shape), each rule `{action, path, except, protocols}` with MediaMTX's `action` and `path` and oxrtc's `path`
+  as a list, `except` and `protocols`; `oxrtc_ips` binds the token to networks.
+- **Stricter than MediaMTX, each measured or pinned by a test.** (1) A repeated key in the header or the payload, at any
+  depth, is a refusal: MediaMTX keeps the last (`{"exp":1,"exp":4102444800}` is accepted, measured), so a proxy that
+  reads the first and the verifier that reads the last disagree about the same token. (2) `exp`, `nbf`, `iat`, `iss`, `sub`,
+  `aud` of the wrong JSON type are refused: MediaMTX lets `"exp":"4102444800"` through (measured; whether it ignores it
+  or reads it, a token meant to end must not depend on that). (3) A `crit` header is refused: MediaMTX accepts it
+  (measured), RFC 7515 4.1.11 says to refuse what is not understood. (4) A 1024-bit RSA key is refused where MediaMTX
+  verifies with it (measured). (5) A rule with a field nobody knows, an unknown action or protocol, an empty list, a
+  pattern over 256 bytes, over 64 rules: MediaMTX refuses the first two as well (measured: "could not JSON decode") and has
+  no bound on the rest. (6) A token over 16 KiB, a header over 1 KiB, a `kid` with control characters or over 256 bytes.
+  The verdict table is the `golden` test: 35 equal, 4 stricter (1-4 above), 4 not comparable (the three HS tokens, which
+  MediaMTX cannot be given, and the token whose permission names another path, which verifies and is refused at the
+  permission by both).
+- **A verified token is remembered by its SHA-256** until the sooner of its `exp` and `cache_ttl` (60 s default), at most
+  4096 of them, and forgotten when the key set is replaced (a revoked key stops vouching at once). A refused token is not
+  remembered. Measured on the corpus's test: 50 requests with one token cost one signature check.
+- **Not decided here.** What a user in a token may do on a path is the permission engine's (A3); `exclude` and the
+  chain are A5's; a JWKS and its rotation are X3's. This step ends at `Identity`.
+
+Same as MediaMTX on every verdict it can give (35 of 43), better on four, equal on the three it cannot be asked.
+
+Changes if: an identity server in the field emits `exp` as a string or a `crit` header (an option beside `require_exp`,
+off by default), or measuring shows the 4096-entry memory thrashes under a real flood of distinct valid tokens (then a
+sharded or LRU table).
+
+## D151 - The key registry is the one source of the keys, and the JSON Schema is generated from it, superset of go2rtc's (F22KY1 part 1 and F22KY2, 2026-12-15)
+
+The keys the parser accepts were known in three places that could disagree: the parser's match arms, the page
+`docs/CONFIGURATION.md` and the probe of `docs_configuration.rs` that held the two together. They are now also
+data: `crates/api/src/config/keys/` holds one `Key` per path (`api.listen`; `streams.<name>` for a map keyed by any
+name; `webrtc.ice_servers[].urls` for a list of maps) with its `Kind`, its default, its secret mark, its one-sentence
+summary and its `Reload`, one file per section, so that a lane that adds a section adds a file. 134 rows today.
+`apps/oxrtc/tests/registry.rs` holds the registry to the parser both ways: every string literal that opens a match
+arm of the parser, tried in every section, is a row and every row is accepted; every valid sample of a row's `Kind`
+parses without a warning; every refused sample (`min - 1`, `max + 1`, a word for a number, a list for a scalar, a
+word outside an enum) is refused with an error that names the key and never the value. Five rows are listed as not
+refused at parse, each with its reason in the test (the two `publish` bounds, which read a text as a stream's name;
+the log levels, checked when the logger applies them; the `env:` values, read as raw text). The page is held to the
+registry by `the_page_and_the_registry_agree_on_every_row` (rows, default, the numbers of the range, the summary).
+The go2rtc keys oxrtc does not serve are registry data too (`NOT_READ`), and a test fails when the parser starts
+serving one, so that its row is written.
+
+The JSON Schema (draft-07: go2rtc's, and the draft every YAML language server reads) is generated from the registry:
+`config/schema.rs`, `schema_kind.rs` for what each `Kind` allows, `schema_paths.rs` for one path of `paths:` read
+from `paths_keys::KEYS` (the table of MediaMTX's path keys that the parser, the suggestion and the page already
+read, shared by `paths:` and `pathDefaults:` through one `definitions.path`). One property per row with `type`,
+`default`, `description` (the summary), `enum`, `minimum` and `maximum`, and a `pattern` for an address; the maps as
+`additionalProperties`; `additionalProperties: false` at the top and in every section, as go2rtc's, so that a typo
+is a red line. The go2rtc keys oxrtc does not serve are present and `deprecated`, the hint as their description:
+the schema never calls a key unknown that go2rtc itself accepts, so a go2rtc file does not light up red.
+
+What the references do, measured on the binaries of the bench (go2rtc 1.9.15, MediaMTX 1.21.3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a schema | `GET /schema.json` `200 application/json`, 19,432 bytes: names, types, no range, no default, no summary, no oxrtc key | none (`/schema.json` `404`; its API has `/v3/config/global/get` only) | `GET /schema.json` and `GET /api/schema.json` (go2rtc answers `404` at the second), 86,798 bytes, `oxrtc --schema`, and `docs/oxrtc.schema.json` |
+| an unknown key | ignored silently | refused at start | warned, and a red line in an editor |
+
+Decisions: (1) the registry is the single source and the page is checked against it, not the other way (the page
+is written by hand; a row costs nothing at run time: it is read by tools, never by a request). (2) The schema is a
+superset of go2rtc's: every top-level section and key path of go2rtc's `www/schema.json` is a row, a `NOT_READ`
+row or one of the vendor sections the parser accepts silently (`VENDOR_SECTIONS`). (3) The route is behind the
+API's authentication like `/api/openapi.yaml`: the schema holds no secret (a test holds that no secret row has a
+default), but the API is never open by default (D7); an editor that cannot send a credential uses the committed
+file. (4) The schema is committed and held to the generator by a test that is rewritten only with
+`OXRTC_BLESS_SCHEMA=1`, never silently. (5) The proofs that need a Python and a Node the repository does not
+depend on are scripts run by a CI job (`config-schema`): `scripts/check_schema.py` (the `jsonschema` library
+over the documents' examples, 39 mistakes each caught at its key, and, with a go2rtc checkout, 95 configuration
+examples of go2rtc's own documentation: none is refused that go2rtc's schema accepts) and
+`scripts/check_schema_lsp.mjs` (yaml-language-server 2.0.0 over stdio: a typo, an out-of-range number and a wrong
+type are diagnostics at their lines, a go2rtc-only key is none, hover gives the summary, completion offers the
+section's keys). No crate was added: `jsonschema` is not a dependency of the workspace.
+
+Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX reads them, go2rtc does not;
+`paths:` already does through `paths_value::parse_bool`) and the closest-key hint of the unknown-key warning are the
+rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
+between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
+

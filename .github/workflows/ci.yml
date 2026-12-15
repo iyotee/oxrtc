@@ -239,6 +239,29 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts/tests -v
 
+  # The configuration's JSON Schema (docs/oxrtc.schema.json, F22KY2) held to
+  # real validators: the jsonschema library over every example of the documents
+  # and a corpus of mistakes, and the YAML language server every editor uses,
+  # driven over stdio. Python and Node are the runner's own; the two tools are
+  # installed here, at exact versions, and are no dependency of the repository.
+  config-schema:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: jsonschema, over the documents and a corpus of mistakes
+        run: |
+          python3 -m venv "$RUNNER_TEMP/schema-venv"
+          "$RUNNER_TEMP/schema-venv/bin/pip" install --quiet jsonschema==4.26.0 pyyaml==6.0.5
+          "$RUNNER_TEMP/schema-venv/bin/python" scripts/check_schema.py
+      - name: The YAML language server, over stdio
+        run: |
+          mkdir "$RUNNER_TEMP/lsp" && cd "$RUNNER_TEMP/lsp"
+          npm install --silent --no-audit --no-fund yaml-language-server@2.0.0
+          cd "$GITHUB_WORKSPACE"
+          node scripts/check_schema_lsp.mjs "$RUNNER_TEMP/lsp/node_modules/yaml-language-server/bin/yaml-language-server"
+
   # A release build, as release_local.py builds it (the builder's paths mapped
   # away), is read for the runner's own paths: its home, its workspace, cargo's
   # directory. What release.yml checks of the archives it publishes, here on

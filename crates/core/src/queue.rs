@@ -285,8 +285,9 @@ impl ConsumerQueue {
         }
     }
 
-    #[cfg(test)]
-    fn queued(&self) -> (usize, usize) {
+    /// The frames waiting and their bytes, for the memory accounts
+    /// ([`crate::accounts`]).
+    pub(crate) fn held(&self) -> (usize, usize) {
         let state = self.lock();
         (state.items.len(), state.bytes)
     }

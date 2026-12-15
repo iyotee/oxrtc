@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+mod always;
+mod always_keys;
 mod app;
 mod check;
 mod edge;
@@ -30,8 +32,12 @@ mod paths_rules;
 mod paths_value;
 mod permissions;
 mod preload;
+mod profiling;
 mod publish;
 mod rtsp_client;
+pub mod schema;
+mod schema_kind;
+mod schema_paths;
 mod sources;
 mod talk;
 mod timeouts;
@@ -39,6 +45,9 @@ mod transports;
 mod vendors;
 mod yaml;
 
+pub use always::{
+    ALWAYS_KEYS, AlwaysEntry, AlwaysOptions, AlwaysSection, LoadedAlways, MAX_ENTRIES as MAX_ALWAYS_ENTRIES, Selector,
+};
 pub use app::{
     APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS, DEFAULT_WATCH, DEFAULT_WATCH_POLL_MS,
     DEFAULT_WATCH_SETTLE_MS, MAX_WATCH_POLL_MS, MAX_WATCH_SETTLE_MS, MIN_WATCH_POLL_MS,
@@ -73,6 +82,7 @@ pub use paths_keys::{
 pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
+pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
 pub use publish::PublishSection;
 pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
@@ -167,6 +177,8 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
+    pub always_available: AlwaysSection,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
@@ -176,6 +188,8 @@ pub struct Config {
     pub vendors: VendorsSection,
     /// `log:`.
     pub log: LogSection,
+    /// `profiling:` (oxrtc only, D152): the `/debug/pprof` routes.
+    pub profiling: ProfilingSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
     /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).
@@ -607,6 +621,7 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("always_available", &self.always_available)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
             .field("vendors", &self.vendors)

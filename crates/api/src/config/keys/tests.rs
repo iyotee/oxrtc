@@ -16,8 +16,24 @@ fn every_path_is_one_row() {
 #[test]
 fn each_section_file_holds_only_its_own_rows() {
     let names = [
-        "api", "rtsp", "webrtc", "streams", "publish", "preload", "ffmpeg", "hls", "talk", "hass", "sources",
-        "vendors", "log", "app", "paths", "env",
+        "api",
+        "rtsp",
+        "webrtc",
+        "streams",
+        "publish",
+        "preload",
+        "ffmpeg",
+        "hls",
+        "talk",
+        "always_available",
+        "hass",
+        "sources",
+        "vendors",
+        "log",
+        "app",
+        "profiling",
+        "paths",
+        "env",
     ];
     for (rows, name) in SECTIONS.iter().zip(names) {
         assert!(!rows.is_empty(), "{name}");
@@ -53,5 +69,12 @@ fn the_secret_rows_are_the_credentials() {
     for expected in ["api.password", "api.token", "rtsp.password", "streams.<name>", "webrtc.ice_servers[].credential"]
     {
         assert!(secrets.contains(&expected), "{expected} is not marked secret: {secrets:?}");
+    }
+}
+
+#[test]
+fn a_secret_row_has_no_default() {
+    for key in all().filter(|k| k.secret) {
+        assert!(key.default.is_none(), "{} is a secret with a default: the schema would publish it", key.path);
     }
 }

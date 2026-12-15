@@ -11,14 +11,17 @@ use super::{Config, ConfigError, ExpandContext, layers, parse_file_text};
 pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
     let (config, warnings) = parse_file_text(text)?;
     crate::Auth::from_config(&config.api)?;
+    config.profiling.auth()?;
     Ok((config, warnings))
 }
 
-/// [`validate`] for the file at `path`.
+/// [`validate`] for the file at `path`: the operator's own file, so the files
+/// its `always_available:` names are read as a start reads them (F24P1).
 pub fn validate_file(path: &Path) -> Result<(Config, Vec<String>), ConfigError> {
     let mut ctx = ExpandContext::from_process().checking();
     let (text, mut said) = layers::read_expanded(path, &mut ctx)?;
     let (config, warnings) = validate(&text)?;
+    config.always_available.load()?;
     said.extend(warnings);
     Ok((config, said))
 }
@@ -46,6 +49,19 @@ mod tests {
             validate("api: {token: t, max_streams: hunter2}\n").err().map(|e| e.to_string()).unwrap_or_default();
         assert!(error.contains("api.max_streams"), "{error}");
         assert!(!error.contains("hunter2"), "{error}");
+    }
+
+    #[test]
+    fn a_slate_file_that_is_not_there_stops_the_check_naming_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("oxrtc.yaml");
+        std::fs::write(&path, "api: {token: t}\nalways_available:\n  streams: g\n  image: nowhere/still.png\n")
+            .unwrap();
+        let error = validate_file(&path).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("always_available.image: no such file"), "{error}");
+        assert!(!error.contains("nowhere"), "{error}");
+        // The text alone (the API's own check) reads no file.
+        assert!(validate("api: {token: t}\nalways_available:\n  streams: g\n  image: nowhere/still.png\n").is_ok());
     }
 
     #[test]

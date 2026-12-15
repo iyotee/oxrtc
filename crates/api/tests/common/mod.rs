@@ -233,6 +233,23 @@ pub fn auth() -> Auth {
     Auth::Credentials { basic: Some((USER.into(), PASS.into())), bearer: Some(TOKEN.into()) }
 }
 
+/// The profiler's own token, for an API built by [`profiled`].
+pub const PROFILER_TOKEN: &str = "prof-tok-1234";
+
+/// An API with the profiler on, its longest capture one second (a route
+/// answered with no `seconds` is a one-second capture, not thirty).
+pub fn profiled() -> Api {
+    Api::build(|s| {
+        s.with_profiling(
+            Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+            1,
+            false,
+            None,
+            oxrtc_core::CancellationToken::new(),
+        )
+    })
+}
+
 pub fn basic(user: &str, pass: &str) -> String {
     format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}")))
 }
@@ -443,6 +460,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api"),
     ("GET", "/api/schemes"),
     ("GET", "/api/openapi.yaml"),
+    ("GET", "/api/schema.json"),
+    ("GET", "/schema.json"),
     ("GET", "/api/streams"),
     ("PUT", "/api/streams?name=x&src=fake:x"),
     ("PATCH", "/api/streams?name=x&src=fake:x"),

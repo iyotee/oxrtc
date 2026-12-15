@@ -34,6 +34,9 @@ mod control_v1;
 mod cors;
 mod counted;
 mod cross_site;
+mod debug_heap;
+mod debug_query;
+mod debug_routes;
 mod dot;
 mod edge;
 mod fmp4;
@@ -89,6 +92,8 @@ pub use backend::{
 };
 pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
+pub use debug_heap::ProcessProbe;
+pub use debug_routes::profiler_router;
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]
 pub use edge::{UnixGuard, bind_unix};
@@ -199,6 +204,7 @@ pub struct ApiState {
     /// `None` for a server the binary did not wire one for (every test
     /// harness that does not need it).
     reloader: Option<ReloadHandle>,
+    profiling: Option<Arc<debug_routes::Profiler>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -264,6 +270,7 @@ impl ApiState {
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),
             reloader: None,
+            profiling: None,
         }
     }
 

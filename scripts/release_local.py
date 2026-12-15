@@ -226,6 +226,23 @@ def variable_for(prefix: str, target: str) -> str:
     return prefix + (name.upper() if prefix == "CARGO_TARGET_" else name)
 
 
+def short_form(path: str) -> str | None:
+    """The 8.3 form of an existing Windows path (`C:\\Users\\RUNNER~1\\CARGO~1`
+    for `C:\\Users\\runneradmin\\.cargo`), or None: off Windows, no such path, or
+    a path that is its own short form. cmake hands a C compiler short paths, and
+    `__FILE__` then names the builder in a form `/d1trimfile:<long path>` does not
+    match (found in the Windows binaries of the first workflow run)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    length = ctypes.windll.kernel32.GetShortPathNameW(path, buffer, 1024)  # type: ignore[attr-defined]
+    if length == 0 or length >= 1024 or buffer.value == path:
+        return None
+    return buffer.value
+
+
 def path_prefix_maps(environ: dict[str, str]) -> list[tuple[str, str]]:
     """What the builder's paths become in what it writes: the checkout `/oxrtc`,
     cargo's directory `/cargo`, rustup's `/rustup`. Both separators of each, since
@@ -244,9 +261,11 @@ def path_prefix_maps(environ: dict[str, str]) -> list[tuple[str, str]]:
         # built elsewhere).
         if any(character.isspace() for character in source):
             continue
-        for variant in (source, source.replace("\\", "/"), source.replace("/", "\\")):
-            if (variant, replacement) not in maps:
-                maps.append((variant, replacement))
+        short = short_form(source)
+        for base in (source, short) if short else (source,):
+            for variant in (base, base.replace("\\", "/"), base.replace("/", "\\")):
+                if (variant, replacement) not in maps:
+                    maps.append((variant, replacement))
     return maps
 
 
@@ -254,7 +273,8 @@ def build_environment(platform: Platform, environ: dict[str, str]) -> dict[str, 
     """No path of the builder in the binary, and on Windows the C runtime linked
     in. `--remap-path-prefix` for rustc (panic locations, debug information) and
     the C compiler's own for the C code (aws-lc, libopus): `-ffile-prefix-map`
-    for clang and zig, `/d1trimfile:` for MSVC's cl. `+crt-static` because the
+    for clang and zig, `/d1trimfile:` for MSVC's cl, `/clang:-ffile-prefix-map` for
+    clang-cl (Windows on ARM). `+crt-static` because the
     archive is unzipped and run, and a fresh Windows has no VCRUNTIME140.dll.
     Set for the target only, so build scripts and `cargo test` are untouched; a
     RUSTFLAGS of the caller's would override it, and check_binary would then
@@ -264,6 +284,15 @@ def build_environment(platform: Platform, environ: dict[str, str]) -> dict[str, 
     if platform.windows:
         rustflags.append("-C target-feature=+crt-static")
         trims = [f"/d1trimfile:{source}" for source, _ in maps]
+        if platform.target.startswith("aarch64"):
+            # Windows on ARM compiles aws-lc with clang-cl, which has no
+            # /d1trimfile (its own option goes through /clang:), and libopus
+            # with MSVC's cl, which has no /clang: (a warning, ignored): both
+            # are given, each compiler takes its own (measured on the
+            # windows-11-arm runner: with /d1trimfile alone aws-lc-sys's objects
+            # name the short cargo directory, with /clang: alone opusic-sys's
+            # name the long one).
+            trims += [f"/clang:-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
         cflags = " ".join(filter(None, (environ.get(variable_for("CFLAGS_", platform.target)), *trims)))
     else:
         flags = [f"-ffile-prefix-map={source}={replacement}" for source, replacement in maps]

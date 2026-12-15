@@ -17,6 +17,7 @@ runner, on the archives it is about to publish.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -57,11 +58,31 @@ def candidates(environ: dict[str, str] | None = None) -> list[str]:
     return found
 
 
+# A Windows path in its 8.3 form (`C:\\Users\\RUNNER~1\\CARGO~1\\registry`). A C
+# compiler that is handed a short path writes it into `__FILE__`, and no needle
+# made from the long name finds it: the Windows binaries of the first release
+# workflow run carried `C:\\Users\\RUNNER~1\\CARGO~1\\registry\\src\\INDEXC~1.IO-\\AWS-LC~2.0\\...`
+# past a check that knew only `C:\\Users\\runneradmin`. A name is at most eight
+# characters before `~N`, a segment has no space, and no part of a legitimate path
+# of ours (`C:\\ProgramData\\oxrtc`) holds a tilde and a digit.
+SHORT_NAME = re.compile(rb"[A-Za-z]:[\\/](?:[^\\/\s\"<>|*?:\x00-\x1f\x7f-\xff]+[\\/]){0,12}[^\\/\s\"<>|*?:\x00-\x1f\x7f-\xff]{1,6}~[0-9]")
+
+
+def short_names(data: bytes) -> list[str]:
+    """The 8.3 Windows paths `data` contains, each up to its short segment."""
+    found: list[str] = []
+    for match in SHORT_NAME.finditer(data):
+        text = match.group().decode("ascii", "replace")
+        if text not in found:
+            found.append(text)
+    return found
+
+
 def find(data: bytes, needles: list[str]) -> list[str]:
     """The needles `data` contains, whatever their case (a drive letter, a
-    user name: Windows writes either)."""
+    user name: Windows writes either), and the 8.3 paths it names."""
     lowered = data.lower()
-    return [needle for needle in needles if needle.lower().encode("utf-8") in lowered]
+    return [needle for needle in needles if needle.lower().encode("utf-8") in lowered] + short_names(data)
 
 
 def scan_file(path: Path, needles: list[str]) -> list[str]:
