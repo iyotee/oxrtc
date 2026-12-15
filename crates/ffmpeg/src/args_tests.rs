@@ -416,15 +416,15 @@ fn a_url_input_is_left_as_it_is() {
 #[test]
 fn the_rate_guess_is_skipped_only_for_the_relay_and_an_ffmpeg_that_reads_the_rate() {
     let relay = plan_of("ffmpeg:camera_1_src#video=h264", OPENIVR).unwrap();
-    let skipped = relay.args_reading_as("{output}", None, true);
+    let skipped = relay.args_reading_as("{output}", None, &Caps::modern());
     assert_eq!(skipped.get(3..5), Some(&["-fpsprobesize".to_owned(), "0".to_owned()][..]), "{skipped:?}");
     // FFmpeg 6.1 and 7.1 do not read `a=framerate`: their guess is kept.
-    let kept = relay.args_reading_as("{output}", None, false);
+    let kept = relay.args_reading_as("{output}", None, &Caps::default());
     assert!(!kept.iter().any(|a| a == "-fpsprobesize"), "{kept:?}");
     assert_eq!(kept.len() + 2, skipped.len());
     // A camera's own URL is never told: its rate is the camera's.
     let camera = plan_of("ffmpeg:rtsp://192.0.2.10/live#video=h264", OPENIVR).unwrap();
-    assert!(!camera.args_reading_as("{output}", None, true).iter().any(|a| a == "-fpsprobesize"));
+    assert!(!camera.args_reading_as("{output}", None, &Caps::modern()).iter().any(|a| a == "-fpsprobesize"));
     // Nor a URL of the relay the operator wrote: it does not say it is a
     // transcode (`source=ffmpeg:`), so the relay answers it at once, with a
     // pace or without, and FFmpeg's guess is what makes up for a missing one
@@ -433,7 +433,10 @@ fn the_rate_guess_is_skipped_only_for_the_relay_and_an_ffmpeg_that_reads_the_rat
     {
         let url = plan_of(written, OPENIVR).unwrap();
         assert!(url.local(), "{written}");
-        assert!(!url.args_reading_as("{output}", None, true).iter().any(|a| a == "-fpsprobesize"), "{written}");
+        assert!(
+            !url.args_reading_as("{output}", None, &Caps::modern()).iter().any(|a| a == "-fpsprobesize"),
+            "{written}"
+        );
     }
     // The stream read by name is the one that says it.
     assert!(skipped.iter().any(|a| a.contains("/camera_1_src?video&source=ffmpeg:")), "{skipped:?}");

@@ -208,6 +208,8 @@ pub struct ApiState {
     /// `None` for a server the binary did not wire one for (every test
     /// harness that does not need it).
     reloader: Option<ReloadHandle>,
+    /// What `GET /api/config?effective` shows (F22LD3); `None` answers `501`.
+    effective: Option<config::EffectiveView>,
     profiling: Option<Arc<debug_routes::Profiler>>,
     /// The Prometheus page, when `metrics:` is on (F21O3).
     metrics: Option<Arc<metrics_route::Metrics>>,
@@ -278,6 +280,7 @@ impl ApiState {
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),
             reloader: None,
+            effective: None,
             profiling: None,
             metrics: None,
             stats: Arc::default(),
@@ -419,6 +422,13 @@ impl ApiState {
     /// ([`ReloadHandle::new`]). Without it both routes answer `501`.
     pub fn with_reloader(mut self, reloader: ReloadHandle) -> Self {
         self.reloader = Some(reloader);
+        self
+    }
+
+    /// The configuration `GET /api/config?effective` shows (F22LD3): the
+    /// binary keeps the cell current across reloads.
+    pub fn with_effective(mut self, view: config::EffectiveView) -> Self {
+        self.effective = Some(view);
         self
     }
 

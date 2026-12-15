@@ -1,0 +1,13 @@
+Devices:
+ D. = Demuxing supported
+ .E = Muxing supported
+ --
+ DE alsa            ALSA audio input/output
+ D  fbdev           Linux framebuffer
+ D  kmsgrab         KMS screen capture
+ D  lavfi           Libavfilter virtual input device
+ D  oss             OSS (Open Sound System) capture
+ D  pulse           Pulse audio input
+ D  video4linux2,v4l2 Video4Linux2 device grab
+ D  x11grab         X11 screen capture, using XCB
+  E xv              XV (XVideo) output device

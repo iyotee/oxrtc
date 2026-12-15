@@ -311,6 +311,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "config_print"
+path = "fuzz_targets/config_print.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "web_headers"
 path = "fuzz_targets/web_headers.rs"
 test = false
@@ -418,6 +425,13 @@ bench = false
 [[bin]]
 name = "ffmpeg_encoders"
 path = "fuzz_targets/ffmpeg_encoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffmpeg_caps"
+path = "fuzz_targets/ffmpeg_caps.rs"
 test = false
 doc = false
 bench = false

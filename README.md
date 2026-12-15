@@ -146,7 +146,7 @@ private networks: a viewer's WebRTC media arrives on port 8555, UDP and TCP.
 *Next release*, described in [PACKAGING.md](docs/PACKAGING.md):
 
 - `-c`, several files and `key.sub=value` pieces merged in order, `oxrtc.yaml`
-  or `go2rtc.yaml` found by itself, `oxrtc --check <file>`.
+  or `go2rtc.yaml` found by itself, `oxrtc --validate-conf` (what a start would say, starting nothing).
 - A hardened systemd unit in every Linux archive, and on Windows
   `oxrtc service install` to start it at boot.
 - Container images on `ghcr.io/iyotee/oxrtc`, with or without FFmpeg.

@@ -44,6 +44,10 @@ pub use reload_harness::reload_plan;
 mod expand_harness;
 pub use expand_harness::config_expand;
 
+#[path = "fuzzing_print.rs"]
+mod print_harness;
+pub use print_harness::config_print;
+
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
 /// no `a=` and no line end, an `mse` codec list makes a wish of known codecs

@@ -45,7 +45,7 @@ pub fn child(prefix: &str, key: &str) -> String {
 /// A key that is not a string (`1:`, `true:`) as the text it is written
 /// with: the document is a tree before the parser says whether such a key is
 /// accepted, and a path must exist for it either way.
-fn key_text(key: &Tree) -> String {
+pub(super) fn key_text(key: &Tree) -> String {
     match key {
         Tree::String(s) => s.clone(),
         Tree::Bool(b) => b.to_string(),

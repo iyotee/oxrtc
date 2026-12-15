@@ -218,6 +218,19 @@ pub fn encoder_listing(data: &[u8]) -> Result<(), String> {
     crate::hardware::fuzz::listing_bytes(data)
 }
 
+/// The readers of what `ffmpeg -version`, `-decoders`, `-filters`, `-hwaccels`,
+/// `-devices` and `-protocols` print, and the flags the answer decides (its
+/// first byte says which listing the rest is given as): never a panic, the same
+/// answer twice, every name a short word of the text, the sets bounded, a
+/// listing the sum of its lines, the burst flag added once and only before a `-re`.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn caps_listing(data: &[u8]) -> Result<(), String> {
+    crate::caps::fuzz::listing_bytes(data)
+}
+
 /// The reader of a source's `#drawtext=` value (its first byte the flags, bit 0
 /// allowing fontconfig): read or refused without a panic, the same way twice; what
 /// is accepted is a filter with no free `,` `;` `[` `]`, only options of the table,

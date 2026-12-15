@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use oxrtc_api::Command as ApiCommand;
-use oxrtc_api::config::{Layer, LoadedTree};
+use oxrtc_api::config::{EffectiveView, Layer, LoadedTree};
 use oxrtc_core::CancellationToken;
 
 use crate::logging::LogHandle;
@@ -42,6 +42,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             logs: Some(logs.memory()),
             commands: Some(commands.clone()),
             reload: Some(ask.clone()),
+            effective: None,
         };
         let started_from_file = match oxrtc_api::config::load_layers_tree(layers) {
             Ok(loaded) => match logs.prepare(&loaded.config.log) {
@@ -71,7 +72,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
         };
-        let (loaded, app) = match (started_from_file, ran.take()) {
+        let (loaded, app, view) = match (started_from_file, ran.take()) {
             (Ok(started), _) => started,
             (Err(error), None) => {
                 tracing::error!("{error}");
@@ -91,7 +92,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
         };
         let reloading = CancellationToken::new();
         let reload_task = app.reload_handle().map(|handle| {
-            let mut engine = Engine::new(layers.to_vec(), &loaded);
+            let mut engine = Engine::new(layers.to_vec(), &loaded).with_view(view.clone());
             engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
             engine.register(Box::new(LimitsComponent::new(app.hub().clone())));
             let applier = logs.applier();
@@ -144,9 +145,11 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
 /// Starts the server from `config` (its log levels and layout are in force:
 /// the caller applied them); the configuration is handed back with the
 /// running server.
-async fn start(loaded: LoadedTree, launch: Launch) -> Result<(LoadedTree, App), String> {
+async fn start(loaded: LoadedTree, mut launch: Launch) -> Result<(LoadedTree, App, EffectiveView), String> {
+    let view = EffectiveView::new(loaded.effective());
+    launch.effective = Some(view.clone());
     match App::start_with(&loaded.config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
-        Ok(app) => Ok((loaded, app)),
+        Ok(app) => Ok((loaded, app, view)),
         Err(error) => Err(error.to_string()),
     }
 }

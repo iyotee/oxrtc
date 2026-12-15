@@ -114,7 +114,7 @@ it; reopened on the first request).
 | HLS segment and part lengths, segment count | no | `hlsSegmentDuration`, `hlsPartDuration`, `hlsSegmentCount` | done (P7, D69): `hls.segment_ms`, `hls.part_ms`, `hls.segment_count` | - |
 | Deadlines of the servers, RTP payload size | no (`rtsp.pkt_size` only) | `readTimeout`, `writeTimeout`, `rtspSessionTimeout`, `udpMaxPayloadSize` | done (P7, D69): seven deadline keys and `rtsp.pkt_size`, bounded and held against one another | - |
 | Candidates by name and `stun:port`, `webrtc.filters` | yes | `webrtcAdditionalHosts`, `webrtcIPsFromInterfaces*`, `webrtcLocalUDPAddress` | done (P7, D69): names resolved every 5 minutes, `stun:port` from the STUN servers, the six filters (`turns:` is R43's) | - |
-| The command line: `-c` repeated, `-v`, `-d`, no flag, `--check` | yes | `--validate-conf`, no repeat | done (P7, D63) | - |
+| The command line: `-c` repeated, `-v`, `-d`, no flag, `--validate-conf` (`--check`), `--print-config`, `--strict` | yes | `--validate-conf`, no repeat | done (P7, D63, F22LD3) | - |
 | MPEG-TS over HTTP, ADTS, Y4M, FLV over HTTP | yes | no | no | M6 |
 | RTMP play | yes | yes | no | M6 |
 | SRT read | no | yes | no | M6 |
@@ -172,7 +172,7 @@ it; reopened on the first request).
 
 | Feature | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
-| YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md) | M5 to M7, key by key |
+| YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md); the reading of the file (several sources, `${NAME}`, a check that starts nothing, the effective view, strict) is done (F22LD1 to F22LD3, D63, D132, D165) | M5 to M7, key by key |
 | `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | done (F22LD2, D132): `${NAME}` and `${NAME:default}` in every file source with go2rtc's grammar and lookup order (`env:`, `$CREDENTIALS_DIRECTORY`, the process), structure-safe, names checked, every value a secret; `MTX_*` overrides are F22KY3 | F22KY3 |
 | Several `-c` files and inline overrides | yes | no | partial: several `-c` (files, `{...}` inline, `key.sub=value`, a quoted segment for a dotted stream name) merged in order (D63), `OXRTC_CONFIG`, the default search of MediaMTX's places plus beside the executable, a missing file skipped with a warning (D110) - `${ENV}` defaults, provenance per key and the real-path comparison with go2rtc over the twelve merge cases are not done yet | F22LD1 |
 | JSON schema for editors | yes | no | yes: generated from the key registry, `oxrtc --schema`, `docs/oxrtc.schema.json`, `GET /schema.json` and `/api/schema.json`, checked with the real YAML language server and `jsonschema` (F22KY2, D151) | F22KY2 |

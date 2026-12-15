@@ -47,6 +47,9 @@ pub struct AppSection {
     /// `app.watch_settle_ms`: how long a changed file must stay as it is
     /// before it is read.
     pub watch_settle_ms: Option<u64>,
+    /// `app.strict` (F22LD3): a warning that names an unknown key or a
+    /// variable that is not set is an error.
+    pub strict: Option<bool>,
 }
 
 impl AppSection {
@@ -58,6 +61,12 @@ impl AppSection {
     /// Whether the file sources are watched.
     pub fn watching(&self) -> bool {
         self.watch.unwrap_or(DEFAULT_WATCH)
+    }
+
+    /// Whether the warnings [`super::is_strict_warning`] knows refuse the
+    /// load (off unless asked).
+    pub fn strict_mode(&self) -> bool {
+        self.strict.unwrap_or(false)
     }
 
     /// How often the watcher looks at each file.
@@ -72,7 +81,7 @@ impl AppSection {
 }
 
 /// Every key of `app:`, in the order the documents list them.
-pub const APP_KEYS: [&str; 4] = ["reload_min_interval_ms", "watch", "watch_poll_ms", "watch_settle_ms"];
+pub const APP_KEYS: [&str; 5] = ["reload_min_interval_ms", "watch", "watch_poll_ms", "watch_settle_ms", "strict"];
 
 fn boolean(value: &Value, path: &str) -> Result<Option<bool>, ConfigError> {
     match value {
@@ -102,6 +111,7 @@ pub(super) fn key(app: &mut AppSection, key: &str, value: &Value, path: &str) ->
         "watch" => app.watch = boolean(value, path)?,
         "watch_poll_ms" => app.watch_poll_ms = ranged(value, path, MIN_WATCH_POLL_MS, MAX_WATCH_POLL_MS)?,
         "watch_settle_ms" => app.watch_settle_ms = ranged(value, path, 0, MAX_WATCH_SETTLE_MS)?,
+        "strict" => app.strict = boolean(value, path)?,
         _ => return Ok(false),
     }
     Ok(true)

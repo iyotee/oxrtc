@@ -145,7 +145,7 @@ pub(crate) fn reason_of(kept: &[u8]) -> Option<String> {
 
 /// FFmpeg's standard output, at most `max` bytes, `None` when it could not be
 /// started, did not finish within `limit` or failed.
-async fn read_stdout(launch: &Launch, args: &[String], limit: Duration, max: usize) -> Option<String> {
+pub(crate) async fn read_stdout(launch: &Launch, args: &[String], limit: Duration, max: usize) -> Option<String> {
     let mut process = spawn(command(launch, args, Stdio::null(), Stdio::piped()), &launch.bin).await.ok()?;
     let mut stdout = process.child.stdout.take()?;
     let drained = process.child.stderr.take().map(|stderr| tokio::spawn(first_lines(stderr)));

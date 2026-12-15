@@ -11,7 +11,7 @@ mod engine;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzz;
 mod probe;
-mod run;
+pub(crate) mod run;
 
 pub use engine::{Codec, Engine, Platform, Probe};
 pub use probe::{HardwareProbe, LIMIT, PARALLEL, ProbeRow, RETRY, TTL, WHY_BYTES};
