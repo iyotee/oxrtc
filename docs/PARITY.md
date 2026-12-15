@@ -61,7 +61,7 @@ it; reopened on the first request).
 | WebRTC pull (WHEP, go2rtc WebSocket, vendor signalling: Kinesis, OpenIPC, Creality, SwitchBot, Wyze bridge) | yes | WHEP | partly: the three spellings, every fragment and the driver are read and listed (F29 WH1, D103); no signalling and no media engine yet | M6 (WHEP, go2rtc WS), M8 (vendor) |
 | Media over QUIC pull | no | yes | no | M10 |
 | ONVIF (`onvif://`: profiles, stream URI, snapshot URI; discovery) | yes | no | no | M6 |
-| FFmpeg: any input it reads (files, HLS, devices), transcoding, hardware encoders | yes | through hooks | partial: transcodes of a stream or an RTSP URL to H.264, Opus and Motion JPEG (`#video=mjpeg` alone, on FFmpeg's standard output, D46), templates, `#input=`; no file, device, hardware, `#raw` | M6 (R12) |
+| FFmpeg: any input it reads (files, HLS, devices), transcoding, hardware encoders | yes | through hooks | partial: transcodes of a stream or an RTSP URL to H.264, Opus and Motion JPEG (`#video=mjpeg` alone, on FFmpeg's standard output, D46), templates, `#input=`, inline `#raw=` and `#input=` arguments read against an allow-list (D167; go2rtc runs them as written, and refuses any source with a space over its API); no file, device, hardware | M6 (R12) |
 | A test pattern (`ffmpeg:virtual`) | yes | no | no | M6 |
 | `exec:` (a program's output: pipe or RTSP) | yes | `runOnInit` / `runOnDemand` | never by default (SEC-007); **opt-in** with an allow-list of programs | M6 |
 | `echo:` / `expr:` (a script or an expression that returns the URL) | yes | no | never by default; opt-in with `exec` | M6 |

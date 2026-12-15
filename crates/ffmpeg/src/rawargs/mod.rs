@@ -128,6 +128,7 @@ impl Checker {
     /// The encoders (and `copy`) this FFmpeg has: a codec name outside the
     /// list is refused with the list's size in the sentence.
     #[must_use]
+    #[cfg_attr(not(test), allow(dead_code))] // FFIN2's probe fills it
     pub fn with_codecs(mut self, names: impl IntoIterator<Item = String>) -> Self {
         self.codecs = Some(names.into_iter().collect());
         self
@@ -135,6 +136,7 @@ impl Checker {
 
     /// The fonts `drawtext` of a `-vf` chain may use.
     #[must_use]
+    #[cfg_attr(not(test), allow(dead_code))] // FFHW5 gives the configured fonts
     pub fn with_fonts(mut self, fonts: FontSet) -> Self {
         self.fonts = Some(fonts);
         self
@@ -267,6 +269,24 @@ fn option(token: &str, side: Side) -> Result<&'static Def, RawError> {
         return Err(RawError::WrongPlace { token: show(token), place });
     }
     Ok(def)
+}
+
+/// Tokens as a text that [`crate::split::quote_split`] reads back as them.
+pub(crate) fn join(tokens: &[String]) -> Option<String> {
+    let mut parts = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let plain = !token.is_empty() && !token.starts_with(['"', '\'']) && !token.contains([' ', '\t', '\r', '\n']);
+        if plain {
+            parts.push(token.clone());
+        } else if !token.contains('"') && !token.is_empty() {
+            parts.push(format!("\"{token}\""));
+        } else if !token.contains('\'') && !token.is_empty() {
+            parts.push(format!("'{token}'"));
+        } else {
+            return None;
+        }
+    }
+    Some(parts.join(" "))
 }
 
 /// The tokens of a text, with the size limits applied before anything else.

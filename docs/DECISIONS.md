@@ -9862,6 +9862,51 @@ Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX r
 rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
 between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
 
+## D160 - The playlist layer of an HLS source: what is read, tolerated and refused, and which variant is chosen (HSPL1 and HSPL2, 2026-12-15)
+
+`crates/hls-playlist` reads the playlists of an HLS **source**. Two behaviours are decisions, the rest follows
+RFC 8216 and what encoders write.
+
+**Tolerated, each flagged in `Quirks` and tested:** a byte order mark; CR LF and a lone CR; blank lines,
+comments and padding on any line; `#EXTM3U` preceded by whitespace; a last line with no line break; no
+`EXT-X-VERSION`, `EXT-X-TARGETDURATION` or `EXT-X-MEDIA-SEQUENCE` (0); `EXTINF` of 0, negative (read as 0), an
+integer, `.5`, without the comma or with a title that has commas; an `EXTINF` above the target duration (flagged
+per segment, and counted again above 1.5 times); `EXT-X-BYTERANGE` before or after `EXTINF` (FFmpeg writes it
+after); an omitted offset (after the previous range of the same resource, else 0 and counted); URIs with
+spaces, `#` and non-ASCII; a URI line with no `EXTINF` (ignored); an unreadable program date (ignored); an
+`EXT-X-STREAM-INF` whose URI never comes (dropped, counted); unknown tags (RFC 8216 4.1).
+
+**Refused, with a reason that quotes nothing:** a body over 8 MiB; an HTML or XML page; binary data; a first
+line other than `#EXTM3U`; text that is not UTF-8; an IPTV channel list (`EXTINF` with `tvg-*` or `group-title`);
+segments and variants in one file; a quoted attribute never closed; a key with an IV over 16 bytes or not hex; a
+map without a URI; a variable defined twice, with an invalid name or never defined; expansion past 64 KiB a
+line or 32 MiB in all; every count limit of `limits.rs`. go2rtc 1.9.15 reads the body with `io.ReadAll`, no bound
+and no check that it is a playlist (`refs/go2rtc/pkg/hls/reader.go:103`).
+
+**Which variant (HSPL2).** go2rtc takes the first `EXT-X-STREAM-INF` by regular expression, whatever it is, and
+ignores `EXT-X-MEDIA`, so a stream whose sound is a rendition is silent (`reader.go:31-41`, read in the source).
+MediaMTX 1.21.3 (measured: a master listing a 80x60 variant before a 160x120 one, read through MediaMTX's HLS
+source and `ffprobe` on its RTSP output) reads the higher one, 160x120 H.264 with its AAC track; given a master
+whose 80x60 variant has `BANDWIDTH=900000,AVERAGE-BANDWIDTH=100000` against 523391 and 498325 for the 160x120,
+it reads the 80x60: it ranks by **`BANDWIDTH`**, the peak. oxrtc's default: among the variants whose pictures and
+sounds `codec_support` carries (a variant without `CODECS` is kept and probed at run time), a picture before sound
+only, then the highest **`AVERAGE-BANDWIDTH`** (else `BANDWIDTH`), the first listed on a tie. It agrees with
+MediaMTX wherever peak and average rank the variants alike, and where they do not it follows the average: the peak
+of a variable-rate encode says how large a burst can be, not how good the picture is. A variant that carries the
+picture but not all the sound (H.264 with AC-3) is chosen only when no variant carries everything, and one that
+carries only some sound only after that; MediaMTX skips the track it cannot carry and plays the rest, and so do we,
+but a variant that loses nothing wins. When nothing is carried the reason is MediaMTX's wording, "the stream doesn't
+contain any supported codec". The demuxed audio rendition of the variant's group is chosen as RFC 8216 says
+(`DEFAULT`, then `AUTOSELECT`, then the first listed; go2rtc reads none). `#variant`, `#bandwidth`, `#resolution`,
+`#audio` and `#video` override it; the same stream listed at several URIs (RFC 8216 6.3.4) is the chosen variant's
+backup list, and the other streams are an ordered failover list for the engine (HSEN6).
+
+**The support table** (`codec_support`) says H.264, H.265 (`hvc1`, `hev1`, and Dolby Vision `dvh1`/`dvhe` on its
+HEVC base layer), AAC-LC, HE-AAC and HE-AACv2, Opus and FLAC are carried, and AV1, VP9, VP8, MP3, AC-3, E-AC-3,
+other AAC object types and subtitles are not, until the codec lane (F30) flips each entry; `crates/hls-media`'s table
+(`unsupported.rs`) says the same of the segments, and the two are one place to edit per family.
+
+
 ## D159 - When a slot is away: the triggers, the shape, and the bounds of a slate (F24 A2, 2026-12-15)
 
 **Decision.** A task per slot, alive only while the slot has demand and the hub has a maker and a configuration for the stream, decides when the
@@ -10126,3 +10171,47 @@ of the three that can be found.
 have; against an ONVIF device's own firmware it is stricter on amplification (a camera answers every Probe it
 hears, from any source). Not done in this decision, left to the wiring step: the configuration keys
 (`onvif.discovery.*`) and `SetDiscoveryMode`, which need `OVC1`'s identity and `OVC3`'s listener.
+
+## D167 - Inline `#raw=` and `#input=` arguments are read against a table, never run as written (F16 FFRAW1-FFRAW2, 2026-12-15)
+
+**The question.** go2rtc splits what follows `#raw=` or `#input=` by shell rules and runs it
+(`configTemplate` in `internal/ffmpeg/ffmpeg.go`, `pkg/shell.QuoteSplit`): `ffmpeg:cam#raw=-vf transpose=1`,
+`#raw=-ss 00:00:20` (its issue 509) and `#input=-timeout {timeout} -i {input}` are its README's lines, and
+`#raw=-y out.mp4` or `-vf movie=file` run too. oxrtc took template names only (D6), so the README's lines failed
+with "no template named". MediaMTX has nothing of its own: its operator writes the whole command (`runOnInit`).
+
+**Measured on go2rtc 1.9.15 and FFmpeg 8.0.1.** Through the configuration file, `ffmpeg:virtual?video=testsrc&size=320x240#video=h264#raw=-metadata title=x -t 1`
+runs as `... -i testsrc=size=320x240 -metadata title=x -t 1 -c:v libx264 ...` (its `[exec] run` line, trace level) and
+`frame.jpeg` answers 200: every token is the operator's own. Through `PUT /api/streams`, the same line is refused `400`
+`streams: source with spaces may be insecure` (`internal/streams/handlers.go` `Validate`: any whitespace in a source),
+so a lawful `#raw=-vf transpose=1` cannot be added by the API at all, only by the file.
+
+**Decision.**
+
+1. A `#raw=` or `#input=` value is, in this order: a template of the file (free text, the operator wrote it, D6);
+   for `#raw=` a built-in Home Assistant layout (D67); otherwise inline arguments, split as go2rtc splits them
+   (`split::quote_split`) and read by `crates/ffmpeg/src/rawargs` against a table of 82 options with a type each
+   (flags, bounded numbers, `WxH`, bitrates, `[HH:]MM:SS[.ms]` times, frame rates, word lists, codec names, `-map 0:v:N`
+   or `0:a:N`, `-x265-params` pairs, `-user_agent`, `-timeout {timeout}`, `-f` from decklink, v4l2, alsa, dshow,
+   avfoundation, gdigrab, x11grab) and 25 allow-listed filters plus `pan`, `drawtext` only through the FFHW2 builder.
+   A bare word that is no template says "no template named" as before.
+2. Refused for good, the reason in the sentence: every `-i` but the input template's own `-i {input}` (last, once),
+   `-filter_complex`, `-lavfi`, `-filter_script`, `-y`, `-n`, `-protocol_whitelist`, `-headers`, `-metadata`, `-attach`,
+   `-dump_attachment`, the hardware flags (they belong to `#hardware=`), `-f` in `#raw=` (the output is oxrtc's), `-f lavfi`
+   in `#input=` (FFIN5's), every filter that reads a file or opens a connection (movie, amovie, subtitles, ass, sendcmd,
+   lut3d, haldclut, zmq, curves, geq), any path-shaped value, `@file`, a quote or backslash in a filter outside
+   `drawtext`; 1024 bytes, 64 tokens, 120 bytes a token. The sentence names the fragment and the first bad token (a URL
+   as `<url>`, so no credential is repeated) and says where anything else goes: a template of the `ffmpeg:` section.
+3. A `-vf` chain in `#raw=` joins the plan's own (`#width`, `#height`, `#rotate`, a layout), theirs first. go2rtc emits
+   two `-vf` and FFmpeg keeps the last without a word: `#width=640#raw=-vf transpose=1` would lose the scale.
+4. Order is go2rtc's: the input options, `-i`, the `#raw=` arguments (in the order written), the codec arguments, the
+   filters, the output. A source with `#raw=-ss 00:00:20` gives go2rtc's vector (its issue 509 test).
+5. The inline form is accepted over `PUT /api/streams` too (go2rtc refuses it there), because what it accepts is
+   harmless by table and not by the absence of a space.
+
+**Why this is the same or better.** Every harmless line go2rtc's README, templates and tests write (50 for `#raw=`, 14
+for `#input=`) is accepted and gives its argument vector; what go2rtc would run and could harm (a file written or
+read, a second input, a graph that opens a connection) is refused with the token named; MediaMTX offers nothing here.
+The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
+(FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
+`#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.

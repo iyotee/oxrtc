@@ -249,7 +249,8 @@ async fn a_slate_does_not_hide_a_dead_source_from_the_watchdog() {
 
 #[tokio::test(start_paused = true)]
 async fn a_source_that_returns_during_the_minimum_waits_with_its_keyframe_and_takes_over_when_it_passes() {
-    for (min_ms, cutover) in [(0u64, 100u64), (1000, 1000)] {
+    // With no minimum the source takes over when its retry (jittered) delivers.
+    for (min_ms, cutover, slack) in [(0u64, 50u64, 400u64), (1000, 1000, 60)] {
         let factory = Arc::new(FakeFactory::default());
         let mut script = Script::video(Codec::H264, [Script::gop(10), Script::gop(10)].concat());
         script.fail_first = 1;
@@ -263,7 +264,7 @@ async fn a_source_that_returns_during_the_minimum_waits_with_its_keyframe_and_ta
         let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
         let events = watch(&mut sub, start, ms(1500)).await;
         let live = first(&events, is_live).expect("the source took over");
-        assert!(live >= ms(cutover) && live <= ms(cutover + 60), "min {min_ms}: live at {live:?}");
+        assert!(live >= ms(cutover) && live <= ms(cutover + slack), "min {min_ms}: live at {live:?}");
         assert_eq!(events.iter().find(|(_, ev)| is_live(ev)).map(|(_, ev)| ev.clone()), Some(Ev::Live(true)));
         let lives: Vec<_> = events.iter().filter(|(_, ev)| is_live(ev)).collect();
         assert_eq!(lives.len(), 20, "min {min_ms}: no frame of the source is lost to the wait");

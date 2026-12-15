@@ -1,0 +1,27 @@
+[package]
+name = "oxrtc-hls-playlist"
+description = "The playlist layer of an HLS source for oxrtc: media and multivariant playlists, attribute lists, variables, codec strings and variant selection in, plain data out. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The shared FFmpeg locator of the real-path tests (`tools.rs`) runs its binaries
+# with tokio.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+tempfile = "3"
+
+[lints]
+workspace = true

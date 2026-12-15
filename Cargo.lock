@@ -1905,6 +1905,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-hls-playlist"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "oxrtc-hooks"
 version = "0.3.0"
 dependencies = [
