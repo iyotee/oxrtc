@@ -4,13 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use super::*;
-use crate::test_support::{live_interface, skip};
-
-/// Every live test here multicasts on the same group and port 3702 of the same
-/// interface, so a fixture started by one test answers the probe of another
-/// (a spoofed-answer test would then see the other test's device). The live
-/// tests take this lock in turn instead of running side by side.
-static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+use crate::test_support::{LIVE, live_interface, skip};
 
 /// A `ProbeMatches` envelope, built the same way `message_tests.rs` does
 /// (this crate has no XML writer of its own beyond [`message::build_probe`]:
