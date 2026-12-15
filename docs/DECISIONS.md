@@ -10127,6 +10127,56 @@ can become Opus for a browser (CDC6) without an FFmpeg process, which neither re
 decision: the camera quirks (owner question 5: no G.726 camera on this PC; only FFmpeg's own streams are the
 fixtures).
 
+## D165 - Checking, printing and strict: `--validate-conf` reads the sources as a start does, `--print-config` never prints a secret, `--strict` is an opt-in (F22LD3, 2026-12-15)
+
+MediaMTX 1.21.3's `--validate-conf <file>` (measured on the binary) takes one file and prints `configuration file: <file>`
+then `configuration file is valid` (exit 0) or `ERR: <error>` (on standard output, exit 1); it refuses an unknown key
+always (`ERR: json: unknown field "bogusKey"`), refuses a type, a duration, a number below its least and a repeated key, and
+accepts what it only reads later: `rtspAddress: nope` is `configuration file is valid` (the start fails), as is an empty file.
+Its errors quote the value (`time: invalid duration "abc"`). go2rtc 1.9.15 has no such flag, its `/api/config` POST only checks
+that the text is YAML, and it ignores a section it does not know without a word (measured: `-c '{"bogus":{"x":1}}'` starts,
+and the log says nothing). Neither can print the configuration that runs.
+
+oxrtc does what a start does and says where each value came from:
+
+1. **`--validate-conf [SOURCE...]` is the start without the binding.** The sources are what `-c` gives (or the default ones),
+   and it runs the pipeline of a start - read, `${NAME}`, merge, parse - then everything a start checks before it binds
+   (`Auth::from_config`, the profiler's credential, the slate files, `listen::parse` of every address, the certificates) and
+   every stream's sources through `SourceSpec::parse`. A held test starts forty configurations for real and requires that
+   every one that validates comes up and every one that does not validate does not (`tests/config_validate.rs`). A stream a
+   start would refuse and skip (it logs and goes on) is a warning, not an error, so that "valid" means "starts" and nothing
+   that starts is called invalid; under strict it is an error. The lines are MediaMTX's with the source numbered
+   (`configuration source 2: /etc/oxrtc/extra.yaml`, `configuration is valid`, `ERR: ...` on standard error, exit 1); `--check`
+   stays as the same flag. Unlike MediaMTX it stops on an address that is no address, and its errors name the key and never the
+   value.
+2. **Strict is opt-in.** `app.strict: true` or `--strict` turns the two warnings that say the file holds something the server
+   did not read (an unknown key, a `${NAME}` that is not set and has no default) into one error, listed (five, then a count).
+   MediaMTX is always strict; go2rtc never is; a go2rtc file with sections oxrtc lacks must run, so off is the default, and the
+   day it flips is the owner's. `--strict` is `app.strict=true` as the last source, so it beats a file that says `false`, shows
+   in `--print-config` as a source of its own, and holds for a run and for every reload of it. The warnings are recognised by
+   their words (`is_strict_warning`, a test per producer): a typed warning would have touched every walker of the parser.
+3. **`--print-config` shows the configuration that runs, and no secret.** The merged tree with the registry's defaults filled in
+   for the keys nobody set, each value followed by `# source N: <file|inline|key>` or `# default`: the provenance replays go2rtc's
+   merge on a tree of source numbers (`config/provenance.rs`, held equal to the leaf paths of the merged tree). A value is
+   `***` when the registry marks its key secret (`api.password`, `api.token`, `rtsp.password`, the TURN `username` and
+   `credential`, the TLS keys, the tokens), when it is a value of `env:`, or when `redact` hides it (the user information and the
+   secret options of a stream URL, a value the process registered as a secret). `GET /api/config?effective` (`&format=json` for
+   the tree with its provenance) is the same text from the running server, under `api.allow_config_read`, masked even for the
+   reader who may read the file: the file route shows the file as written, this one is for sharing. An accepted reload puts the
+   new tree in the cell the route reads.
+4. **A mask is not a credential.** The printed text is YAML a source can be fed back, so a load that meets `***` where a
+   secret belongs (`api.password: '***'`, `rtsp://***@host/x`) is an error that says where the mask came from. The alternative,
+   starting with the three characters as a password, gives a server nobody can sign in to and says nothing. The price: the
+   printed text of a configuration that holds a secret is not a runnable source, only a readable one; `env:` values are masked
+   whole (any of them may be a credential) and a file that uses `env:` does not round-trip through `--print-config`.
+
+**Why this is the same or better.** It is MediaMTX's flag with its two lines, it runs what the start runs (MediaMTX validates
+types and accepts a bad address), it never quotes a value, and it adds what neither has: the sources numbered, the merged and
+substituted result with each value's origin, strictness that is a switch rather than a fate, and the same view from the API for
+the web editor. Held by `tests/config_print.rs` (twenty secrets by five routes in no output of any command or route, nor the
+server's log; the text read back is the same configuration; a mask fed back is refused), `tests/config_validate.rs` (the
+contract over forty files, strict on a run, the report, sixteen mistakes through MediaMTX's own binary) and the fuzz target
+`config_print`.
 ## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
 
 F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,

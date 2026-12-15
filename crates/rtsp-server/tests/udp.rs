@@ -53,12 +53,27 @@ fn pair(text: &str) -> (u16, u16) {
     (a.parse().unwrap(), b.parse().unwrap())
 }
 
+/// Two sockets on consecutive ports, RTP then RTCP, as a client's
+/// `client_port=a-b` names them (the system hands out ascending ports on
+/// Windows and random ones on Linux, so a free neighbour is looked for).
+async fn client_pair() -> (UdpSocket, UdpSocket) {
+    for _ in 0..200 {
+        let rtp = UdpSocket::bind((LOCAL, 0)).await.unwrap();
+        let next = rtp.local_addr().unwrap().port().wrapping_add(1);
+        if next > 1024
+            && let Ok(rtcp) = UdpSocket::bind((LOCAL, next)).await
+        {
+            return (rtp, rtcp);
+        }
+    }
+    panic!("no two consecutive free UDP ports");
+}
+
 /// A client that has described `cam` and set up its track over UDP, ports
 /// of its own (not yet playing).
 async fn set_up(config: RtspServerConfig, extra: &str) -> Reader {
     let server = start(synthetic_hub(), config).await;
-    let rtp = UdpSocket::bind((LOCAL, 0)).await.unwrap();
-    let rtcp = UdpSocket::bind((LOCAL, 0)).await.unwrap();
+    let (rtp, rtcp) = client_pair().await;
     let ports = (rtp.local_addr().unwrap().port(), rtcp.local_addr().unwrap().port());
     let mut client = Client::connect(server.addr).await;
     let d = client.request("DESCRIBE", &server.url("cam"), &["Accept: application/sdp"], "").await.unwrap();

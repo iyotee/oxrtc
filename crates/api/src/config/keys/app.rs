@@ -31,6 +31,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"how often the watcher looks at each file"##,
     },
     Key {
+        path: "app.strict",
+        kind: Kind::Bool,
+        default: Some(r##"false"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"an unknown key or a `${NAME}` that is not set is an error, not a warning (MediaMTX's strictness; `--strict` sets it)"##,
+    },
+    Key {
         path: "app.watch_settle_ms",
         kind: Kind::Int { min: 0, max: Some(10000), unit: Unit::Millis },
         default: Some(r##"300"##),

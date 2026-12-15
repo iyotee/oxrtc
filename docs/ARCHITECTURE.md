@@ -1233,6 +1233,16 @@ scalar it stands in, D132) and every value found is registered in `oxrtc_core::s
 and `SourceSpec::redacted` apply after their URL pass. An inline document and a `key=value` are not expanded. The check 
 paths (`config::validate`, `parse_file_text`, the write-time check of `config_file.rs`) expand with a context that 
 registers nothing. The fuzz target `config_expand` is `fuzzing_expand.rs`.
+What was loaded can be shown and checked (F22LD3, D165). `config/provenance.rs` replays the merge on a tree of source numbers, so that
+`LoadedTree` carries the source of every leaf (`provenance`) and the name of each source (`sources`); `config/print.rs` builds an
+`Effective` from the merged tree (the registry's defaults filled in for what nobody set, then the secrets hidden: every registry row
+marked secret, every `env:` value, and `spec::redact` over the rest), writes it as YAML with a trailing `# source N: ...` or `# default`
+on each leaf, or as JSON with its provenance, and `refuse_masks` stops a load that meets `***` where a credential belongs;
+`config/view.rs` is the cell (`EffectiveView`) the binary hands to the API (`Launch::effective`, `ApiState::with_effective`) and the
+reload engine refreshes at each accepted reload, which `GET /api/config?effective` reads. `app.strict` (`config/app.rs`) and the
+`is_strict_warning` of `layers.rs` make an unknown key or an unset `${NAME}` an error at the end of every load. `apps/oxrtc/src/check.rs`
+is `--validate-conf` (the load, then what a start checks before it binds, then every stream's specs) and `main.rs` prints with
+`--print-config`. The fuzz target `config_print` is `fuzzing_print.rs`.
 
 ### The configuration and the media routes of P7 (D69)
 

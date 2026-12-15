@@ -32,7 +32,9 @@ mod paths_rules;
 mod paths_value;
 mod permissions;
 mod preload;
+mod print;
 mod profiling;
+mod provenance;
 mod publish;
 mod rtsp_client;
 pub mod schema;
@@ -43,6 +45,7 @@ mod talk;
 mod timeouts;
 mod transports;
 mod vendors;
+mod view;
 mod yaml;
 
 pub use always::{
@@ -66,7 +69,7 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
-pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
+pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
@@ -82,7 +85,9 @@ pub use paths_keys::{
 pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
+pub use print::{Effective, MASK, Origin, refuse_masks};
 pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
+pub use provenance::Provenance;
 pub use publish::PublishSection;
 pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
@@ -99,6 +104,7 @@ pub use timeouts::{
 };
 pub use transports::{RtspTransport, RtspTransports};
 pub use vendors::{VENDOR_SECTIONS, VendorConfig, VendorsSection};
+pub use view::EffectiveView;
 
 /// Largest configuration file accepted.
 pub const MAX_CONFIG_BYTES: usize = 1024 * 1024;

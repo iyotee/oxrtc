@@ -5,6 +5,34 @@ use std::path::Path;
 
 use super::{Config, ConfigError, ExpandContext, layers, parse_file_text};
 
+/// The streams a start would refuse and skip (it logs `streams: refused` and
+/// goes on), in words, their sources redacted: a name the hub does not take, no
+/// source, a source that is no spec. They are warnings of a load, so that
+/// `--validate-conf` says them and `app.strict` turns them into an error: a
+/// start that skips a stream the file names is a start the operator did not ask for.
+pub(super) fn refused_streams(config: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, sources) in &config.streams {
+        let why = if let Err(error) = oxrtc_core::hub::validate_name(name) {
+            Some(error.to_string())
+        } else if sources.is_empty() {
+            Some("no source".to_owned())
+        } else {
+            sources.iter().enumerate().find_map(|(index, raw)| {
+                oxrtc_core::SourceSpec::parse(raw).err().map(|error| format!("source {}: {error}", index + 1))
+            })
+        };
+        if let Some(why) = why {
+            let shown: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+            out.push(oxrtc_core::spec::redact(&format!("streams.{shown} {REFUSED}: {why}")));
+        }
+    }
+    out
+}
+
+/// What [`refused_streams`] says after the stream's name; `is_strict_warning` knows it.
+pub(super) const REFUSED: &str = "is refused at a start and skipped";
+
 /// Parses `text` and checks that the API it configures has a credential (or
 /// the explicit opt-in to none). Returns the configuration and one warning per
 /// unknown key.

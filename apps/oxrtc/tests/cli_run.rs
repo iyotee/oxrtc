@@ -217,7 +217,7 @@ fn check_says_a_good_file_is_valid_with_exit_0_and_a_bad_one_what_is_wrong_with_
     std::fs::write(&good, text(&ports, "  a: rtsp://127.0.0.1:9/x\n")).unwrap();
     let out = run(&["--check", good.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("configuration file is valid"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("configuration is valid"));
 
     let bad = dir.join("bad.yaml");
     std::fs::write(&bad, "api:\n  token: t\n  max_streams: hunter2\n").unwrap();

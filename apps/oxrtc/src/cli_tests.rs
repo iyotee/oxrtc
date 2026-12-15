@@ -9,7 +9,7 @@ fn file(path: &str) -> Layer {
 }
 
 fn only(layers: Vec<Layer>) -> Result<Command, CliError> {
-    Ok(Command::Run { layers, daemon: false })
+    Ok(Command::Run { layers, daemon: false, strict: false })
 }
 
 #[test]
@@ -73,11 +73,11 @@ fn the_daemon_flag_is_d_or_daemon() {
     for flag in ["-d", "--daemon", "-daemon"] {
         assert_eq!(
             run(&[flag, "-c", "a.yaml"]),
-            Ok(Command::Run { layers: vec![file("a.yaml")], daemon: true }),
+            Ok(Command::Run { layers: vec![file("a.yaml")], daemon: true, strict: false }),
             "{flag}"
         );
     }
-    assert_eq!(run(&["-d"]), Ok(Command::Run { layers: vec![], daemon: true }));
+    assert_eq!(run(&["-d"]), Ok(Command::Run { layers: vec![], daemon: true, strict: false }));
 }
 
 #[test]
@@ -86,21 +86,47 @@ fn no_flag_is_a_run_that_looks_for_its_default_file() {
 }
 
 #[test]
-fn check_takes_a_file_in_every_spelling_and_nothing_else() {
+fn validate_conf_takes_its_sources_after_it_in_every_spelling() {
+    let validate = |layers: Vec<Layer>, strict| Ok(Command::Validate { layers, strict });
     for args in [
         &["--check", "a.yaml"][..],
         &["-check", "a.yaml"],
         &["--check=a.yaml"],
         &["--validate-conf", "a.yaml"],
         &["--validate-conf=a.yaml"],
+        &["--validate-conf", "-c", "a.yaml"],
+        &["-c", "a.yaml", "--validate-conf"],
     ] {
-        assert_eq!(run(args), Ok(Command::Check("a.yaml".into())), "{args:?}");
+        assert_eq!(run(args), validate(vec![file("a.yaml")], false), "{args:?}");
     }
-    assert_eq!(run(&["--check"]), Err(CliError::MissingValue("--check".into())));
+    // None given: the default sources.
+    assert_eq!(run(&["--validate-conf"]), validate(vec![], false));
+    // Several, in order, a key=value among them, and --strict anywhere.
+    assert_eq!(
+        run(&["--validate-conf", "a.yaml", "log.level=debug", "--strict", "{api: {}}"]),
+        validate(
+            vec![file("a.yaml"), Layer::of_argument("log.level=debug").unwrap(), Layer::Inline("{api: {}}".into())],
+            true
+        )
+    );
     assert_eq!(run(&["--check="]), Err(CliError::MissingValue("--check=".into())));
-    assert_eq!(run(&["--check", "a", "--check", "b"]), Err(CliError::CheckAlone));
-    assert_eq!(run(&["--check", "a", "-c", "b"]), Err(CliError::CheckAlone));
-    assert_eq!(run(&["-c", "b", "--check", "a"]), Err(CliError::CheckAlone));
+    assert_eq!(run(&["--check", "a", "--check", "b"]), Err(CliError::OneMode));
+    assert_eq!(run(&["--check", "a", "--print-config"]), Err(CliError::OneMode));
+    assert_eq!(run(&["a.yaml"]), Err(CliError::Unknown("a.yaml".into())));
+}
+
+#[test]
+fn print_config_and_strict() {
+    assert_eq!(run(&["--print-config"]), Ok(Command::Print { layers: vec![], strict: false }));
+    assert_eq!(
+        run(&["--print-config", "a.yaml", "-c", "b.yaml", "--strict"]),
+        Ok(Command::Print { layers: vec![file("a.yaml"), file("b.yaml")], strict: true })
+    );
+    assert_eq!(
+        run(&["--strict", "-c", "a.yaml"]),
+        Ok(Command::Run { layers: vec![file("a.yaml")], daemon: false, strict: true })
+    );
+    assert_eq!(run(&["--strict=1"]), Err(CliError::Unknown("--strict=1".into())));
 }
 
 #[test]

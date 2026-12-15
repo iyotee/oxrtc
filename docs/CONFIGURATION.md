@@ -5,7 +5,8 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc -c oxrtc.yaml             # go2rtc's flag; -config, --config, -c=FILE and --config=FILE work too
     oxrtc                           # no flag: OXRTC_CONFIG, else oxrtc.yaml (see below), else go2rtc.yaml of the working directory
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
-    oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
+    oxrtc --validate-conf oxrtc.yaml   # says whether the sources would start, starts nothing: exit 0 or 1 (--check too)
+    oxrtc --print-config oxrtc.yaml    # the configuration that would run, secrets hidden, each value with its source
     oxrtc --schema                  # the JSON Schema of the file (draft-07) on standard output, see "Editor support"
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
     oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
@@ -23,13 +24,10 @@ sets the stream named `cam.1`, which a bare `streams.cam.1` could not spell (it
 would read as the two keys `cam` and `1`). The pieces are merged in order the way
 `PATCH /api/config` merges (maps key by key, anything else, lists included,
 replaced by the later one) and read as one document; the first file is the one
-`/api/config` and the streams routes read and write. `--check` (MediaMTX's
-`--validate-conf`, which is accepted as
-well) reads the file as a start would - a key that is wrong names itself and
-never its value, the API must have a credential or `allow_unauthenticated`,
-the three `listen` values must be addresses - and prints `configuration file is
-valid` (exit 0) or the first error on standard error (exit 1). A usage error,
-and no `-c` with no file found by the search below, exit 2.
+`/api/config` and the streams routes read and write. A usage error, and no `-c`
+with no file found by the search below, exit 2. Checking the sources, printing
+what they make and refusing what a go2rtc file would ignore are in "Checking,
+printing and strict" below.
 
 `oxrtc auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user NAME]
 [--m KIB --t N --p N] [--cost N]` makes the line a user's password is kept as
@@ -169,13 +167,71 @@ What oxrtc does that go2rtc does not, each on purpose:
   At most 512 values are kept; one more is said, not dropped silently.
 - **The file on disk keeps its placeholders.** `GET /api/config` shows the
   text as written, a write by the API (`allow_config_write`) writes the
-  placeholders back, and `--check` and the write-time check expand with the
+  placeholders back, and `--validate-conf` and the write-time check expand with the
   environment of the process that runs them.
 
 A plain scalar that runs over several lines is read one line at a time: an
 expression in its second line whose value needs quoting makes a file that does
 not parse (an error, never another structure). Put such a value on one line or
 in quotes.
+
+## Checking, printing and strict
+
+    oxrtc --validate-conf [SOURCE...]    # MediaMTX's flag; --check is the same
+    oxrtc --print-config [SOURCE...]
+    oxrtc --strict ...                   # with either, or with a run
+
+The sources follow the flag as `-c` would give them (a file, a `{...}` text, a
+`key.sub=value`), or are the default ones when none is given; `-c` works too.
+
+**`--validate-conf`** reads the configuration the way a start does - every
+source, `${NAME}`, the merge, the parser - and then does what a start checks
+before it binds: the API has a credential (or `api.allow_unauthenticated`), the
+profiler's has its own, every `listen` is an address, the certificates and the
+`always_available` slate files read, and every stream's sources are specs. It
+binds nothing and starts nothing. It prints `configuration source N: <file,
+inline or key>` for each source, one `warning: ...` per warning, then
+`configuration is valid` and exits 0; or, on standard error, `ERR: <error>` and
+exit 1 (MediaMTX's two lines). An error names the key and never its value. A
+stream that a start would refuse and skip (a name or a source that is not
+valid) is a warning, since the start goes on without it, and an error under
+strict.
+
+**`--print-config`** prints the effective configuration as YAML on standard
+output: the sources merged, `${NAME}` replaced, the defaults of keys nobody
+set filled in, and after every value the source it came from:
+
+```yaml
+api:
+  listen: 127.0.0.1:1984  # source 1: /etc/oxrtc/oxrtc.yaml
+  token: '***'  # source 2: api.token
+  max_streams: 512  # default
+log:
+  level: debug  # source 3: inline
+```
+
+A source is its number in the order given (the first is 1), then its file, `inline`
+or the key of a `key.sub=value`; a list is one value, from the last source that
+wrote it. Warnings go to standard error, so the output is YAML and nothing else.
+**It never prints a secret:** every key the registry marks secret
+(`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+`env:` section, the user information and secret query values of every stream
+and push URL, and every value the process holds as a secret (a substituted
+`${NAME}`) are written `***`. The text is a source that can be fed back, and
+`***` is not a credential: a load that meets it where one belongs
+(`api.password: '***'`, `rtsp://***@host/x`) is an error that says the mask came
+from `--print-config`, rather than a server nobody can sign in to.
+
+**Strict.** `app.strict: true` or `--strict` turns the two warnings that say a
+file holds something the server did not read - `unknown key api.bogus ignored`
+and `${NAME} is not set and has no default` - into one error that lists them
+(five, then a count). It is off by default because go2rtc ignores a section it
+does not know, and a go2rtc file with sections oxrtc lacks must run. MediaMTX
+refuses an unknown key always. `--strict` is `app.strict=true` as the LAST
+source, so it beats a file that says `false`; it applies to a run, to
+`--validate-conf` and to every reload of that run. The day strict becomes the
+default is the owner's.
 
 ## Reloading
 
@@ -281,7 +337,7 @@ works in an editor that can reach it with the credential. The schema is about 90
 
 What the schema does not know: a value an environment variable fills in (`${NAME}`, see above) is
 text to an editor, so a `max_streams: ${LIMIT}` is flagged; and a rule between two keys (`api.username`
-with `api.password`; `api.tls_listen` with its certificate) is the server's, said by `--check`.
+with `api.password`; `api.tls_listen` with its certificate) is the server's, said by `--validate-conf`.
 
 ## A complete file
 
@@ -912,6 +968,7 @@ MediaMTX 1.21.3 reloads its file on any change with no limit on how often.
 | `app.watch` | `true`/`false` | `true` | | the files are watched and reloaded when they change, as MediaMTX's are (its default too). Live: a reload that turns it off or on takes effect at the next look. `POST /api/reload` and SIGHUP work either way |
 | `app.watch_poll_ms` | milliseconds | `500` | 100 to 60000 | how often the watcher looks at each file: the length, the modification time, which file it is (inode and device on Unix, creation time on Windows) and where its path leads (a link swapped for another, as a Kubernetes volume does, is a change). A file is read only when one of them moved. No event API is used, so it works on a Docker bind mount, a network file system and a Windows share. Live |
 | `app.watch_settle_ms` | milliseconds | `300` | 0 to 10000 | a changed file must stay as it is for this long before it is read, so that a half-written file is never parsed. A writer that never stops (a byte every 10 ms) is waited for 10 seconds, then the file is read once as it is. Live |
+| `app.strict` | `true`/`false` | `false` | | an unknown key or a `${NAME}` that is not set is an error, not a warning (MediaMTX's strictness; `--strict` sets it). MediaMTX refuses an unknown key always; go2rtc ignores one, and so does oxrtc unless asked, so that a go2rtc file with sections oxrtc lacks runs. `--strict` sets it as the last source, so it beats a file that says `false`. Read at every load: a reload under it refuses a file with an unknown key and keeps what runs |
 
 The watcher looks at every file given with `-c` (at most 16, 1 MiB read of each)
 and at the files directly inside `$CREDENTIALS_DIRECTORY` (at most 64), which a
