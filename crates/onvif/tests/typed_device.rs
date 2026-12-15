@@ -9,6 +9,7 @@ use common::{body_of, request_back, response_back};
 use oxrtc_onvif::clock::{DateTime, SystemDateTime};
 use oxrtc_onvif::device_net::*;
 use oxrtc_onvif::device_sys::*;
+use oxrtc_onvif::device_time::*;
 use oxrtc_onvif::op::Operation;
 use oxrtc_onvif::svc_caps::ServiceCaps;
 use oxrtc_onvif::value::{Error, MAX_SCOPES};
@@ -21,7 +22,11 @@ fn hostname_dns_ntp_and_gateway_round_trip() {
     assert_eq!(response_back::<GetHostname>(&h), h);
     let none = Hostname { from_dhcp: true, name: None };
     assert_eq!(response_back::<GetHostname>(&none), none);
-    let dns = Dns { from_dhcp: false, search_domain: vec!["lan".into()], servers: vec!["192.168.1.1".into(), "2001:db8::1".into()] };
+    let dns = Dns {
+        from_dhcp: false,
+        search_domain: vec!["lan".into()],
+        servers: vec!["192.168.1.1".into(), "2001:db8::1".into()],
+    };
     assert_eq!(response_back::<GetDns>(&dns), dns);
     let ntp = Ntp { from_dhcp: false, servers: vec!["10.0.0.1".into(), "pool.ntp.org".into()] };
     assert_eq!(response_back::<GetNtp>(&ntp), ntp);
@@ -101,16 +106,27 @@ fn discovery_endpoint_wsdl_users_and_reboot_round_trip() {
     }
     response_back::<SetDiscoveryMode>(&());
     assert_eq!(response_back::<GetEndpointReference>(&"urn:uuid:1234".to_string()), "urn:uuid:1234");
-    assert_eq!(response_back::<GetWsdlUrl>(&"http://www.onvif.org/Documents/".to_string()), "http://www.onvif.org/Documents/");
-    let users = vec![User { username: "admin".into(), level: "Administrator".into() }, User { username: "viewer".into(), level: "User".into() }];
+    assert_eq!(
+        response_back::<GetWsdlUrl>(&"http://www.onvif.org/Documents/".to_string()),
+        "http://www.onvif.org/Documents/"
+    );
+    let users = vec![
+        User { username: "admin".into(), level: "Administrator".into() },
+        User { username: "viewer".into(), level: "User".into() },
+    ];
     assert_eq!(response_back::<GetUsers>(&users), users);
     assert_eq!(response_back::<SystemReboot>(&"Rebooting in 30 seconds".to_string()), "Rebooting in 30 seconds");
 }
 
 #[test]
 fn an_unknown_discovery_mode_is_an_error_naming_the_field() {
-    let b = body_of(&wrap("<tds:GetDiscoveryModeResponse><tds:DiscoveryMode>Sometimes</tds:DiscoveryMode></tds:GetDiscoveryModeResponse>"));
-    assert_eq!(GetDiscoveryMode::parse_response(&b), Err(Error::Invalid { field: "DiscoveryMode", value: "Sometimes".into() }));
+    let b = body_of(&wrap(
+        "<tds:GetDiscoveryModeResponse><tds:DiscoveryMode>Sometimes</tds:DiscoveryMode></tds:GetDiscoveryModeResponse>",
+    ));
+    assert_eq!(
+        GetDiscoveryMode::parse_response(&b),
+        Err(Error::Invalid { field: "DiscoveryMode", value: "Sometimes".into() })
+    );
     let none = body_of(&wrap("<tds:GetDiscoveryModeResponse/>"));
     assert_eq!(GetDiscoveryMode::parse_response(&none), Err(Error::Missing("DiscoveryMode")));
 }
@@ -132,7 +148,13 @@ fn the_clock_round_trips_in_both_directions() {
     assert_eq!(response_back::<GetSystemDateAndTime>(&t), t);
     // A request carries the UTC time and no local one; the clock module's
     // reader finds it under the Device namespace's `UTCDateTime`.
-    let set = SystemDateTime { date_time_type: Some("Manual".into()), daylight_savings: false, tz: Some("UTC0".into()), utc: Some(when(8)), local: None };
+    let set = SystemDateTime {
+        date_time_type: Some("Manual".into()),
+        daylight_savings: false,
+        tz: Some("UTC0".into()),
+        utc: Some(when(8)),
+        local: None,
+    };
     assert_eq!(request_back::<SetSystemDateAndTime>(&set), set);
     response_back::<SetSystemDateAndTime>(&());
     assert_eq!(set.device_utc(), when(8).unix_as_utc());
@@ -144,7 +166,10 @@ fn service_capabilities_flags_round_trip_for_the_three_services() {
         attrs: vec![("SnapshotUri".into(), "true".into()), ("Rotation".into(), "false".into())],
         groups: vec![
             ("ProfileCapabilities".into(), vec![("MaximumNumberOfProfiles".into(), "8".into())]),
-            ("StreamingCapabilities".into(), vec![("RTSPStreaming".into(), "true".into()), ("RTPMulticast".into(), "false".into())]),
+            (
+                "StreamingCapabilities".into(),
+                vec![("RTSPStreaming".into(), "true".into()), ("RTPMulticast".into(), "false".into())],
+            ),
         ],
     };
     request_back::<media2::GetServiceCapabilities>(&());

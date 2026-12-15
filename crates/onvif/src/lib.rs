@@ -29,6 +29,7 @@ pub mod config;
 pub mod device;
 pub mod device_net;
 pub mod device_sys;
+pub mod device_time;
 pub mod encoder;
 pub mod fault;
 pub mod media;

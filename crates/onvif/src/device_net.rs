@@ -117,7 +117,10 @@ impl Operation for GetHostname {
     fn parse_response(b: &Node) -> Result<Hostname, Error> {
         expect_response::<Self>(b)?;
         let info = b.kid("HostnameInformation").unwrap_or(b);
-        Ok(Hostname { from_dhcp: info.kid_bool("FromDHCP").unwrap_or(false), name: info.kid_text("Name").map(str::to_string) })
+        Ok(Hostname {
+            from_dhcp: info.kid_bool("FromDHCP").unwrap_or(false),
+            name: info.kid_text("Name").map(str::to_string),
+        })
     }
 }
 
@@ -153,7 +156,10 @@ impl Operation for GetDns {
         servers.extend(each(info, "DNSFromDHCP", address_of));
         Ok(Dns {
             from_dhcp: info.kid_bool("FromDHCP").unwrap_or(false),
-            search_domain: each(info, "SearchDomain", |n| n.text_of().to_string()).into_iter().filter(|d| !d.is_empty()).collect(),
+            search_domain: each(info, "SearchDomain", |n| n.text_of().to_string())
+                .into_iter()
+                .filter(|d| !d.is_empty())
+                .collect(),
             servers: servers.into_iter().flatten().collect(),
         })
     }
@@ -186,7 +192,10 @@ impl Operation for GetNtp {
         let info = b.kid("NTPInformation").unwrap_or(b);
         let mut servers = each(info, "NTPManual", address_of);
         servers.extend(each(info, "NTPFromDHCP", address_of));
-        Ok(Ntp { from_dhcp: info.kid_bool("FromDHCP").unwrap_or(false), servers: servers.into_iter().flatten().collect() })
+        Ok(Ntp {
+            from_dhcp: info.kid_bool("FromDHCP").unwrap_or(false),
+            servers: servers.into_iter().flatten().collect(),
+        })
     }
 }
 

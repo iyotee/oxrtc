@@ -44,10 +44,12 @@ pub fn parse_service_caps(body: &Node) -> Result<ServiceCaps, Error> {
 
 /// Writes `caps` as `<prefix:Capabilities>`.
 pub fn write_service_caps(w: &mut Writer, prefix: &str, caps: &ServiceCaps) {
-    let attrs: Vec<(&str, &str)> = caps.attrs.iter().filter(|(k, _)| is_name(k)).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let attrs: Vec<(&str, &str)> =
+        caps.attrs.iter().filter(|(k, _)| is_name(k)).map(|(k, v)| (k.as_str(), v.as_str())).collect();
     w.open(prefix, "Capabilities", &attrs);
     for (group, flags) in caps.groups.iter().filter(|(g, _)| is_name(g)) {
-        let flags: Vec<(&str, &str)> = flags.iter().filter(|(k, _)| is_name(k)).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let flags: Vec<(&str, &str)> =
+            flags.iter().filter(|(k, _)| is_name(k)).map(|(k, v)| (k.as_str(), v.as_str())).collect();
         w.element(prefix, group, &flags, "");
     }
     w.close(prefix, "Capabilities");
