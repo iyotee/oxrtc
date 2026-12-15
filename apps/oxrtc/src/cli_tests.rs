@@ -203,3 +203,11 @@ fn oxrtc_config_is_split_as_path_is_and_wins_over_the_places() {
     assert_eq!(default_layers(Some(&many), &dir, None, &[]), Err(CliError::TooManyInEnv));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_schema_is_asked_with_schema_and_takes_no_value() {
+    for flag in ["--schema", "-schema"] {
+        assert_eq!(run(&[flag]), Ok(Command::Schema), "{flag}");
+    }
+    assert_eq!(run(&["--schema=x"]), Err(CliError::Unknown("--schema=x".into())));
+}

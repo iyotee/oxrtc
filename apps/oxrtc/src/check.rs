@@ -30,6 +30,11 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     }
     listen::parse("rtsp.listen", &config.rtsp.listen)?;
     listen::parse("webrtc.listen", &config.webrtc.listen)?;
+    // The profiler's own credential and, when it has a listener of its own, its address (D152).
+    config.profiling.auth().map_err(|e| e.to_string())?;
+    if config.profiling.enabled && !config.profiling.listen.is_empty() {
+        listen::parse("profiling.listen", &config.profiling.listen)?;
+    }
     // The certificates are read as a start reads them: a bad one names its key.
     if config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| e.to_string())?.is_some() {
         listen::parse("api.tls_listen", config.api.tls.listen.as_deref().unwrap_or_default())?;
