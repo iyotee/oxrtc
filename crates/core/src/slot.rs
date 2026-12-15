@@ -14,7 +14,7 @@ use crate::channel::{Channel, ProducerSink};
 use crate::driver::{Declared, SourceDriver, SourceError};
 use crate::gate::{GateLink, GatePolicy, MAX_WAIT, Verdict};
 use crate::info::SourceState;
-use crate::limits::Limits;
+use crate::limits::{Limits, LimitsCell};
 use crate::media::{MediaKind, TrackInfo};
 use crate::publisher::PublisherInfo;
 use crate::retry::{Retry, RunEnd};
@@ -62,7 +62,7 @@ pub(crate) struct Slot {
     /// with no microphone declines its sound transcode for every viewer, and
     /// that is said once, not once per viewer.
     declined_said: Mutex<Option<String>>,
-    limits: Limits,
+    limits: LimitsCell,
     /// The client that publishes into this source, for a passive one
     /// ([`SourceDriver::passive`]): set once, when it is taken; a client that
     /// leaves leaves its slot behind, the stream gets a new one.
@@ -77,11 +77,16 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub(crate) fn new(spec: SourceSpec, driver: Arc<dyn SourceDriver>, limits: &Limits, epoch: Instant) -> Arc<Self> {
+    pub(crate) fn new(
+        spec: SourceSpec,
+        driver: Arc<dyn SourceDriver>,
+        limits: &LimitsCell,
+        epoch: Instant,
+    ) -> Arc<Self> {
         let (state, _) = watch::channel(SourceState::Idle);
         let (failures, _) = watch::channel(0);
         Arc::new(Self {
-            channel: Channel::new(limits, epoch, spec.to_string()),
+            channel: Channel::new(&limits.get(), epoch, spec.to_string()),
             spec,
             driver,
             talk: crate::talk_seat::TalkSeat::default(),
@@ -312,8 +317,8 @@ impl Slot {
                 let slot = self.clone();
                 let grace = match self.gated().and_then(|(_, policy)| policy.close_after) {
                     Some(close_after) => close_after,
-                    None if self.driver.transcodes() => self.limits.transcode_idle_grace,
-                    None => self.limits.idle_grace,
+                    None if self.driver.transcodes() => self.limits.get().transcode_idle_grace,
+                    None => self.limits.get().idle_grace,
                 };
                 handle.spawn(async move {
                     tokio::time::sleep(grace).await;
@@ -369,7 +374,7 @@ pub(crate) fn failed(state: &SourceState) -> bool {
 }
 
 async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
-    let limits = slot.limits.clone();
+    let limits = slot.limits.get();
     let mut retry = Retry::new(&limits, slot.driver.cheap_attempts());
     // Whether a run delivered a frame since this demand began. A source that
     // did is one that works and dropped: it is retried fast, whatever said no.

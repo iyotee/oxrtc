@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use crate::driver::{Drivers, FactoryCtx, SourceDriver};
 use crate::error::{HubError, SpecError};
-use crate::limits::Limits;
+use crate::limits::{Limits, LimitsCell};
 use crate::media::MediaKind;
 use crate::slot::Slot;
 use crate::spec::SourceSpec;
@@ -21,7 +21,7 @@ pub const MAX_NAME_LEN: usize = crate::paths::MAX_STREAM_NAME_LEN;
 pub struct Hub {
     streams: RwLock<BTreeMap<String, Arc<Stream>>>,
     drivers: Drivers,
-    limits: Limits,
+    limits: LimitsCell,
     /// Where every track's timeline counts from ([`crate::timeline`]): one
     /// time base for every source of the hub.
     epoch: Instant,
@@ -69,7 +69,7 @@ impl Hub {
         Arc::new_cyclic(|me| Self {
             streams: RwLock::new(BTreeMap::new()),
             drivers,
-            limits,
+            limits: LimitsCell::new(limits),
             epoch: Instant::now(),
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
@@ -165,9 +165,38 @@ impl Hub {
         self.drivers.schemes()
     }
 
-    /// The limits every stream of this hub enforces.
-    pub fn limits(&self) -> &Limits {
+    /// The limits every stream of this hub enforces now: a snapshot, which a
+    /// later [`Hub::set_limits`] does not change.
+    pub fn limits(&self) -> Arc<Limits> {
+        self.limits.get()
+    }
+
+    /// The cell the streams and slots read their limits from.
+    pub(crate) fn limits_cell(&self) -> &LimitsCell {
         &self.limits
+    }
+
+    /// Applies the live part of `wanted` ([`crate::limits::LIVE_LIMITS`]) while
+    /// the hub runs and returns the names of the fields that changed; the rest
+    /// of `wanted` is ignored (those need a restart). Nothing running is cut:
+    /// a lowered `max_streams` or `max_consumers_per_stream` refuses the next
+    /// newcomer and leaves what is there; a changed grace or queue budget is
+    /// read by the next idle check or the next subscription; the keyframe
+    /// cache is resized in place (a cached group that no longer fits is
+    /// dropped, so that no consumer starts from one the setting forbids).
+    pub fn set_limits(&self, wanted: &Limits) -> Vec<&'static str> {
+        let now = self.limits.get();
+        let changed = now.live_changes(wanted);
+        if changed.is_empty() {
+            return changed;
+        }
+        self.limits.set(now.with_live_from(wanted));
+        if changed.contains(&"gop_cache_bytes") {
+            for stream in self.streams() {
+                stream.set_gop_cache_bytes(wanted.gop_cache_bytes);
+            }
+        }
+        changed
     }
 
     fn read(&self) -> RwLockReadGuard<'_, BTreeMap<String, Arc<Stream>>> {
@@ -193,7 +222,7 @@ impl Hub {
         if sources.is_empty() {
             return Err(HubError::NoSources);
         }
-        if sources.len() > self.limits.max_sources_per_stream {
+        if sources.len() > self.limits.get().max_sources_per_stream {
             return Err(HubError::TooManySources);
         }
         let specs = sources
@@ -220,7 +249,7 @@ impl Hub {
             .collect::<Result<Vec<_>, HubError>>()?;
         let mut streams = self.write();
         let existing = streams.get(name).cloned();
-        if existing.is_none() && streams.len() >= self.limits.max_streams {
+        if existing.is_none() && streams.len() >= self.limits.get().max_streams {
             return Err(HubError::TooManyStreams);
         }
         // A source the stream already runs is kept as it is (one connection
@@ -247,7 +276,7 @@ impl Hub {
                     && !sources
                         .iter()
                         .any(|next| matches!((next, held), (Source::Slot(a), Source::Slot(b)) if Arc::ptr_eq(a, b)));
-                if carried && sources.len() < self.limits.max_sources_per_stream {
+                if carried && sources.len() < self.limits.get().max_sources_per_stream {
                     sources.push(held.clone());
                 }
             }
