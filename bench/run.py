@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_run  # noqa: E402
 import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
@@ -185,6 +186,7 @@ class Run:
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
+            server.always = always_run.prepare(self.data, server, self.count, self.profile)
             server.start(wants)
             self._server = server
             record["server"] = server.describe()
@@ -242,6 +244,7 @@ class Run:
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
             record["browser"] = self._browser(raw)
+            always_run.finish(record, self.data, self.profile, self.events, readers, 1000 * (t0 + self.duration))
             record["status"] = "ok"
             problems = []
             if probe and (raw.get("error") or len(raw.get("viewers") or []) != len(viewers)):
@@ -337,6 +340,7 @@ class Run:
                         gap_ms=int(group.get("gap_ms", 0)),
                         spread_ms=int(group.get("spread_ms", 0)),
                         reconnect=bool(group.get("reconnect", False)),
+                        classify=always_run.classifies(self.data) and decode_left > 0,
                     ))
                     decode_left -= 1
         return viewers
@@ -358,6 +362,7 @@ class Run:
             if self._halt.wait(max(0.0, t0 + fault["at_s"] - time.time())):
                 return
             down = time.time() * 1000
+            down_mono = time.monotonic()
             with self._lock:
                 for cam in cams:
                     self.publishers[cam].stop()
@@ -369,7 +374,9 @@ class Run:
                 for cam in cams:
                     self.publishers[cam] = self._publisher(cam, cam_server, media_path).start()
             self.events.append({"cameras": cams, "down_wall_ms": down, "up_wall_ms": time.time() * 1000,
-                                "down_s": fault["down_s"]})
+                                "down_s": fault["down_s"],
+                                # the same instants on the readers' clock (always_metrics.reader)
+                                "down_mono_s": down_mono, "up_mono_s": time.monotonic()})
 
     def _browser(self, raw: dict) -> dict:
         viewers = []

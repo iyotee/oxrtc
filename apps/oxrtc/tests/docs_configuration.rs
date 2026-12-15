@@ -14,7 +14,8 @@ const MIB: usize = 1024 * 1024;
 
 fn workspace_file(parts: &[&str]) -> String {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().chain(parts).collect();
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // A Windows checkout has CRLF line ends (`core.autocrlf`): the page is read as the repository stores it.
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 fn page() -> String {
@@ -160,8 +161,9 @@ fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
     (keys, sections)
 }
 
-/// The rows that stand for any name: a stream, a template, a module.
-const ANY_NAME: [&str; 4] = ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>"];
+/// The rows that stand for any name: a stream, a template, a module, a variable, a path.
+const ANY_NAME: [&str; 6] =
+    ["streams.<name>", "publish.<name>", "ffmpeg.<name>", "log.<module>", "env.<NAME>", "paths.<name>"];
 
 #[test]
 fn every_key_the_parser_accepts_is_documented_and_no_other() {
@@ -183,7 +185,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 14, "{sections:?}");
+    assert_eq!(sections.len(), 16, "{sections:?}");
 }
 
 #[test]
@@ -252,6 +254,10 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
         ("rtsp.transports", s(&rtsp.transports)),
         ("rtsp.client.transport", s(&rtsp.client.transport)),
+        ("rtsp.client.udp_ports", Some(format!("[{}, {}]", rtsp.client.udp_ports.0, rtsp.client.udp_ports.1))),
+        ("rtsp.client.udp_read_buffer_kib", s(&rtsp.client.udp_read_buffer_kib)),
+        ("rtsp.client.udp_reorder_ms", s(&rtsp.client.udp_reorder_ms)),
+        ("rtsp.client.bind", None),
         ("rtsp.queue_max_mib", s(&(limits.recorder_queue.max_bytes / MIB))),
         ("rtsp.queue_max_seconds", s(&limits.recorder_queue.max_age.as_secs())),
         ("webrtc.listen", s(&config::DEFAULT_WEBRTC_LISTEN)),
@@ -262,6 +268,9 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.max_sessions", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS)),
         ("webrtc.max_sessions_per_ip", s(&oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP)),
         ("webrtc.max_pull_sessions", s(&oxrtc_core::DEFAULT_MAX_PULL_SESSIONS)),
+        ("webrtc.pull_stun_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().stun_gather))),
+        ("webrtc.pull_handshake_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().handshake))),
+        ("webrtc.pull_tracks_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().tracks_gather))),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
         ("webrtc.queue_max_seconds", s(&limits.live_queue.max_age.as_secs())),
         ("webrtc.lip_sync", s(&webrtc.lip_sync)),

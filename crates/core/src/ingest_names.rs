@@ -4,7 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::hub::validate_name;
+use crate::paths::is_plain_name;
 
 /// What a name may not start with: the namespace of the one-time
 /// publication paths of the server's own transcoders (`_publish/<token>`).
@@ -34,10 +34,16 @@ impl fmt::Display for NameRefusal {
     }
 }
 
-/// Checks a name a client chose: the rule of every stream name
-/// ([`validate_name`]), no leading dot, nothing in the reserved namespace.
+/// Checks a name a client chose: the plain rule ([`is_plain_name`]: the
+/// narrower one, a stream name that is also a file name), no leading dot,
+/// nothing in the reserved namespace. The wider rule of a configured stream
+/// ([`crate::paths::StreamName`]) is not a publisher's: a path a client
+/// creates gets MediaMTX's grammar when the paths programme's publisher step
+/// (PC5) takes this over.
 pub fn validate_publish_name(name: &str) -> Result<(), NameRefusal> {
-    validate_name(name).map_err(|_| NameRefusal::Invalid)?;
+    if !is_plain_name(name) {
+        return Err(NameRefusal::Invalid);
+    }
     if name.starts_with('.') {
         return Err(NameRefusal::LeadingDot);
     }

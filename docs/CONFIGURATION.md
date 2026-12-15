@@ -7,6 +7,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc -v                        # "oxrtc version 0.3.0 linux/arm64", go2rtc's line with this name; --version too
     oxrtc --check oxrtc.yaml        # says whether the file would start, starts nothing: exit 0 or 1
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
+    oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
 
 On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
 console, in a process group of its own, and writes no log (`oxrtc service` is the way
@@ -28,6 +29,29 @@ never its value, the API must have a credential or `allow_unauthenticated`,
 the three `listen` values must be addresses - and prints `configuration file is
 valid` (exit 0) or the first error on standard error (exit 1). A usage error,
 and no `-c` with no file found by the search below, exit 2.
+
+`oxrtc auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user NAME]
+[--m KIB --t N --p N] [--cost N]` makes the line a user's password is kept as
+(F20, D139): the password is asked for twice at the terminal without echo, or
+read as one line from standard input when it is not a terminal (`echo hunter2 |
+oxrtc auth hash`), never from an argument, which a process list and a shell
+history keep. The default is Argon2id at m=19456 (19 MiB) t=2 p=1, OWASP's
+floor; `--algo bcrypt` is cost 12 (`--cost`); `--algo sha256` is MediaMTX's
+unsalted `sha256:<base64>`, for a file MediaMTX also reads; `ha1` and
+`ha1-sha256` need `--user` and make the Digest key of `user:oxrtc:password`,
+which lets RTSP Digest work without the password being kept. Without `--user`
+it prints the bare line (`argon2:$argon2id$v=19$m=19456,t=2,p=1$...`); with
+`--user` it prints the whole `- user: "NAME"` / `pass: "..."` entry. A line is
+refused above 64 MiB, ten passes, eight lanes or bcrypt cost 14, the bounds a
+file is read with. What `pass:` takes: a password (any characters but control
+ones, at most 1024 bytes; `plain:` in front says "literally", for a password
+that starts like one of the forms below), `sha256:<base64>`,
+`argon2:<PHC>` or a bare `$argon2id$...` / `$argon2i$...` (argon2d is refused),
+`bcrypt:$2y$...` or a bare `$2a$`, `$2b$`, `$2y$`, `ha1:<32 hex>`,
+`ha1-sha256:<64 hex>`, and `file:<path>` (the line read from a file once, a
+trailing newline trimmed, at most 1 KiB: a Docker or Kubernetes secret). The
+users section that reads these lines arrives with F20A3; until then the
+engine's `oxrtc_auth::Secret` is what the later steps build on.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
@@ -87,6 +111,70 @@ from the parser, and parses every example of this page.
   one bound) and a link-local one by its own address. Loopback is counted like
   any address. A per-address limit is effective up to its listener's total.
 
+## Substitution: `${NAME}` and `${NAME:default}`
+
+In the text of a FILE (not an inline `-c '{...}'` and not a `-c key=value`,
+as in go2rtc) every `${NAME}` is replaced by the value of `NAME`, and
+`${NAME:default}` by `default` when `NAME` has none. This is how a camera's
+password stays out of the file:
+
+```yaml
+streams:
+  garden: rtsp://${CAM_USER:admin}:${CAM_PASS}@192.168.1.20/stream1
+api:
+  token: ${API_TOKEN}
+```
+
+Where a name is looked up, in this order (go2rtc's order, read in its code:
+its README lists another):
+
+1. the `env:` section of the files read so far, this one included
+   ([`env:`](#env---values-for-name) below);
+2. the file `NAME` of `$CREDENTIALS_DIRECTORY` (systemd's `LoadCredential=` and
+   `SetCredential=`; a Docker or Kubernetes secrets directory works the same
+   when the variable names it), its text trimmed;
+3. the process environment.
+
+The grammar is go2rtc's: the expression is `${` to the first `}` with no `{`
+inside; the first `:` at the second character or later splits the name from the
+default, which runs to the `}` and may hold `:` and `-`. So `${A:-b}` has the
+default `-b` (a shell user's trap, the same in go2rtc). An empty value that is
+set is used as it is, an unset name with no default stays as written.
+
+What oxrtc does that go2rtc does not, each on purpose:
+
+- **A value cannot change the file's structure.** go2rtc pastes the value into
+  the text, so a password holding ` #` ends the line there, a `: ` makes a key
+  and a `}` closes a flow map. oxrtc writes the value as the scalar it stands
+  in: as it is when nothing in it could change the structure, else the whole
+  scalar single-quoted (`rtsp://u:${PASS}@host` with `PASS=a #b` is read as
+  `rtsp://u:a #b@host`); in `"..."` escaped; in `'...'` with `'` doubled; in a
+  block scalar as it is, a line break indented. A line break (or any control
+  character but a tab) is refused anywhere it cannot be written down, with the
+  line number. A number or a boolean that stood alone stays typed
+  (`port: ${PORT:8080}` is a number). A comment is never substituted.
+- **A name is checked.** 1 to 128 of `A-Za-z0-9_.-`, never `.` or `..`:
+  go2rtc joins `../../x` into the credentials path. Another name stays as
+  written, with a warning. A credential is a regular file of at most 64 KiB
+  inside the directory (a link that stays in it is followed, as Kubernetes
+  mounts need; one that leaves it is not) and UTF-8 text.
+- **An unset name with no default is said:** `config: ${G2PASS} is not set and
+  has no default, line 9` (the name and the line, never a value).
+- **Nothing is expanded twice** (a value that holds `${` stays text), and a
+  file holds at most 4096 expressions and expands to at most 16 MiB.
+- **Every substituted value is a secret**: it is hidden (`***`) in the log, in
+  an error, in a listing - wherever it stands, not only as a URL's password.
+  At most 512 values are kept; one more is said, not dropped silently.
+- **The file on disk keeps its placeholders.** `GET /api/config` shows the
+  text as written, a write by the API (`allow_config_write`) writes the
+  placeholders back, and `--check` and the write-time check expand with the
+  environment of the process that runs them.
+
+A plain scalar that runs over several lines is read one line at a time: an
+expression in its second line whose value needs quoting makes a file that does
+not parse (an error, never another structure). Put such a value on one line or
+in quotes.
+
 ## Reloading
 
 `POST /api/reload[?check]` (`api.allow_reload`, off by default) and SIGHUP on
@@ -107,7 +195,7 @@ What a reload applies today, and what waits:
 | Keys | Class | What happens |
 |---|---|---|
 | `streams.*` | applied | the file's delta, below |
-| `log.level` | applied | the logger's level changes at once; a level the logger does not know is refused (a start would warn and use `info`) and the running level stays |
+| `log.*` | applied | the logger's levels, format and time change at once; a level, a module, a format or a time the logger does not know is refused (a start would warn and use the default) and what runs stays |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -255,9 +343,13 @@ api:
 | `rtsp.tls_listen` | address | none | an address | RTSPS (MediaMTX's `rtspsAddress`): a second RTSP listener where each connection speaks TLS first, the same readers, publishers, authentication and bounds as `rtsp.listen` (they share the totals and the per-address bound). Needs `rtsp.tls_cert` and `rtsp.tls_key`; a handshake that takes more than 5 s is cut (D62) |
 | `rtsp.tls_cert` | PEM or path | none | with `rtsp.tls_listen` | its certificate chain, PEM text or a path |
 | `rtsp.tls_key` | PEM or path | none | with `rtsp.tls_listen` | its private key, PEM text or a path |
-| `rtsp.trusted_proxies` | address or list | none | an address or a network; 64 at most | MediaMTX's `rtspTrustedProxies`: the peers that write a PROXY protocol header (version 1 or 2) before anything else on a connection. The client it names is the one the per-address bound, the logs, the consumer listing and `rtsp.local_auth` see. A listed peer that sends none (or a bad one, or none within 5 s) is closed; a peer not listed is never read for one, the same bytes being no RTSP request (D62) |
+| `rtsp.trusted_proxies` | address or list | none | an address or a network; 64 at most | MediaMTX's `rtspTrustedProxies`: the peers that write a PROXY protocol header (version 1 or 2) before anything else on a connection. The client it names is the one the per-address bound, the logs, the consumer listing and `rtsp.local_auth` see. A listed peer that sends none is served as itself (as MediaMTX: a program on the proxy's own host keeps working), one that sends a bad one or nothing within 5 s is closed; a peer not listed is never read for one, the same bytes being no RTSP request (D62) |
 | `rtsp.client` | map | none | | the defaults of the RTSP sources (the cameras oxrtc reads, not the readers it serves): what a source with no `#` option of that name does. oxrtc only: go2rtc 1.9.15 has no such section and reads a file that carries it unchanged |
-| `rtsp.client.transport` | `tcp`, `udp`, `multicast` or `auto` | `tcp` | `automatic` is `auto` | how a camera's media reaches oxrtc when its URL has no `#transport=`: go2rtc's default (TCP interleaved in the RTSP connection) and what cameras of a cheap kind need. MediaMTX's `rtspTransport` is `automatic` unless a path says otherwise; oxrtc's default does not move. Only `tcp` is done: the others stop the start, naming the step that brings them, as `rtsp.transports` does, so that a server never runs with every camera refused one by one; a source that names `#transport=` itself is refused when it is created ([SOURCES.md](SOURCES.md)) |
+| `rtsp.client.transport` | `tcp`, `udp`, `multicast` or `auto` | `tcp` | `automatic` is `auto` | how a camera's media reaches oxrtc when its URL has no `#transport=`: go2rtc's default (TCP interleaved in the RTSP connection) and what cameras of a cheap kind need. MediaMTX's `rtspTransport` is `automatic` unless a path says otherwise; oxrtc's default does not move. `tcp` and `udp` are done (D140); the others stop the start, naming the step that brings them, as `rtsp.transports` does, so that a server never runs with every camera refused one by one; a source that names `#transport=` itself is refused when it is created ([SOURCES.md](SOURCES.md)) |
+| `rtsp.client.udp_ports` | two ports, `[low, high]` or `"low-high"` | `[32768, 60999]` | 1024 to 65535, `high` above `low` | the local ports a source read over UDP binds (an even one for RTP, the next for RTCP), as MediaMTX's `rtspUDPSourcePortRange` (`mediamtx.yml:643`); go2rtc takes a random pair (measured 60966 on Windows). A range with no free pair stops that source with `no free even/odd UDP port pair in low-high` (D140) |
+| `rtsp.client.udp_read_buffer_kib` | KiB | `4096` | 0 to 65536 | the receive buffer asked of the OS for each UDP socket (MediaMTX's `udpReadBufferSize`, whose default leaves the OS's, too small for a 4K keyframe burst); 0 leaves the OS's. The OS may grant less (`net.core.rmem_max` on Linux) |
+| `rtsp.client.udp_reorder_ms` | milliseconds | `50` | 0 to 5000 | how long a gap in a UDP stream is waited for before its packets are counted lost and what was held behind it is released in order; 0 holds nothing (a packet out of order is lost). At most 512 packets and 1 MiB held a stream whatever the sender does (D140) |
+| `rtsp.client.bind` | IP address | none | an address of this host | the local address the RTSP connections and the UDP sockets of a camera source are bound to, for a host with several |
 | `rtsp.queue_max_mib` | MiB | `32` | 1 to 4096 | what one RTSP reader's queue holds (a recorder's: it loses nothing while it pauses within this) |
 | `rtsp.queue_max_seconds` | seconds | `10` | 1 to 3600 | how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so |
 
@@ -284,13 +376,16 @@ rtsp:
 |---|---|---|---|---|
 | `webrtc.listen` | address | `:8555` | an address | the UDP port every WebRTC session shares, and a TCP listener on the same port for ICE over TCP (a TCP port that cannot be bound is warned about, and only TCP is lost) |
 | `webrtc.candidates` | list of strings | none | `"ip"` or `"ip:port"` | addresses the answers advertise besides the machine's own: a public address, or one a NAT forwards (`"203.0.113.5:8555"`); an address with its own port is advertised at it for UDP and for ICE-TCP both, as go2rtc does, so a container started with `-p 46974:8555/tcp -p 46974:8555/udp` names `"<host ip>:46974"` and a viewer behind a firewall that lets TCP through only still connects. A name or go2rtc's `stun:` form is warned about and left out |
-| `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs |
+| `webrtc.ice_servers` | list of maps | none | 4 TURN and 4 STUN servers at most | STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept. `PUT /api/webrtc/ice` replaces them while the server runs. The same list is the base of every pulled WebRTC source (`#ice_servers=` adds to it): a session opened or reopened after the change uses the new one |
 | `webrtc.ice_servers[].urls` | list of strings | | `stun:host[:port]`, `turn:host[:port][?transport=udp\|tcp]` | the server's URLs (port 3478 by default). `turns:` and `stuns:` (TLS) are said at start and not used |
 | `webrtc.ice_servers[].username` | string | none | | the TURN user name (a `turn:` URL without a user name and credential is not used) |
 | `webrtc.ice_servers[].credential` | string | none | | the TURN credential; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
 | `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
+| `webrtc.pull_stun_timeout_ms` | milliseconds | `5000` | 1 to 600000 | how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless. MediaMTX's `whepSTUNGatherTimeout`; go2rtc has none. A source's `#stun_timeout=` (seconds) overrides it |
+| `webrtc.pull_handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff. MediaMTX's `whepHandshakeTimeout`. A source's `#handshake_timeout=` overrides it |
+| `webrtc.pull_tracks_timeout_ms` | milliseconds | `2000` | 1 to 600000 | how long a pulled session waits for its tracks. MediaMTX's `whepTrackGatherTimeout`. A source's `#tracks_timeout=` overrides it |
 | `webrtc.queue_max_mib` | MiB | `8` | 1 to 4096 | the queue of a live consumer: a WebRTC viewer, a still, a preload, an RTSP reader that says `queue=live`, a video transcode's own read. One budget for all of them |
 | `webrtc.queue_max_seconds` | seconds | `2` | 1 to 3600 | its age bound; past either bound the consumer resumes at a keyframe |
 | `webrtc.lip_sync` | true/false | `true` | | `true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as "show it as soon as it is decoded"; the sound then trails it by its own buffer |
@@ -316,7 +411,7 @@ webrtc:
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `streams.<name>` | string or list of strings | | a name of 1 to 128 of `A-Z a-z 0-9 _ . -`; 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; no protocol takes a client's publication yet, F13P2 adds RTSP's with its keys); a source no driver takes is refused with the reason and the other streams start |
+| `streams.<name>` | string or list of strings | | a name of 1 to 256 bytes (go2rtc's freedom, D136: `a/b`, `a b`, `x:y`, `ü`; no control character, `?`, `#` or `\`, no slash first or last, no `.` or `..` segment, nothing under `_publish`); 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; no protocol takes a client's publication yet, F13P2 adds RTSP's with its keys); a source no driver takes is refused with the reason and the other streams start |
 
 A stream's sources are its ways to get media, not a playlist: a reader is
 given the first source whose codecs it takes, so a camera's H.265 and an
@@ -667,6 +762,8 @@ plaintext, as go2rtc keeps them: restrict the file's permissions.
 |---|---|---|---|---|
 | `log.level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (`disabled`, `warning` and `none` too) | the level written to standard output for every module that has no `log.<module>` of its own, one line an event (`15:04:05.000 INF [api] message key=value`, go2rtc's three-letter levels). An unknown name is `info`, said at start. The newest lines (1 MiB) are also kept for `GET /api/log`, and what passes the level is all it holds, as go2rtc's ring |
 | `log.<module>` | string | none | a level, as `log.level`; the module is one of the table below | one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's. At most 64 entries, a name of 1 to 32 of `a-z0-9_`. A name that is not a module is said in the log with the table (`log.apii is not a module: api, app, ...`) and ignored; a level that is not one is said, and `log.level` applies to that module. The dependencies that flood at debug (the WebRTC stack, the HTTP stack) stay capped at `info` whatever their module's level. Applied with the rest of the file at every start, and again at a restart |
+| `log.format` | string | empty | `text`, `color`, `json`, `jsonl` or empty | the console's layout. Empty is `color` where standard output is a terminal, `NO_COLOR` is unset and (on Windows) `WT_SESSION` or `TERM` is set, `text` otherwise (a pipe, a file, the service); a named format is taken whatever the output. `text` is go2rtc's line, `15:04:05.000 INF [rtsp] listen addr=127.0.0.1:8554` (the level is the second word: openIVR parses it); `color` is the same painted as go2rtc's (time dark grey, level green for info, yellow for warn, red for error and blue for trace, debug unpainted, the message bold, field names cyan); `json` is go2rtc's zerolog line, `{"level":"info","addr":"127.0.0.1:8554","time":1797266188429,"module":"rtsp","message":"[rtsp] listen"}`, with one key more, `module`, after `time` (a field named `level`, `time`, `message` or `module` is written `field_level`...; a name written twice keeps its first value); `jsonl` is MediaMTX's structured line, `{"timestamp":"2026-12-14T17:36:28.429+01:00","level":"INF","message":"[RTSP] listen addr=127.0.0.1:8554"}`, so a Loki or Logstash pipeline written for MediaMTX reads it unchanged (`DEB`, `INF`, `WAR`, `ERR`, and `TRC` for oxrtc's own trace; the fields follow the message as `key=value`). Every layout is one line, a control character is a space, a message is cut at 2 KiB, a value at 256 bytes, a line carries 16 fields, and what `GET /api/log` hides of a credential is hidden here too. `GET /api/log` keeps its JSON lines whatever the console says. An unknown name is said in the log (and refused by a reload) and the empty value stands |
+| `log.time` | string | the format's own | `UNIXMS`, `UNIXMICRO`, `UNIXNANO`, `RFC3339` or empty (any case) | what a line's time is. Absent: `HH:MM:SS.mmm` local for `text` and `color`, `UNIXMS` for `json`; `jsonl` always has RFC 3339. A number is milliseconds, microseconds or nanoseconds since the epoch (a JSON number, in `text` the first word); `RFC3339` is `2026-12-14T17:36:28.429+01:00` with the zone's offset (`Z` for UTC; go2rtc 1.9.15 writes the literal `RFC5559` for this value, its option being a Go layout). Empty is no time at all, as go2rtc's. An unknown value is said in the log and the default stands |
 
 The modules are the `[module]` of a line. They are the one table in `apps/oxrtc/src/logging/modules.rs` (a crate that logs is named there, a test holds it):
 
@@ -712,6 +809,49 @@ app:
   reload_min_interval_ms: 5000
 ```
 
+## `paths:` - MediaMTX's path sections
+
+MediaMTX 1.21.3's notation, read with its keys, units and refusals
+([PATHS.md](PATHS.md) lists every key with its type and default). `pathDefaults:`
+(a map of settings, not a key of its own in the table below) is what every entry
+starts from. This reads and checks the sections; the entries meet `streams:` in
+the next step of the work (PF2), so for now a `paths:` section changes nothing a
+client sees. go2rtc 1.9.15 has no such section.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `paths.<name>` | map | none | at most 1024 entries | one path: a plain name, a name that starts with `~` (a regular expression) or `all_others`; its keys are [PATHS.md](PATHS.md)'s. An empty entry is all defaults, a key given twice or not in the table is refused naming the closest one, and an error never holds a value |
+
+```yaml
+pathDefaults:
+  sourceOnDemand: yes
+paths:
+  cam1:
+    source: rtsp://camera.local/stream
+```
+
+## `env:` - values for `${NAME}`
+
+go2rtc's section, read as it reads it: names and values that `${NAME}` finds
+before the credentials directory and the process environment. It is read from
+the raw text of each file as the file is loaded, so a later file sees an
+earlier one's. A value is a text, a number or a boolean (a list or a map is
+skipped with a warning); a name follows the rule of the substitution above;
+at most 256 names a file. Every value is registered as a secret. The values are
+used as written: a `${...}` inside one is not expanded when another name
+finds it.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `env.<NAME>` | text | none | a value of any length up to 1 MiB | what `${NAME}` becomes where no `env:` of an earlier file already gave it; hidden from the log |
+
+```yaml
+env:
+  CAM_PASS: s3cret
+streams:
+  garden: rtsp://admin:${CAM_PASS}@192.168.1.20/stream1
+```
+
 ## Not read: go2rtc's other keys
 
 A go2rtc file may carry these; oxrtc warns about each and goes on.
@@ -724,5 +864,5 @@ A go2rtc file may carry these; oxrtc warns about each and goes on.
 | `rtsp.pkt_size` | RTP payloads are sized for a 1500-byte link with room for a tunnel |
 | `webrtc.filters` | the candidates' addresses are `webrtc.listen`'s and `webrtc.candidates` |
 | `app.modules`, `exec:`, `echo`, `expr` | no module can run a program: `exec:`, `echo:` and `expr:` sources are refused |
-| `log.format`, `log.output`, `log.time` | not read yet: standard output, one text format |
+| `log.output` | not read yet (F22LG3): standard output |
 | `preload:`, `rtmp:`, `srtp:`, `homekit:`, `onvif:`, `ngrok:`, `webtorrent:` | not served yet ([PARITY.md](PARITY.md) names the milestone of each); a preload is asked with `PUT /api/preload` |

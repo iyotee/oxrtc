@@ -1,4 +1,4 @@
-//! `rtsp.client:` (oxrtc only, F13C1): what an RTSP source, a camera this
+//! `rtsp.client:` (oxrtc only, F13C1, F13C2): what an RTSP source, a camera this
 //! server reads, does when its URL says nothing. The same names as the
 //! source's fragments (`#transport=`), so a file and a URL read alike.
 //!
@@ -7,6 +7,8 @@
 //! each path, `automatic` by default. A file that carries neither loads
 //! unchanged and reads over TCP, as go2rtc does and as the owner's cameras
 //! need.
+
+use std::net::IpAddr;
 
 use serde_norway::Value;
 
@@ -17,9 +19,33 @@ use super::ConfigError;
 /// of the binary).
 pub const RTSP_CLIENT_TRANSPORTS: [&str; 4] = ["tcp", "udp", "multicast", "auto"];
 
+/// `rtsp.client.udp_ports` by default: MediaMTX's `rtspUDPSourcePortRange`.
+pub const DEFAULT_UDP_PORTS: (u16, u16) = (32768, 60999);
+/// `rtsp.client.udp_read_buffer_kib` by default: room for a 4K keyframe burst
+/// (MediaMTX's `udpReadBufferSize` leaves the OS's size, which loses it).
+pub const DEFAULT_UDP_READ_BUFFER_KIB: u32 = 4096;
+/// `rtsp.client.udp_reorder_ms` by default: see `docs/DECISIONS.md` (D-F13C2).
+pub const DEFAULT_UDP_REORDER_MS: u32 = 50;
+/// The most `udp_read_buffer_kib` takes: 64 MiB.
+pub const MAX_UDP_READ_BUFFER_KIB: u32 = 65_536;
+/// The most `udp_reorder_ms` takes: a gap is never waited for longer.
+pub const MAX_UDP_REORDER_MS: u32 = 5000;
+
 /// `rtsp.client:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RtspClientSection {
+    /// `rtsp.client.udp_ports`: the local ports (an even one for RTP and the
+    /// next for RTCP) a UDP source binds, both ends included.
+    pub udp_ports: (u16, u16),
+    /// `rtsp.client.udp_read_buffer_kib`: the receive buffer asked of the OS
+    /// for each UDP socket; 0 leaves the OS's.
+    pub udp_read_buffer_kib: u32,
+    /// `rtsp.client.udp_reorder_ms`: how long a gap in a UDP stream is
+    /// waited for; 0 delivers packets as they come.
+    pub udp_reorder_ms: u32,
+    /// `rtsp.client.bind`: the local address the RTSP connections and the UDP
+    /// sockets of a source are bound to, when the host has several.
+    pub bind: Option<IpAddr>,
     /// `rtsp.client.transport`: how a source with no `#transport=` is read,
     /// one of [`RTSP_CLIENT_TRANSPORTS`] (MediaMTX's `automatic` is accepted
     /// and kept as `auto`).
@@ -28,7 +54,13 @@ pub struct RtspClientSection {
 
 impl Default for RtspClientSection {
     fn default() -> Self {
-        Self { transport: RTSP_CLIENT_TRANSPORTS[0].to_owned() }
+        Self {
+            udp_ports: DEFAULT_UDP_PORTS,
+            udp_read_buffer_kib: DEFAULT_UDP_READ_BUFFER_KIB,
+            udp_reorder_ms: DEFAULT_UDP_REORDER_MS,
+            bind: None,
+            transport: RTSP_CLIENT_TRANSPORTS[0].to_owned(),
+        }
     }
 }
 
@@ -47,9 +79,62 @@ pub(super) fn key(section: &mut RtspClientSection, key: &str, value: &Value, pat
             }
             section.transport = name;
         }
+        "udp_ports" => match value {
+            Value::Null => {}
+            _ => section.udp_ports = ports(value, path)?,
+        },
+        "udp_read_buffer_kib" => match value {
+            Value::Null => {}
+            _ => section.udp_read_buffer_kib = whole(value, path, MAX_UDP_READ_BUFFER_KIB)?,
+        },
+        "udp_reorder_ms" => match value {
+            Value::Null => {}
+            _ => section.udp_reorder_ms = whole(value, path, MAX_UDP_REORDER_MS)?,
+        },
+        "bind" => match value {
+            Value::Null => section.bind = None,
+            Value::String(text) => {
+                let address = text.trim().parse::<IpAddr>().map_err(|_| {
+                    ConfigError::Invalid(format!("{path}: expected an IP address of this host, such as 192.168.1.10"))
+                })?;
+                section.bind = Some(address);
+            }
+            _ => return Err(ConfigError::Invalid(format!("{path}: expected an IP address of this host"))),
+        },
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// A whole number from 0 to `max`.
+fn whole(value: &Value, path: &str, max: u32) -> Result<u32, ConfigError> {
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n <= max)
+        .ok_or_else(|| ConfigError::Invalid(format!("{path}: expected a whole number from 0 to {max}")))
+}
+
+/// `udp_ports`: `[low, high]` or `"low-high"` (MediaMTX writes a list), from
+/// 1024 up (the privileged ports are never ours) and room for one pair.
+fn ports(value: &Value, path: &str) -> Result<(u16, u16), ConfigError> {
+    let bad = || ConfigError::Invalid(format!("{path}: expected two ports from 1024 to 65535, such as [32768, 60999]"));
+    let number = |v: &Value| v.as_u64().and_then(|n| u16::try_from(n).ok());
+    let (low, high) = match value {
+        Value::Sequence(items) => match items.as_slice() {
+            [low, high] => (number(low), number(high)),
+            _ => return Err(bad()),
+        },
+        Value::String(text) => {
+            let (low, high) = text.split_once('-').ok_or_else(bad)?;
+            (low.trim().parse().ok(), high.trim().parse().ok())
+        }
+        _ => return Err(bad()),
+    };
+    match (low, high) {
+        (Some(low), Some(high)) if low >= 1024 && high > low => Ok((low, high)),
+        _ => Err(bad()),
+    }
 }
 
 fn expected(path: &str) -> ConfigError {
@@ -93,6 +178,47 @@ mod tests {
             assert!(!error.contains("sctp"), "{error}");
         }
         assert!(parse("rtsp:\n  client: 5\n").is_err(), "a map");
+    }
+
+    #[test]
+    fn the_udp_keys_have_their_defaults_and_are_read() {
+        let (config, said) = parse("rtsp:\n  listen: \"127.0.0.1:8554\"\n").unwrap();
+        let client = &config.rtsp.client;
+        assert_eq!((client.udp_ports, client.udp_read_buffer_kib, client.udp_reorder_ms), ((32768, 60999), 4096, 50));
+        assert_eq!(client.bind, None);
+        assert!(said.is_empty(), "{said:?}");
+        let (config, said) = parse(
+            "rtsp:\n  client:\n    udp_ports: [40000, 40099]\n    udp_read_buffer_kib: 0\n    udp_reorder_ms: 120\n    bind: 127.0.0.1\n",
+        )
+        .unwrap();
+        let client = &config.rtsp.client;
+        assert_eq!((client.udp_ports, client.udp_read_buffer_kib, client.udp_reorder_ms), ((40000, 40099), 0, 120));
+        assert_eq!(client.bind, Some("127.0.0.1".parse().unwrap()));
+        assert!(said.is_empty(), "{said:?}");
+        let (config, _) = parse("rtsp:\n  client:\n    udp_ports: \"50000-50010\"\n").unwrap();
+        assert_eq!(config.rtsp.client.udp_ports, (50000, 50010));
+    }
+
+    #[test]
+    fn a_bad_udp_value_names_the_key() {
+        for (key, bad) in [
+            ("udp_ports", "[40000]"),
+            ("udp_ports", "[40000, 39999]"),
+            ("udp_ports", "[80, 90]"),
+            ("udp_ports", "[40000, 70000]"),
+            ("udp_ports", "\"40000\""),
+            ("udp_ports", "7"),
+            ("udp_read_buffer_kib", "-1"),
+            ("udp_read_buffer_kib", "65537"),
+            ("udp_read_buffer_kib", "big"),
+            ("udp_reorder_ms", "5001"),
+            ("udp_reorder_ms", "1.5"),
+            ("bind", "example.org"),
+            ("bind", "1"),
+        ] {
+            let error = parse(&format!("rtsp:\n  client:\n    {key}: {bad}\n")).unwrap_err().to_string();
+            assert!(error.contains(&format!("rtsp.client.{key}")), "{key}: {bad}: {error}");
+        }
     }
 
     #[test]

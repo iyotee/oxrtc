@@ -1,0 +1,72 @@
+# The paths part of MediaMTX's control API (M9): what each call answers, and what it leaves behind.
+cases:
+  - id: api-add-get-delete
+    facts: [M9]
+    note: "add, get, replace and delete one path; a second delete is 404."
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    actions:
+      - {do: api, method: POST, path: /v3/config/paths/add/new1, body: {source: "rtsp://{camera}/x", sourceOnDemand: true}}
+      - {do: api, method: GET, path: /v3/config/paths/get/new1, keep: [name, source, sourceOnDemand, maxReaders]}
+      - {do: api, method: POST, path: /v3/config/paths/replace/new1, body: {maxReaders: 2}}
+      - {do: api, method: GET, path: /v3/config/paths/get/new1, keep: [name, source, sourceOnDemand, maxReaders]}
+      - {do: api, method: DELETE, path: /v3/config/paths/delete/new1}
+      - {do: api, method: DELETE, path: /v3/config/paths/delete/new1}
+
+  - id: api-add-twice
+    facts: [M9]
+    note: Adding a name that exists is 400 with the message.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    actions:
+      - {do: api, method: POST, path: /v3/config/paths/add/cam1, body: {}}
+
+  - id: api-patch-missing
+    facts: [M9]
+    note: Patching a path that does not exist is 404; replacing one creates it (200).
+    paths:
+      cam1: {}
+    actions:
+      - {do: api, method: PATCH, path: /v3/config/paths/patch/zzz, body: {maxReaders: 1}}
+      - {do: api, method: POST, path: /v3/config/paths/replace/zzz, body: {maxReaders: 1}}
+
+  - id: api-unknown-field
+    facts: [M9]
+    note: An unknown field in a body is refused with the field's name.
+    paths:
+      cam1: {}
+    actions:
+      - {do: api, method: PATCH, path: /v3/config/paths/patch/cam1, body: {maxReader: 1}}
+      - {do: api, method: POST, path: /v3/config/paths/add/n2, body: {bogus: 1}}
+
+  - id: api-invalid-added
+    facts: [M2, M9]
+    note: The load-time rules also apply to a path added through the API.
+    paths:
+      cam1: {}
+    actions:
+      - {do: api, method: POST, path: "/v3/config/paths/add/~^cam(\\d+)$", body: {source: "rtsp://{camera}/x"}}
+      - {do: api, method: POST, path: /v3/config/paths/add/a%20b, body: {}}
+
+  - id: api-pathdefaults-patch
+    facts: [M9]
+    note: A pathDefaults change is read back, and applies to a path added afterwards.
+    paths:
+      cam1: {}
+    actions:
+      - {do: api, method: PATCH, path: /v3/config/pathdefaults/patch, body: {maxReaders: 7}}
+      - {do: api, method: GET, path: /v3/config/pathdefaults/get, keep: [maxReaders]}
+      - {do: api, method: POST, path: /v3/config/paths/add/n3, body: {}}
+      - {do: api, method: GET, path: /v3/config/paths/get/n3, keep: [name, maxReaders]}
+
+  - id: api-list-pages
+    facts: [M9]
+    note: The list is paged; a page past the end is an empty page, not an error.
+    paths:
+      a: {}
+      b: {}
+      c: {}
+    actions:
+      - {do: api, method: GET, path: "/v3/config/paths/list?itemsPerPage=2&page=0", keep: [itemCount, pageCount]}
+      - {do: api, method: GET, path: "/v3/config/paths/list?itemsPerPage=2&page=1", keep: [itemCount, pageCount]}
+      - {do: api, method: GET, path: "/v3/config/paths/list?itemsPerPage=2&page=5", keep: [itemCount, pageCount, error]}

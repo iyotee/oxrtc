@@ -15,6 +15,8 @@ mod always_keys;
 mod app;
 mod check;
 mod edge;
+mod expand;
+mod expand_yaml;
 mod hass;
 mod hls;
 pub mod key_paths;
@@ -22,6 +24,10 @@ mod layers;
 mod log_section;
 mod origins;
 mod output_memory;
+mod paths;
+mod paths_keys;
+mod paths_rules;
+mod paths_value;
 mod permissions;
 mod publish;
 mod rtsp_client;
@@ -37,6 +43,9 @@ pub use always::{
 pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) use expand::expression_at;
+pub use expand::{Context as ExpandContext, Expanded, MAX_EXPANDED_BYTES, MAX_EXPRESSIONS, expand};
 pub use hass::{
     HASS_KEYS, HASS_MODES, HassSection, MAX_HASS_CONNECTIONS, MAX_HASS_ENTITIES, MAX_HASS_MESSAGE_MIB,
     MAX_HASS_REFRESH_S, MAX_HASS_SESSIONS, MAX_HASS_TIMEOUT_MS,
@@ -45,9 +54,20 @@ pub use hls::{HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_WAIT_SECONDS};
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
 pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
 pub use output_memory::OutputMemory;
+pub use paths::{
+    MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
+    check_path_name, effective as path_effective, name_kind,
+};
+pub use paths_keys::{
+    Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
+};
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use publish::PublishSection;
-pub use rtsp_client::{RTSP_CLIENT_TRANSPORTS, RtspClientSection};
+pub use rtsp_client::{
+    DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
+    MAX_UDP_REORDER_MS, RTSP_CLIENT_TRANSPORTS, RtspClientSection,
+};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
@@ -142,6 +162,8 @@ pub struct Config {
     pub log: LogSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
+    /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).
+    pub paths: PathsSection,
 }
 
 /// `api:`.
@@ -358,6 +380,20 @@ pub struct WebRtcSection {
     /// or a vendor camera read over WebRTC); `None` is the engine's default
     /// (16).
     pub max_pull_sessions: Option<usize>,
+    /// `webrtc.pull_stun_timeout_ms` (oxrtc only): how long a pulled
+    /// session waits for a server-reflexive candidate before it sends its
+    /// offer regardless; `None` is the engine's default (5000, MediaMTX's
+    /// `whepSTUNGatherTimeout`). A source's `#stun_timeout=` overrides it.
+    pub pull_stun_timeout_ms: Option<u64>,
+    /// `webrtc.pull_handshake_timeout_ms` (oxrtc only): how long ICE and DTLS
+    /// of a pulled session may take once signalling is done; `None` is 10000
+    /// (MediaMTX's `whepHandshakeTimeout`). A source's `#handshake_timeout=`
+    /// overrides it.
+    pub pull_handshake_timeout_ms: Option<u64>,
+    /// `webrtc.pull_tracks_timeout_ms` (oxrtc only): how long a pulled session
+    /// waits for its tracks; `None` is 2000 (MediaMTX's
+    /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
+    pub pull_tracks_timeout_ms: Option<u64>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -398,6 +434,9 @@ impl Default for WebRtcSection {
             max_sessions: None,
             max_sessions_per_ip: None,
             max_pull_sessions: None,
+            pull_stun_timeout_ms: None,
+            pull_handshake_timeout_ms: None,
+            pull_tracks_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -528,6 +567,7 @@ impl fmt::Debug for Config {
             .field("vendors", &self.vendors)
             .field("log", &self.log)
             .field("app", &self.app)
+            .field("paths", &self.paths)
             .finish()
     }
 }
@@ -535,11 +575,21 @@ impl fmt::Debug for Config {
 /// Reads and parses a configuration file. Warnings about unknown keys are
 /// logged (they never hold a value, only a key name).
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let (config, warnings) = parse(&layers::read_text(path)?)?;
-    for warning in warnings {
-        tracing::warn!("config: {warning}");
-    }
-    Ok(config)
+    load_layers(&[Layer::File(path.to_owned())])
+}
+
+/// [`parse`] for the text of a FILE as it will be read (F22LD2): its `env:`
+/// section learned and its `${NAME}` expressions replaced from this process's
+/// environment, as a check of a text nobody has loaded must see it. Nothing it
+/// finds is registered as a secret.
+pub fn parse_file_text(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
+    let mut ctx = ExpandContext::from_process().checking();
+    let mut warnings = ctx.learn_env(text);
+    let done = expand(text, &ctx)?;
+    warnings.extend(done.warnings);
+    let (config, said) = parse(&done.text)?;
+    warnings.extend(said);
+    Ok((config, warnings))
 }
 
 /// Parses configuration text. Returns the configuration and one warning per

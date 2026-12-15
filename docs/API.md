@@ -301,7 +301,7 @@ its `state` (`idle`, `connecting`, `waking` - held while the stream's gate wakes
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
 `rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
-a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), none of
+a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), and, for a source read over UDP (F13C2), `rtp_reordered`, `rtp_duplicate`, `rtp_late` and `rtp_dropped` (packets put back in order, packets that came twice, packets that came after their gap was given up, datagrams dropped for not being the stream's), none of
 which carries a credential; a source the
 server runs for the stream (its Motion JPEG transcode, or the
 `publisher:#ingest` source a client's publication added to the stream) is

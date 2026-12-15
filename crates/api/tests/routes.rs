@@ -127,7 +127,7 @@ async fn streams_put_get_delete() {
 
     for (uri, reason) in [
         ("/api/streams?name=cam", "src is required"),
-        ("/api/streams?name=bad%20name&src=fake:cam1", "invalid stream name"),
+        ("/api/streams?name=bad%23name&src=fake:cam1", "invalid stream name"),
         ("/api/streams?name=x&src=fake:unknown", "no such fake"),
         ("/api/streams?name=x&src=nonsense", "no valid scheme"),
     ] {

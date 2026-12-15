@@ -1,0 +1,14 @@
+{
+  "id": "val-regex-static-source-needs-on-demand",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "A pattern with a static source and no sourceOnDemand is refused.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    source: rtsp://{camera}/camera/$G1\n",
+  "validate": {
+    "accepted": false,
+    "message": "a path with a regular expression (or path 'all_others') and a static source must have 'sourceOnDemand' set to true"
+  }
+}

@@ -58,11 +58,28 @@ impl ClientTransport {
     /// Whether this client does it yet, else the step that makes it.
     pub fn pending(self) -> Option<&'static str> {
         match self {
-            Self::Tcp => None,
-            Self::Udp => Some("F13C2"),
+            Self::Tcp | Self::Udp => None,
             Self::Multicast => Some("F13C4"),
             Self::Auto => Some("F13C3"),
         }
+    }
+}
+
+/// How a source read over UDP binds its ports and holds its packets
+/// (`rtsp.client.udp_ports`, `udp_read_buffer_kib`, `udp_reorder_ms`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UdpSettings {
+    /// The local ports, both ends included: an even one for RTP, the next for RTCP.
+    pub ports: (u16, u16),
+    /// The receive buffer asked of the OS for each socket, in KiB; 0 leaves the OS's.
+    pub read_buffer_kib: u32,
+    /// How long a gap is waited for, in milliseconds; 0 holds nothing.
+    pub reorder_ms: u32,
+}
+
+impl Default for UdpSettings {
+    fn default() -> Self {
+        Self { ports: (32768, 60999), read_buffer_kib: 4096, reorder_ms: 50 }
     }
 }
 
@@ -134,6 +151,23 @@ pub(crate) fn transport(spec: &SourceSpec, default: ClientTransport) -> Result<T
     }
 }
 
+/// `#any_port` (MediaMTX's `rtspAnyPort`): the camera's datagrams are taken
+/// from any port of its address, for the cameras that omit `server_port` or
+/// send from another port than they announce. Off unless written; only a
+/// source that reads over UDP can ask for it.
+pub(crate) fn any_port(spec: &SourceSpec, transport: &Transport) -> Result<bool, SpecError> {
+    let on = match spec.fragment("any_port") {
+        None | Some("0" | "false") => false,
+        Some("" | "1" | "true") => true,
+        Some(_) => return Err(invalid("#any_port must be 0 or 1")),
+    };
+    let udp = matches!(transport, Transport::Rtp(ClientTransport::Udp | ClientTransport::Auto));
+    if on && !udp {
+        return Err(invalid("#any_port is for #transport=udp"));
+    }
+    Ok(on)
+}
+
 /// `#backchannel`: go2rtc asks the camera for its speaker with `=1` (and,
 /// with no `#` option at all, by default). Here a speaker is F12's, so `0`
 /// (what go2rtc files carry for cameras that choke on it) is accepted and
@@ -170,7 +204,6 @@ mod tests {
     #[test]
     fn what_is_not_done_yet_says_which_step_brings_it() {
         for (raw, step) in [
-            ("rtsp://c/x#transport=udp", "F13C2"),
             ("rtsp://c/x#transport=auto", "F13C3"),
             ("rtsp://c/x#transport=automatic", "F13C3"),
             ("rtsp://c/x#transport=multicast", "F13C4"),
@@ -181,9 +214,13 @@ mod tests {
             assert!(why.contains(step), "{raw}: {why}");
         }
         // The file's default is held to the same: it may not play on another.
-        let Err(SpecError::Unsupported(why)) = transport(&spec("rtsp://c/x"), ClientTransport::Udp) else { panic!() };
-        assert!(why.contains("F13C2"), "{why}");
-        assert_eq!(transport(&spec("rtsp://c/x#transport=tcp"), ClientTransport::Udp).unwrap().name(), "tcp");
+        let Err(SpecError::Unsupported(why)) = transport(&spec("rtsp://c/x"), ClientTransport::Multicast) else {
+            panic!()
+        };
+        assert!(why.contains("F13C4"), "{why}");
+        assert_eq!(transport(&spec("rtsp://c/x#transport=tcp"), ClientTransport::Multicast).unwrap().name(), "tcp");
+        assert_eq!(transport(&spec("rtsp://c/x#transport=udp"), ClientTransport::Tcp).unwrap().name(), "udp");
+        assert_eq!(transport(&spec("rtsp://c/x"), ClientTransport::Udp).unwrap().name(), "udp");
     }
 
     #[test]
@@ -199,6 +236,20 @@ mod tests {
         let url = Url::parse("ws://user:hunter2@host/p?token=abc").unwrap();
         let shown = format!("{:?}", Transport::WebSocket(url));
         assert!(!shown.contains("hunter2") && !shown.contains("abc"), "{shown}");
+    }
+
+    #[test]
+    fn any_port_is_off_unless_written_and_belongs_to_udp() {
+        let udp = Transport::Rtp(ClientTransport::Udp);
+        let tcp = Transport::Rtp(ClientTransport::Tcp);
+        assert_eq!(any_port(&spec("rtsp://c/x"), &tcp), Ok(false));
+        assert_eq!(any_port(&spec("rtsp://c/x"), &udp), Ok(false));
+        for on in ["rtsp://c/x#any_port", "rtsp://c/x#any_port=1", "rtsp://c/x#any_port=true"] {
+            assert_eq!(any_port(&spec(on), &udp), Ok(true), "{on}");
+            assert!(matches!(any_port(&spec(on), &tcp), Err(SpecError::Invalid(_))), "{on} over TCP");
+        }
+        assert_eq!(any_port(&spec("rtsp://c/x#any_port=0"), &tcp), Ok(false));
+        assert!(matches!(any_port(&spec("rtsp://c/x#any_port=maybe"), &udp), Err(SpecError::Invalid(_))));
     }
 
     #[test]

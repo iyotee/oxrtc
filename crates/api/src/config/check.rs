@@ -3,13 +3,13 @@
 
 use std::path::Path;
 
-use super::{Config, ConfigError, layers, parse};
+use super::{Config, ConfigError, ExpandContext, layers, parse_file_text};
 
 /// Parses `text` and checks that the API it configures has a credential (or
 /// the explicit opt-in to none). Returns the configuration and one warning per
 /// unknown key.
 pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
-    let (config, warnings) = parse(text)?;
+    let (config, warnings) = parse_file_text(text)?;
     crate::Auth::from_config(&config.api)?;
     Ok((config, warnings))
 }
@@ -17,9 +17,12 @@ pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
 /// [`validate`] for the file at `path`: the operator's own file, so the files
 /// its `always_available:` names are read as a start reads them (F24P1).
 pub fn validate_file(path: &Path) -> Result<(Config, Vec<String>), ConfigError> {
-    let checked = validate(&layers::read_text(path)?)?;
-    checked.0.always_available.load()?;
-    Ok(checked)
+    let mut ctx = ExpandContext::from_process().checking();
+    let (text, mut said) = layers::read_expanded(path, &mut ctx)?;
+    let (config, warnings) = validate(&text)?;
+    config.always_available.load()?;
+    said.extend(warnings);
+    Ok((config, said))
 }
 
 #[cfg(test)]

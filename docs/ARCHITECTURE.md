@@ -73,6 +73,19 @@ frames on the core's `ProducerSink`. It depends on the core and on tokio's
 depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
+`crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication
+engine's pure parts, with no socket and no dependency on a protocol crate, which
+the API and the binary use and the protocol crates do not. Its first modules
+are `credential.rs` (`Secret`: what a user's `pass:` is kept as and how a line
+is read, with the bounds on a hash's work), `hashing.rs` (the lines
+`oxrtc auth hash` prints, the Digest keys and the dummy an unknown user is
+checked against) and `verify.rs` (`Verifier`: constant-time checks for the
+cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
+`min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
+harness of the `auth_credential` target. The users, permissions, patterns, the
+`auth:` section and the `Authorizer` that A3 builds on them come after; D139
+holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -83,6 +96,17 @@ messages and HTTP-FLV bodies both carry, with no I/O, on the core alone. The
 RTMP crate and the API are to use it, so that one place knows the format ("FLV
 and RTMP" below).
 
+`crates/onvif` (`oxrtc-onvif`, F18 OVA1, D97) is a ninth: a sans-I/O ONVIF
+codec (XML, SOAP, faults, WS-Security `UsernameToken` with its nonce cache
+and the device's clock; the typed Device, Media, Media2, Imaging, PTZ, Events
+and WS-Discovery messages in the steps that follow), with no dependency on the core, like `crates/mp4`. It is the one
+shared helper this gap adds: `crates/onvif-client` (the camera-facing
+`onvif://` source and the API's ONVIF routes), `crates/onvif-server` (oxrtc's
+own ONVIF device) and `crates/wsd` (WS-Discovery's sockets) each depend on it
+and never on one another, as the protocol crates depend on `crates/mpegts`
+and `crates/audio` ("ONVIF" below, once the gap's other streams land; D97 is
+pending the owner's answer to whether a further helper crate should share
+code between protocols this way at all, question 1 of the plan).
 `crates/recstore` (`oxrtc-recstore`, F19 S1, D88) is a helper crate: the on-disk
 contract of a recording, with no I/O of its own and no dependency on the
 core. `PathTemplate` reads MediaMTX's `record.path` (`%path %Y %m %d %H %M
@@ -154,7 +178,7 @@ The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/te
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since
 %elapsed %time %cause`, bounded to 256 bytes), `font.rs` (an original 7 x 9 bitmap font), `canvas.rs` (a bounded
 4:2:0 BT.709 picture, the text laid out centred in up to 4 lines) and `audio.rs` (silence of every sound codec a slate
-carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, one shared frame per track at the codec's natural cadence). The
+carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 H.264, JPEG and file generators and the `GapRun` that wraps them follow in the same crate (F24 G2 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
@@ -174,8 +198,14 @@ steps; the core's emission waits for F21O1's bus (no second bus is built).
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
 character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
-sixteen fields at most) and the bounded, lossy queue to a writer thread
-(`queue`). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
+sixteen fields at most), the bounded, lossy queue to a writer thread
+(`queue`), the four layouts of a line (`format`: `text`, `color`, `json` and
+`jsonl`, every piece of an event handed to the caller's scrubber first, so no
+sink shows a credential another hides; F22LG2) and the time they show
+(`time`: an instant and its zone's offset as `HH:MM:SS.mmm`, an epoch number
+or RFC 3339, by calendar arithmetic with no time library; its `fuzzing`
+module holds the harness of the `log_line` target and an independent reader
+of the JSON layouts). The binary's `apps/oxrtc/src/logging/` is the rest: `modules.rs`
 is THE module table (the names `log.<module>` takes, and the targets each
 one owns: `oxrtc_api::hls` is `hls`, `oxrtc_api::mp4` and `fmp4` are `mp4`,
 `oxrtc_api::mjpeg` is `mjpeg`, the rest of `oxrtc_api` is `api`; a test fails
@@ -183,7 +213,7 @@ when a workspace crate that depends on `tracing` has no module), `filter.rs`
 holds the levels and the one tracing layer that applies them to every sink at
 once (so the console, the file and the `GET /api/log` ring see what passes and
 nothing else), swapped whole through a reload handle by `LogHandle::apply` while
-the server runs, and `layer.rs` reads an event into a line.
+the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`).
 
 ## The core (`crates/core`)
 
@@ -499,8 +529,14 @@ media packet, loss, control packet and jitter counters), polled when a stream is
 bounded text; the core knows no protocol, `crates/api/src/info.rs` turns it into
 go2rtc's `protocol` and `remote_addr` on a producer and oxrtc's `transport`,
 `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` on a source (`crates/rtsp-client/src/jitter.rs`: the RFC 3550 interarrival jitter of each set-up stream, the mean of them, over TCP as over UDP). `crates/rtsp-client/src/options.rs`
-reads how a camera source is read (`#transport`, `#media`, `#backchannel`; the
-file's `rtsp.client.transport` is the default) without any I/O, and refuses what
+reads how a camera source is read (`#transport`, `#media`, `#backchannel`, `#any_port`; the
+file's `rtsp.client.transport` is the default) without any I/O. A source read over UDP (F13C2, D140) sets up
+its sockets from `rtsp.client.udp_ports`, asks the OS for `udp_read_buffer_kib` of buffer, sends the RTCP
+receiver reports retina's `ReceiverReportPolicy::Always` writes (loss and jitter counted on arrival) and puts
+each stream's packets in order in retina's patched UDP path (`third_party/retina/src/client/udp_reorder.rs`: a
+bounded sans-io buffer; datagrams are checked for the server's address, the SSRC and the payload type first);
+`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s.
+It refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
 connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of
 `third_party/retina`) is where the driver learns the address it is connected to.
@@ -615,7 +651,7 @@ redacted. `xaddr.rs` is the host rule for the addresses a camera announces
 `PasswordDigest`, `PasswordText`) and service discovery
 (`GetServices`/`GetCapabilities`) are not in this crate yet: they need the
 typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not landed
-(`docs/ROADMAP.md`, `OVB1`). Like `http-client` and `rtsp-client`,
+(`docs/ROADMAP.md`, `OVB1`). `OVB2` adds the `onvif://` and `onvifs://` source on top of that: `spec.rs` reads go2rtc's spelling (`onvif://user:pass@host:port?subtype=<token or index>&snapshot`) plus `#profile=`, `#resolve=connect|once`, `#timeout=N`, `#verify` and `#insecure`; `uri.rs` turns the address the camera answers into the source to run (only `rtsp`, `rtsps`, `http` and `https`, the host the user wrote whatever host the camera named, the camera's own user information replaced by the user's, the fragments passed on as go2rtc passes them); `driver.rs` asks the camera at each run (`#resolve=once` keeps the first answer) and runs what `Delegate::build` returns, so the media path and the backoff are those of `rtsp://` and `http://`; `source.rs` holds the two seams, `Resolver` (what the camera is asked: the session of `OVB1`, not yet built) and `Delegate` (`apps/oxrtc/src/onvif.rs`, over the registry's RTSP and HTTP factories). The scheme is not registered in the binary until a `Resolver` exists. Like `http-client` and `rtsp-client`,
 this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
 protocol crate, even where the connection glue duplicates a few lines of
 theirs.
@@ -1118,6 +1154,13 @@ file is read as it is); `main.rs` looks for `oxrtc.yaml`, then `go2rtc.yaml`,
 when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
+Each FILE layer is read as `layers::read_expanded`: its `env:` section is learned from the raw text, then 
+`${NAME}` and `${NAME:default}` are replaced (`config/expand.rs`: the grammar, the lookup in the order `env:`, 
+`$CREDENTIALS_DIRECTORY`, the process, the limits; `config/expand_yaml.rs`: the line walk that writes each value as the 
+scalar it stands in, D132) and every value found is registered in `oxrtc_core::secret_values`, which `spec::redact` 
+and `SourceSpec::redacted` apply after their URL pass. An inline document and a `key=value` are not expanded. The check 
+paths (`config::validate`, `parse_file_text`, the write-time check of `config_file.rs`) expand with a context that 
+registers nothing. The fuzz target `config_expand` is `fuzzing_expand.rs`.
 
 The viewer routes go2rtc resolves with `GetOrPatch` (`/api/ws`,
 `/api/frame.jpeg`, `/api/stream.mp4`) read their `src` through
@@ -1164,6 +1207,24 @@ Basic with a page that goes there when the prompt is cancelled); a page's own re
 browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
+
+## The path sections of the file (`crates/api/src/config/paths*.rs`, N-PATHS-REGEX PF1, D141)
+
+`paths:` and `pathDefaults:` are read by five files, none over 470 lines.
+`paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
+`Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
+the parser, the closest-key suggestion, the defaults and the documentation test
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `paths_value.rs` reads a value
+of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
+with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
+word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,
+each a `PathPartial` (the keys a file gave, a `Debug` that prints no secret),
+the name rules and `effective()`, the merge of defaults and entry that falls
+back to MediaMTX's default. `paths_rules.rs` is `path.go`'s `validate`, run on
+that merge so an entry valid alone is refused if the defaults break it, with
+MediaMTX's words. The corpus of 226 files and MediaMTX's verdict on each
+(`scripts/paths_files.py`) is the contract. Nothing here reaches a stream: PF2
+builds the table from it.
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
@@ -1656,6 +1717,43 @@ filters and the admission of the peer's candidates (WP3), ICE over TCP (WP4),
 sound sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 picture (WP2).
 
+## WebRTC as a source: the source layer (`crates/webrtc/src/source`, F29 WH1, D103)
+
+The layer between a source's text and the engine of the contract above. The
+binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
+
+| File | What it holds |
+|---|---|
+| `spec.rs` | the grammar: the address read once into a `PullOptions` (token, headers, pins, the three timeouts, trickle, ICE policy, candidate admission, media and codecs, ICE servers, client id) and the dialect it picks; an unknown fragment refused naming the ones read, `offer_media()` the lines an offer asks for in the core's codec order |
+| `dialect.rs` | `Dialect` (connects: opens the session on the connector and runs its exchange), `DialectSession` (the media engine underneath, `close` at the peer, `ended`), `Signalled` (the usual one), `DialectRegistry` keyed by `DialectKey` (the address's transport and `#format=`), `Pending` stand-ins for the dialects whose steps are not built |
+| `driver.rs`, `detail.rs` | `PullDriver`: one run is one session, the config built from the connector's defaults and the source's own, the handshake bounded, closed at the peer within 2 s on a stop and from a task when the hub drops a stalled run, listed as go2rtc's `http+udp` / `ws+udp` |
+| `ice.rs` | `#ice_servers=<json>`, bounded, never quoting a value |
+| `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
+
+## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
+
+MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
+alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
+the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
+pure part, with no network and no protocol; the table, the hub's resolution and the file that fills them are PC2 to PC6
+and PF1 to PF5.
+
+| File | What it holds |
+|---|---|
+| `name.rs` | `StreamName` (a configured name, go2rtc's freedom: 1 to 256 bytes, no control character, `?`, `#`, `\`, no slash at an end, no dot segment, nothing under `_publish`), `ClientPathName` (a name a client made: MediaMTX's grammar and 256 bytes; always also a `StreamName`), `is_plain_name` (the old 1 to 128 of `A-Z a-z 0-9 _ . -`, kept for what becomes a file name as it is: the recorder, `validate_publish_name`) |
+| `pattern.rs` | `PathPattern` (`parse("~^cam(\d+)$")`, `captures`, `is_match`, `groups`; bounds 1024 bytes, 32 groups, 1 MiB compiled, 250 nesting), `PathKey` (`Exact`, `Pattern`, `AllOthers` for `all`, `all_others` and `~^.*$`; `order`: patterns by byte order of their text, the alias last) |
+| `golang.rs` | Go's `regexp` dialect on the `regex` crate: the rewrite of the pattern text (ASCII `\d \w \s \b`, `\Q..\E`, stray braces, named groups as plain groups, class corner cases) and the refusals (flags `u x R`, `\u`, lone `\1`, repeat counts over 1000 or multiplying over 1000, `a**`) |
+| `template.rs` | `Template::parse` and `expand`, `PathContext{name, captures, query}`; `highest_group`, `placeholder_in_authority`; 4096 bytes in and out, `$MTX_QUERY` 1024 bytes, percent-encoded and only after a `?` |
+| `fuzzing.rs` | the harnesses of the targets `path_pattern` and `path_template` |
+
+`hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
+touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to
+`ClientPathName` (PC5 for publishers); a recorder must refuse a stream whose name is not `is_plain_name` at its own
+boundary, because the hub now accepts `a b` and `x:y`. A lane that needs a `~regex` matcher (F19's `record.streams`,
+F20's permission paths) uses `PathPattern`, not a second engine; `crates/record/src/select.rs` still has its own
+compile step and moves onto it when F19 next touches it. `crates/core/tests/data/pattern_corpus.tsv` and
+`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`).
+
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
 Every source so far is something oxrtc dials. A client that dials oxrtc and
@@ -2035,6 +2133,44 @@ automatic choice, "temporary disable probe for H265"). The probe is not
 reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
 (FFAPI1) are built on it.
 
+**The drawtext builder** (`crates/ffmpeg/src/filters/drawtext/`, F16 FFHW2).
+go2rtc pastes a source's `#drawtext=<value>` into the filter graph as
+`drawtext=<value>`; FFmpeg then reads the value as a filter graph, so it can
+read a file (`textfile=` draws `C:/Windows/win.ini` onto the picture, measured),
+reload one, name any font file, or end the filter with a comma and start another
+(`movie=`, `drawbox=`). `DrawText::parse(value, &FontSet)` reads the value
+instead and writes one `drawtext=` string back. `escape.rs` reads FFmpeg's two
+levels of escaping as `av_get_token` does (level 1: the filtergraph, where an
+unescaped `[ ] , ;` ends the filter - here it is refused, not obeyed; level 2:
+the option string, where `:` and `=` split) and writes both back, trailing and
+leading white space included. `keys.rs` is the table: 24 options each with the
+type its value must have, and 14 more of FFmpeg's refused with the reason
+(`textfile`, `text_source`, `reload`, `fontcolor_expr`, `enable`, ...). `expr.rs`
+is the arithmetic of `x`, `y` and `alpha` (numbers, `+ - * /`, parentheses, a
+table of names and of 20 pure functions; no `st()`, `ld()` or `rand()`; 120
+bytes; written back with no spaces). `color.rs` has the 140 names FFmpeg 8.0.1
+knows (every one run through it: eight CSS names are not among them) and
+`#RRGGBB[AA]` with `@alpha`. `text.rs` reads the text as `drawtext` does (a
+backslash makes the next character literal, a lone `%` is escaped) and allows
+`%{localtime[:format]}`, `%{gmtime[:format]}`, `%{n}`, `%{frame_num}` and
+`%{pts[:hms|:flt]}`, 200 bytes; the `strftime` format is held to the
+conversions that the C libraries of Linux and Windows both print, the six that
+differ (`%D %F %h %R %r %T`, which print nothing on Windows) are written out
+with them (`%T` is `%H:%M:%S`) so the picture is the same on every system, and
+`%e` and `%u` are refused; the colons of a format may be written either way.
+`fonts.rs` is `FontSet`, the font files of `ffmpeg.fontfiles` (files or
+directories, found once; the system's usual ones by default): a request names
+a font by file name, name without extension or family, FFmpeg is always given a
+`fontfile=` of the list (a confined FFmpeg never needs fontconfig, which prints
+"Cannot load default config file" and whose `/etc/fonts` Landlock does not
+list), and a family no file matches goes to FFmpeg as `font=` only where the
+operator allows fontconfig. A go2rtc default is kept: with no `text=` the text
+is `%{localtime:%Y-%m-%d %X}`. A value that is the name of a template of the
+configuration file is the operator's own (D6) and is looked up by the caller
+before this reads anything. The builder is not wired into a source yet: FFHW5
+puts it behind `#drawtext=` on the software and hardware paths and adds the
+`ffmpeg.fontfiles` key.
+
 ## Listeners: limits and deadlines
 
 Every listener (the API, the RTSP server, the ICE-TCP listener) and the WHEP
@@ -2261,6 +2397,64 @@ Tokio multi-threaded runtime. Locks are `std::sync` and never held across an
 `.await`. Every spawned task is owned by a cancellation token: a slot's
 supervisor, a WebRTC session, an RTSP connection. Shutdown cancels the root
 token, closes the hub, and waits for the tasks with a deadline.
+
+## The paths differential rig (`scripts/paths_diff/`, N-PATHS-REGEX PE1)
+
+MediaMTX 1.21.3 is the oracle for oxrtc's paths: the rig runs every case of `cases/*.yaml` against a MediaMTX gateway
+in front of a camera server and records what it did as one JSON golden per case in
+`apps/oxrtc/tests/data/paths_golden/`; CI never needs MediaMTX. `scripts/paths_diff/README.md` is the operator's page.
+
+| Piece | Role |
+|---|---|
+| `model.py` | the case format and its refusals (a typo in a case is an error), `{camera}` substitution, the golden's stable text |
+| `rtsp.py` | a small RTSP client over interleaved TCP: `Reader` (DESCRIBE, SETUP, PLAY, held open, frames counted) and `Publisher` (ANNOUNCE, SETUP, RECORD) report what the server answered, `Location` included |
+| `gateway.py` | one MediaMTX process: probed loopback ports, every other protocol off, atomic configuration writes, its control API, `--validate-conf`, its log reduced to the lines that are verdicts and masked |
+| `camera.py` | the camera server (a second MediaMTX fed by FFmpeg copying `scripts/smoke_camera.h264`) and the requests it was asked, which is where `$G1` and `$MTX_QUERY` become visible |
+| `runner.py`, `targets.py` | one case against one target (`MediamtxTarget`; oxrtc's follows the paths API): validate, start, probe each name, run the actions, stop |
+| `record.py`, `diff.py`, `compare.py` | record the goldens (`--check` for drift); diff oxrtc against them, an expected difference written in the case with its decision number and an unexplained one failing |
+
+`apps/oxrtc/tests/paths_golden.rs` holds the goldens to their shape in CI (a count, the M-facts pinned, an outcome class
+per probe, no port, time or path of the recording machine) and is where the replay against oxrtc's parser and table
+goes once PC1, PC2 and PF1 are on `main`.
+
+## HLS segments (`crates/hls-media`, N-HLS-SRC HSFM1, D142)
+
+`crates/hls-media` (`oxrtc-hls-media`) is the media layer of HLS **as a source**: bytes of a segment in,
+tracks and frames of the core out, no I/O and no task; the playlist engine (HSEN3, `crates/http-client`)
+fetches and hands it bytes. It depends on `oxrtc-core` (and `oxrtc-mp4`, in tests, whose writer makes
+init segments to read back); the MPEG-TS and packed-audio arms plug in at HSFM4 and HSFM5.
+
+| File | Holds |
+|---|---|
+| `atoms.rs` | the bounded cursor and the box iterator (64-bit sizes, size 0; a size under its header or past the input is an error and ends the walk) |
+| `init.rs` | `Init::parse`: `ftyp`, `moov` with `mvhd`, each `trak` (`tkhd`, `mdhd` timescale and language, `hdlr`, `edts/elst`, the first sample entry), `mvex/trex`, `pssh` system ids |
+| `entry.rs` | the sample entry: `Entry::{Avc, Hevc, Aac, Opus, Flac, Unsupported}`, `encv`/`enca` resolved to their original format, QuickTime `wave` followed to `MAX_DEPTH` |
+| `nal_config.rs`, `audio_config.rs` | `avcC`, `hvcC` (NAL length size 1 to 4, the first SPS, PPS and VPS), `esds`, `dOps`, `dfLa` |
+| `protection.rs` | `sinf`: original format, scheme (`cenc`, `cens`, `cbc1`, `cbcs`), `tenc` defaults |
+| `unsupported.rs` | the one table of entries oxrtc recognises and does not carry, with the reason |
+| `track_info.rs` | `InitTrack::track_info()`: the core's `TrackInfo` (clock 90 kHz for pictures, the sample rate for sounds), validated by the core, or the `Unsupported` |
+| `build.rs`, `fuzzing.rs` | an init segment writer for tests and the `cmaf_init` fuzz harness (feature `fuzzing` and tests only) |
+
+The contract HSFM2 and HSFM3 build on: an `Init` has 1 to 8 tracks; a track the core can carry gives its
+`TrackInfo` with the parameter sets of the entry (or none, for `avc3`/`hev1` or an entry without them,
+which the first keyframe completes: `Entry::in_band`); the NAL length size of each video track is kept
+(`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
+HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
+
+## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
+
+`fetch.rs` reads a webcam: one URL, one request after another. A source that reads many URLs (an HLS
+playlist, its keys, initialisation sections and segments, from one origin or several) uses `Client`
+(`HttpFactory::client(spec, ClientOptions, Option<UrlCheck>)`), one per source.
+
+| File | Holds |
+|---|---|
+| `client.rs` | `Client` and `Request`: `get(url, request)` with redirects (5), the Digest/Basic answer kept for the next paths, `Authorization`, `#header=` and the cookie sent to the source's origin only, `Range`, `If-None-Match`, `If-Modified-Since`, the `UrlCheck` hook (HSEN2's SSRF policy), the status to `SourceError` mapping, counters (`Stats`) |
+| `pool.rs` | `Budget` (the process-wide connection budget), per-origin (4) and per-source (8) permits held until a body is read or dropped, the idle connections kept for 30 s |
+| `reply.rs` | `Reply` (status, `Head`, body read with `chunk()` or `bytes()`), `Kind` (the byte cap and default deadline of a playlist, key, init or segment), the stall timeout and deadline, `drain` of a response nobody wants |
+| `ranges.rs` | `ByteRange`, `parse_content_range`, the slicer that cuts a part out of a `200` |
+| `cookies.rs` | the jar |
+| `fuzzing/hls.rs` | the harness of the `hls_http_head` fuzz target |
 
 ## Releases
 

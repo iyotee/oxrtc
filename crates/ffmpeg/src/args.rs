@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use oxrtc_core::hub::validate_name;
+use oxrtc_core::paths::is_plain_name;
 use oxrtc_core::spec::{MAX_TIMEOUT_SECS, timeout_secs};
 use oxrtc_core::{Codec, ConsumerClass, Declared, MediaKind, QUEUE_QUERY_KEY, SourceSpec, SpecError};
 
@@ -262,7 +262,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         query.has("raw") || !filters.is_empty() || videos.iter().chain(&audios).any(|value| *value != "copy");
 
     let encodes_pictures = videos.iter().any(|value| *value != "copy");
-    let remakes = (local && encodes_pictures && validate_name(spec.target()).is_ok()).then(|| spec.target().to_owned());
+    let remakes = (local && encodes_pictures && is_plain_name(spec.target())).then(|| spec.target().to_owned());
 
     // `rtsp://127.0.0.1:8554/x` names no user: the authority ends at the `/`.
     let relay_input = local.then(|| input_url.clone());
@@ -272,7 +272,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     // relay holds the answer of the reader that says so until it knows the
     // pace to announce. A relay URL the operator wrote says nothing of the
     // kind, is answered at once, and keeps FFmpeg's guess.
-    let rate_guess_at = (local && validate_name(spec.target()).is_ok()).then_some(input_start);
+    let rate_guess_at = (local && is_plain_name(spec.target())).then_some(input_start);
     args.extend(split(&input)?);
     for arg in args.iter_mut().skip(input_start) {
         *arg = arg.replace(INPUT, &input_url);
@@ -345,7 +345,7 @@ fn build_input(
             other => Err(invalid(format!("ffmpeg: input scheme {:?} is not supported", shown(other)))),
         };
     }
-    if validate_name(base).is_err() {
+    if !is_plain_name(base) {
         return Err(invalid("ffmpeg: the input must be a stream name or an rtsp(s)/http(s) URL"));
     }
     // A stream's own name is a transcode of its other sources (Home

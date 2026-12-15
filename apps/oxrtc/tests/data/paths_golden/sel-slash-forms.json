@@ -1,0 +1,83 @@
+{
+  "id": "sel-slash-forms",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A trailing slash, a double slash and a leading double slash are not the name; the answers are recorded.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n  all_others:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "cam1/": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": null,
+      "captures": [
+        "DESCRIBE /cam1",
+        "SETUP /cam1/trackID=0"
+      ],
+      "log": [
+        "[API] path not found"
+      ]
+    },
+    "//cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't begin with a slash (//cam1)",
+        "[API] path not found"
+      ]
+    },
+    "/cam1": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't begin with a slash (/cam1)",
+        "[API] path not found"
+      ]
+    },
+    "cam1//": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: invalid path name: can't end with a slash (cam1/)",
+        "[API] path not found"
+      ]
+    },
+    "a//b": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "all_others",
+      "captures": [
+        "DESCRIBE /x",
+        "SETUP /x/trackID=0"
+      ]
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "id": "sel-nested-names",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A name with slashes is a path name; an exact slash name and a pattern over slash names.",
+  "file": "paths:\n  a/b:\n    source: rtsp://{camera}/a/b\n    sourceOnDemand: true\n  ~^live/(.+)$:\n    source: rtsp://{camera}/camera/$G1\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "a/b": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "a/b",
+      "captures": [
+        "DESCRIBE /a/b",
+        "SETUP /a/b/trackID=0"
+      ]
+    },
+    "a": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": null,
+      "log": [
+        "[RTSP] [conn 127.0.0.1:*] closed: path 'a' is not configured",
+        "[API] path not found"
+      ]
+    },
+    "live/1": {
+      "outcome": {
+        "class": "described",
+        "describe": {
+          "status": 200
+        }
+      },
+      "conf_name": "~^live/(.+)$",
+      "captures": [
+        "DESCRIBE /camera/1",
+        "SETUP /camera/1/trackID=0"
+      ]
+    },
+    "live/2/extra": {
+      "outcome": {
+        "class": "refused",
+        "describe": {
+          "status": 400
+        }
+      },
+      "conf_name": "~^live/(.+)$",
+      "captures": [
+        "DESCRIBE /camera/2/extra"
+      ],
+      "log": [
+        "[path live/2/extra] [RTSP source] bad status code: 404 (Not Found)",
+        "[path live/2/extra] [RTSP source] bad status code: 404 (Not Found)",
+        "[RTSP] [conn 127.0.0.1:*] closed: source of path 'live/2/extra' has timed out"
+      ]
+    }
+  }
+}

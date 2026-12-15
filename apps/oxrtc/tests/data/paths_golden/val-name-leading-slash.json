@@ -1,0 +1,15 @@
+{
+  "id": "val-name-leading-slash",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M2"
+  ],
+  "note": "A configured name with a leading slash.",
+  "file": "paths:\n  \"/cam1\": {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid path name '/cam1': can't begin with a slash"
+  }
+}

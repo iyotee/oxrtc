@@ -9,18 +9,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::StreamExt;
 use oxrtc_core::{
     BoxFuture, CancellationToken, Codec, Frame, MediaFilter, MediaKind, ProducerSink, PublishError, Refusals,
-    SourceDetail, SourceDriver, SourceError, TrackInfo,
+    SourceDetail, SourceDriver, SourceError, TrackInfo, UdpDetail,
 };
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
 use retina::client::{
-    InitialTimestampPolicy, PacketItem, PlayOptions, Playing, Session, SessionGroup, SessionIdPolicy, SessionOptions,
-    SetupOptions, Stream, TeardownPolicy, Transport,
+    InitialTimestampPolicy, PacketItem, PlayOptions, Playing, ReceiverReportPolicy, ReorderOptions, Session,
+    SessionGroup, SessionIdPolicy, SessionOptions, SetupOptions, Stream, TeardownPolicy, Transport,
+    UdpTransportOptions,
 };
 use tracing::{debug, warn};
 
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
 use crate::jitter::Jitter;
+use crate::options::{ClientTransport, Transport as Carry};
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
@@ -54,6 +56,13 @@ fn mean_jitter_micros(lanes: &[Lane]) -> u64 {
     sum.checked_div(count).unwrap_or(0)
 }
 
+/// How often the lost packets are said in the log, at most (MediaMTX says
+/// them as they are counted; a camera that drops many would fill the log).
+const LOST_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How many packets pass between two reads of the UDP counters.
+const UDP_STATS_EVERY: u64 = 32;
+
 /// Runs one camera.
 pub(crate) struct RtspDriver {
     target: CameraTarget,
@@ -77,6 +86,11 @@ pub(crate) struct RtspDriver {
     rtcp: AtomicU64,
     /// The interarrival jitter of the current session, in microseconds.
     jitter_us: AtomicU64,
+    /// What the reorder buffer of a UDP session has counted (F13C2).
+    reordered: AtomicU64,
+    duplicate: AtomicU64,
+    late: AtomicU64,
+    dropped: AtomicU64,
 }
 
 /// Clears what a session said of itself when it ends, however it ends.
@@ -106,7 +120,45 @@ impl RtspDriver {
             lost: AtomicU64::new(0),
             rtcp: AtomicU64::new(0),
             jitter_us: AtomicU64::new(0),
+            reordered: AtomicU64::new(0),
+            duplicate: AtomicU64::new(0),
+            late: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
         }
+    }
+
+    /// Whether this source reads over UDP.
+    fn is_udp(&self) -> bool {
+        self.target.transport == Carry::Rtp(ClientTransport::Udp)
+    }
+
+    /// SETUP's transport for this source: TCP interleaved, or UDP unicast
+    /// with the ports, buffer and reorder window the file says.
+    fn setup_transport(&self) -> Transport {
+        if !self.is_udp() {
+            return Transport::default();
+        }
+        let udp = self.target.udp;
+        let mut options = UdpTransportOptions::default()
+            .port_range(udp.ports.0..=udp.ports.1)
+            .any_port(self.target.any_port)
+            .reorder(ReorderOptions {
+                window: std::time::Duration::from_millis(u64::from(udp.reorder_ms)),
+                ..ReorderOptions::default()
+            });
+        if udp.read_buffer_kib > 0 {
+            options = options.recv_buffer(usize::try_from(udp.read_buffer_kib).unwrap_or(0).saturating_mul(1024));
+        }
+        Transport::Udp(options)
+    }
+
+    /// Takes the reorder buffer's counters from the session.
+    fn note_udp(&self, playing: &Session<Playing>) {
+        let stats = playing.udp_stats();
+        self.reordered.store(stats.reordered, Ordering::Relaxed);
+        self.duplicate.store(stats.duplicate, Ordering::Relaxed);
+        self.late.store(stats.late, Ordering::Relaxed);
+        self.dropped.store(stats.foreign.saturating_add(stats.stranger), Ordering::Relaxed);
     }
 
     /// A session is playing with the camera at `peer`: counted from zero.
@@ -115,6 +167,9 @@ impl RtspDriver {
         self.lost.store(0, Ordering::Relaxed);
         self.rtcp.store(0, Ordering::Relaxed);
         self.jitter_us.store(0, Ordering::Relaxed);
+        for counter in [&self.reordered, &self.duplicate, &self.late, &self.dropped] {
+            counter.store(0, Ordering::Relaxed);
+        }
         *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = peer;
         Said(self)
     }
@@ -130,6 +185,10 @@ impl RtspDriver {
     fn base_options(&self) -> SessionOptions {
         SessionOptions::default()
             .creds(self.target.creds.clone())
+            .bind(self.target.bind)
+            // Over UDP the camera paces and adapts by what it is told of the
+            // loss and the jitter; over TCP nobody asks for reports.
+            .receiver_reports(if self.is_udp() { ReceiverReportPolicy::Always } else { ReceiverReportPolicy::Default })
             .user_agent(self.user_agent.clone())
             .session_group(self.group.clone())
             .teardown(TeardownPolicy::Auto)
@@ -205,7 +264,7 @@ impl RtspDriver {
             // Before the camera is asked for anything: a stream no depacketizer
             // takes is refused as retina's own did, at `demuxed()`.
             let depacketizer = depacketizer_of(session.streams().get(index), codec, max_frame)?;
-            let options = SetupOptions::default().transport(Transport::default());
+            let options = SetupOptions::default().transport(self.setup_transport());
             match self.step("SETUP", session.setup(index, options)).await {
                 Ok(()) => set_up.push(Lane { stream: index, codec, depacketizer, jitter: Jitter::default() }),
                 // A camera that refuses its microphone still has pictures. Only
@@ -244,6 +303,8 @@ impl RtspDriver {
         // memory, not the stall timeout's worth of it.
         let mut frames = Vec::new();
         let cut = Refusals::new();
+        let now = tokio::time::Instant::now();
+        let mut lost_said = (now.checked_sub(LOST_LOG_INTERVAL).unwrap_or(now), 0_u64);
         loop {
             let item = tokio::time::timeout_at(deadline, playing.next()).await.map_err(|_| SourceError::Stalled)?;
             let packet = match item {
@@ -253,8 +314,18 @@ impl RtspDriver {
                     return Err(classify_error(&e));
                 }
                 Some(Ok(PacketItem::Rtp(packet))) => {
-                    self.packets.fetch_add(1, Ordering::Relaxed);
-                    self.lost.fetch_add(u64::from(packet.loss()), Ordering::Relaxed);
+                    let seen = self.packets.fetch_add(1, Ordering::Relaxed) + 1;
+                    let lost =
+                        self.lost.fetch_add(u64::from(packet.loss()), Ordering::Relaxed) + u64::from(packet.loss());
+                    if self.is_udp() && seen.is_multiple_of(UDP_STATS_EVERY) {
+                        self.note_udp(&playing);
+                    }
+                    if lost > lost_said.1 && lost_said.0.elapsed() >= LOST_LOG_INTERVAL {
+                        // MediaMTX's "N RTP packets lost", said at most once
+                        // an interval, and with the count of that interval.
+                        warn!(source = %self.label, "{} RTP packets lost", lost - lost_said.1);
+                        lost_said = (tokio::time::Instant::now(), lost);
+                    }
                     packet
                 }
                 // Sender reports are retina's to read, for its own timestamps:
@@ -353,6 +424,12 @@ impl SourceDriver for RtspDriver {
             lost: self.lost.load(Ordering::Relaxed),
             control_packets: self.rtcp.load(Ordering::Relaxed),
             jitter_us: self.jitter_us.load(Ordering::Relaxed),
+            udp: self.is_udp().then(|| UdpDetail {
+                reordered: self.reordered.load(Ordering::Relaxed),
+                duplicate: self.duplicate.load(Ordering::Relaxed),
+                late: self.late.load(Ordering::Relaxed),
+                dropped: self.dropped.load(Ordering::Relaxed),
+            }),
         })
     }
 

@@ -1,6 +1,7 @@
 //! A stream name as a part of a file name.
 //!
-//! A stream name is 1 to 128 of `A-Z a-z 0-9 _ . -` (the core's rule), so `.`,
+//! A recordable stream name is 1 to 128 of `A-Z a-z 0-9 _ . -` (the core's plain
+//! rule), so `.`,
 //! `..`, `cam.`, `CON` and `Cam` beside `cam` are all legal names that a file
 //! system reads as something else: this directory, the one above, `cam`, a
 //! device, or one directory for two streams. None of them reaches the file
@@ -78,8 +79,10 @@ pub fn is_device_name(component: &str) -> bool {
     }
 }
 
-/// Whether `name` is a stream name: the rule of `oxrtc_core::hub::validate_name`
-/// (a test holds the two together).
+/// Whether `name` is a stream name a recording tree takes: the plain rule of
+/// `oxrtc_core::paths::is_plain_name` (a test holds the two together). The
+/// hub's own rule is wider (`a/b`, `a b`, `ü`): a stream it accepts may not be
+/// recordable, and the recorder says so at its own boundary.
 pub fn is_stream_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_LEN

@@ -1,0 +1,14 @@
+{
+  "id": "redir-pattern",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M13"
+  ],
+  "note": "A capture in the path destination of a redirect is refused at load.",
+  "file": "paths:\n  ~^old/(.+)$:\n    source: redirect\n    sourceRedirect: /$G1\n",
+  "validate": {
+    "accepted": false,
+    "message": "'/$G1': can contain only alphanumeric characters, underscore, dot, minus, slash"
+  }
+}

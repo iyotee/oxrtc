@@ -76,8 +76,8 @@ async fn a_module_with_its_own_level_shows_its_lines_and_no_other_module_does() 
     let hls: Vec<&String> = lines.iter().filter(|l| module_of(l) == "hls").collect();
     assert!(hls.iter().any(|l| level_of(l) == "DBG" && l.contains("hls session started")), "{lines:#?}");
     // Nothing but warnings and errors from any other module: `log.level` is warn.
-    // (The version line is written before the file's levels are read.)
-    for line in lines.iter().filter(|l| module_of(l) != "hls" && !l.contains("oxrtc version=")) {
+    // (The version line is an info line, hidden as go2rtc's is.)
+    for line in lines.iter().filter(|l| module_of(l) != "hls") {
         assert!(["WRN", "ERR"].contains(&level_of(line)), "a module without its own level shows {line}");
     }
     // The ring behind GET /api/log is fed after the filter, as go2rtc's.

@@ -82,6 +82,23 @@ pub struct SourceDetail {
     /// The interarrival jitter of the media (RFC 3550, 6.4.1), in microseconds:
     /// zero until two packets have come.
     pub jitter_us: u64,
+    /// What the reorder buffer of a source read over UDP has counted on the
+    /// current connection; none for any other transport (F13C2).
+    pub udp: Option<UdpDetail>,
+}
+
+/// What a UDP source's reorder buffer has done on the current connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UdpDetail {
+    /// Packets that came after a later one and were put back in order.
+    pub reordered: u64,
+    /// Packets that came twice.
+    pub duplicate: u64,
+    /// Packets that came after their gap was given up.
+    pub late: u64,
+    /// Datagrams dropped for not being the stream's: another sender, another
+    /// SSRC, not RTP.
+    pub dropped: u64,
 }
 
 impl SourceDetail {

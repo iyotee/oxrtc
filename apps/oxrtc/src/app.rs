@@ -13,11 +13,14 @@ use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
 use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
+use oxrtc_webrtc::source::PullFactory;
 use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers};
+use crate::backends::{
+    Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers, pull_defaults,
+};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -334,6 +337,13 @@ impl App {
         let http = HttpFactory::new(HttpClientConfig::default());
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
+        // Pulled WebRTC sources (F29): `webrtc:`, `whep://` and `wheps://`, on
+        // the client engine; their signalling dialects register in
+        // `DialectRegistry::standard` as their steps land.
+        let pull = PullFactory::new(peers.clone()).with_defaults(pull_defaults(&config.webrtc));
+        // `PUT /api/webrtc/ice` reaches the sessions this factory opens too.
+        let pull_servers = pull.defaults();
+        drivers.register(Arc::new(pull));
         // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
         drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
         let hub = Hub::new(drivers, hub_limits(config));
@@ -394,6 +404,12 @@ impl App {
         let rtsp_client = RtspClientConfig {
             loopback_ports: vec![addrs.rtsp.port()],
             transport: client_transport,
+            udp: oxrtc_rtsp_client::UdpSettings {
+                ports: config.rtsp.client.udp_ports,
+                read_buffer_kib: config.rtsp.client.udp_read_buffer_kib,
+                reorder_ms: config.rtsp.client.udp_reorder_ms,
+            },
+            bind: config.rtsp.client.bind,
             ..RtspClientConfig::default()
         };
         let ffmpeg_defaults = FfmpegConfig::default();
@@ -425,7 +441,7 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_rtsp_to_web(config.api.rtsp_to_web)
-            .with_webrtc(Arc::new(Answerer(webrtc.clone())))
+            .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
             .with_ws_origin(config.api.origin.clone())
