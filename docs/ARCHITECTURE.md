@@ -86,6 +86,13 @@ harness of the `auth_credential` target. The users, permissions, patterns, the
 `auth:` section and the `Authorizer` that A3 builds on them come after; D139
 holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
 
+`jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
+`alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
+JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is the signature check by aws-lc-rs,
+`claims.rs` reads the payload (through `json.rs`, a reader that refuses a repeated key) into an `Identity`, and `mod.rs`'s
+`Verifier` runs them in that order with a bounded memory of verified tokens. It reads no clock and opens no socket: the
+caller passes `now` and the keys.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and

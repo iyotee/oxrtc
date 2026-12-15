@@ -1765,11 +1765,14 @@ name = "oxrtc-auth"
 version = "0.3.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "base64",
  "bcrypt",
  "getrandom 0.3.4",
  "md-5",
  "proptest",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "subtle",
  "tempfile",

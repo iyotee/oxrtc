@@ -6,7 +6,8 @@
 //!   Argon2, bcrypt, a Digest key, a file) read from text with its bounds;
 //! - [`hashing`]: making those lines (`oxrtc auth hash`) and the Digest keys;
 //! - [`verify`]: checking a password against a secret, behind a gate that
-//!   bounds the hashing work.
+//!   bounds the hashing work;
+//! - [`jwt`]: JSON Web Token verification (signature, claims, key families).
 //!
 //! Nothing here opens a socket. A secret is never shown: every error names
 //! what is wrong and never quotes the text it read.
@@ -14,6 +15,7 @@
 
 pub mod credential;
 pub mod hashing;
+pub mod jwt;
 pub mod verify;
 
 #[cfg(any(test, feature = "fuzzing"))]
