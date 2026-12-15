@@ -150,8 +150,7 @@ impl MetricsSection {
 /// `metrics.path`: absolute, short, made of what a URL path takes without
 /// escaping, not empty, and not another route of the API's listener.
 fn path_of(value: &Value, path: &str) -> Result<String, ConfigError> {
-    let expected =
-        "a path such as /metrics: it holds letters, digits, - _ . and /, and is not an API route";
+    let expected = "a path such as /metrics: it holds letters, digits, - _ . and /, and is not an API route";
     let Some(text) = scalar(value, path)?.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) else {
         return Ok("/metrics".to_owned());
     };
