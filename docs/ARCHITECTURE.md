@@ -144,9 +144,11 @@ by namespace and key, no I/O); the binary's implementation is
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
 
-`crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
-encoder: a `tracing` layer, a bounded table and three renderers, with no
-socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
+`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152) is the span profiler and
+the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
+heap profile's encoder (`heap.rs`: owner chains and the bytes each holds, over
+the protobuf half in `proto.rs` that the span profile shares), with no socket
+and no `unsafe`. The routes that serve it are `crates/api/src/debug_routes.rs`. It depends on the core and on `tracing-subscriber`
 only; the span sites (`prof_span!`) live in the core and the protocol crates,
 which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
 
@@ -1156,6 +1158,12 @@ when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
 The keys the parser accepts are also data: `config/keys/` (`mod.rs`, one file per section, `not_read.rs`) is the registry, one `Key` per path with its `Kind`, default, secret mark, summary and `Reload`; `apps/oxrtc/tests/registry.rs` holds it to the parser both ways (every key the parser's match arms name is a row, every row's valid samples parse, every refused sample is refused naming the key and not the value) and `docs_configuration.rs` holds the page to it (F22KY1, D151).
+The JSON Schema of the file is generated from the registry (`config/schema.rs`, with `schema_kind.rs` for what each `Kind` allows and
+`schema_paths.rs` for one path of `paths:`, read from `paths_keys::KEYS`, the table the parser already reads): `oxrtc --schema` prints it,
+`GET /schema.json` and `GET /api/schema.json` (`control::schema`, one `OnceLock` of text) serve it behind the API's credential, and
+`docs/oxrtc.schema.json` is the committed copy `the_committed_schema_is_current` holds to the generator. `scripts/check_schema.py` (the
+`jsonschema` library: every example of the documents, 39 mistakes, go2rtc's own documentation) and `scripts/check_schema_lsp.mjs` (the real
+YAML language server over stdio) are the proofs that need a Python and a Node the repository does not depend on (F22KY2, D151).
 Each FILE layer is read as `layers::read_expanded`: its `env:` section is learned from the raw text, then 
 `${NAME}` and `${NAME:default}` are replaced (`config/expand.rs`: the grammar, the lookup in the order `env:`, 
 `$CREDENTIALS_DIRECTORY`, the process, the limits; `config/expand_yaml.rs`: the line walk that writes each value as the 
@@ -2394,6 +2402,43 @@ suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
 behind a feature is F21D3.
 
+### The endpoints and the heap profile (F21D2, D152)
+
+`profiling:` (`crates/api/src/config/profiling.rs`) turns `/debug/pprof` on:
+`debug_routes.rs` holds the routes and the one-capture-at-a-time rule
+(`oxrtc_diag::start` is the process-wide flag; a second request is `429` with
+the running capture's remaining time as `Retry-After`), `debug_query.rs` the
+query (`seconds` bounded by `profiling.max_seconds`, pure, a fuzz target),
+`debug_heap.rs` the memory accounts. The routes have a credential of their own
+(`profiling.token`, or `username` and `password`: `Auth`, the API's own type,
+built from a different section) and are merged outside the API's
+authentication, on the API's listener or, with `profiling.listen`, on a
+listener of its own that serves nothing else (`profiler_router`,
+`apps/oxrtc/src/diag.rs`, the listeners' limits). `GET /api/v1/profile` is the
+extra route, behind the API's credential.
+
+The heap profile is not an allocator's: every bound the server keeps has an
+owner that reports the bytes it holds. The core reports a stream's cached group
+of pictures and the frames waiting in its readers' queues
+(`crates/core/src/accounts.rs`, counts read under locks the hot path takes for
+a moment: `Stream::memory`, `Hub::memory`), the output budget its bytes outside
+any queue (`MemoryBudget::queued_bytes`; its `held` counts the queues too, so
+the HLS windows are `held` minus the queues, never counted twice), the API the
+log ring and the stills cache, and the binary the process's resident memory
+(`ProcessProbe`: `/proc/self/status` on Linux, `sysinfo` elsewhere): what no
+account claims is `process;unattributed`, so the total is the number `top`
+shows. A reader's queue is counted per stream, not per reader (a channel
+knows its queues, not whose they are).
+
+The binary's subscriber (`apps/oxrtc/src/logging/mod.rs`, `build`) is
+`registry().with(module filter).with(console.with_filter(not_profiled))
+.with(log ring.with_filter(not_profiled)).with(oxrtc_diag::layer())`: the
+module filter is global and lets the profiler's target through (the profiler's
+own filter decides, per capture), and the two layers that read events keep the
+profiler's spans out of themselves, so a capture does not make the console and
+the log ring format a span nobody reads, and with no capture every per-layer
+filter answers "never".
+
 The span sites of F21D1 are the core's: `hub_publish` (a frame into a
 stream, `Channel::publish`) with `timeline_map` and `hub_fan_out` under it,
 `queue_push` under the fan-out (one per reader) with `queue_drop` (the frames
@@ -2410,7 +2455,7 @@ when it is created and recorded when it closes, so a future that lives for
 hours (a source driver's whole run) cannot carry one: the unit of the source
 driver loop is the frame it publishes. The sites in the protocol crates
 (RTSP packetize, WebRTC session poll, MP4 and HLS muxing, FFmpeg native audio)
-and the HTTP endpoints that expose a capture are F21D2.
+are not yet instrumented (one-line edits in crates other lanes own, made last).
 
 ## Concurrency
 

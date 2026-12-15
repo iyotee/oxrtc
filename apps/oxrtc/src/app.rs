@@ -66,6 +66,8 @@ pub struct Addresses {
     pub rtsp: SocketAddr,
     /// WebRTC media (UDP).
     pub webrtc: SocketAddr,
+    /// The profiler's listener of its own (`profiling.listen`), when it has one.
+    pub profiling: Option<SocketAddr>,
 }
 
 /// What a start knows besides the configuration.
@@ -383,6 +385,7 @@ impl App {
             .await
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
+        let profiling_listener = crate::diag::bind(config).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
             Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
@@ -398,6 +401,7 @@ impl App {
             rtsp_tls: rtsp.tls_addr(),
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
+            profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
@@ -454,6 +458,7 @@ impl App {
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
+        api = crate::diag::apply(config, api, &cancel)?;
         if let Some(logs) = launch.logs {
             api = api.with_logs(logs);
         }
@@ -503,6 +508,10 @@ impl App {
         if let Some((listener, guard)) = api_unix {
             serve("api (unix)", oxrtc_api::Binding::Unix(listener), edge(None), Some(Box::new(guard)));
             tracing::info!(path = ?config.api.unix_listen, "api: unix listen");
+        }
+        if let Some((listener, addr)) = profiling_listener {
+            crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
+            tracing::info!(%addr, "profiling: listen");
         }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
         if let Some(addr) = addrs.rtsp_tls {

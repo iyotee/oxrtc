@@ -486,6 +486,25 @@ paths:
       responses:
         "200": { description: OK, content: { application/yaml: {} } }
 
+  /api/schema.json:
+    get:
+      tags: [Application]
+      summary: The JSON Schema of the configuration file (draft-07)
+      description: |
+        Generated from the key registry, the same bytes for every caller,
+        under the API's authentication like every route. go2rtc's own
+        spelling is /schema.json. `oxrtc --schema` prints it and
+        docs/oxrtc.schema.json is the committed copy an editor can name.
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+
+  /schema.json:
+    get:
+      tags: [Application]
+      summary: The JSON Schema of the configuration file, at go2rtc's path
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+
   /api/schemes:
     get:
       tags: [Application]
@@ -1249,6 +1268,22 @@ paths:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/V1Limit" } }
 
+  /api/v1/profile:
+    get:
+      tags: [Control v1]
+      summary: A span profile of the next seconds, for a person with curl (oxrtc only; the route exists when profiling.enabled)
+      parameters:
+        - { name: seconds, in: query, description: "1 to profiling.max_seconds, 30 by default.", schema: { type: integer, minimum: 1, maximum: 60 } }
+        - { name: format, in: query, description: "pprof (default), folded (collapsed stacks) or top (a table).", schema: { type: string, enum: [pprof, folded, top] } }
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string } }
+        "400": { description: seconds is not a whole number or is more than profiling.max_seconds, or the format is unknown. }
+        "404": { description: profiling.enabled is false. }
+        "429": { description: A capture is already running; Retry-After says how long it has left. }
   /api/paths:
     get:
       tags: [Paths]

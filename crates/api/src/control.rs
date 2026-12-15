@@ -151,6 +151,15 @@ pub(crate) async fn openapi(State(state): State<ApiState>) -> Response {
     ([(header::CONTENT_TYPE, "application/yaml")], text).into_response()
 }
 
+/// `GET /schema.json` (go2rtc's path) and `GET /api/schema.json`: the JSON
+/// Schema of the configuration file, generated from the key registry (F22KY2).
+/// Static text, the same bytes for every caller, made once.
+pub(crate) async fn schema() -> Response {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let text = TEXT.get_or_init(crate::config::schema::schema_text);
+    ([(header::CONTENT_TYPE, "application/json")], text.clone()).into_response()
+}
+
 /// `GET /api/log`: the newest log lines, go2rtc's JSON lines.
 pub(crate) async fn log(State(state): State<ApiState>) -> Reply {
     let ring = state.logs.as_ref().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "no log is kept in memory"))?;

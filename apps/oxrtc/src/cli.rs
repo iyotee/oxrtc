@@ -23,6 +23,7 @@ pub const USAGE: &str = "usage of oxrtc:
   -d, --daemon   Run in background (not on Windows)
   -v, --version  Print version and exit
       --check    Check a configuration file and exit: 0 when it is valid, 1 when it is not
+      --schema   Print the JSON Schema of the configuration file (draft-07) and exit
   -h, --help     Print this text and exit
 
   auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user <name>] [--m <KiB> --t <n> --p <n>] [--cost <n>]
@@ -75,6 +76,8 @@ pub enum Command {
     Version,
     /// Print the help and exit.
     Help,
+    /// Print the configuration file's JSON Schema and exit.
+    Schema,
     /// Check this file and exit.
     Check(PathBuf),
     /// Install, start, stop, remove or run (what the service control manager
@@ -176,6 +179,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
         match name {
             "version" | "v" if inline.is_none() => return Ok(Command::Version),
             "help" | "h" if inline.is_none() => return Ok(Command::Help),
+            "schema" if inline.is_none() => return Ok(Command::Schema),
             "daemon" | "d" if inline.is_none() => daemon = true,
             "config" | "c" | "check" | "validate-conf" => {
                 let value = match inline {

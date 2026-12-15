@@ -27,6 +27,9 @@ pub fn literals() -> BTreeSet<String> {
             let tail = after[end + 1..].trim_start();
             if tail.starts_with("=>")
                 && !literal.is_empty()
+                // A word a value is read from (`"false" =>` of a boolean), which YAML reads as
+                // something other than text where a key would go: never a key.
+                && !["true", "false", "yes", "no", "on", "off", "null"].contains(&literal)
                 && literal.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
                 && literal.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             {
@@ -51,7 +54,7 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app"] {
+        for section in ["api", "rtsp", "webrtc", "hls", "talk", "hass", "sources", "log", "app", "profiling"] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
             // (A key with a number of its own refuses the word, and is not a module.)

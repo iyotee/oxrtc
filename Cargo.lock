@@ -1692,6 +1692,7 @@ dependencies = [
  "oxrtc-audio",
  "oxrtc-auth",
  "oxrtc-core",
+ "oxrtc-diag",
  "oxrtc-ffmpeg",
  "oxrtc-hass",
  "oxrtc-http-client",

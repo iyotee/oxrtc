@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::accounts::Holding;
 use crate::cadence::Cadence;
 use crate::error::PublishError;
 use crate::frame::{Frame, validate_avcc};
@@ -390,6 +391,21 @@ impl Channel {
         let gop = if inner.gop_open { inner.gop.clone() } else { Vec::new() };
         inner.consumers.push(Arc::downgrade(&queue));
         (inner.tracks.clone(), gop, queue)
+    }
+
+    /// What this channel holds: its cached group of pictures, the frames
+    /// waiting in its consumers' queues, and how many queues that is.
+    pub(crate) fn memory(&self) -> (Holding, Holding, u64) {
+        let inner = self.lock();
+        let gop = if inner.gop_open { Holding::of(inner.gop_bytes, inner.gop.len()) } else { Holding::default() };
+        let mut queues = Holding::default();
+        let mut readers = 0u64;
+        for queue in inner.consumers.iter().filter_map(Weak::upgrade) {
+            let (items, bytes) = queue.held();
+            queues.add(Holding::of(bytes, items));
+            readers += 1;
+        }
+        (gop, queues, readers)
     }
 
     /// The cached group of pictures as it is now: from the last keyframe of

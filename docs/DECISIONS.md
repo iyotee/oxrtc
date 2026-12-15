@@ -9512,6 +9512,58 @@ Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
 
+## D152 - The profiler's routes: their own credential, never open by default, one capture, a longest capture, a heap profile of owners (F21D2, 2026-12-15)
+
+F21 D2: `/debug/pprof` (what `go tool pprof` asks of MediaMTX's `pprofAddress`)
+and `GET /api/v1/profile`, over D108's profiler.
+
+Measured on the references (Windows, loopback): MediaMTX 1.21.3 with
+`pprof: yes` answers `/debug/pprof/` 200 to a loopback caller with no
+credential, holds a request for `profile?seconds=100` (no longest capture: the
+client gave up after 5 s), reads `seconds=abc` as 30 (no answer within 8 s),
+and answers `cmdline` with the whole command line (D108). go2rtc 1.9.15 has no
+profiler (`/api/stack` is a goroutine dump).
+
+Decided:
+
+1. **A credential of its own, and no default that opens it.** `profiling.enabled`
+   is off; on, it needs `profiling.token`, or `username` and `password`, or the
+   explicit `allow_unauthenticated`, said in the log at every start. MediaMTX's
+   default opens it to loopback, and a profile tells what the server serves and
+   what it costs; the API's credential neither opens it nor is opened by it.
+2. **A longest capture (`profiling.max_seconds`, at most 60) and a `400` for a
+   `seconds` that is not a whole number.** Go reads garbage as 30 and holds any
+   number of seconds: a client that mistypes gets a profile it did not ask for,
+   and a stray `seconds=100000` holds a connection and the process-wide capture
+   flag for a day. `0` is 30, as Go's, so a tool that sends it works.
+3. **One capture at a time, `429` with the remaining time as `Retry-After`.**
+   MediaMTX's second request fails with a 500 and no hint. The capture is the
+   process-wide flag of D108, so the extra route and `/debug/pprof/profile` share
+   it, and a capture that is cut (the server stops, the client leaves) ends and
+   frees the flag.
+4. **The routes are on the API's listener or on a listener of their own**
+   (`profiling.listen`, MediaMTX's own-listener shape), with the listeners'
+   limits either way. On its own listener it serves nothing else.
+5. **The heap profile is of owners, not allocation sites.** A Go heap profile
+   says which allocation site holds the memory; an oxrtc operator tunes
+   budgets (`api.output_memory`, `api.gop_cache_mib`, a reader's `queue=`), so
+   the profile says which budget holds it. The accounts are what the code
+   already counts (the core's queues and caches under locks the hot path takes
+   for a moment, the budget, the log ring, the stills cache) plus the process's
+   resident memory, and what no account claims is shown as `process;unattributed`
+   so that the total is `top`'s number. A reader's queue is counted per stream.
+6. **`cmdline` is the program's file name.** Arguments may carry a password.
+7. **`allocs`, `goroutine`, `block`, `mutex` and `trace` answer `404` with what oxrtc
+   has instead**; the task census (`goroutine`) is F21D4's.
+8. **The subscriber's two event layers filter the profiler's spans out** (a
+   per-layer filter on each) and the module filter lets them through, so a capture
+   does not make the console and the log ring format spans, and with no capture
+   every per-layer filter answers "never" (D108's cost is kept).
+
+Not done in this step: the sites in the protocol crates (RTSP packetize, WebRTC
+poll, MP4/HLS mux, FFmpeg audio), a native sampler (F21D3), the task census
+(F21D4), an event beside the log line of a capture.
+
 ## D150 - The configuration file is watched by polling: settle before reading, a hash before loading, and a vanished file is not a reload (F22RL2, 2026-12-15)
 
 F22 RL2: oxrtc reloads by itself when its configuration file changes. What the references do. go2rtc 1.9.15 reads its file
@@ -9625,3 +9677,57 @@ Same as MediaMTX on every verdict it can give (35 of 43), better on four, equal 
 Changes if: an identity server in the field emits `exp` as a string or a `crit` header (an option beside `require_exp`,
 off by default), or measuring shows the 4096-entry memory thrashes under a real flood of distinct valid tokens (then a
 sharded or LRU table).
+
+## D151 - The key registry is the one source of the keys, and the JSON Schema is generated from it, superset of go2rtc's (F22KY1 part 1 and F22KY2, 2026-12-15)
+
+The keys the parser accepts were known in three places that could disagree: the parser's match arms, the page
+`docs/CONFIGURATION.md` and the probe of `docs_configuration.rs` that held the two together. They are now also
+data: `crates/api/src/config/keys/` holds one `Key` per path (`api.listen`; `streams.<name>` for a map keyed by any
+name; `webrtc.ice_servers[].urls` for a list of maps) with its `Kind`, its default, its secret mark, its one-sentence
+summary and its `Reload`, one file per section, so that a lane that adds a section adds a file. 134 rows today.
+`apps/oxrtc/tests/registry.rs` holds the registry to the parser both ways: every string literal that opens a match
+arm of the parser, tried in every section, is a row and every row is accepted; every valid sample of a row's `Kind`
+parses without a warning; every refused sample (`min - 1`, `max + 1`, a word for a number, a list for a scalar, a
+word outside an enum) is refused with an error that names the key and never the value. Five rows are listed as not
+refused at parse, each with its reason in the test (the two `publish` bounds, which read a text as a stream's name;
+the log levels, checked when the logger applies them; the `env:` values, read as raw text). The page is held to the
+registry by `the_page_and_the_registry_agree_on_every_row` (rows, default, the numbers of the range, the summary).
+The go2rtc keys oxrtc does not serve are registry data too (`NOT_READ`), and a test fails when the parser starts
+serving one, so that its row is written.
+
+The JSON Schema (draft-07: go2rtc's, and the draft every YAML language server reads) is generated from the registry:
+`config/schema.rs`, `schema_kind.rs` for what each `Kind` allows, `schema_paths.rs` for one path of `paths:` read
+from `paths_keys::KEYS` (the table of MediaMTX's path keys that the parser, the suggestion and the page already
+read, shared by `paths:` and `pathDefaults:` through one `definitions.path`). One property per row with `type`,
+`default`, `description` (the summary), `enum`, `minimum` and `maximum`, and a `pattern` for an address; the maps as
+`additionalProperties`; `additionalProperties: false` at the top and in every section, as go2rtc's, so that a typo
+is a red line. The go2rtc keys oxrtc does not serve are present and `deprecated`, the hint as their description:
+the schema never calls a key unknown that go2rtc itself accepts, so a go2rtc file does not light up red.
+
+What the references do, measured on the binaries of the bench (go2rtc 1.9.15, MediaMTX 1.21.3):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| a schema | `GET /schema.json` `200 application/json`, 19,432 bytes: names, types, no range, no default, no summary, no oxrtc key | none (`/schema.json` `404`; its API has `/v3/config/global/get` only) | `GET /schema.json` and `GET /api/schema.json` (go2rtc answers `404` at the second), 86,798 bytes, `oxrtc --schema`, and `docs/oxrtc.schema.json` |
+| an unknown key | ignored silently | refused at start | warned, and a red line in an editor |
+
+Decisions: (1) the registry is the single source and the page is checked against it, not the other way (the page
+is written by hand; a row costs nothing at run time: it is read by tools, never by a request). (2) The schema is a
+superset of go2rtc's: every top-level section and key path of go2rtc's `www/schema.json` is a row, a `NOT_READ`
+row or one of the vendor sections the parser accepts silently (`VENDOR_SECTIONS`). (3) The route is behind the
+API's authentication like `/api/openapi.yaml`: the schema holds no secret (a test holds that no secret row has a
+default), but the API is never open by default (D7); an editor that cannot send a credential uses the committed
+file. (4) The schema is committed and held to the generator by a test that is rewritten only with
+`OXRTC_BLESS_SCHEMA=1`, never silently. (5) The proofs that need a Python and a Node the repository does not
+depend on are scripts run by a CI job (`config-schema`): `scripts/check_schema.py` (the `jsonschema` library
+over the documents' examples, 39 mistakes each caught at its key, and, with a go2rtc checkout, 95 configuration
+examples of go2rtc's own documentation: none is refused that go2rtc's schema accepts) and
+`scripts/check_schema_lsp.mjs` (yaml-language-server 2.0.0 over stdio: a typo, an out-of-range number and a wrong
+type are diagnostics at their lines, a go2rtc-only key is none, hover gives the summary, completion offers the
+section's keys). No crate was added: `jsonschema` is not a dependency of the workspace.
+
+Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX reads them, go2rtc does not;
+`paths:` already does through `paths_value::parse_bool`) and the closest-key hint of the unknown-key warning are the
+rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
+between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
+

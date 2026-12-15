@@ -19,7 +19,7 @@ use oxrtc_api::config::LogSection;
 use oxrtc_rtsp_client::RETINA_LOG_TARGET;
 use tracing::Level;
 use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::{Registry, reload};
 
 pub mod filter;
@@ -251,6 +251,26 @@ pub fn init_to(sink: Box<dyn Sink>) -> Result<LogHandle, String> {
 }
 
 fn init_with(first: Box<dyn Sink>, terminal: Terminal) -> Result<LogHandle, String> {
+    let (subscriber, handle) = build(first, terminal)?;
+    tracing::subscriber::set_global_default(subscriber).map_err(|e| e.to_string())?;
+    log::set_boxed_logger(Box::new(Bridge)).map_err(|e| e.to_string())?;
+    log::set_max_level(log_max(LevelFilter::INFO));
+    Ok(handle)
+}
+
+/// The subscriber and the handle that changes it. Three layers read events
+/// and one reads spans: the module filter (global: it vetoes what the log's
+/// levels refuse and lets the profiler's spans through, which the profiler's
+/// own filter then decides), the console's format and the log ring, each
+/// behind a per-layer filter that keeps the profiler's spans out of them (a
+/// capture must not make them format a span nobody reads), and the profiler's
+/// layer (F21D2, D152). While no capture runs every per-layer filter answers
+/// "never" to a profiler's span: a span of a hot path is `tracing`'s cached
+/// disabled-callsite check, as F21D1 measured it.
+fn build(
+    first: Box<dyn Sink>,
+    terminal: Terminal,
+) -> Result<(impl tracing::Subscriber + Send + Sync + 'static, LogHandle), String> {
     let style = Arc::new(Style::default());
     let (filter, reload) = reload::Layer::new(ModuleFilter::new(Levels::default()));
     // Never on the sink directly: a slow reader of a pipe would block the
@@ -260,11 +280,13 @@ fn init_with(first: Box<dyn Sink>, terminal: Terminal) -> Result<LogHandle, Stri
         tracing_subscriber::fmt::layer().event_format(ConsoleFormat(style.clone())).with_writer(Fanout(sinks.clone()));
     let memory = Arc::new(oxrtc_api::LogRing::default());
     let kept = memory::MemoryLayer::new(memory.clone());
-    let subscriber = tracing_subscriber::registry().with(filter).with(format).with(kept);
-    tracing::subscriber::set_global_default(subscriber).map_err(|e| e.to_string())?;
-    log::set_boxed_logger(Box::new(Bridge)).map_err(|e| e.to_string())?;
-    log::set_max_level(log_max(LevelFilter::INFO));
-    Ok(LogHandle { reload, style, terminal, sinks, memory })
+    let not_profiled = || tracing_subscriber::filter::filter_fn(|m| m.target() != oxrtc_core::prof::PROF_TARGET);
+    let subscriber = tracing_subscriber::registry()
+        .with(filter)
+        .with(format.with_filter(not_profiled()))
+        .with(kept.with_filter(not_profiled()))
+        .with(oxrtc_diag::layer());
+    Ok((subscriber, LogHandle { reload, style, terminal, sinks, memory }))
 }
 
 #[cfg(test)]
