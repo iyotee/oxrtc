@@ -10081,3 +10081,48 @@ allocation; the bounds are the caller's: one sample a code word) and runs in pro
 can become Opus for a browser (CDC6) without an FFmpeg process, which neither reference offers. Not done in this
 decision: the camera quirks (owner question 5: no G.726 camera on this PC; only FFmpeg's own streams are the
 fixtures).
+
+## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
+
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
+`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+
+Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
+(its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
+ONVIF in any role. An NVR or Home Assistant that scans the LAN therefore never finds either. oxrtc is the first
+of the three that can be found.
+
+**Decision.**
+
+1. *Off by default, on by the operator* (`onvif.discovery.enabled`): announcing a device on a LAN is the
+   operator's choice (owner question 2). It refuses to start, saying why, when no device listens beyond
+   loopback (it would advertise an address nobody can use) and when the selected interface has no address.
+2. *Only addresses the host has, only ones the recipient can reach.* `XAddrs` are built from the host's own
+   up, non-loopback addresses the device service is bound to: an answer lists the addresses on the prober's
+   own subnet, a multicast `Hello` those of the interface it leaves by (IPv6 link-local never). A `Hello` that
+   names an address of someone else is impossible by construction.
+3. *Answers are paid for.* At most 2 answers a second and 10 a minute to one source address, 50 a second to
+   everyone, 4096 bytes an answer (addresses are cut to one a device, then devices dropped, then nothing is sent
+   and `dropped_size` counted), a `Probe` from a source on no local subnet dropped (the spoofing guard), a
+   repeated `MessageID` from one source answered once (a prober repeats its Probe and two interfaces may
+   deliver one datagram), 4096 sources and 256 message ids remembered at most. A request that matches nothing
+   costs no token. What was dropped is counted by reason and logged once a minute.
+4. *As the specification says.* Hello after 0-500 ms (`APP_MAX_DELAY`) and repeated twice with the 50-250 ms
+   then up to 450 ms back-off; ProbeMatches unicast to the prober's address and port after 0-500 ms; Resolve
+   answered; Bye at stop (repeated, concurrent on every interface), when a device goes and on
+   `SetDiscoveryMode NonDiscoverable`; `MetadataVersion` bumped when a device's scopes or service change or
+   the host's addresses do, with a Hello; `AppSequence` (instance = start time, message numbers counting).
+   Types match by namespace, not by prefix; scopes by RFC 3986 segment prefix (scheme and authority without
+   case, percent-escapes normalised, dot segments removed) unless the Probe names `uuid` (case-insensitive,
+   whole), `strcmp0` (exact) or `ldap` (read as a case-insensitive whole match: ONVIF defines no LDAP scope),
+   `none` and unknown rules matching nothing. An empty Probe matches every device, as go2rtc's client sends.
+5. *`hello` false is a real mode*: nothing is ever announced, Bye included; Probes are answered. It is what
+   the proofs on the owner's LAN use.
+6. *Answers leave from an ephemeral port of the interface's own address* (as `MulticastSender` already does
+   for the client), not from 3702: the group port is shared with the host's own discovery service
+   (`dasHost.exe` on Windows holds it twice) and nothing reads unicast answers from a socket bound there.
+
+**Why this is the same or better.** It does what neither reference does, so it cannot be worse on a row they
+have; against an ONVIF device's own firmware it is stricter on amplification (a camera answers every Probe it
+hears, from any source). Not done in this decision, left to the wiring step: the configuration keys
+(`onvif.discovery.*`) and `SetDiscoveryMode`, which need `OVC1`'s identity and `OVC3`'s listener.
