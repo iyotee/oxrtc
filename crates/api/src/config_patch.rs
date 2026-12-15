@@ -177,7 +177,7 @@ fn verified(text: &str, out: &str, section: &str, name: &str, value: Option<Entr
 /// `text` with stream `name` set to `sources` (`Some`) or removed (`None`):
 /// `None` back when the file's `streams:` is not a block map this can edit,
 /// or when the edit would change anything else (checked on the parsed text).
-#[cfg(test)]
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn patch_stream(text: &str, name: &str, sources: Option<&[String]>) -> Option<String> {
     patch_entry(text, "streams", name, sources.map(Entry::Sources))
 }

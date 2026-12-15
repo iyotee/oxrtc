@@ -1571,11 +1571,25 @@
           "minimum": 1,
           "type": "integer"
         },
+        "head_timeout_seconds": {
+          "default": 10,
+          "description": "a request's head (its line and headers) must arrive within this long of its first byte, or its connection is closed: a client that trickles bytes cannot hold a connection",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        },
         "idle_grace_ms": {
           "default": 5000,
           "description": "how long a source with no consumer left keeps running: a viewer who comes back within it finds the camera's session open",
           "maximum": 3600000,
           "minimum": 0,
+          "type": "integer"
+        },
+        "idle_timeout_seconds": {
+          "default": 75,
+          "description": "a connection that neither reads nor writes for this long is closed; longer than the slowest request, so that a request waiting for its answer is never cut",
+          "maximum": 3600,
+          "minimum": 6,
           "type": "integer"
         },
         "listen": {
@@ -1670,6 +1684,13 @@
             "oxrtc"
           ]
         },
+        "request_timeout_seconds": {
+          "default": 10,
+          "description": "the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        },
         "rtsp_to_web": {
           "default": true,
           "description": "serves RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, [API.md](API.md#rtsptoweb-routes)) for the programs written against it (the client library of Home Assistant's `rtsp_to_webrtc`); `false` answers `404` there",
@@ -1687,6 +1708,13 @@
           "description": "streams the RTSPtoWeb routes may make at once (they never count a stream of the operator's); one more is refused `429`; every one also counts against `api.max_streams`",
           "maximum": 1024,
           "minimum": 1,
+          "type": "integer"
+        },
+        "slow_request_timeout_seconds": {
+          "default": 60,
+          "description": "the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads",
+          "maximum": 600,
+          "minimum": 5,
           "type": "integer"
         },
         "static_dir": {
@@ -2010,6 +2038,27 @@
           "description": "the same from one address",
           "minimum": 1,
           "type": "integer"
+        },
+        "part_ms": {
+          "default": 100,
+          "description": "a part's target length (Low-Latency HLS; MediaMTX's `hlsPartDuration` is 200 ms, which with its hold-back played hls.js 0.5 s behind the camera against 0.29 s at 100 ms, D47): a part closes before the frame that would take it past this, and a frame longer than it is a part alone",
+          "maximum": 1000,
+          "minimum": 20,
+          "type": "integer"
+        },
+        "segment_count": {
+          "default": 7,
+          "description": "segments a playlist lists at most (MediaMTX's `hlsSegmentCount`, 7: it takes 3 at least, 7 in its Low-Latency variant), also bounded by the session's share of `api.output_memory`, which drops the oldest first, two being kept whatever the share",
+          "maximum": 30,
+          "minimum": 3,
+          "type": "integer"
+        },
+        "segment_ms": {
+          "default": 1000,
+          "description": "how long a segment runs before the next keyframe closes it (MediaMTX's `hlsSegmentDuration`, also 1 s): a camera whose keyframes come every 6 s has 6 s segments whatever the key says, and a segment that meets no keyframe is cut at 30 s",
+          "maximum": 10000,
+          "minimum": 200,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2145,8 +2194,18 @@
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
     },
     "preload": {
-      "deprecated": true,
-      "description": "Not served: a preload is asked with PUT /api/preload"
+      "additionalProperties": {
+        "description": "the query of `PUT /api/preload`: `video`, `audio`, `video=h264&audio=opus`; empty is video and audio, any codec",
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      },
+      "description": "the query of `PUT /api/preload`: `video`, `audio`, `video=h264&audio=opus`; empty is video and audio, any codec",
+      "properties": {},
+      "type": "object"
     },
     "profiling": {
       "additionalProperties": false,
@@ -2371,8 +2430,11 @@
           ]
         },
         "pkt_size": {
-          "deprecated": true,
-          "description": "Not served: RTP payloads are sized for a 1500-byte link with room for a tunnel"
+          "default": 1200,
+          "description": "the largest RTP payload a reader's packets carry, for every codec: a picture's NAL units fragment (FU-A), sound and JPEG split at it. go2rtc's key (it applies it to H.264 and H.265 only, and not at all unless given); 1200 fits a 1500-byte link with room for a tunnel, 1460 fills an Ethernet frame",
+          "maximum": 1460,
+          "minimum": 188,
+          "type": "integer"
         },
         "queue_max_mib": {
           "default": 32,
@@ -2384,6 +2446,27 @@
         "queue_max_seconds": {
           "default": 10,
           "description": "how long its oldest frame may wait; past either bound the reader resumes at a keyframe and the log says so",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "request_timeout_seconds": {
+          "default": 10,
+          "description": "one message (a request, an interleaved frame) must arrive within this long of its first byte (`408`): a peer that trickles one cannot hold its connection to the size limit",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session_timeout_seconds": {
+          "default": 60,
+          "description": "a connection that sends nothing (no request, no RTCP report) for this long is closed; MediaMTX's `rtspSessionTimeout` is 60 s",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "setup_play_timeout_seconds": {
+          "default": 5,
+          "description": "the longest between `DESCRIBE` or `SETUP` and `PLAY` (or `ANNOUNCE` and `RECORD`) before the session is dropped",
           "maximum": 3600,
           "minimum": 1,
           "type": "integer"
@@ -2601,8 +2684,88 @@
           "type": "array"
         },
         "filters": {
-          "deprecated": true,
-          "description": "Not served: the candidates' addresses are webrtc.listen's and webrtc.candidates"
+          "additionalProperties": false,
+          "properties": {
+            "candidates": {
+              "description": "which of the addresses found on the machine are advertised (loopback included); `[]` advertises none of them; the entries of `webrtc.candidates` are never filtered by it",
+              "items": {
+                "anyOf": [
+                  {
+                    "format": "ipv4",
+                    "type": "string"
+                  },
+                  {
+                    "format": "ipv6",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "interfaces": {
+              "description": "where a `listen` with no address (`\":8555\"`) looks for addresses: these interfaces only",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "type": "array"
+            },
+            "ips": {
+              "description": "the addresses a `listen` with no address takes: these only",
+              "items": {
+                "anyOf": [
+                  {
+                    "format": "ipv4",
+                    "type": "string"
+                  },
+                  {
+                    "format": "ipv6",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "loopback": {
+              "description": "`false` leaves 127.0.0.1 (and `::1`) out; go2rtc's is off unless asked, but a viewer on the same machine needs it, so here it is on",
+              "type": "boolean"
+            },
+            "networks": {
+              "description": "the transports and families advertised, for the addresses written too (go2rtc filters only the ones found)",
+              "items": {
+                "enum": [
+                  "udp4",
+                  "udp6",
+                  "tcp4",
+                  "tcp6"
+                ]
+              },
+              "type": "array"
+            },
+            "udp_ports": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maximum": 65535,
+                    "minimum": 1024,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                {
+                  "pattern": "^[0-9]{4,5}-[0-9]{4,5}$",
+                  "type": "string"
+                }
+              ],
+              "description": "the range the UDP port is taken from when `webrtc.listen` has port 0, the first free one from a random start. go2rtc takes a random port of it for each connection; one shared socket has no use for that, and a `listen` with a port ignores it"
+            }
+          },
+          "type": "object"
         },
         "ice_servers": {
           "description": "STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept",
@@ -2618,7 +2781,7 @@
                 ]
               },
               "urls": {
-                "description": "the server's URLs (port 3478 by default)",
+                "description": "the server's URLs (port 3478 by default, 5349 for `turns:`)",
                 "items": {
                   "type": [
                     "string",

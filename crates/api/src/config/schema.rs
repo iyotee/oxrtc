@@ -180,6 +180,12 @@ fn section(name: &str, rows: &'static [Key]) -> Value {
             "paths" => {
                 map.insert("additionalProperties".into(), path_or_empty());
             }
+            // `driveway:` with nothing after it is the entry go2rtc documents: video and audio.
+            "preload" => {
+                if let Some(Value::Object(each)) = map.get_mut("additionalProperties") {
+                    each.insert("type".into(), json!(["string", "number", "boolean", "null"]));
+                }
+            }
             _ => {}
         }
         let summary = rows.iter().find(|k| k.path == format!("{name}.<name>") || k.path == format!("{name}.<module>"));
