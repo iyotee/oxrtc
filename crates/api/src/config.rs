@@ -19,6 +19,7 @@ mod filters;
 mod hass;
 mod hls;
 pub mod key_paths;
+pub mod keys;
 mod layers;
 mod log_section;
 mod origins;
@@ -38,7 +39,10 @@ mod transports;
 mod vendors;
 mod yaml;
 
-pub use app::{APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS};
+pub use app::{
+    APP_KEYS, AppSection, DEFAULT_RELOAD_MIN_INTERVAL_MS, DEFAULT_WATCH, DEFAULT_WATCH_POLL_MS,
+    DEFAULT_WATCH_SETTLE_MS, MAX_WATCH_POLL_MS, MAX_WATCH_SETTLE_MS, MIN_WATCH_POLL_MS,
+};
 pub use check::{validate, validate_file};
 pub use edge::{MAX_BASE_PATH_BYTES, TlsSettings, normalize_base_path};
 #[cfg(any(test, feature = "fuzzing"))]
@@ -54,7 +58,10 @@ pub use hls::{
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, load_layers, load_layers_tree};
-pub use log_section::{LOG_RESERVED_KEYS, LogSection, MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES};
+pub use log_section::{
+    DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
+    MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
+};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,

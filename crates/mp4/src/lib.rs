@@ -34,6 +34,7 @@
 
 mod aac;
 mod boxes;
+mod entries;
 mod error;
 mod flac;
 mod fragment;
@@ -46,6 +47,7 @@ mod timing;
 mod track;
 mod writer;
 
+pub use entries::carries;
 pub use error::Mp4Error;
 pub use patch::{pixel_aspect, rotate, turn_is_supported};
 pub use track::{codec_string, picture_size, supported};

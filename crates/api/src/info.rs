@@ -57,6 +57,11 @@ struct SourceInfo {
     rtp_late: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rtp_dropped: Option<u64>,
+    /// Why the connection is carried by TCP though the source began with UDP
+    /// (the automatic transport's switch, oxrtc only, F13C3); written only
+    /// while it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport_fallback: Option<String>,
     /// The client that publishes into the source, while one does (oxrtc
     /// only): a stream's `publisher:` source, taken through the ingest
     /// registry.
@@ -162,34 +167,7 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// go2rtc's (SDP's) upper-case codec name.
-fn sdp_name(codec: Codec) -> &'static str {
-    match codec {
-        Codec::H264 => "H264",
-        Codec::H265 => "H265",
-        Codec::Jpeg => "JPEG",
-        Codec::Opus => "OPUS",
-        Codec::Pcma => "PCMA",
-        Codec::Pcmu => "PCMU",
-        Codec::Aac => "MPEG4-GENERIC",
-        Codec::L16 => "L16",
-        Codec::Vp8 => "VP8",
-        Codec::Vp9 => "VP9",
-        Codec::Av1 => "AV1",
-        Codec::Mpeg4Video => "MP4V-ES",
-        Codec::Mpeg12Video => "MPV",
-        Codec::G722 => "G722",
-        Codec::G726 => "G726-32",
-        Codec::MpegAudio => "MPA",
-        Codec::Ac3 => "AC3",
-        Codec::Eac3 => "EAC3",
-        Codec::Flac => "FLAC",
-        Codec::L8 => "L8",
-        Codec::L24 => "L24",
-        Codec::Klv => "KLV",
-        Codec::PassVideo | Codec::PassAudio | Codec::PassData => "PASS-THROUGH",
-    }
-}
+use crate::codecs::sdp_name;
 
 /// `video, recvonly, H265` / `audio, recvonly, PCMA/16000` / `audio, recvonly, OPUS/48000/2`.
 fn producer_media(track: &TrackInfo) -> String {
@@ -337,6 +315,7 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_duplicate: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.duplicate),
             rtp_late: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.late),
             rtp_dropped: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.dropped),
+            transport_fallback: s.detail.as_ref().and_then(|d| d.fallback.clone()),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,
                 remote_addr: p.remote.clone(),

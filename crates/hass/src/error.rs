@@ -39,6 +39,13 @@ pub enum HassError {
         /// Its message, cut to [`MAX_MESSAGE_CHARS`].
         message: String,
     },
+    /// The certificate Home Assistant presented was not accepted; the text says
+    /// why and what to do about it.
+    #[error("certificate: {0}")]
+    Certificate(String),
+    /// The token could not be had: its file is missing, empty or not a file.
+    #[error("{0}")]
+    Token(String),
     /// What Home Assistant sent breaks its own protocol.
     #[error("protocol: {0}")]
     Protocol(String),
@@ -78,11 +85,37 @@ impl From<WsError> for HassError {
             WsError::Url(why) => Self::Unsupported(why),
             WsError::Protocol(why) => Self::Protocol(why),
             WsError::Connect(why) => Self::Unreachable(why),
-            WsError::Tls(why) => Self::Unreachable(why),
+            WsError::Tls(why) => certificate(&why).map_or_else(|| Self::Unreachable(why), Self::Certificate),
             WsError::Timeout(secs) => Self::Unreachable(format!("connecting took over {secs} s")),
             WsError::Handshake(why) | WsError::Io(why) => Self::Unreachable(why),
         }
     }
+}
+
+/// What a rejected certificate means for the operator, from rustls' own words
+/// (`TLS: invalid peer certificate: UnknownIssuer`); `None` when the failure is
+/// not about the certificate (a plain-HTTP port, a reset, no roots).
+fn certificate(why: &str) -> Option<String> {
+    // rustls spells a cause two ways: its variant (`UnknownIssuer`) or a sentence
+    // (`certificate not valid for name ...`, `certificate expired: ...`), by version.
+    let cause = why.split("invalid peer certificate: ").nth(1)?.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| cause.contains(w));
+    let text = if has(&["unknownissuer", "unknown issuer"]) {
+        "its issuer is not trusted (hass.ca_file trusts a private authority; #insecure or hass.verify: false skips the check)"
+    } else if has(&["notvalidforname", "not valid for name"]) {
+        "it is not valid for the host name used (use the name on the certificate in hass.url)"
+    } else if has(&["notvalidyet", "not valid yet", "not yet valid"]) {
+        "it is not valid yet (check this machine's clock)"
+    } else if has(&["expired"]) {
+        "it has expired"
+    } else if has(&["revoked"]) {
+        "it has been revoked"
+    } else if has(&["badsignature", "unsupportedsignature", "signature"]) {
+        "its signature cannot be checked (#insecure or hass.verify: false skips the check)"
+    } else {
+        "it was refused"
+    };
+    Some(format!("Home Assistant's certificate was not accepted: {text}"))
 }
 
 impl From<HassError> for SourceError {
@@ -90,7 +123,10 @@ impl From<HassError> for SourceError {
         let text = error.to_string();
         match error {
             HassError::AuthInvalid => Self::Auth,
-            HassError::Unreachable(_) | HassError::Closed(_) | HassError::Timeout(_) => Self::Unreachable(text),
+            HassError::Unreachable(_) | HassError::Closed(_) | HassError::Timeout(_) | HassError::Certificate(_) => {
+                Self::Unreachable(text)
+            }
+            HassError::Token(_) => Self::Declined(text),
             HassError::Busy(_) | HassError::Limit(_) => Self::Busy(text),
             HassError::NotFound(_) => Self::Declined(text),
             HassError::Command { .. } => Self::Declined(text),

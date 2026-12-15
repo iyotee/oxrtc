@@ -9,6 +9,7 @@ use bytes::Bytes;
 use oxrtc_core::frame::{NalUnits, h264_nal_type};
 use proptest::prelude::*;
 
+use super::h26x::{FU_A, H265_FU};
 use super::*;
 use oxrtc_depacketize::{Depacketized, DepacketizerSpec, TrackDepacketizer};
 
@@ -347,5 +348,39 @@ proptest! {
         let frames = roundtrip(&packets, video_spec("h264", Some(H264_FMTP.into())), Codec::H264);
         prop_assert_eq!(frames.len(), 1);
         prop_assert_eq!(vcl(&frames[0].data, |n| h264_nal_type(n) == Some(1)), nals);
+    }
+}
+
+#[test]
+fn every_codec_is_carried_or_listed_with_a_reason() {
+    oxrtc_core::carry::assert_every_codec_listed("oxrtc-rtsp-server", carries);
+    for (codec, _) in UNSUPPORTED {
+        assert!(family(*codec).is_none(), "{codec:?} is both served and listed as unsupported");
+    }
+}
+
+#[test]
+fn a_codec_belongs_to_one_family_only() {
+    for codec in Codec::ALL {
+        let owners = FAMILIES.iter().filter(|family| family.codecs.contains(&codec)).count();
+        assert!(owners <= 1, "{codec:?} is in {owners} families");
+    }
+}
+
+#[test]
+fn a_family_s_payloader_exists_for_each_of_its_codecs() {
+    for family in FAMILIES {
+        for codec in family.codecs {
+            let track = match codec.kind() {
+                oxrtc_core::MediaKind::Video => TrackInfo::video(*codec),
+                _ => TrackInfo::audio(*codec, 48_000, 2),
+            };
+            let mut packetizer = Packetizer::new(&track, payload_type(0, &track), 0);
+            assert!(packetizer.payloader.is_some(), "{codec:?}");
+            // A frame of a codec nobody sent a keyframe of: nothing is written, nothing panics.
+            let frame = Frame::new(0, 0, true, bytes::Bytes::new());
+            let mut out = BytesMut::new();
+            let _ = packetizer.packetize(&frame, &CodecParams::None, &mut out);
+        }
     }
 }

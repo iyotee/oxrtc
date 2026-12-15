@@ -170,6 +170,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
+        .merge(crate::paths_routes::router())
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
         .merge(crate::rtsptoweb::quick(&state))
         // The hooks engine's surface (F23 HKB1).

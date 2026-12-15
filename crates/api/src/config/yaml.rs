@@ -20,7 +20,7 @@ struct Walker {
     warnings: Vec<String>,
 }
 
-fn invalid(path: &str, expected: &str) -> ConfigError {
+pub(super) fn invalid(path: &str, expected: &str) -> ConfigError {
     ConfigError::Invalid(format!("{path}: expected {expected}"))
 }
 

@@ -53,7 +53,7 @@ async fn the_api_needs_credentials_unless_explicitly_opened() {
 /// so the start is refused naming the step, as `rtsp.transports` does.
 #[tokio::test]
 async fn a_client_transport_that_is_not_done_yet_stops_the_start() {
-    for (name, step) in [("auto", "F13C3"), ("automatic", "F13C3"), ("multicast", "F13C4")] {
+    for (name, step) in [("multicast", "F13C4")] {
         let text = format!(
             "api:\n  listen: \"{ANY}\"\n  username: \"u\"\n  password: \"p\"\nwebrtc:\n  listen: \"{ANY}\"\n\
              rtsp:\n  listen: \"{ANY}\"\n  client:\n    transport: {name}\n"
@@ -63,8 +63,8 @@ async fn a_client_transport_that_is_not_done_yet_stops_the_start() {
         let said = error.to_string();
         assert!(said.contains("rtsp.client.transport") && said.contains(step), "{name}: {said}");
     }
-    // tcp and udp (F13C2) are done: the server starts on either.
-    for name in ["tcp", "udp"] {
+    // tcp and udp (F13C2), auto (F13C3) are done: the server starts on any.
+    for name in ["tcp", "udp", "auto", "automatic"] {
         let done = format!(
             "api:\n  listen: \"{ANY}\"\n  username: \"u\"\n  password: \"p\"\nwebrtc:\n  listen: \"{ANY}\"\n\
              rtsp:\n  listen: \"{ANY}\"\n  client:\n    transport: {name}\n"

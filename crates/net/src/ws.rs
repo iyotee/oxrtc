@@ -224,6 +224,7 @@ impl AsyncWrite for Guarded {
 pub struct WebSocket {
     inner: WebSocketStream<Guarded>,
     max_message: usize,
+    close_code: Option<u16>,
 }
 
 impl std::fmt::Debug for WebSocket {
@@ -254,7 +255,7 @@ pub async fn connect(url: &str, options: &WsOptions, tls: &Tls) -> Result<WebSoc
             .max_frame_size(Some(options.max_message));
         let (mut socket, _) = client_async_with_config(request, stream, Some(config)).await.map_err(handshake_error)?;
         socket.get_mut().budget = usize::MAX;
-        Ok(WebSocket { inner: socket, max_message: options.max_message })
+        Ok(WebSocket { inner: socket, max_message: options.max_message, close_code: None })
     };
     match tokio::time::timeout(budget, work).await {
         Ok(result) => result,
@@ -326,11 +327,21 @@ impl WebSocket {
                 Some(Err(e)) => return Err(read_error(e, self.max_message)),
                 Some(Ok(Message::Text(t))) => return Ok(Some(WsMessage::Text(t.as_str().to_owned()))),
                 Some(Ok(Message::Binary(b))) => return Ok(Some(WsMessage::Binary(b.to_vec()))),
-                Some(Ok(Message::Close(_))) => return Ok(None),
+                Some(Ok(Message::Close(frame))) => {
+                    self.close_code = frame.map(|f| u16::from(f.code));
+                    return Ok(None);
+                }
                 // A ping is answered by the framing layer on the next flush; a pong is noise.
                 Some(Ok(_)) => {}
             }
         }
+    }
+
+    /// The status code of the close frame the peer sent, once [`recv`](Self::recv)
+    /// has answered `Ok(None)` because of one (1001 going away, 1012 service
+    /// restart...); `None` when it closed without a code or has not closed.
+    pub fn close_code(&self) -> Option<u16> {
+        self.close_code
     }
 
     /// Closes in order (a close frame, then the transport), within `grace`.

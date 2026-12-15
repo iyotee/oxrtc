@@ -198,8 +198,9 @@ refuse changes nothing, and the report says so (`ok: false`, `failed` names
 }
 ```
 
-`trigger` is `"api"` or `"signal"` (SIGHUP on Unix; the reload it starts is
-kept for `GET /api/reload` like any other). `applied` and `pending_restart`
+`trigger` is `"api"`, `"signal"` (SIGHUP on Unix) or `"watch"` (the file
+changed, `app.watch`); the reload it starts is kept for `GET /api/reload` like
+any other. `applied` and `pending_restart`
 are key paths, never a value: `pending_restart` is every key the file says
 differently from what the server started with and that nothing applies live.
 `failed` names the component (`streams`, `log`, or `load`), its keys and a
@@ -301,7 +302,7 @@ its `state` (`idle`, `connecting`, `waking` - held while the stream's gate wakes
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
 `rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
-a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), and, for a source read over UDP (F13C2), `rtp_reordered`, `rtp_duplicate`, `rtp_late` and `rtp_dropped` (packets put back in order, packets that came twice, packets that came after their gap was given up, datagrams dropped for not being the stream's), none of
+a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), and, for a source read over UDP (F13C2), `rtp_reordered`, `rtp_duplicate`, `rtp_late` and `rtp_dropped` (packets put back in order, packets that came twice, packets that came after their gap was given up, datagrams dropped for not being the stream's), `transport_fallback` for a source read with `#transport=auto` that is not on UDP (F13C3, D144: `udp: the camera answered 461 to SETUP`, `udp: no packet in 750 ms`, `udp: failed before, tried again in 58 s`; absent otherwise), none of
 which carries a credential; a source the
 server runs for the stream (its Motion JPEG transcode, or the
 `publisher:#ingest` source a client's publication added to the stream) is
@@ -795,6 +796,43 @@ Every bound the API and the hub enforce, `name`, `value` and, for those the
 server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
+
+## Runtime paths in MediaMTX's notation
+
+`GET /api/paths` answers what MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` answer, for the
+streams of this server (N-PATHS-REGEX PA1, D148): the same keys, the same types, the same words where both servers have
+the thing. The notation is MediaMTX's camelCase on purpose (it is the notation of the file's `paths:` too, and a client
+written for MediaMTX reads these keys); every other route of this API is snake_case. The same credential, cross-site
+guard and 10 s deadline as the rest, `Cache-Control: no-store`.
+
+### `GET /api/paths`
+
+`?itemsPerPage=` (default 100, **1 to 1,000**: MediaMTX takes up to 2^31-1, a larger value is refused with `400 items per page is over 1000`, never cut) and `?page=` (from 0) answer `{"itemCount", "pageCount", "items"}`,
+the paths by name, only the paths of the page being read from the hub; `pageCount` is 0 for no path at all and a page past
+the end is an empty `items`, not an error. Both numbers are read as Go's `strconv.ParseUint(s, 10, 31)` reads them, and a
+refusal is its words, `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\": invalid syntax"}` (or `value
+out of range`; a sign, a space and an underscore are syntax errors), the quoted value cut at 64 characters. An empty value
+is the default. `?name=live/cam` answers that one path (`itemsPerPage` and `page` are ignored), `404
+{"status":"error","error":"path not found"}` for a name no stream has.
+
+An item has, always and in this order: `name`; `confName` (the entry of the file the name resolves to: the name itself
+until the path table resolves patterns); `ready`, `readyTime` (deprecated twins of `available`); `available` (a source
+delivers tracks now) and `availableTime`; `online` (a source is attached: configured, even one nobody has asked to start,
+or a publisher that holds the path; so a camera nobody watches is `online: true, available: false`, as on MediaMTX) and
+`onlineTime`; `source` (`{"type","id"}` or `null`); `tracks` (deprecated: the codec labels) and `tracks2` (`codec` and
+`codecProps` by codec: H.264 and H.265 `width`, `height`, `profile`, `level`; AV1 `width`, `height`, `profile`, `level`,
+`tier`; VP9 `profile`; Opus `channelCount`; MPEG-4 Audio and AC-3 `sampleRate`, `channelCount`; G.711 `muLaw`,
+`sampleRate`, `channelCount`; LPCM `bitDepth`, `sampleRate`, `channelCount`; `null` for a codec MediaMTX shows nothing of);
+`readers` (`{"type","id"}`, by type then id); `inboundBytes`, `outboundBytes`, `inboundFramesInError` and the deprecated
+`bytesReceived`, `bytesSent`. A path with no track has `[]`, a time that is not known is `null`. **The three times are
+`null` for now**: the hub does not date its states (ROADMAP, PC6).
+
+`source.type` and the readers' `type` are MediaMTX's words where it has the thing (`rtspSource`, `rtmpSource`,
+`hlsSource`, `srtSource`, `webRTCSource`, `rtspSession`, `rtmpConn`, `srtConn`, `webRTCSession`, `hlsSession`), and
+`<scheme>Source` or `<kind>Session` for what only oxrtc has (`ffmpegSource`, `onvifSource`, `mp4Session`,
+`mjpegSession`). The server's own readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides
+its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
+answer: nothing here carries a credential.
 
 ## Hooks
 

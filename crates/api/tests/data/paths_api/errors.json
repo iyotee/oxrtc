@@ -1,0 +1,492 @@
+{
+ "missing": {
+  "status": 404,
+  "response": {
+   "status": "error",
+   "error": "path not found"
+  }
+ },
+ "itemsPerPage=abc": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"abc\": invalid syntax"
+  }
+ },
+ "itemsPerPage=0": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "invalid items per page"
+  }
+ },
+ "itemsPerPage=-1": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"-1\": invalid syntax"
+  }
+ },
+ "itemsPerPage=4294967296": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"4294967296\": value out of range"
+  }
+ },
+ "itemsPerPage=2147483648": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"2147483648\": value out of range"
+  }
+ },
+ "page=abc": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"abc\": invalid syntax"
+  }
+ },
+ "page=-1": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"-1\": invalid syntax"
+  }
+ },
+ "page=2147483648": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"2147483648\": value out of range"
+  }
+ },
+ "itemsPerPage=1&page=99": {
+  "status": 200,
+  "response": {
+   "itemCount": 8,
+   "pageCount": 8,
+   "items": []
+  }
+ },
+ "itemsPerPage=%2B5": {
+  "status": 400,
+  "response": {
+   "status": "error",
+   "error": "strconv.ParseUint: parsing \"+5\": invalid syntax"
+  }
+ },
+ "itemsPerPage=": {
+  "status": 200,
+  "response": {
+   "itemCount": 8,
+   "pageCount": 1,
+   "items": [
+    {
+     "name": "av1",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.6864064+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.6864064+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.6864064+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "f2dd8036-df54-4022-9507-ba9d8340c7c0"
+     },
+     "tracks": [
+      "AV1"
+     ],
+     "tracks2": [
+      {
+       "codec": "AV1",
+       "codecProps": {
+        "width": 0,
+        "height": 0,
+        "profile": 0,
+        "level": 0,
+        "tier": 0
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 3945,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 3945,
+     "bytesSent": 0
+    },
+    {
+     "name": "h264_aac",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.8879661+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.8879661+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.8879661+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "9b5896be-64e7-4ff0-8233-465b09bca827"
+     },
+     "tracks": [
+      "H264",
+      "MPEG-4 Audio"
+     ],
+     "tracks2": [
+      {
+       "codec": "H264",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "Baseline",
+        "level": "3"
+       }
+      },
+      {
+       "codec": "MPEG-4 Audio",
+       "codecProps": {
+        "sampleRate": 44100,
+        "channelCount": 2
+       }
+      }
+     ],
+     "readers": [
+      {
+       "type": "rtspSession",
+       "id": "2938634c-e60c-4fce-bde7-8a66a25ef139"
+      }
+     ],
+     "inboundBytes": 443635,
+     "outboundBytes": 376721,
+     "inboundFramesInError": 0,
+     "bytesReceived": 443635,
+     "bytesSent": 376721
+    },
+    {
+     "name": "h264_alaw",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:46.0150335+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:46.0150335+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:46.0150335+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "8a8db680-c894-4008-b14a-ad81d03ef677"
+     },
+     "tracks": [
+      "H264",
+      "G711"
+     ],
+     "tracks2": [
+      {
+       "codec": "H264",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "High",
+        "level": "4.1"
+       }
+      },
+      {
+       "codec": "G711",
+       "codecProps": {
+        "muLaw": false,
+        "sampleRate": 8000,
+        "channelCount": 1
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 51674,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 51674,
+     "bytesSent": 0
+    },
+    {
+     "name": "h264_mulaw",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.9420246+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.9420246+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.9420246+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "f1a2b573-4c4e-4d21-8d4e-c03ed683bfe6"
+     },
+     "tracks": [
+      "H264",
+      "G711"
+     ],
+     "tracks2": [
+      {
+       "codec": "H264",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "High",
+        "level": "3.1"
+       }
+      },
+      {
+       "codec": "G711",
+       "codecProps": {
+        "muLaw": true,
+        "sampleRate": 8000,
+        "channelCount": 1
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 57525,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 57525,
+     "bytesSent": 0
+    },
+    {
+     "name": "h265_opus",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.9984046+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.9984046+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.9984046+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "6dc29740-368f-47a5-98ef-b38cdce1ef18"
+     },
+     "tracks": [
+      "H265",
+      "Opus"
+     ],
+     "tracks2": [
+      {
+       "codec": "H265",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "Main",
+        "level": "2.1"
+       }
+      },
+      {
+       "codec": "Opus",
+       "codecProps": {
+        "channelCount": 2
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 120582,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 120582,
+     "bytesSent": 0
+    },
+    {
+     "name": "idle",
+     "confName": "idle",
+     "ready": false,
+     "readyTime": null,
+     "available": false,
+     "availableTime": null,
+     "online": true,
+     "onlineTime": "0001-01-01T00:00:00Z",
+     "source": {
+      "type": "rtspSource",
+      "id": ""
+     },
+     "tracks": [],
+     "tracks2": [],
+     "readers": [],
+     "inboundBytes": 0,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 0,
+     "bytesSent": 0
+    },
+    {
+     "name": "mjpeg_l16",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:46.0363972+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:46.0363972+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:46.0363972+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "637a4251-aeba-415a-b945-a09e86db8a79"
+     },
+     "tracks": [
+      "M-JPEG",
+      "LPCM"
+     ],
+     "tracks2": [
+      {
+       "codec": "M-JPEG",
+       "codecProps": null
+      },
+      {
+       "codec": "LPCM",
+       "codecProps": {
+        "bitDepth": 16,
+        "sampleRate": 44100,
+        "channelCount": 2
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 540280,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 540280,
+     "bytesSent": 0
+    },
+    {
+     "name": "vp9",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.6874048+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.6874048+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.6874048+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "bea1d6a5-cb74-460b-9e90-be2b3fa9a5eb"
+     },
+     "tracks": [
+      "VP9"
+     ],
+     "tracks2": [
+      {
+       "codec": "VP9",
+       "codecProps": {
+        "profile": 0
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 85802,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 85802,
+     "bytesSent": 0
+    }
+   ]
+  }
+ },
+ "page_1_of_2": {
+  "status": 200,
+  "response": {
+   "itemCount": 8,
+   "pageCount": 4,
+   "items": [
+    {
+     "name": "h264_alaw",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:46.0150335+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:46.0150335+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:46.0150335+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "8a8db680-c894-4008-b14a-ad81d03ef677"
+     },
+     "tracks": [
+      "H264",
+      "G711"
+     ],
+     "tracks2": [
+      {
+       "codec": "H264",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "High",
+        "level": "4.1"
+       }
+      },
+      {
+       "codec": "G711",
+       "codecProps": {
+        "muLaw": false,
+        "sampleRate": 8000,
+        "channelCount": 1
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 51674,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 51674,
+     "bytesSent": 0
+    },
+    {
+     "name": "h264_mulaw",
+     "confName": "all_others",
+     "ready": true,
+     "readyTime": "2026-12-15T01:35:45.9420246+01:00",
+     "available": true,
+     "availableTime": "2026-12-15T01:35:45.9420246+01:00",
+     "online": true,
+     "onlineTime": "2026-12-15T01:35:45.9420246+01:00",
+     "source": {
+      "type": "rtspSession",
+      "id": "f1a2b573-4c4e-4d21-8d4e-c03ed683bfe6"
+     },
+     "tracks": [
+      "H264",
+      "G711"
+     ],
+     "tracks2": [
+      {
+       "codec": "H264",
+       "codecProps": {
+        "width": 640,
+        "height": 360,
+        "profile": "High",
+        "level": "3.1"
+       }
+      },
+      {
+       "codec": "G711",
+       "codecProps": {
+        "muLaw": true,
+        "sampleRate": 8000,
+        "channelCount": 1
+       }
+      }
+     ],
+     "readers": [],
+     "inboundBytes": 57525,
+     "outboundBytes": 0,
+     "inboundFramesInError": 0,
+     "bytesReceived": 57525,
+     "bytesSent": 0
+    }
+   ]
+  }
+ },
+ "page_past_end": {
+  "status": 200,
+  "response": {
+   "itemCount": 8,
+   "pageCount": 4,
+   "items": []
+  }
+ }
+}

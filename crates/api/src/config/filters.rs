@@ -137,7 +137,11 @@ pub(super) fn parse(value: &Value, warnings: &mut Vec<String>) -> Result<WebRtcF
                 }
             }
             "udp_ports" => {
-                let bad = || ConfigError::Invalid(format!("{path}: expected [first, last], two ports from 1 to 65535"));
+                let bad = || {
+                    ConfigError::Invalid(format!(
+                        "{path}: expected [first, last] or 'first-last', two ports from 1 to 65535"
+                    ))
+                };
                 filters.udp_ports = match value {
                     Value::Null => None,
                     Value::Sequence(items) => match items.as_slice() {
@@ -150,6 +154,14 @@ pub(super) fn parse(value: &Value, warnings: &mut Vec<String>) -> Result<WebRtcF
                         }
                         _ => return Err(bad()),
                     },
+                    // `"first-last"`, as `rtsp.client.udp_ports` and MediaMTX write a range.
+                    Value::String(text) => {
+                        let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p > 0);
+                        match text.split_once('-').map(|(first, last)| (port(first), port(last))) {
+                            Some((Some(first), Some(last))) if first <= last => Some((first, last)),
+                            _ => return Err(bad()),
+                        }
+                    }
                     _ => return Err(bad()),
                 };
             }

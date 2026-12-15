@@ -25,6 +25,7 @@ mod aac;
 mod auth;
 mod backend;
 mod base_path;
+mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
@@ -50,6 +51,11 @@ pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
 pub mod origins;
+mod paths_build;
+pub mod paths_json;
+mod paths_query;
+mod paths_routes;
+mod paths_tracks;
 mod playback;
 mod preload;
 mod profiling;
@@ -81,6 +87,7 @@ pub use backend::{
     AnswerError, Answered, HooksBackend, IceSummary, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError,
     Snapshotter, WebRtcAnswerer,
 };
+pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]

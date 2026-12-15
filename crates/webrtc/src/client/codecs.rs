@@ -11,48 +11,15 @@ use oxrtc_core::{Codec, MediaKind};
 use str0m::RtcConfig;
 use str0m::format::Codec as RtcCodec;
 
-/// What str0m calls `codec`, when the core carries it and a peer can send it.
+/// What str0m calls `codec`, when the core carries it and a peer can send it
+/// (the table of `crate::codecs`).
 pub(crate) fn rtc_codec(codec: Codec) -> Option<RtcCodec> {
-    Some(match codec {
-        Codec::H264 => RtcCodec::H264,
-        Codec::H265 => RtcCodec::H265,
-        Codec::Opus => RtcCodec::Opus,
-        Codec::Pcma => RtcCodec::PCMA,
-        Codec::Pcmu => RtcCodec::PCMU,
-        // Named by F30 CDC1; a WebRTC peer carries them from the step of the lane that owns each (WEB8, AUD).
-        Codec::Jpeg
-        | Codec::Aac
-        | Codec::L16
-        | Codec::Vp8
-        | Codec::Vp9
-        | Codec::Av1
-        | Codec::Mpeg4Video
-        | Codec::Mpeg12Video
-        | Codec::G722
-        | Codec::G726
-        | Codec::MpegAudio
-        | Codec::Ac3
-        | Codec::Eac3
-        | Codec::Flac
-        | Codec::L8
-        | Codec::L24
-        | Codec::Klv
-        | Codec::PassVideo
-        | Codec::PassAudio
-        | Codec::PassData => return None,
-    })
+    crate::codecs::rtc_codec(codec)
 }
 
 /// The core's codec for what a peer sent, and its kind.
 pub(crate) fn track_codec(codec: RtcCodec) -> Option<(Codec, MediaKind)> {
-    Some(match codec {
-        RtcCodec::H264 => (Codec::H264, MediaKind::Video),
-        RtcCodec::H265 => (Codec::H265, MediaKind::Video),
-        RtcCodec::Opus => (Codec::Opus, MediaKind::Audio),
-        RtcCodec::PCMA => (Codec::Pcma, MediaKind::Audio),
-        RtcCodec::PCMU => (Codec::Pcmu, MediaKind::Audio),
-        _ => return None,
-    })
+    crate::codecs::peer_codec(codec)
 }
 
 /// A config that offers and accepts exactly `codecs`, in the order given:
@@ -60,33 +27,7 @@ pub(crate) fn track_codec(codec: RtcCodec) -> Option<(Codec, MediaKind)> {
 pub(crate) fn config_for(codecs: &[Codec]) -> RtcConfig {
     let mut config = RtcConfig::new().clear_codecs();
     for codec in codecs {
-        config = match codec {
-            Codec::H264 => config.enable_h264(true),
-            Codec::H265 => config.enable_h265(true),
-            Codec::Opus => config.enable_opus(true, false),
-            Codec::Pcma => config.enable_pcma(true, false),
-            Codec::Pcmu => config.enable_pcmu(true, false),
-            Codec::Jpeg
-            | Codec::Aac
-            | Codec::L16
-            | Codec::Vp8
-            | Codec::Vp9
-            | Codec::Av1
-            | Codec::Mpeg4Video
-            | Codec::Mpeg12Video
-            | Codec::G722
-            | Codec::G726
-            | Codec::MpegAudio
-            | Codec::Ac3
-            | Codec::Eac3
-            | Codec::Flac
-            | Codec::L8
-            | Codec::L24
-            | Codec::Klv
-            | Codec::PassVideo
-            | Codec::PassAudio
-            | Codec::PassData => config,
-        };
+        config = crate::codecs::enable_plain(config, *codec);
     }
     config
 }

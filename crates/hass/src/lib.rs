@@ -6,6 +6,7 @@
 //! |---|---|
 //! | [`spec`] | The three spellings of a `hass:` source and their fragments, every refusal named |
 //! | [`settings`] | The bounds and the trust a client runs with (what `hass:` in the configuration becomes) |
+//! | [`token`] | Where an access token comes from: written down, or read from a file at each connection |
 //! | [`error`] | [`HassError`], and how each failure maps to a `SourceError` class |
 //! | [`files`] | Home Assistant's own `.storage` files and the camera adapters (HASIMP1): bytes in, [`files::Candidate`]s out, no network |
 //! | [`ws`] | Home Assistant's framing (`conn`) and the command multiplexer (`mux`) over `oxrtc_net::ws` |
@@ -29,6 +30,7 @@ pub mod files;
 pub mod pool;
 pub mod settings;
 pub mod spec;
+pub mod token;
 pub mod ws;
 
 /// The harnesses of the `hass_storage` and `hass_entries` fuzz targets.

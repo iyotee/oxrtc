@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use oxrtc_net::ServerTls;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -44,6 +45,16 @@ impl FakeCamera {
     }
 }
 
+/// A self-signed certificate for `names` (host names or addresses), as what
+/// the stand-in serves and as the PEM a client trusts through `hass.ca_file`.
+#[allow(clippy::expect_used)]
+pub fn self_signed(names: &[&str]) -> (ServerTls, String) {
+    let identity = oxrtc_net::testing::identity(names);
+    let tls = ServerTls::from_pem(identity.cert_pem.as_bytes(), identity.key_pem.as_bytes(), &["http/1.1"])
+        .expect("a certificate made for the proofs is accepted");
+    (tls, identity.cert_pem)
+}
+
 /// What the stand-in serves.
 #[derive(Debug, Clone)]
 pub struct FakeConfig {
@@ -58,6 +69,11 @@ pub struct FakeConfig {
     pub ban_after: Option<usize>,
     /// The version it announces.
     pub version: String,
+    /// The certificate it serves: `wss://` and `https://` (see [`self_signed`]); `None`: plain.
+    pub tls: Option<ServerTls>,
+    /// The path of its WebSocket: `/api/websocket`, or `/core/websocket` as the
+    /// Supervisor's proxy has it.
+    pub ws_path: String,
 }
 
 impl Default for FakeConfig {
@@ -71,6 +87,8 @@ impl Default for FakeConfig {
             others: vec![("light.kitchen".to_owned(), "Kitchen".to_owned())],
             ban_after: None,
             version: "2026.11.3".to_owned(),
+            tls: None,
+            ws_path: "/api/websocket".to_owned(),
         }
     }
 }
@@ -89,6 +107,8 @@ pub(crate) struct Controls {
     pub starting: AtomicBool,
     /// Frames of a batch (`[...]`) instead of single messages.
     pub batch: AtomicBool,
+    /// Every login that succeeds is followed by a close frame, code 1001.
+    pub going_away: AtomicBool,
 }
 
 #[derive(Default)]
@@ -150,14 +170,15 @@ impl FakeHa {
         self.addr
     }
 
-    /// `http://127.0.0.1:port`, as `hass.url` takes it.
+    /// `http://127.0.0.1:port` (`https` with a certificate), as `hass.url` takes it.
     pub fn url(&self) -> String {
-        format!("http://{}", self.addr)
+        format!("{}://{}", if self.state.config.tls.is_some() { "https" } else { "http" }, self.addr)
     }
 
-    /// `ws://127.0.0.1:port/api/websocket`.
+    /// `ws://127.0.0.1:port/api/websocket` (`wss` with a certificate).
     pub fn ws_url(&self) -> String {
-        format!("ws://{}/api/websocket", self.addr)
+        let scheme = if self.state.config.tls.is_some() { "wss" } else { "ws" };
+        format!("{scheme}://{}{}", self.addr, self.state.config.ws_path)
     }
 
     /// The token it accepts.
@@ -219,6 +240,12 @@ impl FakeHa {
     /// Several messages go out as one JSON array.
     pub fn set_batch(&self, batch: bool) {
         self.state.controls.batch.store(batch, Ordering::SeqCst);
+    }
+
+    /// A login that succeeds is followed by a close frame with code 1001, as
+    /// Home Assistant does while it stops.
+    pub fn set_going_away(&self, going_away: bool) {
+        self.state.controls.going_away.store(going_away, Ordering::SeqCst);
     }
 
     /// Cuts every open connection (no close frame).

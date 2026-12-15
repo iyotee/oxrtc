@@ -33,6 +33,7 @@ pub mod fuzzing;
 pub mod hardware;
 mod limiter;
 mod native;
+pub use native::table::carries as native_audio_carries;
 mod orientation;
 mod play;
 mod play_args;

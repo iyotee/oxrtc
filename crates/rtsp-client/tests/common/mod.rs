@@ -1,7 +1,9 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code, missing_docs, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+pub mod auto_camera;
 pub mod camera;
+pub mod real;
 pub mod tls;
 pub mod udp_camera;
 
