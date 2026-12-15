@@ -172,7 +172,7 @@ it; reopened on the first request).
 
 | Feature | go2rtc | MediaMTX | oxrtc today | Closed by |
 |---|---|---|---|---|
-| YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md) | M5 to M7, key by key |
+| YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md); the reading of the file (several sources, `${NAME}`, a check that starts nothing, the effective view, strict) is done (F22LD1 to F22LD3, D63, D132, D165) | M5 to M7, key by key |
 | `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | done (F22LD2, D132): `${NAME}` and `${NAME:default}` in every file source with go2rtc's grammar and lookup order (`env:`, `$CREDENTIALS_DIRECTORY`, the process), structure-safe, names checked, every value a secret; `MTX_*` overrides are F22KY3 | F22KY3 |
 | Several `-c` files and inline overrides | yes | no | partial: several `-c` (files, `{...}` inline, `key.sub=value`, a quoted segment for a dotted stream name) merged in order (D63), `OXRTC_CONFIG`, the default search of MediaMTX's places plus beside the executable, a missing file skipped with a warning (D110) - `${ENV}` defaults, provenance per key and the real-path comparison with go2rtc over the twelve merge cases are not done yet | F22LD1 |
 | JSON schema for editors | yes | no | yes: generated from the key registry, `oxrtc --schema`, `docs/oxrtc.schema.json`, `GET /schema.json` and `/api/schema.json`, checked with the real YAML language server and `jsonschema` (F22KY2, D151) | F22KY2 |
