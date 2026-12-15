@@ -174,6 +174,20 @@ target: any bytes through the constructors of `CodecParams` and `Codec::parse`.
 `fuzzing_mpeg.rs` is the harness of `codec_mpeg_headers`: every MPEG parser on arbitrary bytes (D133).
 The parsers are checked against `ffprobe` on the MPG1 fixtures (`crates/codec/tests/mpeg_oracle.rs`).
 
+**The codec seams (F30 CDC2, D154).** Every place that decides per codec is a table or a registry, one file per
+codec family, so that the codec streams add files and a registration line and never an arm of a shared match: the RTSP
+client's `codec_table.rs` (rtpmap name and static payload type to codec), `crates/depacketize/src/own.rs` (the `FrameRtp`
+trait and an empty `REGISTRY`, asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
+`TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
+`opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
+one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
+`crates/mp4/src/entries/` (sample entries), `crates/mpegts/src/es/` (the `Elementary` trait and its four families),
+`crates/api/src/codecs.rs` (go2rtc's SDP name, MediaMTX's label and the MSE `codecs=` families) and
+`crates/ffmpeg/src/native/table.rs` (the native sound transcode). Each crate exports `carries(Codec) -> oxrtc_core::Carry`
+(`crates/core/src/carry.rs`) built from a carried table and an unsupported table with a reason; one test per crate runs
+`assert_every_codec_listed` over `Codec::ALL`, so a codec added to the vocabulary fails every crate that has not listed it,
+by name. `docs/CODECS.md` (CDC3) is held to those functions.
+
 `crates/slate` (`oxrtc-slate`, F24 G1, D135) is a helper crate for always-available streams, on the
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since
 %elapsed %time %cause`, bounded to 256 bytes), `font.rs` (an original 7 x 9 bitmap font), `canvas.rs` (a bounded

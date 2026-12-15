@@ -9561,3 +9561,46 @@ save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
 
 Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
 `app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).
+
+## D154 - A codec family is a file and one line, at every place the code decides per codec (F30 CDC2, 2026-12-15)
+
+F30 CDC2. D114 named every codec once; this step makes each place that decides per codec take a codec family as a file and a registration
+line, so that the three streams that add codecs at once (the pictures of WEB and MPG, the sounds of AUD, the pass-through of CDC7) edit
+different files and not the arms of one match. No behaviour changed: the existing suites of every crate pass untouched, and each moved
+dispatch keeps the sentences of its refusals.
+
+The shape, the same in every crate: a **table of rows** (one per family, or one per codec where the data is a name) and a **`carries(Codec) ->
+Carry`** built from it with `oxrtc_core::Carry::from_tables(codec, carried, unsupported)`. `Carry::No(reason)` carries the reason
+the codec is not served, with the lane that adds it; a codec in neither table answers `UNLISTED`, and the one ratchet test of the crate
+(`oxrtc_core::carry::assert_every_codec_listed`) fails naming it. A lane that adds a variant of `Codec` therefore cannot forget a
+crate, and a lane that carries a codec moves its row from the unsupported table to the carried one in the same commit. CDC3's
+`docs/CODECS.md` is held to these functions.
+
+| where | the seam | what a lane adds |
+|---|---|---|
+| `rtsp-client/codec_table.rs` | `ENCODINGS` (media, rtpmap name, codec) and `STATIC_TYPES` (RFC 3551, for a media section with no rtpmap) | a row |
+| `depacketize/own.rs` | `trait FrameRtp` and `REGISTRY` of `Entry { codecs, build }`, asked after retina has none; the same `max_frame` cap and loss accounting as retina's path | a file and a line |
+| `rtsp-server/packetize/` | `trait Payloader` and `Family { codecs, payloader, static_type, fmtp, publishable }`, one file per family; the SDP asks the registry for the `a=fmtp` and `ANNOUNCE` for `publishable` | a file and a line |
+| `webrtc/codecs/` | `Row { codec, rtc, sendable, offered, enable, answer, mic }`: the payload chooser, the offer reader, the answer's configuration, the client's three maps and the microphone's two all read it | a row |
+| `mp4/entries/` | `Entry { codecs, build }` behind one `entry()` | a file and a line |
+| `mpegts/es/` | `trait Elementary` and `Family { codecs, build }` behind `Es::of` | a file and a line |
+| `api/codecs.rs` | one row per codec: go2rtc's SDP name, MediaMTX's label, the MSE `codecs=` families | the row's fields |
+| `ffmpeg/native/table.rs` | one row per codec of the native sound transcode: its input coding and the output codings published as it | a row |
+
+**Duplicates found and merged** (CLAUDE.md: a duplicate of a feature, not of a line). The same fact, "which core codec is str0m's
+`PCMA` at this clock rate", was decided five times in `crates/webrtc` (the payload chooser, the offer reader, the WHEP client's
+`rtc_codec` and `track_codec`, the microphone's `media` and the microphone offer's `scan`), and the codec's fmtp in two places of
+the RTSP server (`sdp.rs` and the payloader). Each now reads one row. The G.711 rule (8 kHz only) was written twice (`choose` and the
+offer reader) and is one `offered`/`sendable` pair.
+
+**Not merged, and why.** `mp4.rs`'s and `ws/mse.rs`'s preferred lists (`writable()`, the `mp4=` sets, the default MSE wish) are go2rtc's
+query semantics, not a per-codec fact: a codec joins them with its lane's own commit (WEB6, MPG5, AUD4), where the order that go2rtc
+documents is the decision. `audio/transcode.rs`'s `InputCodec` and `OutputCodec` are the audio crate's own codings and belong to
+AUD2 to AUD4; `ffmpeg/stills.rs` names FFmpeg demuxers for three picture codecs and is not a dispatch a codec lane extends.
+
+go2rtc 1.9.15 and MediaMTX 1.21.3 decide per codec in one Go switch per protocol (`pkg/core/codec.go`, `internal/stream`,
+`format.go`): adding a codec there edits those switches, which is what produced the drift this step removes. oxrtc's registry costs
+a trait object per track and one table walk per frame's dispatch (a handful of slice comparisons), below any bench row's noise.
+
+Changes if: a seam turns out to need per-frame state the trait cannot hold (then the family's own struct carries it: `Payloader` and
+`Elementary` already may), or a crate gains a dispatch the ratchet does not cover (its `carries` is the place to add).
