@@ -1,6 +1,6 @@
 //! The reload engine (PLAN-F22-CONFIG.md, stream `cfgrl`, step `F22RL1`):
 //! transactional, per component, with a report. `POST /api/reload` and
-//! SIGHUP (and the watcher of `F22RL2`, once it lands) all ask the same
+//! SIGHUP and the file watcher (`watch`, `F22RL2`) all ask the same
 //! [`Engine`] to read the configuration again and apply what changed, never
 //! stopping a thing a change does not touch.
 //!
@@ -17,22 +17,29 @@
 //! - [`Engine`] loads and validates the candidate (a candidate that fails
 //!   anything changes NOTHING), asks each component its share, and reports.
 //!   A key no component claims is "pending restart".
+//! - [`watch`] polls the files and asks for a reload when one changed and
+//!   stayed changed; [`track`] is its decision, with no clock or file system.
 //! - [`streams`] and [`log`] are the first two components; [`serve`] is the
 //!   task that owns the engine for the life of one [`crate::App`].
 
 mod engine;
+mod limits;
 mod log;
 mod serve;
 mod streams;
+mod track;
+mod watch;
 
 use std::sync::Arc;
 
 use oxrtc_api::config::Config;
 
 pub use engine::Engine;
-pub use log::LogComponent;
-pub use serve::serve;
+pub use limits::LimitsComponent;
+pub use log::{CommitLog, LogComponent};
+pub use serve::{Watching, serve};
 pub use streams::StreamsComponent;
+pub use watch::{WatchComponent, WatchSettings, Watcher};
 
 /// What asked for a reload, named in its report's `trigger`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +48,8 @@ pub enum Trigger {
     Signal,
     /// `POST /api/reload`.
     Api,
+    /// A configuration file changed (`app.watch`).
+    Watch,
 }
 
 impl Trigger {
@@ -49,6 +58,7 @@ impl Trigger {
         match self {
             Self::Signal => "signal",
             Self::Api => "api",
+            Self::Watch => "watch",
         }
     }
 }
@@ -114,3 +124,5 @@ pub trait Component: Send {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;

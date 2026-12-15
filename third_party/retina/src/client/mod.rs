@@ -2075,7 +2075,6 @@ impl Session<Described> {
                     ))
                     .unwrap(),
                 );
-                *inner.flags |= SessionFlag::TcpStreams as u8;
                 None
             }
             Transport::Udp(ref udp_options) => {
@@ -2094,7 +2093,6 @@ impl Session<Described> {
                     ))
                     .unwrap(),
                 );
-                *inner.flags |= SessionFlag::UdpStreams as u8;
                 Some((
                     UdpStreamContext {
                         local_ip,
@@ -2137,6 +2135,10 @@ impl Session<Described> {
             )
             .await?;
         debug!("SETUP response: {:#?}", response);
+        // oxrtc patch (F13C3): the carrier is recorded once the camera has
+        // accepted it. A SETUP the camera refused (461 to UDP) leaves the
+        // session as it was, so the same stream can be set up again over TCP.
+        *inner.flags |= if udp.is_some() { SessionFlag::UdpStreams } else { SessionFlag::TcpStreams } as u8;
         let conn_ctx = conn.inner.ctx();
         let status = response.status_code;
         let response = parse::parse_setup(&response).map_err(|description| {

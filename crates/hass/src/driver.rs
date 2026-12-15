@@ -10,22 +10,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxrtc_core::{
-    BoxFuture, FactoryCtx, ProducerSink, Secret, SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError,
+    BoxFuture, FactoryCtx, ProducerSink, SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{Capabilities, HassApi};
 use crate::error::HassError;
 use crate::pool::Pool;
+use crate::settings::Supervisor;
 use crate::spec::{HassSpec, Mode, Target, is_camera_entity};
-use crate::ws::websocket_url;
+use crate::token::TokenSource;
+use crate::ws::{supervisor_websocket_url, websocket_url};
+use oxrtc_net::ws::WsUrl;
 
 /// What a spec resolved to, before any I/O.
 #[derive(Clone)]
 struct Plan {
     spec: HassSpec,
     ws_url: String,
-    token: Secret,
+    token: TokenSource,
     verify: bool,
 }
 
@@ -45,28 +48,57 @@ impl HassFactory {
         let settings = self.pool.settings();
         let verify = settings.verify && !spec.insecure;
         let invalid = |why: &str| SpecError::Invalid(why.to_owned());
-        let (base, token) = match &spec.target {
-            Target::Named(_) => {
-                let instance = settings
-                    .instance
-                    .as_ref()
-                    .ok_or_else(|| invalid("hass:<camera> needs hass.url and hass.token (or hass.token_file) in the configuration, or the hass://host?entity_id=...&token=... spelling"))?;
-                (instance.url.clone(), instance.token.clone())
-            }
+        let (ws_url, token) = match &spec.target {
+            Target::Named(_) => match (&settings.supervisor, &settings.instance) {
+                (Some(proxy), _) if settings.supervisor_first => (supervisor_ws(proxy)?, proxy.token.clone()),
+                (_, Some(instance)) => (instance_ws(&instance.url)?, instance.token.clone()),
+                _ => {
+                    return Err(invalid(
+                        "hass:<camera> needs hass.url and hass.token (or hass.token_file) in the configuration, or hass.supervisor, or the hass://host?entity_id=...&token=... spelling",
+                    ));
+                }
+            },
             Target::Remote { host, port, token, .. } => {
                 let scheme = if spec.tls { "https" } else { "http" };
-                let host = if host.contains(':') { format!("[{host}]") } else { host.clone() };
-                let base = format!("{scheme}://{host}:{port}");
-                let token = token.clone().ok_or_else(|| invalid("hass:// needs &token=<long-lived access token>"))?;
-                (base, token)
+                let shown = if host.contains(':') { format!("[{host}]") } else { host.clone() };
+                let ws_url = instance_ws(&format!("{scheme}://{shown}:{port}"))?;
+                // The configured token goes to the configured host and nowhere else: a spec
+                // aimed anywhere else brings its own, so an API caller cannot make this
+                // server hand a stored token to a host of his choice.
+                let token = match (token, &settings.instance) {
+                    (Some(own), _) => TokenSource::from(own.clone()),
+                    (None, Some(instance)) if same_host(&instance.url, host, *port, spec.tls) => instance.token.clone(),
+                    (None, _) => return Err(invalid("no token for this host: add &token=<long-lived access token>")),
+                };
+                (ws_url, token)
             }
             Target::Supervisor { .. } => {
-                return Err(invalid("hass://supervisor is not served yet: the Supervisor proxy comes with HASAPI5"));
+                let proxy = settings.supervisor.as_ref().ok_or_else(|| {
+                    invalid("hass://supervisor needs the Supervisor's token: SUPERVISOR_TOKEN is not set (this is the Home Assistant add-on's address)")
+                })?;
+                (supervisor_ws(proxy)?, proxy.token.clone())
             }
         };
-        let ws_url = websocket_url(&base).map_err(|e| SpecError::Invalid(e.to_string()))?;
         Ok(Plan { spec, ws_url, token, verify })
     }
+}
+
+fn instance_ws(base: &str) -> Result<String, SpecError> {
+    websocket_url(base).map_err(|e| SpecError::Invalid(e.to_string()))
+}
+
+fn supervisor_ws(proxy: &Supervisor) -> Result<String, SpecError> {
+    supervisor_websocket_url(&proxy.url).map_err(|e| SpecError::Invalid(e.to_string()))
+}
+
+/// Whether `host:port` (with TLS or not) is the instance `url` names. A spec
+/// that asks for no TLS where the instance is `https` is another door to the
+/// same host, but one that would carry the token in clear: it is not the same.
+fn same_host(url: &str, host: &str, port: u16, tls: bool) -> bool {
+    let Ok(parsed) = websocket_url(url).and_then(|u| WsUrl::parse(&u).map_err(HassError::from)) else {
+        return false;
+    };
+    parsed.host.eq_ignore_ascii_case(host) && parsed.port == port && (tls || !parsed.tls)
 }
 
 impl SourceFactory for HassFactory {

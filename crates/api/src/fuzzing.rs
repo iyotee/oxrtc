@@ -12,6 +12,10 @@ use crate::ws::mse;
 mod control_harness;
 pub use control_harness::control_query;
 
+#[path = "fuzzing_profile.rs"]
+mod profile_harness;
+pub use profile_harness::pprof_query;
+
 #[path = "fuzzing_login.rs"]
 mod login_harness;
 pub use login_harness::login_request;
@@ -27,6 +31,10 @@ pub use origins_harness::origins;
 #[path = "fuzzing_paths.rs"]
 mod paths_harness;
 pub use paths_harness::paths_config;
+
+#[path = "fuzzing_paths_query.rs"]
+mod paths_query_harness;
+pub use paths_query_harness::paths_query;
 
 #[path = "fuzzing_reload.rs"]
 mod reload_harness;

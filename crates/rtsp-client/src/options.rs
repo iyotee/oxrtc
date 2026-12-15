@@ -58,15 +58,15 @@ impl ClientTransport {
     /// Whether this client does it yet, else the step that makes it.
     pub fn pending(self) -> Option<&'static str> {
         match self {
-            Self::Tcp | Self::Udp => None,
+            Self::Tcp | Self::Udp | Self::Auto => None,
             Self::Multicast => Some("F13C4"),
-            Self::Auto => Some("F13C3"),
         }
     }
 }
 
 /// How a source read over UDP binds its ports and holds its packets
-/// (`rtsp.client.udp_ports`, `udp_read_buffer_kib`, `udp_reorder_ms`).
+/// (`rtsp.client.udp_ports`, `udp_read_buffer_kib`, `udp_reorder_ms`, and the automatic
+/// transport's `udp_silence_ms` and `udp_grace_ms`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UdpSettings {
     /// The local ports, both ends included: an even one for RTP, the next for RTCP.
@@ -75,11 +75,17 @@ pub struct UdpSettings {
     pub read_buffer_kib: u32,
     /// How long a gap is waited for, in milliseconds; 0 holds nothing.
     pub reorder_ms: u32,
+    /// How long the automatic transport lets a UDP session send nothing,
+    /// after PLAY, before it reads over TCP (MediaMTX's 3 s, measured).
+    pub silence_ms: u32,
+    /// After how long without a UDP packet the automatic transport also opens
+    /// a TCP session, the first of the two to deliver being kept; 0 never does.
+    pub grace_ms: u32,
 }
 
 impl Default for UdpSettings {
     fn default() -> Self {
-        Self { ports: (32768, 60999), read_buffer_kib: 4096, reorder_ms: 50 }
+        Self { ports: (32768, 60999), read_buffer_kib: 4096, reorder_ms: 50, silence_ms: 3000, grace_ms: 750 }
     }
 }
 
@@ -93,7 +99,8 @@ pub(crate) enum Transport {
 }
 
 impl Transport {
-    /// The transport's name for a listing: the RTP one, or `ws`.
+    /// The transport's name, the RTP one or `ws`.
+    #[cfg(test)]
     pub(crate) fn name(&self) -> &'static str {
         match self {
             Self::Rtp(transport) => transport.as_str(),
@@ -204,8 +211,6 @@ mod tests {
     #[test]
     fn what_is_not_done_yet_says_which_step_brings_it() {
         for (raw, step) in [
-            ("rtsp://c/x#transport=auto", "F13C3"),
-            ("rtsp://c/x#transport=automatic", "F13C3"),
             ("rtsp://c/x#transport=multicast", "F13C4"),
             ("rtsp://c/x#transport=ws://h/p", "F13T2"),
             ("rtsp://c/x#transport=wss://h/p?k=1", "F13T2"),
@@ -221,6 +226,16 @@ mod tests {
         assert_eq!(transport(&spec("rtsp://c/x#transport=tcp"), ClientTransport::Multicast).unwrap().name(), "tcp");
         assert_eq!(transport(&spec("rtsp://c/x#transport=udp"), ClientTransport::Tcp).unwrap().name(), "udp");
         assert_eq!(transport(&spec("rtsp://c/x"), ClientTransport::Udp).unwrap().name(), "udp");
+    }
+
+    #[test]
+    fn auto_is_done_and_media_mtx_s_word_for_it_is_taken() {
+        for raw in ["rtsp://c/x#transport=auto", "rtsp://c/x#transport=AUTOMATIC"] {
+            assert_eq!(transport(&spec(raw), ClientTransport::Tcp).unwrap().name(), "auto", "{raw}");
+        }
+        assert_eq!(transport(&spec("rtsp://c/x"), ClientTransport::Auto).unwrap().name(), "auto");
+        let udp_fragment = any_port(&spec("rtsp://c/x#any_port"), &Transport::Rtp(ClientTransport::Auto));
+        assert_eq!(udp_fragment, Ok(true), "the UDP attempt of an auto source may ask for any_port");
     }
 
     #[test]

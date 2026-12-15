@@ -8,20 +8,10 @@ use oxrtc_depacketize::{DepacketizerSpec, TrackDepacketizer};
 use retina::client::{Stream, StreamDirection};
 
 /// The core codec for an SDP media type and a (lower-case) encoding name, or
-/// `None` when oxrtc cannot carry it (ONVIF metadata, G.726, G.723...).
+/// `None` when oxrtc cannot carry it (ONVIF metadata, G.726, G.723...). The
+/// rows are in `codec_table.rs`.
 pub(crate) fn map_codec(media: &str, encoding_name: &str) -> Option<Codec> {
-    let codec = match (media, encoding_name.to_ascii_lowercase().as_str()) {
-        ("video", "h264") => Codec::H264,
-        ("video", "h265") => Codec::H265,
-        ("video" | "image", "jpeg") => Codec::Jpeg,
-        ("audio", "pcma") => Codec::Pcma,
-        ("audio", "pcmu") => Codec::Pcmu,
-        ("audio", "mpeg4-generic") => Codec::Aac,
-        ("audio", "opus") => Codec::Opus,
-        ("audio", "l16") => Codec::L16,
-        _ => return None,
-    };
-    Some(codec)
+    crate::codec_table::by_encoding(media, encoding_name)
 }
 
 /// The codec of a stream oxrtc can receive and carry.
@@ -29,7 +19,10 @@ pub(crate) fn stream_codec(stream: &Stream) -> Option<Codec> {
     if stream.direction() != StreamDirection::Receiving {
         return None;
     }
-    map_codec(stream.media(), stream.encoding_name())
+    match stream.encoding_name() {
+        "" => crate::codec_table::by_static_type(stream.rtp_payload_type(), stream.media()),
+        name => map_codec(stream.media(), name),
+    }
 }
 
 /// What turns the RTP of a stream into frames, cut at `max_frame` bytes for

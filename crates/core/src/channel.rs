@@ -1,13 +1,14 @@
 //! Per-source fan-out: a queue per consumer, bounded by its class's budget
 //! ([`crate::queue`]), plus the cache of the current group of pictures.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::accounts::Holding;
 use crate::cadence::Cadence;
 use crate::error::PublishError;
 use crate::frame::{Frame, validate_avcc};
@@ -129,7 +130,8 @@ pub(crate) struct Channel {
     pub(crate) counters: Counters,
     max_frame_bytes: usize,
     max_tracks: usize,
-    gop_cache_bytes: usize,
+    /// `api.gop_cache_mib` in bytes, changeable while the source runs ([`Channel::set_gop_cache_bytes`]).
+    gop_cache_bytes: AtomicUsize,
     /// The hub's epoch, which every track's timeline counts from.
     epoch: Instant,
     /// The source, redacted, as the log names it.
@@ -162,7 +164,7 @@ impl Channel {
             counters: Counters::default(),
             max_frame_bytes: limits.max_frame_bytes,
             max_tracks: limits.max_tracks_per_source,
-            gop_cache_bytes: limits.gop_cache_bytes,
+            gop_cache_bytes: AtomicUsize::new(limits.gop_cache_bytes),
             epoch,
             label,
             gop_overflow_logged: AtomicBool::new(false),
@@ -315,14 +317,15 @@ impl Channel {
             inner.group_bytes = 0;
         }
         inner.group_bytes = inner.group_bytes.saturating_add(size);
-        if self.gop_cache_bytes > 0 {
+        let gop_limit = self.gop_cache_bytes.load(Ordering::Relaxed);
+        if gop_limit > 0 {
             if inner.gop_track == Some(frame.track) && frame.keyframe {
                 inner.gop.clear();
                 inner.gop_bytes = 0;
                 inner.gop_open = true;
             }
             if inner.gop_open {
-                if inner.gop_bytes + size > self.gop_cache_bytes {
+                if inner.gop_bytes + size > gop_limit {
                     // The group as it outgrew the cache: this frame included,
                     // in its count as in its bytes.
                     let (frames, bytes) = (inner.gop.len() + 1, inner.gop_bytes + size);
@@ -348,11 +351,33 @@ impl Channel {
                 source = %self.label,
                 frames,
                 bytes,
-                limit = self.gop_cache_bytes,
+                limit = self.gop_cache_bytes.load(Ordering::Relaxed),
                 "group of pictures larger than the keyframe cache (api.gop_cache_mib): new consumers wait for the \
                  next keyframe; said once per source"
             );
         }
+    }
+
+    /// Changes the keyframe cache's size while the source runs
+    /// (`api.gop_cache_mib` applied live). A group already cached that no
+    /// longer fits (or a cache turned off) is dropped at once, so that no new
+    /// consumer starts from a cache the setting forbids; a group that still
+    /// fits stays, and the next keyframe starts the next one under the new
+    /// size. Nobody who is already attached notices.
+    pub(crate) fn set_gop_cache_bytes(&self, bytes: usize) {
+        let mut inner = self.lock();
+        self.gop_cache_bytes.store(bytes, Ordering::Relaxed);
+        if bytes == 0 || inner.gop_bytes > bytes {
+            inner.gop.clear();
+            inner.gop_bytes = 0;
+            inner.gop_open = false;
+        }
+    }
+
+    /// The keyframe cache's size now, in bytes.
+    #[cfg(test)]
+    pub(crate) fn gop_cache_limit(&self) -> usize {
+        self.gop_cache_bytes.load(Ordering::Relaxed)
     }
 
     /// A new consumer with a queue of `budget` (drawing from `pool` too,
@@ -366,6 +391,21 @@ impl Channel {
         let gop = if inner.gop_open { inner.gop.clone() } else { Vec::new() };
         inner.consumers.push(Arc::downgrade(&queue));
         (inner.tracks.clone(), gop, queue)
+    }
+
+    /// What this channel holds: its cached group of pictures, the frames
+    /// waiting in its consumers' queues, and how many queues that is.
+    pub(crate) fn memory(&self) -> (Holding, Holding, u64) {
+        let inner = self.lock();
+        let gop = if inner.gop_open { Holding::of(inner.gop_bytes, inner.gop.len()) } else { Holding::default() };
+        let mut queues = Holding::default();
+        let mut readers = 0u64;
+        for queue in inner.consumers.iter().filter_map(Weak::upgrade) {
+            let (items, bytes) = queue.held();
+            queues.add(Holding::of(bytes, items));
+            readers += 1;
+        }
+        (gop, queues, readers)
     }
 
     /// The cached group of pictures as it is now: from the last keyframe of

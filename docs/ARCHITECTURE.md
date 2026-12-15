@@ -86,6 +86,13 @@ harness of the `auth_credential` target. The users, permissions, patterns, the
 `auth:` section and the `Authorizer` that A3 builds on them come after; D139
 holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
 
+`jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
+`alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
+JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is the signature check by aws-lc-rs,
+`claims.rs` reads the payload (through `json.rs`, a reader that refuses a repeated key) into an `Identity`, and `mod.rs`'s
+`Verifier` runs them in that order with a bounded memory of verified tokens. It reads no clock and opens no socket: the
+caller passes `now` and the keys.
+
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
 with no socket, no clock and no dependency on the core, for the RTSP client and
@@ -137,9 +144,11 @@ by namespace and key, no I/O); the binary's implementation is
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
 
-`crates/diag` (`oxrtc-diag`, F21D1, D108) is the span profiler and the pprof
-encoder: a `tracing` layer, a bounded table and three renderers, with no
-socket and no `unsafe`. It depends on the core and on `tracing-subscriber`
+`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152) is the span profiler and
+the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
+heap profile's encoder (`heap.rs`: owner chains and the bytes each holds, over
+the protobuf half in `proto.rs` that the span profile shares), with no socket
+and no `unsafe`. The routes that serve it are `crates/api/src/debug_routes.rs`. It depends on the core and on `tracing-subscriber`
 only; the span sites (`prof_span!`) live in the core and the protocol crates,
 which depend on `tracing` alone, never on `oxrtc-diag` ("Profiling" below).
 
@@ -199,7 +208,7 @@ no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
 only): the bounded one-line builder every sink shares (`line`: a control
 character becomes a space, a message is cut at 2 KiB, a value at 256 bytes,
 sixteen fields at most), the bounded, lossy queue to a writer thread
-(`queue`), the four layouts of a line (`format`: `text`, `color`, `json` and
+(`queue`; one per sink, F22LG3), the `Sink` a queue writes to with its reopen and its own notices (`sink`), the file with built-in rotation (`file`, `rotation`: the pure plan of renames), the four layouts of a line (`format`: `text`, `color`, `json` and
 `jsonl`, every piece of an event handed to the caller's scrubber first, so no
 sink shows a credential another hides; F22LG2) and the time they show
 (`time`: an instant and its zone's offset as `HH:MM:SS.mmm`, an epoch number
@@ -213,7 +222,7 @@ when a workspace crate that depends on `tracing` has no module), `filter.rs`
 holds the levels and the one tracing layer that applies them to every sink at
 once (so the console, the file and the `GET /api/log` ring see what passes and
 nothing else), swapped whole through a reload handle by `LogHandle::apply` while
-the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`).
+the server runs, `layer.rs` reads an event into a line in the layout in force, and `style.rs` holds that layout and the time (`log.format`, `log.time`: one atomic every event reads, set by `LogApplier::apply` with the levels, colour decided from the terminal, `NO_COLOR` and, on Windows, `WT_SESSION` or `TERM`). `sinks.rs` holds the sinks in force (`log.output`, `log.destinations`, `log.file*`: F22LG3): each destination has a queue and a writer thread of its own (`writer.rs`), an event is written to every queue by the `Fanout` the formatter writes through, a reload keeps the sink of a destination that did not change, opens the new ones before it changes anything (a file that cannot be opened is a failed prepare) and drops the old ones on a thread of their own; `SIGUSR1` asks every sink to reopen its file (`main.rs`).
 
 ## The core (`crates/core`)
 
@@ -535,7 +544,7 @@ its sockets from `rtsp.client.udp_ports`, asks the OS for `udp_read_buffer_kib` 
 receiver reports retina's `ReceiverReportPolicy::Always` writes (loss and jitter counted on arrival) and puts
 each stream's packets in order in retina's patched UDP path (`third_party/retina/src/client/udp_reorder.rs`: a
 bounded sans-io buffer; datagrams are checked for the server's address, the SSRC and the payload type first);
-`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s.
+`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s. `#transport=auto` (F13C3, D144) is `crates/rtsp-client/src/auto.rs` (the connection: UDP first, the same SETUP again over TCP on a 461, a TCP session opened beside a silent UDP one after `udp_grace_ms` with the first to deliver kept, UDP given up after `udp_silence_ms`) and `transport.rs` (what a source remembers: TCP for a minute, doubling to an hour while UDP keeps failing, forgotten after a UDP session of 30 s; sans-io on tokio's clock); `SourceDetail::fallback` says why the connection is not on UDP.
 It refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
 connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of
@@ -1154,6 +1163,13 @@ file is read as it is); `main.rs` looks for `oxrtc.yaml`, then `go2rtc.yaml`,
 when there is none and the first file is the one `Launch.config_path` names.
 `--check` is `check.rs` (the parser of `POST /api/config?check`, `config::validate`,
 and the listen addresses); `-d` is `daemon.rs`.
+The keys the parser accepts are also data: `config/keys/` (`mod.rs`, one file per section, `not_read.rs`) is the registry, one `Key` per path with its `Kind`, default, secret mark, summary and `Reload`; `apps/oxrtc/tests/registry.rs` holds it to the parser both ways (every key the parser's match arms name is a row, every row's valid samples parse, every refused sample is refused naming the key and not the value) and `docs_configuration.rs` holds the page to it (F22KY1, D151).
+The JSON Schema of the file is generated from the registry (`config/schema.rs`, with `schema_kind.rs` for what each `Kind` allows and
+`schema_paths.rs` for one path of `paths:`, read from `paths_keys::KEYS`, the table the parser already reads): `oxrtc --schema` prints it,
+`GET /schema.json` and `GET /api/schema.json` (`control::schema`, one `OnceLock` of text) serve it behind the API's credential, and
+`docs/oxrtc.schema.json` is the committed copy `the_committed_schema_is_current` holds to the generator. `scripts/check_schema.py` (the
+`jsonschema` library: every example of the documents, 39 mistakes, go2rtc's own documentation) and `scripts/check_schema_lsp.mjs` (the real
+YAML language server over stdio) are the proofs that need a Python and a Node the repository does not depend on (F22KY2, D151).
 Each FILE layer is read as `layers::read_expanded`: its `env:` section is learned from the raw text, then 
 `${NAME}` and `${NAME:default}` are replaced (`config/expand.rs`: the grammar, the lookup in the order `env:`, 
 `$CREDENTIALS_DIRECTORY`, the process, the limits; `config/expand_yaml.rs`: the line walk that writes each value as the 
@@ -1228,7 +1244,7 @@ builds the table from it.
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
-`POST /api/reload`, SIGHUP on Unix (and the watcher of F22RL2, once it lands)
+`POST /api/reload`, SIGHUP on Unix and the file watcher (F22RL2, D150)
 ask one task - `reload::serve`, one per running `App`, started by
 `supervisor.rs` next to the server and ended before it - to read the
 configuration again. The API side is `crates/api/src/reload_routes.rs`: a
@@ -1245,8 +1261,11 @@ report (`ReloadReport`) is the whole interface.
 | `reload/engine.rs` | `Engine::run`: load and validate the candidate, diff by key path, ask each component, report |
 | `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
+| `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
-| `reload/serve.rs` | the task: the channel, SIGHUP, the log line, the report ring |
+| `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
+| `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |
+| `reload/watch.rs` | `Watcher` (the stamps of the `-c` files and of `$CREDENTIALS_DIRECTORY`, the content hash, the snapshot taken before a reload reads) and `WatchComponent` (claims `app.watch`, `app.watch_poll_ms`, `app.watch_settle_ms`) |
 
 **The candidate** is read by `config::load_layers_tree` (every `-c` piece merged as a
 start merges them, with the merged tree kept beside the typed `Config`), then
@@ -1262,6 +1281,21 @@ who is asked), the tree the process started with (what an unclaimed key is
 compared with, so that it stays "pending restart" in every report until the
 file says what the server started with again) and, per component, the
 `Config` it last committed against.
+
+**The watcher** (`reload/watch.rs`, `reload/track.rs`, D150) polls: no event
+dependency (`notify` is CC0 and `deny.toml` allows none; polling also survives a
+Docker bind mount, a network file system and a Windows share mode). `serve`
+sleeps `app.watch_poll_ms` between looks as one more arm of its `select!`, and a
+look is a `spawn_blocking` of a few `metadata` and `canonicalize` calls. The
+`Tracker` turns the stamps into `Idle`, `Waiting` or `Reload`; a reload is
+asked only after the stamps stayed for `app.watch_settle_ms` (or 10 s of
+continuous change), at most once per `app.reload_min_interval_ms`, and only if
+the content hash moved. Every reload, whoever asked for it, takes a snapshot
+BEFORE it reads and hands it to the watcher afterwards, so a write that lands
+while the engine reads is a change at the next look and a reload by the API is
+never repeated by the watcher. The settings are a `tokio::sync::watch` channel
+that `WatchComponent` writes on commit: turning the watcher off or on in the
+file takes effect after that reload.
 
 ### Contracts for other lanes
 
@@ -1952,16 +1986,17 @@ a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the
 | `fuzzing` (feature `fuzzing`) | `storage_bytes`, `entries_bytes` and `ws_message`, the harnesses of the `hass_storage`, `hass_entries` and `hass_ws_message` fuzz targets and their proptest twins |
 | `spec` | The three spellings of a `hass:` source and their options, each refusal named; `Target::Remote`'s token is a `Secret` |
 | `settings` | `Settings`: the bounds and the trust (the connections, the sessions, the timeouts, the message cap, the ping), built by `apps/oxrtc/src/hass.rs` from the `hass:` section |
-| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting Home Assistant `Busy`, an unknown camera `Declined`, a redirect `Unsupported` |
+| `token` | `TokenSource`: a written token, or `hass.token_file` read at each connection (plain file, 4096 bytes, no path or token in any message) |
+| `error` | `HassError` and its mapping to `SourceError`: a wrong token or a banned address is `Auth` (the slow backoff), a starting or stopping Home Assistant `Busy`, a rejected certificate `Unreachable` naming its cause, an unknown camera `Declined`, a redirect `Unsupported` |
 | `ws::conn` | Home Assistant's framing (`auth_required`, `auth`, `auth_ok`/`auth_invalid`, numbered commands, results, events, ping/pong, a coalesced batch), parsed bounded and tidied |
 | `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
 | `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
-| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances |
+| `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token source), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances; the ban-safe policy (a token refused three times for an address is not sent again until it changes) |
 | `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
-| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503; never in a server build |
+| `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503, a TLS certificate, the Supervisor's `/core/websocket` path and a close with code 1001; never in a server build |
 
-The API crate holds the file's text (`config/hass.rs`, fifteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token and CA
-files and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
+The API crate holds the file's text (`config/hass.rs`, sixteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token file (first check), the Supervisor's token from `SUPERVISOR_TOKEN` and the CA
+file and registers the factory. `crates/net/src/ws.rs` is the WebSocket client it stands on.
 
 ## Processes
 
@@ -2373,6 +2408,43 @@ suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
 behind a feature is F21D3.
 
+### The endpoints and the heap profile (F21D2, D152)
+
+`profiling:` (`crates/api/src/config/profiling.rs`) turns `/debug/pprof` on:
+`debug_routes.rs` holds the routes and the one-capture-at-a-time rule
+(`oxrtc_diag::start` is the process-wide flag; a second request is `429` with
+the running capture's remaining time as `Retry-After`), `debug_query.rs` the
+query (`seconds` bounded by `profiling.max_seconds`, pure, a fuzz target),
+`debug_heap.rs` the memory accounts. The routes have a credential of their own
+(`profiling.token`, or `username` and `password`: `Auth`, the API's own type,
+built from a different section) and are merged outside the API's
+authentication, on the API's listener or, with `profiling.listen`, on a
+listener of its own that serves nothing else (`profiler_router`,
+`apps/oxrtc/src/diag.rs`, the listeners' limits). `GET /api/v1/profile` is the
+extra route, behind the API's credential.
+
+The heap profile is not an allocator's: every bound the server keeps has an
+owner that reports the bytes it holds. The core reports a stream's cached group
+of pictures and the frames waiting in its readers' queues
+(`crates/core/src/accounts.rs`, counts read under locks the hot path takes for
+a moment: `Stream::memory`, `Hub::memory`), the output budget its bytes outside
+any queue (`MemoryBudget::queued_bytes`; its `held` counts the queues too, so
+the HLS windows are `held` minus the queues, never counted twice), the API the
+log ring and the stills cache, and the binary the process's resident memory
+(`ProcessProbe`: `/proc/self/status` on Linux, `sysinfo` elsewhere): what no
+account claims is `process;unattributed`, so the total is the number `top`
+shows. A reader's queue is counted per stream, not per reader (a channel
+knows its queues, not whose they are).
+
+The binary's subscriber (`apps/oxrtc/src/logging/mod.rs`, `build`) is
+`registry().with(module filter).with(console.with_filter(not_profiled))
+.with(log ring.with_filter(not_profiled)).with(oxrtc_diag::layer())`: the
+module filter is global and lets the profiler's target through (the profiler's
+own filter decides, per capture), and the two layers that read events keep the
+profiler's spans out of themselves, so a capture does not make the console and
+the log ring format a span nobody reads, and with no capture every per-layer
+filter answers "never".
+
 The span sites of F21D1 are the core's: `hub_publish` (a frame into a
 stream, `Channel::publish`) with `timeline_map` and `hub_fan_out` under it,
 `queue_push` under the fan-out (one per reader) with `queue_drop` (the frames
@@ -2389,7 +2461,7 @@ when it is created and recorded when it closes, so a future that lives for
 hours (a source driver's whole run) cannot carry one: the unit of the source
 driver loop is the frame it publishes. The sites in the protocol crates
 (RTSP packetize, WebRTC session poll, MP4 and HLS muxing, FFmpeg native audio)
-and the HTTP endpoints that expose a capture are F21D2.
+are not yet instrumented (one-line edits in crates other lanes own, made last).
 
 ## Concurrency
 
@@ -2498,7 +2570,7 @@ architecture (`scripts/smoke_image.py`) before it pushes it to
 a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 `serve`. `service.rs` (Windows only, the `windows-service` crate, no shell) is
 `oxrtc service install|uninstall|start|stop|run`: the control manager's calls,
-a log in a file (`logging/file.rs`: 10 MiB, one predecessor) since a service has no
+a log in a file (`logsink::file::FileSink`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
 

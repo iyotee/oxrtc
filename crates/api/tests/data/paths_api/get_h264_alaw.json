@@ -1,0 +1,46 @@
+{
+ "status": 200,
+ "response": {
+  "name": "h264_alaw",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:46.0150335+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:46.0150335+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:46.0150335+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "8a8db680-c894-4008-b14a-ad81d03ef677"
+  },
+  "tracks": [
+   "H264",
+   "G711"
+  ],
+  "tracks2": [
+   {
+    "codec": "H264",
+    "codecProps": {
+     "width": 640,
+     "height": 360,
+     "profile": "High",
+     "level": "4.1"
+    }
+   },
+   {
+    "codec": "G711",
+    "codecProps": {
+     "muLaw": false,
+     "sampleRate": 8000,
+     "channelCount": 1
+    }
+   }
+  ],
+  "readers": [],
+  "inboundBytes": 45665,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 45665,
+  "bytesSent": 0
+ }
+}

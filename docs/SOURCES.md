@@ -27,6 +27,7 @@ media path of each scheme is proven by the tests the table names.
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
 | `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar and the driver are built, the signalling of each dialect is not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
+| `hass:`, `hass://` | a Home Assistant camera by its live API (WebSocket, `wss://` verified, the Supervisor's proxy; the stream modes come with HASAPI3 to 5), see [below](#the-live-api-hasapi1-and-2-the-connection-tls-the-supervisor-the-token-the-stream-modes-come-with-hasapi3-to-5) | `crates/hass/tests/connect.rs`, `driver.rs` |
 
 A source's options follow it as `#key=value` fragments, go2rtc's notation
 (`rtsp://cam/stream#timeout=15`). A credential is written in the URL
@@ -41,7 +42,7 @@ A source's options follow it as `#key=value` fragments, go2rtc's notation
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: a ceiling, since a camera that has shown its cadence is restarted after four times its longest gap between two frames (at least 10 s) |
 | `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
 | `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
-| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp` (UDP unicast, D140: ports from `rtsp.client.udp_ports`, packets put back in order within `rtsp.client.udp_reorder_ms`, receiver reports sent, the loss and the repeats counted on the source in `/api/streams`). `multicast`, `auto` (MediaMTX's `automatic`) and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. `#any_port` (MediaMTX's `rtspAnyPort`, with `#transport=udp` only) takes the camera's datagrams from any port of its address, for cameras that omit `server_port` or send from another port than they announce. Any other value is refused naming the choices |
+| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp` (UDP unicast, D140: ports from `rtsp.client.udp_ports`, packets put back in order within `rtsp.client.udp_reorder_ms`, receiver reports sent, the loss and the repeats counted on the source in `/api/streams`). `auto` (D144: MediaMTX's `automatic`, UDP first and TCP when the camera answers 461 to UDP or sends nothing over it, a TCP session being opened beside a silent UDP one after `rtsp.client.udp_grace_ms`; the source remembers the fallback for a minute, doubling to an hour, and says it in `/api/streams` as `transport_fallback`; `#transport=udp` never falls back). `multicast` and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. `#any_port` (MediaMTX's `rtspAnyPort`, with `#transport=udp` or `auto`, where it applies to the UDP attempt) takes the camera's datagrams from any port of its address, for cameras that omit `server_port` or send from another port than they announce. Any other value is refused naming the choices |
 | `#backchannel=` | `0` | `0` (or `false`) is accepted and changes nothing: go2rtc files carry it for doorbells (Dahua, Amcrest) that choke on the request for their speaker, and oxrtc never makes it. `1` is refused naming the step that brings the camera's speaker (F12) |
 | `#fingerprint=sha256:<hex>` | none | `rtsps` only (D67): the one certificate the camera may present, named by the SHA-256 digest of its DER (what `openssl x509 -noout -fingerprint -sha256` prints, with or without `sha256:`, upper or lower case, with or without the colons). The chain and the name are not looked at, so a camera's self-signed certificate is pinned, and the handshake's signatures are checked (the pin names a certificate anyone can read; a camera whose key rustls will not verify, a 1024-bit RSA one, is still read with no option at all). Another certificate ends the connection before a request is sent, and `sources[].error` says the digest it sent. Refused beside `#verify` or `#insecure`, and on `rtsp`. MediaMTX's `sourceFingerprint` is the same pin; go2rtc has none |
 | `#media=video\|audio\|video,audio` | `video,audio` | the tracks of the camera this source takes (D67, go2rtc's option): `#media=audio` sets up the camera's sound and never asks for its picture, `#media=video` the reverse. A camera with none of the kind named is a source that fails with the reason (`no audio stream in a codec oxrtc carries (#media=audio)`). On a stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`; written beside a query it is refused |
@@ -317,7 +318,7 @@ the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet:
 scheme itself and the name resolution (HASIMP2), cameras written in YAML (HASIMP3),
 `homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
 
-### The live API (HASAPI1: the connection; the stream modes come with HASAPI3 to 5)
+### The live API (HASAPI1 and 2: the connection, TLS, the Supervisor, the token; the stream modes come with HASAPI3 to 5)
 
 A camera the files cannot serve is asked of Home Assistant itself, over its WebSocket API
 (`/api/websocket`, `ws://` or `wss://`), read from Home Assistant 2026.11.3's own source. The
@@ -328,13 +329,45 @@ spellings (every refusal names what is wrong and never quotes the token):
 | `hass:camera.front_door` | that entity of the instance `hass.url` names ([CONFIGURATION.md](CONFIGURATION.md)) |
 | `hass:Front door` | the camera of that friendly name (case ignored) in the live listing; two of one name are refused |
 | `hass://host[:port]?entity_id=camera.x&token=...` | go2rtc's remote spelling; the port is the scheme's own (80, or 443 with `#tls`) as go2rtc reads it |
-| `hass://supervisor?entity_id=camera.x` | go2rtc's add-on spelling; refused until the Supervisor step of N-HASS |
+| `hass://supervisor?entity_id=camera.x` | go2rtc's add-on spelling: the Supervisor's proxy, `ws://supervisor/core/websocket`, with the add-on's `SUPERVISOR_TOKEN`; refused when that variable (or `hass.token`) is not set |
 
 Options: `#tls` (`wss://`), `#insecure` (do not check the certificate), `#mode=auto|webrtc|hls|mjpeg|snapshot`,
 `#timeout=N` (the stall timeout, 1 to 3600 s), `#interval=MS` (the pause between snapshots, 100 to 60000),
 `#live` and `#static` (which side of the resolver; they exclude each other); other options are left for the
-source the camera resolves to. The token a `hass://` spec carries is sent only to that host; the stored
-`hass.token` is sent only to the host of `hass.url`, and never lent to another one.
+source the camera resolves to.
+
+**Where a token goes.** The token a `hass://` spec carries (`token=`) is sent only to that host. The stored one
+(`hass.token`, or the content of `hass.token_file`) is sent only to the host of `hass.url`: a `hass://` spec of
+the same host and port uses it (and over TLS where `hass.url` is `http`, never the reverse: the same host in clear
+would carry an `https` instance's token in clear), a spec of any other host with no `token=` is refused with "no
+token for this host". The Supervisor's token goes only to the Supervisor's address, which is `hass.supervisor_url`
+(`http://supervisor`) and nothing a source can say: no fragment moves it. Nothing prints a token: not the log, not
+`/api/streams`, not an error, not a `Debug` (go2rtc 1.9.15 lists the whole URL, token included, in `/api/streams`).
+
+**TLS.** `hass.url: https://...` or `#tls` on a `hass://` spec is `wss://`, with the certificate verified against
+the system's roots and the host named (SNI included); go2rtc has no TLS at all and sends the token in clear.
+`hass.ca_file` adds a private authority (Home Assistant's own self-signed `http: ssl_certificate` is the common
+case: point `hass.ca_file` at that certificate). `#insecure` on a source, or `hass.verify: false` for all of
+them, takes any certificate and warns at every connection. A refusal names its cause and never the token: "its
+issuer is not trusted (hass.ca_file trusts a private authority; ...)", "it has expired", "it is not valid for the
+host name used", "it is not valid yet".
+
+**The token.** `hass.token`, or `hass.token_file`: a plain file of at most 4096 bytes read at **each** connection,
+never cached, so a rotated Docker or Kubernetes secret is followed by the next connection and nothing waits for a
+restart (a file readable by group or others is warned about once, on Unix). `hass.supervisor: true` (or
+`SUPERVISOR_TOKEN` set with no `hass.url`) sends `hass:<camera>` through the Supervisor's proxy; that variable is
+what the Home Assistant add-on gets, and the add-on's own interface listener and ingress path are the add-on
+lane's, not this key's.
+
+**A refused token is sent three times, then never again** until the token changes (`hass.auth_attempts`).
+Home Assistant counts wrong logins per address and, with `http: ip_ban_enabled` set, bans the address after its own
+`login_attempts_threshold` of them, which also locks the operator's own browser out; this server cannot see that
+number, so the count is the operator's to set under it (1 where Home Assistant bans at the first wrong login). The
+third `auth_invalid` (or a 403 from the ban middleware) for an address and a token stops the dialing: the source keeps its slow authentication backoff
+(30 s doubling to 10 min) but each turn of it costs no connection, and a rotated `hass.token_file` or an edited
+spec is a new token and gets its own three. A connection that is refused or reset (a Home Assistant restart takes
+one to two minutes) is retried on the ordinary cadence; a close with code 1001, 1012 or 1013 and an HTTP 5XX or
+429 are `Busy`: Home Assistant is stopping or starting, and is asked again on the backoff.
 
 ```yaml
 streams:
@@ -344,9 +377,8 @@ streams:
 What a source does today: it takes one shared connection to its instance (every source of an instance
 leases the same one, opened with the first and closed 30 s after the last), logs in, resolves the camera
 and reads `camera/capabilities`; then it ends with the reason "no stream mode yet" (an `Unsupported`:
-asking again does not help) until the modes land. A wrong token is one attempt and then the slow
-authentication backoff, because Home Assistant bans an address after wrong logins. go2rtc opens a new
-WebSocket for each request and never times one out; the table is in [D128](DECISIONS.md).
+asking again does not help) until the modes land. go2rtc opens a new WebSocket for each request and never
+times one out; the tables are in [D128](DECISIONS.md) and [D145](DECISIONS.md).
 
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 

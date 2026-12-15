@@ -310,8 +310,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_query"
+path = "fuzz_targets/paths_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_query"
 path = "fuzz_targets/control_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pprof_query"
+path = "fuzz_targets/pprof_query.rs"
 test = false
 doc = false
 bench = false
@@ -340,6 +354,13 @@ bench = false
 [[bin]]
 name = "auth_credential"
 path = "fuzz_targets/auth_credential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwt_token"
+path = "fuzz_targets/jwt_token.rs"
 test = false
 doc = false
 bench = false

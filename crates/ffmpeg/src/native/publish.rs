@@ -13,18 +13,13 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bytes::Bytes;
-use oxrtc_audio::transcode::{Input, Output, OutputCodec, Packet, TranscodeError, Transcoder};
-use oxrtc_core::{Codec, Frame, ProducerSink, SourceError, TrackInfo};
+use oxrtc_audio::transcode::{Input, Output, Packet, TranscodeError, Transcoder};
+use oxrtc_core::{Frame, ProducerSink, SourceError, TrackInfo};
 use tokio::time::Instant;
 
 /// The output's track, as FFmpeg's RTSP muxer describes it.
 pub(crate) fn track_of(output: Output) -> TrackInfo {
-    let codec = match output.codec {
-        OutputCodec::Opus => Codec::Opus,
-        OutputCodec::Alaw => Codec::Pcma,
-        OutputCodec::Ulaw => Codec::Pcmu,
-        OutputCodec::L16 | OutputCodec::G722 => Codec::L16,
-    };
+    let codec = super::table::codec_of_output(output.codec);
     TrackInfo::audio(codec, output.clock_rate(), output.described_channels())
 }
 
