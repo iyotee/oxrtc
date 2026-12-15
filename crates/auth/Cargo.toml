@@ -25,6 +25,13 @@ base64 = "0.22"
 getrandom = "0.3"
 thiserror = "2"
 tokio = { version = "1.54", default-features = false, features = ["rt", "sync", "time", "macros"] }
+# JSON Web Tokens (F20X2): the signature and HMAC primitives are aws-lc-rs's,
+# the one crypto library rustls already puts in the graph (no new crate), and
+# the claims are read with serde_json through a reader that refuses a duplicate
+# key at any depth.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+serde = "1"
+serde_json = "1"
 
 [dev-dependencies]
 proptest.workspace = true

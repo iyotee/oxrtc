@@ -9512,6 +9512,120 @@ Changes if: MET2 shows a gap in an unrelated stream while the cell is replaced (
 or a use for lowering a limit that does cut what is held (an operator's "drain this stream", which would be its
 own route, not a side effect of a limit).
 
+## D150 - The configuration file is watched by polling: settle before reading, a hash before loading, and a vanished file is not a reload (F22RL2, 2026-12-15)
+
+F22 RL2: oxrtc reloads by itself when its configuration file changes. What the references do. go2rtc 1.9.15 reads its file
+once (its `POST /api/restart` replaces the process). MediaMTX 1.21.3 (`internal/confwatcher`, read; and the same writers run
+against `mediamtx.exe` with its log counted, 2026-12-15) uses fsnotify on the file's DIRECTORY, ignores events inside one
+second of the last signal, waits 10 ms ("allow the writer to complete its job") and reloads: a redirection, a rename over the
+file and a copy are one reload each, 0.03 s after the write; a `touch` is one reload; a delete then create is one reload
+0.33 s later; a writer of one byte every 10 ms made it read the HALF file and the process EXITED (code 0); a file gone 3 s and
+put back found it gone already. A bad save exits it too (D109).
+
+**Chosen.**
+
+- **Polling, no dependency.** Every `app.watch_poll_ms` (500, 100 to 60000) `reload::watch` takes, per file source and per
+  file of `$CREDENTIALS_DIRECTORY`, the length, the modification time, the file's identity (inode and device on Unix, the
+  creation time on Windows: std has no volume serial on stable) and its canonical path; two files with the same stamp are
+  the same file. `notify` is CC0 and `deny.toml` allows none; polling also keeps working where an event API loses events
+  (a Docker bind mount, a network file system, a Windows share mode, `fs.inotify.max_user_watches` on a small system). The
+  cost is two `stat`s per file per look (16 files at most) on a blocking thread, and a latency of one poll plus the settle
+  time (500 to 1000 ms by default), where fsnotify's is 30 ms: written down as the price.
+- **The settle window is stricter than MediaMTX's 10 ms.** A changed file is read only after `app.watch_settle_ms` (300,
+  0 to 10000) in which its stamp did not move again, so a half-written file is never parsed (the measured MediaMTX
+  failure). A writer that never stops is waited for 10 s and then read once as it is and reported as it is, rather than
+  never; the file's next change starts the wait again.
+- **A hash decides, not the stamp.** When a change is due the files are read (1 MiB each at most) and hashed; the same
+  bytes as the last load is no reload (a `touch`, an editor's save of the same text; MediaMTX reloads on both). A file put
+  back with the bytes it had is no reload either.
+- **A vanished file is NOT a change.** An editor deletes then writes; a deployment swaps a directory. The server keeps
+  what it has, says once `configuration file X is gone: keeping the running configuration`, and reloads when it is back
+  with different bytes. MediaMTX reloads nothing too while it is gone (it waits for a write event), but it has already
+  exited in the measured sequence.
+- **A reload is a reload.** The watcher asks the engine as `POST /api/reload` does (`trigger: "watch"`), so a bad file
+  changes nothing and is one report and one error line (the same bytes are not read again: the hash), the next good write
+  applies against the last good one, and `app.reload_min_interval_ms` bounds the rate (a burst is one reload). The log says
+  MediaMTX's words, `reloading configuration (file changed)`, before the reload's own line.
+- **A snapshot before the read.** Every reload takes the stamps and the hash BEFORE the engine reads, and the watcher adopts
+  them afterwards: a write that lands during the read is a change at the next look (at worst one reload that finds nothing
+  to do), and a reload by the API or SIGHUP is never repeated by the watcher.
+- **Live.** `WatchComponent` claims `app.watch`, `app.watch_poll_ms` and `app.watch_settle_ms`, so a reload moves them
+  (`tokio::sync::watch`) and they are never "pending restart"; `app.reload_min_interval_ms` stays read at start, like the route
+  it shares with. Default on, MediaMTX's own, which the plan chose (owner question 1: one line and one test flip it).
+- **Credentials.** The files directly inside `$CREDENTIALS_DIRECTORY` (64 at most) are stamped like the others, because a
+  `${}` may read one; the loader does not say which it read, so a change to an unread credential starts a reload that
+  reports nothing changed. Measured cost: none worth a hook into the loader.
+
+Same as MediaMTX on every writer it handles; better on four: a half-written file, a `touch`, a file that vanishes, a bad
+save. Worse on one, latency (hundreds of milliseconds against 30), by choice.
+
+Changes if: a platform's file system makes `stat` slow enough to show in the CPU of an idle server (then the operator widens
+`app.watch_poll_ms`), or an operator needs the 30 ms (a native event source behind the same `Tracker`).
+
+## D155 - JSON Web Tokens: what is verified, in which order, and where oxrtc is stricter than golang-jwt (F20X2, 2026-12-15)
+
+`crates/auth/src/jwt/` is the `jwt` method's verification half: a token goes in, an `Identity` (the user, the end, the
+permissions, the networks) or a refusal comes out. The key set arrives from the caller (a file now, a fetched JWKS in
+F20X3), the clock is a parameter (every expiry rule is tested without sleeping) and nothing opens a socket. What the
+references do, measured with `scripts/auth_jwt_golden_mtx.py` (MediaMTX 1.21.3 started on a JWKS the script serves,
+`authMethod: jwt`, the claim key `oxrtc_permissions`, issuer and audience set; the 43 tokens of
+`crates/auth/tests/fixtures/jwt/`, minted by PyJWT 2.14 with cryptography 50, sent as `Authorization: Bearer` to a stream
+that does not exist: 404 is "authenticated", 401 is "refused"): go2rtc 1.9.15 has no JWT. MediaMTX allows all 13 good
+tokens its JWKS can verify (RS/PS 256-512, ES 256-512, EdDSA; HS256/384/512 cannot be given to it through a JWKS: "key is
+of invalid type"), the string-shaped permissions claim, `aud` as an array, a token without `sub` or `exp`; refuses the
+expired, not-yet-valid, wrong-issuer and wrong-audience tokens, `alg: none`, an unsigned token, HS256 signed with the RSA
+public key, a DER ECDSA signature, a cut or flipped signature, an unknown kid, a signature by another key, a token whose
+permission names another path, a permission with an unknown action or an unknown field; and lets through four things
+oxrtc refuses.
+
+- **Order.** Size and shape (16 KiB, three base64url parts without padding, canonical), header (1 KiB once decoded, one
+  JSON object, no repeated key, `alg` a string, `crit` refused), the algorithm against the allow-list, the key family,
+  the `kid`, the signature, then the claims. The first failure ends it; no primitive runs for a token that cannot pass
+  the cheap checks, and a flood of garbage costs a split and a refusal.
+- **Algorithms.** RS256/384/512, PS256/384/512, ES256/384/512 (raw `r || s`: a DER signature is the wrong length and is
+  refused before any primitive), EdDSA, HS256/384/512, through aws-lc-rs (`signature` and `hmac`; a direct dependency of
+  `oxrtc-auth` with the features the workspace already builds it with: no new package, `prebuilt-nasm` so the crate builds
+  alone on Windows). `none` is not a value of the type, so no list can allow it. The default allow-list is RS256, PS256,
+  ES256, EdDSA: a shared secret is never allowed unless the configuration says HS and gives one.
+- **Keys.** Public keys from PEM (`PUBLIC KEY`, `RSA PUBLIC KEY`, `CERTIFICATE`: the key is taken, the dates and the
+  signature are not looked at; several blocks make several keys; a private key is refused by name), a JWK's numbers, or a
+  shared secret. RSA under 2048 or over 8192 bits and an even or 1 exponent, a coordinate of the wrong length, a shared
+  secret under 32 bytes: refused when the key is made. MediaMTX accepts a 1024-bit key (measured: the 1024-bit token
+  verifies).
+- **Algorithm confusion is a type, not a check.** A key is one of four families and has no way to become another; the
+  verifier hands a key only to algorithms of its family, so an HS256 token whose "secret" is the RSA public key's PEM
+  finds no HMAC key and is refused with no primitive run (a test counts the signatures checked). golang-jwt refuses it
+  too ("key is of invalid type"): same verdict, no dependence on the library's type switch.
+- **Claims.** `exp` ends the token at `exp + leeway` (golang-jwt's rule), `nbf` and `iat` in the future beyond the leeway
+  are refused (golang-jwt does not check `iat`), `iss` and `aud` (a string or an array) when configured, `sub` is the user
+  (`jwt` when absent or empty; control characters and over 256 bytes refused), `require_exp` refuses a token that never
+  ends. The permissions claim is the first present of `claim_key`s: an array of rules, or the text of one (a Keycloak
+  mapper's shape), each rule `{action, path, except, protocols}` with MediaMTX's `action` and `path` and oxrtc's `path`
+  as a list, `except` and `protocols`; `oxrtc_ips` binds the token to networks.
+- **Stricter than MediaMTX, each measured or pinned by a test.** (1) A repeated key in the header or the payload, at any
+  depth, is a refusal: MediaMTX keeps the last (`{"exp":1,"exp":4102444800}` is accepted, measured), so a proxy that
+  reads the first and the verifier that reads the last disagree about the same token. (2) `exp`, `nbf`, `iat`, `iss`, `sub`,
+  `aud` of the wrong JSON type are refused: MediaMTX lets `"exp":"4102444800"` through (measured; whether it ignores it
+  or reads it, a token meant to end must not depend on that). (3) A `crit` header is refused: MediaMTX accepts it
+  (measured), RFC 7515 4.1.11 says to refuse what is not understood. (4) A 1024-bit RSA key is refused where MediaMTX
+  verifies with it (measured). (5) A rule with a field nobody knows, an unknown action or protocol, an empty list, a
+  pattern over 256 bytes, over 64 rules: MediaMTX refuses the first two as well (measured: "could not JSON decode") and has
+  no bound on the rest. (6) A token over 16 KiB, a header over 1 KiB, a `kid` with control characters or over 256 bytes.
+  The verdict table is the `golden` test: 35 equal, 4 stricter (1-4 above), 4 not comparable (the three HS tokens, which
+  MediaMTX cannot be given, and the token whose permission names another path, which verifies and is refused at the
+  permission by both).
+- **A verified token is remembered by its SHA-256** until the sooner of its `exp` and `cache_ttl` (60 s default), at most
+  4096 of them, and forgotten when the key set is replaced (a revoked key stops vouching at once). A refused token is not
+  remembered. Measured on the corpus's test: 50 requests with one token cost one signature check.
+- **Not decided here.** What a user in a token may do on a path is the permission engine's (A3); `exclude` and the
+  chain are A5's; a JWKS and its rotation are X3's. This step ends at `Identity`.
+
+Same as MediaMTX on every verdict it can give (35 of 43), better on four, equal on the three it cannot be asked.
+
+Changes if: an identity server in the field emits `exp` as a string or a `crit` header (an option beside `require_exp`,
+off by default), or measuring shows the 4096-entry memory thrashes under a real flood of distinct valid tokens (then a
+sharded or LRU table).
+
 ## D151 - The key registry is the one source of the keys, and the JSON Schema is generated from it, superset of go2rtc's (F22KY1 part 1 and F22KY2, 2026-12-15)
 
 The keys the parser accepts were known in three places that could disagree: the parser's match arms, the page
@@ -9564,3 +9678,4 @@ Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX r
 `paths:` already does through `paths_value::parse_bool`) and the closest-key hint of the unknown-key warning are the
 rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
 between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
+

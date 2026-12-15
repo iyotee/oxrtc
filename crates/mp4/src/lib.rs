@@ -34,6 +34,7 @@
 
 mod aac;
 mod boxes;
+mod entries;
 mod error;
 mod flac;
 mod fragment;
@@ -45,6 +46,7 @@ mod timing;
 mod track;
 mod writer;
 
+pub use entries::carries;
 pub use error::Mp4Error;
 pub use track::{codec_string, picture_size, supported};
 pub use writer::{Fragment, Fragmenting, HevcEntry, Options, Span, Writer};

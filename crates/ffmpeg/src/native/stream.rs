@@ -2,10 +2,10 @@
 //! subscription, as FFmpeg read it through the RTSP relay (a recorder's
 //! queue: every frame lost is a hole in a recording).
 
-use oxrtc_audio::transcode::{Input, InputCodec};
+use oxrtc_audio::transcode::Input;
 use oxrtc_core::{
-    CancellationToken, Codec, ConsumerClass, ConsumerTag, Event, MediaKind, MediaWant, ProducerSink, SourceError,
-    SubEnd, SubscribeError, TrackInfo, Want,
+    CancellationToken, ConsumerClass, ConsumerTag, Event, MediaKind, MediaWant, ProducerSink, SourceError, SubEnd,
+    SubscribeError, TrackInfo, Want,
 };
 
 use super::publish::Publisher;
@@ -16,12 +16,8 @@ pub(crate) const CONSUMER_KIND: &str = "native_audio";
 
 /// What the transcode reads from `track`, or why it does not.
 pub(crate) fn input_of(track: &TrackInfo) -> Result<Input, String> {
-    let codec = match track.codec {
-        Codec::Pcma => InputCodec::Alaw,
-        Codec::Pcmu => InputCodec::Ulaw,
-        Codec::L16 => InputCodec::L16,
-        other => return Err(format!("the sound is {}", other.as_str())),
-    };
+    let codec =
+        super::table::input_codec(track.codec).ok_or_else(|| format!("the sound is {}", track.codec.as_str()))?;
     Ok(Input { codec, rate: track.clock_rate, channels: track.channels.max(1) })
 }
 
