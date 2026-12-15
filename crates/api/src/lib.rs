@@ -25,6 +25,7 @@ mod aac;
 mod auth;
 mod backend;
 mod base_path;
+mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
@@ -86,6 +87,7 @@ pub use auth::Auth;
 pub use backend::{
     AnswerError, Answered, HooksBackend, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
 };
+pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
 pub use debug_heap::ProcessProbe;
 pub use debug_routes::profiler_router;

@@ -198,8 +198,9 @@ refuse changes nothing, and the report says so (`ok: false`, `failed` names
 }
 ```
 
-`trigger` is `"api"` or `"signal"` (SIGHUP on Unix; the reload it starts is
-kept for `GET /api/reload` like any other). `applied` and `pending_restart`
+`trigger` is `"api"`, `"signal"` (SIGHUP on Unix) or `"watch"` (the file
+changed, `app.watch`); the reload it starts is kept for `GET /api/reload` like
+any other. `applied` and `pending_restart`
 are key paths, never a value: `pending_restart` is every key the file says
 differently from what the server started with and that nothing applies live.
 `failed` names the component (`streams`, `log`, or `load`), its keys and a

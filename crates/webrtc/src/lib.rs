@@ -22,6 +22,7 @@
 
 mod candidates;
 mod client;
+mod codecs;
 mod hevc;
 mod lateness;
 mod mic;
@@ -55,6 +56,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use client::WebRtcClient;
+pub use codecs::carries;
 pub use hevc::HevcPtl;
 pub use mic::{MicOutcome, MicState};
 pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};

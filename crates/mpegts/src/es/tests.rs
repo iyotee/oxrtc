@@ -1,3 +1,6 @@
+use bytes::Bytes;
+use oxrtc_core::{CodecParams, TrackInfo};
+
 use super::*;
 
 fn avcc(units: &[&[u8]]) -> Vec<u8> {
@@ -10,7 +13,7 @@ fn avcc(units: &[&[u8]]) -> Vec<u8> {
 }
 
 fn h264() -> Es {
-    Es::H264 { sets: vec![Bytes::from_static(&[0x67, 1, 2]), Bytes::from_static(&[0x68, 3])] }
+    Es::new(h264::H264 { sets: vec![Bytes::from_static(&[0x67, 1, 2]), Bytes::from_static(&[0x68, 3])] })
 }
 
 #[test]
@@ -39,9 +42,9 @@ fn a_frame_with_its_own_delimiter_and_sets_is_kept_as_it_is() {
 
 #[test]
 fn h265_gets_its_own_delimiter_and_three_sets() {
-    let es = Es::H265 {
+    let es = Es::new(h265::H265 {
         sets: vec![Bytes::from_static(&[0x40, 1]), Bytes::from_static(&[0x42, 1]), Bytes::from_static(&[0x44, 1])],
-    };
+    });
     let out = es.write(&avcc(&[&[0x26, 1, 0xAA]]), true).unwrap();
     assert_eq!(&out[..7], &[0, 0, 0, 1, 0x46, 0x01, 0x50]);
     assert_eq!(out.len(), 7 + 3 * 6 + 7);
@@ -64,8 +67,8 @@ fn aac_gets_adts_headers_ffmpeg_reads() {
     let he = TrackInfo::audio(Codec::Aac, 48_000, 2)
         .with_params(CodecParams::Aac { config: Bytes::from_static(&[0x2b, 0x11, 0x88, 0]) });
     // Profile 1 (AAC-LC core), rate index 6, two channels.
-    let Es::Aac(adts) = Es::of(&he).unwrap() else { panic!("not AAC") };
-    assert_eq!(adts.header(1).map(|h| (h[2], h[3] >> 6)), Some((0x58, 2)));
+    let he_out = Es::of(&he).unwrap().write(&[1], true).unwrap();
+    assert_eq!((he_out[2], he_out[3] >> 6), (0x58, 2));
     // An explicit rate, no layout, no config: refused.
     for config in [&[0x17, 0x80, 0x5d, 0xc0, 0x10][..], &[0x11, 0x80]] {
         let t = TrackInfo::audio(Codec::Aac, 48_000, 2)
@@ -93,5 +96,16 @@ fn what_mpeg_ts_does_not_carry_is_refused() {
         [TrackInfo::audio(Codec::Pcma, 8000, 1), TrackInfo::audio(Codec::L16, 16_000, 1), TrackInfo::video(Codec::Jpeg)]
     {
         assert!(Es::of(&track).is_err(), "{track:?}");
+    }
+}
+
+#[test]
+fn every_codec_is_carried_or_listed_with_a_reason() {
+    oxrtc_core::carry::assert_every_codec_listed("oxrtc-mpegts", carries);
+    for (codec, _) in UNSUPPORTED {
+        assert!(FAMILIES.iter().all(|f| !f.codecs.contains(codec)), "{codec:?} is in both tables");
+    }
+    for codec in Codec::ALL {
+        assert!(FAMILIES.iter().filter(|f| f.codecs.contains(&codec)).count() <= 1, "{codec:?} has two families");
     }
 }

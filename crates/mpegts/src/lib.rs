@@ -47,6 +47,7 @@ mod writer;
 pub use continuity::rewound;
 pub use demux::Demuxer;
 pub use error::TsError;
+pub use es::carries;
 pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
 pub use program::{ProgramInfo, StreamInfo, StreamKind};
 pub use writer::{Writer, supported};
