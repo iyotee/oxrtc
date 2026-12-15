@@ -24,6 +24,7 @@ pub mod authz;
 pub mod backoff;
 pub mod bits;
 pub mod cadence;
+pub mod carry;
 mod channel;
 pub mod codec_params;
 mod codec_params_check;
@@ -90,6 +91,7 @@ pub mod token_store;
 pub mod want;
 
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
+pub use carry::Carry;
 pub use channel::ProducerSink;
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
