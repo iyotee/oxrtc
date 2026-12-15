@@ -1,0 +1,41 @@
+{
+ "status": 200,
+ "response": {
+  "name": "mjpeg_l16",
+  "confName": "all_others",
+  "ready": true,
+  "readyTime": "2026-12-15T01:35:46.0363972+01:00",
+  "available": true,
+  "availableTime": "2026-12-15T01:35:46.0363972+01:00",
+  "online": true,
+  "onlineTime": "2026-12-15T01:35:46.0363972+01:00",
+  "source": {
+   "type": "rtspSession",
+   "id": "637a4251-aeba-415a-b945-a09e86db8a79"
+  },
+  "tracks": [
+   "M-JPEG",
+   "LPCM"
+  ],
+  "tracks2": [
+   {
+    "codec": "M-JPEG",
+    "codecProps": null
+   },
+   {
+    "codec": "LPCM",
+    "codecProps": {
+     "bitDepth": 16,
+     "sampleRate": 44100,
+     "channelCount": 2
+    }
+   }
+  ],
+  "readers": [],
+  "inboundBytes": 502876,
+  "outboundBytes": 0,
+  "inboundFramesInError": 0,
+  "bytesReceived": 502876,
+  "bytesSent": 0
+ }
+}
