@@ -24,6 +24,10 @@ tokio = { version = "1.54", default-features = false, features = ["time", "net",
 # sends"). socket2 is already in the graph through oxrtc-net and oxrtc-webrtc;
 # no crate is added.
 socket2 = { version = "0.6", features = ["all"] }
+# The subnet prefix of each local address (the spoofing guard and the choice of
+# the address to advertise): oxrtc-net's host table carries no prefix. Already
+# in the graph through oxrtc-net; no crate is added.
+if-addrs = { version = "0.15", features = ["link-local"] }
 fastrand.workspace = true
 tracing.workspace = true
 thiserror.workspace = true

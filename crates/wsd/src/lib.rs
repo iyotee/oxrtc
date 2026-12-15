@@ -28,14 +28,22 @@
 //! that (already in the graph through `oxrtc-net` and `oxrtc-webrtc`).
 #![forbid(unsafe_code)]
 
+pub mod announce;
 pub mod collector;
+pub mod counters;
+pub mod device;
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+pub mod limiter;
+pub mod matching;
 pub mod message;
 pub mod probe;
+pub mod request;
+pub mod responder;
 pub mod socket;
+pub mod subnets;
 #[cfg(test)]
 mod test_support;
 
