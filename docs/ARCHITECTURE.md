@@ -2544,6 +2544,33 @@ which the first keyframe completes: `Entry::in_band`); the NAL length size of ea
 (`Entry::length_size`) for the rewrite to the core's 4-byte prefixes; a track with `protection` needs
 HSFM6 before its samples mean anything. D142 says what is read, ignored and refused.
 
+## HLS playlists (`crates/hls-playlist`, N-HLS-SRC HSPL1 and HSPL2, D160)
+
+`crates/hls-playlist` (`oxrtc-hls-playlist`) is the playlist layer of HLS **as a source**: the bytes of a
+playlist in, plain data out, no I/O, no clock, no task. The engine (HSEN3, `crates/http-client`) fetches,
+this crate reads and answers. It depends on `oxrtc-core` (the `Codec` of the support table) and `thiserror`.
+
+| File | Holds |
+|---|---|
+| `parse.rs` | `parse` / `parse_in`: what a body is (media, multivariant, HTML, binary, an IPTV channel list), the framing quirks (BOM, CR LF, a lone CR, no final line break); the refusal reasons are fixed texts that quote nothing |
+| `media_parse.rs`, `media.rs` | the media playlist: segments with their map, keys (one per key format, in force until replaced), byte ranges (an omitted offset follows the previous range of the same resource), discontinuity, program date, gap, bitrate; date ranges with every attribute; vendor markers (`EXT-X-TWITCH-PREFETCH`, `EXT-X-CUE-OUT/IN`, `EXT-OATCLS-SCTE35`) listed with the segment they stood before; `Quirks` counts what was tolerated |
+| `master_parse.rs`, `master.rs` | the multivariant playlist: variants, renditions, keyframe variants, session data and keys, content steering; `Master::single` makes the one-variant master of a media playlist given where a master was expected |
+| `attr.rs`, `text.rs`, `time.rs` | the one attribute-list parser (quoted strings with commas, hex, decimal, `WxH`), line splitting, decimal seconds as microseconds, ISO 8601 dates |
+| `define.rs` | `EXT-X-DEFINE` (`NAME`/`VALUE`, `IMPORT`, `QUERYPARAM`) substituted in both kinds; `Context` carries what a media playlist imports from its master and its own URL's query |
+| `codecs.rs` | `CODECS` read into families, and `codec_support`: the one table of what an HLS source carries |
+| `select.rs` | `select`: the variant, the demuxed audio rendition, the redundant-stream backups and the failover list; `Overrides::from_options` reads `#variant`, `#bandwidth`, `#resolution`, `#audio`, `#video` |
+| `write.rs` | `to_text` of both kinds: the canonical text, which reads back equal (the fuzz harness holds that) |
+| `limits.rs` | every bound, as constants and as `Limits` |
+| `fuzzing.rs` | the `hls_playlist` fuzz harness (feature `fuzzing` and tests only) |
+
+The contract HSPL3, HSPL4 and the engine build on: a `Playlist` is `Media` or `Master`; a `Segment` carries the
+`EXT-X-MAP` and the `EXT-X-KEY`s in force at it (shared, not copied), its byte range with the offset resolved
+and its duration in whole microseconds; `Media::sequence_of` gives the media sequence number a default IV
+needs; URIs are kept as written (HSPL4 resolves and redacts them); `Quirks` is what the engine may log once.
+Limits: 8 MiB a body, 100 000 segments, 16 KiB a line, 64 attributes a tag, 1000 date ranges, 1000 variants
+and 1000 renditions, 256 variables, 64 KiB a line once variables are expanded and 32 MiB of expansion in all.
+D160 says what is read, tolerated and refused, and how a variant is chosen.
+
 ## The HTTP client of an HLS source (`crates/http-client`, N-HLS-SRC HSEN1)
 
 `fetch.rs` reads a webcam: one URL, one request after another. A source that reads many URLs (an HLS

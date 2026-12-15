@@ -9862,3 +9862,46 @@ Not done: the YAML 1.1 words (`yes`, `no`, `on`, `off`) in a boolean (MediaMTX r
 rest of F22KY1; the schema's `Bool` gains the words when the parser reads them. The schema does not hold a rule
 between two keys or a `${NAME}` value (an editor sees text). `log.<module>` names are not an enum.
 
+## D160 - The playlist layer of an HLS source: what is read, tolerated and refused, and which variant is chosen (HSPL1 and HSPL2, 2026-12-15)
+
+`crates/hls-playlist` reads the playlists of an HLS **source**. Two behaviours are decisions, the rest follows
+RFC 8216 and what encoders write.
+
+**Tolerated, each flagged in `Quirks` and tested:** a byte order mark; CR LF and a lone CR; blank lines,
+comments and padding on any line; `#EXTM3U` preceded by whitespace; a last line with no line break; no
+`EXT-X-VERSION`, `EXT-X-TARGETDURATION` or `EXT-X-MEDIA-SEQUENCE` (0); `EXTINF` of 0, negative (read as 0), an
+integer, `.5`, without the comma or with a title that has commas; an `EXTINF` above the target duration (flagged
+per segment, and counted again above 1.5 times); `EXT-X-BYTERANGE` before or after `EXTINF` (FFmpeg writes it
+after); an omitted offset (after the previous range of the same resource, else 0 and counted); URIs with
+spaces, `#` and non-ASCII; a URI line with no `EXTINF` (ignored); an unreadable program date (ignored); an
+`EXT-X-STREAM-INF` whose URI never comes (dropped, counted); unknown tags (RFC 8216 4.1).
+
+**Refused, with a reason that quotes nothing:** a body over 8 MiB; an HTML or XML page; binary data; a first
+line other than `#EXTM3U`; text that is not UTF-8; an IPTV channel list (`EXTINF` with `tvg-*` or `group-title`);
+segments and variants in one file; a quoted attribute never closed; a key with an IV over 16 bytes or not hex; a
+map without a URI; a variable defined twice, with an invalid name or never defined; expansion past 64 KiB a
+line or 32 MiB in all; every count limit of `limits.rs`. go2rtc 1.9.15 reads the body with `io.ReadAll`, no bound
+and no check that it is a playlist (`refs/go2rtc/pkg/hls/reader.go:103`).
+
+**Which variant (HSPL2).** go2rtc takes the first `EXT-X-STREAM-INF` by regular expression, whatever it is, and
+ignores `EXT-X-MEDIA`, so a stream whose sound is a rendition is silent (`reader.go:31-41`, read in the source).
+MediaMTX 1.21.3 (measured: a master listing a 80x60 variant before a 160x120 one, read through MediaMTX's HLS
+source and `ffprobe` on its RTSP output) reads the higher one, 160x120 H.264 with its AAC track; given a master
+whose 80x60 variant has `BANDWIDTH=900000,AVERAGE-BANDWIDTH=100000` against 523391 and 498325 for the 160x120,
+it reads the 80x60: it ranks by **`BANDWIDTH`**, the peak. oxrtc's default: among the variants whose pictures and
+sounds `codec_support` carries (a variant without `CODECS` is kept and probed at run time), a picture before sound
+only, then the highest **`AVERAGE-BANDWIDTH`** (else `BANDWIDTH`), the first listed on a tie. It agrees with
+MediaMTX wherever peak and average rank the variants alike, and where they do not it follows the average: the peak
+of a variable-rate encode says how large a burst can be, not how good the picture is. A variant that carries the
+picture but not all the sound (H.264 with AC-3) is chosen only when no variant carries everything, and one that
+carries only some sound only after that; MediaMTX skips the track it cannot carry and plays the rest, and so do we,
+but a variant that loses nothing wins. When nothing is carried the reason is MediaMTX's wording, "the stream doesn't
+contain any supported codec". The demuxed audio rendition of the variant's group is chosen as RFC 8216 says
+(`DEFAULT`, then `AUTOSELECT`, then the first listed; go2rtc reads none). `#variant`, `#bandwidth`, `#resolution`,
+`#audio` and `#video` override it; the same stream listed at several URIs (RFC 8216 6.3.4) is the chosen variant's
+backup list, and the other streams are an ordered failover list for the engine (HSEN6).
+
+**The support table** (`codec_support`) says H.264, H.265 (`hvc1`, `hev1`, and Dolby Vision `dvh1`/`dvhe` on its
+HEVC base layer), AAC-LC, HE-AAC and HE-AACv2, Opus and FLAC are carried, and AV1, VP9, VP8, MP3, AC-3, E-AC-3,
+other AAC object types and subtitles are not, until the codec lane (F30) flips each entry; `crates/hls-media`'s table
+(`unsupported.rs`) says the same of the segments, and the two are one place to edit per family.
