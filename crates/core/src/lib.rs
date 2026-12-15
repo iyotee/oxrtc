@@ -20,14 +20,20 @@
 #![forbid(unsafe_code)]
 
 pub mod aac;
+pub mod authz;
 pub mod backoff;
 pub mod bits;
 pub mod cadence;
 mod channel;
+pub mod codec_params;
+mod codec_params_check;
 pub mod derived;
 pub mod driver;
 pub mod error;
+pub mod eviction;
 pub mod frame;
+pub mod gap;
+pub mod gate;
 pub mod h264_transcode;
 pub mod h265;
 pub mod h265_fallback;
@@ -35,23 +41,43 @@ pub mod h265_receiver;
 pub mod host_memory;
 pub mod hub;
 pub mod info;
+pub mod ingest;
+pub mod ingest_lease;
+pub mod ingest_names;
+pub mod ingest_types;
 pub mod jpeg;
+mod keyframe_lateness;
 pub mod limits;
 pub mod local;
 pub mod media;
 pub mod memory;
+pub mod paths;
+pub mod peer;
+#[cfg(any(test, feature = "testing"))]
+pub mod peer_testing;
 pub mod per_ip;
 pub mod picture_rate;
+/// The `prof_span!` macro the profiler reads (F21D1): see [`prof`].
+pub mod prof;
+pub mod publisher;
+pub mod push;
+mod push_registry;
+mod push_task;
 pub mod queue;
 pub mod refusals;
 mod retry;
 mod route;
+pub mod secret_values;
+pub mod secrets;
 mod select;
+pub mod silent;
 mod slot;
 pub mod spec;
+pub mod spec_options;
 pub mod stream;
 pub mod subscription;
 pub mod talk;
+mod talk_convert;
 mod talk_handle;
 pub mod talk_line;
 mod talk_open;
@@ -60,21 +86,44 @@ mod talk_task;
 #[cfg(any(test, feature = "testing"))]
 pub mod talk_testing;
 pub mod timeline;
+pub mod token_store;
 pub mod want;
 
+pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use channel::ProducerSink;
 pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
+pub use eviction::Unheard;
 pub use frame::Frame;
+pub use gap::{
+    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapRun, GapText, NoGapMaker, Shape,
+};
+pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
-pub use info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
+pub use info::{ConsumerSnapshot, SourceDetail, SourceSnapshot, SourceState, StreamSnapshot, UdpDetail};
+pub use ingest::{Ingest, IngestBuilder};
+pub use ingest_lease::{CloseReason, PublishLease};
+pub use ingest_names::{
+    ByName, NameRefusal, PathResolver, PublishPolicy, RESERVED_PREFIX, Resolved, validate_publish_name,
+};
+pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
 pub use limits::Limits;
-pub use media::{Codec, CodecParams, MediaKind, TrackInfo};
+pub use media::{ClockRule, Codec, CodecParams, G726Packing, MediaKind, ParamsError, Subsampling, TrackInfo};
+pub use peer::{
+    AddressFilters, DEFAULT_MAX_PULL_SESSIONS, DataChannelMessage, IcePolicy, IceServer, LocalCandidate,
+    LocalCandidates, MAX_CANDIDATES_PER_MESSAGE, MAX_CANDIDATES_PER_SESSION, MAX_SDP_BYTES, PeerConfig, PeerConnector,
+    PeerDataChannel, PeerDirection, PeerError, PeerMedia, PeerSession, PeerStats, PeerTimeouts,
+};
 pub use per_ip::{PerIpLimit, PerIpPermit};
+pub use publisher::{PublisherDriver, PublisherId, PublisherSnapshot};
+pub use push::{PushDriver, PushError, PushLimits, PushOrigin, PushRefusal, PushSession, PushSnapshot, PushState};
 pub use queue::{ConsumerClass, QUEUE_QUERY_KEY, QueueBudget};
 pub use refusals::Refusals;
+pub use secrets::{scrub, secrets_of};
 pub use select::{MAX_ALIAS_DEPTH, MAX_ALIAS_VISITS, MAX_CANDIDATES};
+pub use silent::{SilentEntry, SilentLedger};
 pub use spec::SourceSpec;
+pub use spec_options::{Fingerprint, MediaFilter, SourceHeader};
 pub use stream::{ConsumerTag, Preload, START_QUERY_KEY, Start, Stream};
 pub use subscription::{Event, Subscription};
 pub use talk::{
@@ -84,5 +133,6 @@ pub use talk::{
 pub use talk_handle::{TalkHandle, TalkStats};
 pub use talk_line::{LineStats, TalkLine, TalkReceiver};
 pub use talk_open::{TalkProbe, TalkSource};
+pub use token_store::{MemoryTokenStore, TokenStore, TokenStoreError};
 pub use tokio_util::sync::CancellationToken;
 pub use want::{MediaWant, PREFERENCE, Want};

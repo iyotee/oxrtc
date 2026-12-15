@@ -126,9 +126,10 @@ async fn it_counts_with_the_offers_of_its_socket() {
     client.send(json!({"type": "mp4"})).await;
     assert_eq!(client.json().await["type"], "mse");
     client.binary().await;
-    // The stream is replaced after the answer: its readers end, the player
-    // is told and the socket closed, so that it starts again.
-    hub.upsert("cam", &["fake:few"]).unwrap();
+    // The stream is removed after the answer: its readers end, the player
+    // is told and the socket closed, so that it starts again. (Its sources
+    // changed, it would go on: D67.)
+    assert!(hub.remove("cam"));
     let mut told = None;
     loop {
         match client.item(Duration::from_secs(5)).await {
@@ -141,6 +142,7 @@ async fn it_counts_with_the_offers_of_its_socket() {
         }
     }
     assert!(error_of(&told.unwrap()).starts_with("mp4: streams:"));
+    hub.upsert("cam", &["fake:cam"]).unwrap();
     let mut client = open_ok(server.addr, "?src=cam").await;
     client.send(json!({"type": "mp4"})).await;
     assert_eq!(client.json().await["type"], "mse");

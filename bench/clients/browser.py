@@ -9,6 +9,7 @@ last getStats() counters.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -36,6 +37,9 @@ class Viewer:
     # Reconnect as openIVR's live view does (whep_probe.mjs, RECONNECT): for a
     # server that closes its viewers' sessions when the source drops.
     reconnect: bool = False
+    # Each presented picture is also read as `camera`, `slate` or `other` (framecode.classify_rgba): scenarios
+    # with `always:` (F24B1).
+    classify: bool = False
 
     def job(self) -> dict:
         return {
@@ -43,7 +47,7 @@ class Viewer:
             "referenceWidth": self.reference_width, "decode": self.decode,
             "cycles": self.cycles, "holdAfterFirstFrameMs": self.hold_after_first_frame_ms,
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
-            "reconnect": self.reconnect,
+            "reconnect": self.reconnect, "classify": self.classify,
         }
 
 
@@ -66,6 +70,9 @@ def cycle_delays(cycles: int, spread_ms: int) -> list[int]:
     return [int(((i * GOLDEN) % 1.0) * spread_ms) for i in range(cycles)]
 
 
+MAX_STATS_TICKS_ENV = "OXRTC_BENCH_MAX_STATS_TICKS"
+
+
 class BrowserProbe:
     """One headless browser holding every WebRTC viewer of a run."""
 
@@ -82,6 +89,10 @@ class BrowserProbe:
         if tile_width:
             # Each viewer a tile of that width at 16:9 on a 1920x1080 page (RC5).
             self.job["tileWidth"] = int(tile_width)
+        if os.environ.get(MAX_STATS_TICKS_ENV):
+            # The readings of getStats() kept per viewer before they are thinned (clients/ticks.js): a test of the
+            # thinning on a short run; an acceptance run leaves it unset (3600, an hour at one reading a second).
+            self.job["maxStatsTicks"] = int(os.environ[MAX_STATS_TICKS_ENV])
         self.child: Child | None = None
 
     @staticmethod

@@ -1,0 +1,56 @@
+{
+  "id": "pub-override-default",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1"
+  ],
+  "note": "A second publisher replaces the first by default (overridePublisher).",
+  "file": "paths:\n  ~^live/(.+)$: {}\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "publish",
+      "id": "p1",
+      "name": "live/x",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    },
+    {
+      "do": "publish",
+      "id": "p2",
+      "name": "live/x",
+      "steps": {
+        "announce": 200,
+        "setup": 200,
+        "record": 200
+      }
+    },
+    {
+      "do": "alive",
+      "alive": {
+        "p1": false,
+        "p2": true
+      }
+    },
+    {
+      "do": "paths",
+      "paths": [
+        {
+          "name": "live/x",
+          "conf_name": "~^live/(.+)$",
+          "ready": true,
+          "online": true,
+          "source": "rtspSession",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

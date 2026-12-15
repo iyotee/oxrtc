@@ -335,3 +335,67 @@ async fn a_source_no_one_wants_any_more_is_not_retried_through_the_idle_grace() 
     // backoff_max is 1 s here: about 30 more runs before, through the grace.
     assert!(camera.runs() <= runs + 1, "{} runs after the last consumer left, {runs} before", camera.runs());
 }
+
+/// An `ffmpeg:` transcode that does not say its codecs (`#audio=copy`, as
+/// Home Assistant writes a mirrored camera) and is still probing its camera
+/// at the probe deadline.
+fn slow_transcode() -> Script {
+    Script {
+        transcodes: true,
+        start_delay: limits().probe_timeout + Duration::from_secs(3),
+        start_timeout: Some(Duration::from_secs(20)),
+        ..Script::video(Codec::H264, Script::gop(250))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transcode_still_starting_at_the_probe_deadline_is_waited_for() {
+    // Home Assistant's mirrored camera, 2026-12-06: FFmpeg took more than 8 s
+    // to publish and frame.jpeg answered "no source offers the wanted codecs"
+    // where go2rtc 1.9.15 waited for it.
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("mirror", slow_transcode());
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("generic_1", &["fake:mirror"]).unwrap();
+    let started = Instant::now();
+    let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
+    let tracks = first_tracks(&mut sub).await;
+    assert_eq!(tracks.len(), 1, "{tracks:?}");
+    assert!(started.elapsed() >= Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transcode_still_starting_gives_its_picture_and_its_sound() {
+    let factory = Arc::new(FakeFactory::default());
+    let tracks = vec![TrackInfo::video(Codec::H264), TrackInfo::audio(Codec::Pcma, 8_000, 1)];
+    factory.add("mirror", Script { tracks, ..slow_transcode() });
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("generic_1", &["fake:mirror"]).unwrap();
+    let mut sub = stream.subscribe(&Want::all(), tag()).await.unwrap();
+    let tracks = first_tracks(&mut sub).await;
+    assert_eq!(tracks.iter().map(|t| t.kind).collect::<Vec<_>>(), [MediaKind::Video, MediaKind::Audio]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_that_has_said_nothing_by_the_probe_deadline_is_not_waited_for() {
+    let factory = Arc::new(FakeFactory::default());
+    factory.add("camera", Script { transcodes: false, ..slow_transcode() });
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("camera_1", &["fake:camera"]).unwrap();
+    let started = Instant::now();
+    assert!(stream.subscribe(&Want::all(), tag()).await.is_err());
+    assert!(started.elapsed() <= limits().probe_timeout + Duration::from_millis(150), "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transcode_whose_attempt_failed_is_not_waited_for() {
+    let factory = Arc::new(FakeFactory::default());
+    let broken = Script { fail_first: usize::MAX, start_delay: Duration::ZERO, ..slow_transcode() };
+    factory.add("broken", broken);
+    let hub = hub_with(factory, limits());
+    let stream = hub.upsert("generic_2", &["fake:broken"]).unwrap();
+    let started = Instant::now();
+    assert!(stream.subscribe(&Want::all(), tag()).await.is_err());
+    assert!(started.elapsed() <= limits().probe_timeout + Duration::from_millis(150), "{:?}", started.elapsed());
+}

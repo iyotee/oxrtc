@@ -60,3 +60,19 @@ fn a_thread_count_out_of_range_is_refused() {
     let args = args_of("ffmpeg:camera_1#video=h264#threads=64", &[]);
     assert_eq!(threads(&args), [("-threads:v".to_owned(), "64".to_owned())]);
 }
+
+#[test]
+fn a_picture_encoded_from_a_stream_by_name_says_whose_it_remakes() {
+    // openIVR's live transcode: the camera's late keyframes are read from
+    // the stream it encodes (W8).
+    let remakes = |spec: &str| {
+        let map = BTreeMap::new();
+        let plan = plan(&SourceSpec::parse(spec).unwrap(), &Templates::new(&map), RELAY, "camera_1").unwrap();
+        plan.remakes().map(str::to_owned)
+    };
+    assert_eq!(remakes("ffmpeg:camera_1_src#video=h264").as_deref(), Some("camera_1_src"));
+    assert_eq!(remakes("ffmpeg:camera_1#video=h265#audio=opus").as_deref(), Some("camera_1"));
+    assert_eq!(remakes("ffmpeg:camera_1#audio=opus"), None, "sound alone");
+    assert_eq!(remakes("ffmpeg:camera_1#video=copy"), None, "a copy keeps the camera's own keyframes");
+    assert_eq!(remakes("ffmpeg:rtsp://192.168.1.9/stream#video=h264"), None, "not a stream of this server");
+}

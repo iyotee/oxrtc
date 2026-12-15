@@ -77,12 +77,18 @@ pub enum SpecError {
     /// The driver refused the source.
     #[error("invalid source: {0}")]
     Invalid(String),
+    /// A well-formed option the driver does not do yet (`#transport=udp`
+    /// before the UDP client exists): said with what it is and where it lands,
+    /// so a file that names it fails loudly, never plays on something else.
+    #[error("unsupported source option: {0}")]
+    Unsupported(String),
 }
 
 /// Why a stream could not be created or replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum HubError {
-    /// Stream names are 1 to 128 characters of `A-Z a-z 0-9 _ . -`.
+    /// Not a [`crate::paths::StreamName`]: 1 to 256 bytes, no control character, `?`, `#`
+    /// or `\`, no slash at either end, no `.` or `..` segment, nothing under `_publish`.
     #[error("invalid stream name")]
     BadName,
     /// [`crate::Limits::max_streams`] reached.

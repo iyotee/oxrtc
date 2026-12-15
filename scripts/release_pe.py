@@ -6,7 +6,7 @@ release_local.py refuses a binary that needs the Visual C++ runtime
 (`api-ms-win-crt-*.dll`, `ucrtbase.dll`): a fresh Windows does not have the
 first, and the archive is unzipped and run, not installed. The binary is built
 with the C runtime linked in (`+crt-static`) instead. Only PE32+ is read: the
-one Windows target is x86-64.
+Windows targets are read as PE32+ (x86-64 and ARM64) or PE32 (x86).
 """
 
 from __future__ import annotations
@@ -16,8 +16,11 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+IMAGE_FILE_MACHINE_I386 = 0x14C
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
+IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 
+_PE32 = 0x10B
 _PE32_PLUS = 0x20B
 _IMPORT_DIRECTORY = 1
 _DELAY_IMPORT_DIRECTORY = 13
@@ -59,14 +62,17 @@ def parse(data: bytes) -> PeInfo:
     machine, sections_count, _time, _symbols, _count, optional_size, _flags = _unpack("<HHIIIHH", data, pe + 4)
     optional = pe + 24
     (magic,) = _unpack("<H", data, optional)
-    if magic != _PE32_PLUS:
-        raise PeError(f"not PE32+ (magic {magic:#x})")
-    (directories_count,) = _unpack("<I", data, optional + 108)
+    if magic not in (_PE32, _PE32_PLUS):
+        raise PeError(f"neither PE32 nor PE32+ (magic {magic:#x})")
+    # The optional header is 16 bytes shorter in PE32 (a 4-byte image base and
+    # no 4-byte BaseOfData): the directory count and the directories move up.
+    count_at, table_at = (optional + 108, optional + 112) if magic == _PE32_PLUS else (optional + 92, optional + 96)
+    (directories_count,) = _unpack("<I", data, count_at)
 
     def directory(index: int) -> tuple[int, int]:
         if index >= directories_count:
             return (0, 0)
-        return _unpack("<II", data, optional + 112 + index * 8)
+        return _unpack("<II", data, table_at + index * 8)
 
     sections = []
     table = optional + optional_size

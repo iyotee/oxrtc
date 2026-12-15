@@ -25,10 +25,11 @@ import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { playwrightFrom } from './playwright_from.mjs'
 import { serve } from './page_server.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const from = process.env.OXRTC_PLAYWRIGHT_FROM || join(here, '..', '..', '..', 'openIVR', 'frontend', 'package.json')
+const from = playwrightFrom(here)
 const require = createRequire(from)
 const pw = require('playwright')
 const [jobPath, outPath] = process.argv.slice(2)
@@ -67,10 +68,13 @@ const sampler = () => {
     const end = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : null
     return { code: benchFrameCode.decodeRgba(x.getImageData(0, 0, b.width, b.height).data, b.width, v.videoWidth, ref),
       now: Date.now(), t: v.currentTime, w: v.videoWidth, h: v.videoHeight, frames: q.totalVideoFrames,
-      dropped: q.droppedVideoFrames, audio: v.webkitAudioDecodedByteCount || 0, end }
+      dropped: q.droppedVideoFrames, audio: v.webkitAudioDecodedByteCount || 0, end,
+      // Firefox counts no decoded sound bytes: whether the element has a sound track is what it says instead.
+      sound_track: v.mozHasAudio === undefined ? null : v.mozHasAudio }
   }
 }
 
+let realUa = null
 const period = (spec) => 4096 * spec.frame_ms
 const wrap = (d, p) => { let x = ((d % p) + p) % p; if (x > p / 2) x -= p; return x }
 const pct = (a, q) => a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(q * (a.length - 1)))]) : null
@@ -78,7 +82,10 @@ const pct = (a, q) => a.length ? Math.round(a[Math.min(a.length - 1, Math.floor(
 async function play(browser, spec) {
   const server = await serve(spec, { lib, www: spec.kind === 'player' ? www : null, pages: { '/__probe__.html': PAGE } })
   const origin = 'http://127.0.0.1:' + server.address().port
-  const ctx = await browser.newContext()
+  // A headless Chromium names itself "HeadlessChrome/n", which go2rtc's Safari test (" Safari/" without " Chrome/")
+  // takes for Safari and answers stream.mp4 with a redirect to HLS, which Edge cannot play: the probe presents
+  // the UA of the same browser headed, as a person's browser sends it.
+  const ctx = await browser.newContext(realUa ? { userAgent: realUa } : {})
   const tab = await ctx.newPage()
   const out = { name: spec.name, kind: spec.kind, started_ms: Date.now() }
   try {
@@ -121,6 +128,7 @@ async function play(browser, spec) {
       frames: last.frames ?? 0, dropped: last.dropped ?? 0, played_s: adv, over_s: wall,
       size: last.w ? last.w + 'x' + last.h : null,
       audio_bytes: (last.audio || 0) - ((late[0] && late[0].audio) || 0), audio_total: last.audio || 0,
+      sound_track: last.sound_track ?? null,
       behind_s: behind.length ? +(behind.reduce((a, b) => a + b, 0) / behind.length).toFixed(3) : null,
       errors,
     })
@@ -136,8 +144,12 @@ const result = { plays: [], channel: job.channel }
 let browser
 try {
   const type = job.channel === 'firefox' ? pw.firefox : pw.chromium
-  browser = await type.launch(job.channel === 'firefox' ? { headless: true } : { channel: job.channel || 'msedge', headless: true })
+  // Firefox plays media with no gesture by its own preferences, as in whep_probe.mjs.
+  browser = await type.launch(job.channel === 'firefox'
+    ? { headless: true, firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } }
+    : { channel: job.channel || 'msedge', headless: true })
   result.ua = await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua })()
+  if (result.ua.includes('HeadlessChrome/')) realUa = result.ua.replace('HeadlessChrome/', 'Chrome/')
   const waves = new Map()
   for (const p of job.plays) { if (!waves.has(p.wave ?? 0)) waves.set(p.wave ?? 0, []); waves.get(p.wave ?? 0).push(p) }
   for (const wave of [...waves.keys()].sort((a, b) => a - b)) {

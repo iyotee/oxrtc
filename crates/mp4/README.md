@@ -47,10 +47,10 @@ whether it is independent and where it sits on the core's timeline (`span`).
   node crates/mp4/tests/browser/mse.mjs /tmp/mse
   ```
 
-  Playwright is taken from openIVR's frontend beside this clone
-  (`../openIVR/frontend`), or from the `package.json` that
-  `OXRTC_PLAYWRIGHT_FROM` names; `OXRTC_BROWSER_CHANNEL` picks the browser
-  (`msedge` by default, `chrome`, `chromium`).
+  Playwright is taken from the `package.json` that `OXRTC_PLAYWRIGHT_FROM`
+  names (set it: the default is a folder of the author's machine);
+  `OXRTC_BROWSER_CHANNEL` picks the browser (`msedge` by default, `chrome`,
+  `chromium`).
 
 Run on 2026-11-21 with Edge 157.0.4341.60 on Windows 11: six cases of six played,
 H.265 as `hvc1` and `hev1` included (5.7 to 5.9 s of playback in as long, one

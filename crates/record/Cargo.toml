@@ -1,0 +1,39 @@
+[package]
+name = "oxrtc-record"
+description = "Recording of oxrtc: which streams record, one recorder per stream cutting fragmented MP4 parts and segments, and the manager that keeps the recorders matched to the hub's streams."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The in-memory segment sink of the tests. Never enabled by a build of the
+# server.
+testing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-mp4.workspace = true
+bytes.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+fastrand.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+# MediaMTX's `~pattern` names a stream by a regular expression: Rust's engine
+# is linear in the name like Go's (no backtracking), and its size is bounded
+# here. No performance features: a stream name is 128 bytes at most.
+regex = { version = "1.12", default-features = false, features = [
+    "std",
+    "unicode-case",
+    "unicode-gencat",
+    "unicode-perl",
+    "unicode-script",
+] }
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "test-util"] }
+
+[lints]
+workspace = true

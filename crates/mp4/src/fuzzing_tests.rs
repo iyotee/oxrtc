@@ -152,6 +152,11 @@ fn write_seeds() {
     std::fs::create_dir_all(&reader).unwrap();
     std::fs::write(reader.join("h264_pcma_gop"), stream(true, 25)).unwrap();
     std::fs::write(reader.join("opus_alone"), stream(false, 12)).unwrap();
+    let patch = root.join("init_patch");
+    std::fs::create_dir_all(&patch).unwrap();
+    // A turn of 90 degrees and a pixel aspect of 4:3, of the segment of H.264 and PCMA.
+    std::fs::write(patch.join("h264_pcma_turn_90_aspect_4_3"), [&[1, 4, 3][..], &stream(true, 1)].concat()).unwrap();
+    std::fs::write(patch.join("opus_alone_no_video"), [&[3, 1, 1][..], &stream(false, 1)].concat()).unwrap();
     let writer = root.join("mp4_writer");
     std::fs::create_dir_all(&writer).unwrap();
     // Every frame of H.264 and AAC; H.265 and FLAC (A-law) in groups; a fuzzed SPS.
@@ -171,9 +176,11 @@ fn write_seeds() {
 fn the_committed_seeds_pass() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     let mut replayed = 0;
-    for (target, harness) in
-        [("mp4_reader", reader_bytes as fn(&[u8]) -> Result<(), String>), ("mp4_writer", writer_bytes)]
-    {
+    for (target, harness) in [
+        ("mp4_reader", reader_bytes as fn(&[u8]) -> Result<(), String>),
+        ("mp4_writer", writer_bytes),
+        ("init_patch", init_patch),
+    ] {
         for entry in std::fs::read_dir(root.join(target)).unwrap() {
             let path = entry.unwrap().path();
             assert_eq!(harness(&std::fs::read(&path).unwrap()), Ok(()), "{}", path.display());
@@ -181,4 +188,53 @@ fn the_committed_seeds_pass() {
         }
     }
     assert!(replayed >= 4, "{replayed} seeds");
+}
+
+/// Any bytes through the patches: no panic, the invariants of [`init_patch`].
+#[test]
+fn any_bytes_are_patched_or_left_alone() {
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(cases()));
+    runner
+        .run(&prop::collection::vec(any::<u8>(), 0..600), |data| {
+            prop_assert_eq!(init_patch(&data), Ok(()));
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// A real segment with a few bytes damaged still passes: the walk reads what is
+/// there and leaves what it cannot read.
+#[test]
+fn a_real_segment_cut_and_damaged_is_patched_or_left_alone() {
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(cases()));
+    let strategy = (any::<u8>(), any::<u8>(), any::<u8>(), 0usize..4000, any::<u8>(), 0usize..4000);
+    runner
+        .run(&strategy, |(turn, x, y, at, with, cut)| {
+            let mut init = stream(true, 1);
+            let at = at % init.len();
+            init[at] = with;
+            init.truncate(cut.max(1).min(init.len()));
+            let mut data = vec![turn, x, y];
+            data.extend(init);
+            prop_assert_eq!(init_patch(&data), Ok(()));
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The case the harness found: a byte of the sample entry damaged so that one
+/// of its boxes does not fit. The walk stops short of the entry's end, and a
+/// `pasp` added at the end would be a second one beyond the damage, again at
+/// every call. The entry is left as it is.
+#[test]
+fn an_entry_with_a_damaged_box_gets_no_pixel_aspect() {
+    let mut init = stream(true, 1);
+    init[503] = 1;
+    init.truncate(1121.min(init.len()));
+    let before = init.clone();
+    assert!(!crate::pixel_aspect(&mut init, 1, 1));
+    assert_eq!(init, before);
+    let mut data = vec![0, 1, 1];
+    data.extend(before);
+    assert_eq!(init_patch(&data), Ok(()));
 }

@@ -169,3 +169,35 @@ async fn registrations_are_bounded() {
     drop(handles);
     assert_eq!(format!("{:?}", server.publishers), "Publishers { registered: 0 }");
 }
+
+#[tokio::test]
+async fn a_publishers_transport_is_read_as_a_readers_is() {
+    let (hub, sink, _sub) = sink().await;
+    let server = start(hub, config()).await;
+    let handle = server.publishers.register(sink);
+    let mut c = Client::connect(server.addr).await;
+    let url = handle.url();
+    let a = c.request("ANNOUNCE", &url, &["Content-Type: application/sdp"], SDP).await.unwrap();
+    assert_eq!(a.status, 200, "{a:?}");
+    let setup = |transport: &str| format!("Transport: {transport}");
+    let track = format!("{url}/streamid=0");
+    // UDP, SRTP and a PLAY mode are not what a publisher can use here.
+    for offer in [
+        "RTP/AVP;unicast;client_port=5000-5001;mode=record",
+        "RTP/SAVP/TCP;unicast;interleaved=0-1;mode=record",
+        "RTP/AVP/TCP;unicast;interleaved=0-1;mode=play",
+    ] {
+        let a = c.request("SETUP", &track, &[setup(offer).as_str()], "").await.unwrap();
+        assert_eq!(a.status, 461, "{offer}: {a:?}");
+    }
+    // A pair that is none is a 400; the first offer that runs is taken.
+    let a = c.request("SETUP", &track, &[setup("RTP/AVP/TCP;interleaved=7-7;mode=record").as_str()], "").await.unwrap();
+    assert_eq!(a.status, 400, "{a:?}");
+    let both = "RTP/AVP;unicast;client_port=5000-5001;mode=record, RTP/AVP/TCP;unicast;interleaved=6-7;mode=record";
+    let a = c.request("SETUP", &track, &[setup(both).as_str()], "").await.unwrap();
+    assert_eq!(a.status, 200, "{a:?}");
+    assert_eq!(a.header("Transport").unwrap(), "RTP/AVP/TCP;unicast;interleaved=6-7;mode=record");
+    // The track is set up once.
+    let a = c.request("SETUP", &track, &[setup("RTP/AVP/TCP;interleaved=0-1;mode=record").as_str()], "").await.unwrap();
+    assert_eq!(a.status, 400, "{a:?}");
+}

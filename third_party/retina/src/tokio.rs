@@ -710,8 +710,17 @@ pub(crate) struct UdpPair {
 }
 
 impl UdpPair {
+    #[cfg(test)]
     pub(crate) fn for_ip(ip_addr: std::net::IpAddr) -> Result<Self, std::io::Error> {
-        let inner = crate::UdpPair::for_ip(ip_addr)?;
+        Self::in_range(ip_addr, 5000..=64999, None)
+    }
+
+    pub(crate) fn in_range(
+        ip_addr: std::net::IpAddr,
+        range: std::ops::RangeInclusive<u16>,
+        recv_buffer: Option<usize>,
+    ) -> Result<Self, std::io::Error> {
+        let inner = crate::UdpPair::in_range(ip_addr, range, recv_buffer)?;
         inner.rtp_socket.set_nonblocking(true)?;
         inner.rtcp_socket.set_nonblocking(true)?;
         Ok(Self {

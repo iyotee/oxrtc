@@ -59,6 +59,7 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/config.html", "config.html", HTML),
     asset!("/log.html", "log.html", HTML),
     asset!("/net.html", "net.html", HTML),
+    asset!("/publish.html", "publish.html", HTML),
     asset!(public "/login.html", "login.html", HTML),
     asset!(public "/ui/style.css", "style.css", CSS),
     asset!(public "/ui/login.js", "login.js", JS),
@@ -72,7 +73,12 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/config.js", "config.js", JS),
     asset!("/ui/log.js", "log.js", JS),
     asset!("/ui/net.js", "net.js", JS),
+    asset!("/ui/whip_parts.js", "whip_parts.js", JS),
+    asset!("/ui/whip.js", "whip.js", JS),
+    asset!("/ui/publish.js", "publish.js", JS),
     asset!(public "/ui/icon.svg", "icon.svg", SVG),
+    asset!(public "/ui/logo-light.svg", "logo-light.svg", SVG),
+    asset!(public "/ui/logo-dark.svg", "logo-dark.svg", SVG),
 ];
 
 /// The paths of the interface (for the documents and the tests).
@@ -81,8 +87,8 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 }
 
 /// The interface's routes behind the credential (`public` false) or
-/// without it (`public` true: the login page, its script, the style sheet
-/// and the icon): `GET` (and so `HEAD`) of each file.
+/// without it (`public` true: the login page, its script, the style sheet,
+/// the icon and the logo): `GET` (and so `HEAD`) of each file.
 /// `framing` names the sites that may frame them (`api.frame_ancestors`).
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool, framing: &Framing) -> Router<S> {
     let frame_ancestors: Arc<str> = framing.directive().into();
@@ -148,13 +154,40 @@ pub(crate) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
         .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == tag)
 }
 
+/// The page that turns the browser into a camera (`publish.html`): the only
+/// one the policy lets capture, and the only one whose own frame may ask for it.
+const CAPTURE_PAGE: &str = "/publish.html";
+
+/// The `Permissions-Policy` of every file but the publish page: no camera, no
+/// microphone, no screen, so a page of another site that frames one of them
+/// cannot ask for any (and an embedding page cannot delegate it).
+const PERMISSIONS: &str =
+    "camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=(), fullscreen=(self)";
+/// The publish page's: its own origin may capture, and an embedding page may
+/// delegate it with `allow="camera; microphone; display-capture"` (the
+/// delegation only reaches a frame the `frame-ancestors` directive let in).
+const CAPTURE_PERMISSIONS: &str =
+    "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), fullscreen=(self)";
+
+/// The policy and the permissions of one file: the publish page's policy also
+/// names `mediastream:` for media (the camera's own stream in its preview).
+pub(crate) fn policy_of(path: &str, headers: &HeaderMap, frame_ancestors: &str) -> (String, &'static str) {
+    let policy = content_security_policy(headers, frame_ancestors);
+    if path == CAPTURE_PAGE {
+        (policy.replacen("media-src 'self' blob:", "media-src 'self' blob: mediastream:", 1), CAPTURE_PERMISSIONS)
+    } else {
+        (policy, PERMISSIONS)
+    }
+}
+
 fn serve(asset: Asset, headers: &HeaderMap, frame_ancestors: &str) -> Response {
     let tag = tag_of(asset.body);
     let mut response =
         if not_modified(headers, &tag) { StatusCode::NOT_MODIFIED.into_response() } else { asset.body.into_response() };
     let out = response.headers_mut();
     out.insert(header::CONTENT_TYPE, HeaderValue::from_static(asset.kind));
-    if let Ok(policy) = HeaderValue::from_str(&content_security_policy(headers, frame_ancestors)) {
+    let (policy, permissions) = policy_of(asset.path, headers, frame_ancestors);
+    if let Ok(policy) = HeaderValue::from_str(&policy) {
         out.insert(header::CONTENT_SECURITY_POLICY, policy);
     }
     out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -166,10 +199,7 @@ fn serve(asset: Asset, headers: &HeaderMap, frame_ancestors: &str) -> Response {
     out.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     out.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
     out.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
-    out.insert(
-        "permissions-policy",
-        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self)"),
-    );
+    out.insert("permissions-policy", HeaderValue::from_static(permissions));
     // Asked again each time, answered 304 while the binary is the same.
     out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     if let Ok(tag) = HeaderValue::from_str(&tag) {
@@ -215,6 +245,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_publish_page_may_capture_and_its_policy_names_the_camera_stream() {
+        let headers = HeaderMap::new();
+        let (policy, permissions) = policy_of("/publish.html", &headers, SELF);
+        assert!(policy.contains("media-src 'self' blob: mediastream:;"), "{policy}");
+        assert_eq!(policy.matches("mediastream:").count(), 1, "{policy}");
+        assert!(!policy.contains("unsafe") && !policy.contains('*'), "{policy}");
+        for grant in ["camera=(self)", "microphone=(self)", "display-capture=(self)"] {
+            assert!(permissions.contains(grant), "{grant}: {permissions}");
+        }
+        for asset in ASSETS.iter().filter(|a| a.path != "/publish.html") {
+            let (policy, permissions) = policy_of(asset.path, &headers, SELF);
+            assert!(!policy.contains("mediastream:"), "{}: {policy}", asset.path);
+            for denied in ["camera=()", "microphone=()", "display-capture=()"] {
+                assert!(permissions.contains(denied), "{}: {denied} not in {permissions}", asset.path);
+            }
+        }
+    }
+
+    #[test]
     fn a_tag_is_matched_strong_weak_listed_or_starred() {
         let tag = tag_of(b"abc");
         assert_eq!(tag.len(), 18);
@@ -230,7 +279,10 @@ mod tests {
     #[test]
     fn only_the_login_page_and_what_it_needs_are_public() {
         let public: Vec<&str> = ASSETS.iter().filter(|a| a.public).map(|a| a.path).collect();
-        assert_eq!(public, ["/login.html", "/ui/style.css", "/ui/login.js", "/ui/icon.svg"]);
+        assert_eq!(
+            public,
+            ["/login.html", "/ui/style.css", "/ui/login.js", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"]
+        );
         assert!(is_page("/") && is_page("/stream.html") && is_page("/config.html"));
         assert!(!is_page("/login.html") && !is_page("/ui/common.js") && !is_page("/api") && !is_page("/nope.html"));
         let login = std::str::from_utf8(ASSETS.iter().find(|a| a.path == "/login.html").unwrap().body).unwrap();

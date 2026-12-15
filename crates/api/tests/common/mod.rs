@@ -44,6 +44,8 @@ pub struct Script {
     /// When not zero, each video frame is one NAL unit of this many bytes
     /// (a camera's picture), not [`KEY`] and [`DELTA`].
     pub video_bytes: usize,
+    /// When not zero, each audio frame is this many bytes (of 0xd5), not 160.
+    pub audio_bytes: usize,
     /// Published again just before the first frame: a camera whose
     /// parameter sets in band are not those of its description (the RTSP
     /// client publishes its track list again when it finds them).
@@ -58,6 +60,8 @@ pub struct Script {
     /// camera that stalled (its frames lost on the network), the frames
     /// after it that much later.
     pub stall: Option<(usize, Duration)>,
+    /// What the source says of its connection (peer, protocol, counters).
+    pub detail: Option<oxrtc_core::SourceDetail>,
 }
 
 impl Script {
@@ -70,10 +74,12 @@ impl Script {
             interval: Duration::from_millis(20),
             fails_with: None,
             video_bytes: 0,
+            audio_bytes: 0,
             in_band: None,
             retrack: None,
             keyframe_every: 10,
             stall: None,
+            detail: None,
         }
     }
 
@@ -92,6 +98,10 @@ struct FakeDriver(Script);
 impl SourceDriver for FakeDriver {
     fn declared(&self) -> Option<Declared> {
         self.0.declared.clone()
+    }
+
+    fn detail(&self) -> Option<oxrtc_core::SourceDetail> {
+        self.0.detail.clone()
     }
 
     fn run(
@@ -136,7 +146,9 @@ impl SourceDriver for FakeDriver {
                     MediaKind::Video if script.video_bytes > 0 => picture(script.video_bytes, key, n as u64),
                     MediaKind::Video if key => Bytes::from_static(KEY),
                     MediaKind::Video => Bytes::from_static(DELTA),
+                    MediaKind::Audio if script.audio_bytes > 0 => Bytes::from(vec![0xd5; script.audio_bytes]),
                     MediaKind::Audio => Bytes::from_static(&[0xd5; 160]),
+                    MediaKind::Data => Bytes::from_static(&[0; 16]),
                 };
                 sink.publish(Frame::new(track as u8, n as i64 * 3600 + stalled, key, data))
                     .map_err(|e| SourceError::Refused(e.to_string()))?;
@@ -436,6 +448,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/streams?name=x&src=fake:x"),
     ("POST", "/api/streams?src=x&dst=y"),
     ("GET", "/api/streams.dot"),
+    ("GET", "/api/publish"),
+    ("DELETE", "/api/publish?src=x&dst=y"),
     ("GET", "/api/config"),
     ("POST", "/api/config"),
     ("PATCH", "/api/config"),
@@ -443,6 +457,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/log"),
     ("POST", "/api/restart"),
     ("POST", "/api/exit?code=0"),
+    ("POST", "/api/reload"),
+    ("GET", "/api/reload"),
     ("DELETE", "/api/streams?src=x"),
     ("GET", "/api/preload"),
     ("PUT", "/api/preload?src=x"),
@@ -451,11 +467,39 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/webrtc/ice"),
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
+    ("GET", "/api/stream.aac?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
     ("GET", "/api/stream.aac?src=x"),
     ("GET", "/api/stream.y4m?src=x"),
     ("GET", "/api/ws?src=x"),
+    ("GET", "/api/v1/info"),
+    ("GET", "/api/v1/streams"),
+    ("GET", "/api/v1/streams/x"),
+    ("POST", "/api/v1/streams/x/restart"),
+    ("POST", "/api/v1/streams/x/kick"),
+    ("GET", "/api/v1/listeners"),
+    ("GET", "/api/v1/limits"),
+    // The RTSPtoWeb routes (HASSHM1).
+    ("GET", "/static"),
+    ("GET", "/streams"),
+    ("POST", "/stream/x/add"),
+    ("POST", "/stream/x/edit"),
+    ("GET", "/stream/x/delete"),
+    ("GET", "/stream/x/reload"),
+    ("GET", "/stream/x/info"),
+    ("POST", "/stream/x/channel/0/add"),
+    ("POST", "/stream/x/channel/0/edit"),
+    ("GET", "/stream/x/channel/0/delete"),
+    ("GET", "/stream/x/channel/0/reload"),
+    ("GET", "/stream/x/channel/0/info"),
+    ("GET", "/stream/x/channel/0/codec"),
+    ("POST", "/stream/x/channel/0/webrtc"),
+    ("GET", "/api/hooks"),
+    ("GET", "/api/hooks/deliveries"),
+    ("GET", "/api/hooks/catalog"),
+    ("POST", "/api/hooks/test?endpoint=x"),
+    ("POST", "/api/hooks/flush"),
     ("GET", "/no/such/route"),
 ];
 

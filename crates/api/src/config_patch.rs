@@ -4,6 +4,13 @@
 //! map of the section (`streams:`, `preload:`) is edited in place; anything else
 //! (`streams: {...}`, a file that is not a map) is left to the caller, which
 //! writes the parsed tree instead.
+//!
+//! [`patch_section_value`] is the same kind of edit, generalised to any
+//! top-level section and a single scalar key: what a vendor cloud's
+//! `TokenStore` (`oxrtc_core::token_store`, F28 cld1, D89) writes a rotated
+//! credential under — the vendor's own top-level section (`wyze:`,
+//! `xiaomi:`... as go2rtc names them), never `vendors:` (that section is
+//! `vendors.<name>.base_url` only, C-ENDPOINT, a different concern).
 
 use serde_norway::{Mapping, Value};
 
@@ -54,6 +61,44 @@ fn quoted(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// `key` as a YAML mapping key: bare when it reads back as the same string
+/// (`refresh_token`), double-quoted otherwise (`"1234567"` is a string key,
+/// bare it would parse as a number; `"true"`, `"null"`, `"a: b"` the same).
+fn key_text(key: &str) -> String {
+    let plain = key.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let reserved = ["true", "false", "null", "yes", "no", "on", "off", "y", "n", "nan", "inf"];
+    if plain && !reserved.iter().any(|word| key.eq_ignore_ascii_case(word)) { key.to_owned() } else { quoted(key) }
+}
+
+/// A scalar read as the text YAML wrote it as: a string, or a number or a
+/// boolean (`1234567`, `true`) that a hand-written file may carry where a
+/// string was meant (go2rtc's `xiaomi:` section is keyed by a numeric user id).
+pub(crate) fn scalar_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether the mapping key `candidate` is `key` ([`scalar_text`]).
+pub(crate) fn same_key(candidate: &Value, key: &str) -> bool {
+    scalar_text(candidate).as_deref() == Some(key)
+}
+
+/// `entry` with `key` set to `value`, a key that only reads differently
+/// (`1234567` as a number) replaced rather than kept beside it.
+pub(crate) fn with_value(mut entry: Mapping, key: &str, value: &str) -> Mapping {
+    let old: Vec<Value> = entry.keys().filter(|k| same_key(k, key)).cloned().collect();
+    for k in old {
+        entry.remove(&k);
+    }
+    entry.insert(Value::from(key), Value::from(value));
+    entry
 }
 
 /// What an entry of a section holds: a stream's sources, or a preload's query.
@@ -216,6 +261,108 @@ fn edit(text: &str, section: &str, name: &str, value: Option<Entry<'_>>) -> Opti
     Some(out)
 }
 
+/// `text` with `<section>.<key>` set to `value`: `None` when `<section>:`
+/// (or an entry already there) is not a block map this can edit, or when the
+/// edit would change anything else (checked on the parsed text, as
+/// [`patch_stream`] checks). `section` is a top-level key of its own, never
+/// nested under another section.
+pub(crate) fn patch_section_value(text: &str, section: &str, key: &str, value: &str) -> Option<String> {
+    let out = edit_section_value(text, section, key, value)?;
+    verified_section_value(text, &out, section, key, value).then_some(out)
+}
+
+/// Whether `out` is `text` with `section.key` set to `value` and nothing
+/// else changed, as both parse.
+fn verified_section_value(text: &str, out: &str, section: &str, key: &str, value: &str) -> bool {
+    let (Ok(before), Ok(after)) = (serde_norway::from_str::<Value>(text), serde_norway::from_str::<Value>(out)) else {
+        return false;
+    };
+    let mut root = match before {
+        Value::Mapping(m) => m,
+        Value::Null => Mapping::new(),
+        _ => return false,
+    };
+    let entry = match root.get(section) {
+        Some(Value::Mapping(m)) => m.clone(),
+        Some(Value::Null) | None => Mapping::new(),
+        Some(_) => return false,
+    };
+    let entry = with_value(entry, key, value);
+    root.insert(Value::from(section), Value::Mapping(entry));
+    after == Value::Mapping(root)
+}
+
+fn edit_section_value(text: &str, section: &str, key: &str, value: &str) -> Option<String> {
+    let eol = ending(text);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let header = lines.iter().position(|line| !line.starts_with([' ', '\t', '#']) && key_of(line) == Some(section));
+    let Some(header) = header else {
+        // No section: added at the end.
+        let mut out = text.to_owned();
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        out.push_str(&format!("{}:{eol}  {}: {}{eol}", key_text(section), key_text(key), quoted(value)));
+        return Some(out);
+    };
+    // `<section>:` with nothing after it but a comment: a block map follows.
+    let after = lines.get(header)?.trim_end().split_once(':').map_or("", |(_, rest)| rest).trim();
+    if !(after.is_empty() || after.starts_with('#')) {
+        return None;
+    }
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(header + 1)
+        .find(|(_, line)| !is_blank_or_comment(line) && indent(line) == 0)
+        .map_or(lines.len(), |(i, _)| i);
+    let children = lines.get(header + 1..end)?;
+    let at = children.iter().find(|line| !is_blank_or_comment(line)).map_or(2, |line| indent(line));
+    if at == 0 || children.iter().any(|line| line.starts_with('\t')) {
+        return None;
+    }
+    let found =
+        children.iter().position(|line| !is_blank_or_comment(line) && indent(line) == at && key_of(line) == Some(key));
+    let pad = " ".repeat(at);
+    let mut out: String = lines.get(..header + 1)?.concat();
+    if !out.ends_with('\n') {
+        out.push_str(eol);
+    }
+    match found {
+        Some(start) => {
+            // The entry: its line and what is indented deeper under it (a
+            // key this build never writes itself, but a hand-edited file
+            // may hold one; it is replaced along with the scalar).
+            let mut last = start;
+            for (i, line) in children.iter().enumerate().skip(start + 1) {
+                if is_blank_or_comment(line) && line.trim().is_empty() {
+                    continue;
+                }
+                if indent(line) <= at {
+                    break;
+                }
+                last = i;
+            }
+            out.push_str(&children.get(..start)?.concat());
+            out.push_str(&format!("{pad}{}: {}{eol}", key_text(key), quoted(value)));
+            out.push_str(&children.get(last + 1..)?.concat());
+        }
+        None => {
+            // After the last entry's lines, before the blank lines and
+            // comments that lead into the next section.
+            let tail = children.iter().rposition(|line| !is_blank_or_comment(line)).map_or(0, |i| i + 1);
+            out.push_str(&children.get(..tail)?.concat());
+            if !out.ends_with('\n') {
+                out.push_str(eol);
+            }
+            out.push_str(&format!("{pad}{}: {}{eol}", key_text(key), quoted(value)));
+            out.push_str(&children.get(tail..)?.concat());
+        }
+    }
+    out.push_str(&lines.get(end..)?.concat());
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +487,82 @@ mod tests {
         let source = "rtsp://u:p\"a\\b@c/x".to_owned();
         let out = patch_stream(FILE, "cam", Some(std::slice::from_ref(&source))).unwrap_or_default();
         assert_eq!(streams(&out)[0].1, [source]);
+    }
+
+    fn vendor_value(text: &str, section: &str, key: &str) -> Option<String> {
+        let tree: Value = serde_norway::from_str(text).ok()?;
+        tree.get(section)?.get(key)?.as_str().map(str::to_owned)
+    }
+
+    #[test]
+    fn a_section_with_no_file_entry_yet_is_created() {
+        let out = patch_section_value("api:\n  token: t\n", "wyze", "api_key", "k-1").unwrap_or_default();
+        assert_eq!(out, "api:\n  token: t\nwyze:\n  api_key: \"k-1\"\n");
+        assert_eq!(vendor_value(&out, "wyze", "api_key"), Some("k-1".to_owned()));
+    }
+
+    #[test]
+    fn an_existing_key_is_replaced_in_place_and_every_comment_kept() {
+        let text =
+            "# top\nwyze:\n  # an account\n  api_key: old\n  api_id: id-1\n\n# about logs\nlog:\n  level: info\n";
+        let out = patch_section_value(text, "wyze", "api_key", "new").unwrap_or_default();
+        assert!(out.contains("# top\n") && out.contains("  # an account\n") && out.contains("# about logs\n"), "{out}");
+        assert_eq!(vendor_value(&out, "wyze", "api_key"), Some("new".to_owned()));
+        assert_eq!(vendor_value(&out, "wyze", "api_id"), Some("id-1".to_owned()));
+    }
+
+    #[test]
+    fn a_new_key_is_added_after_the_section_s_last_entry() {
+        let text = "wyze:\n  api_key: k\n\nlog:\n  level: info\n";
+        let out = patch_section_value(text, "wyze", "refresh_token", "r-1").unwrap_or_default();
+        assert!(out.contains("  api_key: k\n  refresh_token: \"r-1\"\n\nlog:\n"), "{out}");
+        assert_eq!(vendor_value(&out, "wyze", "refresh_token"), Some("r-1".to_owned()));
+    }
+
+    #[test]
+    fn one_section_is_never_touched_by_another_s_write() {
+        let text = "wyze:\n  api_key: k\nxiaomi:\n  token: x\n";
+        let out = patch_section_value(text, "wyze", "api_key", "k2").unwrap_or_default();
+        assert_eq!(vendor_value(&out, "xiaomi", "token"), Some("x".to_owned()));
+    }
+
+    #[test]
+    fn a_section_value_crlf_file_is_edited_in_place() {
+        let out = patch_section_value("wyze:\r\n  api_key: k\r\n", "wyze", "api_key", "k2").unwrap_or_default();
+        assert_eq!(out, "wyze:\r\n  api_key: \"k2\"\r\n");
+    }
+
+    #[test]
+    fn a_section_that_is_not_a_block_map_is_left_to_the_caller() {
+        assert_eq!(patch_section_value("wyze: {api_key: k}\n", "wyze", "api_key", "k2"), None);
+    }
+
+    #[test]
+    fn a_numeric_key_is_written_quoted_and_replaces_the_number_a_hand_written_file_holds() {
+        // go2rtc's `xiaomi:` is keyed by a numeric user id.
+        let fresh = patch_section_value("api:\n  token: t\n", "xiaomi", "1234567", "V1:abc").unwrap_or_default();
+        assert_eq!(fresh, "api:\n  token: t\nxiaomi:\n  \"1234567\": \"V1:abc\"\n");
+        assert_eq!(vendor_value(&fresh, "xiaomi", "1234567"), Some("V1:abc".to_owned()));
+        let by_hand = "# mine\nxiaomi:\n  1234567: V1:old\n  other: x\n";
+        let out = patch_section_value(by_hand, "xiaomi", "1234567", "V1:new").unwrap_or_default();
+        assert!(out.starts_with("# mine\n"), "{out}");
+        assert!(out.contains("  other: x\n"), "{out}");
+        assert_eq!(vendor_value(&out, "xiaomi", "1234567"), Some("V1:new".to_owned()));
+        assert_eq!(out.matches("1234567").count(), 1, "the old number key is replaced, not kept beside: {out}");
+    }
+
+    #[test]
+    fn a_key_that_reads_as_a_boolean_or_a_null_is_quoted_too() {
+        for key in ["true", "NO", "null", "on", "a b", "1e3", "-x", ""] {
+            let out = patch_section_value("api:\n  t: 1\n", "ring", key, "v").unwrap_or_default();
+            assert_eq!(vendor_value(&out, "ring", key), Some("v".to_owned()), "{key:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_value_with_quotes_and_backslashes_is_written_as_it_reads() {
+        let value = "r\"a\\b".to_owned();
+        let out = patch_section_value("wyze:\n  api_key: k\n", "wyze", "refresh_token", &value).unwrap_or_default();
+        assert_eq!(vendor_value(&out, "wyze", "refresh_token"), Some(value));
     }
 }

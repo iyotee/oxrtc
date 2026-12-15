@@ -3,7 +3,7 @@ title: start-up - the API answers, the first DESCRIBE answers
 measures: >
   Five starts of the server in a row, from the process's creation: to the first 200 of the API's health URL and to
   the first RTSP DESCRIBE of camera_1 answered 200 (the camera's connection included, for every server), polled every
-  5 ms. The binary's size is an information row.
+  5 ms, each port tried with a 20 ms connect first (a refused connect on Windows takes 2 s). The binary's size is an information row.
 status: ready
 duration_s: 30
 cameras:

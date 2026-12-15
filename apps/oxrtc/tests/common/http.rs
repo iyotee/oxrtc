@@ -64,10 +64,17 @@ impl<'a> Request<'a> {
         tokio::time::timeout(Duration::from_secs(70), self.exchange(addr))
             .await
             .unwrap_or_else(|_| panic!("{} {} timed out", self.method, self.target))
+            .unwrap_or_else(|e| panic!("{} {}: {e}", self.method, self.target))
     }
 
-    async fn exchange(&self, addr: std::net::SocketAddr) -> Reply {
-        let mut socket = TcpStream::connect(addr).await.unwrap();
+    /// [`Self::send`] to a server that may not be up yet: `None` when the
+    /// connection is not made, or is cut before an answer's headers.
+    pub async fn try_send(&self, addr: std::net::SocketAddr) -> Option<Reply> {
+        tokio::time::timeout(Duration::from_secs(5), self.exchange(addr)).await.ok()?.ok()
+    }
+
+    async fn exchange(&self, addr: std::net::SocketAddr) -> std::io::Result<Reply> {
+        let mut socket = TcpStream::connect(addr).await?;
         let mut head = format!("{} {} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n", self.method, self.target);
         if let Some((user, pass)) = self.auth {
             let credential = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
@@ -80,11 +87,14 @@ impl<'a> Request<'a> {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str(&format!("Content-Length: {}\r\n\r\n", self.body.len()));
-        socket.write_all(head.as_bytes()).await.unwrap();
-        socket.write_all(self.body).await.unwrap();
+        socket.write_all(head.as_bytes()).await?;
+        socket.write_all(self.body).await?;
         let mut raw = Vec::new();
-        socket.read_to_end(&mut raw).await.unwrap();
-        parse_reply(&raw)
+        socket.read_to_end(&mut raw).await?;
+        if !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(parse_reply(&raw))
     }
 }
 

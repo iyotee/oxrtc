@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::extract::{ConnectInfo, Request};
 use axum::middleware::Next;
 use axum::response::Response;
-use oxrtc_core::CancellationToken;
+use oxrtc_core::{CancellationToken, SilentEntry};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Instant, Sleep};
 
@@ -136,11 +136,21 @@ pub(crate) struct Counted<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> {
     phase: Phase,
     /// Set by [`track`] for the request in flight.
     progress: Arc<Progress>,
+    /// Silent until the first byte: a full listener may let it go.
+    silent: SilentEntry,
+    /// Fires when the listener lets this silent connection go.
+    evicted: Pin<Box<oxrtc_core::silent::Evicted>>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Drop for Counted<S> {
     fn drop(&mut self) {
         if let Some(held) = self.held.take() {
+            // A connection that never sent a byte has no answer to protect
+            // (the linger below keeps a peer from losing one): its slots go
+            // back at once, which a listener that is full needs.
+            if self.silent.is_silent() {
+                return;
+            }
             linger::close(held, self.linger, self.cancel.clone());
         }
     }
@@ -148,12 +158,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Drop for Counted<S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Counted<S> {
     /// A connection on `held`, timed by these bounds.
-    pub(crate) fn new(held: Held<S>, limits: &ServeLimits, cancel: CancellationToken) -> Self {
+    pub(crate) fn new(held: Held<S>, limits: &ServeLimits, cancel: CancellationToken, silent: SilentEntry) -> Self {
         Self {
             held: Some(held),
             linger: limits.linger,
             cancel,
-            idle: Box::pin(tokio::time::sleep(limits.idle_timeout)),
+            // Until its first byte a connection has the shorter time.
+            idle: Box::pin(tokio::time::sleep(limits.first_byte_timeout.min(limits.idle_timeout))),
+            evicted: Box::pin(silent.evicted_owned()),
+            silent,
             idle_timeout: limits.idle_timeout,
             head: Box::pin(tokio::time::sleep(limits.head_timeout)),
             head_timeout: limits.head_timeout,
@@ -181,6 +194,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Counted<S> {
     /// Bytes read: the first ones after an answer start a request's head
     /// clock.
     fn read_some(&mut self) {
+        self.silent.spoke();
         self.active();
         if self.phase == Phase::Idle && !self.progress.upgraded.load(Ordering::Acquire) {
             self.phase = Phase::Head;
@@ -227,6 +241,10 @@ fn idle_error() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "idle connection")
 }
 
+fn evicted_error() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "silent connection let go for a newcomer")
+}
+
 fn head_error() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "request head too slow")
 }
@@ -241,6 +259,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncRead for Counted<S
                     this.read_some();
                 }
                 Poll::Ready(result)
+            }
+            Poll::Pending if this.silent.is_silent() && this.evicted.as_mut().poll(cx).is_ready() => {
+                Poll::Ready(Err(evicted_error()))
             }
             Poll::Pending if this.head_too_slow(cx) => Poll::Ready(Err(head_error())),
             Poll::Pending if this.expired(cx) => Poll::Ready(Err(idle_error())),

@@ -12,6 +12,17 @@ use crate::listen;
 pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
     let redacted = |e: &dyn std::fmt::Display| oxrtc_core::spec::redact(&e.to_string());
     let (config, warnings) = oxrtc_api::config::validate_file(path).map_err(|e| redacted(&e))?;
+    check_config(&config)?;
+    Ok(warnings)
+}
+
+/// What a start checks of a configuration before it binds anything, beyond
+/// what the parser and [`oxrtc_api::Auth::from_config`] refuse: the listen
+/// addresses are addresses and the certificates read. `--check` and a reload
+/// (`F22RL1`: a candidate that a start would refuse changes nothing) run the
+/// same function.
+pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
+    crate::app::client_transport(config)?;
     // An empty `api.listen` is no plain port when HTTPS or a Unix socket serves the API (D62).
     let served_otherwise = config.api.tls.listen.is_some() || config.api.unix_listen.is_some();
     if !(config.api.listen.trim().is_empty() && served_otherwise) {
@@ -26,7 +37,7 @@ pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
     if config.rtsp.tls.server("rtsp", &[]).map_err(|e| e.to_string())?.is_some() {
         listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
     }
-    Ok(warnings)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,0 +1,26 @@
+[package]
+name = "oxrtc-logsink"
+description = "The log's pure building blocks for oxrtc: bounded line text, a lossy queue, no I/O policy and no oxrtc crate or tokio in its graph, so its formatters stay fuzzable and usable by any sink (F22)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The harness of the fuzz target (`fuzz/`): one event in every layout, read
+# back by an independent JSON reader. Never enabled by a build of the server.
+fuzzing = []
+
+[dependencies]
+# `Level` only: the type every caller already has from `tracing`, not the
+# macros or the subscriber (neither belongs in a crate with no oxrtc
+# dependency and none on tokio).
+tracing-core = "0.1"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

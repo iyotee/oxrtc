@@ -177,6 +177,62 @@ async fn plain_http_on_the_https_port_is_not_served() {
 }
 
 #[tokio::test]
+async fn plain_http_on_the_https_port_is_told_so_as_go_servers_do() {
+    let server = serve_tls(state(), ServeLimits::default()).await;
+    let mut socket = TcpStream::connect(server.addr).await.unwrap();
+    socket.write_all(get("/api", None).as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut answer)).await.unwrap().unwrap();
+    let text = String::from_utf8_lossy(&answer);
+    assert!(text.starts_with("HTTP/1.1 400"), "{text}");
+    assert!(text.ends_with("Client sent an HTTP request to an HTTPS server.\n"), "{text}");
+    // Every method, and a request that arrives in pieces.
+    for start in ["POST /api/webrtc?src=cam HTTP/1.1\r\n\r\n", "OPTIONS * HTTP/1.1\r\n\r\n"] {
+        let mut socket = TcpStream::connect(server.addr).await.unwrap();
+        socket.write_all(start.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut answer)).await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&answer).starts_with("HTTP/1.1 400"), "{start}");
+    }
+    let mut slow = TcpStream::connect(server.addr).await.unwrap();
+    slow.write_all(b"GE").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    slow.write_all(b"T /api HTTP/1.1\r\n\r\n").await.unwrap();
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), slow.read_to_end(&mut answer)).await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&answer).starts_with("HTTP/1.1 400"));
+    // TLS is still served on the same port.
+    let bearer = format!("Bearer {TOKEN}");
+    assert!(https(&server, &get("/api", Some(&bearer))).await.starts_with("HTTP/1.1 200"));
+    server.cancel.cancel();
+}
+
+#[tokio::test]
+async fn bytes_that_are_neither_tls_nor_http_get_no_http_answer() {
+    let server = serve_tls(state(), ServeLimits::default()).await;
+    let mut socket = TcpStream::connect(server.addr).await.unwrap();
+    socket.write_all(b"SSH-2.0-test\r\n").await.unwrap();
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut answer)).await.unwrap();
+    assert!(!String::from_utf8_lossy(&answer).contains("HTTP/1.1"), "{answer:?}");
+    server.cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_request_started_and_never_finished_on_the_https_port_is_cut_at_the_handshake_timeout() {
+    let limits = ServeLimits { handshake_timeout: Duration::from_millis(300), ..ServeLimits::default() };
+    let server = serve_tls(state(), limits).await;
+    let mut half = TcpStream::connect(server.addr).await.unwrap();
+    half.write_all(b"GE").await.unwrap();
+    let mut buf = [0u8; 64];
+    let started = tokio::time::Instant::now();
+    let read = tokio::time::timeout(Duration::from_secs(3), half.read(&mut buf)).await.expect("never cut");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    assert!(started.elapsed() >= Duration::from_millis(250), "{:?}", started.elapsed());
+    server.cancel.cancel();
+}
+
+#[tokio::test]
 async fn a_handshake_that_stalls_is_cut_and_holds_nobody_else_up() {
     let limits = ServeLimits { handshake_timeout: Duration::from_millis(400), ..ServeLimits::default() };
     let server = serve_tls(state(), limits).await;

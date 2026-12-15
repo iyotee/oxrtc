@@ -1,0 +1,22 @@
+id: PW3
+title: Publishing by WHIP - the publisher leaves for 10 s and comes back
+measures: [recovery]
+status: ready
+notes: >
+  R01's method with a publisher: 20 s into the window the browser's session ends (its DELETE sent, its connection
+  closed: a client that stops), it stays away 10 s, and posts a new offer to the same stream. Recovery is from that
+  POST to the first NEW picture presented by the viewer (run.recovery_ms: a picture whose code was already shown is
+  not the publisher back). The viewer reconnects as openIVR's live view does (1 s, 2 s, 4 s ... 30 s): MediaMTX
+  closes its viewers' sessions when their source ends, go2rtc and oxrtc are expected to keep them, so the figure of
+  a contender that closes them includes the client's backoff, as R01 says. `delete: false` leaves the DELETE out (a
+  publisher that was cut off: the old session is still there when the new one arrives, a takeover); it is the
+  variant for a session of its own, not this default's.
+duration_s: 90
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2500k, audio: opus}
+ingest:
+  - {protocol: whip, client: edge, codec: h264, bitrate_kbps: 2500, cameras: all, audio: opus,
+     fault: {at_s: 20, down_s: 10, delete: true}}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: true}

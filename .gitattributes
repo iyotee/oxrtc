@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.mp4 binary
+*.h264 binary
 *.pcap binary
+*.bin binary
+crates/recstore/tests/fixtures/**/*.ts binary
+fuzz/seeds/recstore_*/* binary

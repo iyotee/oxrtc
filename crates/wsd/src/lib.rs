@@ -1,0 +1,60 @@
+//! WS-Discovery over UDP multicast (OASIS WS-Discovery 1.1, the ONVIF Core
+//! discovery chapter): the [`probe::Probe`] client an `onvif://` source or
+//! `GET /api/onvif` can drive to find cameras on the LAN. The responder half
+//! (oxrtc answering a `Probe` and sending `Hello`/`Bye`, go2rtc never does
+//! either: measured 2026-12-01, go2rtc's sockets are its API, RTSP and
+//! WebRTC ports only, never 3702) is `OVD2`, a later step of the same crate.
+//!
+//! No XML parser is in the dependency graph (`PLAN-F18-ONVIF.md` section
+//! 1.1): [`message`] is a small, bounded reader and writer of the handful of
+//! elements WS-Discovery needs, written here because this step (`OVD1`) runs
+//! before `oxrtc-onvif`'s typed messages (`OVA4`) land. Once they do, this
+//! module is replaced by them (its functions are deliberately the same
+//! shape: a message in, a message out) and this crate stops carrying its own
+//! XML.
+//!
+//! The socket layer ([`socket`]) does not write its own multicast-membership
+//! code: `oxrtc-net`'s [`oxrtc_net::UdpListener`] already joins a group on
+//! every up, non-loopback interface (`Interface::All`) with the right
+//! `SO_REUSEADDR` handling (port 3702 is shared with the host's own
+//! discovery services: on Windows `dasHost.exe` already holds `0.0.0.0:3702`
+//! twice, measured 2026-12-01), so [`socket::DiscoveryListener`] is built on
+//! it rather than repeating it (`oxrtc-net`'s own `host_interfaces`,
+//! `select_v4`/`select_v6` and `Interface` cover the interface selection
+//! this crate needs too: no `if-addrs` dependency of its own). Only the
+//! *send* side (picking the interface a multicast datagram leaves from,
+//! `IP_MULTICAST_IF`) is new: `oxrtc-net` has no sender-side multicast
+//! helper yet, and this crate's `Cargo.toml` carries `socket2` for exactly
+//! that (already in the graph through `oxrtc-net` and `oxrtc-webrtc`).
+#![forbid(unsafe_code)]
+
+pub mod collector;
+/// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzzing;
+pub mod message;
+pub mod probe;
+pub mod socket;
+#[cfg(test)]
+mod test_support;
+
+pub use collector::{DiscoveredDevice, MAX_DEVICES};
+pub use probe::{Probe, ProbeError, ProbeSpec};
+pub use socket::{DiscoverySocketError, MulticastSender};
+
+/// The WS-Discovery multicast group and port every ONVIF device and client
+/// uses (OASIS WS-Discovery 1.1): `239.255.255.250:3702` over IPv4.
+pub const WSD_PORT: u16 = 3702;
+
+/// The IPv4 WS-Discovery multicast group.
+pub const WSD_GROUP_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(239, 255, 255, 250);
+
+/// The IPv6 WS-Discovery multicast group (link-local scope, `ff02::c`).
+pub const WSD_GROUP_V6: std::net::Ipv6Addr = std::net::Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0x000c);
+
+/// The TTL/hop limit Home Assistant's `WSDiscovery` client uses
+/// (`config_flow.py` line 61, `ttl=4`): oxrtc's own sends match it so that a
+/// router between the operator and a camera that forwards a TTL-4 ONVIF
+/// probe also forwards oxrtc's.
+pub const DEFAULT_TTL: u32 = 4;

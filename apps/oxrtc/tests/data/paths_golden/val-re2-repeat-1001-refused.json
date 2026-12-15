@@ -1,0 +1,14 @@
+{
+  "id": "val-re2-repeat-1001-refused",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M4"
+  ],
+  "note": "A repeat count above 1000 is refused.",
+  "file": "paths:\n  ~^y{1001}$: {}\n",
+  "validate": {
+    "accepted": false,
+    "message": "invalid regular expression: ^y{1001}$"
+  }
+}

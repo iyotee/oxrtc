@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Wea
 
 use tokio::time::Instant;
 
-use crate::driver::{Drivers, FactoryCtx};
+use crate::driver::{Drivers, FactoryCtx, SourceDriver};
 use crate::error::{HubError, SpecError};
 use crate::limits::Limits;
 use crate::media::MediaKind;
@@ -14,8 +14,8 @@ use crate::spec::SourceSpec;
 use crate::stream::{Source, Stream};
 use crate::want::MediaWant;
 
-/// Longest stream name.
-pub const MAX_NAME_LEN: usize = 128;
+/// Longest stream name, in bytes.
+pub const MAX_NAME_LEN: usize = crate::paths::MAX_STREAM_NAME_LEN;
 
 /// All the streams of one server.
 pub struct Hub {
@@ -33,9 +33,20 @@ pub struct Hub {
     /// reader that cannot decode the camera's H.265, once the application
     /// set it ([`crate::h264_transcode`]); never set, there is none.
     h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
+    /// What makes the slate of a stream whose source is away, once the
+    /// application set it ([`crate::gap`]); never set, there is none.
+    gap_maker: std::sync::OnceLock<Arc<dyn crate::gap::GapMaker>>,
+    /// What is asked before a source starts and said after it stopped, once
+    /// the application set it ([`crate::gate`]); never set, there is none.
+    gate: std::sync::OnceLock<Arc<dyn crate::gate::SourceGate>>,
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
+    /// The outbound pushes ([`crate::push`]).
+    pub(crate) pushers: crate::push_registry::Pushers,
+    /// Counts the streams made, so that a push waiting for its stream hears
+    /// of it.
+    appeared: tokio::sync::watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -44,12 +55,12 @@ impl std::fmt::Debug for Hub {
     }
 }
 
-/// Checks a stream name: 1 to 128 characters of `A-Z a-z 0-9 _ . -`.
+/// Checks a stream name: the rule of [`crate::paths::StreamName`] (1 to 256
+/// bytes of UTF-8, go2rtc's freedom: `a/b`, `a b`, `x:y` and `ü` are names;
+/// no control character, `?`, `#` or `\`, no slash at either end, no `.` or
+/// `..` segment, nothing under `_publish`).
 pub fn validate_name(name: &str) -> Result<(), HubError> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if valid { Ok(()) } else { Err(HubError::BadName) }
+    crate::paths::validate_stream_name(name).map_err(|_| HubError::BadName)
 }
 
 impl Hub {
@@ -63,7 +74,11 @@ impl Hub {
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
+            gap_maker: std::sync::OnceLock::new(),
+            gate: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
+            pushers: crate::push_registry::Pushers::default(),
+            appeared: tokio::sync::watch::Sender::new(0),
         })
     }
 
@@ -73,9 +88,44 @@ impl Hub {
         self.h264_transcode.set(source).is_ok()
     }
 
+    /// Sets the gate of the sources, once: a later call is ignored and returns
+    /// `false`. Set it before the streams are made: a source built earlier is
+    /// not gated ([`crate::gate`]).
+    pub fn set_gate(&self, gate: Arc<dyn crate::gate::SourceGate>) -> bool {
+        self.gate.set(gate).is_ok()
+    }
+
+    /// What the gate changes for `stream`, when it has one and the stream is
+    /// gated.
+    pub(crate) fn gate_policy(&self, stream: &str) -> Option<crate::gate::GatePolicy> {
+        self.gate.get().map(|gate| gate.policy(stream)).filter(|policy| policy.gated)
+    }
+
+    /// A slot for source `index` of `stream`, tied to the gate when there is
+    /// one.
+    fn slot(&self, stream: &str, index: usize, spec: SourceSpec, driver: Arc<dyn SourceDriver>) -> Arc<Slot> {
+        let link = self.gate.get().map(|gate| crate::gate::GateLink::new(gate.clone(), stream, index, spec.target()));
+        let slot = Slot::new(spec, driver, &self.limits, self.epoch);
+        if let Some(link) = link {
+            slot.bind_gate(link);
+        }
+        slot
+    }
+
     /// What makes a stream's H.264 transcode, when one was set.
     pub fn h264_transcode(&self) -> Option<crate::h264_transcode::TranscodeSource> {
         self.h264_transcode.get().copied()
+    }
+
+    /// Sets what makes a stream's slate, once: a later call is ignored and
+    /// returns `false` ([`crate::gap`]).
+    pub fn set_gap_maker(&self, maker: Arc<dyn crate::gap::GapMaker>) -> bool {
+        self.gap_maker.set(maker).is_ok()
+    }
+
+    /// What makes a stream's slate, when one was set.
+    pub fn gap_maker(&self) -> Option<Arc<dyn crate::gap::GapMaker>> {
+        self.gap_maker.get().cloned()
     }
 
     /// Sets the output memory budget, once: a later call is ignored and
@@ -98,6 +148,11 @@ impl Hub {
     /// The hub itself, as its streams and drivers hold it.
     pub(crate) fn me(&self) -> Weak<Hub> {
         self.me.clone()
+    }
+
+    /// Changes each time a stream is made.
+    pub(crate) fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.appeared.subscribe()
     }
 
     /// The factories its sources are built with.
@@ -125,9 +180,14 @@ impl Hub {
 
     /// Creates or replaces a stream. Replacing a stream with the very same
     /// sources changes nothing (its consumers keep watching); replacing it
-    /// with different ones closes the old stream, and its consumers end
-    /// (those reading it through an alias move to the new one). A stream
-    /// whose aliases would lead back to it is refused ([`SpecError::Cycle`]).
+    /// with different ones changes its list of sources in place: the stream,
+    /// its consumers (WebRTC, RTSP, HTTP, those reading it through an alias)
+    /// and its derived streams stay, a source that is in both lists is kept
+    /// running as it is, and a consumer that read a source that is gone goes
+    /// on with the new ones from their next keyframe, on the same timeline
+    /// (go2rtc keeps its consumers too; MediaMTX reloads without ending its
+    /// readers). A stream whose aliases would lead back to it is refused
+    /// ([`SpecError::Cycle`]).
     pub fn upsert<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<Arc<Stream>, HubError> {
         validate_name(name)?;
         if sources.is_empty() {
@@ -141,40 +201,106 @@ impl Hub {
             .enumerate()
             .map(|(index, raw)| SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error }))
             .collect::<Result<Vec<_>, _>>()?;
+        // The `publisher:` that a client's arrival added to the stream
+        // ([`crate::Ingest`]) is not part of its entry: the same entry again
+        // changes nothing, and a different one keeps the client.
         if let Some(existing) = self.get(name)
-            && existing.specs().eq(specs.iter())
+            && existing.persistent_specs().iter().eq(specs.iter())
         {
             return Ok(existing);
         }
         let ctx = FactoryCtx { hub: self.me.clone(), stream: name.to_owned() };
-        let sources = specs
+        let built = specs
             .into_iter()
             .enumerate()
             .map(|(index, spec)| {
                 let driver = self.drivers.build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
-                Ok(match driver.alias() {
-                    Some(alias) => Source::Alias { spec, alias: alias.clone() },
-                    None => Source::Slot(Slot::new(spec, driver, &self.limits, self.epoch)),
-                })
+                Ok((spec, driver))
             })
             .collect::<Result<Vec<_>, HubError>>()?;
-        let stream = Stream::new(name.to_owned(), sources, self.limits.clone(), self.me.clone());
-        let previous = {
-            let mut streams = self.write();
-            if !streams.contains_key(name) && streams.len() >= self.limits.max_streams {
-                return Err(HubError::TooManyStreams);
-            }
-            // Under the write lock: two upserts that each close half of a
-            // cycle cannot both pass.
-            if let Some((index, path)) = cycle(&streams, &stream) {
-                return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
-            }
-            streams.insert(name.to_owned(), stream.clone())
-        };
-        if let Some(previous) = previous {
-            previous.close();
+        let mut streams = self.write();
+        let existing = streams.get(name).cloned();
+        if existing.is_none() && streams.len() >= self.limits.max_streams {
+            return Err(HubError::TooManyStreams);
         }
-        Ok(stream)
+        // A source the stream already runs is kept as it is (one connection
+        // to a camera, its cached group of pictures and its readers), each
+        // standing for one source of the new list at most.
+        let mut reusable = existing.as_ref().map(|stream| stream.sources().to_vec()).unwrap_or_default();
+        let mut sources: Vec<Source> = built
+            .into_iter()
+            .enumerate()
+            .map(|(index, (spec, driver))| match driver.alias() {
+                Some(alias) => Source::Alias { spec, alias: alias.clone() },
+                None => {
+                    let at = reusable.iter().position(|old| matches!(old, Source::Slot(slot) if slot.spec == spec));
+                    match at.map(|at| reusable.remove(at)) {
+                        Some(kept @ Source::Slot(_)) => kept,
+                        _ => Source::Slot(self.slot(name, index, spec, driver)),
+                    }
+                }
+            })
+            .collect();
+        if let Some(existing) = &existing {
+            for held in existing.sources().iter() {
+                let carried = matches!(held, Source::Slot(slot) if slot.transient())
+                    && !sources
+                        .iter()
+                        .any(|next| matches!((next, held), (Source::Slot(a), Source::Slot(b)) if Arc::ptr_eq(a, b)));
+                if carried && sources.len() < self.limits.max_sources_per_stream {
+                    sources.push(held.clone());
+                }
+            }
+        }
+        // Under the write lock: two upserts that each close half of a
+        // cycle cannot both pass.
+        if let Some((index, path)) = cycle(&streams, name, &sources) {
+            return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
+        }
+        let Some(existing) = existing else {
+            let stream = Stream::new(name.to_owned(), sources, self.limits.clone(), self.me.clone());
+            streams.insert(name.to_owned(), stream.clone());
+            drop(streams);
+            self.appeared.send_modify(|made| *made = made.wrapping_add(1));
+            return Ok(stream);
+        };
+        // Still under the write lock: another upsert of this name reads the
+        // list this one leaves, never one with a source already stopped.
+        let stopped = existing.replace_sources(sources);
+        drop(streams);
+        tracing::info!(stream = name, stopped, "stream's sources replaced in place; its consumers go on");
+        Ok(existing)
+    }
+
+    /// Stops every source `name`'s stream runs now and lets the hub start
+    /// each again at its next demand (the API's
+    /// `POST /api/v1/streams/{name}/restart`, F21C1): a camera that rebooted
+    /// is reached again without waiting for its own stall timeout. The same
+    /// mechanism as a `publisher:` client leaving (`crate::ingest`): a fresh
+    /// [`crate::slot::Slot`] with the same driver and spec takes the old
+    /// one's place ([`Stream::replace_sources`]), so readers keep watching
+    /// and resolve against the new source's next keyframe. An alias
+    /// (`stream:` reading a sibling) is left as it is: restarting it has no
+    /// meaning of its own, only the stream it names does. `None` when there
+    /// is no such stream; otherwise the number of sources restarted (0 for a
+    /// stream whose only sources are aliases).
+    pub fn restart(&self, name: &str) -> Option<usize> {
+        let stream = self.get(name)?;
+        let current = stream.sources();
+        let mut restarted = 0usize;
+        let next: Vec<Source> = current
+            .iter()
+            .enumerate()
+            .map(|(index, source)| match source {
+                Source::Slot(slot) => {
+                    restarted += 1;
+                    Source::Slot(self.slot(name, index, slot.spec.clone(), slot.driver()))
+                }
+                other @ Source::Alias { .. } => other.clone(),
+            })
+            .collect();
+        stream.replace_sources(next);
+        Some(restarted)
     }
 
     /// Removes a stream; its consumers end. Whether it existed.
@@ -187,6 +313,20 @@ impl Hub {
             }
             None => false,
         }
+    }
+
+    /// Removes `stream` if it is still the one under its name, as
+    /// [`Self::remove`] does: a stream made again under the same name since is
+    /// left alone. Whether it was removed.
+    pub(crate) fn remove_stream(&self, stream: &Arc<Stream>) -> bool {
+        let mut streams = self.write();
+        if !streams.get(stream.name()).is_some_and(|held| Arc::ptr_eq(held, stream)) {
+            return false;
+        }
+        streams.remove(stream.name());
+        drop(streams);
+        stream.close();
+        true
     }
 
     /// A stream by name.
@@ -209,8 +349,9 @@ impl Hub {
         self.read().is_empty()
     }
 
-    /// Closes every stream.
+    /// Stops every push and closes every stream.
     pub fn shutdown(&self) {
+        self.pushers.clear();
         let streams = std::mem::take(&mut *self.write());
         for stream in streams.values() {
             stream.close();
@@ -226,27 +367,27 @@ impl Hub {
 /// narrower than any consumer's (every codec) is followed, so any loop
 /// resolution could enter is found. Each stream is entered once per wish per
 /// alias of `stream`, so the walk is bounded by the hub's streams.
-fn cycle(streams: &BTreeMap<String, Arc<Stream>>, stream: &Stream) -> Option<(usize, String)> {
-    let name = stream.name();
-    for (index, first) in stream.aliases() {
+fn cycle(streams: &BTreeMap<String, Arc<Stream>>, name: &str, sources: &[Source]) -> Option<(usize, String)> {
+    for (index, first) in crate::stream::aliases_of(sources) {
         for kind in MediaKind::ALL {
             let wish = MediaWant::Any.narrow(first.want().get(kind));
             if !wish.is_wanted() {
                 continue;
             }
-            let mut seen = HashSet::from([(first.target(), wish.clone())]);
-            let mut paths: Vec<(Vec<&str>, MediaWant)> = vec![(vec![first.target()], wish)];
+            let mut seen = HashSet::from([(first.target().to_owned(), wish.clone())]);
+            let mut paths: Vec<(Vec<String>, MediaWant)> = vec![(vec![first.target().to_owned()], wish)];
             while let Some((path, wish)) = paths.pop() {
-                let Some(&last) = path.last() else { continue };
+                let Some(last) = path.last() else { continue };
                 if last == name {
                     return Some((index, path.join(" -> ")));
                 }
-                let Some(next) = streams.get(last) else { continue };
-                for (_, alias) in next.aliases() {
+                let Some(next) = streams.get(last.as_str()) else { continue };
+                let next_aliases = next.aliases();
+                for (_, alias) in &next_aliases {
                     let narrowed = wish.narrow(alias.want().get(kind));
-                    if narrowed.is_wanted() && seen.insert((alias.target(), narrowed.clone())) {
+                    if narrowed.is_wanted() && seen.insert((alias.target().to_owned(), narrowed.clone())) {
                         let mut longer = path.clone();
-                        longer.push(alias.target());
+                        longer.push(alias.target().to_owned());
                         paths.push((longer, narrowed));
                     }
                 }

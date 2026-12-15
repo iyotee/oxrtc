@@ -46,6 +46,7 @@
         link('stream.mp4', 'fragmented MP4: H.264, H.265, AAC', api('api/stream.mp4?src=' + s)),
         link('stream.mp4, any sound', 'H.264, H.265, AAC, Opus, FLAC (G.711 and PCM as FLAC)', api('api/stream.mp4?src=' + s + '&mp4=all')),
         link('frame.mp4', 'one keyframe as an MP4 file', api('api/frame.mp4?src=' + s)),
+        link('stream.aac', 'the AAC track as ADTS: an <audio> plays it (404 when the stream has none)', api('api/stream.aac?src=' + s)),
         link('stream.m3u8, MPEG-TS', 'HLS in MPEG-TS: H.264, H.265, AAC', api('api/stream.m3u8?src=' + s)),
         link('stream.m3u8, fMP4', 'HLS in fragmented MP4, Low-Latency parts', api('api/stream.m3u8?src=' + s + '&mp4')),
         link('stream.mpd', 'DASH (dash.js, FFmpeg)', api('api/stream.mpd?src=' + s))),

@@ -12,7 +12,7 @@ use oxrtc_core::{Codec, CodecParams, Frame, MediaKind, TrackInfo, Want};
 use rtsp_types::headers::CSEQ;
 use rtsp_types::{Message, StatusCode};
 
-use crate::conn::{interleaved, target};
+use crate::conn::target;
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::packetize::{MAX_PAYLOAD, Packetizer};
 use crate::sdp::publishable;
@@ -47,7 +47,7 @@ fn summary(message: &Incoming) -> String {
 /// Everything the dispatcher reads off a request, then the response echoing
 /// its `CSeq`, which must parse back as one response with the same `CSeq`.
 fn request_paths(request: &rtsp_types::Request<Vec<u8>>) -> Result<(), String> {
-    let _ = interleaved(request);
+    let _ = crate::transport::offers(request);
     if let Some((_path, query)) = target(request) {
         let _ = Want::from_query(&query);
     }
@@ -168,6 +168,7 @@ pub fn tracks_from_bytes(data: &[u8]) -> Vec<TrackInfo> {
             Some(match codec.kind() {
                 MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
                 MediaKind::Audio => TrackInfo::audio(codec, clock, u16::from(channels % 9)),
+                MediaKind::Data => TrackInfo { clock_rate: clock, ..TrackInfo::data(codec) },
             })
         })
         .collect()
@@ -335,12 +336,31 @@ pub fn packetize_roundtrip(codec: Codec, bodies: &[Vec<u8>]) -> Result<(), Strin
         }
         // Its own harness, `jpeg_frame`: a frame is a whole file there.
         Codec::Jpeg => return Ok(()),
+        // Named by F30 CDC1, with no payloader yet: each joins this round trip when its payloader lands.
+        Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => return Ok(()),
     };
     let track = match codec.kind() {
         MediaKind::Video => TrackInfo::video(codec),
         MediaKind::Audio => {
             TrackInfo::audio(codec, spec.clock_rate.get(), spec.channels.map_or(1, std::num::NonZeroU16::get))
         }
+        MediaKind::Data => TrackInfo::data(codec),
     };
     let (sent, data) = match codec {
         Codec::H264 | Codec::H265 => {
@@ -451,6 +471,10 @@ pub use jpeg_harness::jpeg_frame;
 #[path = "fuzzing_auth.rs"]
 mod auth_harness;
 pub use auth_harness::authorization;
+
+#[path = "fuzzing_transport.rs"]
+mod transport_harness;
+pub use transport_harness::transport_header;
 
 /// The valid file the harness builds on, for the property tests that mutate it.
 #[cfg(test)]

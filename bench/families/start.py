@@ -5,6 +5,11 @@ first poll at once and one every `poll_ms`: the time to the first 200 of the API
 first `RTSP/1.0 200` for DESCRIBE of camera_1 (a stream whose source is the synthetic camera: the server dials it,
 so the figure holds the camera's connection, for every server alike). The binary's size is recorded as an
 information row. A run's figure is the mean of its cycles.
+
+Neither URL is asked before its port accepts a connection (`listening`), each attempt abandoned after 20 ms: on
+Windows a connect to a port nobody listens on is retried by the system and fails only after 2 s, and a poll that
+waited for it read every server's start-up as the first retry, half a second (go2rtc 529, oxrtc 529, MediaMTX
+550 ms in the first session of 2026-12-07).
 """
 
 from __future__ import annotations
@@ -13,7 +18,17 @@ import os
 import socket
 import time
 
-from common import free_port
+#: How long one attempt to connect waits: a listener on loopback accepts in well under a millisecond.
+CONNECT_TIMEOUT_S = 0.02
+
+
+def listening(port: int) -> bool:
+    """True when the port accepts a connection now (a refusal costs `CONNECT_TIMEOUT_S`, not the system's retries)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=CONNECT_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
 
 
 def describe_ok(port: int, stream: str, timeout: float = 5.0) -> bool:
@@ -43,9 +58,9 @@ def drive(run, server, record) -> None:
         stream = s.stream(1)
         try:
             while time.perf_counter() < deadline and got_describe is None:
-                if got_api is None and s.healthy():
+                if got_api is None and listening(s.api_port) and s.healthy():
                     got_api = (time.perf_counter() - t0) * 1000
-                if got_api is not None and describe_ok(s.rtsp_port, stream):
+                if got_api is not None and listening(s.rtsp_port) and describe_ok(s.rtsp_port, stream):
                     got_describe = (time.perf_counter() - t0) * 1000
                 else:
                     time.sleep(poll_s)

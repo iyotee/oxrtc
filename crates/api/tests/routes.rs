@@ -66,8 +66,8 @@ async fn schemes_lists_what_a_source_may_be_here() {
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.content_type(), "application/json");
     // A JSON array of strings, as go2rtc's (Home Assistant decodes a set of
-    // them); the fake's and the built-in `stream:`.
-    assert_eq!(reply.json(), json!(["fake", "stream"]));
+    // them); the fake's and the built-in `publisher:` and `stream:`.
+    assert_eq!(reply.json(), json!(["fake", "publisher", "stream"]));
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn streams_put_get_delete() {
 
     for (uri, reason) in [
         ("/api/streams?name=cam", "src is required"),
-        ("/api/streams?name=bad%20name&src=fake:cam1", "invalid stream name"),
+        ("/api/streams?name=bad%23name&src=fake:cam1", "invalid stream name"),
         ("/api/streams?name=x&src=fake:unknown", "no such fake"),
         ("/api/streams?name=x&src=nonsense", "no valid scheme"),
     ] {
@@ -166,7 +166,7 @@ async fn too_many_query_parameters() {
 }
 
 #[tokio::test]
-async fn identical_put_keeps_a_live_subscription() {
+async fn identical_put_keeps_a_live_subscription_and_so_does_another_source() {
     let api = Api::new();
     api.factory.add("cam1", Script::video(Codec::H264, 1000));
     api.factory.add("cam2", Script::video(Codec::H264, 1000));
@@ -184,8 +184,17 @@ async fn identical_put_keeps_a_live_subscription() {
         assert!(matches!(sub.recv().await.unwrap(), Event::Frame { .. }), "the viewer keeps receiving");
     }
 
+    // Other sources: the same stream, and the viewer goes on (D67).
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:cam2").await.status, StatusCode::OK);
-    assert!(stream.is_closed());
+    assert!(!stream.is_closed());
+    assert!(std::sync::Arc::ptr_eq(&stream, &api.hub.get("cam").unwrap()));
+    for _ in 0..10 {
+        let event = tokio::time::timeout(Duration::from_secs(5), sub.recv()).await.expect("no frame").expect("ended");
+        assert!(matches!(event, Event::Frame { .. } | Event::Tracks(_) | Event::Discontinuity));
+    }
+    assert_eq!(stream.snapshot().sources[0].url, "fake:cam2");
+    // Only a removal ends it.
+    assert_eq!(api.call(Method::DELETE, "/api/streams?src=cam").await.status, StatusCode::OK);
     let ended = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if sub.recv().await.is_err() {
@@ -194,7 +203,7 @@ async fn identical_put_keeps_a_live_subscription() {
         }
     })
     .await;
-    assert!(ended.is_ok(), "different sources end the old subscription");
+    assert!(ended.is_ok(), "a removed stream ends its subscription");
 }
 
 #[tokio::test]
@@ -384,7 +393,8 @@ async fn request_deadlines() {
     let start = tokio::time::Instant::now();
     let reply = api.call(Method::GET, "/api/frame.jpeg?src=cam").await;
     assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT);
-    assert_eq!(start.elapsed().as_secs(), 10);
+    // 30 s for the keyframe of a source still starting, 10 s to encode it.
+    assert_eq!(start.elapsed().as_secs(), 40);
     let reply = api.send(Method::POST, "/api/webrtc?src=cam", b"v=0".to_vec(), Some(&basic(USER, PASS))).await;
     assert_eq!(reply.status, StatusCode::CREATED, "webrtc has 60 s");
 

@@ -148,3 +148,31 @@ pub enum SnapshotError {
     #[error("internal error: {0}")]
     Internal(String),
 }
+
+/// The hooks engine, as the API asks it (F23 HKB1): its statistics, its ring
+/// of deliveries, its catalogue of events, a synthetic delivery and a flush.
+/// The binary implements it over the engine of `oxrtc-hooks`; the API depends
+/// on neither it nor HTTP clients. Nothing it returns holds a secret (an
+/// endpoint's URL is redacted to its host), and the API checks that again.
+pub trait HooksBackend: Send + Sync + 'static {
+    /// Every endpoint and the totals.
+    fn status(&self) -> crate::hooks_model::HooksStatus;
+    /// The ring's deliveries, newest first, of one endpoint or of all, at most
+    /// `limit` of them (the API bounds it).
+    fn deliveries(
+        &self,
+        endpoint: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::hooks_model::DeliveryView>, crate::hooks_model::HooksError>;
+    /// Every kind of event the engine knows.
+    fn catalog(&self) -> Vec<crate::hooks_model::CatalogEntry>;
+    /// Makes one synthetic event (`data.test: true`), sends it to the one
+    /// endpoint and answers how it ended.
+    fn test(
+        &self,
+        request: crate::hooks_model::TestRequest,
+    ) -> BoxFuture<'static, Result<crate::hooks_model::TestOutcome, crate::hooks_model::HooksError>>;
+    /// Drops the events waiting for one endpoint or for all, counting them.
+    fn flush(&self, endpoint: Option<&str>)
+    -> Result<crate::hooks_model::FlushOutcome, crate::hooks_model::HooksError>;
+}

@@ -3,18 +3,38 @@
 //! that broke; a panic is a defect by itself.
 
 use oxrtc_core::h265_receiver::HevcReceiver;
-use oxrtc_core::{Codec, MediaKind, MediaWant};
+use oxrtc_core::{Codec, MediaKind, MediaWant, Want};
 
 use crate::ws::message::{self, Dialect, Incoming, Outgoing};
 use crate::ws::mse;
+
+#[path = "fuzzing_control.rs"]
+mod control_harness;
+pub use control_harness::control_query;
 
 #[path = "fuzzing_login.rs"]
 mod login_harness;
 pub use login_harness::login_request;
 
+#[path = "fuzzing_rtsptoweb.rs"]
+mod rtsptoweb_harness;
+pub use rtsptoweb_harness::rtsptoweb_request;
+
 #[path = "fuzzing_origins.rs"]
 mod origins_harness;
 pub use origins_harness::origins;
+
+#[path = "fuzzing_paths.rs"]
+mod paths_harness;
+pub use paths_harness::paths_config;
+
+#[path = "fuzzing_reload.rs"]
+mod reload_harness;
+pub use reload_harness::reload_plan;
+
+#[path = "fuzzing_expand.rs"]
+mod expand_harness;
+pub use expand_harness::config_expand;
 
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
@@ -151,11 +171,56 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
         let families: &[&str] = match kind {
             MediaKind::Video => &["avc1", "avc3", "hvc1", "hev1"],
             MediaKind::Audio => &["mp4a.40", "opus", "flac"],
+            // A codec list names no data track.
+            MediaKind::Data => &[],
         };
         let lower = codecs.to_ascii_lowercase();
         if named && !families.iter().any(|f| lower.contains(f)) {
             return Err(format!("{codecs:?} asks for {kind:?} no name said"));
         }
+    }
+    Ok(())
+}
+
+/// What the raw routes read of a query through [`crate::rawout`], `stream.aac`'s
+/// among them: the filters narrowed to what a writer takes name no codec
+/// twice, none of the other kind, none it cannot write and never any codec
+/// at all, and the default when the query names neither; `stream.aac`'s wish
+/// is the AAC track whatever the query says; `start` and `queue` are read to
+/// the values they name or refused, never anything else.
+fn raw_query(query: &str) -> Result<(), String> {
+    let can = Want::preferred(&[Codec::H264, Codec::Aac, Codec::Pcma]);
+    let default = Want::preferred(&[Codec::H264]);
+    if let Ok(want) = crate::rawout::filtered(query, &can, &default) {
+        let names = form_urlencoded::parse(query.as_bytes()).any(|(k, _)| k == "video" || k == "audio");
+        if !names && want != default {
+            return Err(format!("{query:?} names no media and got {want:?}"));
+        }
+        for kind in [MediaKind::Video, MediaKind::Audio] {
+            if let MediaWant::OneOf(list) = want.get(kind) {
+                for (at, codec) in list.iter().enumerate() {
+                    let again = list.iter().skip(at + 1).any(|c| c == codec);
+                    if codec.kind() != kind || again || !can.get(kind).accepts(*codec) {
+                        return Err(format!("{query:?} made {list:?} for {kind:?}"));
+                    }
+                }
+            }
+            if *want.get(kind) == MediaWant::Any {
+                return Err(format!("{query:?} asks for any {kind:?}"));
+            }
+        }
+    }
+    if crate::aac::wish() != crate::rawout::sound_only(&[Codec::Aac]) {
+        return Err("stream.aac's wish is not the AAC track alone".into());
+    }
+    // `start` is read from the raw query, as the routes read it.
+    let holds = |value: &str| query.trim_start_matches('?').split('&').any(|pair| pair == format!("start={value}"));
+    match oxrtc_core::Start::from_query(query) {
+        Ok(Some(start)) if !holds(start.as_str()) => return Err(format!("{query:?} read as {start:?}")),
+        Ok(None) if query.trim_start_matches('?').split('&').any(|p| p.starts_with("start=")) => {
+            return Err(format!("{query:?} holds a start and none was read"));
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -168,6 +233,7 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
 /// long, and whose `filename*` decodes back to the name kept.
 pub fn mp4_query(data: &[u8]) -> Result<(), String> {
     let Ok(query) = std::str::from_utf8(data) else { return Ok(()) };
+    raw_query(query)?;
     if let Ok(wish) = crate::mp4::stream_wish(query) {
         let writable = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
         for kind in [MediaKind::Video, MediaKind::Audio] {

@@ -93,6 +93,9 @@ pub struct Limits {
     pub declined_backoff_initial: Duration,
     /// See `declined_backoff_initial`.
     pub declined_backoff_max: Duration,
+    /// Outbound pushes: how many, and how a failed one is retried
+    /// ([`crate::push`]).
+    pub push: crate::push::PushLimits,
     /// Two-way audio: lines, queues, durations, caches ([`crate::talk`]).
     pub talk: crate::talk::TalkLimits,
 }
@@ -166,6 +169,7 @@ impl Default for Limits {
             auth_backoff_max: Duration::from_secs(600),
             declined_backoff_initial: Duration::from_secs(5),
             declined_backoff_max: Duration::from_secs(60),
+            push: crate::push::PushLimits::default(),
             talk: crate::talk::TalkLimits::default(),
         }
     }

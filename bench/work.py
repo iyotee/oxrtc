@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import re
 
+import framecode
+
 LIVE = "live (webrtc.lip_sync: false)"
 #: oxrtc 0.1.x named a stream per track, which left the browser's lip sync off
 #: whatever the configuration said (D30): its runs are told apart.
@@ -32,24 +34,36 @@ def oxrtc_mode(run: dict) -> str:
         text = json.dumps(text)
     mode = LIVE if re.search(r"\blip_sync\W+false", text) else LIP_SYNC
     lag = re.search(r"\bsound_lag_ms\W+(\d+)", text)
-    return f"{mode}, sound_lag_ms {lag.group(1)}" if lag else mode
+    mode = f"{mode}, sound_lag_ms {lag.group(1)}" if lag else mode
+    hold = re.search(r"\bstall_hold_ms\W+(\d+)", text)
+    return f"{mode}, stall_hold_ms {hold.group(1)}" if hold else mode
 
 
 # -- what was delivered -------------------------------------------------------------
 
+#: A run that began with the machine this busy (`background.machine_cpu_pct`, read just before it) measured the
+#: job that shared it, not the contenders. Bench round 2 had no run beginning above 60 %; the sessions of
+#: P1 BENCHFIX, whose quiet-machine acquire timed out behind other lanes' compilers, had eight above 90.
+SATURATED_PCT = 90.0
+
+
 def run_error(run: dict) -> str | None:
+    """Why a run gives no figure to any row (None: it does): it failed, or it began on a saturated machine."""
     if run.get("status") == "ok":
+        busy = (run.get("background") or {}).get("machine_cpu_pct")
+        if isinstance(busy, (int, float)) and busy >= SATURATED_PCT:
+            return f"the machine was saturated when the run began ({busy:g} % CPU: another job shared it)"
         return None
     return (run.get("error") or "the run failed").replace("\n", " ")[:160]
 
 
 def frames_delivered(run: dict) -> float | None:
     """Every picture the server handed its consumers over the run: each
-    viewer's pictures decoded (its last `getStats()`) and each RTSP reader's
-    count. None when no consumer counted any."""
+    viewer's pictures decoded (its last `getStats()`) and each RTSP, RTMP and
+    HTTP-FLV reader's count. None when no consumer counted any."""
     viewers = (run.get("browser") or {}).get("viewers") or []
     decoded = [(v.get("video_stats_last") or {}).get("framesDecoded") for v in viewers]
-    read = [r.get("count") for r in run.get("readers") or []]
+    read = [r.get("count") for key in ("readers", "rtmp_readers", "flv_readers") for r in run.get(key) or []]
     counted = [n for n in decoded + read if isinstance(n, (int, float))]
     return float(sum(counted)) if counted and sum(counted) > 0 else None
 
@@ -147,3 +161,69 @@ def all_running_value(key: str):
         return (value, None) if value is not None else (None, "no figure")
 
     return get
+
+
+# -- recording (F19B1, PLAN-F19-REC.md item 5) --------------------------------------
+
+def record_files_written(run: dict) -> int | None:
+    """Files on disk at the end of a recording run (`run.py`'s `record_summary`); None
+    without `record:` on this run."""
+    rec = run.get("record")
+    return rec["files"] if rec else None
+
+
+def record_bytes_written(run: dict) -> int | None:
+    """Bytes on disk at the end of a recording run; None without `record:` on this run."""
+    rec = run.get("record")
+    return rec["bytes"] if rec else None
+
+
+def record_first_file_delay_s(run: dict) -> float | None:
+    """How long after the run began the first segment file appeared; None without `record:`
+    on this run, or if no file ever appeared (a contender that cannot record it: REC1 then
+    shows a run error, not this figure)."""
+    rec = run.get("record") or {}
+    return rec.get("first_file_delay_s")
+
+
+def record_segment_length_error_s(run: dict) -> dict | None:
+    """Mean and max |measured - asked| among the closed segments' lengths (the gaps between
+    consecutive files' mtimes, `durability.tree_summary`), against the scenario's own
+    `record.segment_s`; None without at least one closed segment (a run shorter than one
+    segment) or without `record:` on this run."""
+    rec = run.get("record") or {}
+    lengths = rec.get("segment_lengths_s") or []
+    asked = rec.get("segment_s_asked")
+    if not lengths or asked is None:
+        return None
+    errors = [abs(length - asked) for length in lengths]
+    return {"mean_s": sum(errors) / len(errors), "max_s": max(errors)}
+
+
+def record_bytes_per_source_bit(run: dict) -> float | None:
+    """Bytes written per bit the camera emitted over the run (`record_bytes_written` over the
+    source's nominal bitrate times the run's length, over 8): near 1 says a contender's
+    recording is close to a straight copy of the source; well under 1 says it is re-encoding
+    or dropping frames; well over says container overhead (boxes, parts, padding). None
+    without `record:` on this run or a source bitrate (`run.py` always sets one when it does)."""
+    rec = run.get("record") or {}
+    written, bits_per_s = rec.get("bytes"), rec.get("source_bits_per_s")
+    seconds = run.get("duration_s")
+    if not rec or written is None or not bits_per_s or not seconds:
+        return None
+    source_bytes = bits_per_s * seconds / 8.0
+    return written / source_bytes if source_bytes else None
+
+
+def durability_lag(run: dict) -> dict | None:
+    """Summary of the recorder's durability lag (`record_durability`'s series, `run.py`'s
+    `durability.DurabilitySampler`): mean/p95/max seconds the newest byte on disk lagged its
+    sample's own wall clock, among samples taken once a file existed (a run's cold start,
+    before anything is on disk yet, is not durability: `lag_s: None` samples are dropped, not
+    counted as zero). None without a `record_durability` series, or if every sample in it was
+    taken before the first file appeared."""
+    samples = run.get("record_durability") or []
+    lags = [s["lag_s"] for s in samples if s.get("lag_s") is not None]
+    if not lags:
+        return None
+    return {"mean_s": sum(lags) / len(lags), "max_s": max(lags), "p95_s": framecode.percentile(lags, 95)}

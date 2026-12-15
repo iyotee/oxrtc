@@ -1,0 +1,5 @@
+GET /cam HTTP/1.1
+Host: 127.0.0.1:58444
+X-Sessioncookie: 039c93888512454b99a0e26c2c49fa27
+Accept: application/x-rtsp-tunnelled
+

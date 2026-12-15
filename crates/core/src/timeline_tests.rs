@@ -102,6 +102,48 @@ fn transcodes_restarted_on_the_cached_gop_do_not_add_up_their_leads() {
 }
 
 #[test]
+fn a_source_that_takes_the_place_of_another_goes_on_after_what_it_had_given() {
+    let epoch = Instant::now();
+    // The old source ran 6 s ahead of the wall clock (a transcode working through a group of pictures).
+    let mut old = timelines(&[video(), sound(8000)]);
+    old.map(0, 0, ms(epoch, 1000), epoch);
+    let ahead = old.map(0, 7 * SEC, ms(epoch, 1040), epoch);
+    assert_eq!(ahead, SEC + 7 * SEC);
+    old.map(1, 0, ms(epoch, 1000), epoch);
+    let heard = old.map(1, 8000 * 5, ms(epoch, 1040), epoch);
+
+    // The new one is anchored by the wall clock, 2 s after the epoch: before the old one's time.
+    let mut new = Timelines::default();
+    new.inherit(&old.highs());
+    new.set_tracks(&[video(), sound(16_000)]);
+    let first = new.map(0, 5000, ms(epoch, 2000), epoch);
+    assert!(first > ahead, "{first} after {ahead}");
+    assert_eq!(first, ahead + i64::from(90_000 / 25));
+    // The sound is carried over in its own clock rate.
+    let first_sound = new.map(1, 9, ms(epoch, 2000), epoch);
+    assert!(first_sound > heard * 2, "{first_sound} after {heard} at twice the rate");
+    // Its steps are its own from then on.
+    assert_eq!(new.map(0, 5000 + 3600, ms(epoch, 2040), epoch), first + 3600);
+
+    // Without the inheritance the new source starts at the wall clock, behind.
+    let mut alone = timelines(&[video()]);
+    assert_eq!(alone.map(0, 5000, ms(epoch, 2000), epoch), 2 * SEC);
+}
+
+#[test]
+fn what_is_inherited_survives_a_reset_nobody_watched_and_is_used_once() {
+    let epoch = Instant::now();
+    let mut new = Timelines::default();
+    new.inherit(&[(MediaKind::Video, 90_000, 10 * SEC)]);
+    let mut new = new.forgotten();
+    new.set_tracks(&[video()]);
+    assert_eq!(new.map(0, 0, ms(epoch, 2000), epoch), 10 * SEC + SEC / 25);
+    // A later list does not inherit it again.
+    new.set_tracks(&[video(), sound(8000)]);
+    assert_eq!(new.highs().len(), 1);
+}
+
+#[test]
 fn a_jump_back_inside_a_run_is_a_restart() {
     let epoch = Instant::now();
     let mut t = timelines(&[video()]);

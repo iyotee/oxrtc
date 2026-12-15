@@ -30,12 +30,58 @@ struct SourceInfo {
     /// An alias's stream: the fields above are then the source it reads there.
     #[serde(skip_serializing_if = "Option::is_none")]
     reads: Option<String>,
+    /// How the media is carried (`tcp`, `udp`), once the source is connected
+    /// and says (oxrtc only; `protocol` of the producer has go2rtc's words).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<String>,
+    /// Media packets received on the current connection, the ones lost by
+    /// their sequence numbers, the control (RTCP) packets, and the interarrival
+    /// jitter in milliseconds, to the microsecond (oxrtc only; written with
+    /// `transport`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_packets: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_lost: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtcp_packets: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jitter_ms: Option<f64>,
+    /// What a source read over UDP has put back in order, dropped twice-sent
+    /// or too-late packets of, and refused (oxrtc only, F13C2; written with
+    /// `transport=udp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_reordered: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_duplicate: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_late: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_dropped: Option<u64>,
+    /// The client that publishes into the source, while one does (oxrtc
+    /// only): a stream's `publisher:` source, taken through the ingest
+    /// registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publisher: Option<PublisherInfo>,
     /// A source this server runs for the stream, not one of its own: the
     /// Motion JPEG transcode of a stream with no JPEG (D46). A client that
     /// sets the stream again from its listing (the web interface's editor)
     /// leaves it out; written only when true.
     #[serde(skip_serializing_if = "is_false")]
     derived: bool,
+}
+
+/// Who publishes into a source (oxrtc only).
+#[derive(Debug, Serialize)]
+struct PublisherInfo {
+    /// `rtsp`, `rtmp`, `whip`, `srt`...
+    protocol: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_addr: Option<String>,
+    /// The user it authenticated as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    /// How long it has held the source.
+    age_ms: u64,
 }
 
 /// One source as go2rtc lists it: every source of the stream, its `url`
@@ -48,6 +94,13 @@ struct Producer {
     /// The scheme of the source (oxrtc's; go2rtc names the protocol it read).
     #[serde(skip_serializing_if = "Option::is_none")]
     format_name: Option<String>,
+    /// The protocol and how it is carried, go2rtc's own words (`rtsp+tcp`),
+    /// from what the source says of its connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<String>,
+    /// The peer's address as connected, go2rtc's `remote_addr`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_addr: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     medias: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -82,6 +135,12 @@ struct Consumer {
     medias: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_addr: Option<String>,
+    /// For a push: its protocol and its destination, redacted (go2rtc's
+    /// names).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     /// The `User-Agent` of its request, as go2rtc lists it.
     #[serde(skip_serializing_if = "Option::is_none")]
     user_agent: Option<String>,
@@ -114,6 +173,21 @@ fn sdp_name(codec: Codec) -> &'static str {
         Codec::Pcmu => "PCMU",
         Codec::Aac => "MPEG4-GENERIC",
         Codec::L16 => "L16",
+        Codec::Vp8 => "VP8",
+        Codec::Vp9 => "VP9",
+        Codec::Av1 => "AV1",
+        Codec::Mpeg4Video => "MP4V-ES",
+        Codec::Mpeg12Video => "MPV",
+        Codec::G722 => "G722",
+        Codec::G726 => "G726-32",
+        Codec::MpegAudio => "MPA",
+        Codec::Ac3 => "AC3",
+        Codec::Eac3 => "EAC3",
+        Codec::Flac => "FLAC",
+        Codec::L8 => "L8",
+        Codec::L24 => "L24",
+        Codec::Klv => "KLV",
+        Codec::PassVideo | Codec::PassAudio | Codec::PassData => "PASS-THROUGH",
     }
 }
 
@@ -179,10 +253,12 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
         .sources
         .iter()
         .map(|s| {
-            if s.state != SourceState::Running && s.tracks.is_empty() {
+            if !matches!(s.state, SourceState::Running | SourceState::Publishing) && s.tracks.is_empty() {
                 return Producer {
                     url: s.url.clone(),
                     format_name: None,
+                    protocol: None,
+                    remote_addr: None,
                     medias: Vec::new(),
                     receivers: Vec::new(),
                     bytes_recv: None,
@@ -190,7 +266,19 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             }
             Producer {
                 url: s.url.clone(),
-                format_name: s.url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()),
+                // A client's publication is named by its protocol, as go2rtc
+                // names the protocol it read.
+                format_name: match &s.publisher {
+                    Some(publisher) => Some(publisher.protocol.to_owned()),
+                    None => s.url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()),
+                },
+                protocol: s.detail.as_ref().and_then(|d| d.protocol.clone()),
+                // The peer of the connection, or the client that publishes.
+                remote_addr: s
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.peer.clone())
+                    .or_else(|| s.publisher.as_ref().and_then(|p| p.remote.clone())),
                 medias: s.tracks.iter().map(producer_media).collect(),
                 receivers: s
                     .tracks
@@ -215,6 +303,8 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
                 _ => Vec::new(),
             },
             remote_addr: c.remote.clone(),
+            protocol: c.protocol.clone(),
+            url: c.url.clone(),
             user_agent: c.user_agent.clone(),
             queue: c.class.as_str(),
             frames: c.frames,
@@ -238,7 +328,25 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rejected: s.rejected,
             demand: s.demand,
             reads: s.reads.clone(),
-            derived: index >= own,
+            transport: s.detail.as_ref().and_then(|d| d.transport.clone()),
+            rtp_packets: s.detail.as_ref().map(|d| d.packets),
+            rtp_lost: s.detail.as_ref().map(|d| d.lost),
+            rtcp_packets: s.detail.as_ref().map(|d| d.control_packets),
+            jitter_ms: s.detail.as_ref().map(|d| d.jitter_us as f64 / 1000.0),
+            rtp_reordered: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.reordered),
+            rtp_duplicate: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.duplicate),
+            rtp_late: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.late),
+            rtp_dropped: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.dropped),
+            publisher: s.publisher.as_ref().map(|p| PublisherInfo {
+                protocol: p.protocol,
+                remote_addr: p.remote.clone(),
+                user: p.user.clone(),
+                age_ms: u64::try_from(p.age.as_millis()).unwrap_or(u64::MAX),
+            }),
+            // A publisher the ingest registry added to the stream goes with
+            // its client: a client that sets the stream again from its
+            // listing leaves it out.
+            derived: index >= own || s.publisher.as_ref().is_some_and(|p| p.transient),
         })
         .collect();
     StreamInfo { producers, consumers, sources }

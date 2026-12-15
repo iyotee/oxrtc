@@ -63,7 +63,9 @@ fn aac_gets_adts_headers_ffmpeg_reads() {
     // HE-AAC: the core's AAC-LC at 24 kHz.
     let he = TrackInfo::audio(Codec::Aac, 48_000, 2)
         .with_params(CodecParams::Aac { config: Bytes::from_static(&[0x2b, 0x11, 0x88, 0]) });
-    assert!(matches!(Es::of(&he).unwrap(), Es::Aac { profile: 1, rate_index: 6, channels: 2 }));
+    // Profile 1 (AAC-LC core), rate index 6, two channels.
+    let Es::Aac(adts) = Es::of(&he).unwrap() else { panic!("not AAC") };
+    assert_eq!(adts.header(1).map(|h| (h[2], h[3] >> 6)), Some((0x58, 2)));
     // An explicit rate, no layout, no config: refused.
     for config in [&[0x17, 0x80, 0x5d, 0xc0, 0x10][..], &[0x11, 0x80]] {
         let t = TrackInfo::audio(Codec::Aac, 48_000, 2)

@@ -21,8 +21,14 @@
 #![forbid(unsafe_code)]
 
 mod candidates;
+mod client;
 mod filters;
 mod hevc;
+mod lateness;
+mod mic;
+mod mic_ingest;
+mod mic_offer;
+mod mic_sdp;
 mod mismatch;
 mod msid;
 mod names;
@@ -36,6 +42,7 @@ mod resource;
 mod server;
 mod session;
 mod socket;
+pub mod source;
 mod stun;
 mod tcp;
 mod turn;
@@ -49,8 +56,12 @@ pub mod fuzzing;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+pub use client::WebRtcClient;
 pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;
+pub use mic::{MicOutcome, MicState};
+pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};
+pub use mic_offer::{MicCodec, MicLine, MicOffer};
 pub use offer::{MAX_NAMED, MAX_OFFER_BYTES, OfferedCodecs};
 pub use resource::{Answered, MAX_CANDIDATES_PER_PATCH, MAX_TRICKLED_CANDIDATES, ResourceError};
 pub use server::WebRtcServer;
@@ -102,6 +113,10 @@ pub struct WebRtcConfig {
     pub tcp: bool,
     /// How the sound and the picture are sent to be played together.
     pub playout: Playout,
+    /// Why a page's microphone is not taken, when it is switched off
+    /// (`webrtc.allow_microphone`, `api.allow_talk`): the reason a page is
+    /// told. `None`: a page that has a speaker to talk to may.
+    pub microphone_off: Option<String>,
 }
 
 /// How a session's sound and picture are sent to be played together (D30).
@@ -129,6 +144,13 @@ pub struct Playout {
     /// dated when they arrived. Nothing with lip sync off, or for a session
     /// that sends no sound.
     pub sound_lag: Duration,
+    /// The most a picture is held for a source whose keyframes come late
+    /// (W8, D70): the `playout-delay` extension asks the browser to hold it
+    /// as long as the latest keyframes were late, while that is over 300 ms,
+    /// up to this. At most [`MAX_STALL_HOLD`]; zero: never held, a stall is a
+    /// freeze as before. A source whose keyframes come on time is not held
+    /// whatever this is, and carries no extension with lip sync on.
+    pub stall_hold_max: Duration,
 }
 
 /// Default [`Playout::sound_late_max`] (D30, roadmap W1b).
@@ -150,6 +172,11 @@ pub const DEFAULT_SOUND_LAG: Duration = Duration::from_millis(20);
 /// session is never given more, whatever it is told.
 pub const MAX_SOUND_LAG: Duration = Duration::from_millis(40);
 
+/// The longest [`Playout::stall_hold_max`]: the owner's answer of 2026-12-01
+/// ("it may keep up to 0.5 s more"). A session is never held longer, whatever
+/// it is told.
+pub const MAX_STALL_HOLD: Duration = lateness::MAX_HOLD;
+
 impl Default for Playout {
     fn default() -> Self {
         Self {
@@ -157,6 +184,7 @@ impl Default for Playout {
             sound_late_max: Some(DEFAULT_SOUND_LATE_MAX),
             lip_sync: true,
             sound_lag: DEFAULT_SOUND_LAG,
+            stall_hold_max: MAX_STALL_HOLD,
         }
     }
 }
@@ -175,6 +203,7 @@ impl Default for WebRtcConfig {
             ice_retire_grace: Duration::from_secs(60),
             tcp: true,
             playout: Playout::default(),
+            microphone_off: None,
         }
     }
 }

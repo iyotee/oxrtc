@@ -121,7 +121,9 @@ async fn a_token_only_server_sends_a_browser_to_its_login_page_and_challenges_no
         assert_eq!(sent.header("www-authenticate"), "Bearer realm=\"oxrtc\"", "{uri}");
     }
     // The login page and what it needs, read without a credential.
-    for path in ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg"] {
+    for path in
+        ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"]
+    {
         let sent = send(&api, Method::GET, path, &navigate, "", None).await;
         assert_eq!(sent.status, StatusCode::OK, "{path}");
         assert!(sent.header("content-security-policy").contains("default-src 'none'"), "{path}");

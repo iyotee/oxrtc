@@ -75,6 +75,12 @@ pub struct Subscription {
     upstream: Option<BoxFuture<'static, ()>>,
     /// The media of the routes that closed with it, being resolved again.
     lost: Want,
+    /// The lost media are read again from the cached group of pictures of
+    /// their new source (a stream read through an alias that was removed and
+    /// made again), not from its next keyframe, which is how a source that
+    /// was swapped out of a stream is followed: the cached group is dated
+    /// before the swap, and the readers' clock must go on forward.
+    resume_cached: bool,
     reselection: Option<Reselection>,
     registration: Registration,
     /// Who reads, for its queue budget and the log.
@@ -100,7 +106,7 @@ impl Subscription {
         deadline: Instant,
         tag: ConsumerTag,
     ) -> Self {
-        let (stream_probe, stream_first) = (stream.limits.probe_timeout, stream.limits.first_track_timeout);
+        let (stream_probe, stream_first) = stream.track_timeouts();
         let mut subscription = Self {
             stream,
             inputs: SelectAll::new(),
@@ -118,6 +124,7 @@ impl Subscription {
             next_check: Instant::now() + FAILURE_CHECK,
             upstream: None,
             lost: Want::default(),
+            resume_cached: true,
             reselection: None,
             registration,
             tag,
@@ -149,6 +156,12 @@ impl Subscription {
     /// The stream this subscription reads.
     pub fn stream(&self) -> &Arc<Stream> {
         &self.stream
+    }
+
+    /// Cancelled when the stream lets this consumer go for a newcomer: only a consumer whose tag is
+    /// [`crate::ConsumerTag::evictable`] is ever let go, and it must end its reading when this fires.
+    pub fn eviction(&self) -> crate::CancellationToken {
+        self.registration.evicted.clone()
     }
 
     /// The latest track list, once the first [`Event::Tracks`] was delivered.
@@ -239,7 +252,8 @@ impl Subscription {
                     match picks {
                         Ok(picks) => {
                             self.lost = Want::default();
-                            self.add_routes(picks, true);
+                            let cached = std::mem::replace(&mut self.resume_cached, true);
+                            self.add_routes(picks, cached);
                         }
                         // Removed, or nothing in its successor serves, and
                         // nothing else is read: the consumer is told, as for
@@ -268,19 +282,25 @@ impl Subscription {
         }
     }
 
-    /// Drops the routes resolved through a stream that closed (replaced or
-    /// removed), and resolves their media again in this stream: an alias then
-    /// reads the stream now under that name.
+    /// Drops the routes whose source was stopped (it left the stream's
+    /// sources when they were replaced, [`crate::Hub::upsert`]) or resolved
+    /// through a stream that was removed, and resolves their media again in
+    /// this stream: they go on with the sources it has now, from their next
+    /// keyframe; an alias reads the stream now under that name.
     fn reroute(&mut self) {
         let lost = &mut self.lost;
+        let mut swapped = false;
         self.routes.retain(|route| {
             if !route.upstream_closed() {
                 return true;
             }
+            swapped |= route.swapped();
             for (kind, wish) in &route.kinds {
                 match kind {
                     MediaKind::Video => lost.video = wish.clone(),
                     MediaKind::Audio => lost.audio = wish.clone(),
+                    // No consumer asks for data yet (CDC4), so no route carries it.
+                    MediaKind::Data => {}
                 }
             }
             false
@@ -289,7 +309,10 @@ impl Subscription {
         if self.lost.is_empty() {
             return;
         }
-        tracing::debug!(stream = self.stream.name(), "a stream read through an alias was replaced; reading it again");
+        if swapped {
+            self.resume_cached = false;
+        }
+        tracing::debug!(stream = self.stream.name(), swapped, "a source this consumer read is gone; reading again");
         self.reselect(Duration::ZERO);
     }
 
@@ -300,7 +323,7 @@ impl Subscription {
             if !after.is_zero() {
                 tokio::time::sleep(after).await;
             }
-            let deadline = Instant::now() + stream.limits.probe_timeout;
+            let deadline = Instant::now() + stream.track_timeouts().0;
             stream.select(&want, feeds, deadline).await
         }));
     }
@@ -314,10 +337,21 @@ impl Subscription {
     }
 
     fn handle(&mut self, input: u64, item: Result<Item, u64>) {
+        let _profiled = crate::prof_span!("subscription_deliver");
         match item {
             Err(lost) => {
                 self.registration.stats.dropped.fetch_add(lost, Ordering::Relaxed);
                 self.report_lag(lost);
+                if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
+                    route.need_keyframe = true;
+                }
+                if self.tracks.is_some() {
+                    self.pending.push_back(Event::Discontinuity);
+                }
+            }
+            Ok(Item::Discontinuity) => {
+                // Frames the source never delivered (a cutover from a slate
+                // that did not wait for a keyframe): video resumes at one.
                 if let Some(route) = self.routes.iter_mut().find(|r| r.id == input) {
                     route.need_keyframe = true;
                 }

@@ -100,6 +100,12 @@ impl Route {
                 tracks.iter().position(|t| t.kind == *kind && wish.accepts(t.codec)).map(|i| (*kind, i))
             })
             .collect();
+        // A transcode taken before it could say its codecs (`select.rs`, D27)
+        // was asked for every medium wanted: a medium none of its tracks
+        // carries is not waited for, as when it is chosen on its tracks.
+        if !self.chosen.is_empty() && self.slot.undeclared_transcode() {
+            self.kinds.retain(|(kind, _)| self.chosen.iter().any(|(k, _)| k == kind));
+        }
         self.tracks = Some(tracks);
         self.need_keyframe = true;
     }
@@ -108,17 +114,29 @@ impl Route {
         self.tracks.as_ref().and_then(|t| t.get(source_track)).is_some_and(|t| t.kind == MediaKind::Video)
     }
 
-    /// Whether a stream it was resolved through was replaced or removed.
+    /// Whether a stream it was resolved through was removed, or its source
+    /// was stopped for good: removed with its stream, or left out when the
+    /// stream's sources were replaced.
     pub(crate) fn upstream_closed(&self) -> bool {
-        self.via.iter().any(|stream| stream.is_closed())
+        self.slot.is_retired() || self.via.iter().any(|stream| stream.is_closed())
+    }
+
+    /// Whether it ended for the change of a source (its stream goes on).
+    pub(crate) fn swapped(&self) -> bool {
+        self.slot.is_retired() && !self.via.iter().any(|stream| stream.is_closed())
     }
 }
 
-/// Resolves when a stream one of `routes` was resolved through closes;
-/// `None` when they read their own stream only.
+/// Resolves when a stream one of `routes` was resolved through closes, or
+/// when the source of one is stopped for good (the stream's sources were
+/// replaced); `None` with no route.
 pub(crate) fn watch_upstream(routes: &[Route]) -> Option<BoxFuture<'static, ()>> {
-    let tokens: Vec<CancellationToken> =
-        routes.iter().flat_map(|route| route.via.iter().map(|stream| stream.closed.clone())).collect();
+    let tokens: Vec<CancellationToken> = routes
+        .iter()
+        .flat_map(|route| {
+            route.via.iter().map(|stream| stream.closed.clone()).chain(std::iter::once(route.slot.retired_token()))
+        })
+        .collect();
     if tokens.is_empty() {
         return None;
     }

@@ -102,6 +102,22 @@ fn the_wrapped_command_line_carries_ffmpegs_arguments_untouched() {
     assert!(!plan.read.iter().any(|p| p == Path::new("/etc")), "an argument never widens the plan");
 }
 
+/// The one file a sound is played from (F12C1) is added to what FFmpeg may
+/// read, and only it: never its directory, never a relative path.
+#[test]
+fn a_sound_s_file_is_readable_and_its_directory_is_not() {
+    let confine = Confinement::new("oxrtc-exec".into());
+    let file = PathBuf::from(if cfg!(windows) { "C:/media/a.wav" } else { "/media/a.wav" });
+    let more = [file.clone(), PathBuf::from("relative.wav")];
+    let plan = confine.plan_reading(Path::new("/usr/bin/ffmpeg"), &[], &more);
+    assert!(plan.read.contains(&file), "{:?}", plan.read);
+    assert!(!plan.read.iter().any(|p| p == Path::new("/media") || p == Path::new("relative.wav")));
+    let (_, argv) = confine.wrap_reading(Path::new("/usr/bin/ffmpeg"), &["-i".into()], &[], &more);
+    assert_eq!(Plan::parse(argv).unwrap().read, plan.read);
+    // The plain plan has not got it.
+    assert!(!confine.plan(Path::new("/usr/bin/ffmpeg"), &[]).read.contains(&file));
+}
+
 /// The startup check runs the real wrapper: on Linux it says what the
 /// ruleset became; elsewhere the wrapper refuses, and the check says why.
 #[tokio::test]

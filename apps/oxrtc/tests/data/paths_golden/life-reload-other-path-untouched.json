@@ -1,0 +1,53 @@
+{
+  "id": "life-reload-other-path-untouched",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M10"
+  ],
+  "note": "A change to another path leaves a live reader alone.",
+  "file": "paths:\n  cam1:\n    source: rtsp://{camera}/cam1\n    sourceOnDemand: true\n  x:\n    source: rtsp://{camera}/x\n    sourceOnDemand: true\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {},
+  "actions": [
+    {
+      "do": "hold",
+      "id": "r1",
+      "name": "cam1",
+      "outcome": {
+        "class": "plays",
+        "describe": {
+          "status": 200
+        },
+        "setup": 200,
+        "play": 200
+      }
+    },
+    {
+      "do": "reload",
+      "alive": {
+        "r1": true
+      },
+      "paths": [
+        {
+          "name": "cam1",
+          "conf_name": "cam1",
+          "ready": true,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 1
+        },
+        {
+          "name": "x",
+          "conf_name": "x",
+          "ready": false,
+          "online": true,
+          "source": "rtspSource",
+          "readers": 0
+        }
+      ]
+    }
+  ]
+}

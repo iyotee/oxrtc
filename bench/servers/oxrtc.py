@@ -12,14 +12,20 @@ full length); the runs found and fixed four oxrtc defects, see the commits.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
+from pathlib import Path
 
+import always_keys
+from servers import oxrtc_probe
 from servers.go2rtc import Go2rtc
 
 
 # Above the largest scenario's viewer count (B05: 100).
 BENCH_MAX_SESSIONS = 256
+# The RTMP connections of a scenario, publishers and readers, all from loopback.
+BENCH_MAX_RTMP = 256
 
 # `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false` (the
 # picture shown as it arrives, D30); unset, the default (lip sync on).
@@ -30,6 +36,12 @@ LIP_SYNC_ENV = "OXRTC_BENCH_LIP_SYNC"
 # on, 0 to 40; `0` is the sound dated when it arrived. An experiment (the
 # sweep that chose the default); an acceptance run leaves it unset.
 SOUND_LAG_ENV = "OXRTC_BENCH_SOUND_LAG_MS"
+
+# `OXRTC_BENCH_STALL_HOLD_MS=<ms>` runs oxrtc with that `webrtc.stall_hold_ms`
+# (W8, D70): the most a picture is held for a source's late keyframes, 0 to 500;
+# `0` never holds one (the "without" side of W8's measure). An experiment;
+# an acceptance run leaves it unset (500).
+STALL_HOLD_ENV = "OXRTC_BENCH_STALL_HOLD_MS"
 
 # `OXRTC_BENCH_LOG_LEVEL=debug` runs oxrtc with that `log.level`, to draw a
 # run's timeline from its log (W2: when a source was found silent, each retry
@@ -54,6 +66,21 @@ NATIVE_AUDIO_ENV = "OXRTC_BENCH_NATIVE_AUDIO"
 RTSP_INPUT_ENV = "OXRTC_BENCH_RTSP_INPUT"
 
 
+# `OXRTC_BENCH_FFMPEG_TEMPLATES='{"h264": "...", "rtsp": "..."}'` runs oxrtc with those
+# `ffmpeg:` templates (P3 FFMEM: a decoder's `-threads`, the encoder's, one at a time).
+# An experiment; unset, the defaults.
+FFMPEG_TEMPLATES_ENV = "OXRTC_BENCH_FFMPEG_TEMPLATES"
+
+
+# `OXRTC_BENCH_ALWAYS_AVAILABLE=0` runs oxrtc WITHOUT the `always_available:` section a scenario with `always:` asks
+# for (AA01's "oxrtc without the section": its viewers then keep the last picture, as go2rtc's do).
+ALWAYS_ENV = "OXRTC_BENCH_ALWAYS_AVAILABLE"
+# `OXRTC_BENCH_ALWAYS_AFTER_MS=<ms>` and `OXRTC_BENCH_ALWAYS_CONNECT_MS=<ms>` run oxrtc with those
+# `always_available.after_ms` / `connect_ms` (F24B5's sweep of the defaults); they override the scenario's.
+ALWAYS_AFTER_ENV = "OXRTC_BENCH_ALWAYS_AFTER_MS"
+ALWAYS_CONNECT_ENV = "OXRTC_BENCH_ALWAYS_CONNECT_MS"
+
+
 class Oxrtc(Go2rtc):
     serves_dash = True
     mjpeg_needs_source = False
@@ -61,10 +88,16 @@ class Oxrtc(Go2rtc):
     binary_name = "oxrtc"
     tested = True
     provenance = "docs/COMPATIBILITY.md and docs/DECISIONS.md (D1, D6, D7); run 2026-11-14"
+    always_mode = "always_available: the camera's streams, the text and timing defaults, a mid-grey background"
 
     def __post_init__(self) -> None:
         self.username = "bench"
         self.password = secrets.token_urlsafe(18)
+
+    @classmethod
+    def lacks(cls, feature: str) -> str | None:
+        """Asked of the binary itself (oxrtc_probe.py): F10's parts land one at a time."""
+        return oxrtc_probe.missing(cls).get(feature) if cls.available() else None
 
     def config(self, wants: set[str]) -> dict:
         config = super().config(wants)
@@ -74,7 +107,9 @@ class Oxrtc(Go2rtc):
         # Every bench viewer offers from loopback, as openIVR's backend does, and
         # B05 holds 100 at once: the defaults (64 in all, 32 per address, D9)
         # would measure the cap, not the server. go2rtc has no such limit.
-        config.setdefault("webrtc", {}).update(max_sessions=BENCH_MAX_SESSIONS, max_sessions_per_ip=BENCH_MAX_SESSIONS)
+        # X01 runs oxrtc at its defaults (options: default_limits): the bounds are what it measures.
+        if not self.options.get("default_limits"):
+            config.setdefault("webrtc", {}).update(max_sessions=BENCH_MAX_SESSIONS, max_sessions_per_ip=BENCH_MAX_SESSIONS)
         # Family scenarios (H03: a hundred HLS readers; O03: a thousand RTSP ones): the defaults'
         # bounds (16 sessions an address, D9) would measure the cap, not the server.
         hls = int(self.options.get("hls_sessions", 0))
@@ -85,11 +120,17 @@ class Oxrtc(Go2rtc):
             # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
             config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
         if self.options.get("rtsp_connections"):
-            config["rtsp"]["max_connections_per_ip"] = int(self.options["rtsp_connections"])
+            # The total (D83, 256 by default) and one address's share: the readers all come from loopback.
+            config["rtsp"].update(max_connections=int(self.options["rtsp_connections"]),
+                                  max_connections_per_ip=int(self.options["rtsp_connections"]))
+        if self.rtmp:
+            config["rtmp"].update(max_connections=BENCH_MAX_RTMP, max_connections_per_ip=BENCH_MAX_RTMP)
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
             config["webrtc"]["sound_lag_ms"] = int(os.environ[SOUND_LAG_ENV])
+        if os.environ.get(STALL_HOLD_ENV):
+            config["webrtc"]["stall_hold_ms"] = int(os.environ[STALL_HOLD_ENV])
         if os.environ.get(TRANSCODE_GRACE_ENV):
             config["api"]["transcode_idle_grace_ms"] = int(os.environ[TRANSCODE_GRACE_ENV])
         if os.environ.get(LOG_LEVEL_ENV):
@@ -98,7 +139,43 @@ class Oxrtc(Go2rtc):
             config.setdefault("ffmpeg", {})["native_audio"] = False
         if os.environ.get(RTSP_INPUT_ENV):
             config.setdefault("ffmpeg", {})["rtsp"] = os.environ[RTSP_INPUT_ENV]
+        if os.environ.get(FFMPEG_TEMPLATES_ENV):
+            config.setdefault("ffmpeg", {}).update(json.loads(os.environ[FFMPEG_TEMPLATES_ENV]))
+        if self.record:
+            # `record:` (3.3 of PLAN-F19-REC.md): the record crate's settings (crates/record/src/section.rs),
+            # not yet read by App::config (W2) - unknown to the binary today, harmless (config.rs denies no
+            # unknown field), and ready for when it is.
+            rec = self.record
+            config["record"] = {
+                "enabled": True,
+                "streams": "*",
+                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
+                "format": rec["format"],
+                "part_ms": rec["part_ms"],
+                "segment_seconds": rec["segment_s"],
+                "delete_after_seconds": rec["delete_after_s"],
+            }
+        if self.always and os.environ.get(ALWAYS_ENV) != "0":
+            config["always_available"] = self.always_section()
+        if self.record or self.playback:
+            config["playback"] = {"listen": f"127.0.0.1:{self.playback_port}"}
         return config
+
+    def always_section(self) -> dict:
+        """oxrtc's `always_available:` for this run's `always:` (F24, PLAN-F24-ALWAYS.md 3.5): the named streams, the
+        text, the clock and every other default as the binary has them, but the background a mid-grey, so that the
+        probes read a slate (framecode.classify) and not a dark picture."""
+        always = self.always or {}
+        section: dict = {"streams": list(always["streams"]), "background": always_keys.GREY}
+        for key, env in (("after_ms", ALWAYS_AFTER_ENV), ("connect_ms", ALWAYS_CONNECT_ENV)):
+            value = os.environ.get(env) or always.get(key)
+            if value is not None:
+                section[key] = int(value)
+        if always.get("hold"):
+            section["hold"] = True
+        if always.get("file"):
+            section["file"] = Path(always["file"]).as_posix()
+        return section
 
     def version(self) -> str | None:
         from common import binary_version

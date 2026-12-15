@@ -15,8 +15,17 @@ pub enum SourceState {
         /// Failed attempts so far.
         attempt: u32,
     },
+    /// Waiting for the gate of its stream to wake what it reads
+    /// ([`crate::gate`]): not a failure, and the attempt has not started.
+    Waking {
+        /// Failed attempts so far.
+        attempt: u32,
+    },
     /// Delivering media.
     Running,
+    /// A client publishes into it ([`crate::Ingest`]): its media is the
+    /// client's, nothing here runs it.
+    Publishing,
     /// Waiting before the next attempt.
     Retrying {
         /// Failed attempts so far.
@@ -37,10 +46,72 @@ impl SourceState {
         match self {
             Self::Idle => "idle",
             Self::Connecting { .. } => "connecting",
+            Self::Waking { .. } => "waking",
             Self::Running => "running",
+            Self::Publishing => "publishing",
             Self::Retrying { .. } => "retrying",
             Self::Failed { .. } => "failed",
         }
+    }
+}
+
+/// Longest text of a [`SourceDetail`] kept, in characters.
+pub const MAX_DETAIL_TEXT: usize = 64;
+
+/// What a source says of its own connection, polled when the stream is
+/// listed: the core knows no protocol, so these are words and counters any
+/// driver may fill in, and a driver that has nothing to say reports none.
+/// Nothing in it may carry a credential (a peer is an address, a protocol and
+/// a transport are fixed names).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceDetail {
+    /// The peer's address as connected (`192.168.1.10:554`).
+    pub peer: Option<String>,
+    /// The protocol and how it is carried, in go2rtc's words (`rtsp+tcp`).
+    pub protocol: Option<String>,
+    /// How the media is carried alone (`tcp`, `udp`).
+    pub transport: Option<String>,
+    /// Media packets received on the current connection.
+    pub packets: u64,
+    /// Media packets the peer sent that never arrived, by their sequence
+    /// numbers, on the current connection.
+    pub lost: u64,
+    /// Control packets the peer sent beside its media (a camera's sender
+    /// reports), on the current connection.
+    pub control_packets: u64,
+    /// The interarrival jitter of the media (RFC 3550, 6.4.1), in microseconds:
+    /// zero until two packets have come.
+    pub jitter_us: u64,
+    /// What the reorder buffer of a source read over UDP has counted on the
+    /// current connection; none for any other transport (F13C2).
+    pub udp: Option<UdpDetail>,
+}
+
+/// What a UDP source's reorder buffer has done on the current connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UdpDetail {
+    /// Packets that came after a later one and were put back in order.
+    pub reordered: u64,
+    /// Packets that came twice.
+    pub duplicate: u64,
+    /// Packets that came after their gap was given up.
+    pub late: u64,
+    /// Datagrams dropped for not being the stream's: another sender, another
+    /// SSRC, not RTP.
+    pub dropped: u64,
+}
+
+impl SourceDetail {
+    /// The same detail with its texts cut to [`MAX_DETAIL_TEXT`] characters
+    /// and any control character replaced by a space: what the hub keeps of
+    /// what a driver reports.
+    pub fn bounded(mut self) -> Self {
+        for text in [&mut self.peer, &mut self.protocol, &mut self.transport] {
+            if let Some(value) = text.as_mut() {
+                *value = value.chars().take(MAX_DETAIL_TEXT).map(|c| if c.is_control() { ' ' } else { c }).collect();
+            }
+        }
+        self
     }
 }
 
@@ -86,6 +157,13 @@ pub struct SourceSnapshot {
     /// For a source that has a speaker ([`crate::SourceDriver::talker`]),
     /// what it takes and whether a line is open to it.
     pub talk: Option<TalkSourceSnapshot>,
+    /// What the source says of its connection while it runs
+    /// ([`crate::SourceDriver::detail`]); none when it is not connected or
+    /// has nothing to say.
+    pub detail: Option<SourceDetail>,
+    /// For a source a client publishes into ([`crate::publisher`]) while one
+    /// does: who.
+    pub publisher: Option<crate::publisher::PublisherSnapshot>,
 }
 
 /// One consumer of a stream.
@@ -110,6 +188,10 @@ pub struct ConsumerSnapshot {
     pub dropped: u64,
     /// For a talk line (kind `talk/<origin>`, [`crate::talk`]), what it is.
     pub talk: Option<TalkSnapshot>,
+    /// For a consumer the server pushes to ([`crate::push`]): the protocol.
+    pub protocol: Option<String>,
+    /// And the destination, redacted.
+    pub url: Option<String>,
 }
 
 /// Where a talk line stands.

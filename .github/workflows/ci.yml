@@ -28,7 +28,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
-  # A test that needs FFmpeg, ffprobe, go2rtc, Python or the built oxrtc-exec
+  # A test that needs FFmpeg, ffprobe, go2rtc, MediaMTX, Python or the built oxrtc-exec
   # skips itself, and passes, where the program is absent; `cargo test` shows
   # nothing a passing test printed. Here a skip is a failure.
   OXRTC_NO_SKIP: "1"
@@ -37,6 +37,12 @@ env:
   GO2RTC_SHA256_LINUX_AMD64: "20b46c6910734cb05ecefb234066f36868ff19b42ba1418a7a32e13a3e035712"
   GO2RTC_SHA256_LINUX_ARM64: "af416f22b21a24ab83b8d78642190b4932ae695b4e386853f11d1b0319781763"
   GO2RTC_SHA256_WIN64_ZIP: "5b448fc90f15c925406d8da0984301985e385050222c1c2bbdf0a76fe4b1e9cb"
+  # MediaMTX is the other peer of the interoperability tests (the release's own
+  # checksums.sha256).
+  MEDIAMTX_VERSION: "1.21.3"
+  MEDIAMTX_SHA256_LINUX_AMD64: "0a2ea7eba96023631efa1bea7804823a9145b043b6646a8a05798d4ac24ed635"
+  MEDIAMTX_SHA256_LINUX_ARM64: "27f038237cb5f77a724f6afc58eca2798f2bc4edf9989895631a80eeb41a4fe2"
+  MEDIAMTX_SHA256_WIN64_ZIP: "b2f5246b07cb72961df03b8d5e8cad43dc657bcf3f49a87bb031bdf22721af74"
 
 jobs:
   fmt:
@@ -84,8 +90,24 @@ jobs:
             container: debian:trixie
           - os: windows-2025
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
+    # A job container may write its own network's settings: the first step turns
+    # IPv6 on on its interface. Three locks are on that write, each lifted by one
+    # option: no capability, /proc/sys mounted read-only, and the runner's
+    # AppArmor profile for containers. The seccomp profile stays.
+    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--cap-add NET_ADMIN --security-opt systempaths=unconfined --security-opt apparmor=unconfined"}}', matrix.container)) || '' }}
     steps:
+      # A job container's network is IPv4 only, and Docker 28 turns IPv6 off on
+      # each of its interfaces, whatever --sysctl says of "all" and "default":
+      # turned on from inside, so that the interface has the link-local address
+      # the IPv6 group and link-local tests of the UDP listener need (a skip is
+      # a failure here). No address after it is a failure here, said once.
+      - name: IPv6 on the container's interface
+        if: matrix.container
+        run: |
+          for conf in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 0 > "$conf"; done
+          sleep 3
+          awk '$4 == "20" && $6 != "lo" { print; found = 1 } END { exit !found }' /proc/net/if_inet6
+
       # A bare image: what the runner itself already has. rustup is Debian's
       # package, and installs the toolchain rust-toolchain.toml pins.
       - name: Build tools and rustup (container)
@@ -129,6 +151,19 @@ jobs:
             echo "OXRTC_FFPROBE=$(command -v ffprobe)"
           } >> "$GITHUB_ENV"
 
+      - name: MediaMTX (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          case "$(uname -m)" in
+            aarch64) asset=linux_arm64; sum="$MEDIAMTX_SHA256_LINUX_ARM64" ;;
+            *) asset=linux_amd64; sum="$MEDIAMTX_SHA256_LINUX_AMD64" ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz"             "https://github.com/bluenviron/mediamtx/releases/download/v${MEDIAMTX_VERSION}/mediamtx_v${MEDIAMTX_VERSION}_${asset}.tar.gz"
+          echo "${sum}  $RUNNER_TEMP/mediamtx.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/bin" mediamtx
+          echo "OXRTC_MEDIAMTX=$RUNNER_TEMP/bin/mediamtx" >> "$GITHUB_ENV"
+
       - name: FFmpeg and go2rtc (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -154,6 +189,19 @@ jobs:
           "OXRTC_FFMPEG=$tools/ffmpeg.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "OXRTC_FFPROBE=$tools/ffprobe.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: MediaMTX (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'mediamtx'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'mediamtx.zip'
+          Invoke-WebRequest -Uri "https://github.com/bluenviron/mediamtx/releases/download/v$env:MEDIAMTX_VERSION/mediamtx_v$($env:MEDIAMTX_VERSION)_windows_amd64.zip" -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MEDIAMTX_SHA256_WIN64_ZIP) { throw "mediamtx.zip: sha256 $hash" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          "OXRTC_MEDIAMTX=$(Join-Path $dir 'mediamtx.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # A wrong path above would fail every test that needs the binary
       # (OXRTC_NO_SKIP), a hundred times over: say it once, here, first.
       - name: The binaries are where the tests look
@@ -163,8 +211,19 @@ jobs:
           "$OXRTC_FFMPEG" -hide_banner -version
           "$OXRTC_FFPROBE" -hide_banner -version
           "$OXRTC_GO2RTC" -version
+          "$OXRTC_MEDIAMTX" --version
 
       - run: cargo test --workspace --no-fail-fast --locked
+
+      # The profile encoder read by the tools people use (F21D1): `go tool
+      # pprof` (on the runner image) and an independent protobuf decoder
+      # (protobuf from pip, in a venv: the system Python is externally managed).
+      - name: The pprof readers (Linux)
+        if: ${{ runner.os == 'Linux' && !matrix.container }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pprof-venv"
+          "$RUNNER_TEMP/pprof-venv/bin/pip" install --quiet protobuf
+          PATH="$RUNNER_TEMP/pprof-venv/bin:$PATH" OXRTC_REQUIRE_PPROF_TOOLS=1 cargo test -p oxrtc-diag --test pprof_readers --locked -- --ignored
 
   # The release script's own tests (archives, checksums, notices, the ELF
   # checks of a cross-built binary) and its contracts with release.yml and
@@ -176,6 +235,27 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts/tests -v
+
+  # A release build, as release_local.py builds it (the builder's paths mapped
+  # away), is read for the runner's own paths: its home, its workspace, cargo's
+  # directory. What release.yml checks of the archives it publishes, here on
+  # every push, so that a change of the build or of a dependency that writes a
+  # path shows before a tag does.
+  release-paths:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install && rustup target add x86_64-unknown-linux-gnu && rustup show active-toolchain
+      - name: Build as a release is built
+        run: |
+          python3 scripts/release_local.py --platform linux-amd64 --print-env | tee -a "$GITHUB_ENV"
+          # The environment file takes effect in the next step.
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p oxrtc -p oxrtc-exec
+      - name: No path of this runner in the binaries
+        run: python3 scripts/release_paths.py target/x86_64-unknown-linux-gnu/release/oxrtc target/x86_64-unknown-linux-gnu/release/oxrtc-exec
 
   supply-chain:
     runs-on: ubuntu-24.04

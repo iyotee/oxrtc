@@ -63,13 +63,42 @@ impl MediaWant {
 /// given them, whatever egress it reads (a WebRTC offer, an MSE codec list):
 /// the camera's own H.265 before an H.264 transcode; Opus, then AAC, then the
 /// PCM family. Each egress keeps the codecs it carries ([`Want::preferred`]).
-pub const PREFERENCE: [Codec; 7] =
-    [Codec::H265, Codec::H264, Codec::Opus, Codec::Aac, Codec::Pcma, Codec::Pcmu, Codec::L16];
+///
+/// It ranks every codec a source can offer (F30 CDC1), the ones no egress
+/// carries yet included, and a reader still gets only what its [`Want`] lists:
+/// listing a codec here changes nothing for a reader that does not ask for it.
+/// Video: H.265, H.264, VP9, AV1, VP8, MPEG-4, MPEG-1/2. Audio: Opus, AAC,
+/// G.722, MPEG audio, AC-3, E-AC-3, FLAC, G.711, L24, L16, L8, G.726. Motion
+/// JPEG and the data and pass-through codecs are not ranked.
+pub const PREFERENCE: [Codec; 20] = [
+    Codec::H265,
+    Codec::H264,
+    Codec::Vp9,
+    Codec::Av1,
+    Codec::Vp8,
+    Codec::Mpeg4Video,
+    Codec::Mpeg12Video,
+    Codec::Opus,
+    Codec::Aac,
+    Codec::G722,
+    Codec::MpegAudio,
+    Codec::Ac3,
+    Codec::Eac3,
+    Codec::Flac,
+    Codec::Pcma,
+    Codec::Pcmu,
+    Codec::L24,
+    Codec::L16,
+    Codec::L8,
+    Codec::G726,
+];
 
 /// The codecs of `kind` among `accepted`, in the order of [`PREFERENCE`].
 pub fn preferred(kind: MediaKind, accepted: &[Codec]) -> Vec<Codec> {
     PREFERENCE.iter().copied().filter(|c| c.kind() == kind && accepted.contains(c)).collect()
 }
+
+static NO_DATA: MediaWant = MediaWant::Skip;
 
 /// A consumer's wish for video and audio.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,6 +120,8 @@ impl Want {
         match kind {
             MediaKind::Video => &self.video,
             MediaKind::Audio => &self.audio,
+            // A consumer asks for data in a later step (CDC4): until then none does.
+            MediaKind::Data => &NO_DATA,
         }
     }
 
@@ -118,17 +149,13 @@ impl Want {
         let mut named = false;
         for pair in query.trim_start_matches('?').split('&').filter(|p| !p.is_empty()) {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            let kind = match key {
-                "video" => MediaKind::Video,
-                "audio" => MediaKind::Audio,
+            let (kind, slot) = match key {
+                "video" => (MediaKind::Video, &mut want.video),
+                "audio" => (MediaKind::Audio, &mut want.audio),
                 _ => continue,
             };
             named = true;
-            let wish = parse_codecs(kind, value)?;
-            match kind {
-                MediaKind::Video => want.video.widen(wish),
-                MediaKind::Audio => want.audio.widen(wish),
-            }
+            slot.widen(parse_codecs(kind, value)?);
         }
         Ok(if named { want } else { Self::all() })
     }
@@ -185,11 +212,18 @@ mod tests {
 
     #[test]
     fn one_order_of_preference_for_every_egress() {
-        // Every codec an egress chooses among (all but JPEG, which is sent
-        // as it is), once each.
-        let chosen: Vec<Codec> = Codec::ALL.into_iter().filter(|c| *c != Codec::Jpeg).collect();
+        // Every codec an egress chooses among, once each: not JPEG (sent as it
+        // is), nor the data and pass-through codecs (nothing to choose between).
+        let chosen: Vec<Codec> = Codec::ALL
+            .into_iter()
+            .filter(|c| *c != Codec::Jpeg && c.kind() != MediaKind::Data && !c.is_pass_through())
+            .collect();
         assert_eq!(PREFERENCE.len(), chosen.len());
         assert!(chosen.iter().all(|c| PREFERENCE.contains(c)));
+        for kind in [MediaKind::Video, MediaKind::Audio] {
+            let ranked: Vec<Codec> = PREFERENCE.into_iter().filter(|c| c.kind() == kind).collect();
+            assert_eq!(preferred(kind, &Codec::ALL), ranked, "the ranking of {kind:?}, once each");
+        }
         // The order does not depend on the consumer's.
         let listed = [Codec::L16, Codec::Pcmu, Codec::Pcma, Codec::Aac, Codec::Opus, Codec::H264, Codec::H265];
         let want = Want::preferred(&listed);
@@ -200,8 +234,18 @@ mod tests {
     }
 
     #[test]
+    fn the_new_names_are_read_from_a_query() {
+        let w = Want::from_query("video=vp9,av1,vp8&audio=mp3,ac-3,g722").unwrap();
+        assert_eq!(w.video, MediaWant::OneOf(vec![Codec::Vp9, Codec::Av1, Codec::Vp8]));
+        assert_eq!(w.audio, MediaWant::OneOf(vec![Codec::MpegAudio, Codec::Ac3, Codec::G722]));
+        assert_eq!(Want::default().get(MediaKind::Data), &MediaWant::Skip, "no consumer asks for data yet");
+    }
+
+    #[test]
     fn refuses_unknown_and_misplaced_codecs() {
-        assert!(matches!(Want::from_query("video=vp9"), Err(WantError::UnknownCodec(_))));
+        assert!(matches!(Want::from_query("video=vp7"), Err(WantError::UnknownCodec(_))));
+        assert!(matches!(Want::from_query("video=klv"), Err(WantError::WrongKind { .. })), "data is not a video");
+        assert!(matches!(Want::from_query("audio=vp9"), Err(WantError::WrongKind { .. })));
         assert!(matches!(Want::from_query("audio=h264"), Err(WantError::WrongKind { .. })));
     }
 }

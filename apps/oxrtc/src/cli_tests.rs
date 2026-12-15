@@ -130,19 +130,76 @@ fn usage_errors() {
     assert_eq!(run(&["-c", "log..level=1"]), Err(CliError::BadSet));
 }
 
-#[test]
-fn a_run_with_no_c_finds_oxrtc_yaml_then_go2rtc_yaml() {
-    let dir = std::env::temp_dir().join(format!("oxrtc-cli-{}-{:?}", std::process::id(), std::thread::current().id()));
+fn scratch(tag: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("oxrtc-cli-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(default_layer(&dir), None);
+    dir
+}
+
+#[test]
+fn a_run_with_no_c_finds_oxrtc_yaml_then_go2rtc_yaml() {
+    let dir = scratch("default");
+    let find = |dir: &Path| default_layers(None, dir, None, &[]);
+    assert!(matches!(find(&dir), Err(CliError::NothingFound(_))));
     // A directory of that name is not a file.
     std::fs::create_dir(dir.join("oxrtc.yaml")).unwrap();
-    assert_eq!(default_layer(&dir), None);
+    assert!(matches!(find(&dir), Err(CliError::NothingFound(_))));
     std::fs::write(dir.join("go2rtc.yaml"), "x: 1\n").unwrap();
-    assert_eq!(default_layer(&dir), Some(Layer::File(dir.join("go2rtc.yaml"))));
+    assert_eq!(find(&dir), Ok(vec![Layer::File(dir.join("go2rtc.yaml"))]));
     std::fs::remove_dir(dir.join("oxrtc.yaml")).unwrap();
     std::fs::write(dir.join("oxrtc.yaml"), "x: 1\n").unwrap();
-    assert_eq!(default_layer(&dir), Some(Layer::File(dir.join("oxrtc.yaml"))), "oxrtc.yaml first");
+    assert_eq!(find(&dir), Ok(vec![Layer::File(dir.join("oxrtc.yaml"))]), "oxrtc.yaml first");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_search_is_the_working_directory_then_beside_the_program_then_the_system_then_go2rtc() {
+    let work = scratch("work");
+    let exe = scratch("exe");
+    let sys = scratch("sys");
+    let system = [sys.join("a/oxrtc.yaml"), sys.join("b/oxrtc.yaml")];
+    std::fs::create_dir_all(sys.join("b")).unwrap();
+    let find = || default_layers(None, &work, Some(&exe), &system);
+    // The order is written down, and the error lists every place.
+    let Err(CliError::NothingFound(places)) = find() else { panic!("a search of empty places found something") };
+    let expected = [
+        work.join("oxrtc.yaml"),
+        exe.join("oxrtc.yaml"),
+        system[0].clone(),
+        system[1].clone(),
+        work.join("go2rtc.yaml"),
+    ];
+    let expected: Vec<String> = expected.iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(places, expected.join(", "));
+    std::fs::write(work.join("go2rtc.yaml"), "x: 1\n").unwrap();
+    assert_eq!(find(), Ok(vec![Layer::File(work.join("go2rtc.yaml"))]));
+    std::fs::write(&system[1], "x: 1\n").unwrap();
+    assert_eq!(find(), Ok(vec![Layer::File(system[1].clone())]), "the system's before go2rtc.yaml");
+    std::fs::write(exe.join("oxrtc.yaml"), "x: 1\n").unwrap();
+    assert_eq!(find(), Ok(vec![Layer::File(exe.join("oxrtc.yaml"))]), "beside the program before the system's");
+    std::fs::write(work.join("oxrtc.yaml"), "x: 1\n").unwrap();
+    assert_eq!(find(), Ok(vec![Layer::File(work.join("oxrtc.yaml"))]), "the working directory first");
+    for dir in [work, exe, sys] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn oxrtc_config_is_split_as_path_is_and_wins_over_the_places() {
+    let dir = scratch("env");
+    std::fs::write(dir.join("oxrtc.yaml"), "x: 1\n").unwrap();
+    let joined = std::env::join_paths([Path::new("/one/a.yaml"), Path::new(""), Path::new("/two/b.yaml")]).unwrap();
+    assert_eq!(
+        default_layers(Some(&joined), &dir, None, &[]),
+        Ok(vec![Layer::File("/one/a.yaml".into()), Layer::File("/two/b.yaml".into())]),
+        "an empty entry is skipped, a file that may not exist is kept: the load warns of it"
+    );
+    // An empty value is as if unset.
+    assert_eq!(default_layers(Some(OsStr::new("")), &dir, None, &[]), Ok(vec![Layer::File(dir.join("oxrtc.yaml"))]));
+    let many: Vec<PathBuf> = (0..=MAX_LAYERS).map(|i| PathBuf::from(format!("/c/{i}.yaml"))).collect();
+    let many = std::env::join_paths(many).unwrap();
+    assert_eq!(default_layers(Some(&many), &dir, None, &[]), Err(CliError::TooManyInEnv));
     std::fs::remove_dir_all(&dir).unwrap();
 }

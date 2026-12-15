@@ -2,7 +2,7 @@
 //! driver while there is demand.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
@@ -12,9 +12,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::channel::{Channel, ProducerSink};
 use crate::driver::{Declared, SourceDriver, SourceError};
+use crate::gate::{GateLink, GatePolicy, MAX_WAIT, Verdict};
 use crate::info::SourceState;
 use crate::limits::Limits;
 use crate::media::{MediaKind, TrackInfo};
+use crate::publisher::PublisherInfo;
 use crate::retry::{Retry, RunEnd};
 use crate::spec::SourceSpec;
 use crate::want::MediaWant;
@@ -61,6 +63,17 @@ pub(crate) struct Slot {
     /// that is said once, not once per viewer.
     declined_said: Mutex<Option<String>>,
     limits: Limits,
+    /// The client that publishes into this source, for a passive one
+    /// ([`SourceDriver::passive`]): set once, when it is taken; a client that
+    /// leaves leaves its slot behind, the stream gets a new one.
+    publisher: OnceLock<PublisherInfo>,
+    /// Cancelled when the slot is stopped for good ([`Slot::shutdown`]): the
+    /// stream was removed, or its sources were replaced and this one is not
+    /// among them. A reader holding the slot resolves its media again.
+    retired: CancellationToken,
+    /// Its tie to the gate of its stream, when the hub has one
+    /// ([`crate::gate`]): set once, before the first demand.
+    gate: OnceLock<GateLink>,
 }
 
 impl Slot {
@@ -79,7 +92,49 @@ impl Slot {
             last_declined: AtomicBool::new(false),
             declined_said: Mutex::new(None),
             limits: limits.clone(),
+            publisher: OnceLock::new(),
+            retired: CancellationToken::new(),
+            gate: OnceLock::new(),
         })
+    }
+
+    /// Ties this source to its stream's gate (the hub, when it builds it).
+    pub(crate) fn bind_gate(&self, link: GateLink) {
+        let _ = self.gate.set(link);
+    }
+
+    /// The gate's say on this source, when its stream is gated.
+    fn gated(&self) -> Option<(&GateLink, GatePolicy)> {
+        let link = self.gate.get()?;
+        let policy = link.policy();
+        policy.gated.then_some((link, policy))
+    }
+
+    /// Whether a client publishes into this source and nothing runs it.
+    pub(crate) fn passive(&self) -> bool {
+        self.driver.passive()
+    }
+
+    /// Whether this is the source [`crate::Ingest`] added to its stream.
+    pub(crate) fn transient(&self) -> bool {
+        crate::publisher::is_ingest_spec(&self.spec)
+    }
+
+    /// The driver, to build the slot that takes this one's place.
+    pub(crate) fn driver(&self) -> Arc<dyn SourceDriver> {
+        self.driver.clone()
+    }
+
+    /// The client holding a passive source, once there is one.
+    pub(crate) fn publisher(&self) -> Option<&PublisherInfo> {
+        self.publisher.get()
+    }
+
+    /// A client takes this passive source: it is `publishing` from now on.
+    pub(crate) fn begin_publishing(&self, info: PublisherInfo) {
+        if self.publisher.set(info).is_ok() {
+            self.set_state(SourceState::Publishing);
+        }
     }
 
     /// Whether its last failed attempt was declined by the peer: up, and
@@ -134,9 +189,25 @@ impl Slot {
         self.failures.subscribe()
     }
 
+    /// Whether the slot was stopped for good.
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.is_cancelled()
+    }
+
+    /// Resolves when the slot is stopped for good.
+    pub(crate) fn retired_token(&self) -> CancellationToken {
+        self.retired.clone()
+    }
+
     /// Whether the source reads this server ([`SourceDriver::local`]).
     pub(crate) fn is_local(&self) -> bool {
         self.driver.local()
+    }
+
+    /// The stream whose pictures its source makes again
+    /// ([`SourceDriver::remakes`]).
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.driver.remakes()
     }
 
     /// Why the last attempt failed, unless a run delivered media since.
@@ -158,6 +229,23 @@ impl Slot {
         failed(&self.state.borrow())
     }
 
+    /// What its driver says of its connection, bounded.
+    pub(crate) fn detail(&self) -> Option<crate::info::SourceDetail> {
+        self.driver.detail().map(crate::info::SourceDetail::bounded)
+    }
+
+    /// Whether it is a transcode ([`SourceDriver::transcodes`]) still on its
+    /// way: no failed attempt.
+    pub(crate) fn transcode_starting(&self) -> bool {
+        self.driver.transcodes() && !self.has_failed()
+    }
+
+    /// Whether it is a transcode that declares no codecs: what it carries is
+    /// known only from its tracks, which it publishes all at once.
+    pub(crate) fn undeclared_transcode(&self) -> bool {
+        self.driver.transcodes() && self.driver.declared().is_none()
+    }
+
     /// The source's speaker, when its driver has one.
     pub(crate) fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
         self.driver.talker()
@@ -175,6 +263,16 @@ impl Slot {
         match self.declared() {
             Some(declared) if declared.iter().any(|(k, c)| *k == kind && want.accepts(*c)) => Offer::Yes,
             Some(_) => Offer::No,
+            // A source a client publishes into offers what the client sends,
+            // which it has not said yet, or nothing: no consumer starts it to
+            // find out, nothing would answer.
+            None if self.passive() => {
+                if self.publisher.get().is_some() {
+                    Offer::Unknown
+                } else {
+                    Offer::No
+                }
+            }
             None => Offer::Unknown,
         }
     }
@@ -186,6 +284,7 @@ impl Slot {
         demand.generation += 1;
         if demand.running.is_none()
             && !demand.closed
+            && !self.passive()
             && let Ok(handle) = Handle::try_current()
         {
             let cancel = CancellationToken::new();
@@ -203,7 +302,7 @@ impl Slot {
     fn release(self: &Arc<Self>) {
         let mut demand = self.lock();
         demand.count = demand.count.saturating_sub(1);
-        if demand.count > 0 {
+        if demand.count > 0 || self.passive() {
             return;
         }
         let generation = demand.generation;
@@ -211,8 +310,11 @@ impl Slot {
         match Handle::try_current() {
             Ok(handle) => {
                 let slot = self.clone();
-                let grace =
-                    if self.driver.transcodes() { self.limits.transcode_idle_grace } else { self.limits.idle_grace };
+                let grace = match self.gated().and_then(|(_, policy)| policy.close_after) {
+                    Some(close_after) => close_after,
+                    None if self.driver.transcodes() => self.limits.transcode_idle_grace,
+                    None => self.limits.idle_grace,
+                };
                 handle.spawn(async move {
                     tokio::time::sleep(grace).await;
                     slot.stop_if_idle(generation);
@@ -234,6 +336,7 @@ impl Slot {
 
     /// Stops the source for good: the stream was removed or replaced.
     pub(crate) fn shutdown(&self) {
+        self.retired.cancel();
         let mut demand = self.lock();
         demand.closed = true;
         if let Some((cancel, _)) = demand.running.take() {
@@ -277,17 +380,33 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
     // changes, then at attempts 2, 4, 8...: a camera down for a day is not
     // 17,000 identical lines. The others are debug.
     let mut warned: Option<String> = None;
+    // Whether the gate was asked in this supervisor: it is told when it ends.
+    let mut woken = false;
     loop {
-        slot.set_state(SourceState::Connecting { attempt });
         slot.channel.reset();
         let run_cancel = cancel.child_token();
+        let gate = match slot.gated() {
+            Some((link, _)) => {
+                woken = true;
+                slot.set_state(SourceState::Waking { attempt });
+                wake(link, attempt, &cancel).await
+            }
+            None => Gate::Go,
+        };
+        slot.set_state(SourceState::Connecting { attempt });
         let started = Instant::now();
-        let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
-        let outcome = tokio::select! {
-            biased;
-            () = cancel.cancelled() => None,
-            result = driver_run => Some(result),
-            error = watchdog(&slot, &limits, started) => Some(Err(error)),
+        let outcome = match gate {
+            Gate::Cancelled => None,
+            Gate::Failed(error) => Some(Err(error)),
+            Gate::Go => {
+                let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => None,
+                    result = driver_run => Some(result),
+                    error = watchdog(&slot, &limits, started) => Some(Err(error)),
+                }
+            }
         };
         run_cancel.cancel();
         let Some(outcome) = outcome else { break };
@@ -353,6 +472,32 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         slot.set_state(SourceState::Idle);
     }
     slot.finished(run);
+    if woken && let Some(link) = slot.gate.get() {
+        link.gate.after_stop(link.ctx(attempt));
+    }
+}
+
+/// What the gate said of an attempt.
+enum Gate {
+    Go,
+    Failed(SourceError),
+    /// The demand went or the stream closed while the gate was asked.
+    Cancelled,
+}
+
+/// Asks the gate before an attempt: held, not failed, while it answers; at
+/// most [`MAX_WAIT`]; dropped (and so cancelled) with the demand.
+async fn wake(link: &GateLink, attempt: u32, cancel: &CancellationToken) -> Gate {
+    let asked = tokio::time::timeout(MAX_WAIT, link.gate.before_start(link.ctx(attempt)));
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Gate::Cancelled,
+        answer = asked => match answer {
+            Ok(Verdict::Go) => Gate::Go,
+            Ok(Verdict::Fail(text)) => Gate::Failed(SourceError::Unreachable(text)),
+            Err(_) => Gate::Failed(SourceError::Unreachable("the gate did not answer in time".to_owned())),
+        },
+    }
 }
 
 async fn watchdog(slot: &Slot, limits: &Limits, started: Instant) -> SourceError {

@@ -8,6 +8,10 @@ use bytes::Bytes;
 use oxrtc_core::frame::NalUnits;
 use oxrtc_core::{Codec, CodecParams, Frame, TrackInfo};
 
+mod demux;
+
+pub use demux::demux_bytes;
+
 use crate::pes::TIME_MASK;
 use crate::reader::read;
 use crate::{CLOCK, PACKET_SIZE, TIME_OFFSET, Writer};

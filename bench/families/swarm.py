@@ -2,9 +2,12 @@
 
 The readers are one asyncio process (clients/rtsp_swarm.py) reading the camera's substream over TCP,
 connecting in batches of 50 every 0.2 s; the server tree is sampled from the moment the last batch started for
-`seconds`. A reader's packets and its gaps in the RTP sequence numbers (a gap is a packet the server did not
-deliver: its bounded queue dropped it, or it resumed at a keyframe) are summed; `short` counts the readers
-that received under 90 % of the median reader's packets. A reader a server refused (its connection limit) is a
+`seconds`. A reader's gaps in the RTP sequence numbers (a gap is a packet the server did not deliver: its
+bounded queue dropped it, or it resumed at a keyframe) are summed over its whole connection. The pictures
+delivered are the RTP timestamps that began in one window, the same for every reader (3 s after the last
+batch to the end): packets are not comparable between servers (each packetises as it likes), and a reader's
+total holds what a server sends at the join and the extra seconds of the early batches. `short` counts the
+readers that received under 90 % of the median reader's pictures of the window. A reader a server refused (its connection limit) is a
 reader that did not connect, counted apart.
 """
 
@@ -29,14 +32,15 @@ def drive(run, server, record) -> None:
 
     results = rtsp_swarm.run(server.rtsp_url(stream), "127.0.0.1", server.rtsp_port, count, seconds, on_ready=ready)
     played = [r for r in results if r["played"]]
-    packets = sorted(r["packets"] for r in played)
-    median = statistics.median(packets) if packets else 0
+    pictures = [r["window_pictures"] for r in played]
+    median = statistics.median(pictures) if pictures else 0
     streams_info = server.streams_info()
     record["family"].update({
         "readers": count, "connected": sum(1 for r in results if r["connected"]), "played": len(played),
         "window": run.window(window.get("start", 0) + 3000, window.get("end", 0) - 1500) if window else {},
         "packets": sum(r["packets"] for r in played), "lost": sum(r["lost"] for r in played),
-        "median_packets": median, "short": sum(1 for r in played if median and r["packets"] < 0.9 * median),
+        "pictures": sum(pictures), "median_pictures": median,
+        "short": sum(1 for v in pictures if median and v < 0.9 * median),
         "refused": sorted({r["error"] for r in results if r["error"]})[:5],
         "first_packet_ms": [r["first_packet_ms"] for r in played if r["first_packet_ms"] is not None],
         "consumers_listed": _consumers(streams_info, stream),

@@ -264,6 +264,7 @@ impl Socket {
             agent: self.context.user_agent.clone(),
             shutdown: self.context.shutdown.clone(),
             class: oxrtc_core::ConsumerClass::default(),
+            share: None,
         };
         let state = self.context.state.clone();
         match crate::hls::open(

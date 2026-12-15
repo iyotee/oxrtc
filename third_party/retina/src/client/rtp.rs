@@ -151,6 +151,14 @@ impl InorderParser {
             && !matches!(self.ssrc, Some(s) if s.ssrc == header.ssrc())
     }
 
+    /// oxrtc patch (F13C2): whether a packet with this SSRC is the stream's:
+    /// the SSRC is locked by the first packet accepted (or the server's
+    /// announcement), and a UDP packet with another one is dropped, where a
+    /// TCP one ends the session.
+    pub(crate) fn accepts_ssrc(&self, ssrc: u32) -> bool {
+        self.ssrc.is_none_or(|s| s.ssrc == ssrc)
+    }
+
     /// Validates an RTP header and checks SSRC/sequence/timestamp ordering.
     ///
     /// Returns `Ok(Some((timestamp, loss)))` on success, `Ok(None)` if the

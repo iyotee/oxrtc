@@ -1,6 +1,8 @@
-"""Build oxrtc's release assets: linux-amd64, linux-arm64 (Raspberry Pi 5)
-and windows-amd64 archives, a CycloneDX SBOM per binary, the third-party
-notices in each archive (R16), and SHA256SUMS.
+"""Build oxrtc's release assets: linux-amd64, linux-386, linux-arm64
+(Raspberry Pi 4 and 5), linux-armv7 (Raspberry Pi 2 and later with a 32-bit
+system), linux-armv6 (Raspberry Pi Zero and 1), windows-amd64, windows-386,
+windows-arm64, macos-arm64 and macos-amd64 archives, a CycloneDX SBOM per
+binary, the third-party notices in each archive (R16), and SHA256SUMS.
 
 It runs on a developer's machine (GitHub Actions minutes are not required)
 and in .github/workflows/release.yml, one platform per job, so that both
@@ -13,7 +15,7 @@ cargo-zigbuild, zig serving as linker and as the C compiler aws-lc-sys needs
     cargo install --locked cargo-about@0.9.3 --features cli
     cargo install --locked cargo-cyclonedx@0.5.10
 
-    python scripts/release_local.py --out <directory>       # all three
+    python scripts/release_local.py --out <directory>       # every platform
     python scripts/release_local.py --platform linux-arm64 --out <directory>
 
 The tree must be clean (the archives name the commit) unless --allow-dirty.
@@ -37,19 +39,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import release_elf  # noqa: E402
+import release_macho  # noqa: E402
 import release_notices  # noqa: E402
-import release_pe  # noqa: E402
 import release_package  # noqa: E402
+import release_paths  # noqa: E402
+import release_pe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 # The oldest glibc the Linux binaries run on: Ubuntu 22.04's, so Debian 12 /
 # Raspberry Pi OS Bookworm (2.36) and newer too. zigbuild links against it;
 # release.yml builds on ubuntu-22.04 for the same floor.
 GLIBC_FLOOR = (2, 35)
+# The oldest macOS the macOS binaries run on (Apple silicon's first, 2020):
+# exported as MACOSX_DEPLOYMENT_TARGET to rustc and to the C compiler alike.
+MACOS_FLOOR = "11.0"
 # What a Linux binary may ask of the system: glibc and its loader, nothing else
 # (no OpenSSL, no C++ runtime: aws-lc is linked in).
 ALLOWED_LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libgcc_s.so.1"}
-
 
 @dataclass(frozen=True)
 class Platform:
@@ -63,10 +69,28 @@ class Platform:
     # segment must be aligned to it. 64 KiB on 64-bit ARM: the Raspberry Pi
     # 5's kernel uses 16 KiB pages, some ARM servers' 64 KiB.
     page: int = 4096
+    # Windows: the PE machine the image must say; macOS: the Mach-O CPU type.
+    pe_machine: int | None = None
+    macho_cpu: int | None = None
+    # 32-bit ARM: the architecture the ELF attributes must say (Tag_CPU_arch:
+    # 10 is ARMv7, at most 9 is ARMv6 with its extensions), and the C compiler's
+    # flags that make the C code (libopus) that architecture. ARMv7 here is
+    # ARMv7-A with VFPv3 and NEON, every Raspberry Pi 2 and later: Rust's own
+    # armv7 target leaves NEON off, and libopus' NEON code needs it on.
+    arm_arch: tuple[int, int] | None = None
+    cflags: str = ""
 
     @property
     def windows(self) -> bool:
         return self.target.endswith("-windows-msvc")
+
+    @property
+    def macos(self) -> bool:
+        return self.target.endswith("-apple-darwin")
+
+    @property
+    def linux(self) -> bool:
+        return "-linux-" in self.target
 
     def executable(self, binary: str) -> str:
         return f"{binary}.exe" if self.windows else binary
@@ -90,7 +114,35 @@ PLATFORMS = {
             "/lib/ld-linux-aarch64.so.1",
             page=65536,
         ),
-        Platform("windows-amd64", "x86_64-pc-windows-msvc", ("oxrtc",)),
+        Platform(
+            "linux-armv7",
+            "armv7-unknown-linux-gnueabihf",
+            ("oxrtc", "oxrtc-exec"),
+            release_elf.EM_ARM,
+            "/lib/ld-linux-armhf.so.3",
+            arm_arch=(release_elf.ARM_V7, release_elf.ARM_V7),
+            cflags="-mcpu=generic+v7a+vfp3+neon+thumb2",
+        ),
+        Platform(
+            "linux-armv6",
+            "arm-unknown-linux-gnueabihf",
+            ("oxrtc", "oxrtc-exec"),
+            release_elf.EM_ARM,
+            "/lib/ld-linux-armhf.so.3",
+            arm_arch=(release_elf.ARM_V6, release_elf.ARM_V6K),
+        ),
+        Platform(
+            "linux-386",
+            "i686-unknown-linux-gnu",
+            ("oxrtc", "oxrtc-exec"),
+            release_elf.EM_386,
+            "/lib/ld-linux.so.2",
+        ),
+        Platform("windows-amd64", "x86_64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_AMD64),
+        Platform("windows-386", "i686-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_I386),
+        Platform("windows-arm64", "aarch64-pc-windows-msvc", ("oxrtc",), pe_machine=release_pe.IMAGE_FILE_MACHINE_ARM64),
+        Platform("macos-arm64", "aarch64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_ARM64),
+        Platform("macos-amd64", "x86_64-apple-darwin", ("oxrtc",), macho_cpu=release_macho.CPU_TYPE_X86_64),
     )
 }
 
@@ -117,14 +169,22 @@ def host_target() -> str:
 
 
 def builder_for(platform: Platform, host: str, choice: str) -> str:
-    """`cargo` for the host's own target, `zigbuild` to cross-compile Linux."""
+    """`cargo` for the host's own target and for another architecture of the host's
+    own system (MSVC and Apple's toolchains build for all of theirs), `zigbuild`
+    to cross-compile Linux."""
     if choice != "auto":
         return choice
     if platform.target == host:
         return "cargo"
-    if not platform.windows:
-        return "zigbuild"
-    raise RuntimeError(f"{platform.name} builds on Windows only (MSVC); this host is {host}")
+    if platform.windows:
+        if host.endswith("-windows-msvc"):
+            return "cargo"
+        raise RuntimeError(f"{platform.name} builds on Windows only (MSVC); this host is {host}")
+    if platform.macos:
+        if host.endswith("-apple-darwin"):
+            return "cargo"
+        raise RuntimeError(f"{platform.name} builds on macOS only (Apple's linker and SDK); this host is {host}")
+    return "zigbuild"
 
 
 def zig_environment(environ: dict[str, str]) -> dict[str, str]:
@@ -160,37 +220,92 @@ def cmake_environment(environ: dict[str, str]) -> dict[str, str]:
     return {**environ, "CMAKE_GENERATOR": "Ninja"}
 
 
+def variable_for(prefix: str, target: str) -> str:
+    """`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU` (upper case) or `CFLAGS_x86_64_unknown_linux_gnu`."""
+    name = target.replace("-", "_")
+    return prefix + (name.upper() if prefix == "CARGO_TARGET_" else name)
+
+
+def path_prefix_maps(environ: dict[str, str]) -> list[tuple[str, str]]:
+    """What the builder's paths become in what it writes: the checkout `/oxrtc`,
+    cargo's directory `/cargo`, rustup's `/rustup`. Both separators of each, since
+    rustc and the C compilers see whichever the tool that ran them wrote."""
+    home = Path(environ.get("HOME") or environ.get("USERPROFILE") or Path.home())
+    sources = [
+        (str(ROOT), "/oxrtc"),
+        (environ.get("CARGO_HOME") or str(home / ".cargo"), "/cargo"),
+        (environ.get("RUSTUP_HOME") or str(home / ".rustup"), "/rustup"),
+    ]
+    maps: list[tuple[str, str]] = []
+    for source, replacement in sources:
+        # A flag with a space in it would be split in two by RUSTFLAGS and by
+        # CFLAGS: the path is left out, and release_paths.py then refuses the
+        # binary that names it (a checkout under "C:\Users\Some One" has to be
+        # built elsewhere).
+        if any(character.isspace() for character in source):
+            continue
+        for variant in (source, source.replace("\\", "/"), source.replace("/", "\\")):
+            if (variant, replacement) not in maps:
+                maps.append((variant, replacement))
+    return maps
+
+
 def build_environment(platform: Platform, environ: dict[str, str]) -> dict[str, str]:
-    """On Windows the C runtime is linked in (`+crt-static`): the archive is
-    unzipped and run, and a fresh Windows has no VCRUNTIME140.dll. Set for the
-    target only, so build scripts and `cargo test` are untouched; a RUSTFLAGS
-    of the caller's would override it, and check_binary would then refuse."""
-    if not platform.windows:
-        return environ
-    variable = "CARGO_TARGET_" + platform.target.upper().replace("-", "_") + "_RUSTFLAGS"
-    return {**environ, variable: " ".join(filter(None, (environ.get(variable), "-C target-feature=+crt-static")))}
+    """No path of the builder in the binary, and on Windows the C runtime linked
+    in. `--remap-path-prefix` for rustc (panic locations, debug information) and
+    the C compiler's own for the C code (aws-lc, libopus): `-ffile-prefix-map`
+    for clang and zig, `/d1trimfile:` for MSVC's cl. `+crt-static` because the
+    archive is unzipped and run, and a fresh Windows has no VCRUNTIME140.dll.
+    Set for the target only, so build scripts and `cargo test` are untouched; a
+    RUSTFLAGS of the caller's would override it, and check_binary would then
+    refuse (and so would the paths' check)."""
+    maps = path_prefix_maps(environ)
+    rustflags = [f"--remap-path-prefix={source}={replacement}" for source, replacement in maps]
+    if platform.windows:
+        rustflags.append("-C target-feature=+crt-static")
+        trims = [f"/d1trimfile:{source}" for source, _ in maps]
+        cflags = " ".join(filter(None, (environ.get(variable_for("CFLAGS_", platform.target)), *trims)))
+    else:
+        flags = [f"-ffile-prefix-map={source}={replacement}" for source, replacement in maps]
+        cflags = " ".join(filter(None, (environ.get(variable_for("CFLAGS_", platform.target)), platform.cflags, *flags)))
+    variable = variable_for("CARGO_TARGET_", platform.target) + "_RUSTFLAGS"
+    floor = {"MACOSX_DEPLOYMENT_TARGET": MACOS_FLOOR} if platform.macos else {}
+    return {
+        **environ,
+        **floor,
+        variable: " ".join(filter(None, (environ.get(variable), *rustflags))),
+        variable_for("CFLAGS_", platform.target): cflags,
+    }
 
 
 def build(platform: Platform, builder: str) -> Path:
     packages = [arg for binary in platform.binaries for arg in ("-p", binary)]
+    environment = build_environment(platform, dict(os.environ))
     if builder == "zigbuild":
         target = f"{platform.target}.{GLIBC_FLOOR[0]}.{GLIBC_FLOOR[1]}"
-        run(["cargo", "zigbuild", "--release", "--locked", *packages, "--target", target], env=cmake_environment(zig_environment(dict(os.environ))))
+        run(["cargo", "zigbuild", "--release", "--locked", *packages, "--target", target],
+            env=cmake_environment(zig_environment(environment)))
     else:
-        run(["cargo", "build", "--release", "--locked", *packages, "--target", platform.target],
-            env=build_environment(platform, dict(os.environ)))
-    return ROOT / "target" / platform.target / "release"
+        run(["cargo", "build", "--release", "--locked", *packages, "--target", platform.target], env=environment)
+    # CARGO_TARGET_DIR moves cargo's output (a build beside others on one machine).
+    return Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target").resolve() / platform.target / "release"
 
 
-def check_windows(path: Path, host: str, target: str) -> str:
+def check_windows(path: Path, host: str, platform: Platform) -> str:
     info = release_pe.read(path)
-    if info.machine != release_pe.IMAGE_FILE_MACHINE_AMD64:
-        raise RuntimeError(f"{path}: PE machine {info.machine:#x}, expected {release_pe.IMAGE_FILE_MACHINE_AMD64:#x}")
+    if info.machine != platform.pe_machine:
+        raise RuntimeError(f"{path}: PE machine {info.machine:#x}, expected {platform.pe_machine:#x}")
     runtime = info.c_runtime()
     if runtime:
         raise RuntimeError(f"{path}: needs the C runtime from the system ({', '.join(runtime)}): build with +crt-static")
     checked = f"PE machine {info.machine:#x}, imports {' '.join(sorted(info.imports, key=str.lower))}"
-    if host != target:
+    return runs_or_not(path, host, platform, checked)
+
+
+def runs_or_not(path: Path, host: str, platform: Platform, checked: str) -> str:
+    """`--version` of a binary the host can run (its own target, and a 32-bit
+    Windows binary on 64-bit Windows), the headers read otherwise."""
+    if host != platform.target and not (platform.target == "i686-pc-windows-msvc" and host == "x86_64-pc-windows-msvc"):
         return f"{checked}, not run (another host)"
     printed = output([str(path), "--version"])
     if not printed.startswith("oxrtc "):
@@ -198,10 +313,26 @@ def check_windows(path: Path, host: str, target: str) -> str:
     return f"{checked}, runs: {printed}"
 
 
+def check_macos(path: Path, host: str, platform: Platform) -> str:
+    info = release_macho.read(path)
+    if info.cpu != platform.macho_cpu:
+        raise RuntimeError(f"{path}: Mach-O CPU {info.cpu:#x}, expected {platform.macho_cpu:#x}")
+    foreign = info.foreign_libraries()
+    if foreign:
+        raise RuntimeError(f"{path}: loads libraries that are not the system's: {foreign}")
+    floor = tuple(int(part) for part in MACOS_FLOOR.split("."))
+    if info.minimum_os is None or info.minimum_os > floor:
+        raise RuntimeError(f"{path}: needs macOS {info.minimum_os}, the floor is {MACOS_FLOOR}")
+    checked = f"Mach-O CPU {info.cpu:#x}, macOS {info.minimum_os[0]}.{info.minimum_os[1]} and later, loads {' '.join(sorted(info.libraries))}"
+    return runs_or_not(path, host, platform, checked)
+
+
 def check_binary(platform: Platform, path: Path, host: str) -> str:
     """What the binary was checked for, in one line; raises on a mismatch."""
     if platform.windows:
-        return check_windows(path, host, platform.target)
+        return check_windows(path, host, platform)
+    if platform.macos:
+        return check_macos(path, host, platform)
     info = release_elf.read(path)
     if info.machine != platform.elf_machine:
         raise RuntimeError(f"{path}: ELF machine {info.machine}, expected {platform.elf_machine}")
@@ -216,9 +347,16 @@ def check_binary(platform: Platform, path: Path, host: str) -> str:
     newest = info.max_glibc()
     if newest is not None and newest > GLIBC_FLOOR:
         raise RuntimeError(f"{path}: needs glibc {newest}, above the floor {GLIBC_FLOOR}")
+    if platform.arm_arch is not None:
+        lowest, highest = platform.arm_arch
+        architecture = info.arm_cpu_arch()
+        if architecture is None or not lowest <= architecture <= highest:
+            raise RuntimeError(f"{path}: ARM architecture {architecture} (Tag_CPU_arch), expected {lowest}"
+                               + (f" to {highest}" if highest != lowest else "") + ": an object of another ARM level was linked in")
     shown = ".".join(map(str, newest)) if newest else "none"
     return (f"ELF machine {info.machine}, {info.interpreter}, segments aligned to {platform.page}, "
-            f"needs {' '.join(info.needed)}, glibc symbols up to {shown}")
+            f"needs {' '.join(info.needed)}, glibc symbols up to {shown}"
+            + (f", ARM architecture {info.arm_cpu_arch()}" if platform.arm_arch is not None else ""))
 
 
 def sboms(platform: Platform, epoch: int) -> dict[str, str]:
@@ -269,8 +407,13 @@ def notices(platform: Platform, title: str, scratch: Path) -> str:
 def assemble(platform: Platform, version: str, binaries: Path, out: Path, epoch: int, host: str) -> list[str]:
     """The archive and its SBOMs for one platform; returns the files written."""
     top = f"oxrtc-{version}-{platform.name}"
+    needles = release_paths.candidates()
     for binary in platform.binaries:
-        print(f"  {platform.executable(binary)}: {check_binary(platform, binaries / platform.executable(binary), host)}", flush=True)
+        built = binaries / platform.executable(binary)
+        print(f"  {platform.executable(binary)}: {check_binary(platform, built, host)}", flush=True)
+        leaked = release_paths.scan(built, needles)
+        if leaked:
+            raise RuntimeError(f"{built} names a path of this machine: {leaked}")
     with tempfile.TemporaryDirectory(prefix="oxrtc-release-") as scratch_name:
         scratch = Path(scratch_name)
         notice_file = scratch / "THIRD_PARTY_NOTICES.txt"
@@ -279,6 +422,9 @@ def assemble(platform: Platform, version: str, binaries: Path, out: Path, epoch:
                    for binary in platform.binaries]
         entries += [release_package.Entry(name, data=committed(name)) for name in ("LICENSE-MIT", "LICENSE-APACHE", "README.md")]
         entries.append(release_package.Entry("THIRD_PARTY_NOTICES.txt", notice_file))
+        if platform.linux:
+            # The hardened unit (docs/PACKAGING.md), as committed.
+            entries.append(release_package.Entry("packaging/systemd/oxrtc.service", data=committed("packaging/systemd/oxrtc.service")))
         written = []
         for binary, sbom in sboms(platform, epoch).items():
             name = f"{binary}-{version}-{platform.name}.cdx.json"
@@ -301,7 +447,10 @@ def default_version(dirty: bool) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--out", type=Path, required=True, help="directory for the assets (created)")
+    parser.add_argument("--out", type=Path, help="directory for the assets (created)")
+    parser.add_argument("--print-env", action="store_true",
+                        help="print NAME=value for what the build of --platform adds to the environment (path remapping, "
+                             "C flags), then stop: CI builds with it to check the binary (ci.yml, release-paths)")
     parser.add_argument("--platform", action="append", choices=sorted(PLATFORMS), help="repeatable; default: all three")
     parser.add_argument("--version", help="the assets' version, e.g. v0.1.0 (default: v<workspace version>-<commit>)")
     parser.add_argument("--builder", choices=("auto", "cargo", "zigbuild"), default="auto",
@@ -309,6 +458,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-sums", action="store_true", help="leave SHA256SUMS to the caller (release.yml's publish job)")
     parser.add_argument("--allow-dirty", action="store_true", help="build from a tree with uncommitted changes")
     args = parser.parse_args(argv)
+    if args.print_env:
+        for name in args.platform or list(PLATFORMS):
+            before = dict(os.environ)
+            for key, value in build_environment(PLATFORMS[name], before).items():
+                if before.get(key) != value:
+                    print(f"{key}={value}")
+        return 0
+    if args.out is None:
+        parser.error("--out is required")
 
     dirty = bool(output(["git", "status", "--porcelain", "--untracked-files=no"]))
     if dirty and not args.allow_dirty:

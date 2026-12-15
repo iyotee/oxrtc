@@ -5,8 +5,9 @@
 //! program's tables ([`Writer::tables`]: a PAT naming one program and its
 //! PMT, one packet each) and, for each frame, its PES packet cut into
 //! transport packets. It is the base of HLS with MPEG-TS segments (M5, F6)
-//! and of `stream.ts` (F14, which adds the reader's public side and the
-//! sources); it does no I/O.
+//! and of `stream.ts` (F14). A [`Demuxer`] is the other direction: bytes in
+//! any pieces in, programs, streams and PES out, for every MPEG-TS input
+//! (SRT, HLS as a source, UDP, TCP, HTTP, files). Neither does I/O.
 //!
 //! | Track | Stream type | Elementary stream |
 //! |---|---|---|
@@ -27,19 +28,27 @@
 //! cannot carry is refused with a [`TsError`], never truncated.
 #![forbid(unsafe_code)]
 
-mod adts;
+mod assemble;
 mod continuity;
 mod crc;
+mod demux;
 mod error;
 mod es;
+mod events;
+mod header;
 mod packet;
 mod pes;
+mod program;
 mod psi;
+mod section;
+mod sink;
 mod writer;
 
-pub use adts::Adts;
 pub use continuity::rewound;
+pub use demux::Demuxer;
 pub use error::TsError;
+pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
+pub use program::{ProgramInfo, StreamInfo, StreamKind};
 pub use writer::{Writer, supported};
 
 /// A transport packet's size.
@@ -65,12 +74,18 @@ pub const CLOCK: u32 = 90_000;
 /// is the decode time without it, so it never runs ahead of a frame's decode.
 pub const TIME_OFFSET: u64 = 63_000;
 
-/// The independent reader of the tests and the fuzz targets: packets, the
-/// program's tables and each PES, read apart from the writer. F14 makes it
-/// the reader of MPEG-TS sources.
+/// The independent reader of the tests and the fuzz targets: whole packets,
+/// the program's tables and each PES, read apart from the writer (the
+/// demuxer is the reader of MPEG-TS inputs; this one stays the oracle that
+/// checks the writer without sharing a line with it).
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod reader;
+
+/// Streams made by hand, for the demuxer's tests and fuzz harness.
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod testgen;
 
 /// The harnesses of the fuzz targets (`fuzz/`) and their property tests.
 #[cfg(any(test, feature = "fuzzing"))]

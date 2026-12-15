@@ -1,0 +1,60 @@
+name: Bug report
+description: oxrtc does something wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A vulnerability is not reported here: use "Report a vulnerability" on the Security tab.
+
+        **Remove passwords, tokens and public addresses** from everything you paste. oxrtc shows a source as
+        `rtsp://***@host/...` in its log and its API; your configuration file does not.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The requests, URLs or clicks, in order.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: oxrtc version
+      description: The line `oxrtc -v` prints, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system and processor, how it was installed (archive, image, source), and the FFmpeg version if a source uses it.
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: The browser or program that reads the stream, with its version, and the output used (WebRTC, MSE, HLS, RTSP...).
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The parts that matter, passwords removed.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: From the start of oxrtc to the failure; `log.level` set to `debug` says more.
+      render: text
+  - type: textarea
+    id: go2rtc
+    attributes:
+      label: With go2rtc or MediaMTX
+      description: If you tried the same thing there, its version and what it does.

@@ -6,19 +6,19 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::CancellationToken;
-use rtsp_types::headers::{PUBLIC, RtpLowerTransport, SESSION, Transport, TransportMode, Transports};
+use oxrtc_core::{CancellationToken, SilentEntry};
+use rtsp_types::headers::{PUBLIC, SESSION};
 use rtsp_types::{Method, Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
 
-use crate::Shared;
 use crate::auth::{Gate, Verdict};
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::outbox::{self, Outbox, QUEUE_BYTES, QUEUE_ITEMS};
 use crate::reader::Reader;
 use crate::recorder::Recorder;
 use crate::wire::{self, bare, reply};
+use crate::{PeerInfo, Shared};
 
 /// A response.
 pub(crate) type Reply = Response<Vec<u8>>;
@@ -46,28 +46,6 @@ pub(crate) enum State {
     Recorder(Box<Recorder>),
 }
 
-/// The transport a `SETUP` asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Interleaved {
-    /// RTP and RTCP channels, if the client chose them.
-    pub(crate) channels: Option<(u8, u8)>,
-    /// `mode=record`.
-    pub(crate) record: bool,
-}
-
-/// Reads the `Transport` header: the first RTP-over-TCP offer, or `None`
-/// (UDP only, or nothing usable), which is answered `461`.
-pub(crate) fn interleaved(request: &Req) -> Option<Interleaved> {
-    let transports = request.typed_header::<Transports>().ok()??;
-    transports.iter().find_map(|t| match t {
-        Transport::Rtp(rtp) if rtp.lower_transport == Some(RtpLowerTransport::Tcp) => Some(Interleaved {
-            channels: rtp.params.interleaved.map(|(a, b)| (a, b.unwrap_or(a.wrapping_add(1)))),
-            record: rtp.params.mode.contains(&TransportMode::Record),
-        }),
-        _ => None,
-    })
-}
-
 /// Whether a peer is on this machine, however its address is spelled: an IPv4
 /// peer of a dual-stack socket reads `::ffff:127.0.0.1`. The one reading, for
 /// who may publish and who is let in unchecked (`rtsp.local_auth: false`).
@@ -82,9 +60,16 @@ pub(crate) fn target(request: &Req) -> Option<(String, String)> {
     Some((path, uri.query().unwrap_or_default().to_owned()))
 }
 
-/// Serves one connection: a TCP socket, or what TLS made of one (RTSPS).
-pub(crate) async fn serve<S>(socket: S, peer: SocketAddr, shared: Arc<Shared>, cancel: CancellationToken)
-where
+/// Serves one connection over any stream: a TCP socket, what TLS made of one
+/// (RTSPS), or what a tunnel will make of one. `peer` says whose it is and
+/// what carried it; nothing below this function sees the socket.
+pub(crate) async fn serve<S>(
+    socket: S,
+    peer: PeerInfo,
+    shared: Arc<Shared>,
+    cancel: CancellationToken,
+    mut silent: SilentEntry,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut read, write) = tokio::io::split(socket);
@@ -92,8 +77,8 @@ where
     let writer_done = CancellationToken::new();
     let writer = tokio::spawn(outbox::write_loop(inbox, write, shared.config.session_timeout, writer_done.clone()));
     let mut conn = Conn { session_id: session_id(), shared, peer, outbox, state: State::Idle, gate: Gate::default() };
-    let reason = conn.run(&mut read, &cancel, &writer_done).await;
-    tracing::debug!(%peer, reason, "rtsp: connection closed");
+    let reason = conn.run(&mut read, &cancel, &writer_done, &mut silent).await;
+    tracing::debug!(peer = %peer.addr, via = ?peer.via, reason, "rtsp: connection closed");
     drop(conn);
     // Let the queued responses go out, but not forever.
     let abort = writer.abort_handle();
@@ -110,7 +95,7 @@ fn session_id() -> String {
 
 struct Conn {
     shared: Arc<Shared>,
-    peer: SocketAddr,
+    peer: PeerInfo,
     outbox: Outbox,
     session_id: String,
     state: State,
@@ -121,6 +106,15 @@ async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
+    }
+}
+
+/// Resolves when a server that is full lets this connection go for a newcomer; never once it has spoken.
+async fn let_go(silent: &SilentEntry) {
+    if silent.is_silent() {
+        silent.evicted().await;
+    } else {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -137,6 +131,7 @@ impl Conn {
         read: &mut R,
         cancel: &CancellationToken,
         writer_done: &CancellationToken,
+        silent: &mut SilentEntry,
     ) -> &'static str {
         let mut framer = Framer::new(self.shared.config.max_request_bytes);
         let mut chunk = vec![0u8; READ_CHUNK];
@@ -173,12 +168,22 @@ impl Conn {
                 (true, None) => Some(last_activity),
             };
             // checked: a configured `Duration::MAX` means "never", not a panic.
-            let idle = last_activity.checked_add(self.shared.config.session_timeout);
+            // Until its first byte a connection has the shorter time.
+            let idle_for = if silent.is_silent() {
+                self.shared.config.first_byte_timeout.min(self.shared.config.session_timeout)
+            } else {
+                self.shared.config.session_timeout
+            };
+            let idle = last_activity.checked_add(idle_for);
             let slow = message_since.and_then(|since| since.checked_add(self.shared.config.request_timeout));
             let (deadline, session_end) = match &self.state {
                 State::Idle => (None, None),
                 State::Reader(reader) => (reader.deadline(), None),
                 State::Recorder(recorder) => (recorder.deadline(), Some(recorder.session_token())),
+            };
+            let evicted = match &self.state {
+                State::Reader(reader) => Some(reader.eviction()),
+                _ => None,
             };
             let room = framer.room().min(READ_CHUNK);
             let window = chunk.get_mut(..room.max(1)).unwrap_or_default();
@@ -186,6 +191,8 @@ impl Conn {
                 biased;
                 () = cancel.cancelled() => return "server shutdown",
                 () = writer_done.cancelled() => return "write failed",
+                () = let_go(silent) => return "let go for a newcomer",
+                () = ended(evicted) => return "reader let go for a newcomer",
                 () = ended(session_end) => return "publication ended",
                 () = sleep_until(idle) => return "session timeout",
                 () = sleep_until(slow) => {
@@ -196,6 +203,7 @@ impl Conn {
                 read = read.read(window), if room > 0 => match read {
                     Ok(0) | Err(_) => return "peer closed",
                     Ok(n) => {
+                        silent.spoke();
                         framer.extend(window.get(..n).unwrap_or_default());
                         last_activity = Instant::now();
                     }
@@ -224,12 +232,12 @@ impl Conn {
                     biased;
                     () = cancel.cancelled() => return Err("server shutdown"),
                     response = async {
-                        match self.gate.check(&self.shared, self.peer, &request) {
+                        match self.gate.check(&self.shared, self.peer.addr, &request) {
                             Verdict::Allowed => self.dispatch(&request).await,
                             Verdict::Challenge(response) => response,
                             Verdict::Refused(response) => {
                                 refused = true;
-                                Self::refuse(self.shared.clone(), self.peer).await;
+                                Self::refuse(self.shared.clone(), self.peer.addr).await;
                                 response
                             }
                         }
@@ -291,7 +299,7 @@ impl Conn {
             Method::Describe => {
                 // One upstream per connection: a new DESCRIBE replaces the old.
                 self.state = State::Idle;
-                match Reader::describe(&self.shared, self.peer, request).await {
+                match Reader::describe(&self.shared, self.peer.addr, request).await {
                     Ok((reader, response)) => {
                         self.state = State::Reader(Box::new(reader));
                         response
@@ -301,7 +309,7 @@ impl Conn {
             }
             Method::Announce => {
                 self.state = State::Idle;
-                match Recorder::announce(&self.shared, self.peer, request) {
+                match Recorder::announce(&self.shared, self.peer.addr, request) {
                     Ok((recorder, response)) => {
                         self.state = State::Recorder(Box::new(recorder));
                         response
@@ -310,8 +318,8 @@ impl Conn {
                 }
             }
             Method::Setup => match &mut self.state {
-                State::Reader(reader) => reader.setup(request, &session),
-                State::Recorder(recorder) => recorder.setup(request, &session),
+                State::Reader(reader) => reader.setup(request, &session, &self.shared.config.transports),
+                State::Recorder(recorder) => recorder.setup(request, &session, &self.shared.config.transports),
                 State::Idle => reply(request, StatusCode::MethodNotValidInThisState).build(Vec::new()),
             },
             Method::Play => match &mut self.state {

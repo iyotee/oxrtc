@@ -1,0 +1,44 @@
+id: M03
+title: MSE cold first picture - twenty readers
+measures: >
+  go2rtc's own player (stream.html?mode=mse over /api/ws) in headless Edge starts on a camera nobody has read
+  before in the run, twenty times, each on a camera of its own - ten H.264 with A-law 16 kHz (the sound made
+  FLAC) and ten H.264 with Opus, a second long group of pictures -, `gap_ms` plus a spread of one group after
+  the last reader ended, held 1.5 s after its first picture: the first picture from the page's load, mean, P95
+  and the slowest, per kind of sound. M01's cold figure has six starts a case; this one has sixty in a session
+  of six runs, enough to tell a quarter of a second from a keyframe's luck (F3's one-pass figures had oxrtc
+  behind go2rtc for FLAC and Opus). MediaMTX has no MSE output (not run).
+status: ready
+duration_s: 25
+cameras:
+  count: 20
+  profiles:
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: pcma16}
+    - {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: opus}
+family:
+  kind: mse_cold
+  readers: 20
+  calibrate: []
+  gap_ms: 1000
+  spread_ms: 1000
+  hold_ms: 1500
+  seconds: 25
+  sounds: [flac, opus]

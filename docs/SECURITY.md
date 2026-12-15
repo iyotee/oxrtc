@@ -52,7 +52,9 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    `allow_config_read` hands out the file with every credential in it,
    `allow_config_write` lets the API rewrite it (never `api.allow_*`, the
    authentication switches nor `ffmpeg:`), `allow_restart` and `allow_exit`
-   let the API stop the server. `allow_stream_changes` (on, because openIVR
+   let the API stop the server, `allow_reload` lets it read the file again
+   (it applies only what the operator's own file says; a file that does not
+   load changes nothing). `allow_stream_changes` (on, because openIVR
    and Home Assistant add their cameras through it) can be turned off when the
    file is the only source of streams.
 5. **Leave `api.origin` empty.** It refuses a page of another site that would
@@ -141,7 +143,8 @@ last untrusted hop are never read either. A proxy in front of RTSP writes the
 PROXY protocol (HAProxy, version 1 or 2: nginx `proxy_protocol on`, HAProxy
 `send-proxy-v2`) and is listed in `rtsp.trusted_proxies`
 (MediaMTX's `rtspTrustedProxies`): a listed peer that sends no header is
-closed.
+served as itself (a program on the proxy's own host), one that sends a bad
+header, or nothing within 5 s, is closed.
 
 Under a path, `api.base_path: /oxrtc` serves every route and page under it
 (go2rtc's `base_path`), so the proxy need not strip it: pass the request
@@ -167,10 +170,11 @@ strips and names is still honoured, before `base_path`).
 | A page of another site using the browser's credential | refused (`403`) for the WebSocket and every change; a `GET` of another site never sets a stream | checked on the WebSocket alone; its `POST` routes take another site's form (measured) |
 | The web interface framed or scripted by another page | Content-Security-Policy with this server's scripts only and frames by the sites `api.frame_ancestors` lists only (none by default), `X-Frame-Options: SAMEORIGIN`, `nosniff`; every text shown as text | none of the three headers, so any site frames its pages (measured) |
 | Credentials in logs and answers | every source shown as `rtsp://***@host/...`: in the log, `/api/streams`, errors, the web interface; TURN credentials and the API's never logged | sources masked in `/api/streams` |
+| A password kept in the file, or put into it by a value that is not what it seems | `${NAME}` takes it from the environment, `env:` or `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=`), so the file holds none; the value is the scalar's text and nothing else (a ` #`, a `: ` or a line break in it cannot end the line, add a key or add a stream), a name is 1 to 128 of `A-Za-z0-9_.-` (never a path) and a credential a regular file of 64 KiB; every substituted value is hidden wherever it appears, as a URL's password is | pasted into the text, so a value can add a stream or end the line; `${../../x}` reads a file out of the credentials directory; a value is masked only when found |
 | A compromised FFmpeg (a hostile camera's stream exploiting a decoder) | on Linux, through `oxrtc-exec`: killed with oxrtc even on `SIGKILL`, no new privileges, 4 GiB of address space, no file written, Landlock read-only to the system's libraries (not the configuration, not oxrtc's environment); on Windows a job object that dies with oxrtc | an ordinary child process, which outlives a killed go2rtc |
 | A camera or a viewer exhausting memory | every queue, buffer, map and connection count bounded, each with a test: a frame 8 MiB, a viewer's queue 2 s or 8 MiB, a recorder's 10 s or 32 MiB, one budget for every HTTP and WebSocket reader (`api.output_memory`) | no budget for its RTSP readers (measured) |
 | A viewer posing as another through a forwarding header, or all viewers counted as the proxy | `X-Forwarded-For` is read from the peers of `api.trusted_proxies` only, right to left to the first hop that is not listed; PROXY protocol headers from `rtsp.trusted_proxies` only | go2rtc only writes the header's text beside the peer's address in a consumer's listing, believed from any caller (`pkg/core/connection.go`), and counts no address; MediaMTX has both lists |
-| A TLS handshake held open, or a certificate leaked | 10 s from the first byte, the slots freed with the connection (2 s at most after); neither the certificate nor the key is logged or answered | `ReadHeaderTimeout` 5 s on the server; a bad certificate is logged and the server runs on without TLS (read from its source; the handshake's time is measured in D62) |
+| A TLS handshake held open, or a certificate leaked | 5 s from the first byte, the slots freed with the connection (2 s at most after); neither the certificate nor the key is logged or answered | `ReadHeaderTimeout` 5 s on the server; a bad certificate is logged and the server runs on without TLS (read from its source; the handshake's time is measured in D62) |
 | A flood of connections | 256 API connections (128 per address), 256 RTSP (128 per address), 64 WebRTC sessions (32 per address), 128 WebSockets (64 per address), 64 HLS sessions (16 per address); request heads within 10 s; FFmpeg processes 64 | no head deadline on RTSP, no ping on a WebSocket (a silent one stays open: measured), no cap on FFmpeg processes |
 | Malformed input from a camera or a client | no panic on input (the workspace denies `unwrap`, `expect`, indexing); every parser of network input fuzzed, with a property test over the same harness | - |
 
@@ -180,7 +184,49 @@ object, an `rtsps` camera without `#verify` against someone who can answer in
 its place. Release archives carry a SHA-256 sum and an SBOM, and are not
 signed.
 
+## Verifying a release
+
+Every archive and `SHA256SUMS` of a release has a Sigstore bundle beside it
+(`<asset>.sigstore.json`), made by the release workflow with GitHub's OIDC
+identity - **no signing key exists** to leak, rotate or lose - and recorded in
+Sigstore's public transparency log. The images are signed the same way, by
+digest. With [cosign](https://docs.sigstore.dev/cosign/installation/) 2 or later:
+
+```sh
+v=v0.3.1; asset=oxrtc-$v-linux-arm64.tar.gz
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/$asset
+curl -LO https://github.com/iyotee/oxrtc/releases/download/$v/$asset.sigstore.json
+cosign verify-blob \
+  --bundle $asset.sigstore.json \
+  --certificate-identity "https://github.com/iyotee/oxrtc/.github/workflows/release.yml@refs/tags/$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  $asset
+
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/iyotee/oxrtc/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/iyotee/oxrtc:0.3.1
+```
+
+The first command says the asset was made by that workflow, from that tag, in
+that repository. Every asset and image also has GitHub's own attestation, which
+the GitHub command line checks with no other tool (as MediaMTX's archives can
+be): `gh attestation verify $asset --repo iyotee/oxrtc`, and `gh attestation
+verify oci://ghcr.io/iyotee/oxrtc:0.3.1 --repo iyotee/oxrtc` for an image. `SHA256SUMS` is signed too, and covers every other asset (the
+SBOMs among them): `sha256sum -c --ignore-missing SHA256SUMS` after verifying
+its bundle checks them all. The archives are rebuilt byte for byte from the same
+commit by `scripts/release_local.py`, and name no path of the machine that
+built them (D64, [PACKAGING.md](PACKAGING.md)).
+
+Releases up to 0.3.0 are not signed (the version in the commands above is an example: use a release's own). A release made on a developer's
+machine because Actions could not run (D33) is not signed either, and says so.
+
 ## Reporting a vulnerability
 
 Please report it privately through the repository's GitHub security advisories
 ("Report a vulnerability" on the Security tab), not in a public issue.
+
+**Supported versions**: the latest release, and no other. A fix is made on
+`main` and published in the next release; it is not carried back to an older
+one. oxrtc is maintained by one person, who aims to answer a report within 7
+days and to say within 14 whether it is confirmed and what happens next.

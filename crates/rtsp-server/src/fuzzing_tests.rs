@@ -180,7 +180,7 @@ fn harnesses_accept_their_own_valid_inputs() {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 7] = [
+    let harnesses: [(&str, Harness); 8] = [
         ("rtsp_request", rtsp_stream_bytes),
         ("sdp_announce", sdp_announce),
         ("sdp_describe", |data| sdp_roundtrip(&tracks_from_bytes(data))),
@@ -188,6 +188,7 @@ fn fuzz_seeds_replay() {
         ("packetize", packetize_bytes),
         ("jpeg_frame", jpeg_frame),
         ("authorization", authorization),
+        ("transport_header", transport_header),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {
@@ -434,5 +435,36 @@ proptest! {
             })
             .collect();
         prop_assert_eq!(authorization(text.join(", ").as_bytes()), Ok(()));
+    }
+
+    /// Random bytes as a `Transport` value.
+    #[test]
+    fn transport_header_random_bytes(data in prop::collection::vec(any::<u8>(), 0..700)) {
+        prop_assert_eq!(transport_header(&data), Ok(()));
+    }
+
+    /// Offers shaped like a client's, with the parameters that matter to the
+    /// reader (and a quote or two), in lists around the cap.
+    #[test]
+    fn transport_header_plausible_offers(
+        offers in prop::collection::vec(
+            (
+                prop::sample::select(vec!["RTP/AVP", "RTP/AVP/TCP", "RTP/AVP/UDP", "RTP/SAVP/TCP", "RTP/AVPF", "RAW/RAW/UDP", "rtp/avp/tcp"]),
+                prop::collection::vec(
+                    prop::sample::select(vec![
+                        "unicast", "multicast", "interleaved=0-1", "interleaved=4", "interleaved=255", "interleaved=3-2",
+                        "interleaved=300-301", "client_port=5000-5001", "client_port=0-1", "client_port=65535",
+                        "server_port=6000-6001", "destination=224.2.0.1", "destination=\"x\"", "source=10.0.0.1", "ttl=16",
+                        "ttl=999", "ssrc=DEADBEEF", "ssrc=1/2", "mode=PLAY", "mode=record", "mode=\"PLAY,RECORD\"", "mode=\"",
+                        "dest_addr=\"", "append", "RTCP-mux", "x-foo=bar", "",
+                    ]),
+                    0..6,
+                ),
+            ),
+            1..11,
+        ),
+    ) {
+        let text: Vec<String> = offers.iter().map(|(spec, params)| format!("{spec};{}", params.join(";"))).collect();
+        prop_assert_eq!(transport_header(text.join(",").as_bytes()), Ok(()));
     }
 }

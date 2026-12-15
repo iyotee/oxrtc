@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use oxrtc_core::hub::validate_name;
+use oxrtc_core::paths::is_plain_name;
 use oxrtc_core::spec::{MAX_TIMEOUT_SECS, timeout_secs};
 use oxrtc_core::{Codec, ConsumerClass, Declared, MediaKind, QUEUE_QUERY_KEY, SourceSpec, SpecError};
 
@@ -56,6 +56,8 @@ pub(crate) struct Plan {
     rate_guess_at: Option<usize>,
     /// FFmpeg decodes and encodes ([`Plan::transcodes`]).
     transcodes: bool,
+    /// The stream whose pictures it encodes again ([`Plan::remakes`]).
+    remakes: Option<String>,
     /// The output is Motion JPEG on FFmpeg's standard output ([`Plan::pipes`]).
     pipe: bool,
 }
@@ -136,6 +138,13 @@ impl Plan {
         self.transcodes
     }
 
+    /// The stream of this server, read by name, whose pictures FFmpeg encodes
+    /// again (`ffmpeg:camera_1#video=h264`); `None` for a copy, a sound
+    /// alone, or an input given as a URL.
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.remakes.as_deref()
+    }
+
     /// Whether the pictures come on FFmpeg's standard output, one JPEG after
     /// the other (`#video=mjpeg` alone: go2rtc's `output/mjpeg`, `-f mjpeg -`),
     /// rather than published to the RTSP server: RTP/JPEG (RFC 2435) carries
@@ -206,8 +215,14 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     }
 
     let mut codecs: Vec<String> = Vec::new();
+    // The built-in layouts (Home Assistant's mirrored camera) join the video
+    // filter chain below; a template of the operator's of the same text wins.
+    let mut layouts: Vec<&str> = Vec::new();
     for raw in query.all("raw") {
-        codecs.push(named(templates, raw)?.to_owned());
+        match (templates.get(raw), crate::orientation::layout(raw)) {
+            (None, Some(chain)) => layouts.push(chain),
+            _ => codecs.push(named(templates, raw)?.to_owned()),
+        }
     }
     let mut filters: Vec<String> = Vec::new();
     let (width, height) = (query.first("width"), query.first("height"));
@@ -223,6 +238,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
             _ => {}
         }
     }
+    filters.extend(layouts.iter().map(|chain| (*chain).to_owned()));
     for video in &videos {
         codecs.push(codec_args(templates, MediaKind::Video, video)?);
     }
@@ -245,6 +261,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     let transcodes =
         query.has("raw") || !filters.is_empty() || videos.iter().chain(&audios).any(|value| *value != "copy");
 
+    let encodes_pictures = videos.iter().any(|value| *value != "copy");
+    let remakes = (local && encodes_pictures && is_plain_name(spec.target())).then(|| spec.target().to_owned());
+
     // `rtsp://127.0.0.1:8554/x` names no user: the authority ends at the `/`.
     let relay_input = local.then(|| input_url.clone());
     let mut args = split(templates.get("global").unwrap_or_default())?;
@@ -253,7 +272,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     // relay holds the answer of the reader that says so until it knows the
     // pace to announce. A relay URL the operator wrote says nothing of the
     // kind, is answered at once, and keeps FFmpeg's guess.
-    let rate_guess_at = (local && validate_name(spec.target()).is_ok()).then_some(input_start);
+    let rate_guess_at = (local && is_plain_name(spec.target())).then_some(input_start);
     args.extend(split(&input)?);
     for arg in args.iter_mut().skip(input_start) {
         *arg = arg.replace(INPUT, &input_url);
@@ -287,6 +306,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         relay_input,
         rate_guess_at,
         transcodes,
+        remakes,
         pipe,
     })
 }
@@ -325,7 +345,7 @@ fn build_input(
             other => Err(invalid(format!("ffmpeg: input scheme {:?} is not supported", shown(other)))),
         };
     }
-    if validate_name(base).is_err() {
+    if !is_plain_name(base) {
         return Err(invalid("ffmpeg: the input must be a stream name or an rtsp(s)/http(s) URL"));
     }
     // A stream's own name is a transcode of its other sources (Home
@@ -482,6 +502,9 @@ pub(crate) fn query_escape(text: &str) -> String {
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_layout_tests.rs"]
+mod layout_tests;
 #[cfg(test)]
 #[path = "args_picture_tests.rs"]
 mod picture_tests;

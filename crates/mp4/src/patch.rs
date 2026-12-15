@@ -161,7 +161,15 @@ pub fn pixel_aspect(init: &mut Vec<u8>, x: u32, y: u32) -> bool {
             done += 1;
             continue;
         };
-        let existing = boxes(init, fields_end, entry.end).into_iter().find(|b| &b.kind == b"pasp");
+        let children = boxes(init, fields_end, entry.end);
+        // A walk that stops short of the entry's end met a box it could not
+        // read: a `pasp` may lie beyond it, and one added here would be a
+        // second. Such an entry is not the writer's: left as it is.
+        if children.last().map_or(fields_end, |b| b.end) != entry.end {
+            done += 1;
+            continue;
+        }
+        let existing = children.into_iter().find(|b| &b.kind == b"pasp");
         match existing {
             Some(pasp) if pasp.end - pasp.start == 16 => {
                 if let Some(field) = init.get_mut(pasp.body..pasp.body + 8) {

@@ -36,11 +36,20 @@ pub(crate) fn kept_env(vars: impl Iterator<Item = (String, String)>) -> Vec<(Str
 pub(crate) struct Launch {
     pub(crate) bin: PathBuf,
     confine: Option<Confinement>,
+    /// Files a confined FFmpeg may read besides what it always reads.
+    read: Vec<PathBuf>,
 }
 
 impl Launch {
     pub(crate) fn new(config: &FfmpegConfig) -> Self {
-        Self { bin: config.bin.clone(), confine: config.confine.clone() }
+        Self { bin: config.bin.clone(), confine: config.confine.clone(), read: Vec::new() }
+    }
+
+    /// The same launch, its confined FFmpeg also allowed to read `path`.
+    pub(crate) fn reading(&self, path: &Path) -> Self {
+        let mut launch = self.clone();
+        launch.read.push(path.to_owned());
+        launch
     }
 }
 
@@ -71,7 +80,7 @@ pub(crate) fn command_with(
     let bin = launch.bin.clone();
     let mut command = match &launch.confine {
         Some(confine) => {
-            let (wrapper, argv) = confine.wrap(&bin, args, &env);
+            let (wrapper, argv) = confine.wrap_reading(&bin, args, &env, &launch.read);
             let mut command = Command::new(wrapper);
             command.args(argv);
             command
@@ -400,7 +409,7 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        let launch = Launch { bin: bin.to_owned(), confine: None };
+        let launch = Launch { bin: bin.to_owned(), confine: None, read: Vec::new() };
         let process = spawn(command(&launch, &args, Stdio::null(), Stdio::null()), bin).await.unwrap();
         let (mut socket, _) =
             tokio::time::timeout(Duration::from_secs(20), listener.accept()).await.expect("never connected").unwrap();

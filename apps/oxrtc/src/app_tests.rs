@@ -5,8 +5,10 @@ fn the_per_address_limits_reach_every_listener() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let (configured, _) = oxrtc_api::config::parse(
         "api:
+  max_connections: 700
   max_connections_per_ip: 3
 rtsp:
+  max_connections: 1100
   max_connections_per_ip: 4
 webrtc:
   max_sessions: 200
@@ -14,15 +16,50 @@ webrtc:
 ",
     )
     .unwrap();
+    assert_eq!(serve_limits(&configured).max_connections, 700);
+    assert_eq!(rtsp_config(&configured, addr).max_connections, 1100);
     assert_eq!(serve_limits(&configured).max_connections_per_ip, 3);
     assert_eq!(rtsp_config(&configured, addr).max_connections_per_ip, 4);
     assert_eq!(webrtc_config(&configured, addr).max_sessions_per_ip, 5);
     assert_eq!(webrtc_config(&configured, addr).max_sessions, 200);
     let unset = Config::default();
     assert_eq!(serve_limits(&unset), ServeLimits::default());
+    assert_eq!(rtsp_config(&unset, addr).max_connections, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS);
     assert_eq!(rtsp_config(&unset, addr).max_connections_per_ip, oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions_per_ip, oxrtc_webrtc::DEFAULT_MAX_SESSIONS_PER_IP);
     assert_eq!(webrtc_config(&unset, addr).max_sessions, oxrtc_webrtc::DEFAULT_MAX_SESSIONS);
+}
+
+#[test]
+fn the_pull_connector_follows_webrtc_max_pull_sessions() {
+    let (configured, _) = oxrtc_api::config::parse("webrtc:\n  max_pull_sessions: 3\n").unwrap();
+    assert_eq!(pull_connector(&configured).max_sessions(), 3);
+    assert_eq!(pull_connector(&Config::default()).max_sessions(), oxrtc_core::DEFAULT_MAX_PULL_SESSIONS);
+}
+
+#[test]
+fn the_pull_timeouts_follow_their_webrtc_keys() {
+    use std::time::Duration;
+    let unset = pull_defaults(&Config::default().webrtc).timeouts;
+    assert_eq!(unset, oxrtc_core::PeerTimeouts::default());
+    let (configured, _) = oxrtc_api::config::parse(
+        "webrtc:\n  pull_stun_timeout_ms: 1500\n  pull_handshake_timeout_ms: 20000\n  pull_tracks_timeout_ms: 700\n",
+    )
+    .unwrap();
+    let timeouts = pull_defaults(&configured.webrtc).timeouts;
+    assert_eq!(timeouts.stun_gather, Duration::from_millis(1500));
+    assert_eq!(timeouts.handshake, Duration::from_millis(20_000));
+    assert_eq!(timeouts.tracks_gather, Duration::from_millis(700));
+    // The tcp_after phase is not one of the three keys.
+    assert_eq!(timeouts.tcp_after, oxrtc_core::PeerTimeouts::default().tcp_after);
+}
+
+#[test]
+fn the_rtsp_transports_reach_the_rtsp_server() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    assert_eq!(rtsp_config(&Config::default(), addr).transports, vec![LowerTransport::Tcp]);
+    let (configured, _) = oxrtc_api::config::parse("rtsp:\n  transports: [tcp]\n").unwrap();
+    assert_eq!(rtsp_config(&configured, addr).transports, vec![LowerTransport::Tcp]);
 }
 
 #[test]
@@ -56,6 +93,22 @@ fn the_sound_lag_reaches_the_webrtc_server() {
     assert_eq!(Duration::from_millis(oxrtc_api::config::MAX_SOUND_LAG_MS), oxrtc_webrtc::MAX_SOUND_LAG);
 }
 
+/// `webrtc.stall_hold_ms` (D70, W8): absent, the owner's half second; `0`
+/// never holds a picture for a late keyframe; and the file takes no more than
+/// the WebRTC server gives.
+#[test]
+fn the_stall_hold_reaches_the_webrtc_server() {
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let parsed = |text: &str| webrtc_config(&oxrtc_api::config::parse(text).unwrap().0, addr).playout;
+    let unset = webrtc_config(&Config::default(), addr).playout.stall_hold_max;
+    assert_eq!(unset, Duration::from_millis(500), "the owner's answer of 2026-12-01");
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms: 0\n").stall_hold_max, Duration::ZERO, "0: never held");
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms: 300\n").stall_hold_max, Duration::from_millis(300));
+    assert_eq!(parsed("webrtc:\n  stall_hold_ms:\n").stall_hold_max, unset, "empty: the default");
+    assert_eq!(Duration::from_millis(oxrtc_api::config::MAX_STALL_HOLD_MS), oxrtc_webrtc::MAX_STALL_HOLD);
+}
+
 #[test]
 fn the_stream_limits_and_queue_budgets_reach_the_hub() {
     let (configured, warnings) = oxrtc_api::config::parse(
@@ -71,6 +124,8 @@ rtsp:
   queue_max_seconds: 20
 webrtc:
   queue_max_seconds: 1
+publish:
+  max_total: 3
 ",
     )
     .unwrap();
@@ -87,6 +142,7 @@ webrtc:
         recorder_queue: QueueBudget { max_bytes: 64 << 20, max_age: Duration::from_secs(20) },
         // A part left out keeps its default.
         live_queue: QueueBudget { max_age: Duration::from_secs(1), ..defaults.live_queue },
+        push: oxrtc_core::PushLimits { max_total: 3, ..defaults.push },
         ..defaults.clone()
     };
     assert_eq!(limits, expected);
@@ -196,4 +252,61 @@ api:
     assert_eq!(oxrtc_api::config::MIN_PKT_SIZE, oxrtc_rtsp_server::MIN_PKT_SIZE);
     assert_eq!(oxrtc_api::config::MAX_PKT_SIZE, oxrtc_rtsp_server::MAX_PKT_SIZE);
     assert_eq!(defaults.max_payload, 1200);
+}
+
+#[test]
+fn the_file_and_the_rtsp_client_name_the_same_transports() {
+    use oxrtc_rtsp_client::ClientTransport;
+    // The file's list (the API crate knows no RTSP client) is the client's own.
+    assert_eq!(oxrtc_api::config::RTSP_CLIENT_TRANSPORTS, ClientTransport::CHOICES);
+    for name in ClientTransport::CHOICES {
+        let (config, said) = oxrtc_api::config::parse(&format!("rtsp:\n  client:\n    transport: {name}\n")).unwrap();
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(ClientTransport::parse(&config.rtsp.client.transport).map(ClientTransport::as_str), Some(name));
+    }
+    assert_eq!(ClientTransport::default().as_str(), oxrtc_api::config::RtspClientSection::default().transport);
+}
+
+/// A pusher that holds its destination until it is stopped.
+struct Holds;
+
+impl oxrtc_core::PushDriver for Holds {
+    fn schemes(&self) -> &[&'static str] {
+        &["to"]
+    }
+
+    fn run(
+        self: Arc<Self>,
+        session: oxrtc_core::PushSession,
+    ) -> oxrtc_core::BoxFuture<'static, Result<(), oxrtc_core::PushError>> {
+        Box::pin(async move {
+            session.cancelled().cancelled().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_pushes_of_the_file_start_and_one_refused_stops_no_other() {
+    let (config, said) = oxrtc_api::config::parse(
+        "streams:
+  porch:
+publish:
+  porch: [\"to://a.example/k1\", \"nothing://a.example/k2\", \"not-an-address\"]
+  later: \"to://a.example/k3\"
+",
+    )
+    .unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    let mut drivers = Drivers::new();
+    drivers.register_push(Arc::new(Holds));
+    let hub = Hub::new(drivers, hub_limits(&config));
+    add_streams(&hub, &config);
+    add_pushes(&hub, &config);
+    let pushes = hub.pushes();
+    let listed: Vec<(&str, &str, bool)> =
+        pushes.iter().map(|p| (p.stream.as_str(), p.url.as_str(), p.configured)).collect();
+    assert_eq!(listed, [("porch", "to://a.example/k1", true), ("later", "to://a.example/k3", true)]);
+    assert_eq!(pushes[1].state, oxrtc_core::PushState::Waiting, "its stream does not exist yet");
+    hub.shutdown();
 }

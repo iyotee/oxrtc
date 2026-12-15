@@ -1,0 +1,38 @@
+[package]
+name = "oxrtc-onvif-client"
+description = "ONVIF device client for oxrtc: the camera-facing SOAP session, its authentication ladder and service discovery."
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.96"
+repository = "https://github.com/iyotee/oxrtc"
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-net.workspace = true
+bytes = "1.12"
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net", "sync"] }
+url = "2.5"
+percent-encoding = "2.3"
+tracing = "0.1"
+http = "1"
+http-body-util = "0.1"
+# The same Basic and Digest client retina and oxrtc-http-client use: already in the graph.
+http-auth = "0.1.10"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+# The fixture camera's Digest and Basic verifiers, written from the RFCs (all three are in the graph).
+md-5 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+proptest = "1"
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "io-util", "sync"] }
+
+[features]
+# The harnesses of the fuzz targets (`fuzz/`), compiled for them and for the tests.
+fuzzing = []
+
+[lints]
+workspace = true

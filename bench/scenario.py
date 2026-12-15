@@ -27,6 +27,22 @@ A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
 500, as openIVR's hold_open() tries `audio=opus` then `video=`.
     faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02)
+    stall:   {keyframe_ms}               each camera's keyframes come `keyframe_ms` late, the pictures behind them
+                                         in one burst, as the owner's XM cameras send them (W8): the contenders
+                                         read the cameras through cams/stall_proxy.py
+
+    ingest, rtmp, flv, push               cameras that publish into the server under test, and RTMP and
+                                          HTTP-FLV readers of it (ingest_keys.py says each)
+    record: {...}, playback: bool         recording turned on for the run, and the playback listener
+                                          (record_keys.py says each; REC1-REC5, S02, PLAN-F19-REC.md)
+    camera_source, upstream               how the contenders read the cameras: over RTSP (default), or pulled over
+                                          WebRTC (`whep`, `ws`) from a go2rtc or MediaMTX camera server on the PC's
+                                          LAN address (pull_keys.py says each; WR01-WR08, PLAN-F29-WEBRTCSRC.md)
+    always: {...}                         streams that stay available while their camera is away, and pictures read
+                                          as camera or slate (always_keys.py says each; AA01-AA05, PLAN-F24-ALWAYS.md)
+    smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
+                                          published: left out of `--scenarios all` and of the published-ids
+                                          test (test_stats.py); run it by name to prove something, nothing more
 
 `cameras` in a group is `all` or a list of camera numbers (1-based).
 """
@@ -41,14 +57,21 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_keys  # noqa: E402
+import ingest_keys  # noqa: E402
+import pull_keys  # noqa: E402
+import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
 
 SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
-            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family"}
+            "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
+            "smoke_only", *always_keys.KEYS, *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
+#: The longest keyframe stall a scenario may ask for, in milliseconds.
+MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
-FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm"}
+FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile"}
 LAYOUTS = {"plain", "openivr", "real"}
 SUFFIXES = {"", "_rec", "_src"}
 AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}
@@ -76,6 +99,12 @@ def load(scenario_id: str) -> dict:
 
 def all_ids() -> list[str]:
     return sorted(p.stem for p in SCENARIOS.glob("*.yaml"))
+
+
+def published_ids() -> list[str]:
+    """`all_ids()` minus the ones marked `smoke_only: true`: every id a session run with
+    `--scenarios all` measures, or docs/BENCHMARKS.md lists a row for."""
+    return sorted(sid for sid in all_ids() if not load(sid).get("smoke_only"))
 
 
 def profile(data: dict) -> Profile:
@@ -114,6 +143,11 @@ def family(data: dict) -> dict | None:
 
 def layout(data: dict) -> str:
     return data.get("layout", "plain")
+
+
+def keyframe_stall_ms(data: dict) -> int:
+    """How late each camera's keyframes come (`stall.keyframe_ms`); 0 for a scenario with no stall."""
+    return int((data.get("stall") or {}).get("keyframe_ms", 0))
 
 
 def real_ids(data: dict) -> list[int]:
@@ -165,6 +199,18 @@ def validate(data: dict) -> None:
             raise ScenarioError("a family scenario has the plain layout")
         if data.get("webrtc") or data.get("rtsp") or data.get("preloads") or data.get("faults"):
             raise ScenarioError("a family scenario drives its own readers: no webrtc, rtsp, preloads or faults")
+    stall = data.get("stall")
+    if stall is not None:
+        ms = stall.get("keyframe_ms") if isinstance(stall, dict) else None
+        if set(stall) != {"keyframe_ms"} or not isinstance(ms, int) or not 0 < ms <= MAX_STALL_MS:
+            raise ScenarioError(f"stall is {{keyframe_ms: 1..{MAX_STALL_MS}}}")
+        if layout(data) != "plain" or data.get("faults"):
+            raise ScenarioError("a stalled camera is for the plain layout, with no faults")
+    record_keys.validate(data, ScenarioError)
+    pull_keys.validate(data, layout(data), ScenarioError)
+    always_keys.validate(data, count, camera_list, profiles(data), layout(data), ScenarioError)
+    if "smoke_only" in data and not isinstance(data["smoke_only"], bool):
+        raise ScenarioError("smoke_only must be true or false")
     if layout(data) not in LAYOUTS:
         raise ScenarioError(f"layout must be one of {sorted(LAYOUTS)}")
     ids = real_ids(data)
@@ -205,9 +251,25 @@ def validate(data: dict) -> None:
         camera_list(fault, count)
         if fault.get("down_s", 0) <= 0 or fault.get("at_s", -1) < 0:
             raise ScenarioError("a fault has at_s >= 0 and down_s > 0")
+    viewers += ingest_keys.validate(data, count, camera_list, SUFFIXES, MAX_VIEWERS, ScenarioError)
     if viewers > MAX_VIEWERS:
         raise ScenarioError(f"{viewers} consumers: more than {MAX_VIEWERS}")
 
 
 def wants(data: dict) -> set[str]:
     return {"copy"} | {g.get("want", "copy") for g in data.get("webrtc") or []}
+
+
+def record(data: dict) -> dict | None:
+    """The run's normalized `record:` settings, or None (record_keys.py)."""
+    return record_keys.record(data)
+
+
+def playback(data: dict) -> bool:
+    """Whether the playback listener is on for this run (record_keys.py)."""
+    return record_keys.playback(data)
+
+
+def always(data: dict) -> dict | None:
+    """The run's normalized `always:` settings, or None (always_keys.py)."""
+    return always_keys.normalize(data)

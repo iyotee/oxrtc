@@ -1,0 +1,63 @@
+name: Camera compatibility report
+description: A camera that does not work, works partly, or works and is worth recording
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Remove passwords, tokens, serial numbers and public addresses** from everything you paste. Do not attach
+        pictures or captures of a place you would not publish.
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      description: Make, model and firmware version, as the camera's own page names them.
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Does not work
+        - Works partly
+        - Works
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What works and what does not
+      description: Picture, sound, talk-back, reconnection after the camera restarts.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source line
+      description: The line under `streams:`, with the user and password replaced (`rtsp://user:password@192.0.2.10:554/path`).
+    validations:
+      required: true
+  - type: textarea
+    id: ffprobe
+    attributes:
+      label: What the camera sends
+      description: "The output of `ffprobe -rtsp_transport tcp <url>` (it prints the URL: remove the password), or the stream's entry in `GET /api/streams`."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: oxrtc version and system
+      description: The line `oxrtc -v` prints.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: From the first request for the stream to the failure; `log.level` set to `debug` says more.
+      render: text
+  - type: textarea
+    id: go2rtc
+    attributes:
+      label: With go2rtc, MediaMTX, VLC or FFmpeg
+      description: Whether the same camera plays there, and with which version.

@@ -15,9 +15,9 @@ use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use oxrtc_core::{CancellationToken, PerIpPermit};
+use oxrtc_core::{CancellationToken, PerIpPermit, Unheard};
 use str0m::Input;
 use str0m::net::{DatagramRecv, Protocol, Receive};
 use tokio::sync::Notify;
@@ -28,6 +28,12 @@ use crate::candidates::arrival_address;
 use crate::server::Shared;
 use crate::session::Peer;
 use crate::stun::{ice_ufrag, looks_like_stun};
+
+/// How old a session nobody has heard from is before a server that is full gives its place to a new offer:
+/// an offer whose peer never sends a packet (a flood of them, X01: sixty-four offers a minute from sixteen
+/// addresses held every place for the 30 s of the idle timeout) is not a viewer, and a viewer's first
+/// datagram comes within moments of its answer.
+pub(crate) const UNHEARD_MIN_AGE: Duration = Duration::from_secs(2);
 
 /// Addresses one session can be known by (ICE may try several pairs).
 pub(crate) const MAX_ADDRS_PER_SESSION: usize = 8;
@@ -67,6 +73,9 @@ pub(crate) struct Session {
     /// Cancelled once the session has let go of its stream, which is what a
     /// `DELETE` waits for.
     pub(crate) ended: CancellationToken,
+    /// What its consumer's place on the stream is held under until a packet
+    /// of its viewer comes.
+    unheard: Option<Unheard>,
     /// Datagrams handed to its `Rtc` to parse, taken or not.
     #[cfg(test)]
     pub(crate) offered: std::sync::atomic::AtomicUsize,
@@ -93,6 +102,7 @@ impl Session {
             remote_ufrag: None,
             trickled: AtomicUsize::new(0),
             ended: CancellationToken::new(),
+            unheard: None,
             #[cfg(test)]
             offered: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -103,6 +113,12 @@ impl Session {
     pub(crate) fn with_resource(mut self, resource: String, remote_ufrag: Option<String>) -> Self {
         self.resource = resource;
         self.remote_ufrag = remote_ufrag;
+        self
+    }
+
+    /// The session whose consumer is told when its viewer is first heard.
+    pub(crate) fn tells(mut self, unheard: Unheard) -> Self {
+        self.unheard = Some(unheard);
         self
     }
 
@@ -137,7 +153,11 @@ impl Session {
             return false;
         }
         peer.last_rx = now;
-        peer.heard = true;
+        if !std::mem::replace(&mut peer.heard, true)
+            && let Some(unheard) = &self.unheard
+        {
+            unheard.heard();
+        }
         // This runs on a receive loop every session shares: a panic in
         // str0m on one peer's datagram must end that session, not the loop.
         match std::panic::catch_unwind(AssertUnwindSafe(|| peer.rtc.handle_input(input))) {
@@ -174,6 +194,20 @@ pub(crate) struct Registry {
 impl Registry {
     pub(crate) fn len(&self) -> usize {
         self.sessions.len()
+    }
+
+    /// Of the sessions whose peer has never been heard and which are at least `min_age` old, the oldest. A
+    /// session whose lock is busy is skipped (its driver is working: it is not the one to let go).
+    fn oldest_unheard(&self, now: Instant, min_age: Duration) -> Option<Arc<Session>> {
+        self.sessions
+            .values()
+            .filter_map(|session| {
+                let peer = session.peer.try_lock().ok()?;
+                (!peer.heard && now.saturating_duration_since(peer.last_rx) >= min_age)
+                    .then(|| (peer.last_rx, session.clone()))
+            })
+            .min_by_key(|(since, _)| *since)
+            .map(|(_, session)| session)
     }
 
     /// The session WHEP resource `id` names.
@@ -220,7 +254,18 @@ impl Shared {
     pub(crate) fn reserve(self: &Arc<Self>, remote: Option<SocketAddr>) -> Result<Reservation, WhepError> {
         let mut registry = self.registry();
         if registry.sessions.len() + registry.reserved >= self.config.max_sessions {
-            return Err(WhepError::TooManySessions);
+            // Full: a session whose peer has never been heard (and is not new) gives its place to this offer.
+            let Some(victim) = registry.oldest_unheard(Instant::now(), UNHEARD_MIN_AGE) else {
+                return Err(WhepError::TooManySessions);
+            };
+            drop(registry);
+            debug!(session = victim.id, "a session nobody heard from is let go for a new offer");
+            victim.cancel.cancel();
+            self.retire(victim.id);
+            registry = self.registry();
+            if registry.sessions.len() + registry.reserved >= self.config.max_sessions {
+                return Err(WhepError::TooManySessions);
+            }
         }
         let address = match remote {
             Some(remote) => match self.per_ip.try_acquire(remote.ip()) {

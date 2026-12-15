@@ -1,16 +1,18 @@
 //! A named stream: an ordered list of sources and the consumers reading them.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::SubscribeError;
+use crate::eviction::{self, Unheard};
 use crate::hub::Hub;
 use crate::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
 use crate::limits::Limits;
 use crate::local::Alias;
+use crate::media::MediaKind;
 use crate::queue::ConsumerClass;
 use crate::select::{self, Pick};
 use crate::slot::Slot;
@@ -41,6 +43,17 @@ pub struct ConsumerTag {
     /// stream, Home Assistant's `ffmpeg:<camera>#audio=opus`), so a transcode
     /// reads the stream's other sources and never itself or another such.
     pub feeds_transcode: bool,
+    /// Whether a stream that is at its consumer cap may let this consumer go
+    /// for a newcomer from an address that holds fewer ([`Self::evictable`]):
+    /// a reader that can stop reading without the stream knowing (an RTSP
+    /// client), and ends when its [`crate::Subscription::eviction`] fires.
+    pub evictable: bool,
+    /// A consumer whose peer has not been heard from may be let go by a full
+    /// stream ([`Self::until_heard`]).
+    pub unheard: Option<Unheard>,
+    /// For a consumer this server sends to (a push): the protocol and the
+    /// destination's redacted URL ([`Self::with_destination`]).
+    pub destination: Option<(String, String)>,
 }
 
 /// Where a new consumer's media starts.
@@ -109,7 +122,33 @@ impl ConsumerTag {
             start: Start::Cached,
             pooled: false,
             feeds_transcode: false,
+            evictable: false,
+            unheard: None,
+            destination: None,
         }
+    }
+
+    /// The same, a consumer this server pushes to `destination` over
+    /// `protocol`, listed with both (the URL redacted).
+    pub fn with_destination(mut self, protocol: &str, destination: &SourceSpec) -> Self {
+        self.destination = Some((protocol.to_owned(), destination.redacted()));
+        self
+    }
+
+    /// The same, a consumer that ends on [`crate::Subscription::eviction`] and whose place a full stream may give
+    /// to any newcomer while its peer is still waited for ([`Unheard`]).
+    pub fn until_heard(mut self, unheard: Unheard) -> Self {
+        self.unheard = Some(unheard);
+        self
+    }
+
+    /// The same, a consumer that ends on [`crate::Subscription::eviction`] and may be let go when the stream is at
+    /// `max_consumers_per_stream` and a newcomer's address holds fewer consumers than the address that holds the
+    /// most of them (X01: sixty-four RTSP readers that never read, from one address, held every place of the
+    /// stream, and the next viewer and reader were refused).
+    pub fn evictable(mut self) -> Self {
+        self.evictable = true;
+        self
     }
 
     /// The same, feeding an `ffmpeg:` transcode ([`Self::feeds_transcode`]).
@@ -162,15 +201,18 @@ pub(crate) struct ConsumerStats {
     pub(crate) dropped: AtomicU64,
 }
 
-struct ConsumerEntry {
+pub(crate) struct ConsumerEntry {
     id: u64,
-    tag: ConsumerTag,
+    pub(crate) tag: ConsumerTag,
     stats: Arc<ConsumerStats>,
-    talk: Option<Arc<TalkInfo>>,
+    pub(crate) talk: Option<Arc<TalkInfo>>,
+    /// Cancelled when the stream lets this consumer go for a newcomer.
+    pub(crate) evict: CancellationToken,
 }
 
 /// One source of a stream: run by its driver, or an alias read through the
 /// stream it names ([`crate::local`]).
+#[derive(Clone)]
 pub(crate) enum Source {
     Slot(Arc<Slot>),
     Alias { spec: SourceSpec, alias: Alias },
@@ -188,7 +230,9 @@ impl Source {
 /// A named stream.
 pub struct Stream {
     name: String,
-    sources: Vec<Source>,
+    /// The current list: replaced as a whole by [`Stream::replace_sources`],
+    /// never edited, so a reader keeps the list it took.
+    sources: RwLock<Arc<Vec<Source>>>,
     hub: Weak<Hub>,
     consumers: Mutex<Vec<ConsumerEntry>>,
     next_consumer: AtomicU64,
@@ -200,7 +244,7 @@ pub struct Stream {
 
 impl std::fmt::Debug for Stream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Stream").field("name", &self.name).field("sources", &self.sources.len()).finish()
+        f.debug_struct("Stream").field("name", &self.name).field("sources", &self.sources().len()).finish()
     }
 }
 
@@ -209,6 +253,8 @@ pub(crate) struct Registration {
     stream: Arc<Stream>,
     pub(crate) id: u64,
     pub(crate) stats: Arc<ConsumerStats>,
+    /// Cancelled when the stream lets this consumer go.
+    pub(crate) evicted: CancellationToken,
 }
 
 impl Drop for Registration {
@@ -228,7 +274,7 @@ impl Stream {
     pub(crate) fn new(name: String, sources: Vec<Source>, limits: Limits, hub: Weak<Hub>) -> Arc<Self> {
         Arc::new(Self {
             name,
-            sources,
+            sources: RwLock::new(Arc::new(sources)),
             hub,
             consumers: Mutex::new(Vec::new()),
             next_consumer: AtomicU64::new(1),
@@ -243,35 +289,121 @@ impl Stream {
         &self.name
     }
 
-    /// Its sources, in order.
-    pub fn specs(&self) -> impl Iterator<Item = &SourceSpec> {
-        self.sources.iter().map(Source::spec)
+    /// How late the keyframes of its sources' pictures came, the latest of
+    /// them; zero for a source that is not running.
+    pub(crate) fn keyframe_lateness(&self) -> std::time::Duration {
+        self.sources()
+            .iter()
+            .filter_map(|source| match source {
+                Source::Slot(slot) => Some(slot.channel.keyframe_lateness()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or_default()
     }
 
-    pub(crate) fn sources(&self) -> &[Source] {
-        &self.sources
+    /// The stream `name` of the same hub.
+    pub(crate) fn sibling(&self, name: &str) -> Option<Arc<Stream>> {
+        self.hub.upgrade().and_then(|hub| hub.get(name))
+    }
+
+    /// Its sources, in order, as they are now.
+    pub fn specs(&self) -> impl Iterator<Item = SourceSpec> + use<> {
+        self.sources().iter().map(|source| source.spec().clone()).collect::<Vec<_>>().into_iter()
+    }
+
+    /// The specs of the sources that belong to the stream's own entry, in
+    /// order: [`Self::specs`] without the `publisher:` that [`crate::Ingest`]
+    /// added for a client that publishes ([`crate::publisher::is_ingest_spec`]).
+    pub(crate) fn persistent_specs(&self) -> Vec<SourceSpec> {
+        self.specs().filter(|spec| !crate::publisher::is_ingest_spec(spec)).collect()
+    }
+
+    /// The list of sources as it is now: a later [`Self::replace_sources`]
+    /// leaves the one returned as it was.
+    pub(crate) fn sources(&self) -> Arc<Vec<Source>> {
+        self.sources.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Puts `next` in the place of the stream's sources, in place: the
+    /// stream, its readers and its derived streams stay. A source of the old
+    /// list that `next` does not hold is stopped for good ([`Slot::shutdown`]),
+    /// which is what makes each reader that was reading it resolve its media
+    /// again against `next` and go on from the new source's next keyframe
+    /// (`crate::route`, `crate::subscription`). Returns how many sources were
+    /// stopped.
+    pub(crate) fn replace_sources(&self, next: Vec<Source>) -> usize {
+        let next = Arc::new(next);
+        let previous =
+            std::mem::replace(&mut *self.sources.write().unwrap_or_else(PoisonError::into_inner), next.clone());
+        // A source that is new takes its readers' clock on from where the
+        // sources it replaces had brought it: their dates go on, never back.
+        let mut highs: Vec<(MediaKind, u32, i64)> = Vec::new();
+        for source in previous.iter() {
+            if let Source::Slot(slot) = source {
+                for (kind, rate, high) in slot.channel.timeline_highs() {
+                    match highs.iter_mut().find(|(k, ..)| *k == kind) {
+                        // The later wins, whatever the clock rate: compared as times.
+                        Some(held)
+                            if i128::from(held.2) * i128::from(rate) >= i128::from(high) * i128::from(held.1) => {}
+                        Some(held) => *held = (kind, rate, high),
+                        None => highs.push((kind, rate, high)),
+                    }
+                }
+            }
+        }
+        for source in next.iter() {
+            if let Source::Slot(slot) = source
+                && !previous.iter().any(|old| matches!(old, Source::Slot(s) if Arc::ptr_eq(s, slot)))
+            {
+                slot.channel.inherit_timeline(&highs);
+            }
+        }
+        let mut stopped = 0;
+        for source in previous.iter() {
+            if let Source::Slot(slot) = source
+                && !next.iter().any(|kept| matches!(kept, Source::Slot(s) if Arc::ptr_eq(s, slot)))
+            {
+                slot.shutdown();
+                stopped += 1;
+            }
+        }
+        stopped
     }
 
     pub(crate) fn hub(&self) -> Option<Arc<Hub>> {
         self.hub.upgrade()
     }
 
-    /// Its aliases, with each one's position.
-    pub(crate) fn aliases(&self) -> impl Iterator<Item = (usize, &Alias)> {
-        self.sources.iter().enumerate().filter_map(|(index, source)| match source {
-            Source::Alias { alias, .. } => Some((index, alias)),
-            Source::Slot(_) => None,
-        })
+    /// How long a reader waits for this stream's tracks, and how long in all
+    /// while a source of it is still starting: the limits' pair, or the
+    /// gate's start timeout for both ([`crate::gate`]).
+    pub(crate) fn track_timeouts(&self) -> (std::time::Duration, std::time::Duration) {
+        let start = self.hub().and_then(|hub| hub.gate_policy(&self.name)).and_then(|policy| policy.start_timeout);
+        match start {
+            Some(timeout) => (timeout, timeout),
+            None => (self.limits.probe_timeout, self.limits.first_track_timeout),
+        }
     }
 
-    /// Whether the stream was removed or replaced.
+    /// Its aliases, with each one's position.
+    pub(crate) fn aliases(&self) -> Vec<(usize, Alias)> {
+        aliases_of(&self.sources())
+    }
+
+    /// Resolves when the stream is removed.
+    pub(crate) fn closed_token(&self) -> CancellationToken {
+        self.closed.clone()
+    }
+
+    /// Whether the stream was removed (replacing its sources keeps it).
     pub fn is_closed(&self) -> bool {
         self.closed.is_cancelled()
     }
 
     pub(crate) fn close(&self) {
         self.closed.cancel();
-        for source in &self.sources {
+        for source in self.sources().iter() {
             if let Source::Slot(slot) = source {
                 slot.shutdown();
             }
@@ -285,14 +417,15 @@ impl Stream {
 
     fn register(self: &Arc<Self>, tag: ConsumerTag) -> Result<Registration, SubscribeError> {
         let mut consumers = self.consumers_lock();
-        if consumers.len() >= self.limits.max_consumers_per_stream {
+        if consumers.len() >= self.limits.max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag) {
             return Err(SubscribeError::TooManyConsumers);
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
         let stats = Arc::new(ConsumerStats::default());
-        consumers.push(ConsumerEntry { id, tag, stats: stats.clone(), talk: None });
+        let evicted = CancellationToken::new();
+        consumers.push(ConsumerEntry { id, tag, stats: stats.clone(), talk: None, evict: evicted.clone() });
         drop(consumers);
-        Ok(Registration { stream: self.clone(), id, stats })
+        Ok(Registration { stream: self.clone(), id, stats, evicted })
     }
 
     /// Lists a talk line as a consumer. It is not counted against
@@ -301,8 +434,15 @@ impl Stream {
     pub(crate) fn register_talk(self: &Arc<Self>, tag: ConsumerTag, info: Arc<TalkInfo>) -> Registration {
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
         let stats = info.input_stats.clone();
-        self.consumers_lock().push(ConsumerEntry { id, tag, stats: stats.clone(), talk: Some(info) });
-        Registration { stream: self.clone(), id, stats }
+        let evicted = CancellationToken::new();
+        self.consumers_lock().push(ConsumerEntry {
+            id,
+            tag,
+            stats: stats.clone(),
+            talk: Some(info),
+            evict: evicted.clone(),
+        });
+        Registration { stream: self.clone(), id, stats, evicted }
     }
 
     /// Subscribes to the media `want` asks for. For each wanted kind, the first
@@ -315,7 +455,7 @@ impl Stream {
     /// call whenever one source delivered.
     pub async fn subscribe(self: &Arc<Self>, want: &Want, tag: ConsumerTag) -> Result<Subscription, SubscribeError> {
         let registration = self.register(tag.clone())?;
-        let deadline = Instant::now() + self.limits.probe_timeout;
+        let deadline = Instant::now() + self.track_timeouts().0;
         let picks = self.select(want, tag.feeds_transcode, deadline).await?;
         Ok(Subscription::new(self.clone(), picks, registration, deadline, tag))
     }
@@ -323,7 +463,7 @@ impl Stream {
     /// Holds the sources `want` selects open, without reading them.
     pub async fn preload(self: &Arc<Self>, want: &Want) -> Result<Preload, SubscribeError> {
         let registration = self.register(ConsumerTag::new("preload"))?;
-        let picks = self.select(want, false, Instant::now() + self.limits.probe_timeout).await?;
+        let picks = self.select(want, false, Instant::now() + self.track_timeouts().0).await?;
         Ok(Preload { _picks: picks, _registration: registration })
     }
 
@@ -350,7 +490,7 @@ impl Stream {
     /// stream it names (its state and counters), with the tracks it passes.
     pub fn snapshot(&self) -> StreamSnapshot {
         let mut sources: Vec<SourceSnapshot> = self
-            .sources
+            .sources()
             .iter()
             .map(|source| match source {
                 Source::Slot(slot) => slot_snapshot(&slot.spec, slot),
@@ -370,6 +510,8 @@ impl Stream {
                 bytes: c.stats.bytes.load(Ordering::Relaxed),
                 dropped: c.stats.dropped.load(Ordering::Relaxed),
                 talk: c.talk.as_ref().map(|t| t.snapshot()),
+                protocol: c.tag.destination.as_ref().map(|(protocol, _)| protocol.clone()),
+                url: c.tag.destination.as_ref().map(|(_, url)| url.clone()),
             })
             .collect();
         // A derived stream's source and readers are this stream's to show;
@@ -413,9 +555,23 @@ impl Stream {
                 last_frame_age: None,
                 reads,
                 talk: None,
+                detail: None,
+                publisher: None,
             },
         }
     }
+}
+
+/// The aliases among `sources`, with each one's position.
+pub(crate) fn aliases_of(sources: &[Source]) -> Vec<(usize, Alias)> {
+    sources
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| match source {
+            Source::Alias { alias, .. } => Some((index, alias.clone())),
+            Source::Slot(_) => None,
+        })
+        .collect()
 }
 
 fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
@@ -433,6 +589,8 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         last_frame_age: slot.channel.last_frame().map(|at| at.elapsed()),
         reads: None,
         talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
+        detail: slot.detail(),
+        publisher: slot.publisher().map(|publisher| publisher.snapshot()),
     }
 }
 

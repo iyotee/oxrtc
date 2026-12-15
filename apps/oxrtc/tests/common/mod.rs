@@ -23,7 +23,14 @@ use tokio::process::{Child, Command};
 
 const DEFAULT_FFMPEG: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe";
 const DEFAULT_FFPROBE: &str = "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe";
-const DEFAULT_GO2RTC: &str = "K:/LABS/CascadeProjects/bench-bin/go2rtc-1.9.15/go2rtc.exe";
+
+/// The `name` program `PATH` holds, else the bare name, which is no file: the
+/// caller says what is missing.
+fn on_path(name: &str) -> PathBuf {
+    let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|dir| dir.join(&exe)).find(|p| p.is_file()).unwrap_or_else(|| exe.into())
+}
 
 /// Says why a test skips itself (a program it needs is not on this machine),
 /// and fails it instead where `OXRTC_NO_SKIP` is set, as CI sets it: a skipped
@@ -48,7 +55,7 @@ impl Tools {
         let tools = Self {
             ffmpeg: path("OXRTC_FFMPEG", DEFAULT_FFMPEG),
             ffprobe: path("OXRTC_FFPROBE", DEFAULT_FFPROBE),
-            go2rtc: path("OXRTC_GO2RTC", DEFAULT_GO2RTC),
+            go2rtc: std::env::var_os("OXRTC_GO2RTC").map_or_else(|| on_path("go2rtc"), PathBuf::from),
         };
         for bin in [&tools.ffmpeg, &tools.ffprobe, &tools.go2rtc] {
             if !bin.is_file() {
@@ -156,6 +163,8 @@ pub struct FakeCamera {
     publisher: Option<Child>,
     dir: PathBuf,
     pub rtsp_port: u16,
+    /// go2rtc's own API, which tests read for what it answers as a peer.
+    pub api_port: u16,
 }
 
 pub const CAMERA_USER: &str = "user";
@@ -189,14 +198,17 @@ impl FakeCamera {
             .kill_on_drop(true)
             .spawn()
             .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.go2rtc.display()));
-        let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp, api_port: api };
+        // 30 s, as the publication below: go2rtc.exe did not listen within 10 s
+        // in 3 runs of 20 on this PC with every core busy (its log nearly empty:
+        // not started yet, no defect to wait for).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while TcpStream::connect(("127.0.0.1", rtsp)).await.is_err() {
             // Its own words in the failure: a port taken in between, a
             // refused bind and a slow start read the same from outside.
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "go2rtc did not listen on {rtsp} within 10 s (exited: {:?}); its log:\n{}",
+                "go2rtc did not listen on {rtsp} within 30 s (exited: {:?}); its log:\n{}",
                 me.child.try_wait(),
                 std::fs::read_to_string(&log_path).unwrap_or_default()
             );

@@ -9,8 +9,17 @@ use axum::http::{Method, StatusCode, header};
 use common::*;
 
 /// The pages, at go2rtc's names (and `/`).
-const PAGES: [&str; 8] =
-    ["/", "/index.html", "/stream.html", "/links.html", "/add.html", "/config.html", "/log.html", "/net.html"];
+const PAGES: [&str; 9] = [
+    "/",
+    "/index.html",
+    "/stream.html",
+    "/links.html",
+    "/add.html",
+    "/config.html",
+    "/log.html",
+    "/net.html",
+    "/publish.html",
+];
 
 fn paths() -> Vec<&'static str> {
     oxrtc_api::web_ui_paths().collect()
@@ -60,6 +69,53 @@ async fn every_page_and_file_is_served_with_its_type_and_security_headers() {
     }
 }
 
+/// The header `name` of a reply, empty when absent.
+fn header_of(reply: &Reply, name: &str) -> String {
+    reply.headers.get(name).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn only_the_publish_page_may_use_the_camera_the_microphone_and_the_screen() {
+    let api = Api::new();
+    for path in paths() {
+        let reply = api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await;
+        let permissions = header_of(&reply, "permissions-policy");
+        let policy = header_of(&reply, "content-security-policy");
+        if path == "/publish.html" {
+            for grant in ["camera=(self)", "microphone=(self)", "display-capture=(self)"] {
+                assert!(permissions.contains(grant), "{path}: {grant} not in {permissions}");
+            }
+            assert!(policy.contains("media-src 'self' blob: mediastream:"), "{policy}");
+            assert!(policy.contains("connect-src 'self'"), "{policy}");
+            // Framed by this server's pages only, so no other site can ask through it.
+            assert!(policy.contains("frame-ancestors 'self'"), "{policy}");
+        } else {
+            for denied in ["camera=()", "microphone=()", "display-capture=()"] {
+                assert!(permissions.contains(denied), "{path}: {denied} not in {permissions}");
+            }
+            assert!(!policy.contains("mediastream:"), "{path}: {policy}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_publish_page_publishes_to_this_server_only() {
+    // The page carries no field for an endpoint and its scripts name no other origin: a
+    // page that published to an address of the visitor's choosing would be a relay.
+    let api = Api::new();
+    for path in ["/publish.html", "/ui/publish.js", "/ui/whip.js", "/ui/whip_parts.js"] {
+        let reply = api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        let text = reply.text();
+        assert!(!text.contains("http://") && !text.contains("https://") && !text.contains("ws://"), "{path}");
+        assert!(!text.contains("innerHTML") && !text.contains("eval(") && !text.contains("document.write"), "{path}");
+        assert!(!text.contains("id=\"endpoint\""), "{path}: an endpoint field");
+    }
+    let script = api.send_with(Method::GET, "/ui/publish.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await;
+    let script = script.text();
+    assert!(script.contains("const ENDPOINT = 'api/webrtc?dst='"), "the one endpoint, relative to the page");
+}
+
 #[tokio::test]
 async fn a_page_the_browser_holds_is_answered_not_modified() {
     let api = Api::new();
@@ -96,7 +152,8 @@ async fn a_page_the_browser_holds_is_answered_not_modified() {
 async fn every_page_asks_for_the_api_credential_and_a_browser_can_give_it() {
     let api = Api::new();
     // The login page and what it needs, read before any credential (D58).
-    let public = ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg"];
+    let public =
+        ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"];
     for path in public {
         assert_eq!(api.send(Method::GET, path, Vec::new(), None).await.status, StatusCode::OK, "{path}");
     }

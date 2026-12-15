@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::channel::ProducerSink;
 use crate::error::SpecError;
 use crate::hub::Hub;
+use crate::info::SourceDetail;
 use crate::local::{Alias, LocalFactory};
 use crate::media::{Codec, MediaKind};
 use crate::spec::SourceSpec;
@@ -138,6 +139,14 @@ pub trait SourceDriver: Send + Sync + 'static {
         false
     }
 
+    /// The stream of this server whose pictures this source makes again (an
+    /// encode of them). What is measured of that stream's pictures and lost
+    /// in the encode is read from it: a late keyframe of the camera is a late
+    /// picture of the encode, rarely a keyframe of its own (W8).
+    fn remakes(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether the source is another stream of this hub ([`crate::local`]):
     /// the hub then reads that stream's own sources in its place, resolved at
     /// each selection, and never runs this driver.
@@ -150,6 +159,22 @@ pub trait SourceDriver: Send + Sync + 'static {
     /// ([`crate::talk`]).
     fn talker(&self) -> Option<Arc<dyn crate::talk::Talker>> {
         None
+    }
+
+    /// What the source says of its connection right now (its peer, its
+    /// transport, its packet counters), polled each time the stream is listed:
+    /// a cheap read of what the run keeps, never I/O. `None` when it is not
+    /// connected or has nothing to say.
+    fn detail(&self) -> Option<SourceDetail> {
+        None
+    }
+
+    /// Whether the source is **passive**: a client publishes into it
+    /// ([`crate::publisher`], taken through [`crate::Ingest`]) and nothing
+    /// here runs it. A demand never starts a passive source and no watchdog
+    /// judges it; it offers its media only while a client holds it.
+    fn passive(&self) -> bool {
+        false
     }
 
     /// Connects and publishes into `sink` until the source ends, fails, or
@@ -195,16 +220,20 @@ pub trait SourceFactory: Send + Sync + 'static {
 }
 
 /// The registry of factories, by scheme. Starts with the built-in `stream:`
-/// scheme, which reads another stream of the same hub.
+/// scheme, which reads another stream of the same hub, and `publisher:`, a
+/// source a client publishes into.
 #[derive(Clone)]
 pub struct Drivers {
     by_scheme: HashMap<String, Arc<dyn SourceFactory>>,
+    /// Where a stream can be pushed to, by scheme ([`crate::push`]).
+    pushes: HashMap<String, Arc<dyn crate::push::PushDriver>>,
 }
 
 impl Default for Drivers {
     fn default() -> Self {
-        let mut drivers = Self { by_scheme: HashMap::new() };
+        let mut drivers = Self { by_scheme: HashMap::new(), pushes: HashMap::new() };
         drivers.register(Arc::new(LocalFactory));
+        drivers.register(Arc::new(crate::publisher::PublisherFactory));
         drivers
     }
 }
@@ -220,6 +249,18 @@ impl Drivers {
         for scheme in factory.schemes() {
             self.by_scheme.insert(scheme.to_ascii_lowercase(), factory.clone());
         }
+    }
+
+    /// Registers a push driver for its schemes, replacing any earlier one.
+    pub fn register_push(&mut self, driver: Arc<dyn crate::push::PushDriver>) {
+        for scheme in driver.schemes() {
+            self.pushes.insert(scheme.to_ascii_lowercase(), driver.clone());
+        }
+    }
+
+    /// The driver that pushes to destinations of `scheme`.
+    pub(crate) fn push_driver(&self, scheme: &str) -> Option<Arc<dyn crate::push::PushDriver>> {
+        self.pushes.get(scheme).cloned()
     }
 
     /// Every scheme a factory is registered for, sorted (`GET /api/schemes`).

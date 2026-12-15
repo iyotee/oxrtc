@@ -1,15 +1,16 @@
 //! The local RTSP relay of oxrtc.
 //!
 //! [`RtspServer`] serves the streams of a [`Hub`] to RTSP readers (FFmpeg,
-//! OpenCV, a recorder) over RTP interleaved in the TCP connection, and accepts
+//! OpenCV, a recorder) over RTP interleaved in the TCP connection (`rtsp.transports`; `transport.rs`), and accepts
 //! publications (`ANNOUNCE`/`RECORD`) from oxrtc's own transcoders on
 //! one-time path tokens handed out by [`Publishers::register`].
 //!
 //! Reading: `DESCRIBE rtsp://host:port/<stream>?<want>` subscribes to the stream
 //! with the go2rtc query notation ([`oxrtc_core::Want::from_query`]), describes
 //! the tracks of the subscription (video first), and `PLAY` packetizes every
-//! frame to RTP (Motion JPEG as RFC 2435: `jpeg.rs`). UDP transports are answered `461 Unsupported Transport`, which
-//! makes FFmpeg fall back to TCP.
+//! frame to RTP (Motion JPEG as RFC 2435: `jpeg.rs`). The offer of a `Transport` header that
+//! is taken is the first, in the client's order, that `rtsp.transports` lists and this server runs;
+//! UDP offers are answered `461 Unsupported Transport`, which makes FFmpeg fall back to TCP.
 //!
 //! With [`RtspServerConfig::auth`] set, every reader authenticates (Digest or
 //! Basic, `auth.rs`): the operator's credential, or the one each publication
@@ -31,11 +32,13 @@ mod jpeg;
 mod outbox;
 mod pace;
 mod packetize;
+mod peer;
 mod publish;
 mod reader;
 mod recode;
 mod recorder;
 mod sdp;
+mod transport;
 mod wire;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
@@ -47,7 +50,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals};
+use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals, SilentLedger};
 use oxrtc_net::{ServerTls, TrustedProxies};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -55,12 +58,24 @@ use tokio_util::task::TaskTracker;
 
 pub use auth::ReadAuth;
 pub use packetize::{MAX_PKT_SIZE, MIN_PKT_SIZE};
+pub use peer::{PeerInfo, Via};
 pub use publish::{PublishHandle, Publishers};
+pub use transport::LowerTransport;
 
 /// Default [`RtspServerConfig::max_connections_per_ip`]: half the total, so
 /// that one address never takes every slot, while the NVR alone on loopback
 /// keeps room for the readers and transcoders of about 16 cameras (D9).
 pub const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 128;
+
+/// Default of [`RtspServerConfig::max_connections`] (`rtsp.max_connections`).
+pub const DEFAULT_MAX_CONNECTIONS: usize = 256;
+
+/// Default [`RtspServerConfig::first_byte_timeout`]: a connection that connects and says nothing is
+/// let go after this long (go2rtc: about five seconds; X01).
+pub const DEFAULT_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Default [`RtspServerConfig::silent_min_age`].
+pub const DEFAULT_SILENT_MIN_AGE: Duration = Duration::from_secs(1);
 
 /// How long [`RtspServer::run`] waits for its connections after cancellation.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -87,6 +102,13 @@ pub struct RtspServerConfig {
     /// restarts at every byte; this one does not, so a peer trickling a
     /// request cannot hold its connection until the size limit.
     pub request_timeout: Duration,
+    /// A connection that has sent nothing at all this long after it was accepted is
+    /// closed ([`DEFAULT_FIRST_BYTE_TIMEOUT`]); after its first byte it has
+    /// `session_timeout`.
+    pub first_byte_timeout: Duration,
+    /// How old a connection that has sent nothing is before a server that is full
+    /// lets it go for a client that is waiting ([`DEFAULT_SILENT_MIN_AGE`]).
+    pub silent_min_age: Duration,
     /// Largest request accepted, headers and body together. A bigger one closes
     /// the connection.
     pub max_request_bytes: usize,
@@ -117,6 +139,12 @@ pub struct RtspServerConfig {
     pub trusted_proxies: TrustedProxies,
     /// How long a trusted proxy has for its header.
     pub proxy_header_timeout: Duration,
+    /// How the media of a session may travel (`rtsp.transports`, MediaMTX's
+    /// `rtspTransports`). A `SETUP` takes the first offer of the client's
+    /// `Transport` header, in its order, that this lists; when none is, it is
+    /// answered `461`. Only `Tcp` runs today: a set that names `Udp` or
+    /// `Multicast` still answers `461` to their offers until they do.
+    pub transports: Vec<LowerTransport>,
 }
 
 /// An RTSPS listener: where, and the certificate it serves.
@@ -132,19 +160,22 @@ impl Default for RtspServerConfig {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 8554)),
-            max_connections: 256,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
             max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
             setup_play_timeout: Duration::from_secs(5),
             session_timeout: Duration::from_secs(60),
             request_timeout: Duration::from_secs(10),
+            first_byte_timeout: DEFAULT_FIRST_BYTE_TIMEOUT,
+            silent_min_age: DEFAULT_SILENT_MIN_AGE,
             max_request_bytes: 64 * 1024,
             auth: None,
             transcode_timeout: Duration::from_secs(5),
             max_payload: packetize::MAX_PAYLOAD,
             tls: None,
-            tls_handshake_timeout: Duration::from_secs(10),
+            tls_handshake_timeout: Duration::from_secs(5),
             trusted_proxies: TrustedProxies::default(),
             proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
+            transports: vec![LowerTransport::Tcp],
         }
     }
 }
@@ -224,6 +255,7 @@ impl RtspServer {
             per_ip: PerIpLimit::new(shared.config.max_connections_per_ip),
             full: Refusals::new(),
             failed: Refusals::new(),
+            silent: SilentLedger::new(shared.config.silent_min_age),
         });
         let tracker = TaskTracker::new();
         let plain = accept::accept_loop(listener, None, shared.clone(), limits.clone(), cancel.clone(), &tracker);
