@@ -541,6 +541,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "codec_web_video"
+path = "fuzz_targets/codec_web_video.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "audio_adpcm"
 path = "fuzz_targets/audio_adpcm.rs"
 test = false

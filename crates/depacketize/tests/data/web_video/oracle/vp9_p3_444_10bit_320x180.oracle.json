@@ -1,0 +1,333 @@
+{
+ "clip": "vp9_p3_444_10bit_320x180",
+ "codec": "vp9",
+ "pix_fmt": "yuv444p10le",
+ "stream": {
+  "codec_name": "vp9",
+  "profile": "Profile 3",
+  "width": 320,
+  "height": 180,
+  "coded_width": 320,
+  "coded_height": 180,
+  "pix_fmt": "yuv444p10le",
+  "level": -99,
+  "color_range": "tv",
+  "has_b_frames": 0
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 0,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 1,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 2,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 3,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 4,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 5,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 6,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 7,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 8,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 9,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 10,
+   "color_range": "tv"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 320,
+   "height": 180,
+   "pix_fmt": "yuv444p10le",
+   "pts": 11,
+   "color_range": "tv"
+  }
+ ],
+ "packets": [
+  {
+   "bytes": 12304,
+   "key": true,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 0,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "ten_or_twelve_bit": 0,
+    "color_space": 0,
+    "color_range": 0,
+    "subsampling_x": 0,
+    "subsampling_y": 0,
+    "frame_width_minus_1": 319,
+    "frame_height_minus_1": 179
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 3913,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 808,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 803,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 647,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 514,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 13249,
+   "key": true,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 0,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "ten_or_twelve_bit": 0,
+    "color_space": 0,
+    "color_range": 0,
+    "subsampling_x": 0,
+    "subsampling_y": 0,
+    "frame_width_minus_1": 319,
+    "frame_height_minus_1": 179
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 493,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 313,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 339,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 386,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  },
+  {
+   "bytes": 350,
+   "key": false,
+   "fields": {
+    "frame_marker": 2,
+    "profile_low_bit": 1,
+    "profile_high_bit": 1,
+    "reserved_zero": 0,
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 1
+   },
+   "obu_types": []
+  }
+ ]
+}
