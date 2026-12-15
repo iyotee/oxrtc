@@ -37,10 +37,11 @@ fn main() -> ExitCode {
             print!("{}", oxrtc_api::config::schema::schema_text());
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Check(path)) => return check(&path),
+        Ok(Command::Validate { layers, strict }) => return validate(layers, strict),
+        Ok(Command::Print { layers, strict }) => return print_config(layers, strict),
         Ok(Command::Service(command)) => return service(command),
         Ok(Command::Auth(command)) => return auth(command),
-        Ok(Command::Run { layers, daemon }) => match with_default(layers) {
+        Ok(Command::Run { layers, daemon, strict }) => match with_default(layers).map(|l| with_strict(l, strict)) {
             Ok(layers) if daemon => match daemon::detach(&args) {
                 Daemon::Here => layers,
                 Daemon::Started(pid) => {
@@ -111,20 +112,58 @@ fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
     cli::default_layers(std::env::var_os(cli::CONFIG_ENV).as_deref(), Path::new("."), exe_dir.as_deref(), &system)
 }
 
-/// `--check`: what a start would say of the file, without starting.
-fn check(path: &Path) -> ExitCode {
-    match oxrtc::check::check_file(path) {
+/// `--strict` is `app.strict=true`, the last source: it beats a file that
+/// says `false`, and a reload keeps it (the engine reads the same sources).
+fn with_strict(mut layers: Vec<Layer>, strict: bool) -> Vec<Layer> {
+    if strict {
+        layers.push(Layer::Set { path: vec!["app".into(), "strict".into()], value: "true".into() });
+    }
+    layers
+}
+
+/// `--validate-conf`: what a start would say of the sources, without starting,
+/// in MediaMTX's words (`configuration ... is valid`, `ERR: <error>`).
+fn validate(layers: Vec<Layer>, strict: bool) -> ExitCode {
+    let layers = match with_default(layers) {
+        Ok(layers) => layers,
+        Err(error) => return usage_error(&error),
+    };
+    for (index, source) in oxrtc::check::describe(&layers).iter().enumerate() {
+        println!("configuration source {}: {source}", index + 1);
+    }
+    match oxrtc::check::check_layers(&with_strict(layers, strict)) {
         Ok(warnings) => {
-            println!("configuration file: {}", path.display());
             for warning in warnings {
                 println!("warning: {warning}");
             }
-            println!("configuration file is valid");
+            println!("configuration is valid");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            println!("configuration file: {}", path.display());
-            eprintln!("oxrtc: {error}");
+            eprintln!("ERR: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--print-config`: the effective configuration, secrets hidden, each value
+/// followed by its source. The YAML goes to standard output and nothing else
+/// does; the warnings go to standard error.
+fn print_config(layers: Vec<Layer>, strict: bool) -> ExitCode {
+    let layers = match with_default(layers) {
+        Ok(layers) => with_strict(layers, strict),
+        Err(error) => return usage_error(&error),
+    };
+    match oxrtc_api::config::load_layers_tree(&layers) {
+        Ok(loaded) => {
+            for warning in &loaded.warnings {
+                eprintln!("warning: {warning}");
+            }
+            print!("{}", loaded.effective().to_yaml());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ERR: {}", oxrtc_core::spec::redact(&error.to_string()));
             ExitCode::FAILURE
         }
     }

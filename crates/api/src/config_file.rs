@@ -70,10 +70,27 @@ async fn blocking<T: Send + 'static>(
     .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "configuration task failed"))?
 }
 
-/// `GET /api/config`: the file as written, `application/yaml`.
-pub(crate) async fn get(State(state): State<ApiState>) -> Reply {
+/// `GET /api/config`: the file as written, `application/yaml`. With
+/// `effective` in the query (oxrtc only, F22LD3) the configuration that runs
+/// instead: every source merged, the defaults filled in, a secret never shown
+/// (`***`, even to a reader who may read the file), each value followed by
+/// its source; `format=json` gives the tree with its provenance.
+pub(crate) async fn get(State(state): State<ApiState>, uri: axum::http::Uri) -> Reply {
     if !state.permissions.reads_config() {
         return Err(forbidden("allow_config_read"));
+    }
+    let query = crate::routes::Query::of(&uri)?;
+    if query.has("effective") {
+        let view =
+            state.effective.as_ref().ok_or_else(|| text(StatusCode::NOT_IMPLEMENTED, "no effective configuration"))?;
+        let effective = view.get();
+        return match query.first("format") {
+            None | Some("yaml") => {
+                Ok(([(header::CONTENT_TYPE, "application/yaml")], effective.to_yaml()).into_response())
+            }
+            Some("json") => Ok(crate::routes::json(&effective.to_json())),
+            Some(_) => Err(text(StatusCode::BAD_REQUEST, "format is yaml or json")),
+        };
     }
     let path = path_of(&state)?;
     let body = blocking(state.config_lock.clone(), move || read(&path)).await?;

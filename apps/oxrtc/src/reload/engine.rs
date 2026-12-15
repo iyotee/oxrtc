@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use oxrtc_api::config::key_paths as plan;
-use oxrtc_api::config::{Config, Layer, LoadedTree, Tree, load_layers_tree};
+use oxrtc_api::config::{Config, EffectiveView, Layer, LoadedTree, Tree, load_layers_tree};
 use oxrtc_api::{ReloadFailure, ReloadReport, ReloadSourceStamp};
 use oxrtc_core::spec::redact;
 
@@ -44,6 +44,8 @@ pub struct Engine {
     started: Tree,
     seed: Arc<Config>,
     stamps: HashMap<PathBuf, Stamp>,
+    /// What `GET /api/config?effective` shows: replaced when a candidate is accepted.
+    view: Option<EffectiveView>,
 }
 
 fn stamp(path: &std::path::Path) -> Stamp {
@@ -76,9 +78,18 @@ impl Engine {
             started: started.tree.clone(),
             seed: Arc::new(started.config.clone()),
             stamps: HashMap::new(),
+            view: None,
         };
         engine.stamps = engine.current_stamps().into_iter().collect();
         engine
+    }
+
+    /// The cell the API's effective view reads: every accepted reload puts
+    /// the new configuration in it.
+    #[must_use]
+    pub fn with_view(mut self, view: EffectiveView) -> Self {
+        self.view = Some(view);
+        self
     }
 
     /// Registers `component`, which starts from the configuration the server
@@ -135,6 +146,7 @@ impl Engine {
                 return report;
             }
         };
+        let effective = self.view.as_ref().filter(|_| !check).map(|_| candidate.effective());
         let changed = plan::diff(&self.loaded, &candidate.tree);
         let prefixes: Vec<&[&str]> = self.slots.iter().map(|slot| slot.component.prefixes()).collect();
         let mut grouped = plan::plan(&changed, &prefixes);
@@ -175,6 +187,9 @@ impl Engine {
         report.warnings = candidate.warnings;
         report.ok = report.failed.is_empty();
         if !check {
+            if let (Some(view), Some(effective)) = (&self.view, effective) {
+                view.set(effective);
+            }
             self.loaded = candidate.tree;
             self.stamps = now.into_iter().collect();
         }

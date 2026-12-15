@@ -283,6 +283,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("app.watch", s(&config::DEFAULT_WATCH)),
         ("app.watch_poll_ms", s(&config::DEFAULT_WATCH_POLL_MS)),
         ("app.watch_settle_ms", s(&config::DEFAULT_WATCH_SETTLE_MS)),
+        ("app.strict", s(&false)),
     ])
 }
 

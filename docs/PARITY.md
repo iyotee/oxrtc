@@ -113,7 +113,7 @@ it; reopened on the first request).
 | HLS segment and part lengths, segment count | no | `hlsSegmentDuration`, `hlsPartDuration`, `hlsSegmentCount` | done (P7, D69): `hls.segment_ms`, `hls.part_ms`, `hls.segment_count` | - |
 | Deadlines of the servers, RTP payload size | no (`rtsp.pkt_size` only) | `readTimeout`, `writeTimeout`, `rtspSessionTimeout`, `udpMaxPayloadSize` | done (P7, D69): seven deadline keys and `rtsp.pkt_size`, bounded and held against one another | - |
 | Candidates by name and `stun:port`, `webrtc.filters` | yes | `webrtcAdditionalHosts`, `webrtcIPsFromInterfaces*`, `webrtcLocalUDPAddress` | done (P7, D69): names resolved every 5 minutes, `stun:port` from the STUN servers, the six filters (`turns:` is R43's) | - |
-| The command line: `-c` repeated, `-v`, `-d`, no flag, `--check` | yes | `--validate-conf`, no repeat | done (P7, D63) | - |
+| The command line: `-c` repeated, `-v`, `-d`, no flag, `--validate-conf` (`--check`), `--print-config`, `--strict` | yes | `--validate-conf`, no repeat | done (P7, D63, F22LD3) | - |
 | MPEG-TS over HTTP, ADTS, Y4M, FLV over HTTP | yes | no | no | M6 |
 | RTMP play | yes | yes | no | M6 |
 | SRT read | no | yes | no | M6 |

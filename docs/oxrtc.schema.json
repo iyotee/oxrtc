@@ -1800,6 +1800,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "strict": {
+          "default": false,
+          "description": "an unknown key or a `${NAME}` that is not set is an error, not a warning (MediaMTX's strictness; `--strict` sets it)",
+          "type": "boolean"
+        },
         "watch": {
           "default": true,
           "description": "the files are watched and reloaded when they change",

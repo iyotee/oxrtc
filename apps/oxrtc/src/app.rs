@@ -84,6 +84,9 @@ pub struct Launch {
     /// [`crate::reload::serve`] reads the other end); without it the route
     /// answers `501`.
     pub reload: Option<tokio::sync::mpsc::Sender<oxrtc_api::ReloadAsk>>,
+    /// What `GET /api/config?effective` shows (F22LD3); the supervisor keeps
+    /// it current across reloads. Without it the route answers `501`.
+    pub effective: Option<oxrtc_api::config::EffectiveView>,
 }
 
 /// A running server.
@@ -492,6 +495,9 @@ impl App {
         }
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
+        }
+        if let Some(view) = launch.effective {
+            api = api.with_effective(view);
         }
         let reload = launch.reload.map(|ask| oxrtc_api::ReloadHandle::new(ask, config.app.reload_min_interval()));
         if let Some(handle) = &reload {

@@ -14,8 +14,11 @@ described, and anything not here is out of scope until a consumer needs it.
   warning, as go2rtc skips it (D110). With no flag: `OXRTC_CONFIG` (files separated as `PATH` is),
   else `oxrtc.yaml` of the working directory, beside the executable, then `/usr/local/etc`,
   `/usr/etc`, `/etc/oxrtc` (MediaMTX's three places), else `go2rtc.yaml` of the working directory,
-  so that a go2rtc directory runs unchanged. `-v` is `--version`; `--check <file>` checks a file
-  (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux; also on Windows,
+  so that a go2rtc directory runs unchanged. `-v` is `--version`; `--validate-conf [SOURCE...]` (also
+  `--check`) reads the sources as a start does and says whether it would start, as MediaMTX's flag
+  does, with its two lines (`configuration is valid`, `ERR: ...`); `--print-config` prints the
+  configuration that runs, secrets hidden, with each value's source (neither has one in go2rtc);
+  `--strict` makes an unknown key an error (MediaMTX does always; go2rtc ignores it); `-d` runs in the background (go2rtc's, Linux; also on Windows,
   where go2rtc refuses it: D112).
 - Exit codes: 0 after a signal, 1 when it cannot start, 2 for a usage error,
   and `N` after `POST /api/exit?code=N` (M5 F7).
