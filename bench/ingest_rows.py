@@ -17,6 +17,7 @@ METRICS = (
     ("ingest_first_frame_ms", "publisher start -> first keyframe at the server's output", "ms", LOW, 0),
     ("ingest_live_ms", "publisher start -> stream described at the server's output", "ms", LOW, 0),
     ("ingest_restarts", "publisher restarts", "count", LOW, 1),
+    ("ingest_shown", "publications shown at the output (of those pushed)", "count", HIGH, 1),
     # Browsers that publish by WHIP (whip_run.py). Connection: from the POST of the offer (the bench's own page) or
     # from the page's own offer (a contender's publish page) to the connection. The rate is what the browser sent
     # (held to one value for every contender): information.

@@ -205,6 +205,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mp4_scan"
+path = "fuzz_targets/mp4_scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mp4_writer"
 path = "fuzz_targets/mp4_writer.rs"
 test = false
@@ -627,6 +634,13 @@ bench = false
 [[bin]]
 name = "udp_datagram"
 path = "fuzz_targets/udp_datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_response"
+path = "fuzz_targets/onvif_response.rs"
 test = false
 doc = false
 bench = false

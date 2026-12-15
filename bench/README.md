@@ -120,7 +120,7 @@ python -m unittest discover -s bench/tests
 | W8T | ready | W8's camera watched through its H.264 transcode, as openIVR's live view watches an H.265 camera (D70): the camera's late keyframe is rarely a keyframe of the transcode, whose viewers are held for what is read from the camera |
 | R01 | ready | camera down 10 s then 60 s: time from its return to the next frame. The outage stops the camera's publisher (its FFmpeg ends) while the camera server stays up: a reader's session goes silent without an error, and a new DESCRIBE is answered `404` until a new publisher comes back. The recovery is the first NEW picture (`run.recovery_ms`): every viewer decodes the frame code, and a picture whose code was already shown (a frozen keyframe a server replays when the frozen browser asks for one) is not the camera back. `OXRTC_BENCH_LOG_LEVEL=debug` runs oxrtc with that `log.level`, to read a run's timeline (a diagnosis, never an acceptance run) |
 | R02 | ready | 10 cameras down together: reconnection storm |
-| R03 | needs-linux | one viewer behind netem; skipped off Linux (the lab: [`netem/README.md`](netem/README.md)) |
+| R03 | needs-linux | one of four viewers behind netem (2 % loss, 300 ms each way, `netem:` key, `netem_lab.py`), the others unshaped; skipped off Linux (the lab and the harness: [`netem/README.md`](netem/README.md)) |
 | RC1 | ready | **real cameras**: openIVR's layout on the owner's six cameras for 5 minutes - one WebRTC viewer, one RTSP reader (the recorder) and one hold per camera: frames delivered vs the source rate, freezes, CPU and RSS split server / FFmpeg children, transcoder count. `OXRTC_BENCH_NATIVE_AUDIO=0` runs oxrtc with `ffmpeg.native_audio: false` (W5: every sound transcode an FFmpeg, the "without" side of its measure; also for B07) |
 | RC2 | ready | real cameras, warm first frame: the recorder's hold open, ten new viewers per camera in sequence. `OXRTC_BENCH_TRANSCODE_GRACE_MS=<ms>` runs oxrtc with that `api.transcode_idle_grace_ms` (an experiment, W4: how long a transcode outlives its viewer) |
 | RC3 | ready | real cameras, cold first frame: nothing holding, five viewers per camera, twelve seconds apart |
@@ -144,6 +144,11 @@ python -m unittest discover -s bench/tests
 | PW3 | ready | the publisher leaves for 10 s (its session DELETEd and closed) and returns on the same stream: from its new POST to the viewer's next NEW picture (R01's method; the viewer reconnects as openIVR's does) |
 | PW4 | ready | the browser as a camera through each server's OWN publish page (go2rtc `webrtc.html?dst=`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned: connect time from the page's own offer, first frame, latency, CPU. A contender with no such page has no run, said in the session |
 | PW4U | ready | PW4 with the codec left to the browser and the page: what each server answers (Edge sends VP8 to a server that follows the offer's order, AV1 from MediaMTX's page) |
+| RM01 | ready | RTMP ingest: one camera pushes (H.264 1080p25, GOP 25, no sound) into the server (`ingest: rtmp`), one WebRTC viewer: publisher start to the first keyframe at the RTSP output, the viewer's first frame, latency by frame code, CPU, RSS, CPU per delivered frame |
+| RM01A | ready | RM01 with AAC in the FLV: scored on the picture (neither reference converts AAC for a browser) |
+| RM01P | ready | RM01 with A-law in the FLV: go2rtc ignores it, MediaMTX carries it; the sound rows say which |
+| RM02 | ready | RM01's publication read by one RTSP reader: packets a second, CPU, RSS without a browser |
+| RM03 | ready | fifty cameras push, fifty RTSP readers; `partial: true`, so a server that refuses publications is counted (`publications shown`), not an error |
 
 ## Publication and RTMP
 
@@ -178,6 +183,9 @@ flv:                         # the same over GET /api/stream.flv
   a publication that reaches RTSP, a picture read back, `/api/stream.flv` in its
   OpenAPI description). The RTMP listener is tried rather than `/api/schemes`,
   whose `rtmp` is the pull source and lands apart from the server.
+- `partial: true` on an `ingest:` group (RM03): a publication that never shows at the server's output is a result
+  (the `publications shown at the output` row counts the ones that did, and the publisher's restarts count the
+  retries), not an error; the run is an error only when none of the group showed.
 - `push:` (the server pushes to a sink) is validated and not driven yet: a
   scenario that has it is skipped for every contender.
 

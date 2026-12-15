@@ -1,4 +1,4 @@
-//! G.722 (and G.726 as it lands) on any bytes read as a code stream and as
+//! G.722 and G.726 (the four rates, both packings) on any bytes read as a code stream and as
 //! samples, in pieces of the chosen size and in one piece: two samples a byte
 //! out of the decoder, a byte a pair out of the encoder, and the same output
 //! whatever the cuts.

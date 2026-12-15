@@ -23,6 +23,7 @@ use oxrtc_core::{CancellationToken, Hub, Refusals};
 
 mod aac;
 mod auth;
+pub mod authz;
 mod backend;
 mod base_path;
 mod codecs;
