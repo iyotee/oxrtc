@@ -541,6 +541,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "wsd_responder"
+path = "fuzz_targets/wsd_responder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "set_cookie"
 path = "fuzz_targets/set_cookie.rs"
 test = false
