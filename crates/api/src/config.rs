@@ -94,8 +94,8 @@ pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
 pub use timeouts::{
     ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
-    MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, MIN_PKT_SIZE,
-    MIN_SLOW_TIMEOUT_SECONDS,
+    MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MAX_UDP_BUFFER_KIB, MAX_UDP_MAX_PAYLOAD,
+    MIN_IDLE_TIMEOUT_SECONDS, MIN_PKT_SIZE, MIN_SLOW_TIMEOUT_SECONDS, MIN_UDP_MAX_PAYLOAD,
 };
 pub use transports::{RtspTransport, RtspTransports};
 pub use vendors::{VENDOR_SECTIONS, VendorConfig, VendorsSection};
@@ -355,6 +355,14 @@ pub struct RtspSection {
     /// `rtsp.pkt_size` (go2rtc's key): the largest RTP payload a reader's
     /// packets carry (1200).
     pub pkt_size: Option<usize>,
+    /// `rtsp.udp_listen` (MediaMTX's `rtpAddress`, F13S2): where the shared
+    /// UDP pair listens (RTP; RTCP is the next port). Unset: no UDP.
+    pub udp_listen: Option<String>,
+    /// `rtsp.udp_max_payload` (MediaMTX's `udpMaxPayloadSize`): the largest
+    /// datagram sent, 1472.
+    pub udp_max_payload: Option<usize>,
+    /// `rtsp.udp_buffer_kib` (oxrtc only): the sockets' buffers, 512.
+    pub udp_buffer_kib: Option<usize>,
     /// `rtsp.tls_listen`, `tls_cert`, `tls_key` (MediaMTX's
     /// `rtspsAddress`, D62): RTSPS.
     pub tls: TlsSettings,
@@ -384,6 +392,9 @@ impl Default for RtspSection {
             session_timeout_seconds: None,
             setup_play_timeout_seconds: None,
             pkt_size: None,
+            udp_listen: None,
+            udp_max_payload: None,
+            udp_buffer_kib: None,
             tls: TlsSettings::default(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
             transports: RtspTransports::default(),
@@ -406,6 +417,9 @@ impl fmt::Debug for RtspSection {
             .field("session_timeout_seconds", &self.session_timeout_seconds)
             .field("setup_play_timeout_seconds", &self.setup_play_timeout_seconds)
             .field("pkt_size", &self.pkt_size)
+            .field("udp_listen", &self.udp_listen)
+            .field("udp_max_payload", &self.udp_max_payload)
+            .field("udp_buffer_kib", &self.udp_buffer_kib)
             .field("tls", &self.tls)
             .field("trusted_proxies", &self.trusted_proxies)
             .field("transports", &self.transports)

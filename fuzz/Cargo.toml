@@ -541,6 +541,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "wsd_responder"
+path = "fuzz_targets/wsd_responder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "set_cookie"
 path = "fuzz_targets/set_cookie.rs"
 test = false
@@ -632,8 +639,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "udp_datagram"
+path = "fuzz_targets/udp_datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "onvif_response"
 path = "fuzz_targets/onvif_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffmpeg_rawargs"
+path = "fuzz_targets/ffmpeg_rawargs.rs"
 test = false
 doc = false
 bench = false

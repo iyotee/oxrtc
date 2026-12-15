@@ -251,6 +251,9 @@ api:
     // The parser's bounds are the RTSP server's.
     assert_eq!(oxrtc_api::config::MIN_PKT_SIZE, oxrtc_rtsp_server::MIN_PKT_SIZE);
     assert_eq!(oxrtc_api::config::MAX_PKT_SIZE, oxrtc_rtsp_server::MAX_PKT_SIZE);
+    assert_eq!(oxrtc_api::config::MIN_UDP_MAX_PAYLOAD, oxrtc_rtsp_server::MIN_MAX_DATAGRAM);
+    assert_eq!(oxrtc_api::config::MAX_UDP_MAX_PAYLOAD, oxrtc_rtsp_server::DEFAULT_MAX_DATAGRAM);
+    assert_eq!(oxrtc_api::config::MAX_UDP_BUFFER_KIB, oxrtc_rtsp_server::MAX_BUFFER_KIB);
     assert_eq!(defaults.max_payload, 1200);
 }
 
@@ -309,4 +312,24 @@ publish:
     assert_eq!(listed, [("porch", "to://a.example/k1", true), ("later", "to://a.example/k3", true)]);
     assert_eq!(pushes[1].state, oxrtc_core::PushState::Waiting, "its stream does not exist yet");
     hub.shutdown();
+}
+
+#[test]
+fn the_udp_keys_reach_the_rtsp_server() {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 8554));
+    let off = rtsp_config(&Config::default(), addr);
+    assert!(off.udp.is_none(), "UDP is off unless rtsp.udp_listen says where");
+    let (on, _) =
+        oxrtc_api::config::parse("rtsp:\n  udp_listen: \":8000\"\n  udp_max_payload: 1400\n  udp_buffer_kib: 256\n")
+            .unwrap();
+    let rtsp = rtsp_config(&on, addr);
+    let udp = rtsp.udp.unwrap();
+    assert_eq!((udp.listen.port(), udp.max_datagram, udp.buffer_kib), (8000, 1400, 256));
+    assert_eq!(rtsp.transports, vec![LowerTransport::Tcp, LowerTransport::Udp]);
+    let (defaults, _) = oxrtc_api::config::parse("rtsp:\n  udp_listen: \"127.0.0.1:8000\"\n").unwrap();
+    let udp = rtsp_config(&defaults, addr).udp.unwrap();
+    assert_eq!((udp.max_datagram, udp.buffer_kib), (1472, 512));
+    // An address that is none is refused by the start.
+    let (bad, _) = oxrtc_api::config::parse("rtsp:\n  udp_listen: \"nowhere\"\n").unwrap();
+    assert!(udp_settings(&bad).unwrap_err().contains("rtsp.udp_listen"));
 }

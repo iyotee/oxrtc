@@ -285,6 +285,7 @@ impl Walker {
 
     fn rtsp(&mut self, value: &Value) -> Result<RtspSection, ConfigError> {
         let mut rtsp = RtspSection::default();
+        let mut transports_given = false;
         for (key, value) in self.entries(mapping(value, "rtsp")?, "rtsp") {
             match key {
                 "listen" => rtsp.listen = scalar(value, "rtsp.listen")?.unwrap_or(rtsp.listen),
@@ -292,7 +293,11 @@ impl Walker {
                 "max_connections_per_ip" => {
                     rtsp.max_connections_per_ip = count(value, "rtsp.max_connections_per_ip")?;
                 }
-                "transports" => rtsp.transports = super::transports::transports(value, "rtsp.transports")?,
+                "transports" => {
+                    rtsp.transports = super::transports::transports(value, "rtsp.transports")?;
+                    transports_given = !matches!(value, Value::Null);
+                }
+                "udp_listen" => rtsp.udp_listen = optional(value, "rtsp.udp_listen")?,
                 "tls_listen" => rtsp.tls.listen = optional(value, "rtsp.tls_listen")?,
                 "tls_cert" => rtsp.tls.cert = optional(value, "rtsp.tls_cert")?,
                 "tls_key" => rtsp.tls.key = optional(value, "rtsp.tls_key")?,
@@ -316,6 +321,7 @@ impl Walker {
             }
         }
         rtsp.tls.warnings("rtsp", &mut self.warnings);
+        super::transports::udp_agrees(&mut rtsp, transports_given)?;
         rtsp_credential(&rtsp)?;
         Ok(rtsp)
     }

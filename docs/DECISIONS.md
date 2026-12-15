@@ -9897,6 +9897,90 @@ connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first 
 buffer's age bound), so up to one group of pictures longer.
 
 
+## D161 - RTP over UDP to the RTSP server's readers: one shared socket pair, a session told apart by where its client listens, a report believed only about the stream it was sent (2026-12-15)
+
+F13S2. The RTSP server answered `461` to a UDP offer (D78), so FFmpeg's
+`-rtsp_transport udp`, MediaMTX with `rtspTransport: udp` and go2rtc with
+`#transport=udp` all fell back to TCP or failed. `rtsp.udp_listen` now serves them.
+
+**Measured on 2026-12-15** (go2rtc 1.9.15, MediaMTX 1.21.3 `rtspTransports: [tcp, udp]` with
+`rtpAddress`/`rtcpAddress` on probed ports, FFmpeg 8.0.1 publishing a 1080p25 x264 test pattern into
+it over TCP; a raw Python reader, `SETUP` over UDP, a receive buffer of 64 KiB or 4 MB; oxrtc pulling the same
+stream from MediaMTX and serving it):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| UDP offer to its server | `461` (D78) | `200`, `RTP/AVP;unicast;client_port=a-b;server_port=P-P+1;ssrc=..` (no `mode=`) | `200`, the same plus `;mode=play` |
+| sockets | none | one pair for every session (`rtpAddress`, `rtcpAddress`, RTCP = RTP + 1) | one pair (`rtsp.udp_listen`, the next port for RTCP) |
+| the same client ports twice, from one address | | second `SETUP` `400` | second `SETUP` `400` |
+| a keyframe of 65 KB (47 to 59 packets) | | all packets within 0.4 to 0.8 ms of each other | 3.2 to 6.4 ms (a burst of 24 KiB, then 100 Mbit/s) |
+| a keyframe of 150 KB, a receiver buffer of 64 KiB, loopback, one run each | | 8.31 % of the packets lost | 0.01 to 2.7 % lost paced, 0.6 to 1.0 % unpaced |
+| as a UDP client of oxrtc | pulls and relays the stream over UDP (`#transport=udp`) | pulls and relays it (`rtspTransport: udp`): a hole-punch datagram to the RTP port, then a report with no block (nothing received yet) | read, and not believed as a sign of life |
+
+The loss figures come from a machine other lanes were compiling on: the spread between runs of one
+program (0.01 % to 2.7 %) is larger than the gap between pacing and none, so **no claim is made for the
+pacing** beyond what the table says (MediaMTX sends a keyframe at once and loses the most on a small
+buffer; oxrtc does not). RS01 (F13S9) decides the burst and the rate on a quiet machine; they are two constants
+(`BURST_BYTES`, `RATE_BYTES_PER_SECOND` in `udp/send.rs`).
+
+**What oxrtc does.**
+
+1. **One pair of sockets** (`udp/mod.rs`), the RTP socket on `rtsp.udp_listen` and the RTCP socket on the next
+   port (port 0 probes an even port and its odd neighbour, 64 tries), `rtsp.udp_buffer_kib` of buffer each,
+   dual-stack on `[::]`. A pair that cannot be bound leaves the server up without UDP and says so once
+   (Windows reserves ranges of ports, os error 10013). UDP runs when `rtsp.transports` lists it **and** a
+   pair is bound; a file that lists `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` with a list
+   that leaves `udp` out, is refused at start naming both keys; `rtsp.udp_listen` alone makes the list
+   `[tcp, udp]`. `rtsp.transports` still defaults to `[tcp]` (owner question Q1).
+2. **A session is told apart by where its client listens** (`udp/table.rs`): the address of its TCP
+   connection and its `client_port` pair, one table for both sockets. The same ports of one address cannot be
+   taken twice (`400`, as MediaMTX), nor an RTP port of one that is the RTCP port of another. The table is
+   bounded (16384 tracks) and a track leaves it when its session ends, however it ends.
+3. **Media goes only to the address of the TCP connection.** A `destination=` in the offer is never read as an
+   address to send to (D78 keeps it as an IP and never follows it); the answer carries the client's own `u16`
+   pair and the server's, nothing else of the offer. A client behind a NAT whose observed port differs from its
+   announced one is not followed (not done, below).
+4. **A report is believed only about the stream it was sent.** An RTCP datagram from a registered address and
+   port must open with a report (RFC 3550 A.2: version 2, no padding on the first packet) and carry a block whose
+   source is the SSRC this server chose for that track (32 random bits) to refresh the session; the SSRC the
+   client reports with is locked by its first such report, and a goodbye ends the session only from it. A host
+   that spoofs the client's address and port and cannot read the stream can neither keep a session alive nor
+   end it. A report with no block (a client that has received nothing yet, as gortsplib's first) is read and
+   counted, and keeps nothing: the RTSP keepalives do.
+5. **The session timeout** (`rtsp.session_timeout_seconds`) restarts at any RTSP request (as before) and at
+   each believed report (MediaMTX: either); a UDP reader silent past it on both is closed. An RTCP goodbye from
+   the reporter closes the connection without a `TEARDOWN`.
+6. **Sending never waits for the network** (`udp/send.rs`): the reader's own queue (the same bounded `Outbox`
+   as TCP: 256 items, 1 MiB) feeds one task that cuts the packetizers' framing off, sends each packet by
+   `try_send_to` (a full system buffer is waited for at most 5 ms, then the datagram is dropped and counted,
+   `dropped_full`), and drops a datagram larger than `rtsp.udp_max_payload` (`dropped_big`). A frame the queue
+   refuses is dropped and the picture resumes at the next keyframe, as for a slow TCP reader: a reader that
+   cannot be sent to costs frames, never memory, and slows neither the hub nor another reader. A token bucket
+   spaces a keyframe's packets (24 KiB at once, then 12.5 MB/s) and so holds no packet for longer than
+   the keyframe takes at that rate.
+7. **Strangers**: a datagram from an address and port no session listens on costs one hash lookup and one
+   count (and a log line at most every 5 s, at debug); no per-source state is kept, so a flood from any number of
+   addresses holds no memory and the sessions' own reports are read among it (tested at 200 000 datagrams). A
+   per-source token bucket was not built: it costs a lookup of its own to protect a lookup, and its table is
+   either unbounded or a hash that strangers share.
+8. **Payload size.** A UDP reader's packetizers size to `rtsp.udp_max_payload` (1472, MediaMTX's
+   `udpMaxPayloadSize`, a datagram that fits a 1500-byte link without fragmenting) less the 12 bytes of RTP
+   header, when that is below `rtsp.pkt_size` (go2rtc's key, 1200 by default). Tracks of one session all travel
+   the same way (gortsplib refuses a mix as well: `400`).
+
+**Proven** by `tests/udp.rs` (a raw client on real sockets: the media on its ports from the server's pair, SSRC
+and sender report as promised, reports keeping a session twice past its timeout and the lack of them ending it,
+a report about another stream and an impostor's report keeping nothing, a goodbye, ports in use, `461` when not
+listed or not bound, `400` without ports; FFmpeg 8.0.1 `-rtsp_transport udp` reading as many pictures as over
+TCP with no message on stderr, its default order now served over UDP; MediaMTX 1.21.3 with `rtspTransport:
+udp` and go2rtc 1.9.15 with `#transport=udp` pulling and relaying the stream), the unit tests of `udp/`
+(RTCP parsing at its edges, the table, the pacer, the mux on real sockets, the flood) and the fuzz target
+`udp_datagram` with its two proptest twins.
+
+**Not done** (named, not hidden): UDP publishers (RECORD over UDP, F13S3); multicast (F13S4); a client behind
+a NAT that rewrites its ports (MediaMTX does not follow one either); the keyframe pacing's numbers on a quiet
+machine (RS01, F13S9); the sessions' receiver statistics in the API listing (F13P4: `ReceiverStats` is kept per
+session and logged at debug when it ends).
 ## D157 - Every route of the API has a class, and the class is data (F20H2, 2026-12-15)
 
 `crates/api/src/authz/table.rs` lists each route the API registers with what a credential must be allowed to do (F20-AUTH plan 3.4): `Public` (the login and its page, which check themselves), `Grant` (any valid grant: the version, the schemes, the OpenAPI file and the interface's files), `Checks` (an action, the protocol it arrives by and where the stream name comes from: a query key, a path segment, the name a `PUT` derives from `src`, or a listing filtered to the names the grant may read), `Capability` (a WHEP resource or an HLS session: the id and the creating user, or Api), `Socket` (each message checked as the route of its type) and `Own` (the profiler's credential, D152). A lane that adds a route adds its row in the same commit: `crates/api/tests/authz_routes.rs` fails for a route with no row, a row with no route, and a method the router answers that no row lists.
@@ -9997,3 +10081,48 @@ allocation; the bounds are the caller's: one sample a code word) and runs in pro
 can become Opus for a browser (CDC6) without an FFmpeg process, which neither reference offers. Not done in this
 decision: the camera quirks (owner question 5: no G.726 camera on this PC; only FFmpeg's own streams are the
 fixtures).
+
+## D164 - WS-Discovery responder: off by default, answers bounded, only addresses the host really has (2026-12-15)
+
+F18 OVD2: `crates/wsd`'s responder (`responder.rs` the decisions, `service.rs` the sockets, `request.rs`,
+`matching.rs`, `announce.rs`, `limiter.rs`, `subnets.rs`, `device.rs`).
+
+Measured on the references (D102's table, 2026-12-01, and again here): go2rtc 1.9.15 never answers a Probe
+(its sockets are the API, RTSP and WebRTC ports only, no 3702) and sends no Hello or Bye; MediaMTX 1.21.3 has no
+ONVIF in any role. An NVR or Home Assistant that scans the LAN therefore never finds either. oxrtc is the first
+of the three that can be found.
+
+**Decision.**
+
+1. *Off by default, on by the operator* (`onvif.discovery.enabled`): announcing a device on a LAN is the
+   operator's choice (owner question 2). It refuses to start, saying why, when no device listens beyond
+   loopback (it would advertise an address nobody can use) and when the selected interface has no address.
+2. *Only addresses the host has, only ones the recipient can reach.* `XAddrs` are built from the host's own
+   up, non-loopback addresses the device service is bound to: an answer lists the addresses on the prober's
+   own subnet, a multicast `Hello` those of the interface it leaves by (IPv6 link-local never). A `Hello` that
+   names an address of someone else is impossible by construction.
+3. *Answers are paid for.* At most 2 answers a second and 10 a minute to one source address, 50 a second to
+   everyone, 4096 bytes an answer (addresses are cut to one a device, then devices dropped, then nothing is sent
+   and `dropped_size` counted), a `Probe` from a source on no local subnet dropped (the spoofing guard), a
+   repeated `MessageID` from one source answered once (a prober repeats its Probe and two interfaces may
+   deliver one datagram), 4096 sources and 256 message ids remembered at most. A request that matches nothing
+   costs no token. What was dropped is counted by reason and logged once a minute.
+4. *As the specification says.* Hello after 0-500 ms (`APP_MAX_DELAY`) and repeated twice with the 50-250 ms
+   then up to 450 ms back-off; ProbeMatches unicast to the prober's address and port after 0-500 ms; Resolve
+   answered; Bye at stop (repeated, concurrent on every interface), when a device goes and on
+   `SetDiscoveryMode NonDiscoverable`; `MetadataVersion` bumped when a device's scopes or service change or
+   the host's addresses do, with a Hello; `AppSequence` (instance = start time, message numbers counting).
+   Types match by namespace, not by prefix; scopes by RFC 3986 segment prefix (scheme and authority without
+   case, percent-escapes normalised, dot segments removed) unless the Probe names `uuid` (case-insensitive,
+   whole), `strcmp0` (exact) or `ldap` (read as a case-insensitive whole match: ONVIF defines no LDAP scope),
+   `none` and unknown rules matching nothing. An empty Probe matches every device, as go2rtc's client sends.
+5. *`hello` false is a real mode*: nothing is ever announced, Bye included; Probes are answered. It is what
+   the proofs on the owner's LAN use.
+6. *Answers leave from an ephemeral port of the interface's own address* (as `MulticastSender` already does
+   for the client), not from 3702: the group port is shared with the host's own discovery service
+   (`dasHost.exe` on Windows holds it twice) and nothing reads unicast answers from a socket bound there.
+
+**Why this is the same or better.** It does what neither reference does, so it cannot be worse on a row they
+have; against an ONVIF device's own firmware it is stricter on amplification (a camera answers every Probe it
+hears, from any source). Not done in this decision, left to the wiring step: the configuration keys
+(`onvif.discovery.*`) and `SetDiscoveryMode`, which need `OVC1`'s identity and `OVC3`'s listener.

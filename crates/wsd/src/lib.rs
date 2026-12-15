@@ -39,6 +39,8 @@ pub mod device;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+#[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_responder;
 pub mod limiter;
 pub mod matching;
 pub mod message;
