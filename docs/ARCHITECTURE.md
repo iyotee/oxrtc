@@ -42,7 +42,8 @@ FFmpeg for every code and every sample), L16 (`pcm.rs`), a windowed-sinc
 polyphase resampler between 8, 16, 32, 44.1 and 48 kHz (`resample.rs`: 16
 zeros a side, Kaiser beta 8.6, aligned on its input; 86 to 88 dB from the
 ideal on two tones, as FFmpeg's `aresample`), the G.722 encoder and decoder
-(`g722.rs`, bit for bit FFmpeg's), a bounded WAV stream reader (`wav.rs`,
+(`g722.rs`, bit for bit FFmpeg's), the G.726 encoder and decoder at 16, 24, 32 and 40 kbit/s in both packings
+(`g726.rs`, its arithmetic in `g726_core.rs`, bit for bit FFmpeg's, D163), a bounded WAV stream reader (`wav.rs`,
 fuzzed: `fuzz/fuzz_targets/wav_stream.rs`; the ADPCM codecs: `audio_adpcm.rs`), libopus' encoder through the
 `opus` crate (`opus.rs`, feature `opus`, on by default) and `transcode.rs`,
 which chains them: frames of one sound in, 20 ms packets of another out,

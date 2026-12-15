@@ -9912,3 +9912,44 @@ does not declare is skipped. Bounds: 4096 boxes a level, a `moof` of 16 MiB, 409
 Not done: a `mdat` that comes before its `moof` (legal with an explicit base offset; no recorder writes it) is
 skipped, not read; `meta`/`stsd` entries after the first are not read; a QuickTime audio entry of version 2 is read
 only as far as its fields every version has.
+
+## D163 - The G.726 codec follows FFmpeg's arithmetic where the recommendation leaves room, and saturates where FFmpeg wraps (F30 AUD3, 2026-12-15)
+
+**What the references do.** MediaMTX 1.21.3 knows G.726 as a label only (`internal/formatlabel`): the RTP payload is
+relayed, no sample is decoded or coded. go2rtc 1.9.15 relays it by its rtpmap name and decodes nothing; a browser
+cannot play it, so with go2rtc the sound is lost unless the operator writes `ffmpeg:cam#audio=opus` and pays for an
+FFmpeg process. FFmpeg 8.0.1's `adpcm_g726` / `adpcm_g726le` are the codecs every camera vendor's output is checked
+against in practice.
+
+**What oxrtc does.** `oxrtc_audio::g726` is an encoder and a decoder at 16, 24, 32 and 40 kbit/s, in both packings
+(`Packing::Le`, rtpmap name `G726-xx`, what FFmpeg's `g726le` writes; `Packing::Be`, `AAL2-G726-xx`, ITU-T I.366.2,
+what `g726` writes), written from the recommendation's blocks and held to FFmpeg bit for bit by `tests/g726.rs`:
+every code word FFmpeg's encoder writes for five signals of 20 s (speech-like, silence, a full-scale square, a modem
+tone that stops, white noise) at the four rates in both packings is the code word ours writes, and every sample
+FFmpeg's decoder gives for what its encoder wrote, for bytes no encoder writes, for an endless 0x00 and 0xFF, is the
+sample ours gives (6.2 million samples compared on the first run).
+
+**Where the recommendation leaves room, FFmpeg's choice is followed, each found by measuring its decoder on probe
+streams (a code word, then silence reads the estimate back) and not by remembering it:** the quantizer's decision
+levels are FFmpeg's (one below the usual table's, counted with a strict comparison); the step of the next sample is
+`(yl + (yu - (yl >> 6)) * al) >> 6` with the slow factor at full precision, which is not the usual reference's
+`yl >> 6` rounded toward zero (the two differ by one step in about half the streams: measured, the usual form
+fails at the sixth sample of a stream that starts with a zero code); the leak of the zero predictor's coefficients
+is 2^-8 at all four rates (the reference of the 40 kbit/s G.723 uses 2^-9); a code word of zero magnitude keeps its
+sign in the predictor's history; the 2-bit quantizer has no negative zero.
+
+**Where oxrtc differs on purpose.** FFmpeg's decoder returns the signal times four bounded to +-65535 and stored in
+sixteen bits, so a loud overload (a full-scale square makes the coder overshoot; random bytes do it all the time)
+comes out as a click of the other sign: 100 444 samples of the test streams. `Decoder::decode_code` saturates to
++-32767 instead, and `decode_code_wide` returns the value FFmpeg wraps, so that the test holds both rules sample
+for sample. A real G.726 stream stays inside 14 bits and the two are equal on it. And past 16 bits of reconstructed
+signal FFmpeg's floating format reads beyond its logarithm table (`av_log2_16bit` of a value above 65535): its
+state is not a rule there, and a stream that random bytes drive that far is compared only up to that sample. The
+whole of every stream FFmpeg's own encoder wrote is compared.
+
+**Why this is the same or better.** Equal to FFmpeg on every valid stream, and what FFmpeg leaves undefined or
+wraps is saturated (a click is a worse failure than a clip). It costs nothing at run time (fixed arrays, no
+allocation; the bounds are the caller's: one sample a code word) and runs in process: the sound of a G.726 camera
+can become Opus for a browser (CDC6) without an FFmpeg process, which neither reference offers. Not done in this
+decision: the camera quirks (owner question 5: no G.726 camera on this PC; only FFmpeg's own streams are the
+fixtures).
