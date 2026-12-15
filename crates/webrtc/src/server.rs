@@ -33,6 +33,7 @@ use crate::session;
 use crate::socket::{bind_udp_in, receive_loop};
 use crate::tcp::TcpEgress;
 use crate::turn::servers::{IceServer, IceServers, IceSummary};
+use crate::turn_rest;
 use crate::{WebRtcConfig, WhepError};
 
 /// How long an offer answered right after startup waits for the ICE
@@ -196,6 +197,7 @@ impl WebRtcServer {
         let hmac = shared.crypto.sha1_hmac_provider;
         shared.ice.start(shared.socket.clone(), hmac, deliver);
         tokio::spawn(reap_loop(Arc::downgrade(&shared), shared.config.ice_retire_grace, shared.cancel.clone()));
+        tokio::spawn(renew_loop(Arc::downgrade(&shared), shared.cancel.clone()));
         info!(%local, "webrtc listening");
         Ok(Self { shared })
     }
@@ -458,6 +460,36 @@ async fn reap_loop(shared: std::sync::Weak<Shared>, grace: Duration, cancel: Can
         }
         let Some(shared) = shared.upgrade() else { return };
         shared.ice.reap(std::time::Instant::now(), grace, |relayed| shared.registry().uses_relay(relayed));
+    }
+}
+
+/// Replaces the TURN credentials `AUTH_SECRET` generated half-way through
+/// their day (D162): it sleeps until the first is due, an hour at most (a
+/// clock that jumps is followed within it), and wakes when the servers are
+/// replaced.
+async fn renew_loop(shared: std::sync::Weak<Shared>, cancel: CancellationToken) {
+    const LONGEST_SLEEP: Duration = Duration::from_secs(3600);
+    let Some(changes) = shared.upgrade().map(|s| s.ice.changes()) else { return };
+    loop {
+        let notified = changes.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let Some(wait) = shared.upgrade().map(|s| s.ice.renewal_in(turn_rest::now_unix())) else { return };
+        match wait {
+            Some(due) if due.is_zero() => {
+                let Some(shared) = shared.upgrade() else { return };
+                shared.ice.renew(turn_rest::now_unix());
+            }
+            Some(due) => tokio::select! {
+                () = cancel.cancelled() => return,
+                () = notified => {}
+                () = tokio::time::sleep(due.min(LONGEST_SLEEP)) => {}
+            },
+            None => tokio::select! {
+                () = cancel.cancelled() => return,
+                () = notified => {}
+            },
+        }
     }
 }
 

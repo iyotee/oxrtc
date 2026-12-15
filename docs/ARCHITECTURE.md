@@ -740,6 +740,16 @@ picks one:
   and no session has a route through its relayed address
   (`Registry::uses_relay`). A STUN server is a probe with a stop of its own and
   is added or removed in the same call.
+- **A TURN pair that is generated** (`username: AUTH_SECRET`, D162). The entry's
+  `credential` is a shared secret, not a password: `turn_rest.rs` makes, for each
+  allocation, the user name `<expiry>:<20 characters of a-z0-9>` (the expiry 24 h
+  ahead) and the base64 of its HMAC-SHA1 under the secret, and `turn/wanted.rs`
+  puts the pair where a plain credential would be, so the allocation, its
+  retirement and the replacement above are unchanged. An allocation keeps its
+  pair while more than half of its day is left (a replacement that changes
+  nothing makes nothing new); `renew_loop` in `server.rs` wakes when the first
+  pair is half spent and replaces the servers as `PUT /api/webrtc/ice` would,
+  so a new allocation holds before the old one is retired and no viewer is cut.
 
 **The session resource** (`resource.rs`, R45, D23). Each answered offer is a
 resource, `Location: /api/webrtc/<id>` (under the path a reverse proxy names

@@ -73,6 +73,10 @@ type Allocs = Arc<Mutex<HashMap<SocketAddr, Alloc>>>;
 struct Shared {
     /// The user names the server accepts, with their keys.
     users: Mutex<Vec<(String, [u8; 16])>>,
+    /// coturn's `use-auth-secret`: a user name `<expiry>:<anything>` whose
+    /// expiry is ahead, with the base64 of its HMAC-SHA1 under this secret as
+    /// the password (draft-uberti-behave-turn-rest), is accepted.
+    rest_secret: Option<String>,
     stats: Arc<Stats>,
     allocs: Allocs,
     cancel: CancellationToken,
@@ -97,13 +101,25 @@ impl Drop for TurnServer {
 
 impl TurnServer {
     pub async fn start(username: &str, password: &str) -> Self {
+        Self::start_as(Some((username, password)), None).await
+    }
+
+    /// A server that only takes the time-limited credentials of `secret`.
+    pub async fn start_rest(secret: &str) -> Self {
+        Self::start_as(None, Some(secret)).await
+    }
+
+    async fn start_as(user: Option<(&str, &str)>, rest_secret: Option<&str>) -> Self {
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (addr, tcp_addr) = (socket.local_addr().unwrap(), listener.local_addr().unwrap());
         let stats = Arc::new(Stats::default());
         let cancel = CancellationToken::new();
         let shared = Arc::new(Shared {
-            users: Mutex::new(vec![(username.to_owned(), md5_key(username, REALM, password))]),
+            users: Mutex::new(
+                user.map(|(name, password)| (name.to_owned(), md5_key(name, REALM, password))).into_iter().collect(),
+            ),
+            rest_secret: rest_secret.map(str::to_owned),
             stats: stats.clone(),
             allocs: Arc::default(),
             cancel: cancel.clone(),
@@ -227,7 +243,8 @@ async fn handle(shared: &Arc<Shared>, data: &[u8], client: SocketAddr, out: &Out
     }
     let named = msg.get(0x0006).and_then(|name| {
         let users = shared.users.lock().unwrap();
-        users.iter().find(|(user, _)| user.as_bytes() == name).map(|(user, key)| (user.clone(), *key))
+        let listed = users.iter().find(|(user, _)| user.as_bytes() == name).map(|(user, key)| (user.clone(), *key));
+        listed.or_else(|| rest_user(shared.rest_secret.as_deref()?, name))
     });
     let (user, key) = named.unwrap_or_default();
     let authenticated = !user.is_empty() && msg.signed_by(&key);
@@ -319,4 +336,40 @@ async fn relay_back(relay: Arc<UdpSocket>, out: Out, client: SocketAddr, shared:
         shared.stats.to_clients.fetch_add(n as u64, Ordering::Relaxed);
         out.send(datagram, client).await;
     }
+}
+
+/// The user name `name` and its key when it is a time-limited credential of
+/// `secret` that has not expired: the check of coturn's `use-auth-secret`,
+/// written from the draft, with a base64 of its own.
+fn rest_user(secret: &str, name: &[u8]) -> Option<(String, [u8; 16])> {
+    let user = std::str::from_utf8(name).ok()?;
+    let (expiry, _) = user.split_once(':')?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    if expiry.parse::<u64>().ok()? <= now {
+        return None;
+    }
+    let password = rest_password(secret, user);
+    Some((user.to_owned(), md5_key(user, REALM, &password)))
+}
+
+/// The base64 (RFC 4648, padded) of the HMAC-SHA1 of `user` under `secret`.
+pub fn rest_password(secret: &str, user: &str) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digest = super::turn_wire::hmac(secret.as_bytes(), user.as_bytes());
+    let mut bits = String::new();
+    for byte in digest {
+        bits.push_str(&format!("{byte:08b}"));
+    }
+    let mut out = String::new();
+    for six in bits.as_bytes().chunks(6) {
+        let mut text = String::from_utf8_lossy(six).into_owned();
+        while text.len() < 6 {
+            text.push('0');
+        }
+        out.push(ALPHABET[usize::from_str_radix(&text, 2).unwrap()] as char);
+    }
+    while !out.len().is_multiple_of(4) {
+        out.push('=');
+    }
+    out
 }

@@ -2773,7 +2773,7 @@
             "additionalProperties": false,
             "properties": {
               "credential": {
-                "description": "the TURN credential; neither is ever logged",
+                "description": "the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged",
                 "type": [
                   "string",
                   "number",
@@ -2792,7 +2792,7 @@
                 "type": "array"
               },
               "username": {
-                "description": "the TURN user name (a `turn:` URL without a user name and credential is not used)",
+                "description": "the TURN user name (a `turn:` URL without a user name and credential is not used); the word `AUTH_SECRET` asks for time-limited credentials made from the shared secret in `credential`, as MediaMTX's `webrtcICEServers2` does and coturn's `use-auth-secret` checks",
                 "type": [
                   "string",
                   "number",
