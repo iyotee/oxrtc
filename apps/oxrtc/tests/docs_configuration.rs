@@ -256,6 +256,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.client.udp_ports", Some(format!("[{}, {}]", rtsp.client.udp_ports.0, rtsp.client.udp_ports.1))),
         ("rtsp.client.udp_read_buffer_kib", s(&rtsp.client.udp_read_buffer_kib)),
         ("rtsp.client.udp_reorder_ms", s(&rtsp.client.udp_reorder_ms)),
+        ("rtsp.client.udp_silence_ms", s(&rtsp.client.udp_silence_ms)),
+        ("rtsp.client.udp_grace_ms", s(&rtsp.client.udp_grace_ms)),
         ("rtsp.client.bind", None),
         ("rtsp.queue_max_mib", s(&(limits.recorder_queue.max_bytes / MIB))),
         ("rtsp.queue_max_seconds", s(&limits.recorder_queue.max_age.as_secs())),

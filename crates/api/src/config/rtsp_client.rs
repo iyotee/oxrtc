@@ -26,6 +26,13 @@ pub const DEFAULT_UDP_PORTS: (u16, u16) = (32768, 60999);
 pub const DEFAULT_UDP_READ_BUFFER_KIB: u32 = 4096;
 /// `rtsp.client.udp_reorder_ms` by default: see `docs/DECISIONS.md` (D-F13C2).
 pub const DEFAULT_UDP_REORDER_MS: u32 = 50;
+/// `rtsp.client.udp_silence_ms` by default: MediaMTX's `automatic` waits 3 s
+/// for a first UDP packet (measured, D144).
+pub const DEFAULT_UDP_SILENCE_MS: u32 = 3000;
+/// `rtsp.client.udp_grace_ms` by default: see `docs/DECISIONS.md` (D144).
+pub const DEFAULT_UDP_GRACE_MS: u32 = 750;
+/// The most `udp_silence_ms` and `udp_grace_ms` take.
+pub const MAX_UDP_SILENCE_MS: u32 = 60_000;
 /// The most `udp_read_buffer_kib` takes: 64 MiB.
 pub const MAX_UDP_READ_BUFFER_KIB: u32 = 65_536;
 /// The most `udp_reorder_ms` takes: a gap is never waited for longer.
@@ -43,6 +50,14 @@ pub struct RtspClientSection {
     /// `rtsp.client.udp_reorder_ms`: how long a gap in a UDP stream is
     /// waited for; 0 delivers packets as they come.
     pub udp_reorder_ms: u32,
+    /// `rtsp.client.udp_silence_ms`: how long an `auto` source lets UDP send
+    /// nothing after PLAY before it reads over TCP; 0 never switches for
+    /// silence (a 461 still does).
+    pub udp_silence_ms: u32,
+    /// `rtsp.client.udp_grace_ms`: after how long without a UDP packet an
+    /// `auto` source also opens a TCP session, keeping the first to deliver;
+    /// 0 never does (it waits the silence out).
+    pub udp_grace_ms: u32,
     /// `rtsp.client.bind`: the local address the RTSP connections and the UDP
     /// sockets of a source are bound to, when the host has several.
     pub bind: Option<IpAddr>,
@@ -58,6 +73,8 @@ impl Default for RtspClientSection {
             udp_ports: DEFAULT_UDP_PORTS,
             udp_read_buffer_kib: DEFAULT_UDP_READ_BUFFER_KIB,
             udp_reorder_ms: DEFAULT_UDP_REORDER_MS,
+            udp_silence_ms: DEFAULT_UDP_SILENCE_MS,
+            udp_grace_ms: DEFAULT_UDP_GRACE_MS,
             bind: None,
             transport: RTSP_CLIENT_TRANSPORTS[0].to_owned(),
         }
@@ -90,6 +107,14 @@ pub(super) fn key(section: &mut RtspClientSection, key: &str, value: &Value, pat
         "udp_reorder_ms" => match value {
             Value::Null => {}
             _ => section.udp_reorder_ms = whole(value, path, MAX_UDP_REORDER_MS)?,
+        },
+        "udp_silence_ms" => match value {
+            Value::Null => {}
+            _ => section.udp_silence_ms = whole(value, path, MAX_UDP_SILENCE_MS)?,
+        },
+        "udp_grace_ms" => match value {
+            Value::Null => {}
+            _ => section.udp_grace_ms = whole(value, path, MAX_UDP_SILENCE_MS)?,
         },
         "bind" => match value {
             Value::Null => section.bind = None,
@@ -185,13 +210,15 @@ mod tests {
         let (config, said) = parse("rtsp:\n  listen: \"127.0.0.1:8554\"\n").unwrap();
         let client = &config.rtsp.client;
         assert_eq!((client.udp_ports, client.udp_read_buffer_kib, client.udp_reorder_ms), ((32768, 60999), 4096, 50));
+        assert_eq!((client.udp_silence_ms, client.udp_grace_ms), (3000, 750));
         assert_eq!(client.bind, None);
         assert!(said.is_empty(), "{said:?}");
         let (config, said) = parse(
-            "rtsp:\n  client:\n    udp_ports: [40000, 40099]\n    udp_read_buffer_kib: 0\n    udp_reorder_ms: 120\n    bind: 127.0.0.1\n",
+            "rtsp:\n  client:\n    udp_ports: [40000, 40099]\n    udp_read_buffer_kib: 0\n    udp_reorder_ms: 120\n    udp_silence_ms: 0\n    udp_grace_ms: 200\n    bind: 127.0.0.1\n",
         )
         .unwrap();
         let client = &config.rtsp.client;
+        assert_eq!((client.udp_silence_ms, client.udp_grace_ms), (0, 200));
         assert_eq!((client.udp_ports, client.udp_read_buffer_kib, client.udp_reorder_ms), ((40000, 40099), 0, 120));
         assert_eq!(client.bind, Some("127.0.0.1".parse().unwrap()));
         assert!(said.is_empty(), "{said:?}");
@@ -213,6 +240,9 @@ mod tests {
             ("udp_read_buffer_kib", "big"),
             ("udp_reorder_ms", "5001"),
             ("udp_reorder_ms", "1.5"),
+            ("udp_silence_ms", "60001"),
+            ("udp_silence_ms", "-1"),
+            ("udp_grace_ms", "soon"),
             ("bind", "example.org"),
             ("bind", "1"),
         ] {

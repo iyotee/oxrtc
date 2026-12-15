@@ -61,10 +61,15 @@ pub fn camera_source(data: &[u8]) -> Result<(), String> {
                     if camera.scheme == "rtspx" && camera.url.scheme() != "rtsps" {
                         return Err("rtspx is not named rtsps once read".into());
                     }
-                    if !matches!(camera.transport, Transport::Rtp(ClientTransport::Tcp | ClientTransport::Udp)) {
+                    if !matches!(
+                        camera.transport,
+                        Transport::Rtp(ClientTransport::Tcp | ClientTransport::Udp | ClientTransport::Auto)
+                    ) {
                         return Err(format!("{:?} accepted before it is done", camera.transport));
                     }
-                    if camera.any_port && camera.transport != Transport::Rtp(ClientTransport::Udp) {
+                    if camera.any_port
+                        && !matches!(camera.transport, Transport::Rtp(ClientTransport::Udp | ClientTransport::Auto))
+                    {
                         return Err(format!("#any_port on over {:?}", camera.transport));
                     }
                 }

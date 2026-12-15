@@ -33,6 +33,7 @@
 //! expected to demote that target's warnings to debug (see [`RETINA_LOG_TARGET`]).
 #![forbid(unsafe_code)]
 
+mod auto;
 mod codec;
 mod driver;
 /// Harness of the fuzz target `source_spec` (`fuzz/`) and its property tests.
@@ -44,6 +45,7 @@ mod options;
 mod stale;
 mod target;
 mod tls;
+mod transport;
 
 use std::sync::Arc;
 use std::time::Duration;

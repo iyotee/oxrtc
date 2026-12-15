@@ -408,6 +408,8 @@ impl App {
                 ports: config.rtsp.client.udp_ports,
                 read_buffer_kib: config.rtsp.client.udp_read_buffer_kib,
                 reorder_ms: config.rtsp.client.udp_reorder_ms,
+                silence_ms: config.rtsp.client.udp_silence_ms,
+                grace_ms: config.rtsp.client.udp_grace_ms,
             },
             bind: config.rtsp.client.bind,
             ..RtspClientConfig::default()

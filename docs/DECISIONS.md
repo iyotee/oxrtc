@@ -9264,3 +9264,68 @@ accepted, 1 MiB refused) and at 100 headers, so a flood of 101 `Set-Cookie` line
 
 Changes if: HSPR1 shows MediaMTX or a CDN needing a cookie across subdomains, or a packager whose
 segments take longer than 4 times their duration to download steadily.
+
+## D144 - The automatic transport: UDP first, TCP when UDP does not work, and a source that remembers it (F13C3, 2026-12-15)
+
+**What the reference binaries do**, measured with `scripts/rtsp_auto_measure.py` (MediaMTX 1.21.3 as the camera, a
+second MediaMTX 1.21.3 pulling it with its default `rtspTransport: automatic`; go2rtc 1.9.15 read from its code and its
+answer):
+
+| Case | MediaMTX 1.21.3 `automatic` | go2rtc 1.9.15 |
+|---|---|---|
+| the camera answers 461 to the UDP SETUP (`rtspTransports: [tcp]`) | `WAR switching to TCP because server requested it`, then the same SETUP again with `RTP/AVP/TCP;unicast;interleaved=0-1` **on the same connection**: one round trip, picture at once | has no automatic mode: `#transport` is `tcp`, `udp` or `ws` and its own RTSP server answers 461 to anything but `RTP/AVP/TCP` |
+| the camera accepts UDP and its datagrams never arrive (a proxy rewrote `client_port` to a dead port) | `WAR no UDP packets received, switching to TCP` **3 s after PLAY** (two runs: 47 s to 50 s and 19 s to 22 s, one-second log), then TEARDOWN and OPTIONS, DESCRIBE, SETUP, PLAY again: the picture is 3 s late | none |
+| after the switch, the connection drops | the next run, 5 s later, is a new client: **UDP again**, 3 s of silence again (measured: `connecting` at 19 s, switch at 22 s), forever | none |
+
+**What oxrtc does, and why it is the same or better.** `#transport=auto` and `rtsp.client.transport: auto` (MediaMTX's
+word `automatic` is read as `auto`); the default stays `tcp`.
+
+1. **A 461 is answered at once, as MediaMTX does.** A UDP SETUP the camera refuses with 461 (and with 400 and 406, which
+   are what cameras that only know TCP answer; MediaMTX switches on 461, not measured on the others) is asked again over TCP on the same
+   connection, for the first stream only. This needed one line in the retina copy (`third_party/README.md`, item 7):
+   the session's carrier flag was set before the camera had answered, so a refused SETUP left it set. Measured on this
+   PC: first picture 124 ms after the start against go2rtc as the camera, 248 to 867 ms against MediaMTX
+   `[tcp]` (the keyframe, one a second, is most of it).
+2. **Silence: a TCP session beside the UDP one after a grace.** MediaMTX waits 3 s. Here, when no UDP packet has come
+   `rtsp.client.udp_grace_ms` (750) after PLAY, a TCP session is opened beside the UDP one, and **the first of the two
+   to deliver is kept**, the other torn down; when nothing came within `rtsp.client.udp_silence_ms` (3000, MediaMTX's)
+   UDP is given up. A camera whose UDP works answers within the grace and opens nothing (test: one connection, one
+   SETUP). A camera behind a network that drops UDP shows its picture about the grace plus a handshake after PLAY:
+   **722 ms** behind the black-holing proxy (grace 500 ms), where MediaMTX's own client takes 3 s and a handshake.
+   `udp_grace_ms: 0` waits the silence out as MediaMTX does; `udp_silence_ms: 0` never switches for silence.
+   A camera that rations its sessions (503 to the second connection) loses nothing: UDP is given up at the end of the
+   silence and TCP asked again alone (test).
+3. **It remembers.** UDP failing (a refusal, or silence, or TCP delivering first) puts the source on TCP for a minute,
+   then UDP is tried again; each failure in a row doubles the minute, to an hour (60, 120, 240, 480, 960, 1920, 3600 s).
+   A UDP session that played 30 s and delivered forgets all of it. So a camera or a network that cannot do UDP costs
+   **a probe an hour**, not one 3 s silence per reconnection: over two simulated hours of reconnections every 5 s with UDP
+   never working the policy probes 7 to 9 times (test, paused clock). A network that carries UDP for a moment and
+   drops it does not reset the spacing (the reset is the 30 s).
+4. **Never silent.** `/api/streams` carries `transport` (the one in use), `transport_fallback` (`udp: the camera
+   answered 461 to SETUP`, `udp: no packet in 3000 ms`, `udp: failed before, tried again in 58 s`) while the source is
+   on a fallback, and the log says it at WARN with when UDP is tried again.
+5. **Forcing wins.** `#transport=udp` never falls back (test: a camera that answers 461 gives the error); `tcp` never
+   tries UDP.
+6. **Liveness.** A UDP session is kept alive by retina's keepalive, at half the session's timeout capped at 30 s,
+   GET_PARAMETER when the camera lists it in Public and OPTIONS when not (test: `timeout=2` gives a GET_PARAMETER a
+   second); go2rtc's code sends OPTIONS every timeout minus 5 s (the plan's reading, not measured).
+
+**Limits.** At most two connections to a camera at once, only while UDP is silent and only after the grace; the probe
+spacing above bounds the retries to six an hour; the supervisor's backoff (D34) governs reconnection as for any source.
+**Threat.** The downgrade is by design and logged: a network position that drops UDP forces TCP, which is the safe
+carrier (an on-path attacker could read or change UDP anyway); `#transport=udp` is what an operator who never wants TCP
+writes.
+
+**Proof.** `crates/rtsp-client/tests/auto.rs` (10 tests, a scripted camera that serves, refuses or swallows UDP and
+records every request): one connection and one SETUP when UDP works; 461, 400 and 406 answered on the same connection
+(SETUPs `udp`, `tcp` on connection 0, no second connection); forced UDP gives the error; silent UDP opens TCP about the
+grace later and the picture is long before the silence; no grace waits the silence out; zero silence never switches;
+a slow camera keeps UDP when it delivers before the session beside it (and that session is torn down); three
+reconnections after a fallback open no UDP SETUP; a rationing camera ends on TCP; the keepalive. `transport.rs` unit
+tests (paused clock). `tests/auto_real.rs`: MediaMTX 1.21.3 `[tcp]` and go2rtc 1.9.15 as cameras (TCP at once, the
+fallback names the 461) and MediaMTX behind the proxy that rewrites `client_port` (switch inside the bound, the stream
+continues, MediaMTX's log says `with TCP`). **Not done**: the bench row RS05 (F13C9), a WHEP browser on an auto source,
+the 30 s forgetting measured on a real camera (the policy is tested on a paused clock).
+
+Changes if: the owner's cameras show a refusal status other than 400, 406 and 461 for UDP, or a camera that drops the
+UDP session when a second connection opens (then `udp_grace_ms: 0`).

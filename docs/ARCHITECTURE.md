@@ -529,7 +529,7 @@ its sockets from `rtsp.client.udp_ports`, asks the OS for `udp_read_buffer_kib` 
 receiver reports retina's `ReceiverReportPolicy::Always` writes (loss and jitter counted on arrival) and puts
 each stream's packets in order in retina's patched UDP path (`third_party/retina/src/client/udp_reorder.rs`: a
 bounded sans-io buffer; datagrams are checked for the server's address, the SSRC and the payload type first);
-`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s.
+`Session::udp_stats()` feeds `SourceDetail::udp`, and the lost packets are said in the log at most once every 5 s. `#transport=auto` (F13C3, D144) is `crates/rtsp-client/src/auto.rs` (the connection: UDP first, the same SETUP again over TCP on a 461, a TCP session opened beside a silent UDP one after `udp_grace_ms` with the first to deliver kept, UDP given up after `udp_silence_ms`) and `transport.rs` (what a source remembers: TCP for a minute, doubling to an hour while UDP keeps failing, forgotten after a UDP session of 30 s; sans-io on tokio's clock); `SourceDetail::fallback` says why the connection is not on UDP.
 It refuses what
 is not done yet naming its step; `rtspx://` is TLS never checked (the same
 connector as `rtsps`, port 554). retina's `Session::peer_addr` (the fifth patch of

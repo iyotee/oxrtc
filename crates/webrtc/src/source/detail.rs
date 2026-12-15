@@ -24,6 +24,7 @@ pub fn detail_of(signalling: Signalling, stats: &PeerStats) -> SourceDetail {
         control_packets: 0,
         jitter_us: stats.jitter_ms.saturating_mul(1000),
         udp: None,
+        fallback: None,
     }
     .bounded()
 }
