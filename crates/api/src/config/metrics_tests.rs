@@ -72,8 +72,10 @@ fn a_path_is_a_plain_absolute_path_that_is_not_an_api_route() {
     for good in ["/metrics", "/prom", "/a/b", "/stats.txt", "/Metrics_2"] {
         assert_eq!(section(&format!("{{path: '{good}'}}")).path, good);
     }
+    // A path with no leading slash gets one.
+    assert_eq!(section("{path: prom}").path, "/prom");
+    assert_eq!(section("{path: ''}").path, "/metrics");
     for bad in [
-        "metrics",
         "/",
         "//x",
         "/x/",

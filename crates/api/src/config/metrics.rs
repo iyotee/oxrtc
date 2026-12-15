@@ -151,10 +151,12 @@ impl MetricsSection {
 /// escaping, not empty, and not another route of the API's listener.
 fn path_of(value: &Value, path: &str) -> Result<String, ConfigError> {
     let expected =
-        "a path such as /metrics: it starts with /, holds letters, digits, - _ . and /, and is not an API route";
-    let Some(text) = scalar(value, path)?.map(|t| t.trim().to_owned()) else {
+        "a path such as /metrics: it holds letters, digits, - _ . and /, and is not an API route";
+    let Some(text) = scalar(value, path)?.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) else {
         return Ok("/metrics".to_owned());
     };
+    // `path: prom` is `/prom`: the slash is the one thing a file forgets.
+    let text = if text.starts_with('/') { text } else { format!("/{text}") };
     let plain = text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'));
     let first = text.strip_prefix('/').and_then(|rest| rest.split('/').next()).unwrap_or("");
     if !text.starts_with('/')
