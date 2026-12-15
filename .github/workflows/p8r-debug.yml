@@ -1,0 +1,25 @@
+name: p8r-debug
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          python --version; python -c "import sys,platform;print(sys.platform, platform.machine())"
+          env | grep -i -E "^(HOME|USERPROFILE|CARGO_HOME|RUSTUP_HOME|TEMP|TMP|CC|CXX|GITHUB_WORKSPACE)=" || true
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          import os, release_local as r
+          print(r.path_prefix_maps(dict(os.environ)))
+          for k in ("CARGO_HOME","USERPROFILE"):
+              print(k, os.environ.get(k), r.short_form(os.environ.get(k) or ""))
+          PY
+          where cl || true; where clang-cl || true; where cmake || true
+          fsutil 8dot3name query C: || true
