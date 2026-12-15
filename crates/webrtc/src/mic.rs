@@ -17,7 +17,6 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use oxrtc_core::{CancellationToken, Codec, ConsumerTag, Stream, TalkError, TalkFormat, TalkFrame, TalkWant};
-use str0m::format::Codec as RtcCodec;
 use str0m::media::{MediaData, Mid};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info};
@@ -254,14 +253,9 @@ impl MicRx {
     /// One packet of the line, as str0m delivers it (depacketized, in order).
     pub(crate) fn media(&mut self, data: MediaData, now: Instant) {
         let spec = data.params.spec();
-        let codec = match spec.codec {
-            RtcCodec::Opus => Codec::Opus,
-            RtcCodec::PCMA if spec.clock_rate.get() == 8000 => Codec::Pcma,
-            RtcCodec::PCMU if spec.clock_rate.get() == 8000 => Codec::Pcmu,
-            _ => {
-                self.other_codec = self.other_codec.saturating_add(1);
-                return;
-            }
+        let Some(codec) = crate::codecs::mic_codec(spec.codec, spec.clock_rate.get()) else {
+            self.other_codec = self.other_codec.saturating_add(1);
+            return;
         };
         let clock_rate = spec.clock_rate.get();
         let channels = spec.channels.map_or(1, u16::from);
