@@ -216,3 +216,47 @@ fn the_configuration_count_is_capped() {
     )));
     assert_eq!(m1::GetVideoSourceConfigurations::parse_response(&b).unwrap().len(), MAX_CONFIGS);
 }
+
+#[test]
+fn a_jpeg_option_never_writes_a_profile_element_and_the_scope_edits_use_their_own_names() {
+    // The JPEG codec has no profiles; a model that carries some must not make
+    // the writer emit an element with an empty name (`<tt:>`), which onvif-zeep-async rejected.
+    let mut jpeg = codec(VideoEncoding::Jpeg, true);
+    jpeg.profiles = vec!["Main".into()];
+    let text = oxrtc_onvif::op::response_envelope::<opt::GetVideoEncoderConfigurationOptions>(
+        oxrtc_onvif::soap::Version::V12,
+        &vec![jpeg],
+    );
+    assert!(!text.contains("<tt:>") && !text.contains("</tt:>"), "{text}");
+    // SetScopes carries `Scopes`, AddScopes and RemoveScopes `ScopeItem` (the WSDL's).
+    let set = oxrtc_onvif::op::request_envelope::<oxrtc_onvif::device_sys::SetScopes>(
+        oxrtc_onvif::soap::Version::V12,
+        &vec!["onvif://x/y".to_string()],
+    );
+    assert!(set.contains("<tds:Scopes>onvif://x/y</tds:Scopes>"), "{set}");
+    let add = oxrtc_onvif::op::request_envelope::<oxrtc_onvif::device_sys::AddScopes>(
+        oxrtc_onvif::soap::Version::V12,
+        &vec!["onvif://x/y".to_string()],
+    );
+    assert!(add.contains("<tds:ScopeItem>onvif://x/y</tds:ScopeItem>"), "{add}");
+}
+
+#[test]
+fn quirk_ver10_audio_options_are_nested_and_a_flat_answer_is_read_too() {
+    let nested = body_of(&env(
+        "<trt:GetAudioEncoderConfigurationOptionsResponse><trt:Options><tt:Options><tt:Encoding>G711</tt:Encoding><tt:BitrateList><tt:Items>64</tt:Items></tt:BitrateList><tt:SampleRateList><tt:Items>8</tt:Items></tt:SampleRateList></tt:Options><tt:Options><tt:Encoding>AAC</tt:Encoding><tt:BitrateList><tt:Items>128</tt:Items></tt:BitrateList><tt:SampleRateList><tt:Items>16</tt:Items></tt:SampleRateList></tt:Options></trt:Options></trt:GetAudioEncoderConfigurationOptionsResponse>",
+    ));
+    let o = opt::GetAudioEncoderConfigurationOptions::parse_response(&nested).unwrap();
+    assert_eq!(o.iter().map(|a| a.encoding.clone()).collect::<Vec<_>>(), [AudioEncoding::G711, AudioEncoding::Aac]);
+}
+
+#[test]
+fn ver10_video_options_are_written_in_the_schema_order_whatever_the_model_order() {
+    let h264_first = vec![codec(VideoEncoding::H264, true), codec(VideoEncoding::Jpeg, true)];
+    let text = oxrtc_onvif::op::response_envelope::<opt::GetVideoEncoderConfigurationOptions>(
+        oxrtc_onvif::soap::Version::V12,
+        &h264_first,
+    );
+    let (jpeg, h264) = (text.find("<tt:JPEG>").unwrap(), text.find("<tt:H264>").unwrap());
+    assert!(jpeg < h264, "the schema sequence is JPEG, MPEG4, H264: {text}");
+}

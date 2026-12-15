@@ -77,14 +77,14 @@ fn parse_scopes(b: &Node) -> ScopeList {
     ScopeList { scopes, truncated }
 }
 
-fn items(b: &Node) -> Vec<String> {
-    limited(b.kids("ScopeItem").map(|n| n.text_of().to_string()).filter(|s| !s.is_empty()), MAX_SCOPES).0
+fn items(b: &Node, local: &str) -> Vec<String> {
+    limited(b.kids(local).map(|n| n.text_of().to_string()).filter(|s| !s.is_empty()), MAX_SCOPES).0
 }
 
-fn write_items(items: &[String]) -> impl FnOnce(&mut Writer, &'static str) + '_ {
+fn write_items<'a>(local: &'a str, items: &'a [String]) -> impl FnOnce(&mut Writer, &'static str) + 'a {
     move |w, p| {
         for i in items {
-            w.element(p, "ScopeItem", &[], i);
+            w.element(p, local, &[], i);
         }
     }
 }
@@ -117,7 +117,7 @@ impl Operation for GetScopes {
 }
 
 macro_rules! scope_items_op {
-    ($name:ident, $doc:literal, $resp:literal) => {
+    ($name:ident, $doc:literal, $resp:literal, $item:literal) => {
         #[doc = $doc]
         pub struct $name;
 
@@ -128,12 +128,12 @@ macro_rules! scope_items_op {
             type Response = ();
 
             fn build_request(r: &Vec<String>) -> String {
-                body(Self::NS, Self::NAME, |w, p| write_items(r)(w, p))
+                body(Self::NS, Self::NAME, |w, p| write_items($item, r)(w, p))
             }
 
             fn parse_request(b: &Node) -> Result<Vec<String>, Error> {
                 expect_request::<Self>(b)?;
-                Ok(items(b))
+                Ok(items(b, $item))
             }
 
             fn build_response(_: &()) -> String {
@@ -147,8 +147,8 @@ macro_rules! scope_items_op {
     };
 }
 
-scope_items_op!(AddScopes, "`AddScopes`: adds configurable scopes.", "AddScopesResponse");
-scope_items_op!(SetScopes, "`SetScopes`: replaces the configurable scopes.", "SetScopesResponse");
+scope_items_op!(AddScopes, "`AddScopes`: adds configurable scopes (`ScopeItem`s).", "AddScopesResponse", "ScopeItem");
+scope_items_op!(SetScopes, "`SetScopes`: replaces the configurable scopes (`Scopes`).", "SetScopesResponse", "Scopes");
 
 /// `RemoveScopes`: the request is the scopes to remove, the answer those removed.
 pub struct RemoveScopes;
@@ -160,21 +160,21 @@ impl Operation for RemoveScopes {
     type Response = Vec<String>;
 
     fn build_request(r: &Vec<String>) -> String {
-        body(Self::NS, Self::NAME, |w, p| write_items(r)(w, p))
+        body(Self::NS, Self::NAME, |w, p| write_items("ScopeItem", r)(w, p))
     }
 
     fn parse_request(b: &Node) -> Result<Vec<String>, Error> {
         expect_request::<Self>(b)?;
-        Ok(items(b))
+        Ok(items(b, "ScopeItem"))
     }
 
     fn build_response(r: &Vec<String>) -> String {
-        body(Self::NS, "RemoveScopesResponse", |w, p| write_items(r)(w, p))
+        body(Self::NS, "RemoveScopesResponse", |w, p| write_items("ScopeItem", r)(w, p))
     }
 
     fn parse_response(b: &Node) -> Result<Vec<String>, Error> {
         expect_response::<Self>(b)?;
-        Ok(items(b))
+        Ok(items(b, "ScopeItem"))
     }
 }
 

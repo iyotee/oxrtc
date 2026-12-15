@@ -6,12 +6,9 @@
 //! have the same shape in both.
 
 use crate::encoder::{AudioEncoding, MediaVersion, VideoEncoding};
-use crate::op::{Operation, body, expect_request, expect_response};
 use crate::tree::Node;
-use crate::value::{
-    Error, MAX_CONFIGS, MAX_ENTRIES, NodeExt, attr_or_kid_u32, f64_text, limited, parse_f64, parse_u32,
-};
-use crate::writer::{Writer, ns};
+use crate::value::{MAX_CONFIGS, MAX_ENTRIES, NodeExt, attr_or_kid_u32, f64_text, limited, parse_f64, parse_u32};
+use crate::writer::Writer;
 
 /// A `tt:IntRange` or `tt:FloatRange`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -202,13 +199,16 @@ pub fn write_video_encoder_options(w: &mut Writer, p: &str, version: MediaVersio
         MediaVersion::V10 => {
             w.open(p, "Options", &[]);
             write_range(w, "QualityRange", &codecs.iter().find_map(|c| c.quality).unwrap_or_default());
-            for c in codecs {
-                let (name, profile_key) = match c.encoding {
-                    VideoEncoding::Jpeg => ("JPEG", ""),
-                    VideoEncoding::Mpeg4 => ("MPEG4", "Mpeg4ProfilesSupported"),
-                    VideoEncoding::H264 => ("H264", "H264ProfilesSupported"),
-                    _ => continue,
-                };
+            // The schema orders the codecs JPEG, MPEG4, H264 whatever the
+            // model's order (onvif-zeep-async refuses another sequence).
+            let ordered = [
+                (VideoEncoding::Jpeg, "JPEG", ""),
+                (VideoEncoding::Mpeg4, "MPEG4", "Mpeg4ProfilesSupported"),
+                (VideoEncoding::H264, "H264", "H264ProfilesSupported"),
+            ];
+            for (c, name, profile_key) in
+                ordered.iter().filter_map(|(e, n, k)| codecs.iter().find(|c| c.encoding == *e).map(|c| (c, *n, *k)))
+            {
                 w.open("tt", name, &[]);
                 write_resolutions(w, &c.resolutions);
                 if name != "JPEG" {
@@ -216,8 +216,10 @@ pub fn write_video_encoder_options(w: &mut Writer, p: &str, version: MediaVersio
                 }
                 write_range(w, "FrameRateRange", &c.fps.unwrap_or_default());
                 write_range(w, "EncodingIntervalRange", &c.encoding_interval.unwrap_or(Range { min: 1.0, max: 1.0 }));
-                for pr in &c.profiles {
-                    w.element("tt", profile_key, &[], pr);
+                if !profile_key.is_empty() {
+                    for pr in &c.profiles {
+                        w.element("tt", profile_key, &[], pr);
+                    }
                 }
                 w.close("tt", name);
             }
@@ -239,12 +241,34 @@ pub fn parse_audio_encoder_options(b: &Node) -> Vec<AudioOptions> {
         bitrates: items(o, "BitrateList"),
         sample_rates: items(o, "SampleRateList"),
     };
-    limited(b.kids("Options").map(one), MAX_CONFIGS).0
+    // Media (ver10) nests each codec's `Options` in the answer's own.
+    let nested: Vec<&Node> = b.kids("Options").flat_map(|o| o.kids("Options")).collect();
+    if nested.is_empty() {
+        limited(b.kids("Options").map(one), MAX_CONFIGS).0
+    } else {
+        limited(nested.into_iter().map(one), MAX_CONFIGS).0
+    }
 }
 
-/// Writes the audio encoder options of `version`.
+/// Writes the audio encoder options of `version`. Media (ver10) wraps its
+/// list in one `Options` element whose children are the `tt:Options` of each
+/// codec; Media2 answers one `Options` per codec.
 pub fn write_audio_encoder_options(w: &mut Writer, p: &str, version: MediaVersion, list: &[AudioOptions]) {
-    for o in list {
+    if version == MediaVersion::V10 {
+        w.open(p, "Options", &[]);
+        for o in list {
+            write_audio_option(w, "tt", version, o);
+        }
+        w.close(p, "Options");
+    } else {
+        for o in list {
+            write_audio_option(w, p, version, o);
+        }
+    }
+}
+
+fn write_audio_option(w: &mut Writer, p: &str, version: MediaVersion, o: &AudioOptions) {
+    {
         let join = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         w.open(p, "Options", &[]);
         w.element("tt", "Encoding", &[], o.encoding.to_wire(version));
@@ -298,130 +322,4 @@ pub fn write_audio_source_options(w: &mut Writer, p: &str, tokens: &[String]) {
     w.close(p, "Options");
 }
 
-fn write_query(w: &mut Writer, p: &str, q: &OptionsQuery) {
-    if let Some(t) = &q.config_token {
-        w.element(p, "ConfigurationToken", &[], t);
-    }
-    if let Some(t) = &q.profile_token {
-        w.element(p, "ProfileToken", &[], t);
-    }
-}
-
-fn parse_query(b: &Node) -> OptionsQuery {
-    OptionsQuery {
-        config_token: b.kid_text("ConfigurationToken").map(str::to_string),
-        profile_token: b.kid_text("ProfileToken").map(str::to_string),
-    }
-}
-
-/// Declares one `Get...ConfigurationOptions` operation.
-macro_rules! options_op {
-    ($(#[$doc:meta])* $name:ident, $ns:expr, $opname:literal, $ty:ty, $parse:expr, $write:expr) => {
-        $(#[$doc])*
-        pub struct $name;
-
-        impl Operation for $name {
-            const NS: &'static str = $ns;
-            const NAME: &'static str = $opname;
-            type Request = OptionsQuery;
-            type Response = $ty;
-
-            fn build_request(q: &OptionsQuery) -> String {
-                body(Self::NS, Self::NAME, |w, p| write_query(w, p, q))
-            }
-
-            fn parse_request(b: &Node) -> Result<OptionsQuery, Error> {
-                expect_request::<Self>(b)?;
-                Ok(parse_query(b))
-            }
-
-            fn build_response(r: &$ty) -> String {
-                body(Self::NS, concat!($opname, "Response"), |w, p| ($write)(w, p, r))
-            }
-
-            fn parse_response(b: &Node) -> Result<$ty, Error> {
-                expect_response::<Self>(b)?;
-                Ok(($parse)(b))
-            }
-        }
-    };
-}
-
-options_op!(
-    /// Media ver10 `GetVideoEncoderConfigurationOptions`.
-    GetVideoEncoderConfigurationOptions,
-    ns::TRT,
-    "GetVideoEncoderConfigurationOptions",
-    Vec<VideoCodecOptions>,
-    |b: &Node| parse_video_encoder_options(b, MediaVersion::V10),
-    |w: &mut Writer, p: &str, r: &Vec<VideoCodecOptions>| write_video_encoder_options(w, p, MediaVersion::V10, r)
-);
-options_op!(
-    /// Media ver10 `GetAudioEncoderConfigurationOptions`.
-    GetAudioEncoderConfigurationOptions,
-    ns::TRT,
-    "GetAudioEncoderConfigurationOptions",
-    Vec<AudioOptions>,
-    parse_audio_encoder_options,
-    |w: &mut Writer, p: &str, r: &Vec<AudioOptions>| write_audio_encoder_options(w, p, MediaVersion::V10, r)
-);
-options_op!(
-    /// Media ver10 `GetVideoSourceConfigurationOptions`.
-    GetVideoSourceConfigurationOptions,
-    ns::TRT,
-    "GetVideoSourceConfigurationOptions",
-    VideoSourceOptions,
-    parse_video_source_options,
-    write_video_source_options
-);
-options_op!(
-    /// Media ver10 `GetAudioSourceConfigurationOptions`.
-    GetAudioSourceConfigurationOptions,
-    ns::TRT,
-    "GetAudioSourceConfigurationOptions",
-    Vec<String>,
-    parse_audio_source_options,
-    |w: &mut Writer, p: &str, r: &Vec<String>| write_audio_source_options(w, p, r)
-);
-
-/// Media2 (ver20) versions of the same four operations.
-pub mod v20 {
-    use super::*;
-
-    options_op!(
-        /// Media2 `GetVideoEncoderConfigurationOptions`.
-        GetVideoEncoderConfigurationOptions,
-        ns::TR2,
-        "GetVideoEncoderConfigurationOptions",
-        Vec<VideoCodecOptions>,
-        |b: &Node| parse_video_encoder_options(b, MediaVersion::V20),
-        |w: &mut Writer, p: &str, r: &Vec<VideoCodecOptions>| write_video_encoder_options(w, p, MediaVersion::V20, r)
-    );
-    options_op!(
-        /// Media2 `GetAudioEncoderConfigurationOptions`.
-        GetAudioEncoderConfigurationOptions,
-        ns::TR2,
-        "GetAudioEncoderConfigurationOptions",
-        Vec<AudioOptions>,
-        parse_audio_encoder_options,
-        |w: &mut Writer, p: &str, r: &Vec<AudioOptions>| write_audio_encoder_options(w, p, MediaVersion::V20, r)
-    );
-    options_op!(
-        /// Media2 `GetVideoSourceConfigurationOptions`.
-        GetVideoSourceConfigurationOptions,
-        ns::TR2,
-        "GetVideoSourceConfigurationOptions",
-        VideoSourceOptions,
-        parse_video_source_options,
-        write_video_source_options
-    );
-    options_op!(
-        /// Media2 `GetAudioSourceConfigurationOptions`.
-        GetAudioSourceConfigurationOptions,
-        ns::TR2,
-        "GetAudioSourceConfigurationOptions",
-        Vec<String>,
-        parse_audio_source_options,
-        |w: &mut Writer, p: &str, r: &Vec<String>| write_audio_source_options(w, p, r)
-    );
-}
+pub use crate::media_opt_ops::*;

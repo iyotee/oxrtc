@@ -37,6 +37,7 @@ pub mod media2;
 pub mod media2_cfg;
 pub mod media_cfg;
 pub mod media_opt;
+mod media_opt_ops;
 pub mod op;
 pub mod profile;
 pub mod soap;
