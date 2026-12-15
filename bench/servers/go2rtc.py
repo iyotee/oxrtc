@@ -152,7 +152,8 @@ class Go2rtc(Server):
 
     def config(self, wants: set[str]) -> dict:
         config = {
-            "api": {"listen": f"127.0.0.1:{self.api_port}"},
+            # In the netem lab the API (the WHEP route) also answers on the lab's address: every address.
+            "api": {"listen": f"{'0.0.0.0' if self.in_lab else '127.0.0.1'}:{self.api_port}"},
             "rtsp": {"listen": f"127.0.0.1:{self.rtsp_port}"},
             # No STUN: go2rtc's default ice_servers (a public STUN server) make it
             # gather a server-reflexive candidate before answering - 5 s measured
@@ -160,7 +161,8 @@ class Go2rtc(Server):
             # The WebRTC port listens on every interface, as openIVR deploys it:
             # bound to 127.0.0.1 alone, ICE never completed (go2rtc 1.9.15 with
             # Edge 157, loopback candidates offered on both sides, 2026-11-14).
-            "webrtc": {"listen": f":{self.webrtc_port}", "candidates": [f"127.0.0.1:{self.webrtc_port}"],
+            "webrtc": {"listen": f":{self.webrtc_port}", "candidates": [f"127.0.0.1:{self.webrtc_port}",
+                                                   *([f"{self.viewer_host}:{self.webrtc_port}"] if self.in_lab else [])],
                        "ice_servers": []},
             "srtp": {"listen": ""},
             "log": {"level": "info"},
@@ -185,7 +187,7 @@ class Go2rtc(Server):
         return yaml.safe_dump(self.config(wants), sort_keys=False)
 
     def whep_url(self, stream: str) -> str:
-        return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
+        return f"http://{self.viewer_host}:{self.api_port}/api/webrtc?src={stream}"
 
     def publish_url(self, stream: str) -> str | None:
         """WHIP: `POST /api/webrtc?dst=<stream>` (go2rtc's; oxrtc answers the same URL). The stream has no source."""
