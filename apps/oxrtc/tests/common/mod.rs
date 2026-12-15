@@ -414,6 +414,14 @@ fn is_ffmpeg(process: &sysinfo::Process) -> bool {
     process.thread_kind().is_none() && process.name().to_ascii_lowercase().starts_with("ffmpeg")
 }
 
+/// A question oxrtc asks FFmpeg about itself (`-hide_banner -encoders`, `-version`: F16 FFIN2),
+/// which reads no input and runs for a few tens of milliseconds, once, at the first use: not
+/// one of the transcodes and captures these tests count.
+fn is_probe(process: &sysinfo::Process) -> bool {
+    let cmd = process.cmd();
+    cmd.iter().any(|arg| arg == "-hide_banner") && !cmd.iter().any(|arg| arg == "-i" || arg == "-f")
+}
+
 /// The FFmpeg processes `parent` started itself (its direct children).
 pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     let mut system = sysinfo::System::new();
@@ -422,7 +430,7 @@ pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     system
         .processes()
         .iter()
-        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process))
+        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process) && !is_probe(process))
         .map(|(pid, _)| pid.as_u32())
         .collect()
 }

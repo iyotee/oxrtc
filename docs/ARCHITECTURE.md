@@ -2249,9 +2249,11 @@ encoder and the release: with `SpecError::Invalid` when it is built once the
 probe is read (building never waits for a process), with the non-retryable
 `SourceError::Unsupported` when it runs (a source built before the probe, or an
 FFmpeg that changed); a listing that could not be read refuses nothing. The
-probe is started from `oxrtc` at start-up in a task of its own and logs one info
-line (release, libavformat, the usual encoders, `no flite`, hwaccels) and a
-warning for a missing `libx264` or `libopus`. A probe that could not read the
+probe is asked at the first use (the first run of an `ffmpeg:` source, or
+`FfmpegFactory::caps()`), never at start-up: an oxrtc with no `ffmpeg:` source
+runs no FFmpeg at all, which `apps/oxrtc/tests/h265_to_h264.rs` counts. It logs
+one info line (release, libavformat, the usual encoders, `no flite`, hwaccels)
+and a warning for a missing `libx264` or `libopus`. A probe that could not read the
 release is not kept: the next use asks again. Proven on this PC's 8.0.1 listings
 (captured whole), reduced 7.1.5 and 6.1.1 ones, the installed FFmpeg of each CI
 line (libavformat major = FFmpeg major + 54), a fake `ffmpeg` script without
