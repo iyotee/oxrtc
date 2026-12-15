@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc be085d3029ce44ea75b2da0fded68e4e3e70a6be07280481c38b9691dee0a094 # shrinks to choice = 234, flips = [], cut = 33465
+cc ae89af91735b3a8a7ceae0f1abd0980bf4ebf6290fe2ccea4e8792392a5c442c # shrinks to text = "#EXT-X-STREAM-INF:"
