@@ -11,6 +11,8 @@ repository = "https://github.com/iyotee/oxrtc"
 oxrtc-core.workspace = true
 # The profiler the `/debug/pprof` routes serve (F21D2): a capture and its encoders.
 oxrtc-diag.workspace = true
+# The Prometheus page `/metrics` serves (F21O3): its writer, cache and filters.
+oxrtc-metrics.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true

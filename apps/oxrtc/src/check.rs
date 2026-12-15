@@ -35,6 +35,11 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     if config.profiling.enabled && !config.profiling.listen.is_empty() {
         listen::parse("profiling.listen", &config.profiling.listen)?;
     }
+    // The metrics page's own credential and, when it has a listener of its own, its address (D166).
+    config.metrics.auth().map_err(|e| e.to_string())?;
+    if config.metrics.enabled && !config.metrics.listen.is_empty() {
+        listen::parse("metrics.listen", &config.metrics.listen)?;
+    }
     // The certificates are read as a start reads them: a bad one names its key.
     if config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| e.to_string())?.is_some() {
         listen::parse("api.tls_listen", config.api.tls.listen.as_deref().unwrap_or_default())?;

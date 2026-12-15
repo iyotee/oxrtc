@@ -68,6 +68,8 @@ pub struct Addresses {
     pub webrtc: SocketAddr,
     /// The profiler's listener of its own (`profiling.listen`), when it has one.
     pub profiling: Option<SocketAddr>,
+    /// The metrics page's listener of its own (`metrics.listen`), when it has one.
+    pub metrics: Option<SocketAddr>,
 }
 
 /// What a start knows besides the configuration.
@@ -412,6 +414,7 @@ impl App {
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
         let profiling_listener = crate::diag::bind(config).await?;
+        let metrics_listener = crate::observe::bind(config).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
             Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
@@ -428,6 +431,7 @@ impl App {
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
+            metrics: metrics_listener.as_ref().map(|(_, addr)| *addr),
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
@@ -487,6 +491,7 @@ impl App {
             api = api.with_config_path(path);
         }
         api = crate::diag::apply(config, api, &cancel)?;
+        api = crate::observe::apply(config, api, &hub, VERSION)?;
         if let Some(logs) = launch.logs {
             api = api.with_logs(logs);
         }
@@ -540,6 +545,10 @@ impl App {
         if let Some((listener, addr)) = profiling_listener {
             crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
             tracing::info!(%addr, "profiling: listen");
+        }
+        if let Some((listener, addr)) = metrics_listener {
+            crate::observe::serve(listener, &api, cancel.child_token(), &tasks);
+            tracing::info!(%addr, "metrics: listen");
         }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
         // go2rtc's `preload:`: the streams held from the start, once the API

@@ -20,6 +20,7 @@ pub mod hass;
 pub mod listen;
 pub mod logging;
 mod memory;
+mod observe;
 pub mod onvif;
 pub mod reload;
 #[cfg(windows)]

@@ -24,6 +24,7 @@ mod ffmpeg;
 mod hass;
 mod hls;
 mod log;
+mod metrics;
 mod not_read;
 mod paths;
 mod preload;
@@ -180,7 +181,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 18] = [
+pub const SECTIONS: [&[Key]; 19] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
@@ -197,6 +198,7 @@ pub const SECTIONS: [&[Key]; 18] = [
     log::KEYS,
     app::KEYS,
     profiling::KEYS,
+    metrics::KEYS,
     paths::KEYS,
     env::KEYS,
 ];

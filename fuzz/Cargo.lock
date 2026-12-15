@@ -1637,6 +1637,7 @@ dependencies = [
  "getrandom 0.3.4",
  "oxrtc-core",
  "oxrtc-diag",
+ "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",

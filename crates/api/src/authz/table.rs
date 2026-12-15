@@ -207,6 +207,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/v1/listeners", Need::Checks(API), ""),
     row(GET, "/api/v1/limits", Need::Checks(API), ""),
     row(GET, "/api/v1/profile", Need::Checks(PPROF), "present when `profiling:` is on"),
+    row(GET, "/metrics", Need::Own, "the metrics page's own credential, which reads nothing else (D166)"),
     row(GET, "/debug/pprof", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/profile", Need::Own, "the profiler's own credential (D152)"),

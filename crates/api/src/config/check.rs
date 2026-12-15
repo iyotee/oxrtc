@@ -12,6 +12,7 @@ pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
     let (config, warnings) = parse_file_text(text)?;
     crate::Auth::from_config(&config.api)?;
     config.profiling.auth()?;
+    config.metrics.auth()?;
     Ok((config, warnings))
 }
 

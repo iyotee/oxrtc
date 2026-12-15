@@ -9897,6 +9897,37 @@ connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first 
 buffer's age bound), so up to one group of pictures longer.
 
 
+## D166 - The metrics page: its own scrape credential, never open (loopback included), the series cap and the counters that only grow (F21O3, 2026-12-15)
+
+**What go2rtc and MediaMTX do, measured and read.** go2rtc 1.9.15: `GET /metrics` answers `404`; the one reading is
+`/api/streams`. MediaMTX 1.21.3: `metrics: no`, a listener of its own (`metricsAddress :9998`), the page behind the
+`metrics` action, and a default internal user (`conf.go` 236-249) that grants `api`, `metrics` and `pprof` to 127.0.0.1
+and ::1 with no credential; a wrong credential is answered after a delay (`LogAndDelayError`), not limited; `metricsAllowOrigins`
+lists the origins; the page has no `# HELP`, no `# TYPE`, no cap and no cache.
+
+**What oxrtc does.** (1) `metrics.enabled` false by default, on the API's listener at `metrics.path` or on a listener of its
+own (`metrics.listen`, the API's connection limits and deadlines). (2) A credential of its own, `metrics.token` or
+`metrics.username` and `metrics.password`, accepted for `GET` on this route and nothing else; the API's credential reads the
+page too on the API's listener only, and never when the API is open (an open API does not open the page). The rule is
+`config::own_auth`, shared with `profiling:` (D152), so the two sections cannot drift. (3) Never open by default, loopback
+included: `allow_unauthenticated: true` is the explicit opt-in, said in the log at every start, and a section on with no
+credential and no opt-in refuses the start. (4) A wrong credential is `401` and, from one address group, a sixth in a
+minute is `429`: the web login's limiter, so a scrape token is guessed no faster than the API's. (5) The MediaMTX families
+under `metrics.compat` with its names and labels (D121), oxrtc's own in `oxrtc_`, written first so that `metrics.max_series`
+cuts per-session rows before it cuts the numbers that say the server is in trouble. (6) Counters only grow: a consumer's byte
+count leaves with the consumer, so the binary sums what the consumers present at each scrape delivered (`Tally`); a reader that
+connects and leaves between two scrapes is not counted, which is said in `docs/API.md`. (7) API requests are labelled by the
+route template the router matched, never the path a client sent, at most 512 (route, class) pairs and the rest under `<other>`.
+
+**Why this is the same or better.** The same page and filters as MediaMTX for a dashboard written for it, plus HELP/TYPE,
+OpenMetrics, gzip, a cap and a shared render it lacks; and a default that does not hand the server's numbers (the names of
+the streams, how many people watch each) to any local process, which MediaMTX does. Proven on the real path (go2rtc and
+FFmpeg as the camera, three RTSP and one HTTP FFmpeg reader, `apps/oxrtc/tests/metrics.rs`): the page names the stream, its
+readers by type and its sessions; the counters grow and one reader leaving does not make one fall; scraping ten times a
+second for five seconds leaves the readers' frame rate within 10% of five quiet seconds. Not done: the Prometheus server run
+against oxrtc and MediaMTX side by side, `promtool check metrics` on the live page, a WHEP browser viewer, the log counter by
+level and the per-address refusal counters (F21O1's `ListenerSource`).
+
 ## D157 - Every route of the API has a class, and the class is data (F20H2, 2026-12-15)
 
 `crates/api/src/authz/table.rs` lists each route the API registers with what a credential must be allowed to do (F20-AUTH plan 3.4): `Public` (the login and its page, which check themselves), `Grant` (any valid grant: the version, the schemes, the OpenAPI file and the interface's files), `Checks` (an action, the protocol it arrives by and where the stream name comes from: a query key, a path segment, the name a `PUT` derives from `src`, or a listing filtered to the names the grant may read), `Capability` (a WHEP resource or an HLS session: the id and the creating user, or Api), `Socket` (each message checked as the route of its type) and `Own` (the profiler's credential, D152). A lane that adds a route adds its row in the same commit: `crates/api/tests/authz_routes.rs` fails for a route with no row, a row with no route, and a method the router answers that no row lists.

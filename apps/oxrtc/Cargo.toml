@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-diag.workspace = true
+oxrtc-metrics.workspace = true
 # `pem_roots`: the certificates of `hass.ca_file`.
 oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }

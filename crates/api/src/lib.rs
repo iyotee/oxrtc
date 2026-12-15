@@ -51,6 +51,8 @@ mod linger;
 mod listener;
 mod log_ring;
 mod login;
+mod metrics_api;
+mod metrics_route;
 pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
@@ -110,6 +112,7 @@ pub use listener::{
     ServeLimits, serve, serve_with_limits,
 };
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
+pub use metrics_route::{MetricsSource, metrics_router};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
@@ -206,6 +209,10 @@ pub struct ApiState {
     /// harness that does not need it).
     reloader: Option<ReloadHandle>,
     profiling: Option<Arc<debug_routes::Profiler>>,
+    /// The Prometheus page, when `metrics:` is on (F21O3).
+    metrics: Option<Arc<metrics_route::Metrics>>,
+    /// What the API counts of its own requests, for that page.
+    stats: Arc<metrics_api::ApiStats>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -272,6 +279,8 @@ impl ApiState {
             rtsp_to_web: Arc::default(),
             reloader: None,
             profiling: None,
+            metrics: None,
+            stats: Arc::default(),
         }
     }
 

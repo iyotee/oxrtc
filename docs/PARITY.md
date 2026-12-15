@@ -182,7 +182,7 @@ it; reopened on the first request).
 | Playback of recordings (list, get) | no | yes | no | M7 |
 | Always-available streams (a placeholder while the source is away) | no | yes | no | M7 |
 | Hooks (commands on connect, ready, read, record) | `exec`, `echo` | yes | never by default; opt-in commands with the `exec` allow-list, and **web hooks** (an HTTP call, no command) by default | M7 |
-| Metrics (Prometheus) | no (JSON stats, connection graph) | yes | no (`/api/streams` counters) | M7 |
+| Metrics (Prometheus) | no (JSON stats, connection graph) | yes | yes: MediaMTX's families and filters, oxrtc's own, OpenMetrics, a scrape credential of its own, a series cap (F21O3, D166); process, runtime and protocol numbers follow (F21O4, F21O5) | M7 |
 | Profiling endpoint | `/api/stack` | pprof | yes: `/debug/pprof` (profile, heap, threadcreate, cmdline), own credential, off by default (F21D2, D152) | done |
 | Absolute timestamps routed (NTP, `PROGRAM-DATE-TIME`) | no | yes | partial: one wall-clock anchored timeline per track (D12), not exported | M5 (HLS), M6 (RTSP sender reports) |
 | TLS on every listener (HTTPS, RTSPS, RTMPS), Unix socket, a base path, CORS | HTTPS, Unix socket, base path, CORS | yes | partial: CORS (`api.origin`: go2rtc's `*`, D54-D56, and a list of origins as MediaMTX's `apiAllowOrigins`, each echoed with `Vary: Origin`, D59); HTTPS (`api.tls_listen`, `tls_cert`, `tls_key`), RTSPS (`rtsp.tls_listen`), a Unix socket (`api.unix_listen`) and a base path (`api.base_path`), go2rtc's keys and MediaMTX's `rtspsAddress` (D62); RTMPS with RTMP (the RTMP item) | M7 |

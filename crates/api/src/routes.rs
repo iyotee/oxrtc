@@ -268,11 +268,15 @@ pub fn router(state: ApiState) -> Router {
         } else {
             Router::new()
         })
+        // `/metrics` has its own credential (F21O3, D166): outside the API's.
+        .merge(crate::metrics_route::route(&state))
         // Outside authentication: a preflight carries no credential (D54).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         // The first thing a request meets: counted under the client a trusted
         // proxy names, not the proxy (D62).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::forwarded::count_client))
+        // What the metrics page says of the API's own requests (F21O3).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::metrics_api::request))
         // The outermost layer: its span covers everything a request does
         // while it is polled, named by the route's template (F21D1).
         .layer(axum::middleware::from_fn(crate::profiling::request));

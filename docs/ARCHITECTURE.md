@@ -2643,6 +2643,32 @@ a log in a file (`logsink::file::FileSink`: 10 MiB, one predecessor) since a ser
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
 
+## The metrics page (F21O3, D166)
+
+`crates/api/src/metrics_route.rs` serves `GET /metrics` (and
+`metrics_router` for a listener of its own); the page is built from three
+places and written by `oxrtc-metrics` (below):
+
+| Source | Where | What |
+|---|---|---|
+| The hub | `apps/oxrtc/src/observe.rs` (`HubSource`, the `MetricsSource` the API takes) | streams, sources, consumers, limits, the output memory budget; MediaMTX's paths and sessions as a `compat::Input` |
+| The API | `crates/api/src/metrics_api.rs` (`ApiState::collect_api`) | requests by route template and status class, a latency histogram per template, in flight, the slots of sockets and responses, web sessions |
+| The writer | `crates/metrics` | the families, the cap, the formats, the cache |
+
+The credential is `config::own_auth`, the one rule `profiling:` follows too:
+a token, a user name and password, or neither with `allow_unauthenticated`.
+The page's credential is checked by the route itself, outside the API's
+authentication, and a wrong one is counted in a `Logins` limiter of its own
+(5 a minute per address group, then `429`). `cors::apply` is the one
+cross-origin rule of the API and of this page, with the page's own list
+(`metrics.origin`). oxrtc's own families are written first, so that when the
+series cap cuts, it cuts the per-session rows a client creates and not the
+numbers that say the server is in trouble. The API's request counters are one
+layer outside everything but the profiler's span; it does nothing while the
+page is off. Not yet: the sessions of F21O1's contract (the consumers are
+listed as they are in the hub), the process and runtime numbers (F21O4), the
+protocol collectors (F21O5), the log counter by level.
+
 ## Metrics exposition (`crates/metrics`, F21O2, D121, D122)
 
 The crate has no idea what a session is. A collector hands a `Builder` a
