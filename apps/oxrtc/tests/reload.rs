@@ -9,16 +9,16 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::launch::{API_PASS, API_USER, Ports, wait_healthy};
+use common::reader::Reader;
 use common::*;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
 
 /// The file as a test writes it: the ports, then what the edit changes.
 struct Edit<'a> {
+    /// Lines of the `api:` section after `allow_reload` (two-space indented, newline-ended).
+    limits: &'a str,
     level: &'a str,
     user: &'a str,
     streams: &'a str,
@@ -27,7 +27,7 @@ struct Edit<'a> {
 fn text(ports: &Ports, ffmpeg: Option<&Path>, edit: &Edit) -> String {
     let bin = ffmpeg.map(|p| format!("ffmpeg:\n  bin: \"{}\"\n", p.display())).unwrap_or_default();
     format!(
-        "api:\n  listen: \"127.0.0.1:{api}\"\n  username: \"{user}\"\n  password: \"{API_PASS}\"\n  allow_reload: true\n\
+        "api:\n  listen: \"127.0.0.1:{api}\"\n  username: \"{user}\"\n  password: \"{API_PASS}\"\n  allow_reload: true\n{limits}\
          rtsp:\n  listen: \"127.0.0.1:{rtsp}\"\n\
          webrtc:\n  listen: \"127.0.0.1:{webrtc}\"\n  candidates: []\n\
          app:\n  reload_min_interval_ms: 0\n\
@@ -38,6 +38,7 @@ fn text(ports: &Ports, ffmpeg: Option<&Path>, edit: &Edit) -> String {
         webrtc = ports.webrtc,
         user = edit.user,
         level = edit.level,
+        limits = edit.limits,
         streams = edit.streams,
     )
 }
@@ -105,7 +106,8 @@ impl Drop for Run {
 
 #[tokio::test]
 async fn a_reload_applies_what_moved_and_names_what_waits() {
-    let first = Edit { level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n  goes: \"publisher:\"\n" };
+    let first =
+        Edit { limits: "", level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n  goes: \"publisher:\"\n" };
     let run = Run::start("reload-binary", None, &first).await;
     let api = run.ports.api();
     // Nothing moved: an empty report, and the report is kept.
@@ -115,8 +117,12 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert_eq!(report["sources"][0]["changed"], false, "{report}");
 
     // The log level and the streams are applied, the user name waits.
-    let second =
-        Edit { level: "debug", user: "someone-else", streams: "  keep: \"publisher:\"\n  added: \"publisher:\"\n" };
+    let second = Edit {
+        limits: "",
+        level: "debug",
+        user: "someone-else",
+        streams: "  keep: \"publisher:\"\n  added: \"publisher:\"\n",
+    };
     run.write(None, &second);
     let report = reload(api, API_USER, "?check").await;
     assert_eq!(report["check"], true);
@@ -140,7 +146,7 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert_eq!(report["failed"][0]["component"], "load", "{report}");
     assert_eq!(stream_names(api, API_USER).await, ["added", "keep"], "the server went on as it was");
     // The next good file is applied against the last good one.
-    run.write(None, &Edit { level: "debug", user: "someone-else", streams: "  keep: \"publisher:\"\n" });
+    run.write(None, &Edit { limits: "", level: "debug", user: "someone-else", streams: "  keep: \"publisher:\"\n" });
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.added"], "{report}");
     assert_eq!(stream_names(api, API_USER).await, ["keep"]);
@@ -158,12 +164,17 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
 #[cfg(unix)]
 #[tokio::test]
 async fn sighup_reloads_as_the_route_does() {
-    let first = Edit { level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n" };
+    let first = Edit { limits: "", level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n" };
     let run = Run::start("reload-sighup", None, &first).await;
     let api = run.ports.api();
     run.write(
         None,
-        &Edit { level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n  by_signal: \"publisher:\"\n" },
+        &Edit {
+            limits: "",
+            level: "info",
+            user: API_USER,
+            streams: "  keep: \"publisher:\"\n  by_signal: \"publisher:\"\n",
+        },
     );
     let pid = run.child.as_ref().unwrap().id();
     assert!(std::process::Command::new("kill").args(["-HUP", &pid.to_string()]).status().unwrap().success());
@@ -176,123 +187,6 @@ async fn sighup_reloads_as_the_route_does() {
     assert_eq!(last["trigger"], "signal", "{last}");
 }
 
-/// A real FFmpeg RTSP reader counting the frames it receives (`-progress`).
-struct Reader {
-    /// Held so that the reader dies with the test (`kill_on_drop`).
-    _child: Child,
-    seen: Arc<Mutex<Seen>>,
-}
-
-#[derive(Default)]
-struct Seen {
-    /// Progress reports in which the frame count or the media time moved.
-    frames: u64,
-    count: u64,
-    media_us: i64,
-    /// The first progress lines, for a failure message.
-    raw: String,
-    last_advance: Option<Instant>,
-    longest_stall: Duration,
-    /// What FFmpeg said on its error output (a reader that never gets a frame says why).
-    said: String,
-}
-
-impl Reader {
-    fn start(tools: &Tools, url: &str) -> Self {
-        let mut child = Command::new(&tools.ffmpeg)
-            .args(["-hide_banner", "-loglevel", "warning", "-nostats", "-rtsp_transport", "tcp", "-i", url])
-            .args(["-map", "0:v:0", "-c", "copy", "-f", "null", "-"])
-            .args(["-progress", "pipe:1", "-stats_period", "0.2"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let out = child.stdout.take().unwrap();
-        let err = child.stderr.take().unwrap();
-        let seen = Arc::new(Mutex::new(Seen::default()));
-        let said = seen.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut seen = said.lock().unwrap();
-                if seen.said.len() < 4096 {
-                    seen.said.push_str(&line);
-                    seen.said.push('\n');
-                }
-            }
-        });
-        let sink = seen.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut seen = sink.lock().unwrap();
-                // The frame counter of a stream copy is not the same on every
-                // FFmpeg release (the CI's Ubuntu 24.04 has 6.1, and a reader
-                // there showed no frame in 60 s): the media time written
-                // (`out_time_us`) is what moves on all of them.
-                if seen.raw.len() < 600 {
-                    seen.raw.push_str(&line);
-                    seen.raw.push(' ');
-                }
-                let moved = if let Some(count) = line.strip_prefix("frame=").and_then(|n| n.trim().parse::<u64>().ok())
-                {
-                    let moved = count > seen.count;
-                    seen.count = seen.count.max(count);
-                    moved
-                } else if let Some(us) = line.strip_prefix("out_time_us=").and_then(|n| n.trim().parse::<i64>().ok()) {
-                    let moved = us > seen.media_us;
-                    seen.media_us = seen.media_us.max(us);
-                    moved
-                } else {
-                    false
-                };
-                if moved {
-                    let now = Instant::now();
-                    if let Some(before) = seen.last_advance {
-                        seen.longest_stall = seen.longest_stall.max(now - before);
-                    }
-                    seen.frames += 1;
-                    seen.last_advance = Some(now);
-                }
-            }
-        });
-        Self { _child: child, seen }
-    }
-
-    fn frames(&self) -> u64 {
-        self.seen.lock().unwrap().frames
-    }
-
-    fn stall(&self) -> Duration {
-        self.seen.lock().unwrap().longest_stall
-    }
-
-    async fn advances(&self, what: &str) {
-        self.advances_within(what, Duration::from_secs(8)).await;
-    }
-
-    /// The first frames of a cold camera wait for the camera's first
-    /// keyframe, and a CI runner takes longer than a developer's machine to
-    /// start FFmpeg twice (the camera's and the reader's): a longer deadline
-    /// there, the short one once everything flows.
-    async fn advances_within(&self, what: &str, within: Duration) {
-        let before = self.frames();
-        let deadline = Instant::now() + within;
-        while self.frames() < before + 10 {
-            if Instant::now() >= deadline {
-                let seen = self.seen.lock().unwrap();
-                panic!(
-                    "{what}: the reader stopped at report {before}; FFmpeg said: {}; its first progress: {}",
-                    seen.said, seen.raw
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-}
-
 #[tokio::test]
 async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
     let Some(tools) = Tools::find() else { return skip("ffmpeg, ffprobe or go2rtc is missing") };
@@ -302,7 +196,7 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
         format!("  cam1: \"{h264}#timeout=10\"\n  cam2: \"{h264}#timeout=10\"\n  cam3: \"{third}#timeout=10\"\n{extra}")
     };
     let baseline = streams("", &h264);
-    let first = Edit { level: "info", user: API_USER, streams: &baseline };
+    let first = Edit { limits: "", level: "info", user: API_USER, streams: &baseline };
     let run = Run::start("reload-readers", Some(&tools.ffmpeg), &first).await;
     let api = run.ports.api();
     let rtsp = |name: &str| format!("rtsp://127.0.0.1:{}/{name}", run.ports.rtsp);
@@ -321,7 +215,7 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
     };
     let step = |level: &'static str, user: &'static str, extra: &str, third: &str| {
         let text = streams(extra, third);
-        let edit = Edit { level, user, streams: &text };
+        let edit = Edit { limits: "", level, user, streams: &text };
         run.write(Some(&tools.ffmpeg), &edit);
     };
     step("debug", API_USER, "", &h264);
@@ -337,7 +231,7 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
     assert_eq!(strings(&report, "applied"), ["streams.cam3"], "{report}");
     wait().await;
     let no_extra = streams("", &h265);
-    run.write(Some(&tools.ffmpeg), &Edit { level: "debug", user: API_USER, streams: &no_extra });
+    run.write(Some(&tools.ffmpeg), &Edit { limits: "", level: "debug", user: API_USER, streams: &no_extra });
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.extra"], "{report}");
     assert!(!stream_names(api, API_USER).await.contains(&"extra".to_owned()));
@@ -368,5 +262,54 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
         assert!(reader.stall() < Duration::from_secs(3), "{name} froze for {:?}", reader.stall());
     }
     drop((one, two));
+    camera.stop().await;
+}
+
+/// F21G2: the limits that apply live are read by what comes next and cut nothing
+/// that runs. Two real FFmpeg readers hold a camera; the consumer limit is
+/// lowered under them (they go on), a third reader is refused, and the limit
+/// raised again admits it.
+#[tokio::test]
+async fn real_readers_are_never_cut_by_a_lowered_limit_and_a_raised_one_admits_the_next() {
+    let Some(tools) = Tools::find() else { return skip("ffmpeg, ffprobe or go2rtc is missing") };
+    let camera = FakeCamera::start(&tools).await;
+    let streams = format!("  cam1: \"{}#timeout=10\"\n", camera.url("h264"));
+    let edit = |limits| Edit { limits, level: "info", user: API_USER, streams: &streams };
+    let run = Run::start("reload-limits", Some(&tools.ffmpeg), &edit("  max_consumers_per_stream: 4\n")).await;
+    let api = run.ports.api();
+    let rtsp = format!("rtsp://127.0.0.1:{}/cam1", run.ports.rtsp);
+    let consumers = || async {
+        let reply = Request::new("GET", "/api/streams").auth(API_USER, API_PASS).send(api).await;
+        reply.json()["cam1"]["consumers"].as_array().map_or(0, Vec::len)
+    };
+    let (one, two) = (Reader::start(&tools, &rtsp), Reader::start(&tools, &rtsp));
+    one.advances_within("reader one", Duration::from_secs(60)).await;
+    two.advances_within("reader two", Duration::from_secs(60)).await;
+    assert_eq!(consumers().await, 2);
+
+    run.write(Some(&tools.ffmpeg), &edit("  max_consumers_per_stream: 1\n"));
+    let report = reload(api, API_USER, "").await;
+    assert_eq!(strings(&report, "applied"), ["api.max_consumers_per_stream"], "{report}");
+    assert!(strings(&report, "pending_restart").is_empty(), "{report}");
+    one.advances("reader one after the limit was lowered").await;
+    two.advances("reader two after the limit was lowered").await;
+    assert_eq!(consumers().await, 2, "a lowered limit cut a reader");
+    let refused = Reader::start(&tools, &rtsp);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(refused.frames(), 0, "a third reader was admitted over the lowered limit");
+    assert_eq!(consumers().await, 2);
+    one.advances("reader one while a newcomer was refused").await;
+
+    run.write(Some(&tools.ffmpeg), &edit("  max_consumers_per_stream: 4\n"));
+    let report = reload(api, API_USER, "").await;
+    assert_eq!(strings(&report, "applied"), ["api.max_consumers_per_stream"], "{report}");
+    let admitted = Reader::start(&tools, &rtsp);
+    admitted.advances_within("a reader after the limit was raised", Duration::from_secs(30)).await;
+    one.advances("reader one").await;
+    two.advances("reader two").await;
+    for (name, reader) in [("one", &one), ("two", &two)] {
+        assert!(reader.stall() < Duration::from_secs(3), "reader {name} froze for {:?}", reader.stall());
+    }
+    drop((one, two, refused, admitted));
     camera.stop().await;
 }
