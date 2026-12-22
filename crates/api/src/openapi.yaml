@@ -1106,6 +1106,23 @@ paths:
         "200": { description: OK, content: { audio/aac: {} } }
         "404": { description: The stream does not exist or has no AAC track (the reason says what it carries) }
 
+  /api/stream.ts:
+    get:
+      tags: [Media]
+      summary: "The stream as one endless MPEG-TS (video/mp2t, chunked): H.264, H.265, AAC and Opus; the tables again before each keyframe and every 100 ms, a clock reference on each picture"
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { $ref: "#/components/parameters/video" }
+        - { $ref: "#/components/parameters/audio" }
+        - { name: duration, in: query, schema: { type: integer } }
+        - { name: filename, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
+      responses:
+        "200": { description: OK, content: { video/mp2t: {} } }
+        "404": { description: The stream does not exist }
+        "500": { description: "The stream has no track the writer takes (codecs not matched, as go2rtc says)" }
+        "503": { description: Too many responses open, in all or from this address }
+
   /api/stream.mjpeg:
     get:
       tags: [Media]

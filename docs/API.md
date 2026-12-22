@@ -669,6 +669,30 @@ for. A stream with no AAC track is `404`, its reason saying what it carries
 AAC config ADTS cannot name (an explicit sampling rate, a program config
 element); `503` past the response bounds, which `stream.mp4` shares.
 
+### `GET /api/stream.ts`
+
+The stream as one endless MPEG-TS over a chunked body (`200 video/mp2t`,
+`Cache-Control: no-store`), for ffplay, VLC, FFmpeg, a set-top box or
+`mpegts.js` in a browser. Nothing is decoded or encoded: each frame is one
+PES of the stream's own H.264, H.265, AAC or Opus. The body is the PAT and
+the PMT, then the cached group of pictures from its keyframe (a first picture
+at once, `start=next` waits for the next keyframe), then the live frames; the
+two tables come again before every keyframe and at least every 100 ms of
+media, and every picture carries the program clock reference, so a reader
+that joins at any byte finds the tables within 100 ms and decodes from the
+next keyframe (go2rtc writes the tables once and no clock reference: a
+reader that joins late has no tables to find, D183). `video=` and `audio=` filter
+as go2rtc's do among H.264, H.265, AAC and Opus (`video=h264` on a camera
+whose H.265 a browser cannot read gives its H.264 transcode, as for
+`stream.mp4`; G.711 and Motion JPEG are not carried by MPEG-TS and are left
+out); with neither, H.264 or H.265 and AAC. `duration=S` ends the response
+after `S` seconds of media, `filename=F` makes it a download, `queue=` and
+`start=` as for any reader. A reader slower than the stream loses frames in
+its queue and resumes at the next keyframe (`dropped` in the listing, one log
+line per 10 s). `500 codecs not matched` when the stream has no track the
+writer takes (go2rtc's words); `503` past the response bounds, which
+`stream.mp4` and `stream.aac` share.
+
 ### `GET /api/stream.y4m`
 
 The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
@@ -1100,7 +1124,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | go2rtc route | Here |
 |---|---|
 | `POST /api/streams?dst=<stream>` (a source played to a camera) | `501` (M6: two-way audio) |
-| `/api/stream.ts`, `.flv`, `.y4m`, `.ascii` | `404` (M6; `stream.ts` and `stream.y4m` are F14's, in progress) |
+| `/api/stream.flv`, `.ascii` | `404` (M6; `stream.ts` is F14 TSOUT2's, `stream.y4m` P7's) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
 | go2rtc's `video-rtc.js`, `video-stream.js`, `webrtc.html`, `hls.html` | not served: oxrtc's own player is `/stream.html` |

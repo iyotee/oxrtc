@@ -10510,3 +10510,28 @@ Proof (real path): `scripts/v3_diff.py` runs MediaMTX 1.21.3 and oxrtc side by s
 an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON types of every answer, and the words of
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
+
+
+## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
+
+go2rtc 1.9.15 (`internal/mpeg/mpeg.go` outputMpegTS, `pkg/mpegts/muxer.go`): `GET /api/stream.ts?src=` answers `video/mp2t`, writes the PAT and the PMT once
+at the start (measured: filled with `0x00` rather than `0xFF`), then one PES a frame with no program clock reference (`muxer.go` has no PCR; its demuxer reads
+and ignores it), H.264, H.265 and AAC only. A reader that joins late, or any decoder at a keyframe whose parameter sets were not repeated, reports
+`non-existing PPS 0 referenced` and `no frame!` (measured on FFmpeg 8.0.1 reading its stream for 5 s). MediaMTX 1.21.3 serves no raw MPEG-TS over HTTP: its
+`.ts` files are the segments of its HLS muxer (`internal/servers/hls/http_server.go`), so there is no row to be measured against.
+
+oxrtc does the same route and more: the frames are the stream's own (nothing re-encoded), Opus is carried too (`audio=opus`), the PAT and the PMT precede every
+keyframe and recur after 100 ms of the video's media (FFmpeg's `pat_pmt_at_frames` cadence, and the 100 ms DVB asks for), and every picture carries the
+clock reference. The cost is 376 bytes per 100 ms (0.7 % at 4 Mb/s); the gain is a reader that finds its tracks at any byte (proven by cutting a
+capture at a byte that is no packet's). The body starts with the cached group of pictures at its keyframe, so the first picture is at once (`start=next` waits
+for the next keyframe, as everywhere); it is a chunked body pulled only as fast as the client reads, under the bounds of `stream.mp4` (`rawout.rs`).
+
+**Interim.** The route is built on the muxer HLS's TS segments use (`oxrtc-mpegts`'s `Writer`), so a stream with B-frames carries decode times equal to its
+presentation times (the field is added by TSDMX4), a source restart is no discontinuity mark, a new track list restarts the continuity counters, and the PMT has
+no version to bump. `StreamMux` (TSDMX3: tables and clock reference on their own cadence, discontinuity, a PMT version) replaces the writer and the
+route's own table cadence (`ts.rs` `Tables`) when it lands; the route's tests stay, since they read the bytes. TSOUT2 stays open in the ROADMAP until then.
+
+Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H.264 and AAC): `ffmpeg -v warning -xerror` reads 5 s of oxrtc's output with no
+message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
+Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
