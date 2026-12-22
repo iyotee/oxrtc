@@ -19,6 +19,13 @@
 //!   redirects with cookies and `Authorization` kept, cross-origin ones
 //!   without them, a body cap, a per-request deadline and a per-client limit
 //!   on requests in flight.
+//! - Besides `GET`/`POST`/`PUT`, `PATCH`, `DELETE`, `OPTIONS` and any other
+//!   [`Method`] ([`Client::request`]); a [`TlsMode`] per client (verified by
+//!   default, [`TlsMode::Insecure`] or a [`TlsMode::Pinned`] digest for the
+//!   WHEP source of F29, where a camera or a media server on the LAN has a
+//!   certificate of its own); a [`RedirectPolicy`] (how many, and
+//!   [`RedirectScope::SameHost`] to stay on the host the operator wrote); the
+//!   address that answered ([`RestResponse::url`]).
 //! - [`jar`]: the cookie jar, bounded, scoped to the host and path RFC 6265
 //!   gives a cookie.
 //! - [`RestError`]: why a request failed, never repeating a header, a body
@@ -44,5 +51,7 @@ pub mod jar;
 mod redirect;
 
 pub use client::{Client, ClientConfig, DEFAULT_BODY_CAP, RequestBuilder, RestResponse};
+pub use connection::TlsMode;
 pub use error::RestError;
-pub use redirect::MAX_REDIRECTS;
+pub use http::{HeaderName, HeaderValue, Method, header};
+pub use redirect::{MAX_REDIRECTS, RedirectPolicy, RedirectScope};

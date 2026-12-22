@@ -20,8 +20,25 @@ use crate::Auth;
 pub const MAX_PROFILE_SECONDS: usize = 60;
 
 /// The keys of the section, for the documentation test.
-pub const PROFILING_KEYS: [&str; 7] =
-    ["enabled", "listen", "token", "username", "password", "max_seconds", "allow_unauthenticated"];
+pub const PROFILING_KEYS: [&str; 9] =
+    ["enabled", "listen", "token", "username", "password", "max_seconds", "allow_unauthenticated", "sampler", "hz"];
+
+/// The sampling rate of `profiling.hz` when it is not set.
+pub const DEFAULT_PROFILE_HZ: usize = 99;
+/// The highest `profiling.hz`.
+pub const MAX_PROFILE_HZ: usize = 1000;
+
+/// `profiling.sampler`: what `profile?seconds=N` records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SamplerKind {
+    /// Busy time per span (the `prof_span!` sites), on every platform.
+    #[default]
+    Spans,
+    /// A signal-based CPU sampler of every thread's stack, so that code with
+    /// no span is seen: Linux and macOS, in a build with the
+    /// `profiling-sampler` feature only (D170).
+    Native,
+}
 
 /// `profiling:`.
 #[derive(Clone, PartialEq, Eq)]
@@ -43,6 +60,11 @@ pub struct ProfilingSection {
     /// `profiling.allow_unauthenticated` (default `false`): the explicit
     /// opt-in to a profiler without a credential.
     pub allow_unauthenticated: bool,
+    /// `profiling.sampler` (default `spans`): `native` is refused at start
+    /// on a build without the sampler and on Windows.
+    pub sampler: SamplerKind,
+    /// `profiling.hz` (1 to 1,000, default 99): the native sampler's rate.
+    pub hz: usize,
 }
 
 impl Default for ProfilingSection {
@@ -55,6 +77,8 @@ impl Default for ProfilingSection {
             password: None,
             max_seconds: MAX_PROFILE_SECONDS,
             allow_unauthenticated: false,
+            sampler: SamplerKind::Spans,
+            hz: DEFAULT_PROFILE_HZ,
         }
     }
 }
@@ -69,13 +93,15 @@ impl std::fmt::Debug for ProfilingSection {
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("max_seconds", &self.max_seconds)
             .field("allow_unauthenticated", &self.allow_unauthenticated)
+            .field("sampler", &self.sampler)
+            .field("hz", &self.hz)
             .finish()
     }
 }
 
 impl ProfilingSection {
-    /// Who may profile: `None` when the section is off. Refuses a half
-    /// credential, and a profiler with no credential at all unless
+    /// Who may profile: `None` when the section is off. Refuses
+    /// `sampler: native` where this build cannot sample, a half credential, and a profiler with no credential at all unless
     /// `allow_unauthenticated` is set (`profiling.enabled` is not enough to
     /// open the server's internals to whoever can reach the port).
     pub fn auth(&self) -> Result<Option<Auth>, ConfigError> {
@@ -92,6 +118,14 @@ impl ProfilingSection {
                 return Err(ConfigError::Invalid("profiling.password is set without profiling.username".into()));
             }
         };
+        if self.sampler == SamplerKind::Native {
+            // Refused at the start, with the reason, on a build that cannot
+            // sample: a profiler that answers 501 to every request is a
+            // configuration the operator did not mean (`--check` says it too).
+            if let Some(reason) = oxrtc_diag::unavailable_reason() {
+                return Err(ConfigError::Invalid(format!("profiling.sampler is native: {reason}")));
+            }
+        }
         if basic.is_none() && self.token.is_none() {
             return if self.allow_unauthenticated {
                 Ok(Some(Auth::Unauthenticated))
@@ -115,6 +149,14 @@ fn flag(value: &Value, path: &str) -> Result<bool, ConfigError> {
     }
 }
 
+fn sampler(value: &Value, path: &str) -> Result<SamplerKind, ConfigError> {
+    match scalar(value, path)?.as_deref().map(str::trim) {
+        None | Some("" | "spans") => Ok(SamplerKind::Spans),
+        Some("native") => Ok(SamplerKind::Native),
+        Some(_) => Err(invalid(path, "spans or native")),
+    }
+}
+
 pub(super) fn key(section: &mut ProfilingSection, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
     match key {
         "enabled" => section.enabled = flag(value, path)?,
@@ -126,6 +168,8 @@ pub(super) fn key(section: &mut ProfilingSection, key: &str, value: &Value, path
             section.max_seconds = bounded(value, path, MAX_PROFILE_SECONDS)?.unwrap_or(MAX_PROFILE_SECONDS)
         }
         "allow_unauthenticated" => section.allow_unauthenticated = flag(value, path)?,
+        "sampler" => section.sampler = sampler(value, path)?,
+        "hz" => section.hz = bounded(value, path, MAX_PROFILE_HZ)?.unwrap_or(DEFAULT_PROFILE_HZ),
         _ => return Ok(false),
     }
     Ok(true)

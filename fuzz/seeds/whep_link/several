@@ -1,0 +1,2 @@
+<stun:a.example>; rel="ice-server", <turns:b.example:5349>; rel="ice-server"; username="u"; credential="p"
+<https://x.example/next>; rel="next"

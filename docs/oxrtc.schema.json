@@ -1712,7 +1712,7 @@
         },
         "slow_request_timeout_seconds": {
           "default": 60,
-          "description": "the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads",
+          "description": "the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`)",
           "maximum": 600,
           "minimum": 5,
           "type": "integer"
@@ -1867,6 +1867,18 @@
       },
       "description": "an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one",
       "properties": {
+        "allow_devices": {
+          "default": false,
+          "description": "whether `GET /api/ffmpeg/devices` lists the machine's cameras and microphones (and an `ffmpeg:` source may open one); off by default: a list of the hardware is not for every credential holder; file only",
+          "type": "boolean"
+        },
+        "allow_files": {
+          "description": "the absolute directories and files an `ffmpeg:` source may read, and `GET /api/ffmpeg/files` lists (media files three levels down, a link only when its target is under the same root); none by default: no file input and a `403` from that route; file only",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "bin": {
           "default": "ffmpeg",
           "description": "the FFmpeg program; without it `$OXRTC_FFMPEG`, else `ffmpeg` from the `PATH`",
@@ -2230,6 +2242,13 @@
           "description": "whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404`",
           "type": "boolean"
         },
+        "hz": {
+          "default": 99,
+          "description": "the native sampler's rate in samples per second of CPU time; `spans` ignores it",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "listen": {
           "description": "empty: the routes are on the API's own listener under `/debug/pprof`",
           "type": [
@@ -2251,6 +2270,14 @@
             "string",
             "number",
             "boolean"
+          ]
+        },
+        "sampler": {
+          "default": "spans",
+          "description": "what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason)",
+          "enum": [
+            "spans",
+            "native"
           ]
         },
         "token": {
@@ -2841,6 +2868,13 @@
           },
           "type": "object"
         },
+        "handshake_timeout_ms": {
+          "default": 10000,
+          "description": "how long ICE and DTLS of a publisher's session may take after its offer is answered (MediaMTX's `webrtcHandshakeTimeout`), then the publication is given back",
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "ice_servers": {
           "description": "STUN and TURN servers for viewers outside the LAN: a reflexive candidate per `stun:` server, a relayed one per `turn:` server, allocated at start and kept",
           "items": {
@@ -2892,6 +2926,18 @@
           "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
           "type": "string"
         },
+        "max_publishers": {
+          "default": 16,
+          "description": "WHIP publishers at once, counted apart from the viewers' `max_sessions` so that a flood of publishers cannot take a viewer's place; one more offer is answered `503`, naming this key",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_publishers_per_ip": {
+          "default": 8,
+          "description": "publishers one caller address holds at once",
+          "minimum": 1,
+          "type": "integer"
+        },
         "max_pull_sessions": {
           "default": 16,
           "description": "WebRTC sessions this server opens as a client at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff",
@@ -2914,6 +2960,13 @@
           "default": 400,
           "description": "sound further behind its stream's clock than this is not sent to a viewer (what a stalled camera delivers at once when it comes back, which a browser would buffer and hold the picture for); `0` sends all of it",
           "maximum": 60000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "publish_max_mbps": {
+          "default": 60,
+          "description": "megabits a second one publisher may send, `0` for no limit; what is beyond it is dropped and counted, and a publisher that stays over it for 5 s is cut",
+          "maximum": 100000,
           "minimum": 0,
           "type": "integer"
         },
@@ -2964,6 +3017,13 @@
           "description": "the most a viewer's picture is held, by the `playout-delay` header extension, while its source's keyframes come more than 300 ms late (the owner's XM cameras: 0.4 to 0.9 s every 6.4 s), so that the browser's picture rides over the stall instead of freezing; a hold is as long as the latest keyframes were late, never past this; `0` never holds one; a source whose keyframes come on time is never held and carries no extension (D70, W8)",
           "maximum": 500,
           "minimum": 0,
+          "type": "integer"
+        },
+        "track_gather_timeout_ms": {
+          "default": 3000,
+          "description": "how long a publisher's track list waits for its other lines once the first is ready; a camera's picture needs its first keyframe, so this is longer than MediaMTX's 2 s",
+          "maximum": 600000,
+          "minimum": 1,
           "type": "integer"
         }
       },
