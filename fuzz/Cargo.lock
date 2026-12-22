@@ -1928,6 +1928,7 @@ dependencies = [
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
+ "bytes",
  "oxrtc-core",
  "thiserror 2.0.21",
  "tokio",
@@ -1943,8 +1944,6 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-net",
- "proptest",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

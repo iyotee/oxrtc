@@ -167,6 +167,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/frame.jpeg", Need::Checks(GET_OR_PATCH), "src may name a source: Streams on `name` too"),
     row(GET, "/api/stream.mjpeg", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.aac", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/stream.ts", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.y4m", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.m3u8", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
     row(GET, "/api/stream.mpd", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),

@@ -15,7 +15,7 @@ pub(crate) struct Entry {
 }
 
 /// A long-form section: its header, `body`, its CRC.
-fn section(table_id: u8, extension: u16, body: &[u8]) -> Vec<u8> {
+fn section(table_id: u8, extension: u16, version: u8, body: &[u8]) -> Vec<u8> {
     // From after the length field to the end of the CRC.
     let length = 5 + body.len() + 4;
     let mut out = Vec::with_capacity(3 + length);
@@ -24,8 +24,8 @@ fn section(table_id: u8, extension: u16, body: &[u8]) -> Vec<u8> {
     out.push(0xB0 | ((length >> 8) & 0x0F) as u8);
     out.push((length & 0xFF) as u8);
     out.extend_from_slice(&extension.to_be_bytes());
-    // Two reserved bits, version 0, current_next_indicator.
-    out.push(0xC1);
+    // Two reserved bits, the version, current_next_indicator.
+    out.push(0xC1 | ((version & 0x1F) << 1));
     out.push(0); // section_number
     out.push(0); // last_section_number
     out.extend_from_slice(body);
@@ -43,13 +43,19 @@ pub(crate) fn pat(pmt_pid: u16) -> Vec<u8> {
     let mut body = PROGRAM.to_be_bytes().to_vec();
     body.extend_from_slice(&pid_field(0xE0, pmt_pid));
     // transport_stream_id 1.
-    section(0x00, 1, &body)
+    section(0x00, 1, 0, &body)
 }
 
 /// The program map table of program 1. A stream's descriptors must stay
 /// under 1 KiB (the writer's are a few bytes), and the whole section under
 /// one packet's payload.
 pub(crate) fn pmt(pcr_pid: u16, entries: &[Entry]) -> Vec<u8> {
+    pmt_version(pcr_pid, entries, 0)
+}
+
+/// [`pmt`] at `version` (5 bits): a reader that sees it change reads the
+/// table again, as a source that restarted needs.
+pub(crate) fn pmt_version(pcr_pid: u16, entries: &[Entry], version: u8) -> Vec<u8> {
     let mut body = pid_field(0xE0, pcr_pid).to_vec();
     body.extend_from_slice(&[0xF0, 0x00]); // no program descriptor
     for entry in entries {
@@ -59,7 +65,7 @@ pub(crate) fn pmt(pcr_pid: u16, entries: &[Entry]) -> Vec<u8> {
         body.extend_from_slice(&[0xF0 | ((length >> 8) & 0x03) as u8, (length & 0xFF) as u8]);
         body.extend_from_slice(entry.descriptors.get(..length).unwrap_or_default());
     }
-    section(0x02, PROGRAM, &body)
+    section(0x02, PROGRAM, version, &body)
 }
 
 #[cfg(test)]

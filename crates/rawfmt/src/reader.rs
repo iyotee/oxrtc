@@ -84,9 +84,18 @@ pub trait RawReader: Send {
         0
     }
 
-    /// How the frames are placed in time.
+    /// How the frames are placed in time. Asked again at every frame: a reader
+    /// that learns the stream's pace from the stream may change its answer.
     fn dating(&self) -> Dating {
         Dating::Arrival
+    }
+
+    /// Whether the stream's own pace is known well enough to hold the frames
+    /// to it, so that a finite file served over TCP or HTTP plays at its own
+    /// speed (the pump paces with [`DEFAULT_LEAD`](crate::DEFAULT_LEAD) when its spec asks
+    /// for no pacing itself). Asked at every frame.
+    fn paced(&self) -> bool {
+        false
     }
 }
 
