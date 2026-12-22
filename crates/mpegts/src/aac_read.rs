@@ -88,6 +88,10 @@ impl Adts {
     }
 
     fn emit(&mut self, payload: Bytes, out: &mut Vec<Out>, tally: &mut SourceCounters) {
+        if payload.is_empty() {
+            tally.bad_audio_frames += 1;
+            return;
+        }
         let Some((pts, offset)) = self.line.next(self.frame_length) else {
             tally.untimed += 1;
             return;
@@ -229,6 +233,10 @@ impl Latm {
             self.line.start(pts);
         }
         for frame in parsed.frames {
+            if frame.is_empty() {
+                tally.bad_audio_frames += 1;
+                continue;
+            }
             match self.line.next(length) {
                 Some((pts, offset)) if self.announced.is_some() => out.push(Out::Unit(Unit {
                     pts,

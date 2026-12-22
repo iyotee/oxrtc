@@ -10293,6 +10293,51 @@ is logged once, where MediaMTX logs a reconnect each time. Sizes (`h264 1280x720
 does not depend on it; a size `CodecParams` carries (VP8, VP9) is shown. Proof: `channel_gap_cutover_tests.rs`, `channel_gap_model_tests.rs` (10,000
 sequences, fails when the keyframe rule is removed), `tests/gap_cutover.rs`, `timeline_tests.rs`.
 
+## D172 - A listening RTP source locks each track to its first sender, puts packets back in order inside a bounded window and sheds past a ceiling (F14 RAWNET2, 2026-12-22)
+
+`rtp://` and `udp+rtp://` (`crates/rawnet`) listen: an encoder pushes RTP at a
+port. MediaMTX 1.21.3's `udp+rtp://` source (`internal/staticsources/rtp/source.go`,
+read, not copied) takes the SDP from `rtpSDP`, tells the media apart by payload
+type on one port, validates nothing but that a packet parses, numbers losses
+with its receiver and **accepts any sender and any SSRC**: its first packet
+makes the path ready, and every later packet of a known payload type goes into
+the stream. go2rtc 1.9.15 has no RTP source of its own (`ffmpeg:rtp://` needs an
+SDP file that no scheme supplies).
+
+What oxrtc does, and why it is the same or better:
+
+- **The same**: the SDP (here a `#sdp=` fragment, since a stream is one string),
+  one port for every media told apart by payload type, losses counted and said
+  in the log at most every 10 s, the first packet starts the stream.
+- **Better, the sender is locked.** A track keeps the SSRC (and the address) of
+  the first packet of the run; another SSRC on that payload type is dropped and
+  counted until the first has been silent for 2 s, when it takes over and the
+  source starts the run again (an encoder restart is taken, a stranger while
+  the encoder talks is not). `?source=` filters by address in the socket layer
+  (RAWNET1). The real-path test floods 500 packets of another SSRC at a stream
+  FFmpeg is feeding: none enters, the reader's pictures go on.
+- **Better, packets are put back in order.** A reorder window of 32 packets or
+  100 ms, bounded per track, with duplicates and late packets told apart and
+  counted (`GET /api/streams` shows `reordered`, `duplicate`, `late`,
+  `dropped`). Through a seeded relay that drops 2 %, swaps 4 % and duplicates
+  2 % of FFmpeg's datagrams, the stream goes on and the counts agree with what
+  the relay did (`crates/rawnet/tests/ffmpeg_rtp.rs`).
+- **Better, a ceiling.** `#max_pps=` (50000 a second a socket) sheds the excess
+  and counts it, so a flood costs a counter, not the host's CPU.
+- **Better, the FFmpeg layout**: `#audio_port=` reads the sound FFmpeg writes to
+  its own port, which one port per path cannot.
+- **Bounds**: an SDP of 8 KiB, 8 media sections, 32 payload types a section, an
+  `fmtp` of 1 KiB; sockets counted with `sources.max_listeners`.
+- **One RTP path**: the depacketizers are `oxrtc-depacketize`'s, the interarrival
+  jitter is the RTSP client's (moved to the same crate), the codec table is a
+  row-per-encoding table with the ratchet every crate answers.
+
+Not measured, and said: on this PC MediaMTX 1.21.3 with `udp+rtp://127.0.0.1:P`
+and an `rtpSDP` did not become ready in 4 s of FFmpeg's push (its path answered
+404 to DESCRIBE, its log said only "connecting"); the cause was not found, so
+no figure of MediaMTX is given for the reordering or the first picture, and
+the claim above about its sender handling is from its source, not from a run.
+
 ## D171 - The H.264 slate: the camera's profile, level and size, written parameter sets, Intra16x16 background, lossless text and skipped pictures (F24 G2, 2026-12-22)
 
 `crates/slate/src/h264/` makes an H.264 slate with no encoder: a picture of the slate's text coded by hand, and a P picture
@@ -10385,3 +10430,43 @@ came 84-95 ms after the connection (by their policies, not re-run against this c
 path with FFmpeg decoding every picture with `-xerror` and no error line; a camera that never answers is asked again at
 the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
 frame code and `duplicates` (see the ROADMAP's WP2a).
+
+## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
+
+`TsSource` (`crates/mpegts/src/source.rs`) is the `Demuxer` of D75 with one reader
+per elementary stream: bytes in any pieces give `SourceEvent::{Tracks, TrackChanged,
+Frame, Discontinuity, Skipped, Unreadable, Refused, Failed}`. What the two
+references do (go2rtc 1.9.15 read in `pkg/h264/h264.go`, `pkg/mpegts`; MediaMTX
+1.21.3 in `internal/protocols/mpegts/to_stream.go`, which hands the access unit the
+demuxer library gives it) and what oxrtc does:
+
+| | go2rtc | MediaMTX | oxrtc |
+|---|---|---|---|
+| a PES is | one access unit | one access unit | any number of units; an access unit is what H.264 7.4.1.2.3 and H.265 7.4.2.4.4 say (a delimiter, a parameter set or an SEI after a picture, a first slice of another picture, compared by `frame_num`, `pps_id`, `idr_pic_id` and the picture order count fields), so a PES with two pictures gives two frames and one picture over two PES gives one |
+| keyframe | an IDR (`IsKeyframe`, `h264.go:27`) | the downstream H.264 format's random access, which is the IDR (mediacommon's `IsRandomAccess`; not in the cloned sources, not measured here) | an IDR (H.264) or an IRAP (H.265, types 16 to 21); a picture that starts after a recovery point SEI is told apart (`recovery_point`) and is not one |
+| a first picture | the first access unit | the first access unit | the first keyframe with its parameter sets; what comes before is counted, not given |
+| parameter sets | as the stream has them | as the stream has them | in band ahead of every keyframe (the depacketizer's `EachKeyFrame`), access unit delimiters and filler dropped |
+| a loss | not examined | not examined | the PES is dropped, the picture the lost PES would have gone on with is given, and the track waits for its next keyframe |
+| a clock that wraps (26.5 h) or jumps | not examined | not examined | one continuous axis: 33 bits unwrapped against the last time of any stream, a step over 10 s (or an announced discontinuity that is not where a continuous clock would be) closed up 3000 ticks after the last |
+| tracks | probes up to 5 MiB or 5 s, later streams lost (the plan's reading, `demuxer.go`) | when the demuxer library says | when every stream of the program gave a first frame, or `probe_ms` (1000) of the stream's own time went by, or `probe_bytes` (5 MiB) are held; a stream that shows itself later is added to the end and the tracks said again |
+| AAC in LATM (`0x11`) | no case for it in `pkg/mpegts/demuxer.go` | read (`to_stream.go`, `MPEG4AudioLATM`) | read through `oxrtc_codec::latm` (one parser, fuzzed there) |
+| G.711 in `0x90`/`0x91` (Tapo) | read (`demuxer.go:396`) | not in the cloned sources | read, dated by sample count |
+
+**Why a keyframe stays an IDR.** An x264 stream with `intra-refresh=1` writes one IDR and then
+a recovery point every wave; FFmpeg 8's `ffprobe` marks both as `K`. Both references
+wait for an IDR, so a viewer joining such a camera waits for the first one. oxrtc gives the same
+`keyframe` flag as them (the core's contract of a point to cut a segment or answer a PLI)
+and says the recovery points too, so a consumer that can start there has what it needs; none uses it yet
+(ROADMAP, TSDMX2).
+
+**Not decided here, measured later.** An unbounded video PES is complete when its last
+transport packet is padded with stuffing, which would give a frame one frame sooner than waiting for
+the next PES start (both references wait). It is not done: the demuxer would need to say where a PES
+ends, and nothing here measured the gain on a camera.
+
+**Why this is the same or better.** Every NAL unit, AAC frame, Opus packet size, time and
+keyframe flag of FFmpeg 8.0.1's H.264 (B-frames, delimiters, intra refresh), H.265, AAC (ADTS and LATM) and Opus
+streams equals what `ffmpeg -c copy` writes and `ffprobe -show_packets` shows, read whole, byte by byte and in
+pieces (`tests/source_ffmpeg.rs`). What no reference does is told apart on streams made by hand (`source_tests.rs`):
+several pictures in a PES, a picture over two, a clock past the wrap, a lost packet. Not measured here: go2rtc's and
+MediaMTX's own behaviour on those streams (only their sources were read).

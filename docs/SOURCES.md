@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `publisher`, `rtsp`, `rtsps`, `rtspx`, `stream`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
+`https`, `publisher`, `rtp`, `rtsp`, `rtsps`, `rtspx`, `stream`, `udp+rtp`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -26,6 +26,7 @@ media path of each scheme is proven by the tests the table names.
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
 | `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
+| `rtp://`, `udp+rtp://` | a source that **listens**: an encoder (FFmpeg `-f rtp`, GStreamer, an IPTV head-end) pushes RTP over UDP or multicast at a port of this server (F14 RAWNET2, D172); MediaMTX's `udp+rtp://` with its `rtpSDP`, see [below](#rtp-and-udprtp---an-encoder-pushes-rtp) | `crates/rawnet/tests/ffmpeg_rtp.rs`, `crates/rawnet/src/receiver_tests.rs` |
 | `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar and the driver are built, the signalling of each dialect is not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
 | `hass:`, `hass://` | a Home Assistant camera by its live API (WebSocket, `wss://` verified, the Supervisor's proxy; the stream modes come with HASAPI3 to 5), see [below](#the-live-api-hasapi1-and-2-the-connection-tls-the-supervisor-the-token-the-stream-modes-come-with-hasapi3-to-5) | `crates/hass/tests/connect.rs`, `driver.rs` |
 
@@ -253,6 +254,63 @@ streams:
   gate_jpeg: "ffmpeg:gate_src#video=mjpeg#width=640"
   shed: "ffmpeg:rtsp://user:pass@192.168.1.104/stream1#video=copy#audio=aac#input=low_delay#timeout=10"
   attic: "ffmpeg:http://192.168.1.53/mjpg/video.mjpg#video=h264"
+```
+
+## `rtp://` and `udp+rtp://` - an encoder pushes RTP
+
+The source **listens**: the URL names the local address and port, an encoder
+sends RTP to it (`ffmpeg -re -i ... -f rtp rtp://host:5004`). Nothing is dialled
+out, so the socket is bound when the stream's first reader asks, and released
+`api.idle_grace_ms` after the last one leaves. The socket layer is the one of
+`sources:` ([CONFIGURATION.md](CONFIGURATION.md)): `sources.udp_read_buffer_kib`
+is the receive buffer, `sources.max_listeners` bounds every listening socket
+together. `0.0.0.0` listens on every interface (said in the log); a multicast
+group (`rtp://239.1.2.3:5004`) is joined.
+
+An RTP stream does not say what it carries, so the source is told:
+`#sdp=<base64url of the SDP>` (what `ffmpeg -sdp_file` writes: the
+`sprop-parameter-sets` of H.264 and the `config=` of AAC come from it), or the
+shorthands `#video=h264` and `#audio=opus`. One port carries every media,
+told apart by payload type (MediaMTX's way); FFmpeg writes one output per
+stream, so `#audio_port=` moves the sound to a port of its own. The media are
+the first video and the first audio the description lists that oxrtc carries
+(H.264, H.265, Motion JPEG; Opus, G.711, AAC, L16); RTP that carries MPEG-TS
+comes with RAWNET4.
+
+| Option | Default | What it does |
+|---|---|---|
+| `?source=<ip>` | none | only this sender's datagrams are taken (the others are counted); with a group it is a source-specific join. An SDP's `source-filter` is the default |
+| `?interface=<name or ip or all>` | the route's | the interface a group is joined on |
+| `#sdp=<base64url>` | | the SDP of the media, 8 KiB and 8 media sections at most |
+| `#video=h264[/pt]`, `h265`, `mjpeg` | | a video track without an SDP: payload type 96 (26 for `mjpeg`) unless `/pt` says; `#video_fmtp=` is the SDP's `fmtp` text |
+| `#audio=opus[/pt]`, `pcma`, `pcmu`, `aac`, `l16` | | a sound track: Opus 97, A-law 8, mu-law 0, the others 97; `#audio_rate=`, `#audio_channels=` and `#audio_fmtp=` complete it (AAC needs `#audio_fmtp=` with its `config=`) |
+| `#audio_port=N` | the URL's | a second socket for the sound |
+| `#buffer=KiB` | `sources.udp_read_buffer_kib` | the receive buffer of this source's sockets |
+| `#max_pps=N` | 50000 | datagrams a second a socket takes before it sheds the rest (counted) |
+| `#timeout=N` | the server's | the silence, in seconds, after which the source is started again |
+| `#media=video` or `audio` | both | keeps one kind |
+
+The receiver puts packets that arrive out of order back in order inside a
+window of 32 packets or 100 ms, counts what never comes (a warning in the log
+at most every 10 s, `lost` in `GET /api/streams`), and shows what it did with
+the rest: `reordered`, `duplicate`, `late`, and `dropped` (not RTP, a payload
+type nobody asked for, another sender, over the ceiling). **A track is locked to
+the first sender (its SSRC) of the run**: another SSRC on the same payload
+type is ignored until the first has been silent for 2 s, when it takes over and
+the source starts the run again. MediaMTX 1.21.3 does not lock: anyone who can
+send to the port can put pictures in the stream (D172 in
+[DECISIONS.md](DECISIONS.md)). `?source=` is the protection where the network
+is not trusted; an attacker who can spoof the sender's address can still send,
+UDP has no better.
+
+```yaml
+streams:
+  # FFmpeg: ffmpeg -re -i cam.mp4 -c copy -f rtp "rtp://127.0.0.1:5004"
+  encoder: "rtp://127.0.0.1:5004#video=h264#audio=opus#audio_port=5006"
+  # A multicast group from one head-end
+  iptv: "udp+rtp://239.1.2.3:5004?source=10.0.0.5&interface=all#video=h265#audio=pcma"
+  # With the SDP FFmpeg wrote: base64url of the file
+  described: "rtp://0.0.0.0:5004?source=10.0.0.5#sdp=dj0wDQptPXZpZGVvIDUwMDQgUlRQL0FWUCA5Ng0KYT1ydHBtYXA6OTYgSDI2NC85MDAwMA0K"
 ```
 
 ## Changing a stream's sources
