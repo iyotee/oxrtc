@@ -73,8 +73,9 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_registry_is_empty_until_a_lane_adds_a_file() {
-    assert!(own::REGISTRY.is_empty());
+fn the_registry_holds_the_web_video_codecs_and_claims_nothing_else() {
+    let held: Vec<Codec> = own::REGISTRY.iter().flat_map(|entry| entry.codecs.iter().copied()).collect();
+    assert_eq!(held, [Codec::Vp8, Codec::Vp9, Codec::Av1]);
     assert!(own::for_spec(&spec("x-joiner")).is_none());
     assert!(TrackDepacketizer::new(spec("x-joiner"), Codec::Klv, 1000).is_err());
 }
