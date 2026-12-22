@@ -11,6 +11,7 @@
 
 mod aac;
 mod annex_b;
+mod g711;
 mod h264;
 mod h265;
 mod opus;
@@ -82,6 +83,12 @@ pub fn carries(codec: Codec) -> Carry {
     Carry::from_tables(codec, &carried, UNSUPPORTED)
 }
 
+/// Whether the streaming writer ([`crate::StreamMux`]) carries `codec`: what
+/// [`carries`] says, and G.711.
+pub fn carries_stream(codec: Codec) -> Carry {
+    if g711::CODECS.contains(&codec) { Carry::Yes } else { carries(codec) }
+}
+
 /// How a track's frames are written.
 #[derive(Debug, Clone)]
 pub(crate) struct Es(Arc<dyn Elementary>);
@@ -105,6 +112,14 @@ impl Es {
                 Err(TsError::Unsupported(why))
             }
         }
+    }
+
+    /// [`Es::of`], and G.711 too: what the streaming writer carries.
+    pub(crate) fn of_stream(track: &TrackInfo) -> Result<Self, TsError> {
+        if g711::CODECS.contains(&track.codec) && track.kind == oxrtc_core::MediaKind::Audio {
+            return g711::build(track);
+        }
+        Self::of(track)
     }
 
     /// The stream type of the program map table, and the stream's descriptors.
