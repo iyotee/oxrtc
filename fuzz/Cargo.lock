@@ -1777,6 +1777,7 @@ dependencies = [
  "oxrtc-onvif",
  "oxrtc-onvif-client",
  "oxrtc-rawfmt",
+ "oxrtc-rawnet",
  "oxrtc-recstore",
  "oxrtc-rest",
  "oxrtc-rtmp",
@@ -1934,6 +1935,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-rawnet"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "oxrtc-core",
+ "oxrtc-depacketize",
+ "oxrtc-net",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-recstore"
 version = "0.3.0"
 dependencies = [
@@ -2049,6 +2066,7 @@ dependencies = [
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "crc",
  "getrandom 0.3.4",
@@ -2056,12 +2074,15 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-rest",
+ "percent-encoding",
  "serde_json",
  "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

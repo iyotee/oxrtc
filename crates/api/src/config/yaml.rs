@@ -108,6 +108,25 @@ fn pull_timeout(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
     }
 }
 
+/// The most `webrtc.publish_max_mbps` takes: 100 Gbit/s, far past any link.
+const MAX_PUBLISH_MBPS: u32 = 100_000;
+
+/// `webrtc.publish_max_mbps`: whole megabits a second, 0 for no limit.
+fn publish_mbps(value: &Value) -> Result<Option<u32>, ConfigError> {
+    let expected =
+        || invalid("webrtc.publish_max_mbps", &format!("a whole number of megabits from 0 to {MAX_PUBLISH_MBPS}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= MAX_PUBLISH_MBPS)
+            .map(Some)
+            .ok_or_else(expected),
+        _ => Err(expected()),
+    }
+}
+
 /// The longest `webrtc.max_sound_late_ms` takes: a minute.
 const MAX_SOUND_LATE_MS: u64 = 60_000;
 
@@ -256,6 +275,14 @@ impl Walker {
                         _ => return Err(invalid(&path, "true or false")),
                     }
                 }
+                // MediaMTX's control API under /v3 (F21C3): on unless turned off.
+                "v3" => {
+                    api.v3 = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
                 // The RTSPtoWeb routes (HASSHM1).
                 "rtsp_to_web" => {
                     api.rtsp_to_web.enabled = match value {
@@ -362,6 +389,17 @@ impl Walker {
                 }
                 "pull_tracks_timeout_ms" => {
                     webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
+                }
+                "max_publishers" => webrtc.max_publishers = count(value, "webrtc.max_publishers")?,
+                "max_publishers_per_ip" => {
+                    webrtc.max_publishers_per_ip = count(value, "webrtc.max_publishers_per_ip")?;
+                }
+                "publish_max_mbps" => webrtc.publish_max_mbps = publish_mbps(value)?,
+                "track_gather_timeout_ms" => {
+                    webrtc.track_gather_timeout_ms = pull_timeout(value, "webrtc.track_gather_timeout_ms")?;
+                }
+                "handshake_timeout_ms" => {
+                    webrtc.handshake_timeout_ms = pull_timeout(value, "webrtc.handshake_timeout_ms")?;
                 }
                 "lip_sync" => {
                     webrtc.lip_sync = match value {

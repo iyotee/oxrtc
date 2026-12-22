@@ -11,6 +11,11 @@ repository = "https://github.com/iyotee/oxrtc"
 oxrtc-core.workspace = true
 # `turns:` (R43): the TLS handshake with a TURN server, the helper the camera clients share.
 oxrtc-net.workspace = true
+# WHEP as a client (F29 WH2): the bounded HTTP client with its PATCH, DELETE, pin and redirect policy.
+oxrtc-rest.workspace = true
+url = "2.5"
+base64 = "0.22"
+percent-encoding = "2"
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 bytes = "1.12"

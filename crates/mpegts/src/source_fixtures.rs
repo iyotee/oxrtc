@@ -1,6 +1,7 @@
 //! Elementary streams made by hand for the tests of [`crate::TsSource`]: an H.264
 //! stream whose headers the slice reader really reads (a parameter set pair, IDR
 //! and P slices that differ by `frame_num`), and a transport stream around them.
+#![allow(dead_code)]
 
 use crate::testgen::{Gen, bytes, pat, pes, pmt};
 
@@ -22,6 +23,14 @@ impl Bits {
         let v = value + 1;
         let len = 32 - v.leading_zeros();
         self.put(0, len - 1).put(v, len)
+    }
+
+    /// The bits and zeros to the byte (a syntax that ends its own way).
+    pub(crate) fn align(&mut self) -> Vec<u8> {
+        while !self.bits.len().is_multiple_of(8) {
+            self.bits.push(false);
+        }
+        self.bits.chunks(8).map(|c| c.iter().fold(0u8, |a, b| (a << 1) | u8::from(*b))).collect()
     }
 
     /// The bits, a stop bit and zeros to the byte.

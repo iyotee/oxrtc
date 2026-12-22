@@ -76,7 +76,7 @@ impl Hub {
             return Err(HubError::TooManySources);
         }
         let name = format!("{}#{key}", base.name());
-        let ctx = FactoryCtx { hub: self.me(), stream: name.clone() };
+        let ctx = FactoryCtx::new(self.me(), name.clone());
         let mut built = Vec::with_capacity(sources.len());
         for (index, raw) in sources.iter().enumerate() {
             let spec = SourceSpec::parse(raw).map_err(|error| HubError::Spec { index, error })?;

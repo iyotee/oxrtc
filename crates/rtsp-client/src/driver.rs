@@ -22,12 +22,12 @@ use tracing::{debug, warn};
 
 use crate::auto::First;
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
-use crate::jitter::Jitter;
 use crate::options::{ClientTransport, Transport as Carry};
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
 use crate::transport::{AutoPolicy, HEALTHY_AFTER, Wire};
+use oxrtc_depacketize::Jitter;
 
 /// Largest RTSP response (head and body) read from a camera. A DESCRIBE
 /// answer is a few KiB; anything this large is not a camera talking.

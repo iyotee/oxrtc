@@ -19,7 +19,7 @@ const DISCONTINUITY_SECS: f64 = 5.0;
 
 /// One stream's running figure.
 #[derive(Debug, Default)]
-pub(crate) struct Jitter {
+pub struct Jitter {
     /// When and at which timestamp the previous packet came.
     last: Option<(Instant, i64)>,
     /// `J` of the RFC, in seconds.
@@ -29,7 +29,7 @@ pub(crate) struct Jitter {
 impl Jitter {
     /// A packet of the stream: `timestamp` is retina's extended RTP timestamp
     /// in `clock_rate` units, `arrival` when it was read.
-    pub(crate) fn packet(&mut self, arrival: Instant, timestamp: i64, clock_rate: NonZeroU32) {
+    pub fn packet(&mut self, arrival: Instant, timestamp: i64, clock_rate: NonZeroU32) {
         let Some((last_arrival, last_timestamp)) = self.last.replace((arrival, timestamp)) else { return };
         let arrived = arrival.saturating_duration_since(last_arrival).as_secs_f64();
         let sent = (timestamp.saturating_sub(last_timestamp)) as f64 / f64::from(clock_rate.get());
@@ -41,12 +41,12 @@ impl Jitter {
     }
 
     /// The figure so far, in microseconds; zero until the second packet.
-    pub(crate) fn micros(&self) -> u64 {
+    pub fn micros(&self) -> u64 {
         (self.seconds * 1_000_000.0).round() as u64
     }
 
     /// Whether two packets have come, so that a figure exists.
-    pub(crate) fn measured(&self) -> bool {
+    pub fn measured(&self) -> bool {
         self.seconds > 0.0
     }
 }

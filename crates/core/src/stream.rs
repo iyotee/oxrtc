@@ -302,6 +302,18 @@ impl Stream {
         }
     }
 
+    /// Asks the sources that are running for a keyframe, for a consumer whose
+    /// picture broke or started late and whose cached group of pictures cannot
+    /// be replayed ([`crate::keyframe_request`]); how many sources took it.
+    pub fn request_keyframe(&self) -> usize {
+        let sources = self.sources();
+        let slots = sources.iter().filter_map(|source| match source {
+            Source::Slot(slot) => Some(slot),
+            _ => None,
+        });
+        slots.map(|slot| slot.channel.keyframe_signal.request()).count()
+    }
+
     /// How late the keyframes of its sources' pictures came, the latest of
     /// them; zero for a source that is not running.
     pub(crate) fn keyframe_lateness(&self) -> std::time::Duration {
