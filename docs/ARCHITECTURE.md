@@ -224,7 +224,12 @@ one table between oxrtc's codecs and str0m's: payload chooser, offer reader, ans
 `crates/ffmpeg/src/native/table.rs` (the native sound transcode). Each crate exports `carries(Codec) -> oxrtc_core::Carry`
 (`crates/core/src/carry.rs`) built from a carried table and an unsupported table with a reason; one test per crate runs
 `assert_every_codec_listed` over `Codec::ALL`, so a codec added to the vocabulary fails every crate that has not listed it,
-by name. `docs/CODECS.md` (CDC3) is held to those functions.
+by name. `docs/CODECS.md` (CDC3, D190) is held to those functions by `apps/oxrtc/tests/docs_codecs.rs`: the same trait of answers
+per column, plus three more that the matrix needed (`oxrtc_mpegts::reads` for what `TsSource` turns into tracks,
+`oxrtc_rtsp_server::accepts_publish` and `oxrtc_webrtc::peer_accepts` for what a publisher or a peer may send), and
+`crates/api/src/outputs.rs` (`serves(Output, Codec)`), where the lists `stream.mp4`, MSE, HLS and `stream.ts` ask a stream for
+are kept once (they were written in the route and ended up different). `crates/api/src/ffname.rs` is the name `/api/streams`
+gives a track (`codec_name`: FFmpeg's, as go2rtc's JSON writes it).
 
 `crates/slate` (`oxrtc-slate`, F24 G1, D135) is a helper crate for always-available streams, on the
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since
@@ -288,7 +293,7 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
 
 - **Gap filler** (`gap.rs`, F24A1): the contract of a slate for a stream whose source is away, and nothing
   else - no I/O, no codec knowledge beyond `TrackInfo`. `GapMaker` (`supports(codec)`, `open(&GapRequest)`)
-  is what the application hands the hub, once, with `Hub::set_gap_maker` (as `set_h264_transcode`: the
+  is what the application hands the hub, once, with `Hub::set_gap_maker` (`apps/oxrtc/src/gap.rs`, F24P2: the H.264 slate and the silences as one run; `Hub::set_gap_resolver` is the section's answer for a stream nobody `set_gap`-ed, and `keep_holds` reads the `hold` streams as `preload:` does) (as `set_h264_transcode`: the
   core knows no encoder); it opens a `GapRun` (`tracks`, `poll(elapsed, out)`, `next_due`, `update`) that
   produces `GapFrame`s in each track's own clock. `GapConfig` is one stream's `always_available` section
   (defaults: 500 ms after, 2000 ms connect, 1000 ms minimum slate, 1280x720, `#202020` on `#e0e0e0`, 64
@@ -1403,7 +1408,7 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 `paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
 `Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
 the parser, the closest-key suggestion, the defaults and the documentation test
-(`apps/oxrtc/tests/docs_paths.rs`) all read it. `paths_value.rs` reads a value
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `apps/oxrtc/src/paths.rs` (PF2, D196) is where `streams:` and `paths:` meet: `plan(config)` gives the streams to create, the names to hold from the start and the notes of what is read and not served yet; `App::start`, `check::check_config` (so `--validate-conf` and a reload candidate) and `add_streams` all use it, and it builds every source template with a sample name. `paths_value.rs` reads a value
 of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
 with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
 word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,
@@ -1972,6 +1977,8 @@ handle).
 | File | What it holds |
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
+| `admit.rs` | which candidates of the peer are dialled (D188): the class of each against the signalling host's, port 0, unspecified, multicast, names and the cloud metadata address refused, 64 a session, the SDP filtered before str0m reads it |
+| `hosts_tests.rs` | tests of the local side: the loopback rule, `pull_ips`, `pull_interfaces`, `pull_networks` (the socket's family), `pull_udp_ports` and its exhausted-range refusal (D188) |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
 | `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
@@ -2241,7 +2248,9 @@ a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the
 | `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
 | `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
 | `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token source), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances; the ban-safe policy (a token refused three times for an address is not sent again until it changes) |
-| `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
+| `seam`, `index`, `resolve` | `StaticSources` (a name in, `Resolution` out: `Found` with its redacted `SourceSpec`, `NotFound` with near names, `Ambiguous`, `NeedsLive`, `Unsupported`, `Unavailable`); `HassIndex` (the last good reading of the three files behind a swap, a stat of them before any reading, one task per index every `hass.refresh_s` that ends with it, a missing or half-written file keeps the reading and warns once; `hass.entities` first); the key tables of `resolve::Table` (five rungs, exact then folded, 16384 keys) and `carried`/`with_options` (the options of a `hass:` source carried to the address) (HASIMP2, D184) |
+| `static_run` | The decision of a run (files, live API or refusal) and the address run as a child source through `FactoryCtx::child` at each connection, its `detail` shown as the source's |
+| `driver` | `HassFactory` (the `hass` scheme, no I/O at build; `with_files` puts Home Assistant's files behind it) and `HassDriver` (the files first, then lease, resolve, capabilities; the live path ends `Unsupported` until the stream modes land) |
 | `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503, a TLS certificate, the Supervisor's `/core/websocket` path and a close with code 1001; never in a server build |
 
 The API crate holds the file's text (`config/hass.rs`, sixteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token file (first check), the Supervisor's token from `SUPERVISOR_TOKEN` and the CA
@@ -2651,6 +2660,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  A client that publishes by name (F13P2, D182) takes `recorder_named.rs`:
+  `ANNOUNCE` is judged by the core's `Ingest` (`RtspServerConfig::ingest`, built
+  by `apps/oxrtc/src/ingest.rs` from `rtsp.publish*`), `auth_publish.rs` is the
+  gate's publisher side (whose credential a request needs: `Scope`; the Digest
+  or Basic check against `Authorizer::secret`), the stream is claimed at
+  `RECORD` and its lease's end is watched beside the socket
+  (`PublishLease::closed_owned`); the medias the server does not carry are
+  tracks with no depacketizer (`recorder.rs` `Track`): set up, never read.
   `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
   sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
   `table.rs` tells a session by the address of its connection and its

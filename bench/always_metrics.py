@@ -22,6 +22,13 @@ seconds); across an outage: `packets_across` (arrived between the stop and the r
 between two packets from the last one before the stop to the first one after the return) and `ended` (no packet ever
 came after the return: the reader's connection was ended by the server, and it did not reconnect).
 
+A viewer that comes and goes (AA02: `cycles`, a camera that never starts) has one attempt per arrival: `arrivals` says,
+for each, the answer's status, the time to the first picture (`first_picture_ms`, None when none came within 30 s or
+the offer was refused) and what that picture was (`kind`: a slate when the server made one, never the camera's here).
+A run with such viewers has `first_picture_ms` and `first_picture_max_ms` (means and worst over every arrival that got
+a picture) and `no_picture` (the arrivals that got none: go2rtc answers 404 at once, oxrtc without a slate 404 after
+its wait). A run of `always.camera: never` streams also says what they cost (`cost`: per stream and per picture).
+
 Everything here is a pure function of the run's records (tests/test_always_metrics.py), so that a figure is tested on
 recorded fixtures, never trusted from a live run alone.
 """
@@ -97,14 +104,16 @@ def outage(frames: Sequence, down_ms: float, up_ms: float, run_end_ms: float | N
     }
 
 
-def viewer(record: dict, events: Sequence[dict], run_end_ms: float | None = None) -> dict:
-    """The figures of one probe viewer record: `outages` (one dict each, in the faults' order), the errors and resets."""
+def viewer(record: dict, events: Sequence[dict], run_end_ms: float | None = None, arrived: bool = False) -> dict:
+    """The figures of one probe viewer record: `outages` (one dict each, in the faults' order), the errors and resets;
+    with `arrived` (a camera that never starts), its `arrivals` too."""
     frames = record.get("frames") or []
     camera = int((record.get("label") or "cam0").split("-")[0][3:] or 0)
     outages = [outage(frames, e["down_wall_ms"], e["up_wall_ms"], run_end_ms) for e in events
                if "up_wall_ms" in e and camera in (e.get("cameras") or [camera])]
     return {
         "outages": outages,
+        "arrivals": arrivals(record) if arrived else [],
         "decoder_errors": len(record.get("videoErrors") or []),
         "connection_resets": len(record.get("resets") or []),
     }
@@ -134,6 +143,47 @@ def reader(arrivals: Sequence[float], events: Sequence[dict], attempts: int = 1)
     }
 
 
+def arrivals(record: dict) -> list[dict]:
+    """One cycling viewer's arrivals: `{status, first_picture_ms, kind}` for every attempt that is not a reconnection."""
+    frames = record.get("frames") or []
+    out = []
+    for attempt in record.get("attempts") or []:
+        if attempt.get("reconnect"):
+            continue
+        ms = attempt.get("firstFrameMs")
+        kind = None
+        if ms is not None:
+            post = attempt.get("postAt") or 0.0
+            first = _first(frames, lambda f: f[0] >= post)
+            kind = kind_of(first) if first is not None else None
+        out.append({"status": attempt.get("status"), "first_picture_ms": ms, "kind": kind})
+    return out
+
+
+def cost(summary: dict, viewers: Sequence[dict], readers: Sequence[dict], streams: int, duration_s: float) -> dict:
+    """What the streams of a run cost the server tree, per stream and per picture delivered.
+
+    `summary` is the sampler's (sample.py: `cpu_pct_core_mean`, `rss_mb_mean`, `handles_max`, `threads_max`); `viewers`
+    are the probe's raw viewer records (their presented frames), `readers` the RTSP readers' results (`packets`)."""
+    pictures = sum(len(v.get("frames") or []) for v in viewers) + sum(int(r.get("count") or 0) for r in readers)
+    cpu = summary.get("cpu_pct_core_mean")
+    n = max(1, streams)
+
+    def per(value):
+        return None if value is None else value / n
+
+    return {
+        "streams": streams,
+        "pictures": pictures,
+        "cpu_pct_core_per_stream": per(cpu),
+        "rss_mb_per_stream": per(summary.get("rss_mb_mean")),
+        "handles_per_stream": per(summary.get("handles_max")),
+        "threads_per_stream": per(summary.get("threads_max")),
+        # milliseconds of one core spent per picture delivered (None with no reader: a held stream delivers nothing)
+        "cpu_ms_per_picture": (cpu / 100.0 * duration_s * 1000.0 / pictures) if cpu is not None and pictures else None,
+    }
+
+
 def _values(groups: Sequence[dict], key: str) -> list[float]:
     return [o[key] for g in groups for o in g.get("outages") or [] if o.get(key) is not None]
 
@@ -144,9 +194,14 @@ def run_figures(viewers: Sequence[dict], readers: Sequence[dict]) -> dict:
     def mean(values):
         return sum(values) / len(values) if values else None
 
+    firsts = [a["first_picture_ms"] for v in viewers for a in v.get("arrivals") or [] if a.get("first_picture_ms") is not None]
+    asked = [a for v in viewers for a in v.get("arrivals") or []]
     freeze = _values(viewers, "freeze_max_ms")
     gap = _values(readers, "gap_max_ms")
     return {
+        "first_picture_ms": mean(firsts),
+        "first_picture_max_ms": max(firsts) if firsts else None,
+        "no_picture": (len(asked) - len(firsts)) if asked else None,
         "slate_first_ms": mean(_values(viewers, "slate_first_ms")),
         "back_ms": mean(_values(viewers, "back_ms")),
         "slate_pictures": mean(_values(viewers, "slate_pictures")),

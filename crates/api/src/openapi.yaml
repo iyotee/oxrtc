@@ -78,12 +78,22 @@ components:
     video:
       name: video
       in: query
-      description: Video codecs, go2rtc's notation (empty for any, all, h264, h265, mjpeg).
+      description: >-
+        Video codecs, go2rtc's notation: empty for any, all, or a list of
+        h264, h265 (hevc), mjpeg, vp8, vp9, av1, mpeg4 (mp4v-es) and mpeg2video
+        or mpeg1video (mpv). A name is accepted for every codec oxrtc names;
+        what each route and source carries today is docs/CODECS.md, one table
+        held to the code.
       schema: { type: string }
     audio:
       name: audio
       in: query
-      description: Audio codecs, go2rtc's notation (empty for any, all, aac, opus, pcma, pcmu, pcm).
+      description: >-
+        Audio codecs, go2rtc's notation: empty for any, all, or a list of aac,
+        opus, pcma (alaw), pcmu (ulaw, mulaw), pcm (l16), l8, l24, g722, g726,
+        mp3 (mpa, mp2), ac3, eac3 and flac. A name is accepted for every codec
+        oxrtc names; what each route and source carries today is
+        docs/CODECS.md, one table held to the code.
       schema: { type: string }
     start:
       name: start

@@ -130,6 +130,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ice_candidate_line"
+path = "fuzz_targets/ice_candidate_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pull_datagrams"
 path = "fuzz_targets/pull_datagrams.rs"
 test = false

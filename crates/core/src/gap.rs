@@ -295,6 +295,12 @@ pub trait GapMaker: Send + Sync + 'static {
     fn open(&self, request: &GapRequest) -> Result<Box<dyn GapRun>, GapError>;
 }
 
+/// What gives a stream its slate configuration when none was set for its name
+/// ([`crate::Hub::set_gap_resolver`]): the application's selectors (`*`, a
+/// pattern), asked when a slot looks, so a stream made after the start is
+/// covered too.
+pub type GapResolver = Arc<dyn Fn(&str) -> Option<Arc<GapConfig>> + Send + Sync>;
+
 /// The maker that makes nothing: what a binary without generators hands the
 /// hub, and what the tests of the contract use.
 #[derive(Debug, Clone, Copy, Default)]

@@ -70,5 +70,6 @@ pub async fn pulled(name: &str) -> Pulled {
 pub fn loopback_config() -> PeerConfig {
     let mut config = PeerConfig::default();
     config.address_filters.allow_loopback = true;
+    config.signalling_ip = Some(std::net::Ipv4Addr::LOCALHOST.into());
     config
 }
