@@ -12,6 +12,10 @@ use crate::ws::mse;
 mod control_harness;
 pub use control_harness::control_query;
 
+#[path = "fuzzing_v3.rs"]
+mod v3_harness;
+pub use v3_harness::v3_path;
+
 #[path = "fuzzing_profile.rs"]
 mod profile_harness;
 pub use profile_harness::pprof_query;
@@ -58,7 +62,11 @@ pub fn ws_message(data: &[u8]) -> Result<(), String> {
     let Ok(incoming) = message::parse(text) else { return Ok(()) };
     let sent: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("parsed but not JSON: {e}"))?;
     match incoming {
-        Incoming::Offer { sdp, dialect } => {
+        Incoming::Offer { sdp, dialect, ice_servers } => {
+            let carried = sent.get("value").and_then(|v| v.get("ice_servers")).is_some_and(|s| !s.is_null());
+            if ice_servers && (dialect == Dialect::Sdp || !carried) {
+                return Err("ice_servers reported where the message carried none".into());
+            }
             let given = match dialect {
                 Dialect::Sdp => sent.get("value").and_then(serde_json::Value::as_str),
                 Dialect::Object => sent.get("value").and_then(|v| v.get("sdp")).and_then(serde_json::Value::as_str),

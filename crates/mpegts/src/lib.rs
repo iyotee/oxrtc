@@ -7,7 +7,8 @@
 //! transport packets. It is the base of HLS with MPEG-TS segments (M5, F6)
 //! and of `stream.ts` (F14). A [`Demuxer`] is the other direction: bytes in
 //! any pieces in, programs, streams and PES out, for every MPEG-TS input
-//! (SRT, HLS as a source, UDP, TCP, HTTP, files). Neither does I/O.
+//! (SRT, HLS as a source, UDP, TCP, HTTP, files), and a [`TsSource`] is the demuxer with a
+//! reader per elementary stream: the core's tracks and frames out of any bytes. None does I/O.
 //!
 //! | Track | Stream type | Elementary stream |
 //! |---|---|---|

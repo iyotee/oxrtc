@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod backends;
+pub mod backends_publish;
 pub mod check;
 pub mod cli;
 pub mod cli_auth;

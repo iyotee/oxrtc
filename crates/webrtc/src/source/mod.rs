@@ -19,9 +19,14 @@ mod detail;
 pub mod dialect;
 pub mod driver;
 pub mod ice;
+pub mod link;
 pub mod spec;
 #[cfg(test)]
 pub(crate) mod testing;
+pub mod whep;
+#[cfg(test)]
+mod whep_fake;
+pub mod whep_wire;
 
 use std::sync::Arc;
 
@@ -33,6 +38,7 @@ pub use dialect::{
 };
 pub use driver::PullDriver;
 pub use spec::{Admission, COMMON_FRAGMENTS, PullOptions, Trickle};
+pub use whep::Whep;
 
 /// The schemes of a pulled source.
 pub const SCHEMES: [&str; 3] = ["webrtc", "whep", "wheps"];
