@@ -234,6 +234,7 @@ Every row, lost ones included, is in [BENCHMARKS.md](docs/BENCHMARKS.md) and
 | [OUTPUTS.md](docs/OUTPUTS.md) | every way to read a stream, with examples |
 | [API.md](docs/API.md) | every HTTP route; the same in OpenAPI at `/api/openapi.yaml` |
 | [BROWSERS.md](docs/BROWSERS.md) | which codec each browser gets through each output |
+| [CODECS.md](docs/CODECS.md) | every codec against every way in and out, in oxrtc, go2rtc and MediaMTX; held to the code by a test |
 | [PROFILING.md](docs/PROFILING.md) | where the CPU and the memory go: the span profile, the native sampler, the heap profile, and each system's own tools |
 | [SECURITY.md](docs/SECURITY.md) | what is open by default and what to set before exposing it |
 | [COMPATIBILITY.md](docs/COMPATIBILITY.md) | the wire against go2rtc, measured |

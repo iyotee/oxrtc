@@ -262,15 +262,19 @@ fn options_out_of_their_range_are_refused() {
 }
 
 #[test]
-fn g711_is_carried_by_the_stream_writer_only() {
+fn g711_is_carried_when_asked_and_by_the_stream_writer_only() {
     let alaw = TrackInfo::audio(Codec::Pcma, 8000, 1);
     let ulaw = TrackInfo::audio(Codec::Pcmu, 8000, 1);
+    let asked = MuxOptions { g711: true, ..MuxOptions::default() };
     assert!(crate::Writer::new(std::slice::from_ref(&alaw)).is_err());
-    assert!(StreamMux::supports(&alaw) && StreamMux::supports(&ulaw));
-    assert!(!StreamMux::supports(&TrackInfo::audio(Codec::Pcma, 16_000, 1)));
-    assert!(!StreamMux::supports(&TrackInfo::audio(Codec::L16, 8000, 1)));
-    assert!(crate::carries_stream(Codec::Pcmu).is_yes() && !crate::carries(Codec::Pcmu).is_yes());
-    let mut mux = StreamMux::new(&[h264(), alaw, ulaw], MuxOptions::default()).unwrap();
+    // Not by default, and the refusal says what was measured.
+    let refused = StreamMux::new(std::slice::from_ref(&alaw), MuxOptions::default()).unwrap_err();
+    assert!(refused.to_string().contains("FFmpeg 8.0.1 reads"), "{refused}");
+    assert!(!StreamMux::supports(&alaw, &MuxOptions::default()));
+    assert!(StreamMux::supports(&alaw, &asked) && StreamMux::supports(&ulaw, &asked));
+    assert!(!StreamMux::supports(&TrackInfo::audio(Codec::Pcma, 16_000, 1), &asked));
+    assert!(!StreamMux::supports(&TrackInfo::audio(Codec::L16, 8000, 1), &asked));
+    let mut mux = StreamMux::new(&[h264(), alaw, ulaw], asked).unwrap();
     let mut out = video(&mut mux, 0, true).to_vec();
     out.extend_from_slice(&mux.push(1, &Frame::new(1, 0, true, Bytes::from_static(&[0xD5; 160]))).unwrap());
     out.extend_from_slice(&mux.push(2, &Frame::new(2, 160, true, Bytes::from_static(&[0xFF; 160]))).unwrap());
@@ -290,4 +294,32 @@ fn the_tables_on_demand_leave_the_cadence_as_it_was() {
     assert_eq!(read(&tables).unwrap().tables, 2);
     assert_eq!(mux.counters().tables, 2);
     assert_eq!(mux.pids(), [FIRST_PID]);
+}
+
+#[test]
+fn a_reader_that_joins_at_any_packet_has_the_tables_within_100_ms_and_a_keyframe_after() {
+    let mut mux = StreamMux::new(&[h264(), aac()], MuxOptions::default()).unwrap();
+    let out = run(&mut mux, 4, true);
+    let r = read(&out).unwrap();
+    let packets = out.len() / PACKET_SIZE;
+    // The stream's time at packet `p`: the clock reference of the packet at or before it (the
+    // first one for the packets ahead of it), so a bound that is 40 ms too wide at worst.
+    let at = |p: usize| {
+        let mark = r.pcrs.iter().rev().find(|m| m.packet <= p).or(r.pcrs.first());
+        mark.map_or(0, |m| m.pcr)
+    };
+    let tables: Vec<usize> = r.table_marks.iter().filter(|t| t.pid == 0).map(|t| t.packet).collect();
+    let keys: Vec<usize> = {
+        // The packet each keyframe's PES starts at: the packet after its tables' two.
+        let first_of = |pid: u16| r.pcrs.iter().filter(move |m| m.pid == pid && m.payload).map(|m| m.packet);
+        first_of(FIRST_PID).filter(|p| out[p * PACKET_SIZE + 5] & 0x40 != 0).collect()
+    };
+    assert_eq!(keys.len(), 4);
+    let mut worst = 0;
+    for p in 0..packets - 150 {
+        let next = tables.iter().find(|t| **t >= p).expect("tables after every packet but the last 150");
+        worst = worst.max(at(*next) - at(p));
+        assert!(keys.iter().any(|k| *k >= p) || p > keys[3], "a keyframe ahead of {p}");
+    }
+    assert!(worst <= 9000 + 3600, "{worst} ticks until the tables");
 }

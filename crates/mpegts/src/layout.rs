@@ -44,7 +44,7 @@ pub(crate) fn to_90k(ticks: i64, clock: u32) -> Result<u64, TsError> {
 impl Layout {
     /// The program of `tracks`, each taken by `of`: a PID per track from
     /// [`FIRST_PID`], the clock on the first video track, else the first.
-    pub(crate) fn build(tracks: &[TrackInfo], of: fn(&TrackInfo) -> Result<Es, TsError>) -> Result<Self, TsError> {
+    pub(crate) fn build(tracks: &[TrackInfo], of: impl Fn(&TrackInfo) -> Result<Es, TsError>) -> Result<Self, TsError> {
         if tracks.is_empty() || tracks.len() > MAX_TRACKS {
             return Err(TsError::TrackCount { count: tracks.len() });
         }
