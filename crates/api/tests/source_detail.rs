@@ -19,7 +19,9 @@ fn detail() -> SourceDetail {
         packets: 1234,
         lost: 5,
         control_packets: 7,
-        jitter_ms: 0,
+        jitter_us: 7_470,
+        udp: None,
+        fallback: None,
     }
 }
 
@@ -43,7 +45,7 @@ async fn a_connected_source_lists_its_protocol_peer_and_counters() {
     assert_eq!(source["transport"], "tcp");
     assert_eq!(
         (&source["rtp_packets"], &source["rtp_lost"], &source["rtcp_packets"], &source["jitter_ms"]),
-        (&json!(1234), &json!(5), &json!(7), &json!(0))
+        (&json!(1234), &json!(5), &json!(7), &json!(7.47))
     );
     // A source that says nothing has none of these, as go2rtc's other producers.
     let plain = &info["producers"][1];
@@ -62,4 +64,24 @@ async fn an_idle_source_is_its_url_alone() {
     assert_eq!(api.call(Method::PUT, "/api/streams?name=cam&src=fake:cam").await.status, StatusCode::OK);
     let info = api.call(Method::GET, "/api/streams?src=cam").await.json();
     assert_eq!(info["producers"][0], json!({"url": "fake:cam"}));
+}
+
+/// The automatic transport's switch is shown while it lasts (F13C3), and a
+/// source that did not switch has no such key.
+#[tokio::test]
+async fn a_switched_transport_says_why_and_a_plain_one_says_nothing() {
+    let api = Api::new();
+    let switched = SourceDetail { fallback: Some("udp: no packet in 3000 ms".into()), ..detail() };
+    api.factory.add("cam1", Script { detail: Some(switched), ..Script::video(Codec::H264, 1000) });
+    api.factory.add("cam2", Script { detail: Some(detail()), ..Script::video(Codec::H264, 1000) });
+    let put = "/api/streams?name=cam&src=fake:cam1&src=fake:cam2";
+    assert_eq!(api.call(Method::PUT, put).await.status, StatusCode::OK);
+    let stream = api.hub.get("cam").unwrap();
+    let mut viewer = stream.subscribe(&Want::from_query("video").unwrap(), ConsumerTag::new("test")).await.unwrap();
+    for _ in 0..4 {
+        viewer.recv().await.unwrap();
+    }
+    let info = api.call(Method::GET, "/api/streams?src=cam").await.json();
+    assert_eq!(info["sources"][0]["transport_fallback"], "udp: no packet in 3000 ms");
+    assert!(info["sources"][1].get("transport_fallback").is_none(), "{}", info["sources"][1]);
 }

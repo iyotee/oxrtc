@@ -127,7 +127,7 @@ async fn streams_put_get_delete() {
 
     for (uri, reason) in [
         ("/api/streams?name=cam", "src is required"),
-        ("/api/streams?name=bad%20name&src=fake:cam1", "invalid stream name"),
+        ("/api/streams?name=bad%23name&src=fake:cam1", "invalid stream name"),
         ("/api/streams?name=x&src=fake:unknown", "no such fake"),
         ("/api/streams?name=x&src=nonsense", "no valid scheme"),
     ] {
@@ -236,10 +236,10 @@ async fn streams_json_shape() {
     assert_eq!(producers[0]["bytes_recv"], sources_bytes(&info, 0));
     assert_eq!(producers[0]["medias"], json!(["video, recvonly, H265", "audio, recvonly, PCMA/16000"]));
     let receivers = producers[0]["receivers"].as_array().unwrap();
-    assert_eq!(receivers[0]["codec"], json!({"codec_name": "h265", "codec_type": "video", "clock_rate": 90000}));
+    assert_eq!(receivers[0]["codec"], json!({"codec_name": "hevc", "codec_type": "video", "clock_rate": 90000}));
     assert_eq!(
         receivers[1]["codec"],
-        json!({"codec_name": "pcma", "codec_type": "audio", "clock_rate": 16000, "sample_rate": 16000, "channels": 1}),
+        json!({"codec_name": "pcm_alaw", "codec_type": "audio", "clock_rate": 16000, "sample_rate": 16000, "channels": 1}),
         "go2rtc's sample_rate and channels beside oxrtc's clock_rate"
     );
     assert!(receivers[0]["packets"].as_u64().unwrap() > 0);

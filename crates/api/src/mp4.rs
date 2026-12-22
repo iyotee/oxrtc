@@ -39,7 +39,7 @@ use crate::fmp4::{Feed, Step, Wish};
 use crate::rawout::{self, Next, Piece, Producer, RawBody};
 use crate::routes::{Fail, Query, Reply, text};
 use crate::slots::Slots;
-use crate::unread::{Ignored, Route, mp4_not_done, whole};
+use crate::unread::{Ignored, Route, whole};
 
 /// go2rtc's name for these consumers, which `/api/streams` lists.
 pub const CONSUMER_KIND: &str = "mp4";
@@ -87,7 +87,7 @@ pub(crate) fn responses(limits: &Mp4Limits) -> Slots {
 
 /// Every codec the writer takes, in the order every egress shares.
 fn writable() -> Want {
-    Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16])
+    Want::preferred(crate::outputs::MP4_WRITABLE)
 }
 
 /// What a `stream.mp4` query asks for, as go2rtc reads it: `mp4` (its first
@@ -225,11 +225,17 @@ fn failed(name: &str, what: &str, reason: &str) -> Fail {
 /// `GET /api/stream.mp4`.
 pub(crate) async fn stream_mp4(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
-    let asked = rawout::asked(&state, &request, &query, true, CONSUMER_KIND)?;
     let raw = request.uri().query().unwrap_or_default();
+    // Safari plays no progressive MP4: go2rtc sends it to HLS (D69).
+    if let Some(redirect) = crate::mp4_picture::safari_redirect(request.headers(), raw, &query) {
+        return Ok(redirect);
+    }
+    let asked = rawout::asked(&state, &request, &query, true, CONSUMER_KIND)?;
     let wish = stream_wish(raw).map_err(|e| text(StatusCode::BAD_REQUEST, e))?;
     let (until, ignored) = duration(query.first("duration"));
-    let ignored: Vec<Ignored> = ignored.into_iter().chain(mp4_not_done(&query)).collect();
+    // `rotate` and `scale` patch the init segment, as go2rtc does (D69).
+    let (retouch, unread) = crate::mp4_picture::Retouch::of(&query);
+    let ignored: Vec<Ignored> = ignored.into_iter().chain(unread).collect();
     let slot = rawout::slot(&state, asked.remote, "mp4 response")?;
     let name = asked.stream.name().to_owned();
     state.unread.report(Route::StreamMp4, &name, &ignored);
@@ -239,7 +245,7 @@ pub(crate) async fn stream_mp4(State(state): State<ApiState>, request: Request) 
     tracing::debug!(stream = %name, %mime, "api: stream.mp4 started");
     let at = feed.latest();
     let mut body = RawBody::new(Fragments { feed }, &state, &asked, "stream.mp4", slot, until);
-    body.head(init);
+    body.head(retouch.apply(init));
     // The first fragment is at zero, before any `duration`.
     body.piece(Piece { bytes: first, at });
     Ok(body.response(&mime, asked.filename))

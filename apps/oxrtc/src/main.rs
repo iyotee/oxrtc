@@ -6,11 +6,12 @@
 //! asked for it.
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use oxrtc::cli::{self, CliError, Command};
+use oxrtc::cli_auth;
 use oxrtc::daemon::{self, Daemon};
 use oxrtc::logging;
 use oxrtc::{VERSION, supervisor};
@@ -32,9 +33,15 @@ fn main() -> ExitCode {
             println!("{}", cli::USAGE);
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Check(path)) => return check(&path),
+        Ok(Command::Schema) => {
+            print!("{}", oxrtc_api::config::schema::schema_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Validate { layers, strict }) => return validate(layers, strict),
+        Ok(Command::Print { layers, strict }) => return print_config(layers, strict),
         Ok(Command::Service(command)) => return service(command),
-        Ok(Command::Run { layers, daemon }) => match with_default(layers) {
+        Ok(Command::Auth(command)) => return auth(command),
+        Ok(Command::Run { layers, daemon, strict }) => match with_default(layers).map(|l| with_strict(l, strict)) {
             Ok(layers) if daemon => match daemon::detach(&args) {
                 Daemon::Here => layers,
                 Daemon::Started(pid) => {
@@ -77,6 +84,7 @@ fn main() -> ExitCode {
             stop_signal().await;
             on_signal.cancel();
         });
+        reopen_logs_on_signal(logs.reopener());
         ExitCode::from(supervisor::serve(&layers, &logs, stop, || {}).await)
     });
     // Nothing left to wait for once the servers are down; with the 4 s task
@@ -90,28 +98,92 @@ fn usage_error(error: &CliError) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// The pieces the command line named, or else the default file of the
-/// working directory (`oxrtc.yaml`, then `go2rtc.yaml`).
+/// The pieces the command line named, or else the default configuration
+/// (`OXRTC_CONFIG`, then `oxrtc.yaml` in the working directory, beside the
+/// executable and in the system's places, then `go2rtc.yaml`; see
+/// `cli::default_layers`).
 fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
     if !layers.is_empty() {
         return Ok(layers);
     }
-    cli::default_layer(Path::new(".")).map(|layer| vec![layer]).ok_or(CliError::NoConfig)
+    let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let system: Vec<PathBuf> =
+        if cfg!(unix) { cli::SYSTEM_FILES.iter().map(PathBuf::from).collect() } else { Vec::new() };
+    cli::default_layers(std::env::var_os(cli::CONFIG_ENV).as_deref(), Path::new("."), exe_dir.as_deref(), &system)
 }
 
-/// `--check`: what a start would say of the file, without starting.
-fn check(path: &Path) -> ExitCode {
-    match oxrtc::check::check_file(path) {
+/// `--strict` is `app.strict=true`, the last source: it beats a file that
+/// says `false`, and a reload keeps it (the engine reads the same sources).
+fn with_strict(mut layers: Vec<Layer>, strict: bool) -> Vec<Layer> {
+    if strict {
+        layers.push(Layer::Set { path: vec!["app".into(), "strict".into()], value: "true".into() });
+    }
+    layers
+}
+
+/// `--validate-conf`: what a start would say of the sources, without starting,
+/// in MediaMTX's words (`configuration ... is valid`, `ERR: <error>`).
+fn validate(layers: Vec<Layer>, strict: bool) -> ExitCode {
+    let layers = match with_default(layers) {
+        Ok(layers) => layers,
+        Err(error) => return usage_error(&error),
+    };
+    for (index, source) in oxrtc::check::describe(&layers).iter().enumerate() {
+        println!("configuration source {}: {source}", index + 1);
+    }
+    match oxrtc::check::check_layers(&with_strict(layers, strict)) {
         Ok(warnings) => {
-            println!("configuration file: {}", path.display());
             for warning in warnings {
                 println!("warning: {warning}");
             }
-            println!("configuration file is valid");
+            println!("configuration is valid");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            println!("configuration file: {}", path.display());
+            eprintln!("ERR: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--print-config`: the effective configuration, secrets hidden, each value
+/// followed by its source. The YAML goes to standard output and nothing else
+/// does; the warnings go to standard error.
+fn print_config(layers: Vec<Layer>, strict: bool) -> ExitCode {
+    let layers = match with_default(layers) {
+        Ok(layers) => with_strict(layers, strict),
+        Err(error) => return usage_error(&error),
+    };
+    match oxrtc_api::config::load_layers_tree(&layers) {
+        Ok(loaded) => {
+            for warning in &loaded.warnings {
+                eprintln!("warning: {warning}");
+            }
+            print!("{}", loaded.effective().to_yaml());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ERR: {}", oxrtc_core::spec::redact(&error.to_string()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `oxrtc auth hash`: the password from the terminal (twice, no echo) or from
+/// standard input, the line on standard output, everything else on standard error.
+fn auth(command: cli::AuthCommand) -> ExitCode {
+    use std::io::IsTerminal;
+    let cli::AuthCommand::Hash(args) = command;
+    let stdin = std::io::stdin();
+    let terminal = stdin.is_terminal();
+    let prompt = |text: &str| rpassword::prompt_password(text);
+    let result = cli_auth::read_password(terminal, &mut stdin.lock(), prompt).and_then(|pw| cli_auth::hash(&args, &pw));
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
             eprintln!("oxrtc: {error}");
             ExitCode::FAILURE
         }
@@ -130,6 +202,28 @@ fn service(_: cli::ServiceCommand) -> ExitCode {
     eprintln!("oxrtc: a service is a Windows thing; on Linux run packaging/systemd/oxrtc.service (docs/PACKAGING.md)");
     ExitCode::from(2)
 }
+
+/// `SIGUSR1` reopens the log files: what `logrotate`'s `postrotate` sends
+/// after it renamed one (`SIGHUP` keeps meaning reload). No other system has
+/// the signal; `POST /api/log/reopen` is for them.
+#[cfg(unix)]
+fn reopen_logs_on_signal(reopener: logging::Reopener) {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::user_defined1()) {
+        Ok(mut usr1) => {
+            tokio::spawn(async move {
+                while usr1.recv().await.is_some() {
+                    let files = reopener.reopen();
+                    tracing::info!(sinks = files, "SIGUSR1: reopening the log files");
+                }
+            });
+        }
+        Err(error) => tracing::warn!("cannot listen for SIGUSR1: {error}"),
+    }
+}
+
+#[cfg(not(unix))]
+fn reopen_logs_on_signal(_reopener: logging::Reopener) {}
 
 /// Waits for Ctrl+C, or SIGTERM on Unix (Ctrl+Break, console close and
 /// system shutdown on Windows). If no signal can be listened to, waits

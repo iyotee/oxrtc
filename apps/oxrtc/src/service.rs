@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
+use oxrtc_logsink::file::FileSink;
 use windows_service::service::{
     Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
     ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo,
@@ -28,9 +29,10 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
 use crate::cli::{Account, ServiceCommand};
-use crate::log_file::{DEFAULT_LIMIT, RotatingFile};
 use crate::{logging, supervisor};
 
+/// The service's log file rotates at 10 MiB and keeps one older file.
+const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 const DISPLAY_NAME: &str = "oxrtc media gateway";
 const DESCRIPTION: &str =
     "Serves IP cameras to browsers, recorders and Home Assistant over WebRTC, HLS, MSE, RTSP and MP4.";
@@ -298,8 +300,13 @@ fn serve(run: &Run) {
             if code == 0 { ServiceExitCode::Win32(0) } else { ServiceExitCode::ServiceSpecific(u32::from(code)) };
         report(ServiceState::Stopped, ServiceControlAccept::empty(), exit, Duration::default());
     };
+    // From System32 a relative path of the configuration would name the system's
+    // directory: work beside the configuration, as the operator expects.
+    if let Some(directory) = crate::cli_service::working_directory(&run.config) {
+        let _ = std::env::set_current_dir(directory);
+    }
     let log = log_path(&run.config, run.log.as_deref());
-    let sink = match RotatingFile::open(&log, DEFAULT_LIMIT) {
+    let sink = match FileSink::open(&log, LOG_LIMIT, 1) {
         Ok(file) => file,
         Err(_) => return stopped(1),
     };

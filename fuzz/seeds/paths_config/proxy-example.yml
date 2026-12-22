@@ -1,0 +1,4 @@
+paths:
+  '~^(.+)$':
+    source: rtsp://other:8554/$G1
+    sourceOnDemand: yes

@@ -1,0 +1,30 @@
+[package]
+name = "oxrtc-hls-media"
+description = "The media layer of an HLS source for oxrtc: CMAF/fMP4 init segments, fragments, MPEG-TS, packed audio and decryption in, the core's tracks and frames out. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The init segments the tests parse are written by oxrtc's own writer too.
+oxrtc-mp4.workspace = true
+# The shared FFmpeg locator of the real-path tests (`tools.rs`) runs its binaries
+# with tokio.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs"] }
+tempfile = "3"
+
+[lints]
+workspace = true

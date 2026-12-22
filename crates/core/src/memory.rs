@@ -135,6 +135,17 @@ impl MemoryBudget {
         }
     }
 
+    /// The bytes waiting in the queues that draw from the budget (what the
+    /// rest of what it holds, [`Held`]'s, is not): the memory accounts'
+    /// split of `held` ([`crate::accounts`]).
+    pub fn queued_bytes(&self) -> u64 {
+        let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        queues.iter().filter_map(Weak::upgrade).fold(0u64, |sum, queue| {
+            let (_, bytes) = queue.held();
+            sum.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX))
+        })
+    }
+
     fn readers(&self) -> usize {
         self.readers.load(Ordering::Relaxed)
     }
@@ -172,6 +183,7 @@ impl MemoryBudget {
     /// holds anything drops what it holds and resumes at its next keyframe.
     /// Called with no queue's lock held.
     pub(crate) fn make_room(&self, incoming: usize) {
+        let _profiled = crate::prof_span!("memory_make_room");
         let incoming = u64::try_from(incoming).unwrap_or(u64::MAX);
         let mut skipped = 0u64;
         while self.held.load(Ordering::Relaxed).saturating_add(incoming) > self.total.load(Ordering::Relaxed) {

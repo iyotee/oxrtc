@@ -127,10 +127,10 @@ api:
 srtp:
   listen: ':8443'
 webrtc:
-  filters: {candidates: [x]}
+  filters: {mystery: [x]}
   ice_servers: [{urls: [stun:x], password: leaked-value}]
 log:
-  format: color
+  Verbosity: color
   level: debug
 rtsp:
   default_query: video
@@ -142,7 +142,9 @@ rtsp:
     assert_eq!(cfg.api.origin, oxrtc_api::OriginPolicy::Any);
     assert_eq!(cfg.log.level, "debug");
     let all = warnings.join("\n");
-    for key in ["srtp", "webrtc.filters", "webrtc.ice_servers[0].password", "log.format", "rtsp.default_query"] {
+    for key in
+        ["srtp", "webrtc.filters.mystery", "webrtc.ice_servers[0].password", "log.Verbosity", "rtsp.default_query"]
+    {
         assert!(all.contains(key), "{key} not warned: {all}");
     }
     assert!(!all.contains("api.origin"), "{all}");
@@ -190,6 +192,10 @@ rtsp:
 webrtc:
   max_sessions: 300
   max_sessions_per_ip: 3
+  max_pull_sessions: 4
+  pull_stun_timeout_ms: 1500
+  pull_handshake_timeout_ms: 20000
+  pull_tracks_timeout_ms: 700
 ffmpeg:
   max_processes: 48
   max_memory_mib: 1536
@@ -201,6 +207,12 @@ ffmpeg:
     assert_eq!(cfg.api.max_connections_per_ip, Some(10));
     assert_eq!(cfg.rtsp.max_connections_per_ip, Some(20));
     assert_eq!(cfg.webrtc.max_sessions_per_ip, Some(3));
+    assert_eq!(cfg.webrtc.max_pull_sessions, Some(4));
+    assert_eq!(cfg.webrtc.pull_filters, oxrtc_api::config::WebRtcFilters::default(), "no pull key, no filter");
+    assert_eq!(
+        (cfg.webrtc.pull_stun_timeout_ms, cfg.webrtc.pull_handshake_timeout_ms, cfg.webrtc.pull_tracks_timeout_ms),
+        (Some(1500), Some(20_000), Some(700))
+    );
     // A limit, not a template named max_processes.
     assert_eq!(cfg.ffmpeg.max_processes, Some(48));
     assert_eq!(cfg.ffmpeg.max_memory_mib, Some(1536));
@@ -214,6 +226,11 @@ ffmpeg:
     .unwrap();
     assert_eq!((cfg.api.max_connections_per_ip, cfg.rtsp.max_connections_per_ip), (None, None));
     assert_eq!((cfg.webrtc.max_sessions, cfg.webrtc.max_sessions_per_ip), (None, None));
+    assert_eq!(cfg.webrtc.max_pull_sessions, None);
+    assert_eq!(
+        (cfg.webrtc.pull_stun_timeout_ms, cfg.webrtc.pull_handshake_timeout_ms, cfg.webrtc.pull_tracks_timeout_ms),
+        (None, None, None)
+    );
     assert_eq!((cfg.ffmpeg.max_processes, cfg.ffmpeg.max_memory_mib), (None, None));
     for bad in [
         "api:
@@ -240,6 +257,25 @@ ffmpeg:
     ] {
         let error = config::parse(bad).unwrap_err();
         assert!(matches!(error, ConfigError::Invalid(ref why) if why.contains("at least 1")), "{bad}: {error}");
+    }
+}
+
+/// F29 WH1b: the three phase timeouts of a pulled session are milliseconds
+/// from 1 to ten minutes, and a value outside that names its key and bound.
+#[test]
+fn the_pull_timeouts_are_bounded_and_name_their_key() {
+    for (key, value) in [
+        ("pull_stun_timeout_ms", "0"),
+        ("pull_handshake_timeout_ms", "600001"),
+        ("pull_tracks_timeout_ms", "soon"),
+        ("pull_tracks_timeout_ms", "-3"),
+        ("pull_stun_timeout_ms", "2.5"),
+    ] {
+        let error = config::parse(&format!("webrtc:\n  {key}: {value}\n")).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::Invalid(ref why) if why.contains(&format!("webrtc.{key}")) && why.contains("600000")),
+            "{key}: {value}: {error}"
+        );
     }
 }
 
@@ -502,5 +538,113 @@ fn the_api_permissions_are_read_from_the_file_and_default_to_go2rtcs_stream_chan
     for key in config::PERMISSION_KEYS {
         let error = config::parse(&format!("api:\n  token: t\n  {key}: \"yes\"\n")).unwrap_err();
         assert!(error.to_string().contains(&format!("api.{key}")), "{error}");
+    }
+}
+
+#[test]
+fn a_module_has_a_level_of_its_own_as_in_go2rtc() {
+    let (cfg, warnings) = config::parse("log:\n  level: warn\n  hls: debug\n  rtsp: trace\n  api:\n").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(cfg.log.level, "warn");
+    // An empty entry leaves the module on `log.level`.
+    let modules: Vec<(&str, &str)> = cfg.log.modules.iter().map(|(m, l)| (m.as_str(), l.as_str())).collect();
+    assert_eq!(modules, [("hls", "debug"), ("rtsp", "trace")]);
+    // go2rtc's other keys are not modules: `format` and `time` are read
+    // (F22LG2), `output` since F22LG3; only a name that is no module is said.
+    let (cfg, warnings) =
+        config::parse("log:\n  format: json\n  output: stderr\n  time: UNIXMS\n  Not A Module: 1\n").unwrap();
+    assert!(cfg.log.modules.is_empty());
+    assert_eq!((cfg.log.format.as_str(), cfg.log.time.as_deref()), ("json", Some("UNIXMS")));
+    assert_eq!(cfg.log.output.as_deref(), Some("stderr"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    // An empty `time` is a value (no time at all); an absent one is the format's own.
+    let (cfg, _) = config::parse("log:\n  time: ''\n").unwrap();
+    assert_eq!(cfg.log.time.as_deref(), Some(""));
+    let (cfg, _) = config::parse("log:\n  level: info\n").unwrap();
+    assert_eq!((cfg.log.format.as_str(), cfg.log.time.clone()), ("", None));
+    // The `-c log.hls=trace` layer reaches the same place.
+    let layers = [
+        config::Layer::Inline("api: {token: abc}".into()),
+        config::Layer::Set { path: vec!["log".into(), "hls".into()], value: "trace".into() },
+    ];
+    assert_eq!(config::load_layers(&layers).unwrap().log.modules.get("hls").map(String::as_str), Some("trace"));
+}
+
+#[test]
+fn the_modules_of_a_file_are_bounded() {
+    let many: String = (0..=config::MAX_LOG_MODULES).map(|i| format!("  m{i}: info\n")).collect();
+    let error = config::parse(&format!("log:\n{many}")).unwrap_err().to_string();
+    assert!(error.contains("more than 64 modules"), "{error}");
+    let ok: String = (0..config::MAX_LOG_MODULES).map(|i| format!("  m{i}: info\n")).collect();
+    assert_eq!(config::parse(&format!("log:\n{ok}")).unwrap().0.log.modules.len(), config::MAX_LOG_MODULES);
+    // A name longer than 32 characters is not a module's name.
+    let long = "x".repeat(config::MAX_LOG_MODULE_BYTES + 1);
+    let (cfg, warnings) = config::parse(&format!("log:\n  {long}: info\n")).unwrap();
+    assert!(cfg.log.modules.is_empty() && warnings.len() == 1, "{warnings:?}");
+}
+
+/// `log.output`, `log.destinations`, `log.file*` (F22LG3).
+#[test]
+fn the_log_sinks_are_read_with_their_limits() {
+    let (cfg, warnings) = config::parse(
+        "log:\n  output: 'file:/var/log/o.log'\n  destinations: [stdout, file]\n  file: x.log\n  file_max_mib: 5\n  file_keep: 3\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let log = &cfg.log;
+    assert_eq!(log.output.as_deref(), Some("file:/var/log/o.log"));
+    assert_eq!(log.destinations.as_deref(), Some(&["stdout".to_owned(), "file".to_owned()][..]));
+    assert_eq!((log.file.as_deref(), log.file_max_mib, log.file_keep), (Some("x.log"), 5, 3));
+    // Absent: nothing decided, no rotation, seven kept.
+    let (cfg, _) = config::parse("log:\n  level: info\n").unwrap();
+    let log = &cfg.log;
+    assert_eq!((log.output.clone(), log.destinations.clone(), log.file.clone()), (None, None, None));
+    assert_eq!((log.file_max_mib, log.file_keep), (0, 7));
+    // An empty output is a value (the ring only), and an empty list is no sink.
+    let (cfg, _) = config::parse("log:\n  output: ''\n  destinations: []\n").unwrap();
+    assert_eq!((cfg.log.output.as_deref(), cfg.log.destinations.as_deref()), (Some(""), Some(&[][..])));
+    // `destinations` takes one name as a list of one.
+    let (cfg, _) = config::parse("log:\n  destinations: file\n").unwrap();
+    assert_eq!(cfg.log.destinations.as_deref(), Some(&["file".to_owned()][..]));
+}
+
+#[test]
+fn the_log_file_limits_are_bounded() {
+    for text in ["file_keep: 101", "file_keep: -1", "file_keep: many", "file_max_mib: 4097", "file_max_mib: 1.5"] {
+        assert!(config::parse(&format!("log:\n  {text}\n")).is_err(), "{text}");
+    }
+    let many = (0..17).map(|_| "stdout").collect::<Vec<_>>().join(", ");
+    assert!(config::parse(&format!("log:\n  destinations: [{many}]\n")).is_err());
+    assert!(config::parse("log:\n  file_keep: 100\n  file_max_mib: 4096\n").is_ok());
+}
+
+#[test]
+fn the_pull_filters_are_go2rtcs_vocabulary_under_their_own_keys_and_refused_naming_them() {
+    let (cfg, warnings) = config::parse(
+        "webrtc:\n  pull_interfaces: [eth0]\n  pull_ips: [192.168.1.5]\n  pull_networks: [UDP4]\n  pull_loopback: false\n  pull_udp_ports: [50000, 50100]\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let f = &cfg.webrtc.pull_filters;
+    assert_eq!(f.interfaces, Some(vec!["eth0".to_owned()]));
+    assert_eq!(f.ips, Some(vec!["192.168.1.5".parse().unwrap()]));
+    assert_eq!(
+        (f.networks.clone(), f.loopback, f.udp_ports),
+        (Some(vec!["udp4".to_owned()]), Some(false), Some((50000, 50100)))
+    );
+    assert_eq!(
+        cfg.webrtc.filters,
+        oxrtc_api::config::WebRtcFilters::default(),
+        "the server's filters are another section"
+    );
+    for (key, value) in [
+        ("pull_ips", "[nothing]"),
+        ("pull_networks", "[udp]"),
+        ("pull_loopback", "maybe"),
+        ("pull_udp_ports", "[60000, 50000]"),
+        ("pull_interfaces", "['']"),
+    ] {
+        let error = config::parse(&format!("webrtc:\n  {key}: {value}\n")).unwrap_err().to_string();
+        assert!(error.contains(&format!("webrtc.{key}")), "{key}: {error}");
     }
 }

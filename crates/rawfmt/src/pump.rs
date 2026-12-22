@@ -26,6 +26,9 @@ use crate::sniff::{Sniff, sniff, sniff_at_end};
 
 /// Bytes read at a time.
 pub const READ_BYTES: usize = 64 * 1024;
+/// The farthest a timeout is set: a spec that says `Duration::MAX` means "never"
+/// and must not panic on the clock's overflow (30 days is never for a source).
+const FAR: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How far media may run ahead of the wall clock when pacing.
 pub const DEFAULT_LEAD: Duration = Duration::from_secs(1);
 
@@ -67,6 +70,11 @@ impl Default for PumpSpec {
 pub struct Pump {
     registry: Arc<Registry>,
     counters: Arc<PumpCounters>,
+}
+
+/// `at` plus `by`, never past [`FAR`] and never an overflow.
+fn after(at: Instant, by: Duration) -> Instant {
+    at + by.min(FAR)
 }
 
 fn read_error(error: &std::io::Error) -> SourceError {
@@ -190,8 +198,8 @@ impl Pump {
             }
             let room = READ_BYTES.min(spec.probe_bytes.saturating_sub(head.len())).min(buf.len());
             let deadline = match first_byte {
-                Some(at) => at + spec.probe,
-                None => started + spec.stall,
+                Some(at) => after(at, spec.probe),
+                None => after(started, spec.stall),
             };
             let slot = buf.get_mut(..room).unwrap_or_default();
             let n = tokio::select! {
@@ -234,7 +242,6 @@ struct Session<'a> {
     reader: Box<dyn RawReader>,
     pacing: Option<Duration>,
     stall: Duration,
-    dating: Dating,
     rates: Vec<u32>,
     clock: Clock,
     last_frame: Instant,
@@ -249,7 +256,6 @@ impl<'a> Session<'a> {
         reader: Box<dyn RawReader>,
         spec: &PumpSpec,
     ) -> Self {
-        let dating = reader.dating();
         Self {
             sink,
             counters,
@@ -257,7 +263,6 @@ impl<'a> Session<'a> {
             reader,
             pacing: spec.pacing,
             stall: spec.stall,
-            dating,
             rates: Vec::new(),
             clock: Clock::default(),
             last_frame: Instant::now(),
@@ -267,7 +272,7 @@ impl<'a> Session<'a> {
 
     /// When the source has stalled: its stall timeout after its last frame.
     fn deadline(&self) -> Instant {
-        self.last_frame + self.stall
+        after(self.last_frame, self.stall)
     }
 
     /// Gives the reader bytes and publishes what it makes. `false` when cancelled.
@@ -324,15 +329,17 @@ impl<'a> Session<'a> {
 
     async fn frame(&mut self, mut frame: Frame) -> Result<bool, SourceError> {
         let rate = self.rates.get(usize::from(frame.track)).copied().filter(|r| *r > 0);
+        let dating = self.reader.dating();
+        let pacing = self.pacing.or_else(|| self.reader.paced().then_some(DEFAULT_LEAD));
         if let Some(rate) = rate
-            && (self.pacing.is_some() || self.dating == Dating::Stream)
+            && (pacing.is_some() || dating == Dating::Stream)
         {
             let media_ns = i128::from(frame.pts) * 1_000_000_000 / i128::from(rate);
             let placement = self.clock.place(Instant::now(), media_ns);
             if placement.jumped {
                 self.counters.add_clock_jump();
             }
-            if let Some(lead) = self.pacing
+            if let Some(lead) = pacing
                 && let Some(release) = placement.due.checked_sub(lead)
                 && release > Instant::now()
             {
@@ -344,7 +351,7 @@ impl<'a> Session<'a> {
             // A paced frame may have waited here since the reader made it: it
             // is dated as it leaves, never in the past of its own publication
             // (the core's timeline and WebRTC's sender reports read it).
-            frame.received = match self.dating {
+            frame.received = match dating {
                 Dating::Stream => placement.due.min(Instant::now()),
                 Dating::Arrival => Instant::now(),
             };

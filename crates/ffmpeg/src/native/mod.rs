@@ -14,6 +14,7 @@
 mod plan;
 mod publish;
 mod stream;
+pub(crate) mod table;
 mod wav;
 
 use std::sync::atomic::{AtomicBool, Ordering};

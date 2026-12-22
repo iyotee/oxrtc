@@ -16,7 +16,6 @@ use rtsp::msg::Message;
 use std::fmt::{Debug, Display};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
-use std::ops::Range;
 use std::time::{Instant, SystemTime};
 
 /// Exposed for benchmarks and fuzz tests; not a stable API.
@@ -521,21 +520,43 @@ struct UdpPair {
 }
 
 impl UdpPair {
+    #[cfg(test)]
     fn for_ip(ip_addr: IpAddr) -> Result<Self, std::io::Error> {
-        const MAX_TRIES: usize = 10;
-        const ALLOWED_RTP_RANGE: Range<u16> = 5000..65000; // stolen from ffmpeg's defaults.
-        let mut rng = rand::thread_rng();
-        for i in 0..MAX_TRIES {
-            let rtp_port = rng.gen_range(ALLOWED_RTP_RANGE) & !0b1;
-            debug_assert!(ALLOWED_RTP_RANGE.contains(&rtp_port));
+        Self::in_range(ip_addr, 5000..=64999, None)
+    }
+
+    // oxrtc patch (F13C2): the ports come from a caller's range, tried in a
+    // random rotation so that every pair of the range is tried once at most,
+    // and the receive buffer has the size the caller asks for.
+    fn in_range(
+        ip_addr: IpAddr,
+        range: std::ops::RangeInclusive<u16>,
+        recv_buffer: Option<usize>,
+    ) -> Result<Self, std::io::Error> {
+        // The most pairs tried: a range of thousands is rarely full.
+        const MAX_TRIES: u32 = 256;
+        let (lo, hi) = (*range.start(), *range.end());
+        // The RTP port is even and its successor is RTCP's, both in the range.
+        let first = lo + (lo & 1);
+        if hi < first.saturating_add(1) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("the UDP port range {lo}-{hi} holds no even/odd pair"),
+            ));
+        }
+        let pairs = u32::from((hi - first) / 2) + 1;
+        let start = rand::thread_rng().gen_range(0..pairs);
+        let tries = pairs.min(MAX_TRIES);
+        for i in 0..tries {
+            let rtp_port = first + (((start + i) % pairs) as u16) * 2;
+            debug_assert!(range.contains(&rtp_port) && range.contains(&(rtp_port + 1)));
             let rtp_addr = SocketAddr::new(ip_addr, rtp_port);
             let rtp_socket = match UdpSocket::bind(rtp_addr) {
                 Ok(s) => s,
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    trace!(
-                        "Try {}/{}: unable to bind RTP addr {:?}",
-                        i, MAX_TRIES, rtp_addr
-                    );
+                // A port Windows reserves (the Hyper-V ranges, os error 10013) is
+                // refused as PermissionDenied: another pair is tried, as for one in use.
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => {
+                    trace!("Try {}/{}: unable to bind RTP addr {:?}", i, tries, rtp_addr);
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -543,27 +564,23 @@ impl UdpPair {
             let rtcp_addr = SocketAddr::new(ip_addr, rtp_port + 1);
             let rtcp_socket = match UdpSocket::bind(rtcp_addr) {
                 Ok(s) => s,
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    trace!(
-                        "Try {}/{}: unable to bind RTCP addr {:?}",
-                        i, MAX_TRIES, rtcp_addr
-                    );
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => {
+                    trace!("Try {}/{}: unable to bind RTCP addr {:?}", i, tries, rtcp_addr);
                     continue;
                 }
                 Err(e) => return Err(e),
             };
-            return Ok(Self {
-                rtp_port,
-                rtp_socket,
-                rtcp_socket,
-            });
+            if let Some(bytes) = recv_buffer {
+                // The OS may grant less (net.core.rmem_max on Linux): not an error.
+                for socket in [&rtp_socket, &rtcp_socket] {
+                    let _ = socket2::SockRef::from(socket).set_recv_buffer_size(bytes);
+                }
+            }
+            return Ok(Self { rtp_port, rtp_socket, rtcp_socket });
         }
         Err(std::io::Error::new(
             std::io::ErrorKind::AddrInUse,
-            format!(
-                "Unable to find even/odd pair in {}:{}..{} after {} tries",
-                ip_addr, ALLOWED_RTP_RANGE.start, ALLOWED_RTP_RANGE.end, MAX_TRIES
-            ),
+            format!("no free even/odd UDP port pair in {lo}-{hi} on {ip_addr} after {tries} tries"),
         ))
     }
 }

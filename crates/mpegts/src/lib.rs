@@ -5,8 +5,10 @@
 //! program's tables ([`Writer::tables`]: a PAT naming one program and its
 //! PMT, one packet each) and, for each frame, its PES packet cut into
 //! transport packets. It is the base of HLS with MPEG-TS segments (M5, F6)
-//! and of `stream.ts` (F14, which adds the reader's public side and the
-//! sources); it does no I/O.
+//! and of `stream.ts` (F14). A [`Demuxer`] is the other direction: bytes in
+//! any pieces in, programs, streams and PES out, for every MPEG-TS input
+//! (SRT, HLS as a source, UDP, TCP, HTTP, files), and a [`TsSource`] is the demuxer with a
+//! reader per elementary stream: the core's tracks and frames out of any bytes. None does I/O.
 //!
 //! | Track | Stream type | Elementary stream |
 //! |---|---|---|
@@ -27,27 +29,48 @@
 //! cannot carry is refused with a [`TsError`], never truncated.
 #![forbid(unsafe_code)]
 
+mod aac_read;
 mod assemble;
+mod audio_read;
+mod clock;
 mod continuity;
 mod crc;
 mod demux;
 mod error;
 mod es;
+mod es_read;
 mod events;
+mod h264_au;
+mod h264_slice;
+mod h265_au;
+mod h26x_au;
 mod header;
+mod layout;
+mod mux;
+mod mux_types;
 mod packet;
 mod pes;
 mod program;
 mod psi;
+mod reads;
 mod section;
 mod sink;
+mod source;
+mod source_types;
 mod writer;
 
 pub use continuity::rewound;
 pub use demux::Demuxer;
 pub use error::TsError;
+pub use es::carries;
+pub use es_read::unsupported_codec;
 pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
+pub use mux::StreamMux;
+pub use mux_types::{Chunks, DATAGRAM, MuxCounters, MuxOptions, chunks};
 pub use program::{ProgramInfo, StreamInfo, StreamKind};
+pub use reads::reads;
+pub use source::TsSource;
+pub use source_types::{NO_SUPPORTED_CODEC, SourceCounters, SourceEvent, SourceLimits};
 pub use writer::{Writer, supported};
 
 /// A transport packet's size.
@@ -73,9 +96,10 @@ pub const CLOCK: u32 = 90_000;
 /// is the decode time without it, so it never runs ahead of a frame's decode.
 pub const TIME_OFFSET: u64 = 63_000;
 
-/// The independent reader of the tests and the fuzz targets: packets, the
-/// program's tables and each PES, read apart from the writer. F14 makes it
-/// the reader of MPEG-TS sources.
+/// The independent reader of the tests and the fuzz targets: whole packets,
+/// the program's tables and each PES, read apart from the writer (the
+/// demuxer is the reader of MPEG-TS inputs; this one stays the oracle that
+/// checks the writer without sharing a line with it).
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod reader;
@@ -89,3 +113,10 @@ pub mod testgen;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+#[cfg(test)]
+mod source_audio_tests;
+#[cfg(any(test, feature = "fuzzing"))]
+mod source_fixtures;
+#[cfg(test)]
+mod source_tests;

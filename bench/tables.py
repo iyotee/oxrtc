@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_rows  # noqa: E402
 import equal_bits  # noqa: E402
 import report  # noqa: E402
 import scoreboard  # noqa: E402
@@ -76,10 +77,9 @@ def _mean(values):
     return sum(values) / len(values) if values else None
 
 
-def run_error(run: dict) -> str | None:
-    if run.get("status") == "ok":
-        return None
-    return (run.get("error") or "the run failed").replace("\n", " ")[:160]
+#: One definition of "this run gave no figure", shared with work.py (it was written twice).
+SATURATED_PCT = work.SATURATED_PCT
+run_error = work.run_error
 
 
 # -- extractors: run -> (value, reason) -------------------------------------
@@ -218,7 +218,7 @@ def source_rates(rc1: dict[str, list[dict]]) -> dict[str, float | None]:
     for runs in rc1.values():
         per_camera: dict[str, list[float]] = defaultdict(list)
         for run in runs:
-            if run.get("status") != "ok":
+            if run_error(run):
                 continue
             for name, entry in (run.get("per_camera") or {}).items():
                 if entry.get("recorder_fps"):
@@ -393,6 +393,7 @@ def rows_synthetic(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
                 synthetic_recovery(i))
         metric(sid, "cpu_pct_core", "server tree CPU", "% of one core", LOW, 2)
         metric(sid, "rss_mb", "server tree RSS (mean)", "MiB", LOW, 1)
+    always_rows.add_rows(metric, syn)
     for sid in ("B04", "B05", "B06"):
         if sid not in syn:
             continue

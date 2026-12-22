@@ -1,0 +1,23 @@
+id: HA03
+title: oxrtc's webrtc mode of one Home Assistant camera, a new viewer 20 times
+measures: [first_frame, latency]
+status: ready
+notes: >
+  Informational (one viewer, six cold starts, each held 10 s): oxrtc's own modes of ONE Home Assistant camera, each read by one viewer (this id: #mode=webrtc;
+  HA03M mjpeg, HA03H hls, HA03S snapshot). go2rtc 1.9.15 and MediaMTX 1.21.3 have no such modes: marked so.
+  L03's method on a Home Assistant camera: one stream that is a hass:// source of the stand-in Home Assistant
+  (crates/hass/examples/fake_ha.rs), which forwards each offer to the camera server's WHEP as Home Assistant's go2rtc
+  integration does. A new viewer every 8 s so the server drops its idle source: each viewer then pays the whole
+  dial (Home Assistant's WebSocket, the offer, ICE). The stand-in and the camera server are processes of their own,
+  so the server's CPU and RSS are its own. The camera server's WebRTC listener is on the LAN address for every
+  contender alike (go2rtc 1.9.15's WebRTC client does not connect over 127.0.0.1). Smoke only in a lane
+  (--duration 20, never reported); the full A B B A runs belong to the closing bench session:
+  python bench/run.py --scenarios HA01,HA01C,HA03,HA03M,HA03H,HA03S --servers go2rtc,oxrtc,mediamtx
+duration_s: 150
+layout: hass
+hass: {protocol: current, mode: webrtc}
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "100/7", gop: 69}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 0, cycles: 6, hold_ms: 10000, gap_ms: 8000, spread_ms: 4830}

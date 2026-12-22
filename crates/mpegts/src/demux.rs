@@ -23,7 +23,10 @@
 //!   not one), every program's PMT, sections spread over packets, their CRC
 //!   checked, their version and `current_next_indicator` honoured. One
 //!   program is followed ([`Demuxer::select`]); a new PMT version, or other
-//!   contents under the same version, says [`DemuxEvent::Streams`] again.
+//!   contents under the same version, says [`DemuxEvent::Streams`] again. The
+//!   first program listed is followed, unless its PMT is still missing after
+//!   32 PAT sections (a capture without that service's tables): then the
+//!   first listed one whose PMT has been read, and it is kept.
 //! - **PES.** Put back together per PID from the packet that starts it:
 //!   closed at the next start when it declared no length, as soon as the
 //!   declared length is reached otherwise (given when the next packet shows
@@ -67,6 +70,10 @@ pub struct Demuxer {
     resync: Option<usize>,
     programs: Vec<ProgramInfo>,
     pat_version: Option<u8>,
+    /// PAT sections read, up to `PMT_PATIENCE` (what is waited for the first program's PMT).
+    pats: u32,
+    /// The program followed in place of a first one whose PMT never came.
+    fallback: Option<u16>,
     selection: Selection,
     selected: Option<u16>,
     /// The last `Streams` event's contents.
@@ -102,6 +109,8 @@ impl Demuxer {
             resync: None,
             programs: Vec::new(),
             pat_version: None,
+            pats: 0,
+            fallback: None,
             selection: Selection::First,
             selected: None,
             announced: None,
@@ -324,3 +333,7 @@ mod tests;
 #[cfg(test)]
 #[path = "demux_limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "demux_robust_tests.rs"]
+mod robust_tests;

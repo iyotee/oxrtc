@@ -13,12 +13,11 @@ repository.workspace = true
 fuzzing = []
 
 [dependencies]
-oxrtc-core.workspace = true
 bytes.workspace = true
+oxrtc-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["io-util", "time", "macros"] }
-tokio-util.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

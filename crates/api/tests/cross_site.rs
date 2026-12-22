@@ -19,7 +19,17 @@ use oxrtc_core::Codec;
 const HOST: &[u8] = b"127.0.0.1:1984";
 
 fn allow_all() -> Permissions {
-    Permissions { stream_changes: true, config_read: true, config_write: true, restart: true, exit: true }
+    Permissions {
+        stream_changes: true,
+        config_read: true,
+        config_write: true,
+        restart: true,
+        exit: true,
+        allow_kick: true,
+        reload: true,
+        hooks_test: false,
+        path_changes: false,
+    }
 }
 
 async fn from(api: &Api, method: Method, uri: &str, origin: Option<&[u8]>, site: Option<&[u8]>) -> Reply {
@@ -43,6 +53,7 @@ async fn a_page_of_another_site_cannot_change_the_server() {
     for (method, uri) in [
         (Method::POST, "/api/restart"),
         (Method::POST, "/api/exit?code=0"),
+        (Method::POST, "/api/reload"),
         (Method::POST, "/api/config"),
         (Method::PATCH, "/api/config"),
         (Method::PUT, "/api/streams?name=cam&src=fake:cam2"),

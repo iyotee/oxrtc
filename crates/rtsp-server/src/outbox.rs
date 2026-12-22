@@ -41,6 +41,22 @@ pub(crate) struct Inbox {
     written: Arc<Notify>,
 }
 
+impl Inbox {
+    /// The next queued item, for a consumer that is not a socket's writer
+    /// (the paced sender of a UDP reader). Its bytes stay counted against the
+    /// queue until [`Inbox::release`]: what waits to be paced out is still
+    /// queued.
+    pub(crate) async fn next(&mut self) -> Option<Bytes> {
+        self.rx.recv().await
+    }
+
+    /// `len` bytes of an item taken with [`Inbox::next`] are gone.
+    pub(crate) fn release(&self, len: usize) {
+        self.queued.fetch_sub(len, Ordering::AcqRel);
+        self.written.notify_one();
+    }
+}
+
 #[cfg(test)]
 impl Inbox {
     /// The next queued item, without waiting.

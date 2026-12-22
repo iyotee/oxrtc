@@ -1,0 +1,25 @@
+{
+  "id": "redir-url",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M13"
+  ],
+  "note": "A redirect to an RTSP URL on another host.",
+  "file": "paths:\n  old:\n    source: redirect\n    sourceRedirect: rtsp://other.example:8554/live\n",
+  "validate": {
+    "accepted": true
+  },
+  "names": {
+    "old": {
+      "outcome": {
+        "class": "redirect",
+        "describe": {
+          "status": 302,
+          "location": "rtsp://other.example:8554/live"
+        }
+      },
+      "conf_name": "old"
+    }
+  }
+}

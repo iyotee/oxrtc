@@ -20,6 +20,9 @@ use str0m::media::MediaKind as RtcKind;
 mod client;
 mod mic_client;
 pub mod paths;
+pub mod publisher;
+pub mod pulled;
+pub mod refs;
 pub mod turn_server;
 pub mod turn_wire;
 
@@ -250,6 +253,7 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
     let config = WebRtcConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         candidates: Vec::new(),
+        filters: oxrtc_webrtc::Filters::default(),
         max_sessions,
         max_sessions_per_ip: max_sessions,
         session_idle_timeout: idle,
@@ -259,6 +263,7 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
         tcp: true,
         playout: oxrtc_webrtc::Playout::default(),
         microphone_off: None,
+        ..WebRtcConfig::default()
     };
     WebRtcServer::bind(config, CancellationToken::new()).await.unwrap()
 }

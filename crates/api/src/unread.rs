@@ -18,8 +18,6 @@ use std::time::Duration;
 
 use oxrtc_core::refusals::Refusals;
 
-use crate::routes::Query;
-
 /// Shortest time between two warnings of one route.
 pub const REPORT_EVERY: Duration = Duration::from_secs(10);
 
@@ -52,22 +50,6 @@ pub(crate) fn whole(value: &str) -> Option<u64> {
     Some(digits.parse::<u64>().unwrap_or(u64::MAX))
 }
 
-/// `stream.mp4`'s `rotate` and `scale`, which go2rtc 1.9.15 reads
-/// (`internal/mp4/mp4.go`: the init segment's matrix turned by 90, 180 or 270
-/// degrees, its `pasp` set to `<x>:<y>`) and this server does not do yet
-/// (F4, ROADMAP): the file is the picture as the source sends it, and the
-/// operator is told why it is not turned. `rotate=0` turns nothing on either.
-pub(crate) fn mp4_not_done(query: &Query) -> Vec<Ignored> {
-    let mut ignored = Vec::new();
-    if let Some(value) = query.first("rotate").filter(|v| whole(v) != Some(0)) {
-        ignored.push(Ignored::new("rotate", value, "not read (F4): the picture as the source sends it"));
-    }
-    if let Some(value) = query.first("scale") {
-        ignored.push(Ignored::new("scale", value, "not read (F4): the picture's own aspect"));
-    }
-    ignored
-}
-
 impl Ignored {
     pub(crate) fn new(key: &str, value: &str, instead: impl Into<String>) -> Self {
         Self { key: key.to_owned(), value: value.to_owned(), instead: instead.into() }
@@ -89,6 +71,7 @@ impl fmt::Display for Ignored {
 pub(crate) struct Unread {
     frame_jpeg: Refusals,
     stream_mp4: Refusals,
+    stream_ts: Refusals,
 }
 
 /// A route whose query values may be set aside.
@@ -96,6 +79,7 @@ pub(crate) struct Unread {
 pub(crate) enum Route {
     FrameJpeg,
     StreamMp4,
+    StreamTs,
 }
 
 impl Route {
@@ -103,13 +87,18 @@ impl Route {
         match self {
             Self::FrameJpeg => "frame.jpeg",
             Self::StreamMp4 => "stream.mp4",
+            Self::StreamTs => "stream.ts",
         }
     }
 }
 
 impl Unread {
     pub(crate) fn new() -> Self {
-        Self { frame_jpeg: Refusals::every(REPORT_EVERY), stream_mp4: Refusals::every(REPORT_EVERY) }
+        Self {
+            frame_jpeg: Refusals::every(REPORT_EVERY),
+            stream_mp4: Refusals::every(REPORT_EVERY),
+            stream_ts: Refusals::every(REPORT_EVERY),
+        }
     }
 
     /// Counts a request of `route` on `stream` that set `ignored` aside, and
@@ -121,6 +110,7 @@ impl Unread {
         let spacing = match route {
             Route::FrameJpeg => &self.frame_jpeg,
             Route::StreamMp4 => &self.stream_mp4,
+            Route::StreamTs => &self.stream_ts,
         };
         if let Some(requests) = spacing.refused() {
             let list: Vec<String> = ignored.iter().map(ToString::to_string).collect();
@@ -149,17 +139,6 @@ mod tests {
         for not in ["", "+", "++1", "-2", "-0", "1.5", "abc", " 5", "5 ", "1_000", "١"] {
             assert_eq!(whole(not), None, "{not:?}");
         }
-    }
-
-    #[test]
-    fn stream_mp4s_rotate_and_scale_are_named_as_not_done() {
-        let query = |text: &str| Query::of(&format!("/api/stream.mp4?{text}").parse().unwrap()).unwrap();
-        let keys = |text: &str| -> Vec<String> { mp4_not_done(&query(text)).into_iter().map(|i| i.key).collect() };
-        assert_eq!(keys("src=x&rotate=90&scale=4:3"), ["rotate", "scale"]);
-        assert_eq!(keys("src=x&rotate=abc"), ["rotate"]);
-        assert!(keys("src=x").is_empty());
-        assert!(keys("src=x&rotate=0&rotate=90").is_empty(), "go2rtc reads the first: 0, no turn");
-        assert!(keys("src=x&rotate=&scale=").is_empty(), "empty is none, as go2rtc's Get");
     }
 
     #[test]

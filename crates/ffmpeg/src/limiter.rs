@@ -19,6 +19,11 @@ impl Limiter {
         Self { permits: Arc::new(Semaphore::new(max)), max }
     }
 
+    /// Processes running now and the cap.
+    pub(crate) fn usage(&self) -> (usize, usize) {
+        (self.max.saturating_sub(self.permits.available_permits()), self.max)
+    }
+
     /// A permit for one process, or the reason there is none.
     pub(crate) fn try_acquire(&self) -> Result<OwnedSemaphorePermit, SourceError> {
         self.permits.clone().try_acquire_owned().map_err(|_| {

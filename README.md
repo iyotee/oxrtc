@@ -52,7 +52,9 @@ row of a public bench. What it changes today:
   browser that decodes the camera's H.265 gets it with no FFmpeg running, and
   one that does not gets the H.264 transcode, started for it alone.
 - **go2rtc's API, unchanged.** The same configuration file, routes, query
-  parameters and answers.
+  parameters and answers. An editor checks the file as it is typed: a JSON
+  Schema generated from the key registry (`oxrtc --schema`,
+  [docs/oxrtc.schema.json](docs/oxrtc.schema.json), `GET /schema.json`).
 
 ## Not there yet
 
@@ -61,7 +63,8 @@ Say so before you install, not after:
 - **No recording or playback**, and no Prometheus metrics (M7).
 - **Cameras over TCP only**: no RTSP over UDP or multicast, no RTMP, SRT,
   WebRTC or HLS inputs, no ONVIF, HomeKit or vendor protocols (M6, M8).
-- **Nothing can publish into it**, and there is no two-way audio (M6).
+- **Publishing is RTSP over TCP only** (`rtsp.publish`, off until you turn it on): no RTMP, WHIP or
+  SRT publishing, and there is no two-way audio (M6).
 - **No hardware video encoder**: a transcode uses the processor.
 - **Browsers**: measured mostly in Edge, with a few checks in Chrome and
   Firefox, all on Windows. Safari, iPhone, Android and Chromecast have not been
@@ -144,7 +147,7 @@ private networks: a viewer's WebRTC media arrives on port 8555, UDP and TCP.
 *Next release*, described in [PACKAGING.md](docs/PACKAGING.md):
 
 - `-c`, several files and `key.sub=value` pieces merged in order, `oxrtc.yaml`
-  or `go2rtc.yaml` found by itself, `oxrtc --check <file>`.
+  or `go2rtc.yaml` found by itself, `oxrtc --validate-conf` (what a start would say, starting nothing).
 - A hardened systemd unit in every Linux archive, and on Windows
   `oxrtc service install` to start it at boot.
 - Container images on `ghcr.io/iyotee/oxrtc`, with or without FFmpeg.
@@ -184,7 +187,7 @@ MediaMTX 1.21.3); every row, with what is planned for the gaps, is in
 | HLS | yes (non-standard, by its own word) | yes | yes, MPEG-TS and fMP4 |
 | Low-Latency HLS | no | fMP4 | fMP4 and MPEG-TS, parts of 100 ms |
 | MPEG-DASH | no | no | yes |
-| Publishing into the server (RTSP, RTMP, WHIP, SRT) | yes | yes | not yet (M6) |
+| Publishing into the server (RTSP, RTMP, WHIP, SRT) | yes | yes | RTSP over TCP; RTMP, WHIP and SRT not yet (M6) |
 | Two-way audio | yes | no | not yet (M6) |
 | Recording and playback | no | yes | not yet (M7) |
 | go2rtc's HTTP API, Home Assistant | yes | no | yes ([API.md](docs/API.md)) |
@@ -227,10 +230,13 @@ Every row, lost ones included, is in [BENCHMARKS.md](docs/BENCHMARKS.md) and
 | Page | What |
 |---|---|
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | every key of the file: type, default, range, example |
+| [PATHS.md](docs/PATHS.md) | every key of a `paths:` entry, MediaMTX's notation |
 | [SOURCES.md](docs/SOURCES.md) | every source scheme and its options, with examples |
 | [OUTPUTS.md](docs/OUTPUTS.md) | every way to read a stream, with examples |
 | [API.md](docs/API.md) | every HTTP route; the same in OpenAPI at `/api/openapi.yaml` |
 | [BROWSERS.md](docs/BROWSERS.md) | which codec each browser gets through each output |
+| [CODECS.md](docs/CODECS.md) | every codec against every way in and out, in oxrtc, go2rtc and MediaMTX; held to the code by a test |
+| [PROFILING.md](docs/PROFILING.md) | where the CPU and the memory go: the span profile, the native sampler, the heap profile, and each system's own tools |
 | [SECURITY.md](docs/SECURITY.md) | what is open by default and what to set before exposing it |
 | [COMPATIBILITY.md](docs/COMPATIBILITY.md) | the wire against go2rtc, measured |
 | [PARITY.md](docs/PARITY.md) | every feature of go2rtc and MediaMTX, and where oxrtc stands |

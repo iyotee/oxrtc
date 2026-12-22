@@ -9,6 +9,13 @@ repository = "https://github.com/iyotee/oxrtc"
 
 [dependencies]
 oxrtc-core.workspace = true
+# `turns:` (R43): the TLS handshake with a TURN server, the helper the camera clients share.
+oxrtc-net.workspace = true
+# WHEP as a client (F29 WH2): the bounded HTTP client with its PATCH, DELETE, pin and redirect policy.
+oxrtc-rest.workspace = true
+url = "2.5"
+base64 = "0.22"
+percent-encoding = "2"
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 bytes = "1.12"
@@ -22,6 +29,9 @@ socket2 = "0.6"
 md-5 = "0.10"
 crc = "3"
 getrandom = "0.3"
+# `#ice_servers=<json>` of a pulled source (F29 WH1): the same crate the API
+# reads its JSON with, already in the graph.
+serde_json = "1"
 
 [features]
 # Exposes the `fuzzing` harnesses to the cargo-fuzz targets in `fuzz/`. Never
@@ -29,8 +39,13 @@ getrandom = "0.3"
 fuzzing = []
 
 [dev-dependencies]
-tokio = { version = "1.54", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs"] }
+tokio = { version = "1.54", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs", "test-util"] }
 proptest = "1"
+# The fake TURN server of the TLS link's tests: a certificate of its own
+# (rcgen is dimpl's, on the same aws-lc-rs feature) served by rustls.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 oxrtc-core = { workspace = true, features = ["testing"] }
 
 [lints]

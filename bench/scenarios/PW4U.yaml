@@ -1,0 +1,17 @@
+id: PW4U
+title: The browser as a camera - each server's own publish page, codec as the browser and the page choose
+measures: [connect, first-frame, latency, cpu, rss]
+status: ready
+notes: >
+  PW4 with the video codec left to the browser and the page (`codec: any`): what each page offers first and each server
+  answers - Edge sends VP8 to a server that follows the offer's order, AV1 from MediaMTX's own page, H.264 where
+  the server lists only H.264 (go2rtc). The viewer plays whichever arrives; the row says which codec each
+  contender's viewer received (tracks). No RTSP wait for H.264 is made: a stream that is not H.264 has none.
+duration_s: 90
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2500k, audio: opus}
+ingest:
+  - {protocol: whip, client: page, codec: any, bitrate_kbps: 2500, cameras: all, audio: opus}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}
