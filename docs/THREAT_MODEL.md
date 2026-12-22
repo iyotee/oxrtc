@@ -215,3 +215,14 @@
   stream, with the same limits.
 - `oxrtc-exec` beside the binary: whoever can replace it can run anything as
   oxrtc, like whoever can replace `oxrtc` itself or `ffmpeg.bin`.
+
+## A publisher's offer and media (WHIP, F11 WHIPE2, D179)
+
+| Threat | Control |
+|---|---|
+| An offer made to be parsed slowly, to exhaust memory, or to make a parser panic | at most 128 KiB (`MAX_PUBLISH_OFFER_BYTES`) and 8 media lines, both checked before str0m reads it; the codecs kept per line and named in a refusal are bounded (24); an inconsistent offer that makes str0m assert is contained and refused (`negotiate`); the fuzz target `whip_offer` and its proptest twins read any bytes |
+| A flood of publishers (offers never completed, or sessions that never send) taking the places of the people watching | publishers have their own count (`webrtc.max_publishers` 16, `webrtc.max_publishers_per_ip` 8, loopback not exempt), separate from the viewers' `max_sessions`; a place is taken before the offer is parsed and given back with the session, and a viewer's flood never evicts a publisher; ICE and DTLS must be up within `webrtc.handshake_timeout_ms` (10 s) or the session ends and the stream is given back |
+| A publisher that sends more than a camera could (a file pushed through a crafted peer) | `webrtc.publish_max_mbps` (60): bytes beyond it are dropped and counted, the session cut after 5 s over (`rate.rs`) |
+| A publisher that sends frames the core would refuse, or parameter sets of any size | the frames go through the pulled source's `Publisher`: a unit that is not valid Annex B is refused and counted, a picture before a keyframe with its parameter sets is dropped, and the core bounds a frame (`max_frame_bytes`) and a track list (`max_tracks_per_source`); what waits for the track list is held in at most 256 frames and 8 MiB |
+| A second publisher taking a stream over | by design when `override_publisher` is on (MediaMTX's default): the credential is the `Ingest` authorizer's, the per-address limit and `max_publishers` bound it, and the replaced publisher is told; off, the newcomer is refused at once |
+| A line that asks to receive from the server (`sendrecv`, `recvonly`) | read as sending only or refused; the answer is `recvonly` or inactive, never sending (`rewrite.rs`, checked by the fuzz target) |

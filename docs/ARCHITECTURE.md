@@ -889,6 +889,22 @@ speaker at the first packet (`Stream::open_talk`) and feeds its
 session with no subscription (a microphone alone) is a session whose
 `Subscription` is absent.
 
+**A publisher's session** (`ingest/`, F11 WHIPE2, D179). `WebRtcServer::accept_publisher(&Ingest,
+&PublishRequest, offer, user_agent)` answers a WHIP offer on the server's shared socket, the ICE-TCP listener and
+the demux by ICE user name, and registers the session as a publisher's (`Session::publisher`: counted apart from
+the viewers' `max_sessions`, never given away to a viewer's offer). The order, so that a refusal changes nothing:
+`Ingest::check` (credential, name), the size and media-line bounds, a place in `Publishers`
+(`ingest/limits.rs`: `max_publishers`, `max_publishers_per_ip`), the offer read (`offer.rs`: the lines that send and
+the codecs this server receives on them, in its own order) and rewritten (`rewrite.rs`: refused lines written
+refused, `sendrecv` and no direction written `sendonly` so that the answer receives), str0m's answer made from the
+pulled source's answerer configuration (`client/codecs.rs::ACCEPTED`), then `Ingest::claim`. The session task
+(`session.rs`) drives the `Rtc`, hands each unit str0m reassembled to `client/frames.rs::Publisher` (the same one
+a pulled WebRTC source uses), asks for a keyframe on
+the pulled source's schedule while the picture has not started (and when a reader asks, `KeyframeRequests`), spends the publisher's
+byte budget (`rate.rs`) and ends on a DELETE, the publication taken away (`PublishLease::closed`), the handshake
+timeout, silence, or too long over the rate; the lease is dropped first so the stream's readers are told at once.
+The fuzz target `whip_offer` (`fuzzing_whip.rs`) reads any bytes as an offer.
+
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
 answered and read once ICE and DTLS are up. The picture that waited is sent

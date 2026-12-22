@@ -116,6 +116,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "whip_offer"
+path = "fuzz_targets/whip_offer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "whep_offer"
 path = "fuzz_targets/whep_offer.rs"
 test = false

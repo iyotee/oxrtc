@@ -20,6 +20,7 @@ use str0m::media::MediaKind as RtcKind;
 mod client;
 mod mic_client;
 pub mod paths;
+pub mod publisher;
 pub mod pulled;
 pub mod refs;
 pub mod turn_server;
@@ -262,6 +263,7 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
         tcp: true,
         playout: oxrtc_webrtc::Playout::default(),
         microphone_off: None,
+        ..WebRtcConfig::default()
     };
     WebRtcServer::bind(config, CancellationToken::new()).await.unwrap()
 }
