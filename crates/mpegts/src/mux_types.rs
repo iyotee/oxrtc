@@ -36,11 +36,25 @@ pub struct MuxOptions {
     /// (FFmpeg's `pat_pmt_at_frames`), so that a reader that joins at one
     /// has them at once.
     pub tables_at_keyframes: bool,
+    /// Whether G.711 (8 kHz mono) is carried, under go2rtc's stream types: `0x90`
+    /// for A-law, `0x91` for mu-law. Off by default: FFmpeg 8.0.1 reads no
+    /// stream type for it (measured: `0x90` and `0x91` give an unknown codec,
+    /// `0x06` a data stream), so a player of `stream.ts` could not use it. For
+    /// a receiver that reads those types (go2rtc's Tapo cameras, this crate's
+    /// own [`crate::TsSource`]).
+    pub g711: bool,
 }
 
 impl Default for MuxOptions {
     fn default() -> Self {
-        Self { pat_period_ms: 100, pcr_period_ms: 40, muxdelay_ms: 700, muxrate: None, tables_at_keyframes: true }
+        Self {
+            pat_period_ms: 100,
+            pcr_period_ms: 40,
+            muxdelay_ms: 700,
+            muxrate: None,
+            tables_at_keyframes: true,
+            g711: false,
+        }
     }
 }
 

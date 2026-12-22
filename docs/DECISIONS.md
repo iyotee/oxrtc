@@ -10920,3 +10920,55 @@ well), so `stream.mp4?video=h264` on an H.265 camera is transcoded too, with `ff
 `crates/core/tests/h264_transcode.rs`; on the real path `apps/oxrtc/tests/stream_ts.rs`: ffprobe reads `hevc` by default and `h264` for the filter, FFmpeg decodes
 3 s of the derived picture in silence). A source that comes back with a new track list goes on in the same response
 (`crates/api/tests/stream_ts.rs`, fake source: a second PMT lists the new tracks). Not done here: VLC, a set-top box, bench TS05 (TSOUT6).
+
+## D192 - The streaming MPEG-TS writer: the tables every 100 ms, a clock at least every 40 ms, a restart that is marked; twice the references' overhead, on purpose (F14 TSDMX3, 2026-12-22)
+
+`StreamMux` (`crates/mpegts/src/mux.rs`) is the writer of a stream that goes on (`stream.ts`, SRT, UDP, a recording,
+forwarding), beside the `Writer` that HLS segments are made of and whose bytes it does not change. What the two
+references write, measured on the same 12 s clip (libx264 640x360 at 25 fps with a keyframe a second, AAC at 48 kHz,
+copied, not re-encoded) and read back by `ffprobe -v warning` and `ffmpeg -v warning -xerror` (FFmpeg 8.0.1):
+
+| | go2rtc 1.9.15 `GET /api/stream.ts` | MediaMTX 1.21.3 recorder, `recordFormat: mpegts` | oxrtc `StreamMux` |
+|---|---|---|---|
+| bytes for 980 735 (go2rtc, oxrtc) or 1 152 984 (MediaMTX, its own run) bytes of elementary stream | 1 038 136 (5.85 % over) | 1 225 384 (6.28 % over) | 1 101 868 (12.35 % over) |
+| PAT and PMT | once, at the start (1 pair in 8.6 s) | 11 pairs in 10 s (one a keyframe) | 86 pairs in 8.6 s: every 100 ms and before every keyframe |
+| a clock reference | read in `pkg/mpegts/muxer.go`: none | not decomposed | at least every 40 ms, in the PES of the picture track, alone in a packet (no payload, counter not moved) when pictures are sparse |
+| sound | several AAC frames in one PES (81 PES of 404 frames by the packets' flags) | 190 PES | one PES per frame (404) |
+| messages of `ffprobe -v warning` and `ffmpeg -xerror` on the whole file | none | none | none |
+| a reader that joins at a packet | no tables at all after the first pair (not measured further) | about one pair a keyframe (11 in 10 s with a keyframe a second), so up to a second (inferred from the counts, not measured by joining) | the tables within 100 ms (a join at every packet of 4 s of H.264 with AAC: at most 12 600 ticks of clock to the next pair, 9 000 of period and 3 600 of the clock's own spacing), then a keyframe |
+
+**Why the overhead is twice theirs.** 3.3 points are the tables (a pair is 376 bytes, ten a second, at 114 KB/s of
+stream); the rest is the sound, a PES of its own per frame (a frame of 270 bytes takes two packets, the second mostly
+stuffing; go2rtc's bundling saves about 3 points and MediaMTX's some). Both are choices the owner's bar made (a join
+within 100 ms is FFmpeg's `pat_period` default, and a player that joins a live view at any packet is the reason `stream.ts`
+exists; not bundling sound keeps the latency of a frame, 21 ms, where a bundle of five holds 100 ms). The price is
+recorded, not hidden. Not done: an option that bundles sound frames into one PES up to a size and a time
+(FFmpeg's `pes_payload_size`, 2930 bytes by default), which would bring the overhead near theirs for a viewer that
+does not mind 100 ms (ROADMAP, TSDMX3).
+
+**Restarts.** `mark_discontinuity()` moves the PMT's version up one, writes the tables, and flags the next clock
+reference `discontinuity_indicator`; a frame whose time is 30 s or more from the last clock (either way) does the
+same without the version, so a source that stalls for an hour costs one flagged packet and not 3.6 million filler
+packets. Measured on FFmpeg 8.0.1: a restart that jumps forward 100 s reads with no error (`ffprobe` warns "DTS
+discontinuity" on its own, whoever wrote the stream, so the test says nothing on warnings there); times that start again
+at the same values make FFmpeg's demuxer say "DTS out of order" and drop nothing; this crate's `TsSource` follows both.
+
+**G.711 is refused unless asked.** FFmpeg 8.0.1 reads no stream type for it, measured by writing the same samples
+under each: `0x90` and `0x91` give an unknown codec ("parser not found for codec none", probing never ends), `0x06` with no
+descriptor a data stream (`bin_data`); FFmpeg's own muxer writes none. go2rtc writes `0x90` only for the Tapo camera's
+back channel (`pkg/tapo`) and reads `0x90`/`0x91`; this crate's demuxer reads them too. So `MuxOptions::g711` (off by
+default) writes go2rtc's `0x90` (A-law) and `0x91` (mu-law), 8 kHz mono, bit for bit (proved through `TsSource`); without it a
+G.711 track is refused with that sentence.
+
+**Clock, delay and time.** The clock reference is the decode time of the picture track's frame without the delay
+(`muxdelay_ms`, 700 like FFmpeg), never back (the later of a frame's time and the last reference), and the PES carry
+their times that much ahead, so a reference never runs ahead of a decode. A call writes at most what its gap owes:
+3000 clock-only packets, 3000 table pairs, 20 000 null packets (a constant rate: `muxrate`, 100 kbit/s to 1 Gbit/s,
+counted from the last restart, the rest forgiven); the options are checked at `new` and refused with their range
+(THREAT_MODEL.md). Frames must come in the order of their decode times across the tracks within the skew the delay
+absorbs, which is what a subscription delivers; handed in the order of a foreign interleave (go2rtc's file, audio ahead
+of video by up to a second) the clock still never goes back but its references come from whichever frame is later.
+
+Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
+`crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
+

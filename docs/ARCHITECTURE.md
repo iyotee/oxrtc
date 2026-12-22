@@ -1689,14 +1689,15 @@ the bytes of its frames; times wrap at 33 bits, as every reader expects.
 
 | File | What |
 |---|---|
-| `writer.rs` | `Writer` (`new`, `tables`, `push`, `push_decoded`, `pids`), `supported` |
+| `writer.rs`, `layout.rs` | `Writer` (`new`, `tables`, `push`, `push_decoded`, `pids`), `supported`: the HLS segment writer, unchanged byte for byte; `layout.rs` is what it shares with `StreamMux` (the tracks of a program, a PID and a stream id each, the PES of a frame) |
+| `mux.rs`, `mux_types.rs` | `StreamMux`, the streaming writer (TSDMX3, D192): see below; `MuxOptions`, `MuxCounters`, `chunks` and `DATAGRAM` (1316 bytes, seven packets) |
 | `es.rs` | a frame as its elementary stream: H.264 and H.265 in Annex B behind an access unit delimiter (unless the frame has one), the track's parameter sets before a keyframe that carries none; AAC behind an ADTS header from the core's `AudioSpecificConfig` reading; Opus behind its control header |
 | `pes.rs` | the PES header, its times with their marker bits, its length (written for sound, 0 for video) |
 | `packet.rs` | a PES cut into packets (the PCR and `random_access_indicator` in the first one's adaptation field, the last filled by stuffing), a table in one packet with its pointer field |
 | `psi.rs`, `crc.rs` | the PAT and the PMT (an `Opus` registration and its extension descriptor for Opus), their CRC-32/MPEG-2 |
 | `continuity.rs` | `rewound`: a copy of packets whose continuity counters, each PID's moved back by its packets with a payload, end just before the original's begin, so that the copy then the original read as one run (HLS's first keyframe alone, D47: FFmpeg read the same counters twice as lost packets) |
-| `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC, each PES with its times, PCR and random access); the demuxer below is the one of sources |
-| `fuzzing.rs`, `fuzzing/demux.rs`, `fuzzing/source.rs` | the harnesses of `mpegts_reader`, `mpegts_writer`, `mpegts_demux` and `mpegts_source` |
+| `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC and version, each PES with its times, PCR and random access, every clock reference with its packet and discontinuity flag, the null packets); the demuxer below is the one of sources |
+| `fuzzing.rs`, `fuzzing/demux.rs`, `fuzzing/source.rs`, `fuzzing/mux.rs` | the harnesses of `mpegts_reader`, `mpegts_writer` (the writer, then `StreamMux` through `mux_bytes`), `mpegts_demux` and `mpegts_source` |
 | `source.rs`, `source_types.rs` | `TsSource`: the demuxer with a reader per stream; `push`, `finish`, `give_up_probing`, `select`; `SourceEvent`, `SourceLimits` (probe 1000 ms and 5 MiB, 16 MiB a picture, 4096 units), `SourceCounters`; the tracks announced when every stream gave a frame or the probe ended, later streams added at the end |
 | `es_read.rs`, `h26x_au.rs`, `h264_au.rs`, `h265_au.rs`, `h264_slice.rs` | the reader trait and `unsupported_codec` (the one table of streams not read yet); H.264 and H.265 access units cut by the codec's own picture rules from PES in any cut, the parameter sets kept and put in band ahead of every keyframe; the slice header fields H.264 compares |
 | `aac_read.rs`, `audio_read.rs`, `clock.rs` | AAC in ADTS and in LATM (LOAS) cut across PES and dated by sample count; Opus behind its control header and G.711 on `0x90`/`0x91`; the 33-bit clock unwrapped against the last time of any stream, a jump closed up |
@@ -1775,6 +1776,27 @@ HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
 `pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
 and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
 and its proptest twin.
+
+`StreamMux` (`mux.rs`, TSDMX3, D192) is the writer of a stream that goes on (`stream.ts`, SRT, UDP, a recording,
+forwarding); the `Writer` above stays what HLS segments are made of. `StreamMux::new(tracks, MuxOptions)` takes the
+tracks the `Writer` takes (G.711 only with `MuxOptions::g711`, under go2rtc's types `0x90` and `0x91`: FFmpeg 8.0.1
+reads neither) and gives, for each `push(track, &frame)` or `push_decoded(track, &frame, dts)`, whole packets: the
+PAT and the PMT first at the start and again every `pat_period_ms` (100) of stream time and before every keyframe of a
+picture track (`tables_at_keyframes`, FFmpeg's `pat_pmt_at_frames`); a clock reference at least every `pcr_period_ms`
+(40) on the clock's track, in the first packet of its PES, or alone in a packet of its own (an adaptation field and no
+payload, the continuity counter not moved) when pictures are sparse or a sound frame comes after a gap; the times of
+every PES `muxdelay_ms` (700) ahead of the clock; `random_access_indicator` on a keyframe; the decode time when it
+differs; `mark_discontinuity()` after a source restart (the PMT's version up one, the next clock reference flagged,
+the tables before it) and the same flag, without a version change, for a time that jumps 30 s or more instead of
+thousands of filler packets; `muxrate` null packets for a constant rate (counted from the last restart, at most
+20 000 per call, the rest forgiven); `chunks(&bytes, 1316)` cuts a result into datagrams of whole packets that share
+its bytes; `tables()` gives the tables on demand; `counters()` the totals. A refused frame (no such track, a decode
+time after the presentation time, an empty AAC frame, a frame over 16 MiB) writes nothing and changes no cadence.
+Proof: `mux_tests.rs` (cadences, restarts, jumps, refusals, rate, options, datagrams, a join at every packet),
+`tests/stream_ffmpeg.rs` (FFmpeg 8.0.1: `-v warning -xerror` and `ffprobe -v warning` say nothing on H.264 with AAC,
+HEVC with Opus and AAC alone, every pts, dts and keyframe flag equals `ffprobe -show_packets`, a constant rate of
+4 Mbit/s measured within 5 %, a restart followed, and a reader that joins anywhere: this crate's source at 30 offsets
+and FFmpeg at 6), the fuzz target `mpegts_writer` through `fuzzing/mux.rs`.
 
 `TsSource` (`source.rs`, TSDMX2, D168) is the demuxer's other half: each PES goes to the reader of its stream, and
 what comes out is the core's tracks and frames. The pictures of H.264 and H.265 are put together from the NAL
