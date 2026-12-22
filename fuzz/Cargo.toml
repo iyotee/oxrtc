@@ -130,6 +130,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pull_datagrams"
+path = "fuzz_targets/pull_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mic_rtp"
 path = "fuzz_targets/mic_rtp.rs"
 test = false
@@ -496,6 +503,13 @@ bench = false
 [[bin]]
 name = "raw_sniff"
 path = "fuzz_targets/raw_sniff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "annexb_stream"
+path = "fuzz_targets/annexb_stream.rs"
 test = false
 doc = false
 bench = false

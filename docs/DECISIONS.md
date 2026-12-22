@@ -10266,6 +10266,65 @@ The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not nar
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
 
+## D170 - A native sampling profiler behind a cargo feature, `unsafe` kept in a dependency, Windows by ETW (F21D3, 2026-12-22)
+
+F21 D3: `profiling.sampler: native`, over D108's span profiler and D152's routes.
+
+What the references do (read; D108 and D152 measured them). MediaMTX 1.21.3 profiles with Go's runtime
+profiler, which samples every goroutine's stack on every platform and is always in the binary
+(`pprof: yes` only opens the routes). go2rtc 1.9.15 has no profiler (`/api/stack` is a goroutine dump).
+A Rust server has no such runtime: reading another thread's stack takes a signal handler or a suspended
+thread, which is `unsafe`, and the workspace is `unsafe_code = forbid`. Spans (D108) are safe and say
+which part of the server is busy, and cannot see code that has no site, a library, or the runtime.
+
+Decided:
+
+1. **The sampler is `pprof` 0.15 (Apache-2.0), a Cargo feature that is off in every default and release
+   build** (`oxrtc-diag/sampler`, the binary's `profiling-sampler`). The `unsafe` is in the dependency
+   (a `SIGPROF` handler on an interval timer of CPU time); the workspace's own code stays `forbid(unsafe_code)`
+   and knows the crate through one module (`native_backend.rs`) behind `native.rs`'s trait. It is a
+   `[target.'cfg(unix)'.dependencies]` optional dependency: Windows never builds it. Why optional: a signal
+   handler is a risk in a media server (a handler that unwinds through a library that holds a lock can
+   deadlock; the crate documents it, and the build blocklists `libc`, `libgcc`, `pthread` and `vdso` on the
+   architectures that take a blocklist), so a user who never profiles carries none of it, and
+   `apps/oxrtc/tests/sampler_binary.rs` proves it on the built file. MediaMTX's profiler is always there and
+   always safe because Go's runtime owns the signal; oxrtc cannot say the same, so it is a choice made at build time.
+2. **Only the capture asks for it.** The sampler runs for the 60 seconds at most that D152's `seconds` allows, on
+   the same one capture slot as the span capture (a second request is `429`), behind the profiler's own
+   credential. `profiling.hz` is 1 to 1,000 (99 by default, not a multiple of 100). The thread that owns the
+   profiler is its own, so the guard is never held across an `.await`, sampling stops before the names of the
+   functions are looked up, and the lookup is not counted.
+3. **`native` where it cannot run is refused at the start, with the reason** (`oxrtc --check`, a reload and a
+   start all say it): "this build has no native sampler: build with `--features profiling-sampler`" and, on
+   Windows, "does not exist on Windows". The alternative, a profiler that answers `501` to every request, is
+   a configuration the operator did not mean. An off section asks nothing.
+4. **The profile is the same encoder.** A sampled stack becomes a path in the span profiler's own table
+   (root: `thread:<name>`, then the functions, outermost first, no more than 128), recorded on every prefix so
+   that `rows()` gives each path its own time; `pprof::encode`, the collapsed stacks and the plain table serve
+   both. The sampler's own frames (`backtrace::...::trace`, `pprof::backtrace`) sit at the leaf of every stack and
+   are dropped, found on the first real run (`go tool pprof -traces` showed them as 100 % of the flat time).
+   A native table keeps 16,384 paths (the span table 4,096), and a function name is leaked once, at most 32,768
+   of 200 bytes (about 6 MiB in the worst case).
+5. **Windows uses the system's profiler, and the repository makes that easy.** `[profile.profiling]` (release,
+   `debug = 1`, `strip = "none"`) is what ETW's WPA, `perf` and Instruments read to name functions and lines;
+   `docs/PROFILING.md` gives `wpr -start CPU` and `xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`
+   (the tools' own help, not run here: both need an elevated prompt), `perf record` and `sample`. The CI job
+   `profiling-sampler` builds the profile on Linux and keeps the binary as an artifact.
+
+Measured (Debian 13 under WSL2 on the owner's PC, 16 processors, release build of the test, four busy threads
+for 3 seconds, A B B A twice; the machine was shared, the plain runs themselves differ by 20 %):
+no capture 412,330 rounds, 99 Hz 95.75 % of that, 1,000 Hz 88.48 % of that
+(`crates/diag/tests/sampler_cost.rs`, `#[ignore]`d: it prints). 99 Hz is inside the noise of this machine; PRF1 (F21D5)
+measures the server with 50 viewers. `go tool pprof` 1.27 read a native profile of a busy function with no span:
+`-top` and `-traces` name `pprof_native::busy_loop_with_no_span` under `thread:native-busy-0`. The dependency adds
+26 crates to `Cargo.lock` (addr2line, backtrace, gimli, nix, object, symbolic-demangle, spin and their own dependencies:
+all MIT or Apache-2.0 or both; `cargo deny check` is clean: advisories, bans, licenses and sources, the duplicate-version
+warnings are `bitflags` 1 through `nix` and the others the workspace already has).
+
+Not done here: the sampler on macOS is built by the same crate and proven by nothing but its documentation (no Mac on
+this PC; the CI has no macOS job); `go tool pprof` against a release server next to MediaMTX under the same load
+(PRF1); the size of the release binary with and without the feature, and the built-file test on Linux: the full `oxrtc` does not build in the Debian under WSL (`opusic-sys` needs a C toolchain the distribution lacks), so both wait for the CI job `profiling-sampler`.
+
 ## D179 - A WHIP publisher is answered on the shared socket, receives in oxrtc's own codec order, and takes its stream when its offer is answered (F11 WHIPE2, 2026-12-22)
 
 `WebRtcServer::accept_publisher` (`crates/webrtc/src/ingest/`) answers a publisher's offer and feeds what it sends to the
@@ -10499,6 +10558,75 @@ secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 aga
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
 
+## D178 - Bare H.264 and H.265 as a source: pictures cut by the first-slice rule, started at a keyframe, dated by a rate or by the pace of arrival, and bounded (F14 RAWF2, 2026-12-22)
+
+`crates/rawfmt` now reads `ffmpeg -f h264`, `-f hevc` and any camera or encoder that writes the bare stream
+(`Registry::builtin` holds the `h264` and `hevc` families; the pump, RAWNET5's `tcp://`, the ingest routes and the FFmpeg
+pipes are what feed it). go2rtc's `pkg/magic/bitstream` is the reference; MediaMTX 1.21.3 has no such source (D77).
+
+**What go2rtc 1.9.15 does, measured** (2026-12-22, `oxrtc-lanes/tsrawf-work/go2rtc_bitstream.py`: one 4 s x264 file of 100
+pictures, 4 keyframes, served on 127.0.0.1:0, `streams: t: tcp://127.0.0.1:PORT`, read back as `GET /api/stream.mp4?src=t`,
+packets counted by ffprobe 8.0.1):
+
+| Case | go2rtc 1.9.15 | oxrtc (this change) |
+|---|---|---|
+| the file sent at network speed | 131 packets (the file has 100 pictures), every time 1 ms from the last (span 0.131 s), ffprobe reports `Invalid NAL unit size` and `missing picture in access unit` on its output | 100 pictures, exactly ffprobe's count, every time 3600 ticks (40 ms) from the last, the pump holds the file to its own speed |
+| the same bytes at 25 pictures a second (1 KiB writes) | 100 packets, 4 keyframes, steps from 1 ms to 172 ms (median 26 ms, the network's jitter), the same decode errors | 100 pictures, steps exactly 3600 ticks whatever the writes |
+| the stream begins with a P picture (no SPS first) | the request never answers (10 s timeout) | read from its next keyframe, the skipped bytes counted |
+| the stream begins in the middle of a picture | HTTP 500 | the same |
+
+oxrtc through a pump on a socket `ffmpeg -listen` serves (`tests/bitstream.rs`, 2 s files, 50 pictures): every picture
+once and the keyframes ffprobe flags for x264 (with delimiters, with B-frames) and x265; the first picture reaches a
+consumer after 0.10 to 0.13 s for x264 and 1.4 s for x265 (the encoder's own start-up); the file plays in 1.9 to 3.2 s
+(the pacing lets media run 1 s ahead of the wall clock: two seconds of media cannot arrive in less than one).
+
+**What is decided, and why it is the same or better.**
+
+- **Where an access unit ends.** The rules of H.264 7.4.1.2.3 and H.265 7.4.2.4.4: an access unit delimiter, a parameter
+  set or a SEI after the slices, or a first slice (`first_mb_in_slice` 0, `first_slice_segment_in_pic_flag` 1) after a
+  slice begins the next one. Annex B has no end marker, so the picture before is complete when the next *begins*, and the
+  first three bytes of the unit being read are enough to tell: a live picture goes out when the next one starts, not when
+  the next one's first unit is whole (a picture later). NAL types that a decoder ignores (filler, end of sequence and
+  stream, prefix, subset SPS and extension units, auxiliary pictures, reserved types, H.265 layers above 0, a set
+  forbidden bit) are not kept; the delimiter is not kept either. A unit missing a byte reads it as zero, so the verdict
+  on three bytes of a unit is the verdict on the whole one (the property test found the one case where it was not).
+- **Start.** Nothing is published before a keyframe with every parameter set the codec needs (SPS and PPS; VPS too for
+  H.265); a keyframe is an IDR (H.264), an IRAP (H.265, types 16 to 21) or a picture a SEI recovery point precedes (an
+  intra-refresh camera has no IDR). go2rtc needs the stream to *open* with an SPS or a VPS; a stream joined anywhere is read
+  from its next keyframe, and the pictures skipped are one `Resync` note with their bytes. The parameter sets stay in
+  the frames (a decoder that joins late needs them) and are announced as the track; a keyframe that brings others
+  announces the track again.
+- **Time.** In this order: `#fps=N` or `N/D`; the VUI's `timing_info` (H.264: `time_scale / (2 * num_units_in_tick)`, a
+  field picture lasting one tick; H.265: `time_scale / num_units_in_tick`), believed between 0.1 and 1000 pictures a
+  second; else the pace of arrival. A rate gives each picture's time from its count (`n * 90000 * den / num`, rounded),
+  so nothing drifts over an hour; go2rtc dates every picture with the clock of its arrival, which is the network's
+  jitter live and a stack of pictures on one instant when a file is read in bursts. Without a rate the step is the time
+  over the last 16 pictures *that came before the newest read*, groups of pictures that arrived together never cut, so
+  a burst is spread over the time its sender took (a window cut inside a burst was measured to read the rate 33 % too
+  slow), and the times are held within 3 s ahead of and 1 s behind the wall clock. A reader that knows the rate says
+  `paced`, and the pump then holds the pictures to it (`DEFAULT_LEAD`, 1 s): a file served over TCP or HTTP plays at its
+  own speed (a live camera on its own rate is never delayed). The pump asks `dating` and `paced` at every frame, since a
+  bare stream only learns its rate at its SPS.
+- **B-frames and fields.** B-frames are published in decode order, dated by decode steps, as go2rtc publishes them: the
+  core's `Frame` has no decode time yet, so POC types 0, 1 and 2 (presentation order) wait for TSDMX4. A stream of field
+  pictures gives one frame per field with half the step (proven on constructed slice heads only: libx264 cannot write
+  field pictures, so how FFmpeg's parser cuts a real PAFF stream is not measured); MBAFF and progressive streams are
+  one frame a picture (measured). SEI `pic_struct` (pull-down) is not read.
+- **Bounds.** A frame at most the sink's `max_frame_bytes` (16 MiB when it sets none), at most 4096 NAL units, one NAL unit
+  at most the frame's bound, a parameter set at most 4 KiB, at most 64 KiB of garbage before the first start code (the
+  error says so and carries no byte). A picture over a bound is dropped whole and the stream waits for its next keyframe,
+  the time of what was dropped going by so the clock keeps the picture rate.
+- **Not here.** The `#format=` hint and the source schemes that use this reader are RAWNET5's and the FFmpeg lane's; the
+  sniffer (RAWF1) still decides without a hint.
+
+**Proof.** 47 unit tests; `tests/bitstream.rs` on FFmpeg 8.0.1: x264 plain, with delimiters, with B-frames, MBAFF
+interlaced, SEI- and filler-heavy, four slices, 4K, and x265 plain and with delimiters and B-frames, the frames and the
+keyframes equal `ffprobe -show_packets`, every cut of the file (every 7, 1000 and 65536 bytes) gives the same frames,
+`ffmpeg -xerror` decodes what is served again and ffprobe counts the same on it, a file cut inside its first GOP
+starts at its second keyframe, three-byte start codes give the same frames, and a pump on a socket FFmpeg serves gives
+each picture once. Fuzz: `annexb_stream` with three proptest twins (any bytes; units in any order; garbage after a
+good start), 20000 cases each, seeds committed.
+
 ## D176 - A pulled WebRTC session asks for its picture at once, repeats it on a schedule, and dates sound and picture by the sender's own report (F29 WP2, 2026-12-22)
 
 **What the references do** (read in their sources and measured on go2rtc 1.9.15 and MediaMTX 1.21.3 on 2026-12-01).
@@ -10531,6 +10659,43 @@ came 84-95 ms after the connection (by their policies, not re-run against this c
 path with FFmpeg decoding every picture with `-xerror` and no error line; a camera that never answers is asked again at
 the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
 frame code and `duplicates` (see the ROADMAP's WP2a).
+
+## D181 - The FFmpeg routes: go2rtc's two, a gate on the devices, a bounded probe and two of oxrtc's own (F16 FFAPI1, FFAPI2, 2026-12-22)
+
+**Measured on go2rtc 1.9.15 on the development PC (2 cameras, 5 microphones, one NVIDIA GPU) and read in its
+source (`internal/ffmpeg/device/devices.go`, `hardware.go`, `internal/api/api.go` `ResponseSources`):**
+`GET /api/ffmpeg/devices` answered `200 application/json` in 5.7 s with 7 sources, each `{"name","url"}` (no `info`),
+the first call only (the list is kept for the process's life); `GET /api/ffmpeg/hardware` answered 5 rows `{"name":"OK"|
+"ERROR","url":"ffmpeg:...#video=h264#hardware=cuda"}` in 43 s, **and 28.9 s again on the second call**, because it runs
+every probe on every call, with no limit on callers and no deadline; `GET /api/ffmpeg/files` is `404 page not found`
+and `GET /api/ffmpeg` is `405` (it is the `POST` that plays something). An empty list is `404 no sources`. Both
+routes answer to any credential, with no key. MediaMTX has no such route (its API lists paths, sessions and
+recordings).
+
+**What oxrtc does.**
+1. `GET /api/ffmpeg/devices` and `GET /api/ffmpeg/hardware` answer in go2rtc's `{"sources":[...]}` shape and its
+   `404 no sources`, field by field decoded-equal (an empty `name`, `info` or `url` is left out as Go's `omitempty`
+   does). `info` is oxrtc's: the encoder tried and its time, or FFmpeg's first error line.
+2. The devices list is off until the file says `ffmpeg.allow_devices: true` (`403 disabled by configuration: set
+   ffmpeg.allow_devices: true in the file`): a list of a machine's cameras and microphones is hardware disclosure, and
+   go2rtc gives it to any credential holder. Files and devices keys are file-only, like all of `ffmpeg:`.
+3. A probe is bounded where go2rtc's is not: **one probe of each kind at a time** (a second caller gets `503` with
+   `Retry-After`), a deadline per kind (`504`; the hardware's is 55 s, under the 60 s of `api.slow_request_timeout_
+   seconds`, because go2rtc's own took 43 s and 28.9 s here on a loaded machine: the 30 s a first draft of the plan
+   gave would have cut a probe that works), and the hardware answer is **kept 5 minutes** (FFHW1) with `?refresh=1`
+   honoured once every 10 s (a faster one reads the last answer), where go2rtc probes again on every call.
+4. Two routes go2rtc does not have, for the web interface (FFAPI3): `GET /api/ffmpeg/files` (the media files under
+   `ffmpeg.allow_files`, three directories down, 1000 files, a 2 s walk, links followed only inside the root, no
+   content read, in the same shape so the page's table code is shared) and `GET /api/ffmpeg` (what this FFmpeg is: its
+   release, libavformat, the encoders and filters that matter, what the file allows, the process cap).
+5. `ffmpeg.allow_files` and `ffmpeg.allow_devices` are FFIN3's keys, written first by this lane because two routes need
+   their gate; their enforcement on the sources (canonical paths, Landlock) stays FFIN3's.
+
+**Why this is the same or better.** The shape is go2rtc's, so a go2rtc client works; the cost of a caller is bounded
+(go2rtc's hardware route can be asked for in a loop to start FFmpeg encodes for ever); and a credential no longer
+discloses the machine's hardware by default. **Not done:** the device enumeration itself (FFIN6, FFIN7: with the key on,
+the list is empty and the route answers `404 no sources`), `screen`, `listen` and `hardware` of `GET /api/ffmpeg` are
+constants (`false`, `false`, `off`) until FFIN3 and FFHW3 give them keys.
 
 ## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
 
@@ -10612,7 +10777,6 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
-
 ## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
 
 `crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
@@ -10658,3 +10822,27 @@ Decisions:
    browser: it would be a second MSE writer, so it is **not served** and is listed in COMPATIBILITY for the owner.
 6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
    applies to all three.
+
+## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
+
+go2rtc 1.9.15 (`internal/mpeg/mpeg.go` outputMpegTS, `pkg/mpegts/muxer.go`): `GET /api/stream.ts?src=` answers `video/mp2t`, writes the PAT and the PMT once
+at the start (measured: filled with `0x00` rather than `0xFF`), then one PES a frame with no program clock reference (`muxer.go` has no PCR; its demuxer reads
+and ignores it), H.264, H.265 and AAC only. A reader that joins late, or any decoder at a keyframe whose parameter sets were not repeated, reports
+`non-existing PPS 0 referenced` and `no frame!` (measured on FFmpeg 8.0.1 reading its stream for 5 s). MediaMTX 1.21.3 serves no raw MPEG-TS over HTTP: its
+`.ts` files are the segments of its HLS muxer (`internal/servers/hls/http_server.go`), so there is no row to be measured against.
+
+oxrtc does the same route and more: the frames are the stream's own (nothing re-encoded), Opus is carried too (`audio=opus`), the PAT and the PMT precede every
+keyframe and recur after 100 ms of the video's media (FFmpeg's `pat_pmt_at_frames` cadence, and the 100 ms DVB asks for), and every picture carries the
+clock reference. The cost is 376 bytes per 100 ms (0.7 % at 4 Mb/s); the gain is a reader that finds its tracks at any byte (proven by cutting a
+capture at a byte that is no packet's). The body starts with the cached group of pictures at its keyframe, so the first picture is at once (`start=next` waits
+for the next keyframe, as everywhere); it is a chunked body pulled only as fast as the client reads, under the bounds of `stream.mp4` (`rawout.rs`).
+
+**Interim.** The route is built on the muxer HLS's TS segments use (`oxrtc-mpegts`'s `Writer`), so a stream with B-frames carries decode times equal to its
+presentation times (the field is added by TSDMX4), a source restart is no discontinuity mark, a new track list restarts the continuity counters, and the PMT has
+no version to bump. `StreamMux` (TSDMX3: tables and clock reference on their own cadence, discontinuity, a PMT version) replaces the writer and the
+route's own table cadence (`ts.rs` `Tables`) when it lands; the route's tests stay, since they read the bytes. TSOUT2 stays open in the ROADMAP until then.
+
+Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H.264 and AAC): `ffmpeg -v warning -xerror` reads 5 s of oxrtc's output with no
+message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
+Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
