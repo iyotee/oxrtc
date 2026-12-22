@@ -1975,6 +1975,7 @@ handle).
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
 | `admit.rs` | which candidates of the peer are dialled (D188): the class of each against the signalling host's, port 0, unspecified, multicast, names and the cloud metadata address refused, 64 a session, the SDP filtered before str0m reads it |
+| `hosts_tests.rs` | tests of the local side: the loopback rule, `pull_ips`, `pull_interfaces`, `pull_networks` (the socket's family), `pull_udp_ports` and its exhausted-range refusal (D188) |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
 | `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
@@ -2006,13 +2007,13 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
 | `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
 
-## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
+## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
 alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
 the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
-pure part, with no network and no protocol; the table, the hub's resolution and the file that fills them are PC2 to PC6
-and PF1 to PF5.
+pure part, with no network and no protocol; PC2 adds the table of entries and what a new table asks of the streams; the hub's
+resolution (PC3) and the settings in force on a stream (PC4) are the next steps, and the file that fills the table is PF2.
 
 | File | What it holds |
 |---|---|
@@ -2020,7 +2021,12 @@ and PF1 to PF5.
 | `pattern.rs` | `PathPattern` (`parse("~^cam(\d+)$")`, `captures`, `is_match`, `groups`; bounds 1024 bytes, 32 groups, 1 MiB compiled, 250 nesting), `PathKey` (`Exact`, `Pattern`, `AllOthers` for `all`, `all_others` and `~^.*$`; `order`: patterns by byte order of their text, the alias last) |
 | `golang.rs` | Go's `regexp` dialect on the `regex` crate: the rewrite of the pattern text (ASCII `\d \w \s \b`, `\Q..\E`, stray braces, named groups as plain groups, class corner cases) and the refusals (flags `u x R`, `\u`, lone `\1`, repeat counts over 1000 or multiplying over 1000, `a**`) |
 | `template.rs` | `Template::parse` and `expand`, `PathContext{name, captures, query}`; `highest_group`, `placeholder_in_authority`; 4096 bytes in and out, `$MTX_QUERY` 1024 bytes, percent-encoded and only after a `?` |
-| `fuzzing.rs` | the harnesses of the targets `path_pattern` and `path_template` |
+| `conf.rs` | `PathPartial` (what an entry says: every field optional; `over` merges), `PathDefaults`, `PathConf` (`new(defaults, partial)`: MediaMTX's `newPath`, checked: `SourceKind` `Publisher` / `Sources(Vec<Template>)` / `Redirect`, `on_demand` yes/no/unset, delays, `max_readers`, `override_publisher`, `fallback`, `use_absolute_timestamp`, `source_fingerprint`, `allow_capture_in_host`, `capture_hosts`, `max_dynamic`, and the family slots); `ConfError`; 8 sources, 256 keys and 4096 values of slots, a delay of at most 366 days |
+| `family.rs` | `Secret` (`Debug` shows `<redacted>`), `Family`, `FamilyValue` (a typed value that prints only its size), `Slot`; `Family::recreates` is the part of the classification a family owns |
+| `capture.rs` | `CaptureHosts`: the machines a source made from a client's name may connect to (names, addresses, networks; never loopback, link-local, unspecified or multicast) |
+| `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
+| `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
+| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template` and `path_table` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
 touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to
@@ -2028,7 +2034,9 @@ touch names**: the recorder (F19) and every protocol that publishes keep the pla
 boundary, because the hub now accepts `a b` and `x:y`. A lane that needs a `~regex` matcher (F19's `record.streams`,
 F20's permission paths) uses `PathPattern`, not a second engine; `crates/record/src/select.rs` still has its own
 compile step and moves onto it when F19 next touches it. `crates/core/tests/data/pattern_corpus.tsv` and
-`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`).
+`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`); `find_golden.tsv` is 194 answers of two
+real MediaMTX gateways to "which entry serves this name" (`scripts/paths_find_golden.py`: a publisher's ANNOUNCE, SETUP and RECORD per name,
+`confName` read back from `/v3/paths/get`), asserted by `crates/core/tests/find_golden.rs`.
 
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
@@ -2656,6 +2664,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  A client that publishes by name (F13P2, D182) takes `recorder_named.rs`:
+  `ANNOUNCE` is judged by the core's `Ingest` (`RtspServerConfig::ingest`, built
+  by `apps/oxrtc/src/ingest.rs` from `rtsp.publish*`), `auth_publish.rs` is the
+  gate's publisher side (whose credential a request needs: `Scope`; the Digest
+  or Basic check against `Authorizer::secret`), the stream is claimed at
+  `RECORD` and its lease's end is watched beside the socket
+  (`PublishLease::closed_owned`); the medias the server does not carry are
+  tracks with no depacketizer (`recorder.rs` `Track`): set up, never read.
   `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
   sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
   `table.rs` tells a session by the address of its connection and its

@@ -483,8 +483,16 @@ is the one `POST /api/webrtc?dst=` gives today).
   recurring blackouts where it used to see a lag growing to 10 s, and so can a decoder that needs over 2 s to consume the cached group of pictures a new reader is given first (not measured, D18's review). Any other value, or two different ones, is
   refused with `400`. The reader's `User-Agent` is listed as the consumer's
   `user_agent`.
-- `ANNOUNCE`/`RECORD` (publication) for transcoders only, on one-time path
-  tokens; never open to arbitrary clients.
+- `ANNOUNCE`/`RECORD` (publication): on one-time path tokens for the transcoders (loopback only), and,
+  where `rtsp.publish` is `streams` or `any` (D182), by any client that gives the publish credential, on
+  `rtsp://host/<stream>`, over TCP. `Content-Type: application/sdp` is required (`415` otherwise, as go2rtc);
+  a media the server cannot carry (VP9, MP3, a data track) is set up and its data dropped, the others are
+  published, and an announce with nothing carried is a `415` whose body names what was refused; the stream is
+  taken at `RECORD` (MediaMTX takes its path at `ANNOUNCE`), so an announce that never records costs the
+  previous publisher nothing; `?timeout=N` (1 to 600 s) is go2rtc's read timeout. Statuses: `401` (Digest and
+  Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
+  may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
+  `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
@@ -496,6 +504,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   | Wrong credential | `401`, then the connection closes | `401` after 250 ms, then the connection closes; one warning per 10 s with a count, never the credential |
   | None given | `401`, the connection stays open for the retry | the same |
   | Publication (`ANNOUNCE` on `_publish/<token>`) | asked like the rest | not asked: the 128-bit token is its credential, and it is taken from loopback only |
+  | Publication by name (`ANNOUNCE` on `/<stream>`, D182) | asked of non-loopback peers only, so any publisher on loopback publishes with no credential or a wrong one (measured) | the publisher's own credential (`rtsp.publish_username`, else `rtsp.username`), asked of loopback too unless `rtsp.local_auth: false` or no credential is configured; never a reader's |
 
   A Digest nonce belongs to the connection that was given it: an answer made
   for another one (a player reusing its last connection's) is a `401` with
