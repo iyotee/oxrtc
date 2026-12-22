@@ -10265,3 +10265,48 @@ read, a second input, a graph that opens a connection) is refused with the token
 The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
+
+## D172 - A listening RTP source locks each track to its first sender, puts packets back in order inside a bounded window and sheds past a ceiling (F14 RAWNET2, 2026-12-22)
+
+`rtp://` and `udp+rtp://` (`crates/rawnet`) listen: an encoder pushes RTP at a
+port. MediaMTX 1.21.3's `udp+rtp://` source (`internal/staticsources/rtp/source.go`,
+read, not copied) takes the SDP from `rtpSDP`, tells the media apart by payload
+type on one port, validates nothing but that a packet parses, numbers losses
+with its receiver and **accepts any sender and any SSRC**: its first packet
+makes the path ready, and every later packet of a known payload type goes into
+the stream. go2rtc 1.9.15 has no RTP source of its own (`ffmpeg:rtp://` needs an
+SDP file that no scheme supplies).
+
+What oxrtc does, and why it is the same or better:
+
+- **The same**: the SDP (here a `#sdp=` fragment, since a stream is one string),
+  one port for every media told apart by payload type, losses counted and said
+  in the log at most every 10 s, the first packet starts the stream.
+- **Better, the sender is locked.** A track keeps the SSRC (and the address) of
+  the first packet of the run; another SSRC on that payload type is dropped and
+  counted until the first has been silent for 2 s, when it takes over and the
+  source starts the run again (an encoder restart is taken, a stranger while
+  the encoder talks is not). `?source=` filters by address in the socket layer
+  (RAWNET1). The real-path test floods 500 packets of another SSRC at a stream
+  FFmpeg is feeding: none enters, the reader's pictures go on.
+- **Better, packets are put back in order.** A reorder window of 32 packets or
+  100 ms, bounded per track, with duplicates and late packets told apart and
+  counted (`GET /api/streams` shows `reordered`, `duplicate`, `late`,
+  `dropped`). Through a seeded relay that drops 2 %, swaps 4 % and duplicates
+  2 % of FFmpeg's datagrams, the stream goes on and the counts agree with what
+  the relay did (`crates/rawnet/tests/ffmpeg_rtp.rs`).
+- **Better, a ceiling.** `#max_pps=` (50000 a second a socket) sheds the excess
+  and counts it, so a flood costs a counter, not the host's CPU.
+- **Better, the FFmpeg layout**: `#audio_port=` reads the sound FFmpeg writes to
+  its own port, which one port per path cannot.
+- **Bounds**: an SDP of 8 KiB, 8 media sections, 32 payload types a section, an
+  `fmtp` of 1 KiB; sockets counted with `sources.max_listeners`.
+- **One RTP path**: the depacketizers are `oxrtc-depacketize`'s, the interarrival
+  jitter is the RTSP client's (moved to the same crate), the codec table is a
+  row-per-encoding table with the ratchet every crate answers.
+
+Not measured, and said: on this PC MediaMTX 1.21.3 with `udp+rtp://127.0.0.1:P`
+and an `rtpSDP` did not become ready in 4 s of FFmpeg's push (its path answered
+404 to DESCRIBE, its log said only "connecting"); the cause was not found, so
+no figure of MediaMTX is given for the reordering or the first picture, and
+the claim above about its sender handling is from its source, not from a run.

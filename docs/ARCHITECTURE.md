@@ -74,6 +74,25 @@ frames on the core's `ProducerSink`. It depends on the core and on tokio's
 depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
+`crates/rawnet` (`oxrtc-rawnet`, F14, RAWNET2) is another: sources that
+**listen**. `rtp://` and `udp+rtp://` are the first (RAWNET3 to RAWNET5 add
+MPEG-TS over UDP, RTP carrying MPEG-TS, Unix and TCP sockets). It depends on the
+core, on `oxrtc-net` (the UDP socket and the listener registry of RAWNET1) and
+on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
+`sdp.rs` is a bounded SDP reader (media, `rtpmap`, `fmtp`, `c=`, `source-filter`),
+`spec.rs` the plan of a source (the URL, `?source=` and `?interface=`, the
+`#sdp=` or the `#video=`/`#audio=` shorthands, `#audio_port=`, the options),
+`codec_table.rs` the encodings it maps with the ratchet of `oxrtc_core::carry`,
+`receiver.rs` the state machine of a socket (header check, payload-type
+demultiplexing, the sender lock, the reorder window, counts, the
+packets-a-second ceiling, the jitter; no clock and no socket in it), and
+`source.rs` the run: bind through `ListenerRegistry`, read datagrams, hand them
+to the receiver, depacketize what comes out in order and publish. The
+`RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
+buffer of `sources:`. The fuzz targets are `rtp_sdp` and `rtp_receiver` (`fuzzing.rs`,
+`fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
+`crates/depacketize/src/jitter.rs` so that both read it from one place.
+
 `crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication
 engine's pure parts, with no socket and no dependency on a protocol crate, which
 the API and the binary use and the protocol crates do not. Its first modules
