@@ -74,6 +74,25 @@ frames on the core's `ProducerSink`. It depends on the core and on tokio's
 depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
+`crates/rawnet` (`oxrtc-rawnet`, F14, RAWNET2) is another: sources that
+**listen**. `rtp://` and `udp+rtp://` are the first (RAWNET3 to RAWNET5 add
+MPEG-TS over UDP, RTP carrying MPEG-TS, Unix and TCP sockets). It depends on the
+core, on `oxrtc-net` (the UDP socket and the listener registry of RAWNET1) and
+on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
+`sdp.rs` is a bounded SDP reader (media, `rtpmap`, `fmtp`, `c=`, `source-filter`),
+`spec.rs` the plan of a source (the URL, `?source=` and `?interface=`, the
+`#sdp=` or the `#video=`/`#audio=` shorthands, `#audio_port=`, the options),
+`codec_table.rs` the encodings it maps with the ratchet of `oxrtc_core::carry`,
+`receiver.rs` the state machine of a socket (header check, payload-type
+demultiplexing, the sender lock, the reorder window, counts, the
+packets-a-second ceiling, the jitter; no clock and no socket in it), and
+`source.rs` the run: bind through `ListenerRegistry`, read datagrams, hand them
+to the receiver, depacketize what comes out in order and publish. The
+`RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
+buffer of `sources:`. The fuzz targets are `rtp_sdp` and `rtp_receiver` (`fuzzing.rs`,
+`fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
+`crates/depacketize/src/jitter.rs` so that both read it from one place.
+
 `crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication
 engine's pure parts, with no socket and no dependency on a protocol crate, which
 the API and the binary use and the protocol crates do not. Its first modules
@@ -209,7 +228,10 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 %elapsed %time %cause`, bounded to 256 bytes), `font.rs` (an original 7 x 9 bitmap font), `canvas.rs` (a bounded
 4:2:0 BT.709 picture, the text laid out centred in up to 4 lines) and `audio.rs` (silence of every sound codec a slate
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
-H.264, JPEG and file generators and the `GapRun` that wraps them follow in the same crate (F24 G2 onward).
+`h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
+its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
+and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group, pts from the picture count); `text.rs` is what a slate says
+for each cause. The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
@@ -301,6 +323,24 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
   has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
   probe deadline for a codec it already knows.
+  The switch is made invisible in both directions (F24A3, D169). The slate's frames are dated from its origin (the
+  instant `gap_begin` ran: `received = origin + pts`, not the moment the generator was polled), so every track of a
+  slate shares one origin and a sound and its picture start together; the channel keeps where each slate track got to
+  (`Tail`: its latest time and the step between its last two frames) and at the cutover hands the timelines
+  `Timelines::finish_after(end)`, `end` being the latest of those times plus one step (40 ms at least). The first
+  anchor the source makes is moved to `end` when the wall clock would put it sooner, by at most 250 ms
+  (`MAX_FINISH`: a slate of 4 pictures a second or more is finished whole, Motion JPEG at 1 a second is cut short),
+  and the anchors of every other track move by the same amount, so a sound that arrived before the picture it goes
+  with keeps its offset; one delay, used once, forgotten by the next restart. A source of another shape than the
+  slate tells its consumers once (the track list itself: an RTSP reader goes on when kinds, codecs and rates are the
+  same and ends otherwise, a WebRTC session `set_tracks`, MSE and MP4 write a new init segment, HLS and DASH a
+  discontinuity) and the log says it once per change (`stream garden: tracks changed from the slate (h264 -> h265)`,
+  `SlotGap::shape_change`: the same change at the next outage is not repeated); a source that returns with fewer
+  kinds ends the sound as any new track list does. The slate's group is the channel's cached group while it runs, a
+  consumer joining then starts at its keyframe at once, one joining after the cutover gets the live keyframe and none
+  of the slate (the list change clears the group), and a consumer that falls behind loses slate frames as it loses
+  live ones and resumes at the next slate keyframe. A source that returns and fails again within the cutover wait
+  (`min_slate`) has its held frames dropped (`reset_beside_gap`) and the slate goes on.
   The file's section is `crates/api/src/config/always.rs` (F24P1; the value parsers are in `always_keys.rs`):
   `AlwaysSection` (the section's keys as defaults, one `AlwaysEntry` per `streams` selector, an entry's keys over
   them, `tracks`/`file`/`image` replaced as one unit), `AlwaysSection::load` (reads each named file once, size
@@ -1600,7 +1640,10 @@ the bytes of its frames; times wrap at 33 bits, as every reader expects.
 | `psi.rs`, `crc.rs` | the PAT and the PMT (an `Opus` registration and its extension descriptor for Opus), their CRC-32/MPEG-2 |
 | `continuity.rs` | `rewound`: a copy of packets whose continuity counters, each PID's moved back by its packets with a payload, end just before the original's begin, so that the copy then the original read as one run (HLS's first keyframe alone, D47: FFmpeg read the same counters twice as lost packets) |
 | `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC, each PES with its times, PCR and random access); the demuxer below is the one of sources |
-| `fuzzing.rs`, `fuzzing/demux.rs` | the harnesses of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` |
+| `fuzzing.rs`, `fuzzing/demux.rs`, `fuzzing/source.rs` | the harnesses of `mpegts_reader`, `mpegts_writer`, `mpegts_demux` and `mpegts_source` |
+| `source.rs`, `source_types.rs` | `TsSource`: the demuxer with a reader per stream; `push`, `finish`, `give_up_probing`, `select`; `SourceEvent`, `SourceLimits` (probe 1000 ms and 5 MiB, 16 MiB a picture, 4096 units), `SourceCounters`; the tracks announced when every stream gave a frame or the probe ended, later streams added at the end |
+| `es_read.rs`, `h26x_au.rs`, `h264_au.rs`, `h265_au.rs`, `h264_slice.rs` | the reader trait and `unsupported_codec` (the one table of streams not read yet); H.264 and H.265 access units cut by the codec's own picture rules from PES in any cut, the parameter sets kept and put in band ahead of every keyframe; the slice header fields H.264 compares |
+| `aac_read.rs`, `audio_read.rs`, `clock.rs` | AAC in ADTS and in LATM (LOAS) cut across PES and dated by sample count; Opus behind its control header and G.711 on `0x90`/`0x91`; the 33-bit clock unwrapped against the last time of any stream, a jump closed up |
 | `demux.rs`, `demux/sync.rs`, `demux/tables.rs` | `Demuxer`: `push`, `finish`, `select`, `programs`, `counters`; the alignment (strides 188, 192, 204), the packet loop, the PAT and PMT |
 | `header.rs`, `section.rs`, `assemble.rs`, `sink.rs` | a packet's header and adaptation field; sections put back together from PSI packets with their CRC; a PES put back together from a PID's payloads (times with marker bits, declared and open length); the per-PID state (continuity, bytes held, counters, the PES waiting for the alignment to be confirmed) |
 | `program.rs`, `events.rs` | `ProgramInfo`, `StreamInfo`, `StreamKind` (stream types, registration and DVB descriptors); `DemuxEvent`, `PesPacket`, `Limits`, `Counters`, `Selection`, `Refusal` |
@@ -1670,12 +1713,22 @@ waiting to be confirmed and the bytes not yet decided on, checked after every
 dropped (packets, skipped bytes, sync losses, transport errors, null packets,
 duplicates, discontinuities, CRC errors, bad and oversize sections, orphan
 packets, bad PES, truncated PES, oversize PES, lost PES, ...). Proof:
-`demux_tests.rs` (streams by hand: each rule and each bound),
+`demux_tests.rs`, `demux_limits_tests.rs` and `demux_robust_tests.rs` (streams by hand: each rule, each bound, a byte lost or added at every offset),
 `tests/demux_ffmpeg.rs` (FFmpeg 8.0.1 streams: H.264 with B-frames and AAC,
 HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
 `pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
 and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
 and its proptest twin.
+
+`TsSource` (`source.rs`, TSDMX2, D168) is the demuxer's other half: each PES goes to the reader of its stream, and
+what comes out is the core's tracks and frames. The pictures of H.264 and H.265 are put together from the NAL
+units, not from the PES (a PES may hold two pictures, or half of one); the audio is cut from the bytes of
+successive PES as one stream; every time is on one axis (the 33-bit wrap and a jump closed up, the first time of the
+stream is 0, an audio frame after the first in a PES is dated by its sample count). It does no I/O and has no
+clock: the probe that waits for every stream is measured on the stream's own times, and `give_up_probing` is
+the caller's timer. `unsupported_codec` is the one table of what is not read yet (MPEG-1/2/4 video, MPEG audio, AC-3,
+E-AC-3, KLV, subtitles): F30 deletes a line and adds a reader. Proof: `source_tests.rs`, `source_audio_tests.rs`,
+`tests/source_ffmpeg.rs` (FFmpeg 8.0.1 streams against `ffmpeg -c copy` and `ffprobe`), the fuzz target `mpegts_source`.
 
 ## RTSP tunnels (`crates/rtsp-tunnel`)
 
@@ -1833,8 +1886,11 @@ handle).
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
-| `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each) |
-| `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media), the handshake deadline, the first picture's keyframe request every second until it starts |
+| `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
+| `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
+| `keyframe.rs` | when a picture is asked for (D176): at once when the peer's stream is known, every second for five requests and every 3 s after, a `FIR` on every other request from the third where the answer has `ccm fir`, at once again after a break, within two requests a second per line whoever asks (a consumer, a loss); sans-io |
+| `timing.rs` | the dates of a line's frames: arrival places the first unit, the sender reports (RTCP SR) of every line align sound with picture by a slew of a tenth of the time, never backwards, a report more than 2 s from the arrival dates not believed, an RTP jump of 10 s either way goes on from where the dates were |
+| `stats.rs` | `PeerSession::stats()`: `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms` and `rtt_ms` read from str0m's once-a-second statistics event, `bitrate_bps` from the session's byte count over each window |
 | `io.rs` | the task: commands, datagrams and timers into the engine, the clock read again at every wake (R48) |
 | `frames.rs`, `params.rs` | from str0m's access units to the stream's frames: the track list is announced when every negotiated line has delivered (video: a keyframe with its parameter sets) or 2 s after the first has; one timeline; video starts at a keyframe and waits for the next after a break; what waits for the list is bounded (256 frames, 8 MiB) |
 | `session.rs` | the `PeerSession` handle |

@@ -38,6 +38,7 @@ oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
 oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
+oxrtc-rawnet = { path = "../crates/rawnet", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
@@ -278,6 +279,13 @@ bench = false
 [[bin]]
 name = "mpegts_demux"
 path = "fuzz_targets/mpegts_demux.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpegts_source"
+path = "fuzz_targets/mpegts_source.rs"
 test = false
 doc = false
 bench = false
@@ -612,6 +620,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "slate_h264_sps"
+path = "fuzz_targets/slate_h264_sps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "onvif_source_spec"
 path = "fuzz_targets/onvif_source_spec.rs"
 test = false
@@ -684,6 +699,20 @@ bench = false
 [[bin]]
 name = "hls_playlist"
 path = "fuzz_targets/hls_playlist.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtp_sdp"
+path = "fuzz_targets/rtp_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtp_receiver"
+path = "fuzz_targets/rtp_receiver.rs"
 test = false
 doc = false
 bench = false
