@@ -40,6 +40,8 @@ class Viewer:
     # Each presented picture is also read as `camera`, `slate` or `other` (framecode.classify_rgba): scenarios
     # with `always:` (F24B1).
     classify: bool = False
+    # The viewer arrives this long after the run begins (AA02: twenty arrivals eight seconds apart; webrtc `stagger_ms`).
+    start_ms: int = 0
 
     def job(self) -> dict:
         return {
@@ -48,6 +50,7 @@ class Viewer:
             "cycles": self.cycles, "holdAfterFirstFrameMs": self.hold_after_first_frame_ms,
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
             "reconnect": self.reconnect, "classify": self.classify,
+            "startDelayMs": self.start_ms,
         }
 
 

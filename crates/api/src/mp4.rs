@@ -87,7 +87,7 @@ pub(crate) fn responses(limits: &Mp4Limits) -> Slots {
 
 /// Every codec the writer takes, in the order every egress shares.
 fn writable() -> Want {
-    Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16])
+    Want::preferred(crate::outputs::MP4_WRITABLE)
 }
 
 /// What a `stream.mp4` query asks for, as go2rtc reads it: `mp4` (its first
