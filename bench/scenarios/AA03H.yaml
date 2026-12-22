@@ -1,0 +1,15 @@
+id: AA03H
+title: What a held slate costs - 25 away streams kept connected, nobody reading
+measures: [always-available, cpu, memory]
+status: ready
+notes: >
+  The second half of the plan's AA03: the same twenty-five streams whose camera never started, for 3 minutes, with no
+  viewer and no reader at all. oxrtc has `hold` on: nothing runs but the held sources (the connections it keeps trying
+  to make, no generator while nobody reads). MediaMTX's alwaysAvailable paths run a generator each whether anyone reads
+  or not (twenty-five of them), and go2rtc has nothing to hold. Measured: the server tree's CPU, RSS, handles and
+  threads, per stream; there is no picture delivered, so no cost per picture.
+duration_s: 180
+cameras:
+  count: 25
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+always: {cameras: all, camera: never, hold: true}

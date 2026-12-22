@@ -13,7 +13,7 @@ A scenario is data, never code. Its keys:
                                   names them and their numbers are the camera
                                   numbers of every group below
     cameras: {count, profile}     profile = cams/media.Profile fields
-    webrtc:  [{cameras, per_camera, want, sub, decode_first, cycles, hold_ms, gap_ms, spread_ms, reconnect,
+    webrtc:  [{cameras, per_camera, want, sub, decode_first, cycles, hold_ms, gap_ms, spread_ms, stagger_ms, reconnect,
                browsers, tile_px}]
              `browsers: N` (real layout): N browser processes, each holding a copy of the
              group's viewers (N people on N devices), tiles of `tile_px` at 16:9
@@ -246,6 +246,9 @@ def validate(data: dict) -> None:
             raise ScenarioError(f"browsers must be 0..{MAX_BROWSERS}")
         if browsers and layout(data) != "real":
             raise ScenarioError("browsers belongs to the real layout")
+        stagger = group.get("stagger_ms", 0)
+        if isinstance(stagger, bool) or not isinstance(stagger, int) or not 0 <= stagger <= 60000:
+            raise ScenarioError("stagger_ms must be 0..60000")
         tile = group.get("tile_px", 0)
         if not isinstance(tile, int) or not 0 <= tile <= 1920:
             raise ScenarioError("tile_px must be 0..1920")

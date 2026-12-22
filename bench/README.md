@@ -342,6 +342,12 @@ playback: true    # the playback listener (default: on with record:, off otherwi
   depends on the server and every offer lands at the same phase of the GOP:
   in phase A, go2rtc's L03 cycle was two GOPs to within 30 ms and its "cold
   start" read 515 ms flat, a keyframe always 400 ms away.
+- **Arrivals** (AA02): a webrtc group's `stagger_ms` makes viewer k of the group arrive `k x stagger_ms` after the run
+  begins (`startDelayMs` of the probe's job): twenty viewers with `cycles: 1` are twenty fresh sessions eight seconds
+  apart, each given up after its first picture. With `always.camera: never` the camera is never started (no
+  publisher, no clock read) and a viewer shown nothing is a figure (`no_picture`), not a failed run; the run's
+  first picture, its slowest, and for AA03 and AA03H the cost per stream and per delivered picture
+  (`always_metrics.cost`) are in the record's `always.run`.
 - **Reconnect** (R01, R02): a lost session is replaced as openIVR's live view
   does (`frontend/src/stores/streaming.ts`: failed or closed at once,
   disconnected after 5 s, retried after 1 s, 2 s, 4 s ... 30 s). MediaMTX
