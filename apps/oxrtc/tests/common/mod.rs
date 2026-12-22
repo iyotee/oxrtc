@@ -425,7 +425,9 @@ fn is_probe(process: &sysinfo::Process) -> bool {
 /// The FFmpeg processes `parent` started itself (its direct children).
 pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     let mut system = sysinfo::System::new();
-    system.refresh_processes();
+    // The command line is read only when asked: by default `refresh_processes` leaves it
+    // empty on Linux, and a probe would then pass for a transcode (CI, F16 FFIN2).
+    system.refresh_processes_specifics(sysinfo::ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet));
     let parent = sysinfo::Pid::from_u32(parent);
     system
         .processes()

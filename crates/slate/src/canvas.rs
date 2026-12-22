@@ -293,6 +293,17 @@ impl Canvas {
         }
     }
 
+    /// Fills the rectangle at (`x`, `y`) of `width` x `height` pixels with
+    /// `colour`, clipped to the visible picture.
+    pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, colour: Rgb) {
+        let ink = colour.to_yuv();
+        for row in y..y.saturating_add(height).min(self.height) {
+            for column in x..x.saturating_add(width).min(self.width) {
+                self.put(column, row, ink);
+            }
+        }
+    }
+
     /// A `size` x `size` square of ink, clipped to the visible picture.
     fn block(&mut self, x: usize, y: usize, size: usize, ink: Yuv) {
         for dy in 0..size {

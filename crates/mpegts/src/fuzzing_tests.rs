@@ -155,7 +155,7 @@ fn write_seeds() {
         ("one_packet", vec![0x47; 188]),
     ];
     // Operations for the demuxer's harness: video and audio PES, declared and
-    // not, undamaged and each damage (a packet lost, repeated, flagged, padded).
+    // not, undamaged and each damage (a packet lost, repeated, swapped, flagged, padded, a byte lost).
     let demux_ops: Vec<u8> = {
         let mut out = vec![0x14u8];
         for (op, len) in [
