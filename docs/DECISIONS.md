@@ -8771,6 +8771,75 @@ expression that needs quoting makes a file that does not parse (an error, never 
 Changes if: a go2rtc file in the wild depends on a value pasted into the structure (a variable holding `key: value` lines),
 which is the injection this refuses; or a service manager's credentials directory holds a name this refuses.
 
+## D134 - RTSP client tunnels: the pumps live in the codec crate, a password goes out only when the server asks for it, and a redirect is an error (2026-12-14)
+
+F13T2: `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` (MediaMTX's schemes) and go2rtc's
+`#transport=ws://[user:pass@]host[:port]/path` (and `wss://`) on the RTSP client.
+
+**What the references do** (measured on the binaries, 2026-12-14; the bytes of F13T1's captures agree):
+
+- **MediaMTX 1.21.3**, as a client (`source: rtsp+ws://u:p%40ss@127.0.0.1:<port>/cam` against a recording TCP
+  server): `GET / HTTP/1.1`, `Host: 127.0.0.1:<port>`, `User-Agent: Go-http-client/1.1`, `Sec-WebSocket-Protocol:
+  rtsp.onvif.org`, **no `Authorization`**: the URL's credentials are the RTSP login only, and the path of the URL is not
+  the WebSocket's target (it is `/`). `rtsp+http://...`: `GET /cam HTTP/1.1` with `X-Sessioncookie` (32 hex digits) and
+  `Accept: application/x-rtsp-tunnelled`, then a `POST /cam` with `Content-Length: 30000` and one base64 body, again
+  with no `Authorization`. No port: `rtsp+ws` dials 554 and `rtsps+ws` 322 (a listener on each told them apart);
+  `rtsp+http` with no port reached none of 80, 322, 443, 554 and 8554 within 12 s (cause not traced). It serves both
+  tunnels on its RTSP port. What it answers to a `401` of the tunnel was not measured.
+- **go2rtc 1.9.15**, as a client of `#transport=ws://` (its own process pulling through a tunnel front): `GET <path as
+  written>` with `Sec-WebSocket-Protocol: binary` (Axis cameras ask for it); with user information in the address it
+  **sends `Authorization: Basic` on its first request, before any challenge** (Go's HTTP client does) and, on a `401`
+  that offers Digest, asks again with Digest; other challenges end the source (`unsupported auth`, read in
+  `pkg/tcp/request.go`). Its HTTP client follows redirects (Go's default, 10 hops: read in `pkg/tcp/request.go`, no
+  `CheckRedirect`). It has no HTTP tunnel client and no tunnel scheme.
+
+**What oxrtc does, and why it is the same or better.**
+
+- Both dialects, each as its reference sends it: the four schemes take MediaMTX's (`/` and `rtsp.onvif.org` for the
+  WebSocket, the URL's path and a 32-digit cookie for the HTTP tunnel) and `#transport=ws://` go2rtc's (the address
+  as written, `binary`). Default ports 554 and 322, as MediaMTX's measured.
+- **A password goes out only when the server asks for it.** go2rtc sends Basic first, whether the server needs it
+  or not (and in clear text on a `ws://` address); MediaMTX sends none on the tunnel's own requests (what it does with a `401` was not measured). oxrtc sends nothing, reads the
+  `401`, and answers with Digest when it is offered and Basic otherwise (`http-auth`, the client the HTTP webcam driver and retina
+  already use: no new dependency), once, on a fresh connection, with the method of each request (the HTTP tunnel's `POST`
+  is answered for `POST`). A server that needs no login never sees the password; a server that offers Digest
+  never sees it in clear text. The URL's credentials of an `rtsp+ws://` source are lent to the tunnel's HTTP too
+  (a camera that guards its WebSocket with the camera's own login); in
+  `#transport=ws://user:pass@...` the credentials belong to the WebSocket alone and the RTSP URL's go to RTSP.
+- **A redirect is an error** (`the server answered 302 to the WebSocket upgrade (a redirect is not followed)`), never
+  followed: a tunnel that bounces the client to another host is the classic way to point a camera gateway at an
+  internal address, and no camera sends one. go2rtc follows up to 10.
+- **`wss://` checks the certificate of a name and not of an address** (go2rtc's `https`: an address has no
+  certificate an authority signs); `#insecure` turns it off and `#verify` forces it, `#fingerprint=` pins it, as for `rtsps`.
+  `rtsps+...` is unchecked unless `#verify` says so, as `rtsps` is (D20).
+- **The tunnel's media is TCP.** `#transport` on a tunnel scheme can say only `tcp`; a tunnel inside a tunnel
+  (`#transport=ws://` on `rtsp+ws://`), `#transport=ws://` on `rtsps://` or `rtspx://`, `#verify` on a plain `rtsp+ws` are refused
+  when the stream is made. A tunnel to a loopback port of this very server is a tunnel, not the alias of one of its streams.
+- **One implementation of each tunnel, for both sides.** The part that runs a tunnel over a connection (decode,
+  mask, pong, ping, close; base64 both ways) is `rtsp-tunnel`'s feature `io`
+  (`pump.rs`, `pump_http.rs`): a pipe of 64 KiB each way for the RTSP code and one task for the wire. The client
+  here uses it as a `Connector` of retina (D20's hook); the server of F13T3 will use the same code, so that a frame
+  is read and written in one place only. The cost is an in-memory copy and a task per tunnel; a camera's
+  stream is a few megabits, which that does not notice. The `io` feature keeps the fuzz harness free of Tokio.
+- A quiet WebSocket is pinged every 30 s (RTSP's own keepalive is a request every half of the session timeout; an
+  idle NAT forgets a connection sooner); only the latest ping is answered, so a flood costs one pong, not one each.
+  The masking key of every frame is drawn from the system's random source; no random source, no frame.
+- Nothing about a source's credentials or target is printed: the tunnel's debug text has neither, every refusal is a
+  sentence of ours, and the spec's redaction covers `#transport=ws://user:pw@`.
+
+**Proofs** (real): MediaMTX 1.21.3 serves `rtsp+ws` and `rtsp+http` on its RTSP port with FFmpeg's test pattern published
+and oxrtc plays both; a tunnel front (the server side of both tunnels, test code) in front of go2rtc 1.9.15 plays in all
+three of oxrtc's forms; go2rtc's own `#transport=ws://` client pulls through the front with no login, with a Basic and
+with a Digest one (`crates/rtsp-client/tests/peers.rs`); the fake camera behind the front covers Digest on both tunnels,
+Basic, a refused login, a redirect, a server that is not HTTP, TLS (`rtsps+ws`, `rtsps+http`, `wss`) and `#verify`
+(`tests/tunnels.rs`); the pumps are tested in `rtsp-tunnel` on both roles. Not proven here: Axis and Dahua cameras
+themselves (the plan's "recorded handshakes" are go2rtc's measured `GET`, `binary`, Basic then Digest above; no camera was opened).
+
+Changes if: a camera is found that wants `rtsp.onvif.org` on a `#transport=ws://` address (the subprotocol is then
+a fragment), or whose WebSocket target for `rtsp+ws://` is the URL's path and not `/`, or a tunnel server that
+refuses the first request without credentials and closes before the challenge (it would need Basic sent first, as go2rtc does,
+behind an option), or MediaMTX's `rtsp+http` default port is found to be 80.
+
 ## D135 - The slate's text raster and sound generators: an original font, silence written by hand, and where each codec's floor is (F24 G1, 2026-12-14)
 
 `crates/slate` (`oxrtc-slate`) holds what an always-available stream shows and plays while its source is away; this is
@@ -10777,6 +10846,51 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
+
+`crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
+`rtsp-to-webrtc` 0.6.1 speaks two servers: RTSPtoWeb's (HASSHM1) and the older `deepch/RTSPtoWebRTC`, whose
+`WebRTCClient.offer_stream_id` posts `url` and `sdp64` to `POST /stream` and reads `{"sdp64": ...}`. Measured on go2rtc
+1.9.15 (2026-12-22, `work/hasshm/g2r2`): `POST /stream` is a `307` to `/stream/`; `POST /stream/receiver/<id>`,
+`GET /stream/codec/<id>` are `404 stream not found` (it looks for a stream named `receiver` or `codec`);
+`POST /streams/multi/control/add` is `404`; `/stream/<id>/channel/0/hls/live/index.m3u8` and `.../mse` are `500
+SetRemoteDescription called with no ice-ufrag`. MediaMTX 1.21.3 has none of these routes. RTSPtoWeb's current source
+(deepch/RTSPtoWeb, `doc/api.md` and `internal/server/api_streams.go`, MIT, read as the specification) fixes the batch
+bodies: `{"streams": {id: stream}}` and an array of ids, answered `200` with a status per stream and `0` overall when
+one failed; its `delete` answers `GET`, `POST` and `DELETE`.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| `POST /stream` (url + sdp64) | `307` | none | `{"sdp64"}`, a stream made for the address |
+| batch add / delete | `404` | none | per-stream status, at most 256 |
+| `hls`, `hlsll` aliases | `500` | none | `307` to this server's own HLS session |
+| streams a request can make | no bound | n/a | `api.rtsp_to_web_max`, idle removal |
+
+Decisions:
+
+1. *One stream for an address, found before it is made.* `POST /stream` reads the stream that already reads exactly
+   that address (a hub stream with that one source, the operator's or an earlier request's) before it makes one: a
+   camera that rations its connections (the owner's XM cameras) is not opened twice, and watching an existing stream
+   needs no permission to change streams (the same credential watches any stream by id through `/api/webrtc`).
+   Otherwise the stream is `rtspw_` and the 16 hex digits of the address's FNV-1a (the hash `src_<hash>` already uses:
+   one function, `streams::fnv_hex`), counted in HASSHM1's registry (one cap, one idle sweep, one list), made only
+   while `api.allow_stream_changes` holds. A collision of two addresses is a `409` on the second, never an overwrite.
+2. *Errors tell their status.* The plan said `500` for every failure of the old form; the library reads `{"error"}`
+   from any status of 400 or more, so the status is exact (`400` bad form or scheme, `403` permission, `503` past the
+   cap or the session limits, `500` a source that does not open, `501` WebRTC off) and the body is the old server's.
+3. *The cap answers `503`* (the plan's wording) here, where HASSHM1's management routes answer `429`: an offer is a
+   request for a service the server cannot give now, a management call is a client past its quota. Both name
+   `api.rtsp_to_web_max`.
+4. *`receiver` and `codec` are no stream ids.* The old server's paths `/stream/receiver/<id>` and `/stream/codec/<id>`
+   would be shadowed by a stream of that name, so the ids are refused (`400`) instead of made unreachable.
+5. *HLS is aliased by a redirect, MSE is not.* `hls/live/index.m3u8` and `hlsll/live/index.m3u8` answer `307` to
+   `/api/stream.m3u8?src=<stream>`: the playlist's addresses are relative, so a player that follows the redirect reads
+   this server's own session, with Low-Latency parts for a client that asks (one session kind serves both names): no
+   second HLS. RTSPtoWeb's `mse` WebSocket is a different protocol (a binary message of `9` and the codec list, then
+   the init segment and fragments; `/api/ws` takes JSON commands), and a WebSocket redirect is not followed by a
+   browser: it would be a second MSE writer, so it is **not served** and is listed in COMPATIBILITY for the owner.
+6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
+   applies to all three.
 
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 

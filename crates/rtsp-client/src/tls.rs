@@ -54,25 +54,36 @@ impl TlsConnector {
     }
 
     async fn open(&self, url: &Url) -> Result<ConnectedStream, String> {
-        let host = match url.host().ok_or("the URL has no host")? {
-            Host::Domain(name) => name.to_owned(),
-            Host::Ipv4(addr) => addr.to_string(),
-            Host::Ipv6(addr) => addr.to_string(),
-        };
-        let port = port_of(url, self.default_port);
+        let host = host_of(url)?;
+        self.dial(&host, port_of(url, self.default_port)).await
+    }
+
+    /// Connects to `host:port` (every address of the name in turn) and runs the
+    /// TLS handshake: the secured connection, within this connector's budget.
+    /// A tunnel of `rtsps+ws` or `rtsps+http` is carried by one of these.
+    pub(crate) async fn dial(&self, host: &str, port: u16) -> Result<ConnectedStream, String> {
         let started = Instant::now();
-        let tcp = oxrtc_net::connect(&host, port, self.budget).await?;
+        let tcp = oxrtc_net::connect(host, port, self.budget).await?;
         // RTSP is small requests and answers: do not wait to merge them.
         let _ = tcp.set_nodelay(true);
         let (local_addr, peer_addr) =
             tcp.local_addr().and_then(|l| tcp.peer_addr().map(|p| (l, p))).map_err(|e| e.to_string())?;
         let left = self.budget.saturating_sub(started.elapsed());
         let secured = match &self.pin {
-            Some(pin) => self.tls.handshake_pinned(&host, *pin.as_bytes(), tcp, left).await?,
-            None => self.tls.handshake(&host, self.verify, tcp, left).await?,
+            Some(pin) => self.tls.handshake_pinned(host, *pin.as_bytes(), tcp, left).await?,
+            None => self.tls.handshake(host, self.verify, tcp, left).await?,
         };
         Ok(ConnectedStream { stream: Box::new(Secured(secured)), local_addr, peer_addr })
     }
+}
+
+/// The host a URL names, as a name or an address without brackets.
+pub(crate) fn host_of(url: &Url) -> Result<String, String> {
+    Ok(match url.host().ok_or("the URL has no host")? {
+        Host::Domain(name) => name.to_owned(),
+        Host::Ipv4(addr) => addr.to_string(),
+        Host::Ipv6(addr) => addr.to_string(),
+    })
 }
 
 impl Connector for TlsConnector {
