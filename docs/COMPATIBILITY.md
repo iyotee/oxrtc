@@ -1511,6 +1511,25 @@ the codec a sound it can play for G.722 (go2rtc), G.726, L24, Speex, AMR-NB, Vor
 conversion-free path for L16 depends on an offer Edge does not make. The rows oxrtc must hold, and the one defect of
 go2rtc it must not copy (a clock rate of 0), are listed in D118; the fixtures above are the contract tests' input.
 
+## What each egress does when the shape changes (slate to source and back, F24A3, D169)
+
+A stream whose source is away shows a slate in the same channel (D130); when the source returns, or goes again, its consumers are told a new track list. What
+each egress does with it, read from the code (`crates/rtsp-server/src/reader.rs`, `crates/webrtc/src/session.rs`, `crates/api/src/{ws,mp4}.rs`, the HLS
+and DASH playlists). **Measured on the real path: not yet** (P4 and P5 fill the last column with a real reader of each kind against a camera that drops and
+returns in the same codec and in another).
+
+| Egress | The shape is the same (kinds, codecs, clock rates, channels) | The shape changes | Measured |
+|---|---|---|---|
+| RTSP reader | goes on, the frames follow on the same session | the session ends (`stream tracks changed`), the client reconnects | pending |
+| WebRTC | goes on | `set_tracks`; the session ends when the browser cannot be sent the new list | pending |
+| MSE (`/api/ws`) | goes on | a new init segment | pending |
+| MP4 over HTTP (`stream.mp4`) | goes on | the response ends (`the stream's tracks changed`) | pending |
+| HLS, DASH | goes on | a discontinuity in the playlist | pending |
+| Motion JPEG | goes on | goes on (pictures only) | pending |
+
+The slate's parameter sets differ from the camera's even in the same codec; no egress above treats that as a change of shape, which is by kinds, codecs,
+clock rates and channels.
+
 ## What openIVR relies on
 
 The audit of 2026-11-16, read from openIVR's code at `c23aeee` (v2026.11.16.1),
