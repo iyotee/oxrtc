@@ -10306,6 +10306,37 @@ none on a pull and MediaMTX one every 2 s, and the shared schedule is faster to 
 Not done here (WHIPE3 to WHIPE6, WHIPR1 to WHIPR5): the sender reports' clock, `PublisherStats` for the listing, simulcast, the HTTP route
 `POST /api/webrtc?dst=`, and the fixtures of the real clients.
 
+## D173 - `/api/ws?dst=` is a publisher's socket: the role is the query's, `ice_servers` are never used, and the trait is the engine's seam (F11 WHIPR2, 2026-12-22)
+
+go2rtc 1.9.15 (`internal/webrtc/webrtc.go` `asyncHandler`, measured on the binary) takes a socket's role from its query
+alone: `src` is a viewer's (`GetOrPatch`), else `dst` a publisher's (`streams.Get`: an existing stream only), whatever
+directions the offer's lines have. It builds the server-side peer connection from the offer message's `ice_servers`
+when it has any, answers without waiting for candidates, sends its own candidates as messages after the answer, and
+ends a producer with its peer connection, not its socket. Its failures are `{"type":"error","value":"webrtc/offer:
+<reason>"}` with the socket left open (measured: `stream not found`, `sdp: syntax error at pos 1: "a"`,
+`SetRemoteDescription called with no ice-ufrag`). MediaMTX 1.21.3 has no such socket: it publishes by WHIP only.
+
+oxrtc does the same and changes one thing, on purpose. 1. The role is the query's (`ws/publish.rs::target`), `src`
+read first and an empty `src` no `src`, `dst` an existing stream, `stream not found` otherwise: a socket never creates
+a stream by publishing (WHIPR1's `publish.create` is the WHIP route's key, not this one's). 2. The offer goes to a new
+`PublisherAnswerer` (`accept` / `trickle` / `close`, `crates/api/src/backend.rs`; `PublishVia::WebSocket` is what
+the listing calls `ws+udp`), so the API crate still knows nothing of WebRTC; a `src` socket's offer reaches only the
+viewer backend, which refuses one that only sends, and a `dst` socket finds no stream for `mse`, `mp4`, `hls` and
+`mjpeg`. 3. The answer, its candidates as messages, the client's candidates before and after the answer, the session
+outliving the socket and the socket's bounds are the viewer's own (D39), the code shared, so a fix to one reaches the
+other. 4. A caller's `ice_servers` are **parsed to a flag and never used** (a debug line says so): go2rtc opens the
+relay the caller names, which for an authenticated caller is a way to make the server send STUN and TURN traffic to any
+address. That is the one place oxrtc is deliberately not go2rtc: the server's own `webrtc.ice_servers` are the only
+ones, as for a viewer (D39). 5. The binary answers every offer `publishing over WebRTC is not supported by this server
+yet` (`NoPublishers`) until the ingest engine (WHIPE2) is merged; the authorisation of a `dst` socket is
+`authz::routes::socket_publish` (`Publish` by WebRTC), enforced when F20 enforces the table.
+
+**Why this is the same or better.** Every message and error go2rtc's page (`webrtc.html?dst=`) and Home Assistant's
+library read is served in the same words; the one difference (a caller's TURN server) closes a relay go2rtc leaves
+open; MediaMTX offers nothing on a socket. Not done here: the engine behind the trait and the proof with a real sender
+and a browser (WHIPE2), the `ws+udp` listing (WHIPR4), and merging with WHIPR1's `POST /api/webrtc?dst=` route, which
+shares the trait.
+
 ## D169 - The switch between the slate and the source is invisible in both directions (F24 A3, 2026-12-22)
 
 **Decision.** (1) A slate's frames are dated from the slate's origin (`origin + pts`, capped at now), not from the moment the generator was polled, so every

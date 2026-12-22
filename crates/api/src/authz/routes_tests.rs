@@ -138,6 +138,11 @@ fn a_session_resource_is_a_capability_and_the_socket_is_checked_per_message() {
         assert_eq!(socket_message(kind, "cam1"), Some(need(Action::Read, Protocol::Http, named("cam1"))), "{kind}");
     }
     assert_eq!(socket_message("ping", "cam1"), None);
+    assert_eq!(
+        socket_publish("cam1"),
+        need(Action::Publish, Protocol::Webrtc, named("cam1")),
+        "a dst socket publishes"
+    );
 }
 
 #[test]
