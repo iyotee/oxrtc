@@ -10972,3 +10972,38 @@ of video by up to a second) the clock still never goes back but its references c
 Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
 
+
+## D196 - `streams:` and `paths:` in one file: how they meet, what is held from the start, and what is refused when the file is read (N-PATHS-REGEX, PF2 part 1, 2026-12-22)
+
+Measured on MediaMTX 1.21.3 (`--validate-conf`) and read in go2rtc 1.9.15 (`internal/streams`: a stream is a name and its
+sources; there is no other section). `apps/oxrtc/src/paths.rs` is the one place the two sections meet; `--validate-conf`,
+a start and a reload candidate all run it (`check::check_config`, `App::start`), so a file that would fail at the first
+client fails when it is read.
+
+- **A `streams:` entry and a `paths:` entry of one literal name are one stream**: the sources come from `streams:`, the
+  settings from `paths:`. Both giving a source (`source` other than `publisher`, or `sources`) is refused, naming
+  `streams.<name>` and `paths.<name>` and no value. Neither server has this case (MediaMTX has no `streams:`, go2rtc no
+  `paths:`); a silent choice of one list over the other would leave the other's camera unread without a word.
+- **A `paths:` entry with a source is a stream**; one with MediaMTX's default `source: publisher` is not (it waits for a
+  publisher, which the ingest lane serves). `sources:` (oxrtc's list) is one stream with several sources, tried as a
+  `streams:` list is.
+- **What is held from the start.** MediaMTX with `sourceOnDemand: no` (its default) pulls the source at start and keeps it;
+  go2rtc's streams wait for a reader. Both files must run unchanged, so each entry keeps its own server's default: a
+  `paths:` entry is held, a `streams:` entry (merged ones too) waits, and a `sourceOnDemand` the file writes - in the
+  entry or in `pathDefaults:` - decides for both. A held name joins `preload:` (the one mechanism that holds a stream),
+  unless `preload:` names it already.
+- **A source template is built when the file is read**, with a sample name and sample captures (MediaMTX does the same for
+  a URL's syntax with `$G1` replaced). oxrtc refuses what MediaMTX accepts when the template names a group its key does not
+  have: measured on 1.21.3, `~^cam(\d+)$` with `rtsp://h/$G2` and a plain `cam` with `rtsp://h/$G1` are both `valid`, and
+  would expand to an empty piece of a URL for every client. `$MTX_QUERY` outside a query component is refused (the template
+  reader's rule, PC1). The message names the key (`paths.<name>.source`, `paths.<name>.sources[2]`) and never the source:
+  a source holds a password.
+- **Patterns are read, checked and not served yet.** A `~pattern` or `all_others` entry makes no stream at start; the
+  start says once how many it read, because serving them needs the hub's resolution (PC3), and the file's own checks are
+  right from now. `source: rpiCamera` and `source: redirect` are said the same way.
+- **Not here, and why.** The authority rule (a capture in a source's host needs `allowCaptureInHost`, plan 3.4) is the
+  table's (PC2), so that one function decides for a file and for the API; this step calls nothing of it.
+- **Two keys**: `api.max_dynamic_streams` (default 256, 0 to 65536; `0` serves no name that is not written) and
+  `api.allow_path_changes` (default `false`, D48's rule for a route that acts; also in `GET /api`'s `allow` object as
+  `path_changes`). Both are read now and used when PC3 and the path API land. MediaMTX has no bound on the paths a client
+  can create and no switch for its path API beyond the API's own address; oxrtc bounds the first and gates the second.

@@ -385,6 +385,7 @@ log:
 | `api.base_path` | path | none | `/`, then segments of letters, digits and `- . _ ~`; 128 bytes at most; a trailing `/` is dropped | every route and page under this prefix (go2rtc's key): `/rtc` serves `/rtc/api/streams`, `/rtc/`, `/rtc/api/webrtc`; a path outside it is `404`; the prefix alone is redirected to itself with a slash. A WHEP answer's `Location` carries it after the proxy's own `X-Forwarded-Prefix` (D62) |
 | `api.trusted_proxies` | address or list | none | an address or a network (`192.168.1.5`, `10.0.0.0/8`, `fd00::/8`); 64 at most | MediaMTX's `apiTrustedProxies`: the peers whose `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) names the client behind them. The client is the right-most hop of the chain that is not itself a trusted proxy; the limits (WebRTC, HLS, MP4 and WebSocket slots, failed logins), the consumer listing and the logs then count it, not the proxy. From any other peer the headers are never read: a client cannot pose as another by writing one |
 | `api.max_streams` | count | `512` | 1 and up | streams at once, from the file and the API together; one more is refused |
+| `api.max_dynamic_streams` | count | `256` | 0 to 65536 | streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file |
 | `api.max_consumers_per_stream` | count | `64` | 1 and up | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`) |
 | `api.max_frame_mib` | MiB | `8` | 1 to 4096 | the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there |
 | `api.gop_cache_mib` | MiB | `8` | 1 to 4096 | the current group of pictures kept per source: what a new viewer starts from at once and what a viewer's keyframe request is answered with. A longer group is not cached and the log says so once (8 MiB is a 6 s group at about 10.6 Mbit/s) |
@@ -399,6 +400,7 @@ log:
 | `api.allow_reload` | true/false | `false` | | `POST /api/reload[?check]` and `GET /api/reload` answer ("Reloading" below): the configuration file is read again and applied per component, without stopping anything a change does not touch. `?check` runs everything but commits nothing |
 | `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
+| `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
@@ -1042,9 +1044,12 @@ profiling:
 MediaMTX 1.21.3's notation, read with its keys, units and refusals
 ([PATHS.md](PATHS.md) lists every key with its type and default). `pathDefaults:`
 (a map of settings, not a key of its own in the table below) is what every entry
-starts from. This reads and checks the sections; the entries meet `streams:` in
-the next step of the work (PF2), so for now a `paths:` section changes nothing a
-client sees. go2rtc 1.9.15 has no such section.
+starts from. A literal entry that gives a source is a stream beside the file's
+`streams:` (one name in both merges, both giving a source is refused; a `paths:`
+source is held from the start, a `streams:` one waits for a reader; D196, and
+"With `streams:`" in [PATHS.md](PATHS.md)); patterns and `all_others` are read
+and checked and wait for the hub to resolve names. go2rtc 1.9.15 has no such
+section.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|

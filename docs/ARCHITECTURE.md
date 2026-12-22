@@ -1399,7 +1399,7 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 `paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
 `Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
 the parser, the closest-key suggestion, the defaults and the documentation test
-(`apps/oxrtc/tests/docs_paths.rs`) all read it. `paths_value.rs` reads a value
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `apps/oxrtc/src/paths.rs` (PF2, D196) is where `streams:` and `paths:` meet: `plan(config)` gives the streams to create, the names to hold from the start and the notes of what is read and not served yet; `App::start`, `check::check_config` (so `--validate-conf` and a reload candidate) and `add_streams` all use it, and it builds every source template with a sample name. `paths_value.rs` reads a value
 of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
 with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
 word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,

@@ -1731,6 +1731,17 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 | `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
 | `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |
 
+## One file, both sections: `streams:` with `paths:` (N-PATHS-REGEX PF2, D196)
+
+A go2rtc file runs as written, and so does a MediaMTX path section (`paths:` and `pathDefaults:`, copied from a
+`mediamtx.yml`); a file may hold both. A literal `paths:` entry that gives a source is a stream; a name in both
+sections is one stream (sources from `streams:`, settings from `paths:`) and giving it sources twice is refused. A
+`paths:` source is pulled and held from the start as MediaMTX does (`sourceOnDemand: no`, its default), a `streams:`
+source waits for a reader as go2rtc's does, and a `sourceOnDemand` the file writes decides for both. Where oxrtc
+refuses what MediaMTX accepts: a source template naming a group its pattern lacks (`~^cam(\d+)$` with `$G2`, or a plain
+name with `$G1`), measured accepted by 1.21.3 and refused when the file is read. Patterns and `all_others` are read and
+checked and do not serve a name yet.
+
 ## Runtime paths: `GET /api/paths` against MediaMTX's `/v3/paths` (N-PATHS-REGEX PA1, D148)
 
 MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` recorded from the binary
