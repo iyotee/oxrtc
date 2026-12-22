@@ -1521,6 +1521,11 @@
           "description": "`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too",
           "type": "boolean"
         },
+        "allow_path_changes": {
+          "default": false,
+          "description": "the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`)",
+          "type": "boolean"
+        },
         "allow_paths": {
           "deprecated": true,
           "description": "Not served: use the api.allow_* switches: each route that changes the server is off until the file allows it"
@@ -1619,6 +1624,13 @@
           "default": 64,
           "description": "viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`)",
           "minimum": 1,
+          "type": "integer"
+        },
+        "max_dynamic_streams": {
+          "default": 256,
+          "description": "streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file",
+          "maximum": 65536,
+          "minimum": 0,
           "type": "integer"
         },
         "max_frame_mib": {
@@ -1931,7 +1943,7 @@
           "type": "integer"
         },
         "config": {
-          "description": "Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS)",
+          "description": "Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from",
           "type": "string"
         },
         "connect_timeout_ms": {
@@ -1942,7 +1954,7 @@
           "type": "integer"
         },
         "entities": {
-          "description": "a camera's name and the source that serves it (each a valid source, at most 4096 characters)",
+          "description": "a camera's name and the source that serves it (each a valid source, at most 4096 characters, never itself a `hass:` source)",
           "type": "object"
         },
         "max_connections": {
@@ -1979,7 +1991,7 @@
         },
         "refresh_s": {
           "default": 60,
-          "description": "how often the camera listing is read again",
+          "description": "how often Home Assistant's files (`hass.config`) and the camera listing are looked at again",
           "maximum": 86400,
           "minimum": 1,
           "type": "integer"
