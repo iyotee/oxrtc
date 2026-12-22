@@ -18,10 +18,10 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Semaphore;
 use url::Url;
 
-use crate::connection::{self, Origin};
+use crate::connection::{self, Origin, TlsMode};
 use crate::error::RestError;
 use crate::jar::CookieJar;
-use crate::redirect::{self, MAX_REDIRECTS};
+use crate::redirect::{self, RedirectPolicy, RedirectScope};
 
 /// Response body larger than this is [`RestError::TooLarge`].
 pub const DEFAULT_BODY_CAP: usize = 1024 * 1024;
@@ -52,6 +52,10 @@ pub struct ClientConfig {
     /// is refused at once with [`RestError::Busy`] rather than queued
     /// without bound.
     pub max_in_flight: usize,
+    /// How the certificate of an `https` origin is trusted.
+    pub tls: TlsMode,
+    /// How many redirects are followed, and where.
+    pub redirects: RedirectPolicy,
 }
 
 impl Default for ClientConfig {
@@ -63,6 +67,8 @@ impl Default for ClientConfig {
             request_timeout: Duration::from_secs(15),
             body_cap: DEFAULT_BODY_CAP,
             max_in_flight: 8,
+            tls: TlsMode::Verified,
+            redirects: RedirectPolicy::default(),
         }
     }
 }
@@ -89,6 +95,9 @@ pub struct RestResponse {
     pub headers: Vec<(String, String)>,
     /// The body, within the client's body cap.
     pub body: Bytes,
+    /// The address that answered: the request's own, or where its redirects
+    /// ended. May hold a query that is a credential: never log it whole.
+    pub url: String,
 }
 
 impl RestResponse {
@@ -132,7 +141,23 @@ impl Client {
         self.request(Method::PUT, url)
     }
 
-    fn request(&self, method: Method, url: &str) -> Result<RequestBuilder<'_>, RestError> {
+    /// Begins a `PATCH` request to `url`.
+    pub fn patch(&self, url: &str) -> Result<RequestBuilder<'_>, RestError> {
+        self.request(Method::PATCH, url)
+    }
+
+    /// Begins a `DELETE` request to `url`.
+    pub fn delete(&self, url: &str) -> Result<RequestBuilder<'_>, RestError> {
+        self.request(Method::DELETE, url)
+    }
+
+    /// Begins an `OPTIONS` request to `url`.
+    pub fn options(&self, url: &str) -> Result<RequestBuilder<'_>, RestError> {
+        self.request(Method::OPTIONS, url)
+    }
+
+    /// Begins a request of any `method` to `url`.
+    pub fn request(&self, method: Method, url: &str) -> Result<RequestBuilder<'_>, RestError> {
         let url = Url::parse(url).map_err(|e| RestError::Invalid(e.to_string()))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(RestError::Invalid("not an HTTP(S) URL".into()));
@@ -157,7 +182,8 @@ impl Client {
         // caller named: the jar keys a cookie by host, not by port or scheme, so
         // a hop to another port of the same host would otherwise carry them.
         let mut cookies_allowed = true;
-        for redirects in 0..=MAX_REDIRECTS {
+        let policy = self.config.redirects;
+        for redirects in 0..=policy.max {
             let origin = Origin::of(&url)?;
             let own_user_agent = headers.iter().any(|(n, _)| *n == USER_AGENT);
             let path_and_query = url[url::Position::BeforePath..url::Position::AfterQuery].to_owned();
@@ -190,6 +216,7 @@ impl Client {
             let response = connection::once(
                 &origin,
                 &self.tls,
+                self.config.tls,
                 self.config.connect_timeout,
                 self.config.request_timeout,
                 request,
@@ -205,7 +232,7 @@ impl Client {
             if status.is_redirection()
                 && let Some(location) = response.headers().get(http::header::LOCATION)
             {
-                if redirects == MAX_REDIRECTS {
+                if redirects == policy.max {
                     return Err(RestError::TooManyRedirects);
                 }
                 let location = location.to_str().map_err(|_| RestError::BadRedirect)?;
@@ -213,10 +240,26 @@ impl Client {
                 if visited.contains(&next) {
                     return Err(RestError::TooManyRedirects);
                 }
-                if !redirect::same_origin(&url, &next) {
-                    headers.clear();
-                    body = Body::None;
-                    cookies_allowed = false;
+                match policy.scope {
+                    RedirectScope::Origin => {
+                        if !redirect::same_origin(&url, &next) {
+                            headers.clear();
+                            body = Body::None;
+                            cookies_allowed = false;
+                        }
+                    }
+                    RedirectScope::SameHost | RedirectScope::AnyHost => {
+                        if redirect::downgrades(&url, &next) {
+                            return Err(RestError::RedirectRefused("a cleartext address from a secure one"));
+                        }
+                        if !redirect::same_host(&url, &next) {
+                            if policy.scope == RedirectScope::SameHost {
+                                return Err(RestError::RedirectRefused("another host"));
+                            }
+                            headers.clear();
+                            cookies_allowed = false;
+                        }
+                    }
                 }
                 // What HTTP itself defines (RFC 9110 section 15.4.4): 303, and 301/302 on a POST, become a GET.
                 if status == StatusCode::SEE_OTHER || (matches!(status.as_u16(), 301 | 302) && method == Method::POST) {
@@ -233,7 +276,7 @@ impl Client {
                 .iter()
                 .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_owned(), v.to_owned())))
                 .collect();
-            return Ok(RestResponse { status: parts.status.as_u16(), headers, body });
+            return Ok(RestResponse { status: parts.status.as_u16(), headers, body, url: url.into() });
         }
         Err(RestError::TooManyRedirects)
     }

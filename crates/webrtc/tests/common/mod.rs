@@ -22,6 +22,7 @@ mod mic_client;
 pub mod paths;
 pub mod publisher;
 pub mod pulled;
+pub mod refs;
 pub mod turn_server;
 pub mod turn_wire;
 

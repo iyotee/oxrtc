@@ -2237,6 +2237,7 @@ dependencies = [
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "crc",
  "getrandom 0.3.4",
@@ -2244,6 +2245,8 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-rest",
+ "percent-encoding",
  "proptest",
  "rcgen",
  "rustls",
@@ -2254,6 +2257,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "url",
 ]
 
 [[package]]

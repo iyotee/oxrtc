@@ -10306,6 +10306,36 @@ none on a pull and MediaMTX one every 2 s, and the shared schedule is faster to 
 Not done here (WHIPE3 to WHIPE6, WHIPR1 to WHIPR5): the sender reports' clock, `PublisherStats` for the listing, simulcast, the HTTP route
 `POST /api/webrtc?dst=`, and the fixtures of the real clients.
 
+## D174 - WHEP as a client: one HTTP helper, the answer's `Location` kept on its authority, redirects on the host written (2026-12-22)
+
+F29 WH2 (`crates/webrtc/src/source/whep.rs`, `whep_wire.rs`, `link.rs`; `crates/rest`).
+
+**What the references do, measured on the binaries.** MediaMTX 1.21.3's `whep://` source sends `OPTIONS` first and
+fails when it does not answer `200` or `204`; reads `PATCH` in `Access-Control-Allow-Methods` as trickle and the
+`Link` headers as ICE servers (one link to a line, parameters in one order, the first line it does not understand
+fails the answer); `POST`s a partial offer when trickling, expects `201`, `application/sdp` and, with trickle, an
+`ETag`; follows the `Location` wherever it points for its `PATCH` and `DELETE`; `DELETE`s on close. go2rtc 1.9.15's
+`webrtc:` client posts a complete offer to the address, takes any answer, keeps no `Location` and sends no `DELETE`;
+its server answers `OPTIONS` with `204` and nothing else, and refuses a request from another host without its
+password when `api.username` is set (and from this host too with `local_auth: true`). Both follow redirects wherever
+they lead.
+
+**What oxrtc does.** The HTTP is `oxrtc-rest` (D89), extended instead of duplicated: any method, a `TlsMode`
+(verified, insecure, pinned digest) and a `RedirectPolicy` per client, and the address that answered. The WHEP
+dialect is go2rtc's and MediaMTX's together: `OPTIONS` tolerated, `Link` tolerant (any parameter order, several
+links to a line, a skipped link never fails the answer), a complete offer unless trickle is on, the answer taken as
+MediaMTX takes it or as go2rtc's server gives it, `PATCH` and `DELETE` on the resource. It is stricter exactly where
+a server's word makes this process send a credential somewhere: the `Location` must resolve to the scheme, host and
+port that answered (a `Location` elsewhere is a request forgery, not a session) and carry no credential; three
+redirects, on the host the operator wrote, without a hop from `https` to `http`; `#redirect=any` follows another
+host and sends it no credential. An `ETag` that is missing turns trickle off for the session (the candidates are in
+the offer) where MediaMTX fails.
+
+**Why this is the same or better.** Every server the two references pull from is pulled from, with the
+credentials they take (bearer, Basic) and the TLS trust they offer (system roots, a pinned certificate, none); what
+they do not do (check where a `Location` leads, `DELETE` on a failed run, bound the `PATCH`es, read a `Link` that is
+not in MediaMTX's one order) oxrtc does. Not done here: the real `PATCH` of a server-reflexive candidate (the engine
+gathers none until WP3) and the chain of two oxrtc.
 ## D173 - `/api/ws?dst=` is a publisher's socket: the role is the query's, `ice_servers` are never used, and the trait is the engine's seam (F11 WHIPR2, 2026-12-22)
 
 go2rtc 1.9.15 (`internal/webrtc/webrtc.go` `asyncHandler`, measured on the binary) takes a socket's role from its query

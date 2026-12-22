@@ -711,8 +711,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "whep_link"
+path = "fuzz_targets/whep_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtp_sdp"
 path = "fuzz_targets/rtp_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "whep_response_head"
+path = "fuzz_targets/whep_response_head.rs"
 test = false
 doc = false
 bench = false
