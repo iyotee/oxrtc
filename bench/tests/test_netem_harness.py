@@ -290,7 +290,7 @@ class LabRunnerTests(unittest.TestCase):
             self.assertNotIn(word, code, word)
         self.assertIn('OXN=${OXN_HOME:-/root/oxn}', text)
         self.assertIn("lab.sh\" check", text)
-        self.assertIn("--scenarios R03", text)
+        self.assertIn('--scenarios "${R03_SCENARIO:-R03}"', text)
         for binary in ("OXRTC_BIN", "OXRTC_GO2RTC", "OXRTC_MEDIAMTX", "OXRTC_FFMPEG", "OXRTC_BROWSER_CHANNEL"):
             self.assertIn(binary, text)
 
