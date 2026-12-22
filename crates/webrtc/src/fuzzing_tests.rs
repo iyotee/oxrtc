@@ -235,12 +235,23 @@ proptest! {
     }
 }
 
+proptest! {
+    // Each case is a DTLS handshake between two sessions, so far fewer than
+    // the default 256 (the fuzz target runs the millions).
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn any_script_keeps_a_pulled_sessions_steps_bounded(data in prop::collection::vec(any::<u8>(), 0..400)) {
+        prop_assert_eq!(pull_datagrams(&data), Ok(()));
+    }
+}
+
 /// Every seed of `fuzz/seeds/<target>/` through its harness.
 #[test]
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 8] = [
+    let harnesses: [(&str, Harness); 9] = [
         ("candidate_text", candidate_text),
         ("turn_datagrams", turn_datagrams),
         ("turn_stream", turn_stream),
@@ -249,6 +260,7 @@ fn fuzz_seeds_replay() {
         ("answer_streams", answer_streams),
         ("whep_offer", whep_offer),
         ("mic_rtp", mic_rtp),
+        ("pull_datagrams", pull_datagrams),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {

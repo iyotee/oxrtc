@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod backends;
+pub mod backends_publish;
 pub mod check;
 pub mod cli;
 pub mod cli_auth;
@@ -16,6 +17,7 @@ pub mod clock;
 pub mod confine;
 pub mod daemon;
 mod diag;
+pub mod ffmpeg_probes;
 pub mod hass;
 pub mod listen;
 pub mod logging;

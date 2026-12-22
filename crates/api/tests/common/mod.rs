@@ -520,6 +520,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/hooks/catalog"),
     ("POST", "/api/hooks/test?endpoint=x"),
     ("POST", "/api/hooks/flush"),
+    ("GET", "/api/ffmpeg"),
+    ("GET", "/api/ffmpeg/devices"),
+    ("GET", "/api/ffmpeg/hardware"),
+    ("GET", "/api/ffmpeg/files"),
     ("GET", "/no/such/route"),
 ];
 

@@ -494,6 +494,16 @@ A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
 
+`GET /api/ws?dst=<stream>` is a **publisher's** socket (go2rtc's
+`/api/ws?dst=`, the browser as a camera): its `webrtc/offer` or `webrtc`
+message is an offer that sends, answered the same way and its candidates
+exchanged the same way, and the session lives on after the socket closes. The role
+comes from the query alone; `src` wins when both are given; `dst` names a
+stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
+`ice_servers` are never used. A `dst` socket answers `mse`, `mp4`, `hls`
+and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
+the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
+
 ## RTSPtoWeb routes
 
 RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
@@ -848,7 +858,7 @@ MediaMTX has.
 
 oxrtc only; the route exists when `profiling.enabled` is true (`404`
 otherwise) and is behind the API's own credential, not the profiler's. A span
-profile of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
+profile (or the native sampler's, `profiling.sampler`) of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
 above), for a person with `curl`. `format=pprof` (the default) is
 `profile.proto`, `format=folded` is collapsed stacks (`a;b;c N`, what
 `flamegraph.pl` and speedscope read) and `format=top` is a table of the paths by
@@ -880,12 +890,19 @@ The same, without the final slash.
 
 ### `GET /debug/pprof/profile`
 
-The span profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
+The CPU profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
 (uncompressed, `application/octet-stream`, which `go tool pprof` reads), whose
-samples are span paths (`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`)
-with `busy`/`nanoseconds` (own time) and `count`. The workspace forbids the
-`unsafe` a CPU sampler needs, so time is attributed to the spans the code opens
-at its hot paths, not to a stack the process happens to be in.
+samples are paths with `busy`/`nanoseconds` (own time) and `count`. By default
+(`profiling.sampler: spans`) the paths are span paths
+(`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`): the
+workspace forbids the `unsafe` a CPU sampler needs, so time is attributed to the
+spans the code opens at its hot paths, not to a stack the process happens to be
+in. With `profiling.sampler: native` (D170; Linux and macOS, a build with
+`--features profiling-sampler`) the paths are call stacks sampled at
+`profiling.hz`, rooted at the thread's name (`thread:tokio-rt-worker;...`),
+so code with no span is in the profile. A server that cannot sample refuses
+that setting at its start, so no request is answered `501` in normal use. See
+[PROFILING.md](PROFILING.md).
 
 ### `GET /debug/pprof/heap`
 
@@ -1094,6 +1111,58 @@ is a `200` saying so. At most one a second and 8 under way, in all (`429`).
 `?endpoint=` for one endpoint's queue, none for every one. The events are
 never delivered and are counted as `flushed`; answers `{"dropped": N}`.
 
+## FFmpeg: what this server's FFmpeg is and what it can read
+
+Four read-only routes (F16 FFAPI1, FFAPI2) behind the same credential as
+the rest of the API, loopback included. Three of them are go2rtc's `{"sources":
+[{"name", "info", "url"}]}` shape, so the web interface's table code serves
+them all; an empty list is go2rtc's `404 no sources`. A probe starts FFmpeg or
+walks a disk, so a caller is bounded: **one probe of each kind at a time** (a
+second caller gets `503 a probe is running, try again` and `Retry-After: 5`),
+a deadline per kind (`504 the probe took too long`), and every text a probe
+returns is redacted, stripped of control characters and cut to 1 KiB, at most
+1000 rows. A server whose binary has no probes answers `501`.
+
+### `GET /api/ffmpeg/devices`
+
+The machine's cameras and microphones. **`ffmpeg.allow_devices`** (default
+`false`; `403 disabled by configuration: set ffmpeg.allow_devices: true in the
+file` otherwise, which go2rtc has no key for: a list of the hardware is not for
+every credential holder). With the key on and no enumerator in this build the
+list is empty: `404 no sources` (the enumeration is F16 FFIN6 and FFIN7's).
+
+### `GET /api/ffmpeg/hardware`
+
+The encoder table: `name` `OK` or `ERROR` and `url` `ffmpeg:...#video=h264#hardware=cuda`
+as go2rtc's, and oxrtc's `info` (the encoder tried and how long its second of
+video took, or FFmpeg's first error line). The probe is `oxrtc-ffmpeg`'s
+(FFHW1): two processes at a time, 20 s each, and the answer is **kept 5
+minutes** (go2rtc probes on every call). `?refresh=1` asks again, honoured at
+most once every 10 s (a faster one reads the last answer). Deadline 55 s.
+
+### `GET /api/ffmpeg/files`
+
+oxrtc only. The media files under **`ffmpeg.allow_files`** (a list of absolute
+directories and files; empty by default: `403 disabled by configuration: set
+ffmpeg.allow_files in the file`): `mp4 mkv mov avi ts m4v webm mp3 wav flac ogg
+opus aac m3u8`, three directories down, 1000 files, a walk of 2 s, sorted by
+name. `name` is the path below its root, `info` is `12.3 MiB, 2026-11-30 14:02`
+(UTC) and `url` is `ffmpeg:/media/clip.mp4`. A link is followed only when its
+target is under the same root; a name with a control character or a `#` (which
+would end the source) is not listed; nothing is read from a file.
+
+### `GET /api/ffmpeg`
+
+oxrtc only. What this FFmpeg is, from the capability probe (F16 FFIN2), so that
+a page or a support request shows why `#video=h264` is refused or `drawtext`
+fails: `{"version", "libavformat", "encoders", "filters": {"drawtext", "flite",
+"lavfi"}, "indevs", "allow": {"files", "devices", "screen", "listen"},
+"processes": {"running", "max"}, "hardware"}`. `encoders` are the transcode and
+hardware ones that are present; `allow.files` is the number of roots;
+`screen`, `listen` and `hardware` (`off`) are constants until F16 FFIN3 and FFHW3
+give them keys. FFmpeg that did not answer is `version: null` with empty lists.
+Deadline 30 s.
+
 ## Web interface
 
 oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the
@@ -1126,5 +1195,6 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `POST /api/streams?dst=<stream>` (a source played to a camera) | `501` (M6: two-way audio) |
 | `/api/stream.flv`, `.ascii` | `404` (M6; `stream.ts` is F14 TSOUT2's, `stream.y4m` P7's) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
-| `/api/onvif`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
+| `/api/onvif`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
+| `/api/ffmpeg/devices`, `/api/ffmpeg/hardware` | served (F16 FFAPI1, above); the devices list is empty until FFIN6 and FFIN7 |
 | go2rtc's `video-rtc.js`, `video-stream.js`, `webrtc.html`, `hls.html` | not served: oxrtc's own player is `/stream.html` |

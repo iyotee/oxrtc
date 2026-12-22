@@ -29,6 +29,7 @@ mod confine;
 #[cfg(windows)]
 mod console;
 mod driver;
+mod files;
 pub mod filters;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
@@ -63,6 +64,7 @@ use oxrtc_core::ProducerSink;
 pub use caps::Caps;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
+pub use files::{MediaFile, list as list_media_files};
 pub use native::{AudioHttp, HttpBody};
 pub use orientation::layouts as builtin_layouts;
 pub use play::{AudioPlayer, PlayError, PlayFrame, PlayStream};

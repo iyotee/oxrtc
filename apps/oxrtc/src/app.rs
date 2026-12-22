@@ -214,9 +214,24 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         max_sessions: config.webrtc.max_sessions.unwrap_or(defaults.max_sessions),
         max_sessions_per_ip: config.webrtc.max_sessions_per_ip.unwrap_or(defaults.max_sessions_per_ip),
         playout: playout(config, defaults.playout),
+        publish: publish_config(config, &defaults.publish),
         microphone_off: (!config.webrtc.allow_microphone)
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
         ..defaults
+    }
+}
+
+/// The publishers' side of `webrtc:`: its limits and timings.
+fn publish_config(config: &Config, defaults: &oxrtc_webrtc::PublishConfig) -> oxrtc_webrtc::PublishConfig {
+    let webrtc = &config.webrtc;
+    let millis =
+        |value: Option<u64>, default: std::time::Duration| value.map_or(default, std::time::Duration::from_millis);
+    oxrtc_webrtc::PublishConfig {
+        max_publishers: webrtc.max_publishers.unwrap_or(defaults.max_publishers),
+        max_publishers_per_ip: webrtc.max_publishers_per_ip.unwrap_or(defaults.max_publishers_per_ip),
+        max_mbps: webrtc.publish_max_mbps.unwrap_or(defaults.max_mbps),
+        track_gather_timeout: millis(webrtc.track_gather_timeout_ms, defaults.track_gather_timeout),
+        handshake_timeout: millis(webrtc.handshake_timeout_ms, defaults.handshake_timeout),
     }
 }
 
@@ -485,6 +500,15 @@ impl App {
         );
         // The sounds played on a speaker count in the same process cap (F12C1).
         let playback = Playback { player: Arc::new(factory.audio_player()), policy: InputPolicy::default() };
+        // `GET /api/ffmpeg*`: the probes, under the file's access policy (F16 FFAPI1, FFAPI2).
+        let probes = crate::ffmpeg_probes::Probes::new(
+            factory.clone(),
+            oxrtc_ffmpeg::hardware::HardwareProbe::new(&ffmpeg),
+            crate::ffmpeg_probes::Policy {
+                files: config.ffmpeg.allow_files.clone(),
+                devices: config.ffmpeg.allow_devices.unwrap_or(false),
+            },
+        );
         let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);
         if !set {
             return Err(StartError::Config("source factories set twice".into()));
@@ -498,9 +522,11 @@ impl App {
             .with_v3(config.api.v3)
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
+            .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
+            .with_ffmpeg(Arc::new(probes))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_base_path(&config.api.base_path)

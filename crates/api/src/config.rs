@@ -86,7 +86,9 @@ pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
-pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
+pub use profiling::{
+    DEFAULT_PROFILE_HZ, MAX_PROFILE_HZ, MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection, SamplerKind,
+};
 pub use provenance::Provenance;
 pub use publish::PublishSection;
 pub use rtsp_client::{
@@ -475,6 +477,21 @@ pub struct WebRtcSection {
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
     pub pull_tracks_timeout_ms: Option<u64>,
+    /// `webrtc.max_publishers` (oxrtc only): publishers (WHIP) at once, counted
+    /// apart from the viewers; `None` is the server's default (16).
+    pub max_publishers: Option<usize>,
+    /// `webrtc.max_publishers_per_ip` (oxrtc only): publishers one address
+    /// holds at once; `None` is 8.
+    pub max_publishers_per_ip: Option<usize>,
+    /// `webrtc.publish_max_mbps` (oxrtc only): megabits a second one publisher
+    /// may send, 0 for no limit; `None` is 60.
+    pub publish_max_mbps: Option<u32>,
+    /// `webrtc.track_gather_timeout_ms` (oxrtc only): how long a publisher's
+    /// track list waits for its other lines; `None` is 3000.
+    pub track_gather_timeout_ms: Option<u64>,
+    /// `webrtc.handshake_timeout_ms` (oxrtc only): how long ICE and DTLS of a
+    /// publisher's session may take; `None` is 10000.
+    pub handshake_timeout_ms: Option<u64>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -519,6 +536,11 @@ impl Default for WebRtcSection {
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
             pull_tracks_timeout_ms: None,
+            max_publishers: None,
+            max_publishers_per_ip: None,
+            publish_max_mbps: None,
+            track_gather_timeout_ms: None,
+            handshake_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -563,6 +585,14 @@ pub struct FfmpegSection {
     /// decode it (D57); `None` is the default (on). go2rtc reads it as a
     /// template nothing names.
     pub h265_to_h264: Option<bool>,
+    /// `ffmpeg.allow_files` (oxrtc only, F16 FFIN3): the absolute directories
+    /// and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files`
+    /// lists; empty (the default) is no file input. File only.
+    pub allow_files: Vec<PathBuf>,
+    /// `ffmpeg.allow_devices` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// open the machine's cameras and microphones and
+    /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
+    pub allow_devices: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -624,6 +654,8 @@ impl fmt::Debug for FfmpegSection {
             .field("max_memory_mib", &self.max_memory_mib)
             .field("native_audio", &self.native_audio)
             .field("h265_to_h264", &self.h265_to_h264)
+            .field("allow_files", &self.allow_files)
+            .field("allow_devices", &self.allow_devices)
             .field("templates", &templates)
             .finish()
     }

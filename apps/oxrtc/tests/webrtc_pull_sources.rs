@@ -68,13 +68,13 @@ async fn the_vendor_formats_of_the_readme_name_the_step_that_brings_them() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pulled_source_that_runs_says_what_is_missing_and_is_not_retried() {
-    let app = start("  pulled: whep://127.0.0.1:9/camera1/whep#token=secret-bearer\n").await;
+    let app = start("  pulled: webrtc:ws://127.0.0.1:9/api/ws?src=camera1#token=secret-bearer\n").await;
     let stream = app.hub().get("pulled").unwrap();
     let _ =
         tokio::time::timeout(Duration::from_secs(10), stream.subscribe(&Want::all(), ConsumerTag::new("test"))).await;
     let source = stream.snapshot().sources[0].clone();
     let SourceState::Failed { ref error } = source.state else { panic!("{:?}", source.state) };
-    assert!(error.starts_with("unsupported:") && error.contains("WH2"), "{error}");
+    assert!(error.starts_with("unsupported:") && error.contains("WS2"), "{error}");
     assert!(!format!("{source:?}").contains("secret-bearer"), "the token is never listed");
     assert!(app.shutdown().await);
 }
