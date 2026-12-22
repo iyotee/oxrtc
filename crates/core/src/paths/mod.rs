@@ -14,6 +14,7 @@ mod golang;
 mod name;
 mod pattern;
 mod table;
+mod table_fuzzing;
 mod template;
 
 pub use name::{

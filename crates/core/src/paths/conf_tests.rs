@@ -19,7 +19,7 @@ fn an_empty_entry_has_mediamtxs_defaults() {
     assert_eq!(conf.reader_limit(), None);
     assert!(conf.override_publisher);
     assert!(!conf.use_absolute_timestamp && !conf.allow_capture_in_host);
-    assert!(conf.fallback.is_none() && conf.max_dynamic.is_none() && conf.slots().next().is_none());
+    assert!(conf.fallback.is_none() && conf.dynamic_limit().is_none() && conf.slots().next().is_none());
 }
 
 #[test]

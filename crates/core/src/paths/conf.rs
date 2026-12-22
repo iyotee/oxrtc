@@ -146,7 +146,8 @@ pub struct PathPartial {
     pub allow_capture_in_host: Option<bool>,
     /// `captureHosts` (oxrtc's, plan 3.4).
     pub capture_hosts: Option<Vec<String>>,
-    /// `maxDynamic` (oxrtc's, plan 3.5): the most dynamic streams of this entry.
+    /// `maxDynamic` (oxrtc's, plan 3.5): the most dynamic streams of this
+    /// entry; 0 is the hub's cap alone.
     pub max_dynamic: Option<u32>,
     /// The keys of the other families, by their key.
     pub slots: BTreeMap<String, Slot>,
@@ -232,8 +233,8 @@ pub struct PathConf {
     pub allow_capture_in_host: bool,
     /// `captureHosts`.
     pub capture_hosts: CaptureHosts,
-    /// `maxDynamic`.
-    pub max_dynamic: Option<u32>,
+    /// `maxDynamic`; 0 leaves the hub's own cap.
+    pub max_dynamic: u32,
     slots: BTreeMap<String, Slot>,
 }
 
@@ -282,7 +283,7 @@ impl PathConf {
             source_fingerprint: merged.source_fingerprint.clone().unwrap_or_default(),
             allow_capture_in_host: allow,
             capture_hosts,
-            max_dynamic: merged.max_dynamic,
+            max_dynamic: merged.max_dynamic.unwrap_or(0),
             slots: merged.slots.clone(),
         })
     }
@@ -313,6 +314,11 @@ impl PathConf {
             SourceKind::Sources(sources) => sources,
             _ => &[],
         }
+    }
+
+    /// `maxDynamic` as a limit: `None` when it is 0.
+    pub fn dynamic_limit(&self) -> Option<u32> {
+        (self.max_dynamic > 0).then_some(self.max_dynamic)
     }
 
     /// `maxReaders` as a limit: `None` when it is 0.
