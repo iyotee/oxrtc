@@ -945,6 +945,72 @@ or a publisher that holds the path; so a camera nobody watches is `online: true,
 its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
 answer: nothing here carries a credential.
 
+## MediaMTX's control API under /v3
+
+`/v3` (F21C3, D177) is MediaMTX 1.21.3's control API, runtime side, on this API's listener: a script, an exporter, a
+dashboard or an add-on written for MediaMTX's `apiAddress` reaches oxrtc by changing a port. The same credential,
+cross-site guard and 10 s deadline as every route here (a refusal carries `WWW-Authenticate: Basic`, as MediaMTX
+sends it); MediaMTX's camelCase JSON and error shape `{"status":"error","error":"..."}`, `Cache-Control: no-store`;
+only `GET` is bound. `api.v3: false` leaves every route out (`404`). A list is `{"itemCount", "pageCount", "items"}`
+with `?page=` (from 0) and `?itemsPerPage=` (default 100, **1 to 1,000**: MediaMTX takes up to 2^31-1), both read as
+Go's `strconv.ParseUint(s, 10, 31)` reads them, so a refusal is its words (`strconv.ParseUint: parsing "abc": invalid
+syntax`, `invalid items per page`), the quoted value cut at 64 characters. The item of a path is `GET /api/paths`'s,
+field for field (that section says which keys), because it is the same function.
+
+The session and connection kinds MediaMTX registers when its server runs (`/v3/rtsp/sessions`, `/v3/rtmp/conns`,
+`/v3/srt/conns`, `/v3/webrtc/sessions`, `/v3/hls/muxers` and their deprecated one-word aliases) are bound when a
+source of the kind exists here, and are `404` until then, as on MediaMTX; `docs/COMPATIBILITY.md` ("MediaMTX control API:
+route by route") says which and why. MediaMTX's own `api/openapi.yaml` describes these routes; oxrtc's `openapi.yaml`
+does not list them.
+
+### `GET /v3/info`
+
+`{"version", "started"}`: oxrtc's release and the RFC 3339 time the process started.
+
+### `GET /v3/paths/list`
+
+A page of every path by name, `GET /api/paths`'s items. `?name=` is ignored, as MediaMTX ignores it.
+
+### `GET /v3/paths/get/{*name}`
+
+One path; the name keeps its slashes (`/v3/paths/get/live/cam`) and takes `%2F`. `404 path not found` for a name no
+stream has, `400 invalid name` for an empty one.
+
+### `GET /v3/paths/get/`
+
+`400 invalid name`: MediaMTX's wildcard keeps its slash, and a name shorter than two bytes is refused.
+
+### `GET /v3/paths/forward-dests/list`
+
+`?path=` (required: `400 invalid path`, `404 path not found`) answers the forward destinations of the path as `{"itemCount":
+0, "pageCount": 0, "items": []}` until the forwarding lane (F25) registers its destinations.
+
+### `GET /v3/paths/forward-dests/get`
+
+`?path=&id=`: the identifier is read first, as Go's `uuid.Parse` reads it (`400 invalid UUID length: 3`, `400 invalid
+UUID format`, `400 invalid urn prefix: "urn:uuix:"`), then the path, then the destination (`404 forward destination not
+found`, the only answer until F25 registers any).
+
+### `GET /v3/paths/forward/list`
+
+The deprecated spelling of `forward-dests/list`.
+
+### `GET /v3/paths/forward/get`
+
+The deprecated spelling of `forward-dests/get`.
+
+### `GET /v3/paths/static-sources/get/{*name}`
+
+The source the file configures for the path, as `{"created", "state", "lastError", "type", "typeSpecific"}`: `state`
+`idle`, `running` or `error`; `type` MediaMTX's word (`rtspSource`, `rtmpSource`, ...; `<scheme>Source` for a source only
+oxrtc has); `typeSpecific` carries `inboundBytes`, the one counter the hub keeps (MediaMTX adds RTP packets, losses and
+jitter); `created` is when this server started until the hub dates a source. `404 path not found`, and `404 path has no
+static source` for a path only a publisher feeds.
+
+### `GET /v3/paths/static-sources/get/`
+
+`400 invalid name`.
+
 ## Hooks
 
 oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook

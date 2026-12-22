@@ -510,6 +510,7 @@ impl App {
             .with_permissions(config.api.permissions)
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
+            .with_v3(config.api.v3)
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))

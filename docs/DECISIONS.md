@@ -10510,3 +10510,43 @@ streams equals what `ffmpeg -c copy` writes and `ffprobe -show_packets` shows, r
 pieces (`tests/source_ffmpeg.rs`). What no reference does is told apart on streams made by hand (`source_tests.rs`):
 several pictures in a PES, a picture over two, a clock past the wrap, a lost packet. Not measured here: go2rtc's and
 MediaMTX's own behaviour on those streams (only their sources were read).
+
+## D177 - MediaMTX's `/v3` on the API's own listener, one implementation behind two spellings, a kind bound when a source of it exists (F21C3, 2026-12-22)
+
+A script, an exporter, a dashboard or a Home Assistant add-on written for MediaMTX's `apiAddress` talks to `/v3`.
+oxrtc already answers the same data at `GET /api/paths` (PA1, D148) and `/api/v1` (D99); the question is how a third
+spelling is added without a third implementation.
+
+What the references do, read in `internal/api/api.go` and measured on 1.21.3 (`scripts/v3_diff.py`): MediaMTX serves
+`/v3` on a listener of its own (`apiAddress`, 9997) with its internal users (`any` from loopback with no credential);
+a session or connection kind's routes exist only when its server runs; `*name` is a gin wildcard that keeps its
+leading slash and a name shorter than two bytes is `400 invalid name`; lists are `{itemCount, pageCount, items}` with
+`page` and `itemsPerPage` read by `strconv.ParseUint(s, 10, 31)` and no upper bound; an identifier is Go's
+`uuid.Parse`. go2rtc has no equivalent route.
+
+Decisions:
+
+1. *The API's listener, not a new one.* `/v3` is served beside `/api` with the same credential, cross-site guard,
+   deadline and rate rules (the loopback exemption of MediaMTX stays refused, D7). A listener of its own would need its
+   own limits, TLS and credential for no gain: the client changes a port either way. `api.v3` (default `true`) turns the
+   routes off.
+2. *One implementation, two mounts.* The path item and the page are the functions behind `GET /api/paths`
+   (`paths_routes::one`, `page`); `/v3` adds only the spelling (`{*name}`, `forward-dests`, `static-sources`). A test
+   holds the two answers equal.
+3. *`itemsPerPage` stays 1 to 1,000.* MediaMTX takes up to 2^31-1; a page of a million paths is a million items in one
+   answer. The refusal is MediaMTX's words with oxrtc's own bound (`items per page is over 1000`), listed in
+   COMPATIBILITY.
+4. *A kind is bound when a source of it exists.* The session and connection routes are not stubbed with empty lists:
+   `/v3/rtsp/sessions` is `404` while nothing registers RTSP sessions, as MediaMTX has no route for a server that does
+   not run. They wait for the observatory's record (F21O1) so that one table maps every kind, instead of one handler per
+   lane that drifts from the others.
+5. *`created` of a static source is the server's start* where the hub does not date a source (the schema requires a
+   string and `null` fails it); `readyTime` and its twins stay `null` where the schema allows it. Both are the same debt
+   (PC6's runtime snapshot), listed, not hidden.
+6. *Reads only.* Every handler asks `Action::Read` of F21C1's seam; the writes of MediaMTX's API (`config`, `kick`) are
+   other lanes' routes (F21C2, F21G4, PA2/PA4) and are not bound here.
+
+Proof (real path): `scripts/v3_diff.py` runs MediaMTX 1.21.3 and oxrtc side by side (FFmpeg publishing four cameras,
+an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON types of every answer, and the words of
+every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
+`api/openapi.yaml`.

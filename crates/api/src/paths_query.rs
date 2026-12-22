@@ -89,7 +89,7 @@ pub(crate) fn parse_uint31(raw: &str) -> Result<u32, String> {
 /// `strconv.Quote` for the part of a value worth quoting back: at most
 /// [`MAX_QUOTED`] characters (then `...`), `"` and `\` escaped, a control
 /// character written as Go does (`\n`, `\t`, `\x07`), everything else as it is.
-fn go_quote(raw: &str) -> String {
+pub(crate) fn go_quote(raw: &str) -> String {
     let mut out = String::from('"');
     for (shown, c) in raw.chars().enumerate() {
         if shown == MAX_QUOTED {

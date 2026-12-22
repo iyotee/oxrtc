@@ -244,6 +244,9 @@ pub struct ApiConfig {
     /// `api.web_ui` (oxrtc only, D50, default `true`): whether the web
     /// interface's pages are served (go2rtc serves its own always).
     pub web_ui: bool,
+    /// `api.v3` (oxrtc only, F21C3, default `true`): whether MediaMTX's control
+    /// API is served under `/v3` on the API's listener.
+    pub v3: bool,
     /// `api.head_timeout_seconds`, `idle_timeout_seconds`,
     /// `request_timeout_seconds` and `slow_request_timeout_seconds` (oxrtc
     /// only): the deadlines the API held as constants until 0.3.0.
@@ -312,6 +315,7 @@ impl Default for ApiConfig {
             permissions: Permissions::default(),
             reported_version: ReportedVersion::default(),
             web_ui: true,
+            v3: true,
             timeouts: ApiTimeouts::default(),
             tls: TlsSettings::default(),
             unix_listen: None,
@@ -604,6 +608,7 @@ impl fmt::Debug for ApiConfig {
             .field("permissions", &self.permissions)
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
+            .field("v3", &self.v3)
             .field("timeouts", &self.timeouts)
             .field("tls", &self.tls)
             .field("unix_listen", &self.unix_listen)
