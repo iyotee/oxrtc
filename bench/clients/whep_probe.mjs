@@ -3,7 +3,7 @@
 // Usage: node whep_probe.mjs <job.json> <out.json>
 //
 // job.json: { origin, channel, seconds, viewers: [{ label, url, headers, referenceWidth,
-//             decode, classify, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
+//             decode, classify, startDelayMs, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
 //       maxFramesPerViewer, tileWidth?, noSandbox? }
 //
 // Per viewer: a recvonly RTCPeerConnection (video + audio), its offer POSTed to
@@ -290,6 +290,8 @@ const pageMain = async job => {
     result.viewers.push(record)
     const cycles = spec.cycles || 0
     try {
+      // arrives late (AA02: `stagger_ms`): the viewers of a group come one after the other
+      if (spec.startDelayMs) await new Promise(r => setTimeout(r, spec.startDelayMs))
       if (cycles > 0) {
         for (let i = 0; i < cycles; i++) {
           // spread over the camera's GOP (browser.py cycle_delays): without it

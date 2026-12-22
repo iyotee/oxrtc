@@ -88,6 +88,9 @@ futures-util.workspace = true
 sysinfo = { version = "0.30.13", default-features = false }
 # The stand-in of openIVR's sound de-duplicator writes G.711 (openivr_layout.rs).
 oxrtc-audio = { workspace = true, default-features = false }
+# docs/CODECS.md is held to what each crate answers (docs_codecs.rs): the ones the binary does not link itself.
+oxrtc-depacketize.workspace = true
+oxrtc-mpegts.workspace = true
 
 # killed.rs puts the binary in a job object, as openIVR's backend does (already
 # in the graph through oxrtc-ffmpeg; the workspace forbids unsafe code).
