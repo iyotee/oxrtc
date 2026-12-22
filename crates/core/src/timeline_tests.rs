@@ -230,3 +230,54 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_source_after_a_slate_is_put_off_by_the_same_amount_on_every_track_and_only_once() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video(), sound(48_000)]);
+    t.map(0, 0, ms(epoch, 1000), epoch);
+    t.map(1, 0, ms(epoch, 1000), epoch);
+    t.restart();
+    t.finish_after(Duration::from_millis(2100));
+    // The sound arrived 20 ms before the picture it goes with: both move by
+    // the same 100 ms, the offset stays.
+    let sound_at = t.map(1, 500, ms(epoch, 2000), epoch);
+    let video_at = t.map(0, 900, ms(epoch, 2020), epoch);
+    assert_eq!(sound_at, 2100 * 48);
+    assert_eq!(video_at, 2120 * 90);
+    // Used up: the run goes on at the source's own steps, and a restart after
+    // it is anchored at the wall clock again.
+    assert_eq!(t.map(0, 900 + 3600, ms(epoch, 2060), epoch), 2120 * 90 + 3600);
+    t.restart();
+    assert_eq!(t.map(0, 0, ms(epoch, 3000), epoch), 3000 * 90);
+}
+
+#[test]
+fn the_wait_for_a_slate_is_bounded_and_forgotten_by_a_restart() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video()]);
+    t.map(0, 0, ms(epoch, 500), epoch);
+    t.restart();
+    // A picture that lasts a second: the source waits no more than 250 ms.
+    t.finish_after(Duration::from_millis(2000));
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1250 * 90);
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(2000));
+    t.restart();
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1000 * 90);
+}
+
+#[test]
+fn a_source_that_starts_after_the_slates_end_is_not_moved() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(900));
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1000 * 90);
+    // A track of a kind the slate lacked is moved with the others.
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(1100));
+    t.set_tracks(&[video(), sound(8000)]);
+    t.finish_after(Duration::from_millis(1100));
+    assert_eq!(t.map(1, 0, ms(epoch, 1000), epoch), 1100 * 8);
+    assert_eq!(t.map(0, 0, ms(epoch, 1020), epoch), 1120 * 90);
+}
