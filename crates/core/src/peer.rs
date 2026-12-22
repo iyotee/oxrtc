@@ -343,6 +343,9 @@ pub struct PeerStats {
     /// The round-trip time to the peer, in milliseconds, when a sender
     /// report lets it be measured.
     pub rtt_ms: u64,
+    /// The media bitrate received over the last second or so, in bits per
+    /// second.
+    pub bitrate_bps: u64,
 }
 
 /// A running pull session: either role of the SDP exchange, one engine

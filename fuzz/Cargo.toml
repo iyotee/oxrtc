@@ -277,6 +277,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mpegts_source"
+path = "fuzz_targets/mpegts_source.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "config_text"
 path = "fuzz_targets/config_text.rs"
 test = false

@@ -8,7 +8,7 @@ const V: u16 = 0x100;
 const A: u16 = 0x101;
 
 /// Bounds small enough for a short input to reach them.
-fn tight() -> Limits {
+pub(super) fn tight() -> Limits {
     Limits {
         max_pes_bytes: 2048,
         max_pids: 4,
@@ -75,7 +75,7 @@ fn tables(g: &mut Gen) -> Vec<Vec<u8>> {
 }
 
 /// What each damage does to the packets of one PES.
-fn damage(kind: u8, at: usize, packets: &mut Vec<Vec<u8>>) -> bool {
+pub(super) fn damage(kind: u8, at: usize, packets: &mut Vec<Vec<u8>>) -> bool {
     let n = packets.len();
     if n == 0 {
         return false;
