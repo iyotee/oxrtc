@@ -62,6 +62,12 @@ class Server:
     #: The scenario publishes or reads over RTMP: the adapter opens its RTMP listener.
     rtmp: bool = False
     rtmp_port: int = field(default_factory=free_port)
+    #: The scenario's `record:` settings (scenario.record(), record_keys.py), normalized, or None: nothing
+    #: is recorded this run.
+    record: dict | None = None
+    #: The scenario's `playback:` (scenario.playback()): the playback listener is on, read from `record_dir()`.
+    playback: bool = False
+    playback_port: int = field(default_factory=free_port)
 
     name = "base"
     binary_name = "base"
@@ -144,6 +150,8 @@ class Server:
         "rtmp-ingest": "the adapter has no RTMP",
         "rtmp-play": "the adapter has no RTMP",
         "flv": "the adapter has no HTTP-FLV",
+        "whip-ingest": "the adapter has no WHIP",
+        "whip-page": "the adapter has no publish page",
     }
 
     @classmethod
@@ -159,8 +167,38 @@ class Server:
         """The HTTP-FLV address of `stream`, or None (its credentials: auth_header)."""
         return None
 
+    # -- cameras pulled over WebRTC (pull_keys.py) ---------------------------------
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        """Why this contender cannot read a camera server's WebRTC in this `dialect` (`whep`, `ws`) from this
+        `upstream` (`go2rtc`, `mediamtx`), or None. 'Unsupported by the reference' is said with its cause."""
+        return f"the {cls.name} adapter has no WebRTC source"
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """The source line that makes this contender pull camera-server stream `stream` over WebRTC: the
+        signalling is at `host:port` (the camera server's API for a go2rtc upstream, its WebRTC HTTP listener for
+        a MediaMTX one). Only asked when `pull_unsupported` is None."""
+        raise NotImplementedError(f"{cls.name} has no WebRTC source")
+
     def ingest_url(self, protocol: str, stream: str) -> str | None:
+        if protocol == "whip":
+            return self.publish_url(stream)
         return self.rtmp_url(stream) if protocol == "rtmp" else None
+
+    # -- WHIP and the browser as a camera (whip_keys.py) -------------------------
+    def publish_url(self, stream: str) -> str | None:
+        """Where a WHIP publisher POSTs its offer for `stream` (the stream must exist: no source, a publisher's), or None."""
+        return None
+
+    def publish_page(self, stream: str) -> dict | None:
+        """The server's OWN publish page for `stream`, as {driver, url} (clients/whip_publisher.mjs drives it), or None."""
+        return None
+
+    def publish_ready(self) -> bool:
+        """True once a WHIP POST would reach its handler. A server can answer its API before its WebRTC part is
+        up (go2rtc's route exists only after its WebRTC listener opened, 3-5 s later on a busy machine)."""
+        return self.healthy()
 
     # -- lifecycle -----------------------------------------------------------
     def config_text(self, wants: set[str]) -> str:
@@ -216,6 +254,19 @@ class Server:
         (`audio=opus`); HTTP status (only when supported)."""
         raise NotImplementedError
 
+    # -- recording (F19B1, PLAN-F19-REC.md) -----------------------------------
+    def record_dir(self) -> Path:
+        """Where this run's recordings go: one path segment (`record.dir`, default `rec`)
+        under the run's own working directory - never a scenario's own choice of parent."""
+        name = (self.record or {}).get("dir") or "rec"
+        return self.workdir / name
+
+    def record_pids(self) -> list[int]:
+        """Process ids of a contender's OWN recording helpers, beside its main process tree
+        (sample.py's TreeSampler folds them in too): empty unless an adapter records with a
+        process of its own (servers/ffmpeg_seg.py: one ffmpeg -f segment per camera)."""
+        return []
+
     # -- helpers -------------------------------------------------------------
     def request(self, method: str, url: str, body: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: float = 5) -> tuple[int, bytes]:
@@ -238,8 +289,10 @@ class Server:
             "tested_adapter": self.tested,
             "provenance": self.provenance,
             "ports": {"api": self.api_port, "rtsp": self.rtsp_port, "webrtc": self.webrtc_port,
-                      **({"rtmp": self.rtmp_port} if self.rtmp else {})},
+                      **({"rtmp": self.rtmp_port} if self.rtmp else {}),
+                      **({"playback": self.playback_port} if self.record or self.playback else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
+            "record": self.record,
         }
 
     def streams_info(self) -> object:

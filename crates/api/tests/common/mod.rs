@@ -470,6 +470,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ws?src=x"),
     ("GET", "/api/recordings/list?path=x"),
     ("GET", "/api/recordings/get?path=x"),
+    ("GET", "/api/v1/info"),
+    ("GET", "/api/v1/streams"),
+    ("GET", "/api/v1/streams/x"),
+    ("POST", "/api/v1/streams/x/restart"),
+    ("POST", "/api/v1/streams/x/kick"),
+    ("GET", "/api/v1/listeners"),
+    ("GET", "/api/v1/limits"),
     ("GET", "/no/such/route"),
 ];
 

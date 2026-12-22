@@ -46,7 +46,7 @@ it; reopened on the first request).
 | RTSPS (TLS) | yes (`rtsps`, `rtspx`) | yes (`sourceFingerprint` pins a certificate) | done (`#verify`, `#insecure`, `#fingerprint=sha256:` as MediaMTX's pin, D67; `rtspx://` since F13C1, D74) | M6 |
 | RTSP source options: `#media=video\|audio`, `#timeout` | yes | no (`rtspTransport`, `rtspAnyPort`, no track choice) | done (`#media`, D67; `#timeout`) | - |
 | RTSP client options: `#transport`, `#media`, `#backchannel=0`, a file default `rtsp.client.transport` | `transport`, `media`, `backchannel` fragments | `rtspTransport` per path | done as options (F13C1, D74): `tcp`, `#media`, `#backchannel=0` play, the other transports are refused naming the step that brings them (F13C2-C4, F13T2) | F13 |
-| What a source says of itself: protocol, peer address, transport, packet and loss counters in `/api/streams` | `protocol`, `remote_addr` on a producer | `/v3/paths/static-sources/get/<name>`: peer, transport, bytes, RTP and RTCP packets, lost, in error, jitter | done (F13C1, D74): `protocol`, `remote_addr`, and oxrtc's `transport`, `bytes`, `rtp_packets`, `rtp_lost`, `rtcp_packets`, `rejected`, `jitter_ms` (0 until F13C2) | F13 |
+| What a source says of itself: protocol, peer address, transport, packet and loss counters in `/api/streams` | `protocol`, `remote_addr` on a producer | `/v3/paths/static-sources/get/<name>`: peer, transport, bytes, RTP and RTCP packets, lost, in error, jitter | done (F13C1, D74): `protocol`, `remote_addr`, and oxrtc's `transport`, `bytes`, `rtp_packets`, `rtp_lost`, `rtcp_packets`, `rejected`, `jitter_ms` (measured over TCP too, as MediaMTX does) | F13 |
 | HTTP source options: `#header=Name: value`, `https` certificate pin | `#header` (several); no pin | no | done (`#header` up to 8, redacted, dropped across origins; `#fingerprint`, D67) | - |
 | A stream's sources changed while it plays (`PUT`/`PATCH` `/api/streams`, a reloaded file) | consumers kept (measured, D67) | readers kept where it can (hot reload) | done: same stream, readers kept, a source in both lists keeps running (D67) | - |
 | Home Assistant's mirrored/turned camera (`#raw=-vf hflip` and the three others it writes) | runs the text as FFmpeg arguments | - | done: built-in filter chains, no free argument (D67, D6 narrowed) | - |
@@ -162,10 +162,10 @@ it; reopened on the first request).
 |---|---|---|---|---|
 | YAML configuration, go2rtc's keys | yes | its own | partial: the subset of [COMPATIBILITY.md](COMPATIBILITY.md) | M5 to M7, key by key |
 | `${ENV}` substitution with defaults, systemd credentials | yes | env overrides (`MTX_...`) | no | M7 |
-| Several `-c` files and inline overrides | yes | no | no | M7 |
+| Several `-c` files and inline overrides | yes | no | partial: several `-c` (files, `{...}` inline, `key.sub=value`, a quoted segment for a dotted stream name) merged in order (D63), `OXRTC_CONFIG`, the default search of MediaMTX's places plus beside the executable, a missing file skipped with a warning (D110) - `${ENV}` defaults, provenance per key and the real-path comparison with go2rtc over the twelve merge cases are not done yet | F22LD1 |
 | JSON schema for editors | yes | no | no | M7 |
 | Reload without dropping readers | through the API | yes (file watched) | through the API (`PUT /api/streams`) | M7 (file watched) |
-| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | one level, go2rtc's format | M7 |
+| Log: levels per module, JSON | yes | levels, destinations (stdout, file, syslog) | levels per module (`log.<module>`, applied live), go2rtc's format; formats and sinks: F22LG2 to F22LG6 | M7 |
 | Authentication: users, per-action and per-path permissions, by address | one user for the API, one for RTSP | yes (internal, hashed passwords, HTTP, JWT) | one user or token for the API, one for RTSP; **never open by default, loopback included** | M7 (R7) |
 | Recording to disk (fMP4, MPEG-TS), retention | no (`stream.mp4?duration=`) | yes | no | M7 |
 | Playback of recordings (list, get) | no | yes | no | M7 |
@@ -274,8 +274,11 @@ recorder stream (the bench's FFmpeg copy republisher) dates pictures back by abo
 dates per run and camera, none under go2rtc and oxrtc): 2571-2573 packets in its run with the fewest, as oxrtc's
 2571-2591, and 2597-2668 with 135-302; a reader counted on the wall clock is the fix, made by P1 BENCHFIX (D61: the packets that arrived in a window of wall
 clock; RC5 in live mode read again on 0.3.0, 6 repetitions A B B A: camera_1 14.26 / 14.29 / 14.31 and camera_2 14.28 /
-14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). RC4 and the default-mode RC5 are measured again by the same
-session (see ROADMAP.md, P1 BENCHFIX, for what is finished).
+14.33 / 14.32 a second, go2rtc / oxrtc / MediaMTX, ties). The default mode, read again the same way (17 of 18 runs; the
+machine was shared with other lanes' builds, so the runs that began at 90 % CPU or more give no figure, D61 rule 9):
+camera_1 14.6 +/- 0.5 (n=4) / 14.2 +/- 0.3 (n=5) / 14.0 +/- 0.9 (n=5) and camera_2 14.5 +/- 0.6 / 14.3 +/- 0.1 / 14.1 +/- 0.9,
+ties. Those are conditions the owner's bar does not call a quiet machine: they stand as ties, not as the final figures
+(RC4 and B07 of the same lane ran under the same conditions; see ROADMAP.md, P1 BENCHFIX, for what is finished).
 
 The full bench of 2026-11-23 (round 1;
 go2rtc 1.9.15, oxrtc 0.2.0 at `fc106eb`, MediaMTX 1.21.3, six repetitions A B B A,

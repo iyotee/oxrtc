@@ -36,8 +36,9 @@ impl Ports {
 
 /// Waits until the binary just launched answers `GET /api` with 200, for
 /// [`API_USER`]: it is up. Until its listener is bound a connection is refused
-/// (at once on Linux; Windows retries for two seconds first), which means
-/// "not yet" and never fails the wait: only the deadline does.
+/// (at once on Linux; Windows retries for two seconds first) and one made
+/// around that moment may be reset (CI run 48017282343, Debian); both mean
+/// "not yet" and never fail the wait: only the deadline does.
 pub async fn wait_healthy(api: SocketAddr) {
     let started = Instant::now();
     let deadline = started + Duration::from_secs(10);
@@ -45,9 +46,8 @@ pub async fn wait_healthy(api: SocketAddr) {
     // for the failure's message, since whoever it was may be gone at the end.
     let mut early = None;
     loop {
-        if tokio::net::TcpStream::connect(api).await.is_ok()
-            && Request::new("GET", "/api").auth(API_USER, API_PASS).send(api).await.status == 200
-        {
+        let answer = Request::new("GET", "/api").auth(API_USER, API_PASS).try_send(api).await;
+        if answer.is_some_and(|reply| reply.status == 200) {
             return;
         }
         if early.is_none() && started.elapsed() > Duration::from_secs(1) {

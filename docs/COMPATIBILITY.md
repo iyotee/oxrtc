@@ -8,10 +8,15 @@ described, and anything not here is out of scope until a consumer needs it.
 
 ## Process
 
-- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config`, `-c` too; D63). With no flag the
-  working directory's `oxrtc.yaml`, else `go2rtc.yaml`, is read; `-c` may be given several times
-  (files, `{...}` texts, `key.sub=value`) and is merged in order; `-v` is `--version`; `--check <file>`
-  checks a file (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux).
+- Launched as `oxrtc -config <path>` (go2rtc's flag; `--config`, `-c` too; D63). `-c` may be given
+  several times (files, `{...}` texts, `key.sub=value`, a quoted segment for a dot in a name: D101)
+  and is merged in order, as go2rtc merges them; a file that does not exist is skipped with a
+  warning, as go2rtc skips it (D110). With no flag: `OXRTC_CONFIG` (files separated as `PATH` is),
+  else `oxrtc.yaml` of the working directory, beside the executable, then `/usr/local/etc`,
+  `/usr/etc`, `/etc/oxrtc` (MediaMTX's three places), else `go2rtc.yaml` of the working directory,
+  so that a go2rtc directory runs unchanged. `-v` is `--version`; `--check <file>` checks a file
+  (MediaMTX's `--validate-conf`); `-d` runs in the background (go2rtc's, Linux; also on Windows,
+  where go2rtc refuses it: D112).
 - Exit codes: 0 after a signal, 1 when it cannot start, 2 for a usage error,
   and `N` after `POST /api/exit?code=N` (M5 F7).
 - `-version` (or `--version`) prints go2rtc's line with this program's name,
@@ -140,6 +145,16 @@ to its listener's total (the API and RTSP totals, 256 each, are fixed). Loopback
 unique-local IPv6 peer by its `/64` (so IPv6 viewers on one LAN subnet share
 one bound), a link-local IPv6 peer by its own address.
 
+### `log:` (F22LG1, D100)
+
+go2rtc 1.9.15 reads `log:` as one map (`internal/app/log.go`): `level`, `format`, `output`, `time`, and any other key is a module's name whose value is that module's level. Measured on the binary (a stream, `/api/streams` and `/stream.html` asked, three seconds): see D100.
+
+| go2rtc key | oxrtc |
+|---|---|
+| `log.level` (`trace` `debug` `info` `warn` `error` `disabled`) | read; `warning`, `off` and `none` too; MediaMTX's `logLevel` names (`error` `warn` `info` `debug`) are the same words |
+| `log.<module>: <level>` | read: `api`, `app`, `streams`, `rtsp`, `webrtc`, `ffmpeg`, `hls`, `mp4`, `mjpeg` and the others of the table in [CONFIGURATION.md](CONFIGURATION.md); `hls`, `mp4` and `mjpeg` are their own modules as go2rtc's (the API's lines of those outputs carry them). A name that is not a module is a warning listing the table (go2rtc accepts any name and never reads the ones no code asks for); a level that is not one is a warning and the module takes `log.level` (go2rtc: a warning and the global logger) |
+| `log.format`, `log.output`, `log.time` | not read yet (F22LG2, F22LG3): a warning |
+
 ## HTTP API
 
 All on `api.listen`. JSON bodies are UTF-8; request bodies are capped (64 KiB,
@@ -230,7 +245,7 @@ took the answer with it.
   (redacted), `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`),
   `error` (why the last attempt failed, redacted, until a run delivers media
   again), `failures`, `last_frame_age_ms`, `frames`, `bytes`, `rejected`,
-  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is 0 until the UDP transport measures it). go2rtc shows a source that keeps failing as nothing at all. An
+  `demand`, and for a connected camera `transport`, `rtp_packets`, `rtp_lost`, `rtcp_packets` and `jitter_ms` (D74; jitter is the RFC 3550 interarrival jitter in milliseconds, measured over TCP as MediaMTX does). go2rtc shows a source that keeps failing as nothing at all. An
   alias also carries `reads`, the stream it names: its other fields are then
   the source it reads there, and as a producer it lists the tracks it passes.
   A source the server runs for the stream, not one of its own - the Motion
@@ -344,6 +359,28 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
 `webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+
+`/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
+oxrtc's own page, from the WHIP specification and not from the references'
+pages (MediaMTX's `/<path>/publish` and go2rtc's `webrtc.html?dst=`). It takes a
+camera, a microphone, a screen (with its sound) or the screen's sound mixed with
+the microphone, with the width, height, frame rate, facing mode, three audio
+switches, a codec (H.264 first, then H.265 where the browser sends it, VP9, AV1,
+VP8; Opus first) and a bit rate cap through `setParameters`, and sends them by
+WHIP to this server's `api/webrtc?dst=` only (no field names another address: a
+page that published anywhere would be a relay). Measured in Edge 158 with its
+fake devices against go2rtc 1.9.15 and MediaMTX 1.21.3 with the same script
+(`crates/api/tests/browser/whip_publisher.mjs`): connected, bytes growing, the
+codec named by `getStats()`, a cap that holds, the session deleted by Stop and by
+closing the page, and a session the server ended dialled again with the same
+stream. The only page whose `Permissions-Policy` grants `camera`, `microphone`
+and `display-capture` (to itself); on every other page they stay `()`. A page of
+another site that frames it needs `api.frame_ancestors` and an
+`allow="camera; microphone; display-capture"`. On a page the browser calls
+insecure (http on a name other than localhost) it says so and offers no Start.
+Not done here: the page speaks WHIP to the endpoint of the server that serves
+it, and oxrtc answers a publisher only when WHIPE2 lands (until then the answer
+is the one `POST /api/webrtc?dst=` gives today).
 
 ## RTSP server (`rtsp.listen`)
 
@@ -1409,7 +1446,7 @@ openIVR's side of the switch (listed in the ROADMAP too).
 | `rtsp: {listen: 127.0.0.1:P}`, `webrtc: {listen: ":P", candidates: [<lan ip>]}` | `:1846-1862` | the same | new |
 | `webrtc.ice_servers: [{urls: [stun:, turn:?transport=udp, turn:?transport=tcp], username, credential}]`, one entry, rewritten and the server restarted at each rotation (oxrtc needs no restart: `PUT /api/webrtc/ice`, **R44**, below) | `:1741-1757`, `main.py:321` | `openivr_files.rs` `the_ice_servers_openivr_writes_are_read_as_one_entry`; `app.rs` `the_ice_servers_reach_the_webrtc_server_as_openivr_writes_them`; `remote.rs`; the TCP URL's allocation by `turn_tcp.rs` (D21, **R39**: a session whose only path is the TCP-relayed one plays; both URLs allocate; a reset connection is made again; a release goes out on shutdown; refused credentials, a server that never answers and one that speaks HTTP; a 20 kB datagram from a viewer does not end the shared allocation) | ok |
 | `ffmpeg: {bin: <Windows path>, h264: <template>, dedup_input: <template>}` | `:1863-1891` | `openivr_files.rs` (backslashes kept, both templates read) | new |
-| `log.level` | `:1892` | `logging.rs` `levels` | ok |
+| `log.level` | `:1892` | `apps/oxrtc/src/logging/tests.rs` `levels` | ok |
 | `streams:` in PyYAML flow style, sorted keys: a `_src`, a `_rec` and a public stream per camera, a `_sub` for a camera that declares a substream | `:1789-1806` | `openivr_files.rs` (five cameras, 16 streams; the server starts on the file and serves each of the 16 streams, the webcams' own sources included) | new |
 | The same file after go2rtc saved it (block lists, a `preload:` section, credentials stripped): the same sources, the section warned and ignored | `go2rtc_manager.py:563-578` (why flow style) | `openivr_files.rs` `a_file_go2rtc_wrote_back_reads_the_same_streams` | new |
 | The file is rewritten whole at every start, so a stream an API call added and go2rtc saved is gone: oxrtc never writes the file | `:1902-1925` | `config.rs`: "read, never written back" | ok |
@@ -1496,3 +1533,26 @@ written once and redacted by `app/core/redact.py` like a camera's).
 | `run_all.py` kills stale processes by image name on Windows (`ffmpeg.exe`, `go2rtc.exe`) and by project ownership elsewhere | `run_all.py:405-460, 985-995` | add `oxrtc.exe` (and `oxrtc-exec`) to both. Done in openIVR `v2026.11.16.5`: `taskkill /IM oxrtc.exe` beside `ffmpeg.exe` and `go2rtc.exe` (`WINDOWS_STALE_IMAGES`, `kill_windows_images()`), and `is_stale_project_process` recognises a process whose image starts with `go2rtc` or `oxrtc` (`oxrtc.exe`, `oxrtc-exec`) when it belongs to the checkout; pinned to the backend's list by `test_the_list_agrees_with_the_one_the_backend_reads`. The taskkill is by image name, as go2rtc's was, so it also reaches an oxrtc of another checkout or of a bench | ok (R37) |
 | `/health` reports `checks.go2rtc`, and the updater warns when it is `false` | `main.py:1363`, `updater/runner.py:69` | a key named after go2rtc: a rename is a change of both sides, otherwise nothing | ok |
 | The first run of a new executable on Windows: Windows Defender Firewall asks, per program path, whether `oxrtc.exe` may listen (the rule go2rtc has is `go2rtc.exe`'s, at its path; the owner's machine holds one such rule per copy that ever listened). An unanswered prompt on a machine that starts the NVR at logon leaves the WebRTC port (`webrtc.listen`, TCP and UDP) closed to every other device on the LAN, while a browser on the same machine still plays: the phone and the other PCs lose the live view and nothing in either log says why | `go2rtc_manager.py:1846` (`webrtc.listen`), `install.py` (no firewall step) | nothing in oxrtc can answer it: a rule is the installer's (`netsh advfirewall firewall add rule name="oxrtc" dir=in action=allow program=<bin\oxrtc.exe> enable=yes profile=private,public`, administrator) or the operator's click | **R40** |
+
+## Native control API v1 against MediaMTX's `/v3/paths` (F21C1, D99)
+
+A path item of MediaMTX 1.21.3 (`GET /v3/paths/get/cam`, an FFmpeg publisher and one RTSP reader, measured 2026-12-14)
+and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 has no equivalent route (its
+`GET /api/streams` is one unbounded object per name).
+
+| MediaMTX `/v3/paths/get` | oxrtc `/api/v1/streams/{name}` | |
+|---|---|---|
+| `name` | `name` | same |
+| `confName` | none | oxrtc has no path patterns yet (F24) |
+| `ready`, `available`, `online` (booleans) | `state`: `ready`, `available` or `online`, the three in one word | the same three-way split |
+| `readyTime`, `availableTime`, `onlineTime` | none | **missing**: the hub does not date a stream's states (ROADMAP F21C1) |
+| `source{type,id}` (`rtspSession`, `rtspSource`...) | `source{type,index}`: the URL's scheme and its place in `sources` | no id until the sessions registry (F21O1) |
+| `tracks` (`["H264"]`) | `tracks[].codec` | |
+| `tracks2[].codec`, `codecProps{width,height,profile,level}` | `tracks[]`: `codec`, `codec_string`, `width`, `height`, `profile`, `level`; sound: `sample_rate`, `channels` | same words (`Baseline`, `3`); read from the SPS |
+| `readers[{type,id}]` | `consumers{kind: count}` | **missing**: ids wait for F21C2 |
+| `inboundBytes`, `outboundBytes`, `inboundFramesInError` | `inbound_bytes`, `outbound_bytes`, `inbound_frames_in_error` | |
+| `bytesReceived`, `bytesSent` (deprecated duplicates) | none | not copied |
+| a list: `{itemCount, pageCount, items}`, `page`, `itemsPerPage` | `{item_count, page_count, items}`, `page`, `per_page` | MediaMTX unbounded (a million answered whole), oxrtc 1 to 1,000 and refused above |
+| `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\"..."}` | `400 {"status":"error","error":"page is invalid"}` | oxrtc never echoes the value |
+| `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
+| `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |

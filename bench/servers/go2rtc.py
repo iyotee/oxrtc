@@ -90,10 +90,32 @@ class Go2rtc(Server):
     provenance = "go2rtc README (1.9.x) and openIVR's go2rtc_manager.py; run on this machine"
     layouts = frozenset({"plain", "openivr", "real"})
     #: RTMP in and out (`rtmp.listen`, off by default) and `/api/stream.flv`.
-    without = {}
+    without = {
+        "record": "go2rtc has no recorder (F19B1): its row is the FFmpeg-copy contender's (servers/ffmpeg_seg.py)",
+        "playback": "go2rtc has no recorder, so nothing to read back",
+    }
 
     def rtmp_url(self, stream: str) -> str | None:
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
+
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        return None  # `webrtc:` reads WHEP from either camera server and its own WebSocket dialect from go2rtc's
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """go2rtc's `webrtc:` source (oxrtc's too): WHEP at `/api/webrtc?src=` of a go2rtc, `/<path>/whep` of a
+        MediaMTX; the WebSocket dialect at `/api/ws?src=`."""
+        if upstream == "mediamtx":
+            return f"webrtc:http://{host}:{port}/{stream}/whep"
+        if dialect == "ws":
+            return f"webrtc:ws://{host}:{port}/api/ws?src={stream}"
+        return f"webrtc:http://{host}:{port}/api/webrtc?src={stream}"
+
+    @staticmethod
+    def source_line(url: str) -> str:
+        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` one is written as it is."""
+        return url if url.startswith("webrtc:") else f"{url}#timeout=15"
 
     def flv_url(self, stream: str) -> str | None:
         return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"
@@ -111,9 +133,9 @@ class Go2rtc(Server):
             return streams
         for cam in self.cameras:
             copy = self.stream(cam.index)
-            streams[copy] = [f"{cam.main_url}#timeout=15"]
+            streams[copy] = [self.source_line(cam.main_url)]
             if cam.sub_url:
-                streams[self.stream(cam.index, sub=True)] = [f"{cam.sub_url}#timeout=15"]
+                streams[self.stream(cam.index, sub=True)] = [self.source_line(cam.sub_url)]
             for want in sorted(wants - {"copy"}):
                 rate = bitrate.fragment(self.kbps(cam.index))
                 streams[self.stream(cam.index, want)] = [f"ffmpeg:{copy}#video={want}{rate}"]
@@ -164,6 +186,26 @@ class Go2rtc(Server):
 
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
+
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /api/webrtc?dst=<stream>` (go2rtc's; oxrtc answers the same URL). The stream has no source."""
+        return f"http://127.0.0.1:{self.api_port}/api/webrtc?dst={stream}"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """go2rtc's webrtc.html with the query that starts it: the stream to publish and the devices to publish."""
+        return {"driver": "go2rtc", "url": f"http://127.0.0.1:{self.api_port}/webrtc.html?dst={stream}&media=camera+microphone"}
+
+    def publish_ready(self) -> bool:
+        """`/api/webrtc` is registered when go2rtc's WebRTC listener opens, after its API: its TCP port answers then."""
+        import socket
+
+        if not self.healthy():
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", self.webrtc_port), timeout=0.5):
+                return True
+        except OSError:
+            return False
 
     def hostile_listeners(self) -> dict[str, int | None]:
         # `webrtc.listen` is one number for UDP and for ICE-TCP (go2rtc's README: "address of the WebRTC TCP and UDP listener")

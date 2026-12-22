@@ -37,10 +37,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bitrate  # noqa: E402
+import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
+import pull_keys  # noqa: E402
+import pull_run  # noqa: E402
 import real  # noqa: E402
+import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
+import whip_run  # noqa: E402
 from cams import media  # noqa: E402
 from cams.publisher import CameraServer, Publisher, calibrate, stream_names  # noqa: E402
 from cams.stall_proxy import StallProxy  # noqa: E402
@@ -53,7 +58,7 @@ from quiet import quiet_machine  # noqa: E402
 from sample import TreeSampler, background_load, summarize  # noqa: E402
 from servers.base import Camera  # noqa: E402
 
-CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl")
+CONTENDERS = ("go2rtc", "oxrtc", "mediamtx", "rust2rtc_gpl", "ffmpeg_seg")
 
 
 def adapter(name: str):
@@ -92,6 +97,18 @@ def redact_config(text: str, server) -> str:
     return text.replace(server.password, "***") if server.password else text
 
 
+def record_summary(server, data: dict, profile, count: int, began_at: float) -> dict:
+    """What ended up on disk after a recording run, for `work.py`'s recording metrics
+    (F19B1): `durability.tree_summary`'s file/byte/length figures, the scenario's own ask
+    (`record.segment_s`) and the source's nominal bitrate (so `work.py` stays a pure function
+    of the run dict, as every other metric there is, never touching the filesystem itself)."""
+    summary = durability.tree_summary(server.record_dir(), began_at)
+    rec = scenarios.record(data)
+    summary["segment_s_asked"] = rec["segment_s"] if rec else None
+    summary["source_bits_per_s"] = profile.bits_per_second() * count
+    return summary
+
+
 class Run:
     """One scenario x contender x repetition."""
 
@@ -110,6 +127,8 @@ class Run:
         self._stall: StallProxy | None = None
         #: The cameras that publish into the server under test (ingest_run.Feed), and that server.
         self._feeds: dict[int, ingest_run.Feed] = {}
+        #: The Edge a group of browser publishers lives in (whip_run.py), one a group.
+        self.browsers: list = []
         self._server = None
         self.events: list[dict] = []
         self._e0: dict[str, float | None] = {}
@@ -131,16 +150,19 @@ class Run:
         }
         record["background"] = background_load()
         media_path = media.build(self.profile)
-        cam_server = CameraServer(self.dir / "cams", self.count)
+        cam_server = None
         server = None
-        sampler = probe = None
+        sampler = probe = durability_sampler = None
         readers: list[RtspReader] = []
         preloads: list[Preload] = []
         extra: dict[str, list] = {}
         faults: threading.Thread | None = None
         fed = ingest_run.fed_cameras(self.data)
         try:
+            cam_server = pull_run.camera_server(self.data, self.dir / "cams", self.count)
             cam_server.start()
+            if pull_keys.pulled(self.data):
+                record["pull"] = pull_run.facts(self.data, cam_server)
             for i in range(1, self.count + 1):
                 if i not in fed:  # a camera that publishes starts once the server under test is healthy
                     self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
@@ -153,13 +175,16 @@ class Run:
                 stall = StallProxy(cam_server.rtsp_port, stall_ms).start()
                 self._stall = stall
                 url = stall.url  # every contender reads the cameras through the stall (W8)
-            cameras = [Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
+            cameras = ([Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
+                       if not pull_keys.pulled(self.data)
+                       else pull_run.cameras(self.data, self.server_cls, cam_server, self.count))
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
             wants = scenarios.wants(self.data)
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
+            server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
             server.start(wants)
             self._server = server
             record["server"] = server.describe()
@@ -172,8 +197,10 @@ class Run:
                     stream = server.stream(cam, sub=bool(group.get("sub"))) + group.get("suffix", "")
                     preloads.append(Preload(f"cam{cam}", stream, self.dir / "clients",
                                             queries=list(group.get("queries", [""]))).start(server))
-            sampler = TreeSampler(server.pid).start()
+            sampler = TreeSampler(server.pid, extra_pids=server.record_pids).start()
             t0 = time.time()
+            if server.record:
+                durability_sampler = durability.DurabilitySampler(server.record_dir()).start()
             for group in self.data.get("rtsp") or []:
                 for cam in scenarios.camera_list(group, self.count):
                     for k in range(int(group.get("per_camera", 1))):
@@ -192,7 +219,8 @@ class Run:
                                      channel=os.environ.get("OXRTC_BROWSER_CHANNEL", "msedge")).start()
             faults = threading.Thread(target=self._faults, args=(t0, cam_server, media_path), daemon=True)
             faults.start()
-            raw = probe.wait() if probe else {}
+            whip_run.go(self.browsers, t0 * 1000)
+            raw = probe.wait(grace=150 if self.browsers else 60) if probe else {}
             if not probe:
                 time.sleep(max(0.0, self.duration - (time.time() - t0)))
             self._halt.set()
@@ -205,6 +233,11 @@ class Run:
             record["preloads"] = [p.stop() for p in preloads]
             record["samples"] = sampler.stop()
             sampler = None
+            whip_run.finish(self, record)  # after the samples: its browser's ending is not the server's load
+            if durability_sampler is not None:
+                record["record_durability"] = durability_sampler.stop()
+                durability_sampler = None
+                record["record"] = record_summary(server, self.data, self.profile, self.count, t0)
             record["summary"] = summarize(record["samples"])
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
@@ -229,6 +262,8 @@ class Run:
                 faults.join(timeout=30)
             if sampler is not None:
                 record.setdefault("samples", sampler.stop())
+            if durability_sampler is not None:
+                record.setdefault("record_durability", durability_sampler.stop())
             if probe is not None:
                 probe.stop()
             for r in readers + [r for group in extra.values() for r in group]:
@@ -244,7 +279,8 @@ class Run:
             if self._stall is not None:
                 record["stall"] = {"keyframe_ms": scenarios.keyframe_stall_ms(self.data), "keyframes": self._stall.keyframes}
                 self._stall.stop()
-            cam_server.stop()
+            if cam_server is not None:
+                cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
         self.json_path.parent.mkdir(parents=True, exist_ok=True)
         self.json_path.write_text(json.dumps(record), encoding="utf-8")
@@ -271,6 +307,8 @@ class Run:
         out: dict = {}
         threads = []
         for cam in self._decoded_cameras()[:8]:  # bounded: latency is read on a few cameras
+            if cam in self._feeds and self._feeds[cam].browser:
+                continue  # a browser's camera is not on the camera server: whip_run.finish reads its clock
             main, sub = stream_names(cam)
 
             def job(cam=cam, sub=sub):
@@ -353,8 +391,10 @@ class Run:
 
     def _recovery(self, viewer: dict) -> list[float | None]:
         frames = viewer.get("frames") or []
+        camera = int((viewer.get("label") or "cam0").split("-")[0][3:] or 0)
+        # a viewer reads the outages of ITS camera (a publisher that leaves is one camera's)
         return [recovery_ms(frames, event["down_wall_ms"], event["up_wall_ms"])
-                for event in self.events if "up_wall_ms" in event]
+                for event in self.events if "up_wall_ms" in event and camera in (event.get("cameras") or [camera])]
 
 
 #: Codes presented this long before the outage are the frozen picture's: a
@@ -428,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     ns = arguments().parse_args(argv)
     if ns.reps < 1 or ns.reps > 100:
         raise SystemExit("--reps must be 1..100")
-    ids = scenarios.all_ids() if ns.scenarios == "all" else ns.scenarios.split(",")
+    ids = scenarios.published_ids() if ns.scenarios == "all" else ns.scenarios.split(",")
     session = ns.session or datetime.now(UTC).strftime("session_%Y%m%dT%H%M%SZ")
     session_dir = RESULTS / session
     skipped = []
@@ -461,9 +501,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"skip {sid}: {data['status']}")
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
-        tried = quiet_machine(f"{session}/{sid}-contenders") if ingest_keys.features(data) else contextlib.nullcontext()
+        probed = ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
+        tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
-            reasons = {n: family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
+            reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
+                           or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

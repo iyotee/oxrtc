@@ -38,6 +38,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1580,6 +1589,7 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-ffmpeg",
  "oxrtc-http-client",
+ "oxrtc-logsink",
  "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rtsp-client",
@@ -1611,10 +1621,10 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "oxrtc-core",
+ "oxrtc-diag",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
- "oxrtc-playback",
  "proptest",
  "rustls",
  "serde",
@@ -1666,6 +1676,18 @@ dependencies = [
  "oxrtc-core",
  "proptest",
  "retina",
+]
+
+[[package]]
+name = "oxrtc-diag"
+version = "0.3.0"
+dependencies = [
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1734,6 +1756,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-logsink"
+version = "0.3.0"
+dependencies = [
+ "proptest",
+ "tracing-core",
+]
+
+[[package]]
 name = "oxrtc-mp4"
 version = "0.3.0"
 dependencies = [
@@ -1778,13 +1808,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxrtc-playback"
+name = "oxrtc-onvif-client"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
- "futures-util",
+ "http",
+ "http-auth",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "md-5",
  "oxrtc-core",
+ "oxrtc-net",
  "proptest",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1797,8 +1837,54 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-record"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "proptest",
+ "regex",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-recstore"
+version = "0.3.0"
+dependencies = [
+ "jiff",
+ "oxrtc-core",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-rest"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "oxrtc-net",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -1872,6 +1958,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-tplink"
+version = "0.3.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "http-auth",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-net",
+ "oxrtc-tplink",
+ "proptest",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
@@ -1882,8 +1986,22 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "proptest",
+ "serde_json",
  "socket2 0.6.5",
  "str0m",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-wsd"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "oxrtc-net",
+ "proptest",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2230,10 +2348,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "regex-syntax"
-version = "0.8.11"
+name = "regex"
+version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "retina"

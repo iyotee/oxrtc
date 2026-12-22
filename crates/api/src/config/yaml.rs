@@ -38,7 +38,7 @@ fn mapping<'a>(value: &'a Value, path: &str) -> Result<Option<&'a Mapping>, Conf
 }
 
 /// A scalar as text, or `None` for an empty value.
-fn scalar(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
+pub(super) fn scalar(value: &Value, path: &str) -> Result<Option<String>, ConfigError> {
     match value {
         Value::Null => Ok(None),
         Value::String(s) => Ok(Some(s.clone())),
@@ -306,6 +306,7 @@ impl Walker {
                 "max_sessions_per_ip" => {
                     webrtc.max_sessions_per_ip = count(value, "webrtc.max_sessions_per_ip")?;
                 }
+                "max_pull_sessions" => webrtc.max_pull_sessions = count(value, "webrtc.max_pull_sessions")?,
                 "lip_sync" => {
                     webrtc.lip_sync = match value {
                         Value::Bool(b) => *b,
@@ -449,12 +450,25 @@ impl Walker {
         Ok(playback)
     }
 
+    fn vendors(&mut self, value: &Value) -> Result<super::VendorsSection, ConfigError> {
+        let mut vendors = super::VendorsSection::default();
+        for (name, value) in self.entries(mapping(value, "vendors")?, "vendors") {
+            let mut vendor = super::vendors::VendorConfig::default();
+            for (key, value) in self.entries(mapping(value, &format!("vendors.{name}"))?, &format!("vendors.{name}")) {
+                if !super::vendors::key(&mut vendor, key, value, &format!("vendors.{name}.{key}"))? {
+                    self.warn_unknown(&format!("vendors.{name}."), key);
+                }
+            }
+            vendors.insert(name.to_owned(), vendor);
+        }
+        Ok(vendors)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
-            match key {
-                "level" => log.level = scalar(value, "log.level")?.unwrap_or(log.level),
-                other => self.warn_unknown("log.", other),
+            if !super::log_section::key(&mut log, key, value, &format!("log.{key}"))? {
+                self.warn_unknown("log.", key);
             }
         }
         Ok(log)
@@ -481,7 +495,9 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "talk" => config.talk = walker.talk(value)?,
             "sources" => config.sources = walker.sources(value)?,
             "playback" => config.playback = walker.playback(value)?,
+            "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
+            other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }
     }

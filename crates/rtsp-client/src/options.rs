@@ -56,7 +56,7 @@ impl ClientTransport {
     }
 
     /// Whether this client does it yet, else the step that makes it.
-    fn pending(self) -> Option<&'static str> {
+    pub fn pending(self) -> Option<&'static str> {
         match self {
             Self::Tcp => None,
             Self::Udp => Some("F13C2"),

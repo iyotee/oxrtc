@@ -69,6 +69,7 @@ impl Inner {
 
     /// Hands `item` to every consumer, each within its own budget.
     fn deliver(&mut self, item: &Item) {
+        let _profiled = crate::prof_span!("hub_fan_out");
         let (now, video) = (Instant::now(), self.gop_track);
         // A stream with no picture has no group: no floor (its count would
         // never be reset by a keyframe).
@@ -199,6 +200,7 @@ impl Channel {
     }
 
     pub(crate) fn publish(&self, frame: Frame) -> Result<(), PublishError> {
+        let _profiled = crate::prof_span!("hub_publish");
         let result = self.try_publish(frame);
         if result.is_err() {
             self.counters.rejected.fetch_add(1, Ordering::Relaxed);

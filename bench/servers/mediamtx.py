@@ -96,6 +96,20 @@ class Mediamtx(Server):
     def rtmp_url(self, stream: str) -> str | None:
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
 
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        if dialect == "ws":
+            return ("unsupported by the reference: MediaMTX 1.21.3 has no WebSocket dialect (its WebRTC source is WHEP only; "
+                    "measured 2026-12-14: `source: ws://...` and `source: webrtc:...` are refused as 'invalid source')")
+        return None
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """MediaMTX's `whep://` source: the go2rtc route `/api/webrtc?src=` or MediaMTX's own `/<path>/whep`."""
+        if upstream == "mediamtx":
+            return f"whep://{host}:{port}/{stream}/whep"
+        return f"whep://{host}:{port}/api/webrtc?src={stream}"
+
     unsupported = {
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
@@ -185,7 +199,9 @@ class Mediamtx(Server):
             copy = self.stream(cam.index)
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
                 if url:
-                    paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
+                    # `rtspTransport` is the RTSP source's; a WHEP one (`whep://`) has none
+                    paths[name] = {"source": url, "sourceOnDemand": True,
+                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"})}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")
@@ -216,6 +232,20 @@ class Mediamtx(Server):
                 paths.pop(f"{name}_sub", None)
             paths["all_others"] = {}
         return paths
+
+    def _record_defaults(self) -> dict:
+        """`pathDefaults.record*` (F19B1): the run's `record:` applied to every path (mediamtx.yml's
+        own key names, held to by docs/COMPATIBILITY.md's "From MediaMTX" table)."""
+        rec = self.record
+        template = str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())
+        return {
+            "record": True,
+            "recordPath": template,
+            "recordFormat": rec["format"],
+            "recordPartDuration": f"{rec['part_ms']}ms",
+            "recordSegmentDuration": f"{rec['segment_s']}s",
+            "recordDeleteAfter": f"{rec['delete_after_s']}s",
+        }
 
     def config(self, wants: set[str]) -> dict:
         return {
@@ -255,6 +285,9 @@ class Mediamtx(Server):
             "webrtcAdditionalHosts": ["127.0.0.1"],
             # No STUN, as for go2rtc: a public STUN server is not the server's speed.
             "webrtcICEServers2": [],
+            "playback": bool(self.record or self.playback),
+            **({"playbackAddress": f"127.0.0.1:{self.playback_port}"} if self.record or self.playback else {}),
+            **({"pathDefaults": self._record_defaults()} if self.record else {}),
             "paths": self.paths(wants),
         }
 
@@ -272,6 +305,17 @@ class Mediamtx(Server):
 
     def whep_url(self, stream: str) -> str:
         return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whep"
+
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /<path>/whip` on the WebRTC listener, a path that `all_others` takes (the bench's ingest paths)."""
+        return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whip"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """MediaMTX's own page: devices, codec and bitrate to choose, a button to press."""
+        return {"driver": "mediamtx", "url": f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/publish"}
+
+    def publish_ready(self) -> bool:
+        return self.healthy() and self.request("OPTIONS", self.publish_url("x") or "")[0] in (200, 204)
 
     hostile_unsupported = {
         "ice_tcp": "MediaMTX's WebRTC ICE-TCP listener is off unless webrtcLocalTCPAddress is set (the bench leaves it off)",

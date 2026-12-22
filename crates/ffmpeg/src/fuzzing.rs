@@ -207,6 +207,17 @@ pub fn play_input(data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// The two readers of FFmpeg's text a hardware probe has: `ffmpeg -encoders`
+/// and the error output of a failed run (its first byte says whether a line
+/// with a credential is put in front of it).
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn encoder_listing(data: &[u8]) -> Result<(), String> {
+    crate::hardware::fuzz::listing_bytes(data)
+}
+
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;
