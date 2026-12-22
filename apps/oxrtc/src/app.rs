@@ -422,6 +422,19 @@ impl App {
             hub.set_h264_transcode(h264_transcode_source);
         }
 
+        // The slates of `always_available:` (F24P2): the section's files are
+        // read here, bounded, and what a stream shows while its source is away
+        // is asked of the section by name (a stream made later is covered).
+        let always = Arc::new(
+            config
+                .always_available
+                .load()
+                .map_err(|error| StartError::Config(oxrtc_core::spec::redact(&error.to_string())))?,
+        );
+        if crate::gap::install(&hub, &always) {
+            tracing::info!("always_available: slates on for the streams the section names");
+        }
+
         let cancel = CancellationToken::new();
         let api_listener = match api_addr {
             Some(addr) => Some(TcpListener::bind(addr).await.map_err(bind_error("api.listen", addr))?),
@@ -557,6 +570,7 @@ impl App {
         add_pushes(&hub, config);
 
         let tasks = TaskTracker::new();
+        crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
         tasks.spawn(crate::memory::refresh(output_memory, cancel.child_token()));
         let token = cancel.child_token();
         tasks.spawn(async move {
