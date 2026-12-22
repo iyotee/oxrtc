@@ -10855,3 +10855,8 @@ MediaMTX 1.21.3 on 2026-12-22** (each with only its API listening, on a port pro
 **Not done here, and why.** F21G1's whole-configuration view and patch (`classify.rs`, `ConfigApplier`) have not landed, so the history covers stream
 objects only; when G1 lands, its patch adds a `Target` beside the stream in `history::Change` and a rollback of it goes through the same `Turn`. The history
 is not shared between processes or kept across a restart. `validate` of a configuration answers the parser's first error only.
+
+**Measured on the binary** (`apps/oxrtc/tests/config_v1.rs`, go2rtc as the camera, real FFmpeg RTSP readers): two writers holding one tag are one `200` and one
+`412` carrying the winner's tag; a source changed to another of the same codecs and put back by the history leaves the stream's reader going; a change of
+codecs (H.264 to H.265) ends the stream's RTSP readers, whose SDP was fixed at `DESCRIBE`, exactly as `PUT /api/streams` does (kept in D189 so nobody takes it for a
+defect of the new routes: a WebRTC viewer renegotiates, an RTSP reader reconnects).
