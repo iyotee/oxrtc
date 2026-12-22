@@ -148,15 +148,6 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"how long a publisher's track list waits for its other lines once the first is ready; a camera's picture needs its first keyframe, so this is longer than MediaMTX's 2 s"##,
     },
     Key {
-        path: "webrtc.keyframe_interval_ms",
-        kind: Kind::Int { min: 1, max: Some(600000), unit: Unit::Millis },
-        default: Some(r##"2000"##),
-        secret: false,
-        reload: Reload::Restart,
-        with: &[],
-        summary: r##"how often a publisher whose picture has not started is asked for a keyframe (go2rtc and MediaMTX ask every 2 s), never more than once a second"##,
-    },
-    Key {
         path: "webrtc.handshake_timeout_ms",
         kind: Kind::Int { min: 1, max: Some(600000), unit: Unit::Millis },
         default: Some(r##"10000"##),

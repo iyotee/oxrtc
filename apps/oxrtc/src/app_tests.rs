@@ -343,7 +343,6 @@ fn the_publishers_keys_reach_the_webrtc_server_and_default_to_the_documented_val
   max_publishers_per_ip: 2
   publish_max_mbps: 0
   track_gather_timeout_ms: 1500
-  keyframe_interval_ms: 1200
   handshake_timeout_ms: 4000
 ",
     )
@@ -352,7 +351,6 @@ fn the_publishers_keys_reach_the_webrtc_server_and_default_to_the_documented_val
     let publish = webrtc_config(&configured, addr).publish;
     assert_eq!((publish.max_publishers, publish.max_publishers_per_ip, publish.max_mbps), (3, 2, 0));
     assert_eq!(publish.track_gather_timeout, std::time::Duration::from_millis(1500));
-    assert_eq!(publish.keyframe_interval, std::time::Duration::from_millis(1200));
     assert_eq!(publish.handshake_timeout, std::time::Duration::from_millis(4000));
     assert_eq!(webrtc_config(&Config::default(), addr).publish, oxrtc_webrtc::PublishConfig::default());
     for bad in ["publish_max_mbps: -1", "publish_max_mbps: lots", "max_publishers: 0", "handshake_timeout_ms: 0"] {

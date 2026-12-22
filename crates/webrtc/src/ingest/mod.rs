@@ -125,7 +125,7 @@ impl WebRtcServer {
         let peer_ips = offer_addresses(offer_sdp);
         shared.ice.settle(ICE_SETTLE.min(shared.config.answer_timeout)).await;
         let local = shared.local_candidates();
-        let config = config_for(&crate::client::codecs::ACCEPTED)
+        let config = config_for(&crate::client::codecs::ACCEPTED, crate::client::codecs::Role::Answer)
             .set_ice_lite(local.host_only())
             .set_crypto_provider(shared.crypto.clone())
             .set_dtls_cert(shared.cert.clone());

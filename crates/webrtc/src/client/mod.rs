@@ -26,13 +26,13 @@ pub(crate) mod codecs;
 mod engine;
 pub(crate) mod frames;
 mod io;
-mod keyframe;
+pub(crate) mod keyframe;
 mod limits;
 mod offer;
 mod params;
 mod session;
 mod stats;
-mod timing;
+pub(crate) mod timing;
 
 #[cfg(test)]
 mod test_support;

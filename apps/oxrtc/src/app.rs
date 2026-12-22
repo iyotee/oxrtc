@@ -231,7 +231,6 @@ fn publish_config(config: &Config, defaults: &oxrtc_webrtc::PublishConfig) -> ox
         max_publishers_per_ip: webrtc.max_publishers_per_ip.unwrap_or(defaults.max_publishers_per_ip),
         max_mbps: webrtc.publish_max_mbps.unwrap_or(defaults.max_mbps),
         track_gather_timeout: millis(webrtc.track_gather_timeout_ms, defaults.track_gather_timeout),
-        keyframe_interval: millis(webrtc.keyframe_interval_ms, defaults.keyframe_interval),
         handshake_timeout: millis(webrtc.handshake_timeout_ms, defaults.handshake_timeout),
     }
 }

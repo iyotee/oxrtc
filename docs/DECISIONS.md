@@ -10296,12 +10296,14 @@ replaced publisher's session is told at once (`CloseReason::Overridden`). MediaM
 **What is shared.** The session loop is oxrtc's own for a publisher (`ingest/session.rs`), but the frames are the pulled
 WebRTC source's (`client/frames.rs::Publisher`: Annex B to the core's form, parameter sets from the first keyframe, the
 track list announced when the first keyframe or `webrtc.track_gather_timeout_ms` (3 s) has come, a keyframe asked for
-after any gap), so a picture is read the same whichever side opened the connection. A picture is asked for with a PLI at
-the connection and every `webrtc.keyframe_interval_ms` (2 s: go2rtc's and MediaMTX's) while it has not started, at most
-once a second.
+after any gap), so a picture is read the same whichever side opened the connection. A picture is asked for on the pulled
+source's own schedule (`client/keyframe.rs`, D176: a PLI as soon as the peer's stream is known, every second for five
+attempts and then every 3 s while the picture has not started, a FIR from the third attempt where the answer
+negotiated one, again at once after a gap, never more than two a second a line), and a reader that joins without a
+cached keyframe asks for one through the sink (`KeyframeRequests`). There is no key for the interval: go2rtc sends
+none on a pull and MediaMTX one every 2 s, and the shared schedule is faster to the first picture than either.
 
-Not done here (WHIPE3 to WHIPE6, WHIPR1 to WHIPR5): the sender reports' clock, a keyframe asked for when a reader joins
-without a cached one (the core has no such signal yet), `PublisherStats` for the listing, simulcast, the HTTP route
+Not done here (WHIPE3 to WHIPE6, WHIPR1 to WHIPR5): the sender reports' clock, `PublisherStats` for the listing, simulcast, the HTTP route
 `POST /api/webrtc?dst=`, and the fixtures of the real clients.
 
 ## D169 - The switch between the slate and the source is invisible in both directions (F24 A3, 2026-12-22)

@@ -2077,5 +2077,5 @@ not written yet). A line that sends and receives is answered `recvonly`. Lines t
 nothing oxrtc receives, are refused in the answer (port 0); an offer with no usable line is refused with the codec lists
 of both sides (go2rtc's `codecs not matched` form). The HTTP routes that carry the offer are WHIPR1's and are not wired
 yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
-`webrtc.track_gather_timeout_ms`, `webrtc.keyframe_interval_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
+`webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
 go2rtc and MediaMTX cap none of them.

@@ -390,9 +390,6 @@ impl Walker {
                 "track_gather_timeout_ms" => {
                     webrtc.track_gather_timeout_ms = pull_timeout(value, "webrtc.track_gather_timeout_ms")?;
                 }
-                "keyframe_interval_ms" => {
-                    webrtc.keyframe_interval_ms = pull_timeout(value, "webrtc.keyframe_interval_ms")?;
-                }
                 "handshake_timeout_ms" => {
                     webrtc.handshake_timeout_ms = pull_timeout(value, "webrtc.handshake_timeout_ms")?;
                 }

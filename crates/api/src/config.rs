@@ -483,9 +483,6 @@ pub struct WebRtcSection {
     /// `webrtc.track_gather_timeout_ms` (oxrtc only): how long a publisher's
     /// track list waits for its other lines; `None` is 3000.
     pub track_gather_timeout_ms: Option<u64>,
-    /// `webrtc.keyframe_interval_ms` (oxrtc only): how often a publisher whose
-    /// picture has not started is asked for one; `None` is 2000.
-    pub keyframe_interval_ms: Option<u64>,
     /// `webrtc.handshake_timeout_ms` (oxrtc only): how long ICE and DTLS of a
     /// publisher's session may take; `None` is 10000.
     pub handshake_timeout_ms: Option<u64>,
@@ -537,7 +534,6 @@ impl Default for WebRtcSection {
             max_publishers_per_ip: None,
             publish_max_mbps: None,
             track_gather_timeout_ms: None,
-            keyframe_interval_ms: None,
             handshake_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,

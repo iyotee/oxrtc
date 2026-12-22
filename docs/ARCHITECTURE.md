@@ -888,8 +888,8 @@ the codecs this server receives on them, in its own order) and rewritten (`rewri
 refused, `sendrecv` and no direction written `sendonly` so that the answer receives), str0m's answer made from the
 pulled source's answerer configuration (`client/codecs.rs::ACCEPTED`), then `Ingest::claim`. The session task
 (`session.rs`) drives the `Rtc`, hands each unit str0m reassembled to `client/frames.rs::Publisher` (the same one
-a pulled WebRTC source uses), asks for a keyframe with a PLI at the connection and every
-`webrtc.keyframe_interval_ms` while the picture has not started (at most once a second), spends the publisher's
+a pulled WebRTC source uses), asks for a keyframe on
+the pulled source's schedule while the picture has not started (and when a reader asks, `KeyframeRequests`), spends the publisher's
 byte budget (`rate.rs`) and ends on a DELETE, the publication taken away (`PublishLease::closed`), the handshake
 timeout, silence, or too long over the rate; the lease is dropped first so the stream's readers are told at once.
 The fuzz target `whip_offer` (`fuzzing_whip.rs`) reads any bytes as an offer.

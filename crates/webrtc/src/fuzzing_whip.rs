@@ -8,7 +8,7 @@ use std::sync::Arc;
 use str0m::change::SdpOffer;
 
 use crate::candidates::LocalCandidates;
-use crate::client::codecs::{ACCEPTED, config_for};
+use crate::client::codecs::{ACCEPTED, Role, config_for};
 use crate::ingest::offer::{MAX_PUBLISH_LINES, media_lines, read};
 use crate::ingest::rewrite::for_str0m;
 use crate::negotiate::negotiate;
@@ -63,7 +63,7 @@ pub fn whip_offer(data: &[u8]) -> Result<(), String> {
     let local = LocalCandidates { host: vec![SocketAddr::from(([127, 0, 0, 1], 5000))], ..LocalCandidates::default() };
     let crypto = Arc::new(str0m::crypto::from_feature_flags());
     let cert = crypto.dtls_provider.generate_certificate().ok_or("no certificate")?;
-    let config = config_for(&ACCEPTED).set_ice_lite(true).set_crypto_provider(crypto).set_dtls_cert(cert);
+    let config = config_for(&ACCEPTED, Role::Answer).set_ice_lite(true).set_crypto_provider(crypto).set_dtls_cert(cert);
     let Ok((_rtc, answer)) = negotiate(config, &local, written) else { return Ok(()) };
     let answer = answer.to_sdp_string();
     let offered = codec_names(&text);

@@ -42,10 +42,6 @@ pub struct PublishConfig {
     /// the other lines once the first is ready (MediaMTX's
     /// `webrtcTrackGatherTimeout`, 2 s: a camera needs its keyframe).
     pub track_gather_timeout: Duration,
-    /// `webrtc.keyframe_interval_ms`: how often a picture that has not
-    /// started is asked for again (go2rtc and MediaMTX ask every 2 s), never
-    /// more than once a second.
-    pub keyframe_interval: Duration,
     /// `webrtc.handshake_timeout_ms`: ICE and DTLS must be up within this
     /// (MediaMTX's `webrtcHandshakeTimeout`, 10 s).
     pub handshake_timeout: Duration,
@@ -58,7 +54,6 @@ impl Default for PublishConfig {
             max_publishers_per_ip: DEFAULT_MAX_PUBLISHERS_PER_IP,
             max_mbps: DEFAULT_PUBLISH_MAX_MBPS,
             track_gather_timeout: Duration::from_millis(3000),
-            keyframe_interval: Duration::from_millis(2000),
             handshake_timeout: Duration::from_millis(10_000),
         }
     }
@@ -135,7 +130,6 @@ mod tests {
         let config = PublishConfig::default();
         assert_eq!((config.max_publishers, config.max_publishers_per_ip, config.max_mbps), (16, 8, 60));
         assert_eq!(config.track_gather_timeout, Duration::from_millis(3000));
-        assert_eq!(config.keyframe_interval, Duration::from_millis(2000));
         assert_eq!(config.handshake_timeout, Duration::from_millis(10_000));
     }
 }

@@ -247,3 +247,23 @@ async fn a_publisher_that_never_connects_gives_the_stream_back() {
     assert_eq!(server.publisher_count(), 0, "the handshake bound ended the session");
     assert!(ingest.publishers().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_that_asks_for_a_picture_makes_the_publisher_send_a_keyframe_request() {
+    let hub = hub(FakeFactory::default());
+    let ingest = ingest_of(&hub, true);
+    let server = whip_server(PublishConfig::default(), 4).await;
+    let client = publish(&server, &ingest, "cam").await.unwrap();
+    client.send(camera_units(1).await).await;
+    assert!(eventually(WAIT, || client.seen.connected.load(Ordering::SeqCst)).await);
+    assert!(eventually(WAIT, || client.seen.keyframe_requests.load(Ordering::SeqCst) >= 1).await, "asked at once");
+    // Once its picture has started the publisher is left alone, until a reader needs one.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let before = client.seen.keyframe_requests.load(Ordering::SeqCst);
+    let stream = hub.get("cam").unwrap();
+    stream.request_keyframe();
+    assert!(
+        eventually(WAIT, || client.seen.keyframe_requests.load(Ordering::SeqCst) > before).await,
+        "a reader's request reached the publisher: {before} requests before"
+    );
+}
