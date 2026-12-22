@@ -137,6 +137,13 @@ pub fn socket_message(kind: &str, name: &str) -> Option<Required> {
     Some(Required { action: Action::Read, protocol, subject: Subject::Named(name.to_owned()) })
 }
 
+/// What an offer on a socket opened with `?dst=` needs (WHIPR2): `Publish`
+/// on that stream by WebRTC, as `POST /api/webrtc?dst=` does, where a
+/// `?src=` socket's offer needs `Read` ([`socket_message`]).
+pub fn socket_publish(name: &str) -> Required {
+    Required { action: Action::Publish, protocol: Protocol::Webrtc, subject: Subject::Named(name.to_owned()) }
+}
+
 /// Whether `path` is an instance of `pattern`.
 pub fn matches(pattern: &str, path: &str) -> bool {
     let mut pattern = pattern.split('/');

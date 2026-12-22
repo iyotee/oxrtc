@@ -6,11 +6,16 @@ use super::*;
 fn reads_both_offer_dialects() {
     assert_eq!(
         parse(r#"{"type":"webrtc/offer","value":"v=0\r\n"}"#),
-        Ok(Incoming::Offer { sdp: "v=0\r\n".into(), dialect: Dialect::Sdp })
+        Ok(Incoming::Offer { sdp: "v=0\r\n".into(), dialect: Dialect::Sdp, ice_servers: false })
     );
     // Home Assistant's library: an object, with its ICE servers (not used).
     let ha = r#"{"type":"webrtc","value":{"type":"offer","sdp":"v=0\r\n","ice_servers":[{"urls":["stun:x"]}]}}"#;
-    assert_eq!(parse(ha), Ok(Incoming::Offer { sdp: "v=0\r\n".into(), dialect: Dialect::Object }));
+    assert_eq!(parse(ha), Ok(Incoming::Offer { sdp: "v=0\r\n".into(), dialect: Dialect::Object, ice_servers: true }));
+    let plain = r#"{"type":"webrtc","value":{"type":"offer","sdp":"v=0\r\n","ice_servers":null}}"#;
+    assert_eq!(
+        parse(plain),
+        Ok(Incoming::Offer { sdp: "v=0\r\n".into(), dialect: Dialect::Object, ice_servers: false })
+    );
 }
 
 #[test]

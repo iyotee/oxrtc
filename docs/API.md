@@ -494,6 +494,16 @@ A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
 
+`GET /api/ws?dst=<stream>` is a **publisher's** socket (go2rtc's
+`/api/ws?dst=`, the browser as a camera): its `webrtc/offer` or `webrtc`
+message is an offer that sends, answered the same way and its candidates
+exchanged the same way, and the session lives on after the socket closes. The role
+comes from the query alone; `src` wins when both are given; `dst` names a
+stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
+`ice_servers` are never used. A `dst` socket answers `mse`, `mp4`, `hls`
+and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
+the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
+
 ## RTSPtoWeb routes
 
 RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
