@@ -40,14 +40,22 @@ fn recipes() -> Vec<Recipe> {
         r("x264", Format::H264, x264(&[])),
         r("x264 with delimiters", Format::H264, x264(&["-x264-params", "aud=1"])),
         r("x264 B-frames", Format::H264, x264(&["-bf", "3", "-g", "50"])),
-        r("x264 interlaced (MBAFF)", Format::H264, x264(&["-flags", "+ildct+ilme", "-x264opts", "tff=1:fake-interlaced=0"])),
+        r(
+            "x264 interlaced (MBAFF)",
+            Format::H264,
+            x264(&["-flags", "+ildct+ilme", "-x264opts", "tff=1:fake-interlaced=0"]),
+        ),
         r(
             "x264 SEI and filler heavy",
             Format::H264,
             x264(&["-x264-params", "nal-hrd=cbr:pic-struct=1:bitrate=800:vbv-maxrate=800:vbv-bufsize=800:aud=1"]),
         ),
         r("x264 several slices", Format::H264, x264(&["-x264-params", "slices=4"])),
-        r("x265", Format::H265, vec!["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-f", "hevc"]),
+        r(
+            "x265",
+            Format::H265,
+            vec!["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-f", "hevc"],
+        ),
         r(
             "x265 with delimiters and B-frames",
             Format::H265,
@@ -168,7 +176,19 @@ async fn the_pictures_read_are_the_pictures_ffprobe_counts_and_decode_without_er
         std::fs::write(&again, annex_b(&whole.frames)).unwrap();
         let (ok, _, err) = run(
             &ffmpeg,
-            &["-hide_banner", "-v", "error", "-xerror", "-f", recipe.format.name(), "-i", again.to_str().unwrap(), "-f", "null", "-"],
+            &[
+                "-hide_banner",
+                "-v",
+                "error",
+                "-xerror",
+                "-f",
+                recipe.format.name(),
+                "-i",
+                again.to_str().unwrap(),
+                "-f",
+                "null",
+                "-",
+            ],
             Duration::from_secs(120),
         )
         .await;
@@ -211,7 +231,10 @@ async fn a_4k_stream_and_three_byte_start_codes_are_read_whole() {
     }
     let got3 = seen(read_all(&Format::H264, &three, 4096));
     assert_eq!(got3.frames.len(), packets);
-    assert_eq!(got3.frames.iter().map(|f| f.2.clone()).collect::<Vec<_>>(), got.frames.iter().map(|f| f.2.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        got3.frames.iter().map(|f| f.2.clone()).collect::<Vec<_>>(),
+        got.frames.iter().map(|f| f.2.clone()).collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -261,7 +284,9 @@ async fn pumped(ffmpeg: &Path, args: &[&str], format: Format) -> (Vec<(i64, bool
     let socket = loop {
         match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
             Ok(socket) => break socket,
-            Err(_) if waiting.elapsed() < Duration::from_secs(60) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(_) if waiting.elapsed() < Duration::from_secs(60) => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
             Err(error) => panic!("FFmpeg never listened on {port}: {error}"),
         }
     };
@@ -275,9 +300,11 @@ async fn pumped(ffmpeg: &Path, args: &[&str], format: Format) -> (Vec<(i64, bool
     let mut got = Vec::new();
     let mut first = None;
     let result = loop {
-        if let Some(result) = outcome.lock().unwrap().clone() {
+        let ended = outcome.lock().unwrap().clone();
+        if let Some(result) = ended {
             // What the hub still holds for the consumer.
-            while let Ok(Ok(Event::Frame { frame, .. })) = tokio::time::timeout(Duration::from_millis(200), sub.recv()).await
+            while let Ok(Ok(Event::Frame { frame, .. })) =
+                tokio::time::timeout(Duration::from_millis(200), sub.recv()).await
             {
                 got.push((frame.pts, frame.keyframe));
             }
@@ -296,13 +323,14 @@ async fn pumped(ffmpeg: &Path, args: &[&str], format: Format) -> (Vec<(i64, bool
 async fn a_pump_on_a_socket_ffmpeg_serves_gives_every_picture_once_and_paces_a_file_at_its_own_speed() {
     let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg(), ffprobe()) else { return };
     let dir = tempfile::tempdir().unwrap();
-    for recipe in recipes().into_iter().filter(|r| matches!(r.name, "x264 with delimiters" | "x264 B-frames" | "x265")) {
+    for recipe in recipes().into_iter().filter(|r| matches!(r.name, "x264 with delimiters" | "x264 B-frames" | "x265"))
+    {
         let bytes = make(dir.path(), &ffmpeg, recipe.name, VIDEO, &recipe.args, "2").await;
         let file = dir.path().join("probe.bin");
         std::fs::write(&file, &bytes).unwrap();
         let (packets, keys) = probe(&ffprobe, &file, &recipe.format).await;
         let started = tokio::time::Instant::now();
-        let (got, first, result) = pumped(&ffmpeg, &recipe.args, recipe.format.clone()).await;
+        let (got, first, result) = pumped(&ffmpeg, &recipe.args, recipe.format).await;
         let took = started.elapsed();
         assert_eq!(result, Err(SourceError::Ended), "{}", recipe.name);
         assert_eq!(got.len(), packets, "{}: every picture once", recipe.name);

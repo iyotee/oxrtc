@@ -291,3 +291,37 @@ fn the_registry_has_both_readers_and_refuses_other_formats() {
     let built = registry.build(&Format::H264, &ReaderOptions::default());
     assert!(built.is_ok());
 }
+
+/// A slice head of an H.264 stream whose SPS says `frame_num_bits`, interlaced:
+/// first_mb 0, type 7, pps 0, frame_num 0, field_pic_flag 1, bottom_field_flag.
+fn field_slice(frame_num_bits: u32, idr: bool, bottom: bool) -> Vec<u8> {
+    let mut bits = String::from("100010001");
+    bits.push_str(&"0".repeat(frame_num_bits as usize));
+    bits.push('1');
+    bits.push(if bottom { '1' } else { '0' });
+    bits.push_str("1000000000");
+    let bytes: Vec<u8> = bits
+        .as_bytes()
+        .chunks(8)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap() << (8 - c.len()))
+        .collect();
+    [vec![if idr { 0x65 } else { 0x41 }], bytes].concat()
+}
+
+#[test]
+fn field_pictures_are_one_frame_each_and_a_field_lasts_half_the_vuis_frame() {
+    let mbaff = hex("67640015ace405043f2e0220000003002000000643e28549");
+    let info = crate::sps_timing::h264_sps(&mbaff).unwrap();
+    assert!(!info.frame_mbs_only);
+    let mut bytes = Vec::new();
+    bytes.extend(code(&mbaff, true));
+    bytes.extend(code(&hex(PPS), true));
+    bytes.extend(code(&field_slice(info.frame_num_bits, true, false), true));
+    for n in 0..5 {
+        bytes.extend(code(&field_slice(info.frame_num_bits, false, n % 2 == 0), true));
+    }
+    let (units, _) = read(Codec::H264, &bytes, 13, &ReaderOptions::default());
+    let times: Vec<i64> = frames(&units).iter().map(|f| f.0).collect();
+    // 25 frames a second in the VUI: a field every 1800 ticks.
+    assert_eq!(times, [0, 1800, 3600, 5400, 7200, 9000]);
+}

@@ -248,6 +248,33 @@ async fn a_file_served_at_once_plays_at_its_own_speed_when_paced_and_a_live_sour
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_reader_that_knows_its_pace_is_paced_by_default_and_one_that_does_not_is_not() {
+    let frames = 100;
+    let chunks: Vec<Vec<u8>> = (0..frames).map(|_| vec![9u8; 100]).collect();
+    // No pacing in the spec: the reader's word is enough.
+    let spec = PumpSpec { format: Some(Format::H264), ..PumpSpec::default() };
+    let pump = Pump::new(registry(|| {
+        let mut stub = Stub::new();
+        stub.paced = true;
+        stub.dating = Dating::Stream;
+        stub
+    }));
+    let factory = Arc::new(Factory::default());
+    factory.add("file", pump, spec, serve(chunks, false));
+    let hub = new_hub(factory);
+    let mut sub = subscribe(&hub, "file").await;
+    let started = tokio::time::Instant::now();
+    let mut last = Duration::ZERO;
+    for _ in 0..frames {
+        let (_, at) = next_frame(&mut sub).await;
+        last = at - started;
+    }
+    // 100 frames 40 ms apart, released up to 1 s early: the last is about 3 s in.
+    assert!(last >= Duration::from_millis(2_900), "{last:?}");
+    assert!(last <= Duration::from_millis(4_100), "{last:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_frame_held_back_by_pacing_is_dated_when_it_leaves_not_when_it_was_read() {
     // One read that holds 4 s of media: its last frames wait 3 s in the pump.
     let spec = PumpSpec { format: Some(Format::H264), pacing: Some(Duration::from_secs(1)), ..PumpSpec::default() };

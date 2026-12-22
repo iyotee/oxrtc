@@ -10325,3 +10325,72 @@ read through `oxrtc-mp4` has the same size and codec string; the generator's 5 s
 secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 against the expected 32 (the browser's
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
+
+## D178 - Bare H.264 and H.265 as a source: pictures cut by the first-slice rule, started at a keyframe, dated by a rate or by the pace of arrival, and bounded (F14 RAWF2, 2026-12-22)
+
+`crates/rawfmt` now reads `ffmpeg -f h264`, `-f hevc` and any camera or encoder that writes the bare stream
+(`Registry::builtin` holds the `h264` and `hevc` families; the pump, RAWNET5's `tcp://`, the ingest routes and the FFmpeg
+pipes are what feed it). go2rtc's `pkg/magic/bitstream` is the reference; MediaMTX 1.21.3 has no such source (D77).
+
+**What go2rtc 1.9.15 does, measured** (2026-12-22, `oxrtc-lanes/tsrawf-work/go2rtc_bitstream.py`: one 4 s x264 file of 100
+pictures, 4 keyframes, served on 127.0.0.1:0, `streams: t: tcp://127.0.0.1:PORT`, read back as `GET /api/stream.mp4?src=t`,
+packets counted by ffprobe 8.0.1):
+
+| Case | go2rtc 1.9.15 | oxrtc (this change) |
+|---|---|---|
+| the file sent at network speed | 131 packets (the file has 100 pictures), every time 1 ms from the last (span 0.131 s), ffprobe reports `Invalid NAL unit size` and `missing picture in access unit` on its output | 100 pictures, exactly ffprobe's count, every time 3600 ticks (40 ms) from the last, the pump holds the file to its own speed |
+| the same bytes at 25 pictures a second (1 KiB writes) | 100 packets, 4 keyframes, steps from 1 ms to 172 ms (median 26 ms, the network's jitter), the same decode errors | 100 pictures, steps exactly 3600 ticks whatever the writes |
+| the stream begins with a P picture (no SPS first) | the request never answers (10 s timeout) | read from its next keyframe, the skipped bytes counted |
+| the stream begins in the middle of a picture | HTTP 500 | the same |
+
+oxrtc through a pump on a socket `ffmpeg -listen` serves (`tests/bitstream.rs`, 2 s files, 50 pictures): every picture
+once and the keyframes ffprobe flags for x264 (with delimiters, with B-frames) and x265; the first picture reaches a
+consumer after 0.10 to 0.13 s for x264 and 1.4 s for x265 (the encoder's own start-up); the file plays in 1.9 to 3.2 s
+(the pacing lets media run 1 s ahead of the wall clock: two seconds of media cannot arrive in less than one).
+
+**What is decided, and why it is the same or better.**
+
+- **Where an access unit ends.** The rules of H.264 7.4.1.2.3 and H.265 7.4.2.4.4: an access unit delimiter, a parameter
+  set or a SEI after the slices, or a first slice (`first_mb_in_slice` 0, `first_slice_segment_in_pic_flag` 1) after a
+  slice begins the next one. Annex B has no end marker, so the picture before is complete when the next *begins*, and the
+  first three bytes of the unit being read are enough to tell: a live picture goes out when the next one starts, not when
+  the next one's first unit is whole (a picture later). NAL types that a decoder ignores (filler, end of sequence and
+  stream, prefix, subset SPS and extension units, auxiliary pictures, reserved types, H.265 layers above 0, a set
+  forbidden bit) are not kept; the delimiter is not kept either. A unit missing a byte reads it as zero, so the verdict
+  on three bytes of a unit is the verdict on the whole one (the property test found the one case where it was not).
+- **Start.** Nothing is published before a keyframe with every parameter set the codec needs (SPS and PPS; VPS too for
+  H.265); a keyframe is an IDR (H.264), an IRAP (H.265, types 16 to 21) or a picture a SEI recovery point precedes (an
+  intra-refresh camera has no IDR). go2rtc needs the stream to *open* with an SPS or a VPS; a stream joined anywhere is read
+  from its next keyframe, and the pictures skipped are one `Resync` note with their bytes. The parameter sets stay in
+  the frames (a decoder that joins late needs them) and are announced as the track; a keyframe that brings others
+  announces the track again.
+- **Time.** In this order: `#fps=N` or `N/D`; the VUI's `timing_info` (H.264: `time_scale / (2 * num_units_in_tick)`, a
+  field picture lasting one tick; H.265: `time_scale / num_units_in_tick`), believed between 0.1 and 1000 pictures a
+  second; else the pace of arrival. A rate gives each picture's time from its count (`n * 90000 * den / num`, rounded),
+  so nothing drifts over an hour; go2rtc dates every picture with the clock of its arrival, which is the network's
+  jitter live and a stack of pictures on one instant when a file is read in bursts. Without a rate the step is the time
+  over the last 16 pictures *that came before the newest read*, groups of pictures that arrived together never cut, so
+  a burst is spread over the time its sender took (a window cut inside a burst was measured to read the rate 33 % too
+  slow), and the times are held within 3 s ahead of and 1 s behind the wall clock. A reader that knows the rate says
+  `paced`, and the pump then holds the pictures to it (`DEFAULT_LEAD`, 1 s): a file served over TCP or HTTP plays at its
+  own speed (a live camera on its own rate is never delayed). The pump asks `dating` and `paced` at every frame, since a
+  bare stream only learns its rate at its SPS.
+- **B-frames and fields.** B-frames are published in decode order, dated by decode steps, as go2rtc publishes them: the
+  core's `Frame` has no decode time yet, so POC types 0, 1 and 2 (presentation order) wait for TSDMX4. A stream of field
+  pictures gives one frame per field with half the step (proven on constructed slice heads only: libx264 cannot write
+  field pictures, so how FFmpeg's parser cuts a real PAFF stream is not measured); MBAFF and progressive streams are
+  one frame a picture (measured). SEI `pic_struct` (pull-down) is not read.
+- **Bounds.** A frame at most the sink's `max_frame_bytes` (16 MiB when it sets none), at most 4096 NAL units, one NAL unit
+  at most the frame's bound, a parameter set at most 4 KiB, at most 64 KiB of garbage before the first start code (the
+  error says so and carries no byte). A picture over a bound is dropped whole and the stream waits for its next keyframe,
+  the time of what was dropped going by so the clock keeps the picture rate.
+- **Not here.** The `#format=` hint and the source schemes that use this reader are RAWNET5's and the FFmpeg lane's; the
+  sniffer (RAWF1) still decides without a hint.
+
+**Proof.** 47 unit tests; `tests/bitstream.rs` on FFmpeg 8.0.1: x264 plain, with delimiters, with B-frames, MBAFF
+interlaced, SEI- and filler-heavy, four slices, 4K, and x265 plain and with delimiters and B-frames, the frames and the
+keyframes equal `ffprobe -show_packets`, every cut of the file (every 7, 1000 and 65536 bytes) gives the same frames,
+`ffmpeg -xerror` decodes what is served again and ffprobe counts the same on it, a file cut inside its first GOP
+starts at its second keyframe, three-byte start codes give the same frames, and a pump on a socket FFmpeg serves gives
+each picture once. Fuzz: `annexb_stream` with three proptest twins (any bytes; units in any order; garbage after a
+good start), 20000 cases each, seeds committed.

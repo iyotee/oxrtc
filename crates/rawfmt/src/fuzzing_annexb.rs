@@ -80,7 +80,11 @@ pub fn annexb_stream(input: &[u8]) -> Result<(), String> {
                     g.frames.iter().map(|(pts, key, d)| (fixed.then_some(*pts), *key, d.clone())).collect()
                 };
                 if strip(a) != strip(b) || a.tracks != b.tracks {
-                    return Err(format!("cut every {step} bytes: {} frames, whole: {}", b.frames.len(), a.frames.len()));
+                    return Err(format!(
+                        "cut every {step} bytes: {} frames, whole: {}",
+                        b.frames.len(),
+                        a.frames.len()
+                    ));
                 }
             }
             (Err(_), Err(_)) => {}

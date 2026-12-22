@@ -48,7 +48,11 @@ fn pieces() -> Vec<Vec<u8>> {
 
 fn structured() -> impl Strategy<Value = Vec<u8>> {
     let all = pieces();
-    (any::<u8>(), prop::collection::vec(0..all.len(), 0..60), prop::collection::vec((any::<usize>(), any::<u8>()), 0..3))
+    (
+        any::<u8>(),
+        prop::collection::vec(0..all.len(), 0..60),
+        prop::collection::vec((any::<usize>(), any::<u8>()), 0..3),
+    )
         .prop_map(move |(mode, picks, flips)| {
             let mut data: Vec<u8> = picks.into_iter().flat_map(|i| all[i].clone()).collect();
             for (at, value) in flips {

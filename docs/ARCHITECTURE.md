@@ -1536,10 +1536,13 @@ it publishes a frame it may have held back; `Dating::Stream`: `received`
 follows the stream's own clock, from the first frame, never later than now, so
 sound and picture keep the offset they were made with whatever bursts the
 network delivered them in). `Registry` maps a format family to a factory
-(`register`); the formats of RAWF2 to RAWF7 are added to
-`Registry::builtin` as they land (it is empty until then), FLV by the RTMP lane
-from `apps/oxrtc`, and a format with no reader is refused as `flv is not
-supported by this build`.
+(`register`); the formats of RAWF3 to RAWF7 are added to
+`Registry::builtin` as they land (it holds H.264 and H.265 since RAWF2), FLV by
+the RTMP lane from `apps/oxrtc`, and a format with no reader is refused as `flv
+is not supported by this build`. A reader also says whether the pump should hold
+its frames to the stream's own pace (`paced`, asked at every frame): a stream
+whose rate is known (a VUI's, `#fps=`) is paced by default, so a file served over
+TCP plays at its own speed, and one whose rate is not is never delayed.
 
 `Pump::run(input, PumpSpec, &ProducerSink, CancellationToken)` reads 64 KiB at
 a time into one buffer: the head until the sniffer decides (`probe_bytes` 64
@@ -1556,14 +1559,31 @@ delayed; a clock that steps 10 s from the wall clock is placed again, counted).
 peak held, the format) are what `GET /api/streams` will report: no source runs
 the pump yet (RAWNET and the ingest routes do), so no counter shows there today.
 
+**H.264 and H.265 byte streams (RAWF2, D178).** `annexb.rs` is the NAL scanner
+(only the open unit is held; a unit over the bound is dropped with its first
+bytes kept, so the verdict on it does not depend on how the reads were cut);
+`access_unit.rs` says what each NAL unit is to its access unit (`classify`:
+slice, parameter set, delimiter, SEI, or not kept: filler, end of sequence,
+prefix and extension units, layers above 0) and builds the length-prefixed frame
+(at most 4096 units, 16 MiB or the sink's bound); `sps_timing.rs` reads an SPS
+as far as the VUI's `timing_info` (and the slice head's field flags);
+`dater.rs` dates the pictures (a rate counted in half periods so that nothing
+drifts, or the pace of arrival over groups of pictures read together);
+`bitstream.rs` is the reader that ties them: parameter sets seen are announced
+as the track at the first keyframe and again when they change, nothing is
+published before a keyframe, and a stream joined mid-way, a picture over the
+bound and a stretch lost all end the same way (wait for the next keyframe, the
+time of what was dropped still counted). B-frames come out in decode order.
+
 | File | What |
 |---|---|
+| `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |
 | `reader.rs`, `registry.rs` | `RawReader`, `Unit`, `Dating`, `ReaderOptions`; `Registry` |
 | `pump.rs`, `pace.rs`, `counters.rs` | the pump, the stream clock against the wall clock, the counters |
-| `fuzzing.rs` | the harness of `fuzz/fuzz_targets/raw_sniff.rs` and its proptest twin (`fuzzing_tests.rs`) |
+| `fuzzing.rs`, `fuzzing_annexb.rs` | the harnesses of `fuzz/fuzz_targets/raw_sniff.rs` and `annexb_stream.rs` and their proptest twins (`fuzzing_tests.rs`, `fuzzing_annexb_tests.rs`) |
 
 ## MPEG transport stream (`crates/mpegts`)
 
