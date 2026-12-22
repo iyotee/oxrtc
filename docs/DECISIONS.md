@@ -10591,6 +10591,43 @@ path with FFmpeg decoding every picture with `-xerror` and no error line; a came
 the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
 frame code and `duplicates` (see the ROADMAP's WP2a).
 
+## D181 - The FFmpeg routes: go2rtc's two, a gate on the devices, a bounded probe and two of oxrtc's own (F16 FFAPI1, FFAPI2, 2026-12-22)
+
+**Measured on go2rtc 1.9.15 on the development PC (2 cameras, 5 microphones, one NVIDIA GPU) and read in its
+source (`internal/ffmpeg/device/devices.go`, `hardware.go`, `internal/api/api.go` `ResponseSources`):**
+`GET /api/ffmpeg/devices` answered `200 application/json` in 5.7 s with 7 sources, each `{"name","url"}` (no `info`),
+the first call only (the list is kept for the process's life); `GET /api/ffmpeg/hardware` answered 5 rows `{"name":"OK"|
+"ERROR","url":"ffmpeg:...#video=h264#hardware=cuda"}` in 43 s, **and 28.9 s again on the second call**, because it runs
+every probe on every call, with no limit on callers and no deadline; `GET /api/ffmpeg/files` is `404 page not found`
+and `GET /api/ffmpeg` is `405` (it is the `POST` that plays something). An empty list is `404 no sources`. Both
+routes answer to any credential, with no key. MediaMTX has no such route (its API lists paths, sessions and
+recordings).
+
+**What oxrtc does.**
+1. `GET /api/ffmpeg/devices` and `GET /api/ffmpeg/hardware` answer in go2rtc's `{"sources":[...]}` shape and its
+   `404 no sources`, field by field decoded-equal (an empty `name`, `info` or `url` is left out as Go's `omitempty`
+   does). `info` is oxrtc's: the encoder tried and its time, or FFmpeg's first error line.
+2. The devices list is off until the file says `ffmpeg.allow_devices: true` (`403 disabled by configuration: set
+   ffmpeg.allow_devices: true in the file`): a list of a machine's cameras and microphones is hardware disclosure, and
+   go2rtc gives it to any credential holder. Files and devices keys are file-only, like all of `ffmpeg:`.
+3. A probe is bounded where go2rtc's is not: **one probe of each kind at a time** (a second caller gets `503` with
+   `Retry-After`), a deadline per kind (`504`; the hardware's is 55 s, under the 60 s of `api.slow_request_timeout_
+   seconds`, because go2rtc's own took 43 s and 28.9 s here on a loaded machine: the 30 s a first draft of the plan
+   gave would have cut a probe that works), and the hardware answer is **kept 5 minutes** (FFHW1) with `?refresh=1`
+   honoured once every 10 s (a faster one reads the last answer), where go2rtc probes again on every call.
+4. Two routes go2rtc does not have, for the web interface (FFAPI3): `GET /api/ffmpeg/files` (the media files under
+   `ffmpeg.allow_files`, three directories down, 1000 files, a 2 s walk, links followed only inside the root, no
+   content read, in the same shape so the page's table code is shared) and `GET /api/ffmpeg` (what this FFmpeg is: its
+   release, libavformat, the encoders and filters that matter, what the file allows, the process cap).
+5. `ffmpeg.allow_files` and `ffmpeg.allow_devices` are FFIN3's keys, written first by this lane because two routes need
+   their gate; their enforcement on the sources (canonical paths, Landlock) stays FFIN3's.
+
+**Why this is the same or better.** The shape is go2rtc's, so a go2rtc client works; the cost of a caller is bounded
+(go2rtc's hardware route can be asked for in a loop to start FFmpeg encodes for ever); and a credential no longer
+discloses the machine's hardware by default. **Not done:** the device enumeration itself (FFIN6, FFIN7: with the key on,
+the list is empty and the route answers `404 no sources`), `screen`, `listen` and `hardware` of `GET /api/ffmpeg` are
+constants (`false`, `false`, `off`) until FFIN3 and FFHW3 give them keys.
+
 ## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
 
 `TsSource` (`crates/mpegts/src/source.rs`) is the `Demuxer` of D75 with one reader
