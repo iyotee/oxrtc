@@ -1974,6 +1974,7 @@ handle).
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
 | `admit.rs` | which candidates of the peer are dialled (D188): the class of each against the signalling host's, port 0, unspecified, multicast, names and the cloud metadata address refused, 64 a session, the SDP filtered before str0m reads it |
+| `hosts_tests.rs` | tests of the local side: the loopback rule, `pull_ips`, `pull_interfaces`, `pull_networks` (the socket's family), `pull_udp_ports` and its exhausted-range refusal (D188) |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
 | `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |

@@ -409,6 +409,11 @@ impl Walker {
                 "pull_tracks_timeout_ms" => {
                     webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
                 }
+                "pull_interfaces" => super::filters::set_pull(&mut webrtc.pull_filters, "interfaces", value)?,
+                "pull_ips" => super::filters::set_pull(&mut webrtc.pull_filters, "ips", value)?,
+                "pull_networks" => super::filters::set_pull(&mut webrtc.pull_filters, "networks", value)?,
+                "pull_loopback" => super::filters::set_pull(&mut webrtc.pull_filters, "loopback", value)?,
+                "pull_udp_ports" => super::filters::set_pull(&mut webrtc.pull_filters, "udp_ports", value)?,
                 "max_publishers" => webrtc.max_publishers = count(value, "webrtc.max_publishers")?,
                 "max_publishers_per_ip" => {
                     webrtc.max_publishers_per_ip = count(value, "webrtc.max_publishers_per_ip")?;

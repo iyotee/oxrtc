@@ -11164,3 +11164,14 @@ over a session's life, SDP and trickle together. A refused candidate is removed 
 counted (`PeerStats::candidates_refused`), never an error for the session: the peer's other candidates still connect.
 The table test `a_candidate_more_internal_than_the_signalling_host_is_refused` runs every class pair; the fuzz target
 `ice_candidate_line` and its proptest twins hold the invariants with the standard library's own predicates.
+
+**Chosen (WP3b, the local side).** Five keys under `webrtc.` in go2rtc's `filters` vocabulary, for the sockets of pulled
+sessions only (the server's own `webrtc.filters` is another section): `pull_interfaces`, `pull_ips`, `pull_networks`,
+`pull_loopback`, `pull_udp_ports`. Host candidates are gathered from the interfaces and addresses they name; loopback only
+when the signalling host is loopback (`pull_loopback: true` always, `false` never), which go2rtc cannot do and MediaMTX can;
+`udp6` without `udp4` binds the session's socket on IPv6; a range with no free port is a refusal naming
+`webrtc.pull_udp_ports`. Proven by `client/hosts_tests.rs` and `tests/pull_filters.rs` (the candidate lines of a real offer
+name only the address and the one port allowed; four hostile candidates of an answer are all refused and counted).
+
+**Not done yet (next slices of WP3).** STUN through the session's own socket and the complete-offer wait, TURN relay with
+`ice=relay`, the 8-server bound, the proofs against MediaMTX's trickle and a STUN responder of the tests.

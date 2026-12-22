@@ -503,6 +503,11 @@ pub struct WebRtcSection {
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
     pub pull_tracks_timeout_ms: Option<u64>,
+    /// `webrtc.pull_interfaces`, `pull_ips`, `pull_networks`, `pull_loopback`,
+    /// `pull_udp_ports` (oxrtc only, F29 WP3): go2rtc's filter vocabulary for
+    /// the sockets of a pulled session, kept in the shape of `filters` (its
+    /// `candidates` is never set here). Empty filters nothing.
+    pub pull_filters: WebRtcFilters,
     /// `webrtc.max_publishers` (oxrtc only): publishers (WHIP) at once, counted
     /// apart from the viewers; `None` is the server's default (16).
     pub max_publishers: Option<usize>,
@@ -562,6 +567,7 @@ impl Default for WebRtcSection {
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
             pull_tracks_timeout_ms: None,
+            pull_filters: WebRtcFilters::default(),
             max_publishers: None,
             max_publishers_per_ip: None,
             publish_max_mbps: None,
