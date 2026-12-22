@@ -834,7 +834,7 @@ MediaMTX has.
 
 oxrtc only; the route exists when `profiling.enabled` is true (`404`
 otherwise) and is behind the API's own credential, not the profiler's. A span
-profile of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
+profile (or the native sampler's, `profiling.sampler`) of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
 above), for a person with `curl`. `format=pprof` (the default) is
 `profile.proto`, `format=folded` is collapsed stacks (`a;b;c N`, what
 `flamegraph.pl` and speedscope read) and `format=top` is a table of the paths by
@@ -866,12 +866,19 @@ The same, without the final slash.
 
 ### `GET /debug/pprof/profile`
 
-The span profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
+The CPU profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
 (uncompressed, `application/octet-stream`, which `go tool pprof` reads), whose
-samples are span paths (`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`)
-with `busy`/`nanoseconds` (own time) and `count`. The workspace forbids the
-`unsafe` a CPU sampler needs, so time is attributed to the spans the code opens
-at its hot paths, not to a stack the process happens to be in.
+samples are paths with `busy`/`nanoseconds` (own time) and `count`. By default
+(`profiling.sampler: spans`) the paths are span paths
+(`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`): the
+workspace forbids the `unsafe` a CPU sampler needs, so time is attributed to the
+spans the code opens at its hot paths, not to a stack the process happens to be
+in. With `profiling.sampler: native` (D170; Linux and macOS, a build with
+`--features profiling-sampler`) the paths are call stacks sampled at
+`profiling.hz`, rooted at the thread's name (`thread:tokio-rt-worker;...`),
+so code with no span is in the profile. A server that cannot sample refuses
+that setting at its start, so no request is answered `501` in normal use. See
+[PROFILING.md](PROFILING.md).
 
 ### `GET /debug/pprof/heap`
 

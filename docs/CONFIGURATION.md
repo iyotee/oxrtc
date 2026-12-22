@@ -1019,10 +1019,13 @@ opens it.
 | `profiling.password` | string | none | any text | its password; needs `profiling.username` |
 | `profiling.max_seconds` | seconds | `60` | 1 to 60 | the longest capture: `seconds=N` above it is `400`, never a capture of that length (Go's `net/http/pprof`, so MediaMTX, holds a request for any number of seconds). A request without `seconds`, or with `0`, is 30 seconds (`go tool pprof`'s own default), cut to this limit |
 | `profiling.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a profiler with no credential, said in the log at every start. `profiling.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+| `profiling.sampler` | text | `spans` | `spans` or `native` | what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason). `native` (D170) puts code with no span in the profile, and on a build that cannot sample it is refused at the start with the reason and what to set instead (`--check` and a reload say the same); with the section off it asks nothing |
+| `profiling.hz` | number | `99` | 1 to 1000 | the native sampler's rate in samples per second of CPU time; `spans` ignores it |
 
 A change of the section waits for a restart. What the routes answer is in
-`docs/API.md` ("The profiler"), and how a profile is read is in
-`docs/ARCHITECTURE.md` ("Profiling").
+`docs/API.md` ("The profiler"), how a profile is read is in
+`docs/ARCHITECTURE.md` ("Profiling"), and what to build and run for each kind of
+profile, on each system, is in [PROFILING.md](PROFILING.md).
 
 ```yaml
 profiling:
@@ -1030,6 +1033,8 @@ profiling:
   listen: "127.0.0.1:9999"   # its own listener, loopback only
   token: ${PROFILER_TOKEN}
   max_seconds: 30
+  # sampler: native   # a build with --features profiling-sampler (Linux, macOS)
+  # hz: 99
 ```
 
 ## `paths:` - MediaMTX's path sections

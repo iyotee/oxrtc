@@ -165,8 +165,8 @@ by namespace and key, no I/O); the binary's implementation is
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
 
-`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152) is the span profiler and
-the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
+`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152, F21D3, D170) is the span
+profiler, the optional native sampler and the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
 heap profile's encoder (`heap.rs`: owner chains and the bytes each holds, over
 the protobuf half in `proto.rs` that the span profile shares), with no socket
 and no `unsafe`. The routes that serve it are `crates/api/src/debug_routes.rs`. It depends on the core and on `tracing-subscriber`
@@ -2641,7 +2641,37 @@ format and a structural checker of a profile, written apart from the encoder.
 Why spans before a sampler: a sampling profiler needs signals or thread
 suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
-behind a feature is F21D3.
+behind a feature is F21D3 (below).
+
+### The native sampler (F21D3, D170)
+
+`crates/diag/src/native.rs` is the part of the native sampler every build has:
+`start_native(hz)` and `NativeCapture::stop()`, the `SamplerError`s, and
+`table_from_stacks`, which folds sampled stacks (`Stack`: a thread's name, the
+function names outermost first, a sample count) into the same `SpanTable` the
+span profiler fills, so `pprof::encode`, `collapsed::render` and `top::render`
+serve both with no second path. A stack is recorded on every one of its
+prefixes (`SpanTable::record_stack`): an entry is inclusive of its children, and
+`rows()` takes the direct children off to give each path its own time. A native
+table keeps 16,384 paths (a span table 4,096: a stack puts one path per frame
+depth), cuts a stack at 128 frames and keeps each function name once, leaked,
+at most 32,768 of 200 bytes. The one capture slot (`capture::Slot`) is shared
+with the span capture: the two never run together, and a native capture does
+not turn the span call sites on.
+
+`native_backend.rs` is the only code that knows `pprof` (the crate, Apache-2.0,
+signal-based, Linux and macOS: `cfg(all(unix, feature = "sampler"))`,
+`[target.'cfg(unix)'.dependencies]` and an optional dependency, so a Windows
+build and a build without the feature carry none of it, checked on the built
+file by `apps/oxrtc/tests/sampler_binary.rs`). It owns the profiler on a thread
+of its own (`oxrtc-sampler`): the guard is never held across an `.await`,
+stops the timer before the names of the functions are looked up, and a capture
+dropped without a report stops without looking anything up. `profiling.sampler:
+native` is refused by `ProfilingSection::auth()` when `unavailable_reason()` says
+the build cannot sample, so `--check`, a reload and a start all say it with the
+reason; the route (`debug_routes.rs`, `run_native`) looks the names up on a
+blocking thread. `docs/PROFILING.md` says what to build and run, and what to use
+on Windows, where no safe sampler exists.
 
 ### The endpoints and the heap profile (F21D2, D152)
 

@@ -86,7 +86,9 @@ pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
-pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
+pub use profiling::{
+    DEFAULT_PROFILE_HZ, MAX_PROFILE_HZ, MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection, SamplerKind,
+};
 pub use provenance::Provenance;
 pub use publish::PublishSection;
 pub use rtsp_client::{
