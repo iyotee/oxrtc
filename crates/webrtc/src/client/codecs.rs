@@ -127,9 +127,29 @@ pub(crate) fn config_for(codecs: &[Codec], role: Role) -> RtcConfig {
 /// carries from a WebRTC peer, in the core's preference order.
 pub(crate) const ACCEPTED: [Codec; 5] = [Codec::H264, Codec::H265, Codec::Opus, Codec::Pcma, Codec::Pcmu];
 
+/// Whether a WebRTC peer's track of `codec` is taken in (WHIP ingest, a pulled
+/// WHEP or `/api/ws` session), or why not: what [`ACCEPTED`] lists.
+pub fn accepts(codec: Codec) -> oxrtc_core::Carry {
+    if ACCEPTED.contains(&codec) {
+        return oxrtc_core::Carry::Yes;
+    }
+    match crate::codecs::carries(codec) {
+        oxrtc_core::Carry::Yes => oxrtc_core::Carry::No("sent to viewers, but not accepted from a peer yet"),
+        no => no,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_peer_may_send_is_a_subset_of_what_the_egress_carries() {
+        oxrtc_core::carry::assert_every_codec_listed("oxrtc-webrtc (peer in)", accepts);
+        for codec in ACCEPTED {
+            assert!(crate::codecs::carries(codec).is_yes(), "{codec:?}");
+        }
+    }
 
     #[test]
     fn every_codec_a_peer_can_send_round_trips_and_the_rest_is_not_a_track() {

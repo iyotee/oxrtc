@@ -124,7 +124,7 @@ struct Receiver {
 
 #[derive(Debug, Serialize)]
 struct CodecInfo {
-    codec_name: &'static str,
+    codec_name: String,
     codec_type: &'static str,
     clock_rate: u32,
     /// An audio track's rate and channels, as go2rtc names them.
@@ -191,7 +191,7 @@ fn consumer_media(kind: MediaKind, codec: Option<Codec>) -> String {
 fn codec_info(track: &TrackInfo) -> CodecInfo {
     let audio = track.kind == MediaKind::Audio;
     CodecInfo {
-        codec_name: track.codec.as_str(),
+        codec_name: crate::ffname::ffmpeg_name(track),
         codec_type: track.kind.as_str(),
         clock_rate: track.clock_rate,
         sample_rate: audio.then_some(track.clock_rate).filter(|rate| *rate != 0),
