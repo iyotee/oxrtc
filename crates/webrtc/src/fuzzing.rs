@@ -21,6 +21,7 @@ use crate::turn::url;
 mod mic;
 #[path = "fuzzing_source.rs"]
 mod source;
+pub use crate::client::fuzz::pull_datagrams;
 pub use mic::{mic_rtp, whep_offer};
 pub use source::pull_source;
 

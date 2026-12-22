@@ -25,6 +25,8 @@
 mod codecs;
 mod engine;
 mod frames;
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) mod fuzz;
 mod io;
 mod keyframe;
 mod limits;
