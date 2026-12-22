@@ -2192,6 +2192,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "proptest",
  "sha2 0.10.9",

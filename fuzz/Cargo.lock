@@ -1918,6 +1918,7 @@ dependencies = [
  "hyper-util",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "tokio",
  "tracing",

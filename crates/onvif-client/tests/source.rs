@@ -13,7 +13,7 @@ use oxrtc_core::{
     BoxFuture, CancellationToken, ConsumerTag, Drivers, FactoryCtx, Hub, Limits, ProducerSink, SourceDriver,
     SourceError, SourceSpec, SourceState, SpecError, Stream, Want,
 };
-use oxrtc_onvif_client::{Delegate, OnvifFactory, OnvifTarget, Resolver};
+use oxrtc_onvif_client::{Delegate, OnvifFactory, OnvifTarget, Resolved, Resolver};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
@@ -25,11 +25,13 @@ struct Camera {
     answers: Mutex<Vec<Result<String, SourceError>>>,
     asked: AtomicUsize,
     hang: bool,
+    /// What the camera says about its answers: `InvalidAfterConnect`.
+    single_use: bool,
 }
 
 impl Camera {
     fn new(answers: Vec<Result<String, SourceError>>) -> Arc<Self> {
-        Arc::new(Self { answers: Mutex::new(answers), asked: AtomicUsize::new(0), hang: false })
+        Arc::new(Self { answers: Mutex::new(answers), asked: AtomicUsize::new(0), hang: false, single_use: false })
     }
 
     fn asked(&self) -> usize {
@@ -42,7 +44,7 @@ impl Resolver for Camera {
         &'a self,
         _: &'a OnvifTarget,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, SourceError>> {
+    ) -> BoxFuture<'a, Result<Resolved, SourceError>> {
         Box::pin(async move {
             self.asked.fetch_add(1, Ordering::SeqCst);
             if self.hang {
@@ -50,7 +52,8 @@ impl Resolver for Camera {
                 return Err(SourceError::Ended);
             }
             let mut answers = self.answers.lock().unwrap();
-            if answers.len() > 1 { answers.remove(0) } else { answers[0].clone() }
+            (if answers.len() > 1 { answers.remove(0) } else { answers[0].clone() })
+                .map(|uri| Resolved { invalid_after_connect: self.single_use, ..Resolved::new(uri) })
         })
     }
 }
@@ -158,6 +161,23 @@ async fn resolve_once_keeps_the_first_answer() {
 }
 
 #[tokio::test]
+async fn resolve_once_asks_again_when_the_camera_says_the_address_holds_for_one_connection() {
+    let camera = Arc::new(Camera {
+        answers: Mutex::new(vec![Ok("rtsp://10.0.0.9/a".into()), Ok("rtsp://10.0.0.9/b".into())]),
+        asked: AtomicUsize::new(0),
+        hang: false,
+        single_use: true,
+    });
+    let built = Arc::new(Built::default());
+    let stream = hub(&camera, &built).upsert("door", &["onvif://u:p@10.0.0.9#resolve=once"]).unwrap();
+    let seen = stream.clone();
+    let demand = wait_for(&stream, Duration::from_secs(10), move || seen.snapshot().sources[0].failures >= 4).await;
+    demand.abort();
+    assert!(camera.asked() >= 4, "asked {} times", camera.asked());
+    assert_eq!(built.specs()[..2], ["rtsp://u:p@10.0.0.9/a", "rtsp://u:p@10.0.0.9/b"]);
+}
+
+#[tokio::test]
 async fn a_refused_credential_is_the_sources_error_and_never_shows() {
     let camera = Camera::new(vec![Err(SourceError::Auth)]);
     let built = Arc::new(Built::default());
@@ -217,7 +237,8 @@ async fn an_address_that_may_not_be_followed_is_a_protocol_error_that_quotes_not
 
 #[tokio::test]
 async fn the_source_stops_while_the_camera_is_still_being_asked() {
-    let camera = Arc::new(Camera { answers: Mutex::new(vec![]), asked: AtomicUsize::new(0), hang: true });
+    let camera =
+        Arc::new(Camera { answers: Mutex::new(vec![]), asked: AtomicUsize::new(0), hang: true, single_use: false });
     let built = Arc::new(Built::default());
     let hub = hub(&camera, &built);
     let stream = hub.upsert("door", &["onvif://u:p@10.0.0.9"]).unwrap();
