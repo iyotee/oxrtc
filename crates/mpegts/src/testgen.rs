@@ -125,7 +125,7 @@ impl Gen {
     /// A whole PES as packets, the PCR (27 MHz, a multiple of 300) and the random access flag in the first.
     pub fn pes(&mut self, pid: u16, bytes: &[u8], pcr: Option<u64>, random_access: bool) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        let marks = Marks { pcr: pcr.map(|p| p / 300), random_access };
+        let marks = Marks { pcr: pcr.map(|p| p / 300), random_access, discontinuity: false };
         self.pes.entry(pid).or_insert_with(|| Pid::new(pid)).pes(&mut out, bytes, marks);
         split(&out)
     }
