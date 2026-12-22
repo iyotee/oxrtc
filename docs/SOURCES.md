@@ -534,7 +534,7 @@ streams:
     - "ffmpeg:drive_src#audio=opus"               # for WebRTC
 ```
 
-## `hass:` - Home Assistant's own files (HASIMP1: the readers; the scheme comes with HASIMP2)
+## `hass:` - Home Assistant's own files (HASIMP1: the readers; HASIMP2: the names)
 
 The cameras an operator set up in Home Assistant are read from its configuration
 directory, never from the network: `.storage/core.config_entries`, and for the names
@@ -558,9 +558,30 @@ an oxrtc source the files give, a camera only the live API can serve, or one not
 A disabled entry or a disabled camera entity is listed and reported unusable. A secret (a
 login in a `stream_source`) lives in a redacting type and never reaches a log, a listing or an
 error. go2rtc reads the `generic` camera's address alone, as it stands, and none of the rest:
-the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet: the `hass:`
-scheme itself and the name resolution (HASIMP2), cameras written in YAML (HASIMP3),
-`homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
+the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet: cameras
+written in YAML (HASIMP3), `homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
+
+### Names: `hass:<name>` from the files (HASIMP2, [D184](DECISIONS.md))
+
+With `hass.config` set, `hass:<name>` is the camera of that name in the files, served as the address they
+hold (`rtsp://...`, an `http(s)` snapshot or Motion JPEG URL), and the live API only for what the files cannot
+serve (a camera whose address Home Assistant computes, or a name they do not hold) unless the source says
+`#static` (the files alone) or `#live` (the API alone). The key is tried in this order, each exactly and then
+ignoring case: the entry's **title** (go2rtc's only key), the **entity id** (`camera.front_door`), the **names**
+(the name you gave the entity, the integration's name for it, the device's name), the integration's **unique id**,
+the **entry id**. Two cameras at one rung are refused, naming both and what to type
+(`ambiguous: camera.a (Hall) and camera.b (Hall); use the entity id`): go2rtc keeps whichever entry it read
+last. A name that is nowhere offers up to five near ones. `hass.entities` (a name and a source) is your own table,
+searched first, and works with no `hass.config`.
+
+The options of the `hass:` source reach the address (`hass:Hall#timeout=20` is the camera's `#timeout=20`;
+`#interval=` its snapshot rate) and replace the file's own of that name; `#mode`, `#live`, `#static`, `#tls` and
+`#insecure` are Home Assistant's and stop here. The files are looked at again at every connection (a stat of three
+files, a reading only if one moved) and every `hass.refresh_s`, so an address you change in Home Assistant is the one
+the next connection uses, with neither server restarted and the stream not rebuilt; a file that is deleted or half
+written keeps the last reading and the log says so once. The address is a source like any other: a scheme this build
+has no driver for (`exec:`, which no file can start; `homekit:` before its lane) is declined naming it, and a file
+whose address is itself a `hass:` source is declined. What the stream lists is `hass:<name>`, never the address.
 
 ### The live API (HASAPI1 and 2: the connection, TLS, the Supervisor, the token; the stream modes come with HASAPI3 to 5)
 

@@ -10846,6 +10846,37 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D184 - Names of Home Assistant's files: the key order, ambiguity refused, and the address followed as a child source (N-HASS HASIMP2, 2026-12-22)
+
+**Context.** `hass:<name>` (PARITY row 66). go2rtc 1.9.15 (`internal/hass/hass.go`, `RedirectFunc` and its import) fills a map once at start,
+keyed by the config entry's *title* only; the map is read by the HTTP handler and written by a `sync.Once` with no lock, two entries of one title keep
+whichever was read last, and the address a stream was built with is the address it keeps. MediaMTX has no such feature.
+
+**Measured on the reference binary** (`work/hasshasimp/proof_hass.py`: MediaMTX 1.21.3 as the camera server with a red camera and a blue one, FFmpeg
+8.0.1 publishing both, the real `.storage` fixture of the rig's Home Assistant 2026.11.3 whose generic entry is titled `127_0_0_1`, an RTSP read of each
+server's `hall`): both show the red camera; the entry's `stream_source` is then rewritten to the blue one and the red camera is cut and put back -
+**go2rtc 1.9.15 reads red four times in four, oxrtc reads blue four times in four** at its next connection, with neither restarted.
+
+**Decision.**
+
+1. **The key order**: the entry's title (go2rtc's only key), the entity id, the names (the operator's, the integration's, the device's), the unique id,
+   the entry id; each exactly, then ignoring case; `hass.entities` before all of them. The first rung that holds the key decides.
+2. **Ambiguity is refused, not guessed**: two different cameras at one rung are an error naming both and the way out (`use the entity id`). go2rtc takes
+   the last; a camera silently replaced by another is worse than a camera that does not play, and the refusal tells the operator what to type.
+3. **The address is a child source, built at each run** (contract C-CHILD, `FactoryCtx::child`): the files are looked at again at every connection and
+   every `hass.refresh_s`, and the next connection reads the address the files hold then. The `hass:` source stays what the stream lists; the address,
+   which may hold a password, never does. The options of the `hass:` source are carried to the address and replace the file's own.
+4. **A file that cannot be read keeps the last reading** and says so once; a file that was never readable makes `hass:<name>` fall through to the live API
+   when one is configured and otherwise be declined with the reason (Declined: a slow retry that follows the files).
+5. **What a file may make a source of is what the build has**: the child goes through the registered factories, so `exec:` (which the project has no
+   driver for) and a scheme another lane has not landed are declined by name, and a `hass:` address in a file is refused.
+6. `refresh_s` keeps its documented default (60 s): it is a floor, not the latency, because each dial looks at the three files itself.
+
+**Why the same or better.** go2rtc's lookup is a subset of this one (its key is the first rung), so every name that works there works here, one
+ambiguity it settles by accident is settled by an error, and the one thing it cannot do at all - follow a changed file - is measured above.
+
+
+
 ## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
 
 `crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
@@ -10971,6 +11002,42 @@ of video by up to a second) the clock still never goes back but its references c
 
 Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
+
+
+## D196 - `streams:` and `paths:` in one file: how they meet, what is held from the start, and what is refused when the file is read (N-PATHS-REGEX, PF2 part 1, 2026-12-22)
+
+Measured on MediaMTX 1.21.3 (`--validate-conf`) and read in go2rtc 1.9.15 (`internal/streams`: a stream is a name and its
+sources; there is no other section). `apps/oxrtc/src/paths.rs` is the one place the two sections meet; `--validate-conf`,
+a start and a reload candidate all run it (`check::check_config`, `App::start`), so a file that would fail at the first
+client fails when it is read.
+
+- **A `streams:` entry and a `paths:` entry of one literal name are one stream**: the sources come from `streams:`, the
+  settings from `paths:`. Both giving a source (`source` other than `publisher`, or `sources`) is refused, naming
+  `streams.<name>` and `paths.<name>` and no value. Neither server has this case (MediaMTX has no `streams:`, go2rtc no
+  `paths:`); a silent choice of one list over the other would leave the other's camera unread without a word.
+- **A `paths:` entry with a source is a stream**; one with MediaMTX's default `source: publisher` is not (it waits for a
+  publisher, which the ingest lane serves). `sources:` (oxrtc's list) is one stream with several sources, tried as a
+  `streams:` list is.
+- **What is held from the start.** MediaMTX with `sourceOnDemand: no` (its default) pulls the source at start and keeps it;
+  go2rtc's streams wait for a reader. Both files must run unchanged, so each entry keeps its own server's default: a
+  `paths:` entry is held, a `streams:` entry (merged ones too) waits, and a `sourceOnDemand` the file writes - in the
+  entry or in `pathDefaults:` - decides for both. A held name joins `preload:` (the one mechanism that holds a stream),
+  unless `preload:` names it already.
+- **A source template is built when the file is read**, with a sample name and sample captures (MediaMTX does the same for
+  a URL's syntax with `$G1` replaced). oxrtc refuses what MediaMTX accepts when the template names a group its key does not
+  have: measured on 1.21.3, `~^cam(\d+)$` with `rtsp://h/$G2` and a plain `cam` with `rtsp://h/$G1` are both `valid`, and
+  would expand to an empty piece of a URL for every client. `$MTX_QUERY` outside a query component is refused (the template
+  reader's rule, PC1). The message names the key (`paths.<name>.source`, `paths.<name>.sources[2]`) and never the source:
+  a source holds a password.
+- **Patterns are read, checked and not served yet.** A `~pattern` or `all_others` entry makes no stream at start; the
+  start says once how many it read, because serving them needs the hub's resolution (PC3), and the file's own checks are
+  right from now. `source: rpiCamera` and `source: redirect` are said the same way.
+- **Not here, and why.** The authority rule (a capture in a source's host needs `allowCaptureInHost`, plan 3.4) is the
+  table's (PC2), so that one function decides for a file and for the API; this step calls nothing of it.
+- **Two keys**: `api.max_dynamic_streams` (default 256, 0 to 65536; `0` serves no name that is not written) and
+  `api.allow_path_changes` (default `false`, D48's rule for a route that acts; also in `GET /api`'s `allow` object as
+  `path_changes`). Both are read now and used when PC3 and the path API land. MediaMTX has no bound on the paths a client
+  can create and no switch for its path API beyond the API's own address; oxrtc bounds the first and gates the second.
 
 ## D190 - The codec matrix is a document the tests hold, and `/api/streams` names a codec the way go2rtc's JSON does (F30 CDC3, 2026-12-22)
 
