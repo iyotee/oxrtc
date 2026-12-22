@@ -10541,3 +10541,74 @@ Proof (real path): `scripts/v3_diff.py` runs MediaMTX 1.21.3 and oxrtc side by s
 an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON types of every answer, and the words of
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
+
+## D182 - Any authenticated client publishes into a stream by its name over RTSP: the ingest judges it, the stream is taken at `RECORD`, a publisher is never asked a reader's credential (F13P2, 2026-12-22)
+
+F13P2: the RTSP side of D80's registry. Measured with FFmpeg 8.0.1 publishing H.264 (and AAC, MP3) over RTSP/TCP on
+loopback into go2rtc 1.9.15 (`rtsp.username`/`password` set, stream `cam:` declared), MediaMTX 1.21.3
+(`authInternalUsers`: one user may publish, `any` may read, `paths: all_others`) and oxrtc (`rtsp.publish: any`, a
+publish credential); each row is one FFmpeg run:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| no credential | published (exit 0): its credential is asked of peers off loopback only | `401`, FFmpeg stops | `401`, FFmpeg stops |
+| wrong password | published (exit 0), the same reason | `401`, FFmpeg stops | `401` after 250 ms, the connection closes |
+| right credential, H.264 | published | published | published |
+| H.264 + AAC | published | published | published |
+| H.264 + MP3 (a codec nobody carries into the stream) | published (exit 0) | published (exit 0) | **before: `404` at the `SETUP` of the MP3 track and FFmpeg stopped**; now the track is set up and its data dropped, the H.264 is published |
+| a name no stream has | the connection is closed (`Broken pipe`) | the path is made | under `streams`: `404`; under `any`: the stream is made and goes with its publisher |
+| a name with a slash (`a/b`) | closed | made | `400` (D80's name rule; MediaMTX's grammar belongs to the regex-paths lane) |
+| `?timeout=N` on the `ANNOUNCE` | read timeout of N seconds (`internal/rtsp/rtsp.go:244`, default 15 s for a publisher, `pkg/rtsp/conn.go:123`) | `readTimeout` of the file (10 s) | N seconds, held between 1 and 600; unset: `rtsp.session_timeout_seconds` (60 s) |
+
+**Decision.**
+
+1. *The ingest judges, the connection obeys.* `ANNOUNCE` on `rtsp://host/<stream>` goes through
+   `Ingest::check` (policy, authorizer, name, resolver); a request under `_publish/` is the token registry's, as before,
+   and where `rtsp.publish` is `off` (the default) no ingest exists and a name is a `403` that challenges nothing: a
+   closed server does not say what would open it (D28).
+2. *The stream is taken at `RECORD`, not at `ANNOUNCE`.* MediaMTX takes the path at `ANNOUNCE`; a client that announces
+   and never records (a scanner, a crashed encoder) then ends the previous publisher's stream. Here `ANNOUNCE` only
+   checks and parses; `SETUP` sets tracks up; `RECORD` claims (`Ingest::claim`) and publishes the tracks, so the
+   previous publisher is replaced when its successor can actually send, and an announce with no `RECORD` dies at
+   `setup_play_timeout` (5 s) having cost nobody anything. The price: a conflict with `override_publisher: false` shows
+   at `RECORD` (`400`), not at `ANNOUNCE`; FFmpeg ends either way.
+3. *A publisher's credential is its own.* `rtsp.publish_username`/`publish_password`, else `rtsp.username`/`password`
+   (one credential for a small installation); judged by the ingest's `StaticAuthorizer`, which keeps the secret for the
+   Digest check (`Authorizer::secret`). A wrong credential costs 250 ms and closes the connection (D24); no credential
+   is a `401` with Digest and Basic on one connection, as for readers. A peer on loopback needs no credential when
+   `rtsp.local_auth: false` **or when the file gives no credential at all**: the machine's own processes publish into
+   an open server and nobody else does (a non-loopback peer is `403` until a credential exists). That second rule is
+   go2rtc's loopback behaviour without its hole: go2rtc lets any peer on the port publish into a declared stream when it
+   has no credential, and every loopback peer even when it has one (measured above).
+4. *A publisher is never asked a reader's credential, and a reader's never publishes.* `OPTIONS`, the one request a
+   client sends before saying what it is, takes either credential; `ANNOUNCE` takes the publisher's alone; `SETUP`,
+   `RECORD`, `TEARDOWN` and the keepalives on a connection that an `ANNOUNCE` authenticated ask nothing more;
+   `DESCRIBE` there still asks a reader's. Tested with two different credentials (a reader's in a publisher's
+   `ANNOUNCE`: `401`; a publisher's in a `DESCRIBE`: `401`).
+5. *Every media is answered.* An announce lists what the server cannot carry (VP9, MP3, a data track); FFmpeg and
+   GStreamer set up every media they announced and stop on the first `404`. The media nobody carries is set up (its
+   channels assigned) and its data dropped; the carried ones are published. Only an announce with nothing carried is a
+   `415`, whose body names what was refused (`unsupported: video vp9, audio mpa`).
+6. *Refusals as statuses:* policy off, forbidden: `403` (and close); no credential: `401`; bad name or an existing
+   publisher with `override_publisher: false`: `400`; no such stream under `streams`: `404`; a bound reached (publishers,
+   per address, streams, sources): `503`; not `application/sdp`: `415`.
+7. *Keys* (all `Restart`): `rtsp.publish` (`off`, `streams`, `any`; default `off`), `rtsp.publish_username` and
+   `rtsp.publish_password` (both or neither), `rtsp.max_publishers` (64), `rtsp.max_publishers_per_ip` (16),
+   `rtsp.override_publisher` (true); they build the one `Ingest` of the process (`apps/oxrtc/src/ingest.rs`), which the
+   RTMP, WHIP and SRT servers take when they come.
+8. *A replaced publisher's connection ends* (`closed_owned()` of the lease, watched beside its socket); its readers go on
+   with the newcomer (D80). A silent publisher ends at the session timeout, or the one it asked for.
+
+**Why the same or better.** Same: any path under `any` (MediaMTX), a declared stream under `streams` (go2rtc),
+`overridePublisher`, `?timeout=`, MP3 and the like accepted in an announce. Better: the credential is asked of loopback
+too (go2rtc's is not), a closed server answers the same to everyone, a publisher is never asked what it was not given,
+bounds on publishers and per address, a previous publisher never lost to an announce that does not record, readers carried
+over a replacement.
+
+Proof (real path, `apps/oxrtc/tests/publish_ffmpeg.rs`): FFmpeg publishes H.264 + AAC with the Digest credential in the
+URL; FFmpeg reads it over RTSP (`h264,aac`), over `GET /api/stream.mp4`, and a str0m viewer plays it over WHEP from its
+first keyframe; the same with H.265 + Opus (the viewer gets H.264, D57); a wrong or missing credential, the reader's
+credential and the API's: `401`; policy off: `403`; an unknown name under `streams`: `404`; a second FFmpeg takes the
+name and the first ends. With a raw client (`crates/rtsp-server/tests/publish_named.rs`, 14 cases): Digest and Basic,
+the 250 ms, the two credentials kept apart, the override both ways, the announce that never records, `?timeout=`, the
+mixed announce, the bounds, the kick.

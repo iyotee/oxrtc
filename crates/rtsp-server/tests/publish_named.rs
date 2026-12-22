@@ -365,9 +365,32 @@ async fn what_cannot_be_carried_is_a_415_that_names_it_and_a_mixed_announce_keep
     let a = c.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}{mp3}")).await.unwrap();
     assert_eq!(a.status, 415, "{a:?}");
     assert!(a.body.contains("vp9") && a.body.contains("mpa"), "{}", a.body);
+    // A client sets up every media it announced: the one nobody carries is answered, its data dropped.
+    let vp9 = "m=video 0 RTP/AVP 96\r\na=rtpmap:96 VP9/90000\r\na=control:streamid=1\r\n";
     let pcma = "m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=control:streamid=0\r\n";
     let mut c = Client::connect(server.addr).await;
     assert_eq!(c.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}{pcma}")).await.unwrap().status, 200);
+    let set_up = |track: &str, channels: &str| {
+        (format!("{url}/{track}"), format!("Transport: RTP/AVP/TCP;unicast;interleaved={channels};mode=record"))
+    };
+    let (target, transport) = set_up("streamid=1", "2-3");
+    let a = c.request("SETUP", &target, &[transport.as_str()], "").await.unwrap();
+    assert_eq!(a.status, 200, "the media nobody carries is set up all the same: {a:?}");
+    let (target, transport) = set_up("streamid=0", "0-1");
+    assert_eq!(c.request("SETUP", &target, &[transport.as_str()], "").await.unwrap().status, 200);
+    let session = format!("Session: {}", a.header("Session").unwrap().split(';').next().unwrap());
+    assert_eq!(c.request("RECORD", &url, &[session.as_str()], "").await.unwrap().status, 200);
+    // Bytes on the channel of the media nobody carries change nothing; the carried one flows.
+    c.stream.write_all(&[b'$', 2, 0, 16, 0x80, 96, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4]).await.unwrap();
+    let mut sub = reader(&hub, "cam").await;
+    for i in 0..3u16 {
+        c.stream.write_all(&rtp(i, u32::from(i) * 160)).await.unwrap();
+    }
+    frames(&mut sub, 3).await;
+    // Only a media that is skipped and carries nothing set up is a refusal.
+    let mut only_skipped = Client::connect(server.addr).await;
+    let a = only_skipped.request("ANNOUNCE", &url, &[SDP_TYPE], &format!("{head}{vp9}")).await.unwrap();
+    assert_eq!(a.status, 415, "{a:?}");
     // A body that says nothing of its type is no SDP.
     let mut c = Client::connect(server.addr).await;
     assert_eq!(c.request("ANNOUNCE", &url, &[], SDP).await.unwrap().status, 415);

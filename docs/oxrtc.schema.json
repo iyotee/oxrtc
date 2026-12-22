@@ -1778,6 +1778,11 @@
             "boolean"
           ]
         },
+        "v3": {
+          "default": true,
+          "description": "serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is",
+          "type": "boolean"
+        },
         "web_ui": {
           "default": true,
           "description": "serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is",
@@ -2426,6 +2431,25 @@
           "minimum": 1,
           "type": "integer"
         },
+        "max_publishers": {
+          "default": 64,
+          "description": "(oxrtc only, D80) publications held at once, over every protocol that publishes; the next is `503` (MediaMTX has no bound)",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_publishers_per_ip": {
+          "default": 16,
+          "description": "(oxrtc only, D80) publications one address holds at once (an IPv6 peer counts for its /64)",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "override_publisher": {
+          "default": true,
+          "description": "MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400` at `RECORD`, `path already has a publisher`)",
+          "type": "boolean"
+        },
         "password": {
           "description": "its password",
           "type": [
@@ -2440,6 +2464,31 @@
           "maximum": 1460,
           "minimum": 188,
           "type": "integer"
+        },
+        "publish": {
+          "default": "off",
+          "description": "(oxrtc only, D182) who may publish into a stream over RTSP, `ANNOUNCE rtsp://host/<stream>`: `off`, nobody (a closed server answers `403` and challenges nothing); `streams`, into a stream the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it",
+          "enum": [
+            "off",
+            "streams",
+            "any"
+          ]
+        },
+        "publish_password": {
+          "description": "its password",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "publish_username": {
+          "description": "(oxrtc only) the credential a publisher must give, as Digest or Basic, when it is not the readers'; both or neither",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
         },
         "queue_max_mib": {
           "default": 32,

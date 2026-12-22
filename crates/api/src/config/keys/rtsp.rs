@@ -64,7 +64,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"(oxrtc only, D182) who may publish into a stream over RTSP (`ANNOUNCE rtsp://host/<stream>`): `off`, nobody; `streams`, into the streams the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it. A publisher needs the credential of `rtsp.publish_username`, else `rtsp.username`; with none set, only a peer on loopback may publish"##,
+        summary: r##"(oxrtc only, D182) who may publish into a stream over RTSP, `ANNOUNCE rtsp://host/<stream>`: `off`, nobody (a closed server answers `403` and challenges nothing); `streams`, into a stream the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it"##,
     },
     Key {
         path: "rtsp.publish_username",
@@ -91,7 +91,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"(oxrtc only, D80) publications held at once, over every protocol that publishes (MediaMTX has no bound)"##,
+        summary: r##"(oxrtc only, D80) publications held at once, over every protocol that publishes; the next is `503` (MediaMTX has no bound)"##,
     },
     Key {
         path: "rtsp.max_publishers_per_ip",
@@ -100,7 +100,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"(oxrtc only, D80) publications one address holds at once (an IPv6 peer counts for its /64); a client that replaces a publication of its own address takes its place over, so a camera that reconnects before its dead session is noticed is not refused"##,
+        summary: r##"(oxrtc only, D80) publications one address holds at once (an IPv6 peer counts for its /64)"##,
     },
     Key {
         path: "rtsp.override_publisher",
@@ -109,7 +109,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400`, `path already has a publisher`)"##,
+        summary: r##"MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400` at `RECORD`, `path already has a publisher`)"##,
     },
     Key {
         path: "rtsp.transports",

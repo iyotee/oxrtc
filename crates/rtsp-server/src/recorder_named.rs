@@ -106,13 +106,17 @@ impl Recorder {
             tracing::debug!(%error, "rtsp: refused announce");
             answer(request, StatusCode::BadRequest)
         })?;
-        let tracks = tracks_of(report.usable, limits.max_frame_bytes);
-        if tracks.is_empty() {
-            tracing::debug!(%peer, %path, refused = ?report.refused, "rtsp: announce with no track this server carries");
-            let body = format!("unsupported: {}", report.refused.join(", ")).into_bytes();
+        let skipped: Vec<String> = report.skipped().into_iter().map(str::to_owned).collect();
+        let tracks = tracks_of(report, limits.max_frame_bytes);
+        if !tracks.iter().any(|track| track.carried.is_some()) {
+            tracing::debug!(%peer, %path, refused = ?skipped, "rtsp: announce with no track this server carries");
+            let body = format!("unsupported: {}", skipped.join(", ")).into_bytes();
             return Err(Rejected::Answer(
                 reply(request, StatusCode::UnsupportedMediaType).header(CONTENT_TYPE, "text/plain").build(body),
             ));
+        }
+        if !skipped.is_empty() {
+            tracing::info!(%peer, %path, skipped = ?skipped, "rtsp: publication carries part of what it announced");
         }
         let mut recorder = Self::new(tracks, CancellationToken::new(), true, shared.config.setup_play_timeout);
         recorder.admitted = Some((ingest.clone(), admission));

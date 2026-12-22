@@ -63,7 +63,8 @@ Say so before you install, not after:
 - **No recording or playback**, and no Prometheus metrics (M7).
 - **Cameras over TCP only**: no RTSP over UDP or multicast, no RTMP, SRT,
   WebRTC or HLS inputs, no ONVIF, HomeKit or vendor protocols (M6, M8).
-- **Nothing can publish into it**, and there is no two-way audio (M6).
+- **Publishing is RTSP over TCP only** (`rtsp.publish`, off until you turn it on): no RTMP, WHIP or
+  SRT publishing, and there is no two-way audio (M6).
 - **No hardware video encoder**: a transcode uses the processor.
 - **Browsers**: measured mostly in Edge, with a few checks in Chrome and
   Firefox, all on Windows. Safari, iPhone, Android and Chromecast have not been
@@ -186,7 +187,7 @@ MediaMTX 1.21.3); every row, with what is planned for the gaps, is in
 | HLS | yes (non-standard, by its own word) | yes | yes, MPEG-TS and fMP4 |
 | Low-Latency HLS | no | fMP4 | fMP4 and MPEG-TS, parts of 100 ms |
 | MPEG-DASH | no | no | yes |
-| Publishing into the server (RTSP, RTMP, WHIP, SRT) | yes | yes | not yet (M6) |
+| Publishing into the server (RTSP, RTMP, WHIP, SRT) | yes | yes | RTSP over TCP; RTMP, WHIP and SRT not yet (M6) |
 | Two-way audio | yes | no | not yet (M6) |
 | Recording and playback | no | yes | not yet (M7) |
 | go2rtc's HTTP API, Home Assistant | yes | no | yes ([API.md](docs/API.md)) |

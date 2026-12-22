@@ -14,16 +14,26 @@ use tokio::time::Instant;
 use crate::Shared;
 use crate::conn::{Reply, Req, is_loopback, target};
 use crate::publish::PUBLISH_PREFIX;
-use crate::sdp::{Announced, parse_announce};
+use crate::sdp::{Announced, Announcement, Medium, parse_announce_report};
 use crate::transport::{self, LowerTransport, Role};
 use crate::wire::reply;
 use oxrtc_depacketize::{Depacketized, TrackDepacketizer};
 
+/// A media of the announcement.
 pub(crate) struct Track {
-    pub(crate) announced: Announced,
-    pub(crate) depacketizer: TrackDepacketizer,
+    /// Its `a=control`, which names it in a `SETUP`.
+    pub(crate) control: Option<String>,
+    /// How it is carried; `None` for a media this server does not carry,
+    /// whose `SETUP` is answered and whose data is dropped.
+    pub(crate) carried: Option<Carried>,
     /// Interleaved RTP and RTCP channels, once set up.
     pub(crate) channels: Option<(u8, u8)>,
+}
+
+/// What a carried media needs to become frames.
+pub(crate) struct Carried {
+    pub(crate) announced: Announced,
+    pub(crate) depacketizer: TrackDepacketizer,
 }
 
 /// A publishing session.
@@ -64,14 +74,25 @@ impl Drop for Recorder {
     }
 }
 
-/// The medias of an announced SDP this server carries, as tracks to set up.
-pub(crate) fn tracks_of(announced: Vec<Announced>, max_frame_bytes: usize) -> Vec<Track> {
-    announced
+/// The medias of an announced SDP as tracks to set up, in the order the SDP
+/// listed them. A media whose depacketizer cannot be built is one that is
+/// not carried.
+pub(crate) fn tracks_of(announcement: Announcement, max_frame_bytes: usize) -> Vec<Track> {
+    announcement
+        .media
         .into_iter()
-        .filter_map(|announced| {
-            let depacketizer =
-                TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, max_frame_bytes).ok()?;
-            Some(Track { announced, depacketizer, channels: None })
+        .map(|medium| match medium {
+            Medium::Carried(announced) => {
+                let control = announced.control.clone();
+                let depacketizer =
+                    TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, max_frame_bytes).ok();
+                Track {
+                    control,
+                    carried: depacketizer.map(|depacketizer| Carried { announced, depacketizer }),
+                    channels: None,
+                }
+            }
+            Medium::Skipped(skipped) => Track { control: skipped.control, carried: None, channels: None },
         })
         .collect()
 }
@@ -104,12 +125,12 @@ impl Recorder {
             return Err(fail(StatusCode::Forbidden));
         }
         let limits = shared.hub.limits();
-        let announced = parse_announce(request.body(), limits.max_tracks_per_source).map_err(|error| {
+        let announcement = parse_announce_report(request.body(), limits.max_tracks_per_source).map_err(|error| {
             tracing::debug!(%error, "rtsp: refused announce");
             fail(StatusCode::BadRequest)
         })?;
-        let tracks = tracks_of(announced, limits.max_frame_bytes);
-        if tracks.is_empty() {
+        let tracks = tracks_of(announcement, limits.max_frame_bytes);
+        if !tracks.iter().any(|track| track.carried.is_some()) {
             return Err(fail(StatusCode::UnsupportedMediaType));
         }
         // Only once the request is known good: claiming ends the previous session.
@@ -136,10 +157,7 @@ impl Recorder {
 
     fn find(&self, uri: &str) -> Option<usize> {
         let by_control = self.tracks.iter().position(|t| {
-            t.announced
-                .control
-                .as_deref()
-                .is_some_and(|c| !c.is_empty() && (uri == c || uri.ends_with(&format!("/{c}"))))
+            t.control.as_deref().is_some_and(|c| !c.is_empty() && (uri == c || uri.ends_with(&format!("/{c}"))))
         });
         by_control.or_else(|| self.tracks.iter().position(|t| t.channels.is_none()))
     }
@@ -172,21 +190,25 @@ impl Recorder {
         };
         let Some(track) = self.tracks.get_mut(index) else { return fail(StatusCode::NotFound) };
         track.channels = Some(channels);
-        self.published.push(index);
+        // A media that is not carried is set up and heard no further.
+        if track.carried.is_some() {
+            self.published.push(index);
+        }
         let header = transport::tcp_answer(channels, None, Role::Publisher);
         reply(request, StatusCode::Ok).header(TRANSPORT, header).header(SESSION, session).build(Vec::new())
     }
 
     pub(crate) fn record(&mut self, request: &Req, session: &str) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
+        // Something carried must be set up: a publication of media nobody carries is nothing.
         if self.published.is_empty() {
             return fail(StatusCode::MethodNotValidInThisState);
         }
         let infos = self
             .published
             .iter()
-            .filter_map(|&i| self.tracks.get(i))
-            .map(|t| t.announced.info.clone().with_params(t.depacketizer.params()))
+            .filter_map(|&i| self.tracks.get(i)?.carried.as_ref())
+            .map(|c| c.announced.info.clone().with_params(c.depacketizer.params()))
             .collect();
         let sink = match self.take_stream() {
             Ok(sink) => sink,
@@ -215,10 +237,14 @@ impl Recorder {
         else {
             return;
         };
-        let Some(track) = self.published.get(position).and_then(|&i| self.tracks.get_mut(i)) else { return };
+        let Some(carried) =
+            self.published.get(position).and_then(|&i| self.tracks.get_mut(i)).and_then(|t| t.carried.as_mut())
+        else {
+            return;
+        };
         let Ok(track_id) = u8::try_from(position) else { return };
         self.scratch.clear();
-        if track.depacketizer.push(packet, &mut self.scratch).is_err() {
+        if carried.depacketizer.push(packet, &mut self.scratch).is_err() {
             self.errors += 1;
         }
         let Some(sink) = &self.sink else { return };

@@ -2549,6 +2549,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  A client that publishes by name (F13P2, D182) takes `recorder_named.rs`:
+  `ANNOUNCE` is judged by the core's `Ingest` (`RtspServerConfig::ingest`, built
+  by `apps/oxrtc/src/ingest.rs` from `rtsp.publish*`), `auth_publish.rs` is the
+  gate's publisher side (whose credential a request needs: `Scope`; the Digest
+  or Basic check against `Authorizer::secret`), the stream is claimed at
+  `RECORD` and its lease's end is watched beside the socket
+  (`PublishLease::closed_owned`); the medias the server does not carry are
+  tracks with no depacketizer (`recorder.rs` `Track`): set up, never read.
   `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
   sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
   `table.rs` tells a session by the address of its connection and its
