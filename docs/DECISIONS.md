@@ -10846,6 +10846,37 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D184 - Names of Home Assistant's files: the key order, ambiguity refused, and the address followed as a child source (N-HASS HASIMP2, 2026-12-22)
+
+**Context.** `hass:<name>` (PARITY row 66). go2rtc 1.9.15 (`internal/hass/hass.go`, `RedirectFunc` and its import) fills a map once at start,
+keyed by the config entry's *title* only; the map is read by the HTTP handler and written by a `sync.Once` with no lock, two entries of one title keep
+whichever was read last, and the address a stream was built with is the address it keeps. MediaMTX has no such feature.
+
+**Measured on the reference binary** (`work/hasshasimp/proof_hass.py`: MediaMTX 1.21.3 as the camera server with a red camera and a blue one, FFmpeg
+8.0.1 publishing both, the real `.storage` fixture of the rig's Home Assistant 2026.11.3 whose generic entry is titled `127_0_0_1`, an RTSP read of each
+server's `hall`): both show the red camera; the entry's `stream_source` is then rewritten to the blue one and the red camera is cut and put back -
+**go2rtc 1.9.15 reads red four times in four, oxrtc reads blue four times in four** at its next connection, with neither restarted.
+
+**Decision.**
+
+1. **The key order**: the entry's title (go2rtc's only key), the entity id, the names (the operator's, the integration's, the device's), the unique id,
+   the entry id; each exactly, then ignoring case; `hass.entities` before all of them. The first rung that holds the key decides.
+2. **Ambiguity is refused, not guessed**: two different cameras at one rung are an error naming both and the way out (`use the entity id`). go2rtc takes
+   the last; a camera silently replaced by another is worse than a camera that does not play, and the refusal tells the operator what to type.
+3. **The address is a child source, built at each run** (contract C-CHILD, `FactoryCtx::child`): the files are looked at again at every connection and
+   every `hass.refresh_s`, and the next connection reads the address the files hold then. The `hass:` source stays what the stream lists; the address,
+   which may hold a password, never does. The options of the `hass:` source are carried to the address and replace the file's own.
+4. **A file that cannot be read keeps the last reading** and says so once; a file that was never readable makes `hass:<name>` fall through to the live API
+   when one is configured and otherwise be declined with the reason (Declined: a slow retry that follows the files).
+5. **What a file may make a source of is what the build has**: the child goes through the registered factories, so `exec:` (which the project has no
+   driver for) and a scheme another lane has not landed are declined by name, and a `hass:` address in a file is refused.
+6. `refresh_s` keeps its documented default (60 s): it is a floor, not the latency, because each dial looks at the three files itself.
+
+**Why the same or better.** go2rtc's lookup is a subset of this one (its key is the first rung), so every name that works there works here, one
+ambiguity it settles by accident is settled by an error, and the one thing it cannot do at all - follow a changed file - is measured above.
+
+
+
 ## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
 
 `crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
@@ -11035,3 +11066,30 @@ go2rtc's. A pass-through track is named by its encoding in lower case. `ffname.r
 
 **Not changed.** The existing `label` field and MediaMTX's `/v3/paths` labels keep their forms. Measured: `go2rtc.exe` 1.9.15's own source (`pkg/core/codec.go:44-80`),
 not remembered; the reference cells come from the measurements D116, D118 and D119 recorded, not from a new run.
+
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
+Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D188 - ICE and addresses of a pulled WebRTC session: which candidates of the peer are dialled, from which local addresses, through which servers (F29 WP3, 2026-12-22)
+
+**The question.** A pulled session sends ICE checks to addresses the PEER chose. Each is a packet this server sends
+(a connection it opens, over ICE-TCP): a source reached over the internet could list `127.0.0.1:6379`, the router at
+`192.168.1.1` or the cloud metadata address, and the server would probe them for it.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| The peer's candidates | `AddICECandidate` and the SDP's, pion's, no check (`pkg/webrtc/conn.go:161`) | `AddICECandidate`, no check (`peer_connection.go:712`) | admitted by class (below) |
+| Loopback as a client | its client API has no loopback filter: its producer started, delivered nothing and was retried after 30 s with 127.0.0.1 servers (measured 2026-12-01); it worked on the LAN address | works | works when the signalling host is loopback, never otherwise |
+| Candidates of a pull | `filters` apply to the server API; the client API is `NewAPI()` | `LocalRandomUDP` | the filter vocabulary of go2rtc (`webrtc.pull_*`), below |
+
+**Chosen (WP3a, admission).** `client/admit.rs`. A candidate of the peer, from the answer's SDP or from trickle, is
+dialled only when its address class (public, private (RFC 1918, 100.64/10, fc00::/7), link-local, loopback; an IPv4
+address written as IPv6 is the IPv4 one) is not more internal than the class of the address the signalling went to
+(`PeerConfig::signalling_ip`: a literal, `localhost`, or the first address the name resolves to within 5 s; unknown is
+public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
+broadcast address, a host name (mDNS `.local` names included: str0m cannot resolve them), and the cloud metadata
+address (169.254.169.254, `fd00:ec2::254`) unless it is the signalling host itself. At most 64 candidates are taken
+over a session's life, SDP and trickle together. A refused candidate is removed from the SDP before str0m reads it and
+counted (`PeerStats::candidates_refused`), never an error for the session: the peer's other candidates still connect.
+The table test `a_candidate_more_internal_than_the_signalling_host_is_refused` runs every class pair; the fuzz target
+`ice_candidate_line` and its proptest twins hold the invariants with the standard library's own predicates.
