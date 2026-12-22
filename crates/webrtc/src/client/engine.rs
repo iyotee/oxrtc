@@ -6,9 +6,10 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use oxrtc_core::{LocalCandidate, PeerConfig, PeerError, PeerMedia, ProducerSink};
+use str0m::RtcError;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, Mid};
 use str0m::net::{Protocol, Receive, Transmit};
@@ -16,12 +17,11 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::{mpsc, watch};
 
 use super::frames::{Incoming, Publisher};
+use super::keyframe::Keyframes;
 use super::offer::{answer_config, check_sdp, host_line, offer_config, remote_lines, rtc_direction, rtc_kind};
 use super::session::Shared;
-
-/// How often a picture that has not started is asked for again (WP2 refines
-/// this: FIR, repair, a consumer's own request).
-const KEYFRAME_EVERY: Duration = Duration::from_secs(1);
+use super::stats::Reception;
+use super::timing::Report;
 
 pub(crate) struct Engine {
     pub(crate) shared: Arc<Shared>,
@@ -36,7 +36,8 @@ pub(crate) struct Engine {
     /// Transmits waiting for the socket.
     pub(crate) out: Vec<Transmit>,
     handshake_at: Option<Instant>,
-    keyframe_at: Option<Instant>,
+    keyframes: Keyframes,
+    reception: Reception,
     is_connected: bool,
     last_seq: HashMap<Mid, u64>,
     peer: Option<SocketAddr>,
@@ -64,7 +65,8 @@ impl Engine {
             mids: Vec::new(),
             out: Vec::new(),
             handshake_at: None,
-            keyframe_at: None,
+            keyframes: Keyframes::default(),
+            reception: Reception::default(),
             is_connected: false,
             last_seq: HashMap::new(),
             peer: None,
@@ -77,7 +79,7 @@ impl Engine {
         if self.rtc.is_some() {
             return Err(PeerError::Protocol("this session already took a role".to_owned()));
         }
-        let mut rtc = config.set_ice_lite(false).set_stats_interval(None).build(Instant::now());
+        let mut rtc = config.set_ice_lite(false).set_stats_interval(Some(super::stats::INTERVAL)).build(Instant::now());
         for addr in &self.hosts {
             let Some((candidate, line)) = host_line(*addr) else { continue };
             if rtc.add_local_candidate(candidate).is_some() {
@@ -167,7 +169,7 @@ impl Engine {
                 self.config.timeouts.handshake.as_secs()
             )));
         }
-        if self.keyframe_at.is_some_and(|at| now >= at) {
+        if self.keyframes.next_due().is_some_and(|at| now >= at) {
             self.ask_for_pictures(now);
         }
         Ok(())
@@ -187,7 +189,7 @@ impl Engine {
                 Output::Event(event) => self.event(event, now)?,
             }
         }
-        let own = [self.publisher.deadline(), self.handshake_at, self.keyframe_at];
+        let own = [self.publisher.deadline(), self.handshake_at, self.keyframes.next_due()];
         Ok(own.into_iter().flatten().chain(next).min())
     }
 
@@ -198,8 +200,7 @@ impl Engine {
                 self.handshake_at = None;
                 self.count_lines();
                 self.connected.send_replace(Some(Ok(())));
-                self.keyframe_at = Some(now);
-                self.ask_for_pictures(now);
+                self.want_pictures(now, false);
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 return Err(PeerError::Unreachable("ICE disconnected".to_owned()));
@@ -209,8 +210,16 @@ impl Engine {
                 if self.mids.len() < super::frames::MAX_LINES && !self.mids.contains(&added.mid) {
                     self.mids.push(added.mid);
                 }
+                // The lines an answerer follows are known when the offer is
+                // applied, before it connects: the track list must not wait
+                // out its gathering time for a line count it could have had.
+                self.count_lines();
             }
             Event::MediaData(data) => self.media(&data, now),
+            Event::MediaIngressStats(stats) => {
+                self.reception.ingress(&stats, &self.shared);
+                self.reception.bitrate(now, self.shared.bytes.load(Ordering::Relaxed), &self.shared);
+            }
             _ => {}
         }
         Ok(())
@@ -250,33 +259,66 @@ impl Engine {
             at: data.network_time,
             contiguous: data.contiguous,
             keyframe: data.is_keyframe(),
+            sender: data.last_sender_info.as_ref().map(|info| Report {
+                ntp: info.ntp_time,
+                rtp: u32::try_from(info.rtp_time.numer() & u64::from(u32::MAX)).unwrap_or(0),
+            }),
             data: &data.data,
         };
-        if self.publisher.push(&unit, now).keyframe_wanted {
-            self.keyframe_at.get_or_insert(now);
+        self.reception.clock(data.mid, unit.clock_rate);
+        let video = spec.codec.is_video();
+        if self.publisher.push(&unit, now).keyframe_wanted && video {
+            self.keyframes.want(data.mid, now);
+        } else if video && !self.publisher.video_waiting(data.mid) {
+            self.keyframes.done(data.mid);
+        }
+        if self.keyframes.next_due().is_some_and(|at| now >= at) {
+            self.ask_for_pictures(now);
         }
     }
 
-    /// Asks for a keyframe on every video line that has none yet, and again
-    /// in a second if some still has not.
-    fn ask_for_pictures(&mut self, now: Instant) {
-        let Some(rtc) = self.rtc.as_mut() else { return };
-        let mut waiting = false;
+    /// A picture is wanted on every video line (the session connected, or a
+    /// consumer asked: `hurry` puts the request ahead of the schedule, within
+    /// the rate bound of [`super::keyframe`]).
+    pub(crate) fn want_pictures(&mut self, now: Instant, hurry: bool) {
+        let Some(rtc) = self.rtc.as_ref() else { return };
         for mid in &self.mids {
             if rtc.media(*mid).is_none_or(|m| m.kind() != str0m::media::MediaKind::Video) {
                 continue;
             }
-            if !self.publisher.video_waiting(*mid) {
-                continue;
-            }
-            waiting = true;
-            if let Some(mut writer) = rtc.writer(*mid)
-                && writer.request_keyframe(None, KeyframeRequestKind::Pli).is_ok()
-            {
-                self.shared.pli_sent.fetch_add(1, Ordering::Relaxed);
+            if hurry {
+                self.keyframes.hurry(*mid, now);
+            } else {
+                self.keyframes.want(*mid, now);
             }
         }
-        self.keyframe_at = waiting.then_some(now + KEYFRAME_EVERY);
+        self.ask_for_pictures(now);
+    }
+
+    /// Sends the requests that are due: a `PLI`, or a `FIR` where the answer
+    /// negotiated one and the schedule says so.
+    fn ask_for_pictures(&mut self, now: Instant) {
+        let Some(rtc) = self.rtc.as_mut() else { return };
+        for mid in &self.mids {
+            let Some(mut writer) = rtc.writer(*mid) else { continue };
+            let fir = writer.is_request_keyframe_possible(KeyframeRequestKind::Fir);
+            let Some(kind) = self.keyframes.take(*mid, now, fir) else { continue };
+            match writer.request_keyframe(None, kind) {
+                Ok(()) => {
+                    let counter = match kind {
+                        KeyframeRequestKind::Pli => &self.shared.pli_sent,
+                        KeyframeRequestKind::Fir => &self.shared.fir_sent,
+                    };
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
+                // The peer's stream is known from its first packet: until
+                // then there is no SSRC to ask about.
+                Err(RtcError::NoReceiverSource(_)) => self.keyframes.unsent(*mid, now),
+                // Not negotiated for this line (audio, or no PLI in its
+                // answer): the line is not asked again.
+                Err(_) => self.keyframes.done(*mid),
+            }
+        }
     }
 
     /// Closes the session properly (DTLS close_notify, RTCP BYE) and leaves

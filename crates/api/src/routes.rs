@@ -186,10 +186,14 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::control_v1::router())
         // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
         .merge(crate::paths_routes::router())
+        // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
+        .merge(if state.v3 { crate::v3::router() } else { Router::new() })
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
         .merge(crate::rtsptoweb::quick(&state))
         // The hooks engine's surface (F23 HKB1).
         .merge(crate::hooks::router())
+        // What this server's FFmpeg is and what it can read (F16 FFAPI1, FFAPI2).
+        .merge(crate::ffmpeg_routes::router())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
@@ -213,6 +217,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
         .merge(crate::rtsptoweb::slow(&state))
+        // The probes that start FFmpeg: the first call waits for processes (F16 FFAPI1).
+        .merge(crate::ffmpeg_routes::slow())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, slow_timeout));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a

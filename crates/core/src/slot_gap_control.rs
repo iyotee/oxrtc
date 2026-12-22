@@ -17,6 +17,7 @@ use super::{Counted, GapLink, shape};
 use crate::frame::Frame;
 use crate::gap::{GapCause, GapConfig, GapFrame, GapMaker, GapRequest, GapRun};
 use crate::info::SourceState;
+use crate::media::TrackInfo;
 use crate::slot::Slot;
 
 /// A generator that has nothing due is asked again after this at the least,
@@ -150,6 +151,8 @@ pub(super) fn decide(facts: &Facts, config: &GapConfig, quiet: Duration, now: In
 /// A slate running.
 struct Active {
     run: Box<dyn GapRun>,
+    /// What the slate carries, to tell a change of shape when the source takes over.
+    shape: Vec<TrackInfo>,
     opened: Instant,
     cause: GapCause,
     _counted: Counted,
@@ -224,7 +227,7 @@ fn start(
     }
     slot.gap.said.store(false, Ordering::SeqCst);
     tracing::info!(stream = %link.stream, cause = cause.name(), "stream is offline: slate started");
-    Start::Began(Active { run, opened: now, cause, _counted: counted })
+    Start::Began(Active { shape: run.tracks(), run, opened: now, cause, _counted: counted })
 }
 
 /// Runs until `cancel`: the demand on the slot ended, or the slot was stopped.
@@ -260,6 +263,7 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
                     slot.channel.gap_end();
                 }
                 tracing::info!(stream = %link.stream, "stream is online: slate stopped");
+                tell_shape(&slot, &link, &running.shape);
                 active = None;
             } else {
                 let cause = facts.cause();
@@ -272,6 +276,7 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
                     let release = slot.channel.gap_min_until().filter(|until| *until > now);
                     wake = Some(release.map_or(running.wake(), |until| until.min(running.wake())));
                 } else {
+                    tell_shape(&slot, &link, &running.shape);
                     active = None;
                 }
             }
@@ -318,6 +323,16 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
     }
     if active.is_some() && slot.channel.gap_active() {
         slot.channel.gap_end();
+    }
+}
+
+/// Says in the log, once, that the source that took over from the slate is of
+/// another shape than the slate was (`tracks changed from the slate (h264 ->
+/// h265)`): each consumer was told by the track list itself.
+fn tell_shape(slot: &Slot, link: &GapLink, slate: &[TrackInfo]) {
+    let Some(live) = slot.channel.tracks() else { return };
+    if let Some(change) = slot.gap.shape_change(slate, &live) {
+        tracing::info!(stream = %link.stream, "tracks changed from the slate ({change})");
     }
 }
 

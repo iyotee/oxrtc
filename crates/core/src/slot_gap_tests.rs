@@ -314,3 +314,28 @@ async fn the_slates_of_a_hub_are_bounded_and_a_stream_beyond_the_bound_is_refuse
     assert!(hub.set("s1", None).is_ok());
     assert!(hub.set("one-more", Some(config(0))).is_ok(), "a place was given back");
 }
+
+#[test]
+fn a_change_of_shape_is_told_once_however_many_outages_repeat_it() {
+    let gap = SlotGap::default();
+    let (h264, h265) = (vec![TrackInfo::video(Codec::H264)], vec![TrackInfo::video(Codec::H265)]);
+    assert_eq!(gap.shape_change(&h264, &h264), None, "the same shape says nothing");
+    assert_eq!(gap.shape_change(&h264, &h265).as_deref(), Some("h264 -> h265"));
+    assert_eq!(gap.shape_change(&h264, &h265), None, "the next outage does not repeat it");
+    let with_sound = vec![TrackInfo::video(Codec::H264), TrackInfo::audio(Codec::Aac, 48_000, 2)];
+    assert_eq!(gap.shape_change(&with_sound, &h264).as_deref(), Some("h264 + aac -> h264"));
+    assert_eq!(
+        gap.shape_change(&h264, &h265).as_deref(),
+        Some("h264 -> h265"),
+        "a different change in between is told"
+    );
+}
+
+#[test]
+fn a_size_the_parameters_carry_is_in_the_words_of_the_log() {
+    let gap = SlotGap::default();
+    let vp8 = |w, h| vec![TrackInfo::video(Codec::Vp8).with_params(CodecParams::vp8(w, h).unwrap())];
+    assert_eq!(gap.shape_change(&vp8(1280, 720), &vp8(640, 480)), None, "the codec and clock are the same");
+    let h264 = vec![TrackInfo::video(Codec::H264)];
+    assert_eq!(gap.shape_change(&h264, &vp8(640, 480)).as_deref(), Some("h264 -> vp8 640x480"));
+}

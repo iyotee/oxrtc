@@ -292,6 +292,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone"##,
     },
     Key {
+        path: "api.v3",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is"##,
+    },
+    Key {
         path: "api.web_ui",
         kind: Kind::Bool,
         default: Some(r##"true"##),
@@ -369,6 +378,6 @@ pub(super) const KEYS: &[Key] = &[
             ("hls.max_wait_seconds", "1"),
             ("api.idle_timeout_seconds", "3600"),
         ],
-        summary: r##"the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads"##,
+        summary: r##"the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`)"##,
     },
 ];

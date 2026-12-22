@@ -32,6 +32,7 @@ use str0m::media::Mid;
 
 use super::codecs::track_codec;
 use super::params::parameter_sets;
+use super::timing::{Reference, Report, Timing};
 
 /// Media lines a session follows; a peer that negotiates more is refused at
 /// the SDP (see `offer.rs`), this is the bound of the table itself.
@@ -55,6 +56,8 @@ pub(crate) struct Incoming<'a> {
     /// Whether the unit follows the previous one without a gap.
     pub(crate) contiguous: bool,
     pub(crate) keyframe: bool,
+    /// The sender's latest report for the line, if it has sent one.
+    pub(crate) sender: Option<Report>,
     pub(crate) data: &'a [u8],
 }
 
@@ -74,6 +77,9 @@ pub(crate) struct Published {
     pub(crate) dropped: u64,
     /// Units the sink refused.
     pub(crate) refused: u64,
+    /// Sender reports that moved a line's dates, and those not believed.
+    pub(crate) aligned: u64,
+    pub(crate) unbelieved: u64,
 }
 
 struct Line {
@@ -83,8 +89,10 @@ struct Line {
     clock_rate: u32,
     channels: u16,
     params: Option<CodecParams>,
-    /// The first unit's RTP time and where it sits on the timeline.
-    origin: (u64, i64),
+    /// Where its units sit on the timeline ([`super::timing`]).
+    timing: Timing,
+    /// The last sender report taken, so that a repeated one is not taken again.
+    last_report: Option<Report>,
     need_keyframe: bool,
     /// Its index in the announced list.
     index: Option<u8>,
@@ -123,12 +131,6 @@ impl Line {
         }
         gate
     }
-
-    /// The date of a unit of RTP time `time` on the session's timeline.
-    fn pts(&self, time: u64) -> i64 {
-        let (first, offset) = self.origin;
-        (time.wrapping_sub(first) as i64).saturating_add(offset)
-    }
 }
 
 struct Waiting {
@@ -148,6 +150,7 @@ pub(crate) struct Publisher {
     gather: Duration,
     first_ready: Option<Instant>,
     t0: Option<Instant>,
+    reference: Reference,
     waiting: VecDeque<Waiting>,
     waiting_bytes: usize,
     stats: Published,
@@ -163,6 +166,7 @@ impl Publisher {
             gather,
             first_ready: None,
             t0: None,
+            reference: Reference::default(),
             waiting: VecDeque::new(),
             waiting_bytes: 0,
             stats: Published::default(),
@@ -207,12 +211,14 @@ impl Publisher {
             self.stats.dropped += 1;
             return Pushed::default();
         };
-        let Some(line) = self.line(unit, codec, kind) else {
+        if self.line(unit, codec, kind).is_none() {
             self.stats.dropped += 1;
             return Pushed::default();
-        };
+        }
+        self.align(unit);
+        let Some(line) = self.line(unit, codec, kind) else { return Pushed::default() };
         let gate = line.gate(unit);
-        let (mid, index, ready, pts) = (line.mid, line.index, line.params.is_some(), line.pts(unit.time));
+        let (mid, index, ready, pts) = (line.mid, line.index, line.params.is_some(), line.timing.date(unit.time));
         let pushed = Pushed { keyframe_wanted: gate.keyframe_wanted };
         if gate.skip {
             self.stats.dropped += 1;
@@ -244,6 +250,21 @@ impl Publisher {
         pushed
     }
 
+    /// Takes the sender report that came with `unit`, once.
+    fn align(&mut self, unit: &Incoming<'_>) {
+        let Some(report) = unit.sender else { return };
+        let Some(line) = self.lines.iter_mut().find(|l| l.mid == unit.mid) else { return };
+        if line.last_report == Some(report) {
+            return;
+        }
+        line.last_report = Some(report);
+        if self.reference.align(&mut line.timing, report, unit.time) {
+            self.stats.aligned += 1;
+        } else {
+            self.stats.unbelieved += 1;
+        }
+    }
+
     /// The line of `unit`, made when it is the first of its mid.
     fn line(&mut self, unit: &Incoming<'_>, codec: Codec, kind: MediaKind) -> Option<&mut Line> {
         if let Some(at) = self.lines.iter().position(|l| l.mid == unit.mid) {
@@ -261,7 +282,8 @@ impl Publisher {
             clock_rate: unit.clock_rate,
             channels: unit.channels,
             params: (kind == MediaKind::Audio).then_some(CodecParams::None),
-            origin: (unit.time, i64::try_from(ticks).unwrap_or(0)),
+            timing: Timing::new(unit.clock_rate, unit.time, i64::try_from(ticks).unwrap_or(0)),
+            last_report: None,
             need_keyframe: kind == MediaKind::Video,
             index: None,
         });
