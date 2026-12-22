@@ -49,6 +49,7 @@ pub mod ingest_names;
 pub mod ingest_types;
 pub mod jpeg;
 mod keyframe_lateness;
+pub mod keyframe_request;
 pub mod limits;
 pub mod local;
 pub mod media;
@@ -111,6 +112,7 @@ pub use ingest_names::{
     ByName, NameRefusal, PathResolver, PublishPolicy, RESERVED_PREFIX, Resolved, validate_publish_name,
 };
 pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
+pub use keyframe_request::KeyframeRequests;
 pub use limits::{LIVE_LIMITS, Limits, LimitsCell};
 pub use media::{ClockRule, Codec, CodecParams, G726Packing, MediaKind, ParamsError, Subsampling, TrackInfo};
 pub use peer::{

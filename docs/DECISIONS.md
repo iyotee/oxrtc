@@ -10325,3 +10325,36 @@ read through `oxrtc-mp4` has the same size and codec string; the generator's 5 s
 secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 against the expected 32 (the browser's
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
+
+## D176 - A pulled WebRTC session asks for its picture at once, repeats it on a schedule, and dates sound and picture by the sender's own report (F29 WP2, 2026-12-22)
+
+**What the references do** (read in their sources and measured on go2rtc 1.9.15 and MediaMTX 1.21.3 on 2026-12-01).
+go2rtc sends no `PLI` on a pull (`pkg/webrtc/conn.go` sends one only for a passive producer): its RTSP out of a pulled
+WHEP stream starts with `non-existing PPS 0 referenced`, pictures before the first keyframe. MediaMTX sends a `PLI`
+every 2 s from the start of reading, the first after 2 s (`inbound_track.go`, `keyFrameInterval`). (Their offers and their dating of sound and
+picture were not re-measured here: this decision rests on the two facts above, not on a comparison of the rest.)
+
+**Decision.**
+1. A request for a picture leaves as soon as the peer's stream is known (its first packet: a `PLI` names the sender's
+   SSRC), is repeated every second for five requests and every 3 s after, a `FIR` replaces every other request from the
+   third where the answer negotiated `ccm fir`, a break in the sequence numbers after the picture started asks again at
+   once, and a consumer's own request (`Stream::request_keyframe`, read by the source through
+   `ProducerSink::keyframe_requests`: a counter, so a hundred requests are one wake-up) is put ahead of the schedule.
+   Never more than two requests a second for one line, whoever asks (`client/keyframe.rs`).
+2. The offer lists H.264 in packetization mode 1 for the four profiles the references' peers answer with (constrained
+   baseline first), one mode-0 line last (the remote takes its first match, so a camera that can do mode 1 never gets
+   mode 0, one that only does mode 0 still has a line), the caller's order of codecs, `transport-cc`, `nack`, `nack pli`
+   and `ccm fir` and no `goog-remb` (this side sends no estimate), RTX for video, Opus asking for stereo and in-band
+   FEC; RED, ULPFEC, comfort noise and telephone events are not enabled so are not listed.
+3. A line's frames are dated by arrival, then moved by the sender's reports (RTCP SR), which pair an RTP time with an NTP
+   time for every line: the lines come to the gap the sender had between them at a tenth of the time elapsed, so the
+   dates never stop and never run backwards; a report more than 2 s from the arrival dates is counted and ignored; an
+   RTP time that jumps by 10 s either way goes on from where the dates were.
+4. `PeerSession::stats()` carries `nack_sent`, `fir_sent`, `pli_sent`, `jitter_ms`, `rtt_ms` (str0m's once-a-second
+   statistics) and `bitrate_bps`.
+
+**Why this is the same or better.** The first picture of a WebRTC camera that sends a keyframe every 12 s, joined 4 s in,
+came 84-95 ms after the connection (by their policies, not re-run against this camera: go2rtc would wait for the next keyframe, 8 s; MediaMTX's first `PLI` is at 2 s), measured on the real
+path with FFmpeg decoding every picture with `-xerror` and no error line; a camera that never answers is asked again at
+the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
+frame code and `duplicates` (see the ROADMAP's WP2a).
