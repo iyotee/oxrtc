@@ -45,6 +45,7 @@ import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
 import netem_lab  # noqa: E402
+import fault_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import pull_run  # noqa: E402
 import real  # noqa: E402
@@ -412,18 +413,23 @@ class Run:
                 return
             down = time.time() * 1000
             down_mono = time.monotonic()
+            upstream = fault_keys.target(fault) == "upstream"
             with self._lock:
                 for cam in cams:
                     self.publishers[cam].stop()
+                if upstream:  # the pull's connection is lost, not only its media (fault_keys.py)
+                    cam_server.stop()
             if self._halt.wait(fault["down_s"]):
                 return
             with self._lock:
                 if self._halt.is_set():
                     return
+                if upstream:
+                    cam_server.start()  # the same ports: a contender's source lines name them
                 for cam in cams:
                     self.publishers[cam] = self._publisher(cam, cam_server, media_path).start()
             self.events.append({"cameras": cams, "down_wall_ms": down, "up_wall_ms": time.time() * 1000,
-                                "down_s": fault["down_s"],
+                                "down_s": fault["down_s"], "target": fault_keys.target(fault),
                                 # the same instants on the readers' clock (always_metrics.reader)
                                 "down_mono_s": down_mono, "up_mono_s": time.monotonic()})
 

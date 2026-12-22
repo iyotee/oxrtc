@@ -26,7 +26,8 @@ A scenario is data, never code. Its keys:
 A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
 500, as openIVR's hold_open() tries `audio=opus` then `video=`.
-    faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02)
+    faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02); `target: upstream` also stops the camera server of a
+                                         pulled scenario, `every_s` + `times` repeat a fault (fault_keys.py says each)
     stall:   {keyframe_ms}               each camera's keyframes come `keyframe_ms` late, the pictures behind them
                                          in one burst, as the owner's XM cameras send them (W8): the contenders
                                          read the cameras through cams/stall_proxy.py
@@ -62,6 +63,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import always_keys  # noqa: E402
+import fault_keys  # noqa: E402
 import hass_keys  # noqa: E402
 import ingest_keys  # noqa: E402
 import netem_keys  # noqa: E402
@@ -98,6 +100,8 @@ def load(scenario_id: str) -> dict:
         raise ScenarioError(f"no scenario {scenario_id!r} in {SCENARIOS}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     validate(data)
+    if isinstance(data.get("faults"), list):
+        data["faults"] = fault_keys.expand(data["faults"], ScenarioError)  # a repeated fault is read flat
     if data["id"] != scenario_id:
         raise ScenarioError(f"{path.name}: id {data['id']!r} does not match the file name")
     return data
@@ -257,7 +261,8 @@ def validate(data: dict) -> None:
         viewers += len(camera_list(group, count, ids)) * int(group.get("per_camera", 1))
     for group in data.get("preloads") or []:
         camera_list(group, count, ids)
-    for fault in data.get("faults") or []:
+    for fault in fault_keys.expand(data.get("faults"), ScenarioError) or []:
+        fault_keys.validate(fault, pull_keys.pulled(data), ScenarioError)
         camera_list(fault, count)
         if fault.get("down_s", 0) <= 0 or fault.get("at_s", -1) < 0:
             raise ScenarioError("a fault has at_s >= 0 and down_s > 0")
