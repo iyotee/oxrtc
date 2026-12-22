@@ -175,6 +175,72 @@ expression in its second line whose value needs quoting makes a file that does
 not parse (an error, never another structure). Put such a value on one line or
 in quotes.
 
+## Environment variables: `OXRTC_<SECTION>_<KEY>`
+
+Every key can be set from the environment, the way MediaMTX's `MTX_*` variables
+do (a Docker `-e` or a Compose `environment:` list). The name is `OXRTC_`, then
+the key's path in capitals with `.` turned into `_`: `OXRTC_API_LISTEN` is
+`api.listen`, `OXRTC_WEBRTC_MAX_SESSIONS` is `webrtc.max_sessions`. A key's own
+underscores are not ambiguous: the name is matched against the key registry,
+which knows every key (`OXRTC_API_MAX_CONNECTIONS_PER_IP` is
+`api.max_connections_per_ip`). The case of the name does not matter.
+
+**The environment is read last and beats every other source:** the files, an
+inline `-c '{...}'`, a `-c key=value` and `--strict` (go2rtc has no such
+override; MediaMTX's order is the same, a Docker `-e` beats the file in the
+image). A configuration made only of `OXRTC_*` variables is enough for a start
+that has a configuration to read at all (`OXRTC_API_USERNAME`,
+`OXRTC_API_PASSWORD`, `OXRTC_STREAMS_CAM`). `oxrtc --print-config` shows each
+value set this way as `# source N: env OXRTC_API_LISTEN`.
+
+| Key's kind | Written as | Example |
+| --- | --- | --- |
+| a boolean | `yes`, `no`, `true`, `false`, `on`, `off`, `1`, `0`, in any case | `OXRTC_APP_STRICT=yes` |
+| a count, milliseconds, seconds, MiB or KiB | a whole number in the key's range | `OXRTC_WEBRTC_MAX_SESSIONS=64` |
+| a name from a fixed set | the name, in any case | `OXRTC_LOG_LEVEL=debug` |
+| text, an address, a URL, a path | as it is | `OXRTC_API_LISTEN=127.0.0.1:1984` |
+| a list of text | separated by commas; an empty value is an empty list | `OXRTC_WEBRTC_CANDIDATES=192.168.1.20,203.0.113.5:8555` |
+| `api.origin`, `api.frame_ancestors` | `*`, an origin, or origins separated by commas | `OXRTC_API_ORIGIN=https://a.example,https://b.example` |
+| a list of maps (`webrtc.ice_servers`) | by index, one variable per field | `OXRTC_WEBRTC_ICE_SERVERS_0_URLS=turn:t.example.net:3478`, `OXRTC_WEBRTC_ICE_SERVERS_0_USERNAME`, `OXRTC_WEBRTC_ICE_SERVERS_0_CREDENTIAL` |
+| a value of several shapes (`always_available.streams`, `.text`) | the text, or a list or a map written between brackets | `OXRTC_ALWAYS_AVAILABLE_STREAMS=[garden, porch]` |
+
+An empty value of any other kind leaves the key at its default.
+
+**Maps by name.** `streams`, `publish`, `preload`, `ffmpeg` (the templates), `log`
+(the modules), `hass.entities`, `vendors` and `env` take the name after the
+section: `OXRTC_STREAMS_GARDEN=rtsp://...` is the stream `garden`,
+`OXRTC_LOG_RTSP=debug` the module `rtsp`, `OXRTC_FFMPEG_MJPEG=...` the template
+`mjpeg`, `OXRTC_VENDORS_ACME_BASE_URL=...` the vendor `acme`. **The name is
+lower case** (MediaMTX's rule; the exception is `env:`, whose names keep their
+capitals): a name that holds a capital letter, a `-` or a `.` is given with `-c`
+or a file. A fixed key beats a name (`OXRTC_LOG_LEVEL` is `log.level`, never a
+module `level`). A stream's several sources are `OXRTC_STREAMS_GARDEN_0`,
+`OXRTC_STREAMS_GARDEN_1`, up to `_7`; a comma never splits a source (an FFmpeg
+source holds commas). A digit pair or a digit of 8 or more ends a name instead
+(`OXRTC_STREAMS_CAM_12` is the stream `cam_12`).
+
+**Paths.** The keys of a path are `OXRTC_PATHS_<NAME>_<KEY>` and the defaults
+`OXRTC_PATHDEFAULTS_<KEY>`, with MediaMTX's key in capitals (`SOURCEONDEMAND`)
+or in snake case (`SOURCE_ON_DEMAND`): `OXRTC_PATHS_CAM2_SOURCE=rtsp://...`. A
+list of numbers or networks is comma separated; the lists of maps
+(`forward`, `alwaysAvailableTracks`) and a path named by a regular expression
+(`~^cam`) cannot be written in a name and are given in a file.
+
+**What is not a key.** `OXRTC_CONFIG` (where the files are), `OXRTC_CONFKEY`,
+`OXRTC_FFMPEG`, `OXRTC_FFPROBE`, `OXRTC_GO2RTC`, `OXRTC_MEDIAMTX`, the
+`OXRTC_BENCH_*` and `OXRTC_REAL_*` variables of the benchmark and the proofs, and
+the daemon's own marker are left alone.
+
+**Errors name the variable and never its value**
+(`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least 1`) and stop
+the start with exit code 1. Two variables that set one key (`OXRTC_API_LISTEN`
+and `oxrtc_api_listen`, or a stream given both plainly and by index) are an
+error that names both. A variable that matches no key is a warning that names
+it (MediaMTX ignores it silently), so a typo is found at once, and an error
+under `app.strict`. A value of a credential key is hidden from every log like a
+password read from a file. A variable holds at most 64 KiB, and at most 4096
+`OXRTC_*` variables are read.
+
 ## Checking, printing and strict
 
     oxrtc --validate-conf [SOURCE...]    # MediaMTX's flag; --check is the same

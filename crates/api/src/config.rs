@@ -26,6 +26,9 @@ mod layers;
 mod log_section;
 mod origins;
 mod output_memory;
+pub mod overrides;
+mod overrides_paths;
+mod overrides_value;
 mod paths;
 mod paths_keys;
 mod paths_rules;
@@ -69,7 +72,10 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
-pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
+pub use layers::{
+    Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree,
+    load_layers_tree_with,
+};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,

@@ -169,6 +169,23 @@ go2rtc 1.9.15 reads `log:` as one map (`internal/app/log.go`): `level`, `format`
 | `log.output` (`stdout`, `stderr`, `file[:path]`, empty) | read, the same values: `file` is `log.file` (default `oxrtc.log`, go2rtc's `go2rtc.log`), `file:<path>` the path in place, empty the ring only. A file that cannot be opened refuses the start (go2rtc keeps running and prints a zerolog error per event; MediaMTX refuses too). Written through a queue of its own, never in the caller |
 | `logDestinations` (MediaMTX), `logFile` | `log.destinations` (`stdout`, `stderr`, `file`; `syslog` and `journald` follow) and `log.file`, the same list and the same refusal; rotation is built in (`log.file_max_mib`, `log.file_keep`, logrotate's `.1` `.2` names, on Windows too) where MediaMTX documents `logrotate` with `copytruncate`; `SIGUSR1` reopens the file after an external rename |
 
+### Environment overrides (F22KY3, D186)
+
+MediaMTX 1.21.3 (`internal/conf/env/env.go`, measured on the binary): any key can be set by `MTX_<KEY>` in capitals,
+`MTX_PATHS_<NAME>_<KEY>` for a path. go2rtc 1.9.15 has no such override (`${NAME}` in a file is its nearest thing).
+
+| MediaMTX | oxrtc |
+|---|---|
+| `MTX_` prefix, the key's name in capitals (`MTX_RTSPADDRESS`) | `OXRTC_` prefix, the key's path in capitals with `.` as `_` (`OXRTC_RTSP_LISTEN`): the keys are snake_case sections, not MediaMTX's flat camelCase |
+| `MTX_PATHS_CAM2_SOURCE` makes the path `cam2`; a path name is lower case (`MTX_PATHS_Cam2_SOURCE` makes nothing) | `OXRTC_PATHS_CAM2_SOURCE` and `OXRTC_STREAMS_CAM2`: the name is lower case too; a name with a capital, a `-` or a `.` is given with `-c` |
+| `MTX_PATHS_CAM2_SOURCEONDEMAND=yes` | the same, and `OXRTC_PATHS_CAM2_SOURCE_ON_DEMAND` (MediaMTX ignores that spelling) |
+| a list is comma separated; an empty value is an empty list | the same |
+| `yes` and `no` are booleans | the same, besides `true`, `false`, `on`, `off`, `1` and `0` |
+| a variable that names no key is ignored in silence (`MTX_PATHS_CAM2_NOSUCH` even makes a path with source `publisher`) | a warning that names the variable; an error under `--strict` or `app.strict` |
+| a bad value stops the start, and the message repeats it (`MTX_WRITEQUEUESIZE: strconv.ParseInt: parsing "lots"`) | the same stop (exit 1); the message names the variable and never the value (`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least 1`) |
+| the environment beats the file | the same, and beats `-c key=value` and `--strict` too; it is shown as `env OXRTC_...` in `--print-config` |
+| the lists of maps of a path (`forward`) cannot be written in a name | the same, and `webrtc.ice_servers` can: `OXRTC_WEBRTC_ICE_SERVERS_0_URLS` |
+
 ### `${NAME}` and `env:` (F22LD2, D132)
 
 go2rtc 1.9.15 (`pkg/creds/creds.go`, `internal/app/storage.go`, `internal/app/config.go`): `ReplaceVars` runs a regular expression over the **bytes of every file given with `-config`** (not an inline document and not a `-c key=value`) and pastes what it finds. Measured on the binary with the same file and environment as oxrtc (`apps/oxrtc/tests/config_expand_go2rtc.rs`, 26 cases, `OXRTC_GO2RTC`; both servers list a stream address that holds a substituted value with the value as `***`); MediaMTX 1.21.3 has no substitution (its answer is `MTX_*` environment overrides of single keys, F22KY3).
