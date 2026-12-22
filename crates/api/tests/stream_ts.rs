@@ -43,8 +43,13 @@ fn setup(limits: Mp4Limits) -> (ApiState, Arc<Hub>) {
     factory.add("alaw", Script::tracks(vec![h264(), TrackInfo::audio(Codec::Pcma, 8000, 1)], 10_000));
     factory.add("opus", Script::tracks(vec![TrackInfo::audio(Codec::Opus, 48_000, 2)], 10_000));
     factory.add("few", Script::tracks(vec![h264()], 15));
+    // The sound at 44.1 kHz after 60 frames: the same codecs, a new track list.
+    let aac44 = TrackInfo::audio(Codec::Aac, 44_100, 2)
+        .with_params(CodecParams::Aac { config: Bytes::from_static(&[0x12, 0x10]) });
+    factory
+        .add("back", Script { retrack: Some((60, vec![h264(), aac44])), ..Script::tracks(vec![h264(), aac()], 160) });
     let hub = hub(factory);
-    for name in ["cam", "picture", "sound", "alaw", "opus", "few"] {
+    for name in ["cam", "picture", "sound", "alaw", "opus", "few", "back"] {
         hub.upsert(name, &[&format!("fake:{name}")]).unwrap();
     }
     (ApiState::new(hub.clone(), "1.9.15", auth()).with_mp4_limits(limits), hub)
@@ -298,6 +303,39 @@ async fn ts_responses_share_the_bound_of_the_mp4_ones() {
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = axum::body::to_bytes(refused.into_body(), 4096).await.unwrap();
     assert_eq!(&body[..], b"too many ts responses");
+}
+
+/// The PIDs the PMT packets of `chunks` list, one list for each copy.
+fn pmt_lists(chunks: &[Bytes]) -> Vec<Vec<u16>> {
+    let mut lists = Vec::new();
+    for packet in chunks.iter().flat_map(|c| c.chunks(188)) {
+        if (u16::from(packet[1] & 0x1F) << 8 | u16::from(packet[2])) != PMT_PID || packet[1] & 0x40 == 0 {
+            continue;
+        }
+        // No adaptation field: the pointer, then the section.
+        let length = usize::from(packet[6] & 0x0F) << 8 | usize::from(packet[7]);
+        let end = 5 + 3 + length - 4;
+        let (mut at, mut pids) = (17, Vec::new());
+        while at + 5 <= end {
+            pids.push(u16::from(packet[at + 1] & 0x1F) << 8 | u16::from(packet[at + 2]));
+            at += 5 + (usize::from(packet[at + 3] & 0x0F) << 8 | usize::from(packet[at + 4]));
+        }
+        lists.push(pids);
+    }
+    lists
+}
+
+#[tokio::test]
+async fn a_source_that_comes_back_with_a_new_track_list_goes_on_in_the_same_response() {
+    let limits = Mp4Limits { silence: Duration::from_millis(500), ..Mp4Limits::default() };
+    let (state, _hub) = setup(limits);
+    let router = oxrtc_api::router(state);
+    let chunks = Streamed::of(&router, "/api/stream.ts?src=back").await.all().await;
+    let seen = packets(&chunks);
+    let count = |pid: u16| seen.iter().filter(|p| p.pid == pid && p.start).count();
+    assert_eq!((count(VIDEO_PID), count(VIDEO_PID + 1)), (80, 80), "every frame, before and after the new list");
+    let lists = pmt_lists(&chunks);
+    assert!(lists.len() >= 2 && lists.iter().all(|l| *l == [VIDEO_PID, VIDEO_PID + 1]), "{lists:?}");
 }
 
 #[tokio::test]

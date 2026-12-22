@@ -10,6 +10,9 @@ repository.workspace = true
 [features]
 # The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the server.
 fuzzing = []
+# The tunnels run over a connection ([`pump`], [`pump_http`]): Tokio and the
+# system's random source (the masking keys of a client). Off for the harness.
+io = ["dep:tokio", "dep:getrandom"]
 
 [dependencies]
 base64 = "0.22"
@@ -17,9 +20,15 @@ base64 = "0.22"
 # tungstenite already brings.
 sha1 = { version = "0.10", default-features = false }
 thiserror.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["io-util", "time", "sync", "macros", "rt"], optional = true }
+getrandom = { version = "0.3", optional = true }
 
 [dev-dependencies]
+# `cargo test -p oxrtc-rtsp-tunnel` alone runs the tests of the pumps too.
+oxrtc-rtsp-tunnel = { path = ".", features = ["io"] }
 proptest.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["io-util", "time", "sync", "macros", "rt", "rt-multi-thread", "net"] }
+getrandom = "0.3"
 
 [lints]
 workspace = true

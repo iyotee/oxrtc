@@ -14,7 +14,7 @@ use oxrtc_core::{
 use oxrtc_depacketize::TrackDepacketizer;
 use oxrtc_net::Tls;
 use retina::client::{
-    InitialTimestampPolicy, PacketItem, PlayOptions, Playing, ReceiverReportPolicy, ReorderOptions, Session,
+    Connector, InitialTimestampPolicy, PacketItem, PlayOptions, Playing, ReceiverReportPolicy, ReorderOptions, Session,
     SessionGroup, SessionIdPolicy, SessionOptions, SetupOptions, Stream, TeardownPolicy, Transport,
     UdpTransportOptions,
 };
@@ -27,6 +27,7 @@ use crate::stale::{MAX_STALE_WAIT, StaleWait};
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
 use crate::transport::{AutoPolicy, HEALTHY_AFTER, Wire};
+use crate::tunnel::TunnelConnector;
 use oxrtc_depacketize::Jitter;
 
 /// Largest RTSP response (head and body) read from a camera. A DESCRIBE
@@ -99,7 +100,7 @@ pub(crate) struct RtspDriver {
     /// Tracks this source's torn-down sessions across reconnections.
     group: Arc<SessionGroup>,
     /// How an `rtsps` source reaches its camera; none for plain `rtsp`.
-    connector: Option<Arc<TlsConnector>>,
+    connector: Option<Arc<dyn Connector>>,
     /// Whether the unchecked certificate has been said already.
     said_unverified: AtomicBool,
     /// What this camera has shown of its TEARDOWN: how long to wait for it.
@@ -120,6 +121,19 @@ pub(crate) struct RtspDriver {
     dropped: AtomicU64,
 }
 
+/// How a source reaches its camera when retina's own TCP is not it: TLS for
+/// `rtsps`, a tunnel for `rtsp+ws` and its kin (over TLS when it says so).
+fn connector(target: &CameraTarget, tls: Arc<Tls>, user_agent: &str) -> Option<Arc<dyn Connector>> {
+    let secure = |port| Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout, port));
+    match &target.tunnel {
+        Some(tunnel) => {
+            let secure = tunnel.tls.then(|| secure(tunnel.port));
+            Some(Arc::new(TunnelConnector::new(tunnel.clone(), secure, user_agent.to_owned(), target.stall_timeout)))
+        }
+        None => target.tls.then(|| secure(target.tls_port) as Arc<dyn Connector>),
+    }
+}
+
 /// Clears what a session said of itself when it ends, however it ends.
 struct Said<'a>(&'a RtspDriver);
 
@@ -131,9 +145,7 @@ impl Drop for Said<'_> {
 
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
-        let connector = target.tls.then(|| {
-            Arc::new(TlsConnector::new(tls, target.verify, target.pin, target.stall_timeout, target.tls_port))
-        });
+        let connector = connector(&target, tls, &user_agent);
         Self {
             target,
             label,
@@ -259,7 +271,7 @@ impl RtspDriver {
     }
 
     pub(crate) async fn connect(&self, wire: Wire, max_frame: usize) -> Result<Opened, SourceError> {
-        if self.connector.is_some()
+        if self.target.uses_tls()
             && !self.target.verify
             && self.target.pin.is_none()
             && !self.said_unverified.swap(true, Ordering::Relaxed)
@@ -505,7 +517,7 @@ impl SourceDriver for RtspDriver {
     fn detail(&self) -> Option<SourceDetail> {
         let guard = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         let live = guard.as_ref()?;
-        let transport = live.wire.name();
+        let transport = self.target.transport_name(live.wire.name());
         Some(SourceDetail {
             peer: Some(live.peer.to_string()),
             // go2rtc's word for it: the protocol, then how its media is carried.

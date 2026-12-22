@@ -115,6 +115,11 @@ const SHIM_LIST: &[Check] = &[check(Read, Http, Listing)];
 const SHIM_CHANGE: &[Check] = &[check(Streams, Http, Param("id"))];
 const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
 const SHIM_WEBRTC: &[Check] = &[check(Read, Webrtc, Param("id"))];
+const SHIM_HLS: &[Check] = &[check(Read, Hls, Param("id"))];
+/// The stream is named by the form's address or the batch's body, which only
+/// the handler reads: it makes streams, and (for an offer) reads one.
+const SHIM_BODY_CHANGE: &[Check] = &[check(Streams, Http, Name::None)];
+const SHIM_BODY_OFFER: &[Check] = &[check(Streams, Http, Name::None), check(Read, Webrtc, Name::None)];
 
 const fn row(methods: &'static [&'static str], pattern: &'static str, need: Need, note: &'static str) -> Row {
     Row { methods, pattern, need, note }
@@ -125,6 +130,7 @@ const POST: &[&str] = &["POST"];
 const PUT: &[&str] = &["PUT"];
 const GET_POST: &[&str] = &["GET", "POST"];
 const GET_DELETE: &[&str] = &["GET", "DELETE"];
+const GET_POST_DELETE: &[&str] = &["GET", "POST", "DELETE"];
 const PATCH_DELETE: &[&str] = &["PATCH", "DELETE"];
 
 /// Every route of the API, in the order of `routes.rs`.
@@ -243,15 +249,44 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
     // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).
     row(GET, "/static", Need::Grant, "RTSPtoWeb's heartbeat"),
+    // The older server's routes come before `/stream/{id}/...`: `receiver`
+    // and `codec` are no stream ids (HASSHM2).
+    row(
+        POST,
+        "/stream",
+        Need::Checks(SHIM_BODY_OFFER),
+        "the form's address names the stream (rtspw_<hash>), made when none reads it",
+    ),
+    row(POST, "/stream/receiver/{id}", Need::Checks(SHIM_WEBRTC), "an offer for a stream that exists"),
+    row(GET, "/stream/codec/{id}", Need::Checks(SHIM_READ), ""),
+    row(POST, "/streams/multi/control/add", Need::Checks(SHIM_BODY_CHANGE), "the ids are the body's"),
+    row(POST, "/streams/multi/control/delete", Need::Checks(SHIM_BODY_CHANGE), "the ids are the body's"),
+    row(
+        GET,
+        "/stream/{id}/channel/{channel}/hls/live/index.m3u8",
+        Need::Checks(SHIM_HLS),
+        "a redirect to /api/stream.m3u8",
+    ),
+    row(
+        GET,
+        "/stream/{id}/channel/{channel}/hlsll/live/index.m3u8",
+        Need::Checks(SHIM_HLS),
+        "a redirect to /api/stream.m3u8",
+    ),
     row(GET, "/streams", Need::Checks(SHIM_LIST), "listed by the names the grant may read"),
     row(POST, "/stream/{id}/add", Need::Checks(SHIM_CHANGE), ""),
     row(POST, "/stream/{id}/edit", Need::Checks(SHIM_CHANGE), ""),
-    row(GET, "/stream/{id}/delete", Need::Checks(SHIM_CHANGE), "RTSPtoWeb changes with a GET"),
+    row(GET_POST_DELETE, "/stream/{id}/delete", Need::Checks(SHIM_CHANGE), "RTSPtoWeb changes with a GET"),
     row(GET, "/stream/{id}/reload", Need::Checks(SHIM_CHANGE), "restarts the stream"),
     row(GET, "/stream/{id}/info", Need::Checks(SHIM_READ), ""),
     row(POST, "/stream/{id}/channel/{channel}/add", Need::Checks(SHIM_CHANGE), ""),
     row(POST, "/stream/{id}/channel/{channel}/edit", Need::Checks(SHIM_CHANGE), ""),
-    row(GET, "/stream/{id}/channel/{channel}/delete", Need::Checks(SHIM_CHANGE), "RTSPtoWeb changes with a GET"),
+    row(
+        GET_POST_DELETE,
+        "/stream/{id}/channel/{channel}/delete",
+        Need::Checks(SHIM_CHANGE),
+        "RTSPtoWeb changes with a GET",
+    ),
     row(GET, "/stream/{id}/channel/{channel}/reload", Need::Checks(SHIM_CHANGE), "restarts the channel"),
     row(GET, "/stream/{id}/channel/{channel}/info", Need::Checks(SHIM_READ), ""),
     row(GET, "/stream/{id}/channel/{channel}/codec", Need::Checks(SHIM_READ), ""),

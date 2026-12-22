@@ -389,7 +389,8 @@ impl App {
 
         // Before the drivers: a pulled source's factory is built on it.
         let peers = Arc::new(pull_connector(config));
-        let rtsp_factory = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
+        let rtsp_factory =
+            LateFactory::new(&["rtsp", "rtsps", "rtspx", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http"]);
         let ffmpeg_factory = LateFactory::new(&["ffmpeg"]);
         let mut drivers = Drivers::new();
         drivers.register(rtsp_factory.clone());
@@ -420,6 +421,19 @@ impl App {
         // it, one FFmpeg per stream, unless the file turns it off (D57).
         if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
             hub.set_h264_transcode(h264_transcode_source);
+        }
+
+        // The slates of `always_available:` (F24P2): the section's files are
+        // read here, bounded, and what a stream shows while its source is away
+        // is asked of the section by name (a stream made later is covered).
+        let always = Arc::new(
+            config
+                .always_available
+                .load()
+                .map_err(|error| StartError::Config(oxrtc_core::spec::redact(&error.to_string())))?,
+        );
+        if crate::gap::install(&hub, &always) {
+            tracing::info!("always_available: slates on for the streams the section names");
         }
 
         let cancel = CancellationToken::new();
@@ -558,6 +572,7 @@ impl App {
         add_pushes(&hub, config);
 
         let tasks = TaskTracker::new();
+        crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
         tasks.spawn(crate::memory::refresh(output_memory, cancel.child_token()));
         let token = cancel.child_token();
         tasks.spawn(async move {
