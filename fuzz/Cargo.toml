@@ -751,3 +751,10 @@ path = "fuzz_targets/rtp_receiver.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "stream_config"
+path = "fuzz_targets/stream_config.rs"
+test = false
+doc = false
+bench = false

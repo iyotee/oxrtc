@@ -10801,3 +10801,57 @@ Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H
 message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
 that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
 Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D189 - Stream configuration through JSON: an ETag on every object, `If-Match` on every write, a history of 32 changes and a rollback, one validated turn for all of them (F21G3, 2026-12-22)
+
+`/api/v1/config/streams` (list, read, `PUT`, `PATCH`, `DELETE`), `/api/v1/config/history`, `POST /api/v1/config/rollback` and
+`POST /api/v1/config/validate` (`crates/api/src/config_v1/`; the routes are in API.md). What the two references do, **measured on go2rtc 1.9.15 and
+MediaMTX 1.21.3 on 2026-12-22** (each with only its API listening, on a port probed free), and what this does.
+
+| | go2rtc 1.9.15 `PUT/DELETE /api/streams` | MediaMTX 1.21.3 `/v3/config/paths/*` | oxrtc `/api/v1/config/streams/{name}` |
+|---|---|---|---|
+| Validator on a read | none | none (`ETag` absent from the answer) | `ETag`, a hash keyed per server start; `If-None-Match` answers `304` |
+| `If-Match: "bogus"` on a write | ignored: `200`, the change applied | ignored: `PATCH` answered `200` and `sourceOnDemand` became `true` | `412` with the current tag; nothing changed |
+| `If-None-Match: *` (create only) | ignored: `200`, the stream replaced | ignored: `replace` answered `200` | `412` when the stream exists |
+| Two writers | last wins, silently | last wins, silently | exactly one `200`, one `412` (`two_writers_with_the_same_tag_one_wins_one_gets_412`) |
+| Create twice | `200` both times (replaces) | `add` the second time: `400 {"error":"path already exists"}` | `PUT` replaces (`200`, `201` for a creation); `If-None-Match: *` makes it create-only |
+| Remove what is not there | `200` | `404 {"error":"path not found"}` | `404` |
+| An unknown key | not applicable (query) | `400 json: unknown field "nonsense"` | `400 unknown key "..."`, never a value |
+| Changing the sources of a stream with readers | its consumers go on (go2rtc keeps them) | the path is **closed and recreated** (`pathManager.doReloadConf`, `pathConfCanBeUpdated`: a changed source is not hot-reloadable), its readers dropped | `Hub::upsert` keeps the stream and its readers; a source in both lists keeps running |
+| History, rollback, dry run, a check before writing | none | none | the last 32 changes, `POST /rollback?to=n`, `?dry_run=true`, `POST /validate` |
+| Writes the file | `PUT`/`DELETE` write it when go2rtc runs from one | writes nothing (the file is read at start; `PATCH` changes memory) | only with `?persist=true` and `api.allow_config_write`; otherwise memory, and the answer says so |
+
+**The decisions.**
+
+1. **One turn for every change** (`write.rs` `Turn`): the lock, the preconditions, the validation of the whole, the application, the file, the history.
+   The validation is everything that can be known before touching the hub (`Hub::check`: the name, the count, each source's parse **and its driver**,
+   a loop through aliases; each option; the stream limit), so a refusal changes nothing; the application puts the sources first (the one step that can
+   still be refused) and the options after (they cannot); a file that refuses the write undoes the change in memory. MediaMTX validates the whole
+   configuration after the change is applied to its copy and then reloads; go2rtc applies and does not check.
+2. **The ETag is a keyed hash.** A plain hash of the object would be a hash of `rtsp://user:password@camera/`: anyone who can read a tag could try
+   passwords offline. A `RandomState` (SipHash with a key drawn at start) makes the tag a MAC: it changes the moment a password changes (a
+   lost update on the password alone is still caught), shows nothing of it, and is simply stale after a restart (a client reads again).
+3. **Sources are never shown with their credentials, and a source read can be written back.** The view is `SourceSpec::redacted()`, the form
+   `GET /api/streams` already lists; a source sent back exactly as it was read is given its stored credentials (`restore_redacted`, the rule of
+   `PUT /api/streams`' `kept_secrets`, now one function). MediaMTX does the same for its path secrets (`restoreRedactedPathValues`).
+4. **`PUT` is a replacement, `PATCH` an RFC 7386 merge** (a key left out is removed by `PUT`; `null` removes in `PATCH`; arrays replace whole), bounded
+   (a body at most 256 KiB, a patch at most 16 levels and 4,096 keys and items). MediaMTX's `replace` and `patch` are the same two operations over 92 keys.
+5. **Options are registered, not edited in.** A per-stream setting is one `StreamOption` in `options::OPTIONS` (name, validation, read, apply, persist);
+   `preload` is the first. The regex path, always-available, recording, forwarding and hook lanes add theirs there; the routes, the history, the
+   rollback and the file need no change (F24P1's per-stream `always_available` overrides register here). A key that is no option is `400`.
+6. **The history keeps the stored form in memory only.** A rollback must restore a password the change did not touch, so each entry keeps the whole
+   object as it ran; the listing shows it redacted, `who` is an address and a kind of credential (never the credential), and nothing is written to disk:
+   the file is the record that outlives a run, and `?persist=true` is what writes it. A restart empties the history (the same as the tags).
+7. **`to=n` means "as it was just before change n"**, which is what an operator reading the history wants ("that one was the mistake"). Later changes to
+   the same stream are superseded; a rollback is one more change (so a rollback can be undone), applied by one `upsert` (a source in both states is not
+   restarted; the bad source's rollback restarts that source once and the readers stay).
+8. **Permissions are the existing ones, not widened (D48).** The writes ask `api.allow_stream_changes` (`Action::StreamChange` in the one seam),
+   `?persist=true` also `api.allow_config_write` and a file; reading the history needs `api.allow_config_read` or `api.allow_stream_changes`; `validate`
+   asks the permission of what it checks (a stream object: change streams; a file's text: read the configuration). The authorization table has a row for each
+   route (`authz/table.rs`): the per-stream grant of F20 applies to the object by its path segment.
+9. **Preload never waits for a camera.** Setting `preload` goes through the registry's configured retry (the file's `preload:`), not `PUT /api/preload`'s wait
+   (up to 30 s, an error when the camera is down): a stream's configuration must be writable whether or not its camera answers.
+
+**Not done here, and why.** F21G1's whole-configuration view and patch (`classify.rs`, `ConfigApplier`) have not landed, so the history covers stream
+objects only; when G1 lands, its patch adds a `Target` beside the stream in `history::Change` and a rollback of it goes through the same `Turn`. The history
+is not shared between processes or kept across a restart. `validate` of a configuration answers the parser's first error only.
