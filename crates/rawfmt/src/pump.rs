@@ -242,7 +242,6 @@ struct Session<'a> {
     reader: Box<dyn RawReader>,
     pacing: Option<Duration>,
     stall: Duration,
-    dating: Dating,
     rates: Vec<u32>,
     clock: Clock,
     last_frame: Instant,
@@ -257,7 +256,6 @@ impl<'a> Session<'a> {
         reader: Box<dyn RawReader>,
         spec: &PumpSpec,
     ) -> Self {
-        let dating = reader.dating();
         Self {
             sink,
             counters,
@@ -265,7 +263,6 @@ impl<'a> Session<'a> {
             reader,
             pacing: spec.pacing,
             stall: spec.stall,
-            dating,
             rates: Vec::new(),
             clock: Clock::default(),
             last_frame: Instant::now(),
@@ -332,15 +329,17 @@ impl<'a> Session<'a> {
 
     async fn frame(&mut self, mut frame: Frame) -> Result<bool, SourceError> {
         let rate = self.rates.get(usize::from(frame.track)).copied().filter(|r| *r > 0);
+        let dating = self.reader.dating();
+        let pacing = self.pacing.or_else(|| self.reader.paced().then_some(DEFAULT_LEAD));
         if let Some(rate) = rate
-            && (self.pacing.is_some() || self.dating == Dating::Stream)
+            && (pacing.is_some() || dating == Dating::Stream)
         {
             let media_ns = i128::from(frame.pts) * 1_000_000_000 / i128::from(rate);
             let placement = self.clock.place(Instant::now(), media_ns);
             if placement.jumped {
                 self.counters.add_clock_jump();
             }
-            if let Some(lead) = self.pacing
+            if let Some(lead) = pacing
                 && let Some(release) = placement.due.checked_sub(lead)
                 && release > Instant::now()
             {
@@ -352,7 +351,7 @@ impl<'a> Session<'a> {
             // A paced frame may have waited here since the reader made it: it
             // is dated as it leaves, never in the past of its own publication
             // (the core's timeline and WebRTC's sender reports read it).
-            frame.received = match self.dating {
+            frame.received = match dating {
                 Dating::Stream => placement.due.min(Instant::now()),
                 Dating::Arrival => Instant::now(),
             };
