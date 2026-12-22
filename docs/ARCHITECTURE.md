@@ -224,7 +224,12 @@ one table between oxrtc's codecs and str0m's: payload chooser, offer reader, ans
 `crates/ffmpeg/src/native/table.rs` (the native sound transcode). Each crate exports `carries(Codec) -> oxrtc_core::Carry`
 (`crates/core/src/carry.rs`) built from a carried table and an unsupported table with a reason; one test per crate runs
 `assert_every_codec_listed` over `Codec::ALL`, so a codec added to the vocabulary fails every crate that has not listed it,
-by name. `docs/CODECS.md` (CDC3) is held to those functions.
+by name. `docs/CODECS.md` (CDC3, D190) is held to those functions by `apps/oxrtc/tests/docs_codecs.rs`: the same trait of answers
+per column, plus three more that the matrix needed (`oxrtc_mpegts::reads` for what `TsSource` turns into tracks,
+`oxrtc_rtsp_server::accepts_publish` and `oxrtc_webrtc::peer_accepts` for what a publisher or a peer may send), and
+`crates/api/src/outputs.rs` (`serves(Output, Codec)`), where the lists `stream.mp4`, MSE, HLS and `stream.ts` ask a stream for
+are kept once (they were written in the route and ended up different). `crates/api/src/ffname.rs` is the name `/api/streams`
+gives a track (`codec_name`: FFmpeg's, as go2rtc's JSON writes it).
 
 `crates/slate` (`oxrtc-slate`, F24 G1, D135) is a helper crate for always-available streams, on the
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since

@@ -246,7 +246,7 @@ took the answer with it.
   "producers": [{
     "url": "rtsp://***@192.168.1.100:554/live/ch00_0",
     "medias": ["video, recvonly, H265", "audio, recvonly, PCMA/16000"],
-    "receivers": [{"codec": {"codec_name": "pcma", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
+    "receivers": [{"codec": {"codec_name": "pcm_alaw", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
   }],
   "consumers": [{
     "format_name": "preload",

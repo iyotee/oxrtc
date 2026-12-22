@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_keys  # noqa: E402
 import always_run  # noqa: E402
 import hass_keys  # noqa: E402
 import hass_run  # noqa: E402
@@ -176,12 +177,13 @@ class Run:
                                             f"http://127.0.0.1:{cam_server.signalling_port}",
                                             stream_names(1)[0]).start()
                 record["hass"] = hass_run.facts(self.data, stand_in, cam_server.kind)
+            away = always_keys.never_started(self.data)  # AA02, AA03: the camera is never started
             for i in range(1, self.count + 1):
-                if i not in fed:  # a camera that publishes starts once the server under test is healthy
+                if i not in fed and not away:  # a camera that publishes starts once the server under test is healthy
                     self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
             for pub in self.publishers.values():
                 pub.wait_ready()
-            if not fed:
+            if not fed and not away:
                 self._read_clock(cam_server, record)
             url = cam_server.url
             if stall_ms := scenarios.keyframe_stall_ms(self.data):
@@ -205,7 +207,9 @@ class Run:
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
-            server.always = always_run.prepare(self.data, server, self.count, self.profile)
+            order = None if away or not always_keys.wanted(self.data) else always_run.camera_order(
+                cam_server.url(stream_names(1)[0]))
+            server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
             server.start(wants)
             self._server = server
             record["server"] = server.describe()
@@ -268,12 +272,13 @@ class Run:
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
             record["browser"] = self._browser(raw)
-            always_run.finish(record, self.data, self.profile, self.events, readers, 1000 * (t0 + self.duration))
+            always_run.finish(record, self.data, self.profile, self.events, readers, 1000 * (t0 + self.duration),
+                              getattr(server, "always", None))
             record["status"] = "ok"
             problems = []
             if probe and (raw.get("error") or len(raw.get("viewers") or []) != len(viewers)):
                 problems.append(f"browser probe: {raw.get('error') or 'viewers missing'}")
-            if probe:
+            if probe and not away:  # with a camera that never starts, a viewer shown nothing is the figure (`no_picture`)
                 problems += viewer_problems(record["browser"]["viewers"])
             if not record["server_alive_at_end"]:
                 problems.append("server under test exited during the run")
@@ -370,6 +375,7 @@ class Run:
         for group in self.data.get("webrtc") or []:
             want = group.get("want", "copy")
             decode_left = int(group.get("decode_first", 0))
+            arrived = 0
             for cam in scenarios.camera_list(group, self.count):
                 for k in range(int(group.get("per_camera", 1))):
                     stream = server.stream(cam, want, sub=bool(group.get("sub")))
@@ -382,8 +388,10 @@ class Run:
                         spread_ms=int(group.get("spread_ms", 0)),
                         reconnect=bool(group.get("reconnect", False)),
                         classify=always_run.classifies(self.data) and decode_left > 0,
+                        start_ms=arrived * int(group.get("stagger_ms", 0)),
                     ))
                     decode_left -= 1
+                    arrived += 1
         return viewers
 
     def _faults(self, t0: float, cam_server: CameraServer, media_path: Path) -> None:

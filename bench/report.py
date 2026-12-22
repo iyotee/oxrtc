@@ -53,7 +53,7 @@ METRICS = [
     ("flv_first_packet_ms", "HTTP-FLV reader: first packet", "ms", True),
     ("flv_per_s", "HTTP-FLV reader packets", "per s", False),
     # Always-available streams (always_rows.py): what a viewer and a reader saw across the camera's outages.
-    *[(key, f"Outage: {label}", unit, lower) for key, label, unit, lower, _digits in always_rows.ROWS],
+    *[(key, f"Always-available: {label}", unit, lower) for key, label, unit, lower, _digits in always_rows.ROWS + always_rows.COST_ROWS],
     ("background_cpu", "Machine CPU before the run", "%", None),
     ("machine_cpu", "Machine CPU during the run", "%", None),
 ]
