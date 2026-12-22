@@ -120,6 +120,21 @@ fn a_spec_that_cannot_work_is_refused_without_io() {
 #[test]
 fn the_per_source_timeout_is_the_stall_timeout() {
     let f = factory("http://ha:8123");
-    let driver = HassDriver { plan: plan(&f, "hass:camera.p#timeout=20").unwrap(), pool: f.pool.clone() };
+    let ctx = FactoryCtx::new(std::sync::Weak::new(), "cam");
+    let driver = f.build(&SourceSpec::parse("hass:camera.p#timeout=20").unwrap(), &ctx).unwrap();
     assert_eq!(driver.stall_timeout(), Some(Duration::from_secs(20)));
+}
+
+#[test]
+fn the_files_serve_a_name_with_no_instance_configured_and_the_live_api_is_not_asked() {
+    use crate::index::HassIndex;
+    let index = HassIndex::open(None, &[("Porch".to_owned(), "rtsp://a/b".to_owned())]).unwrap();
+    let f = HassFactory::new(Pool::new(Settings::default())).with_files(index);
+    // A name needs no instance when the files may hold it...
+    assert!(plan(&f, "hass:Porch").unwrap().no_live.as_deref().is_some_and(|w| w.contains("hass.url")));
+    // ...but #live does, and #static takes only names from the files.
+    assert!(plan(&f, "hass:Porch#live").err().unwrap().to_string().contains("hass.url"));
+    assert!(plan(&f, "hass://ha:8123?entity_id=camera.p&token=t#static").is_err());
+    let none = HassFactory::new(Pool::new(Settings::default()));
+    assert!(plan(&none, "hass:Porch#static").err().unwrap().to_string().contains("hass.config"));
 }
