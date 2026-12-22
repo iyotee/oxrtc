@@ -323,6 +323,24 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
   has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
   probe deadline for a codec it already knows.
+  The switch is made invisible in both directions (F24A3, D169). The slate's frames are dated from its origin (the
+  instant `gap_begin` ran: `received = origin + pts`, not the moment the generator was polled), so every track of a
+  slate shares one origin and a sound and its picture start together; the channel keeps where each slate track got to
+  (`Tail`: its latest time and the step between its last two frames) and at the cutover hands the timelines
+  `Timelines::finish_after(end)`, `end` being the latest of those times plus one step (40 ms at least). The first
+  anchor the source makes is moved to `end` when the wall clock would put it sooner, by at most 250 ms
+  (`MAX_FINISH`: a slate of 4 pictures a second or more is finished whole, Motion JPEG at 1 a second is cut short),
+  and the anchors of every other track move by the same amount, so a sound that arrived before the picture it goes
+  with keeps its offset; one delay, used once, forgotten by the next restart. A source of another shape than the
+  slate tells its consumers once (the track list itself: an RTSP reader goes on when kinds, codecs and rates are the
+  same and ends otherwise, a WebRTC session `set_tracks`, MSE and MP4 write a new init segment, HLS and DASH a
+  discontinuity) and the log says it once per change (`stream garden: tracks changed from the slate (h264 -> h265)`,
+  `SlotGap::shape_change`: the same change at the next outage is not repeated); a source that returns with fewer
+  kinds ends the sound as any new track list does. The slate's group is the channel's cached group while it runs, a
+  consumer joining then starts at its keyframe at once, one joining after the cutover gets the live keyframe and none
+  of the slate (the list change clears the group), and a consumer that falls behind loses slate frames as it loses
+  live ones and resumes at the next slate keyframe. A source that returns and fails again within the cutover wait
+  (`min_slate`) has its held frames dropped (`reset_beside_gap`) and the slate goes on.
   The file's section is `crates/api/src/config/always.rs` (F24P1; the value parsers are in `always_keys.rs`):
   `AlwaysSection` (the section's keys as defaults, one `AlwaysEntry` per `streams` selector, an entry's keys over
   them, `tracks`/`file`/`image` replaced as one unit), `AlwaysSection::load` (reads each named file once, size
