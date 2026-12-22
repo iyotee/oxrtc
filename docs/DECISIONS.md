@@ -10846,6 +10846,77 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D182 - Any authenticated client publishes into a stream by its name over RTSP: the ingest judges it, the stream is taken at `RECORD`, a publisher is never asked a reader's credential (F13P2, 2026-12-22)
+
+F13P2: the RTSP side of D80's registry. Measured with FFmpeg 8.0.1 publishing H.264 (and AAC, MP3) over RTSP/TCP on
+loopback into go2rtc 1.9.15 (`rtsp.username`/`password` set, stream `cam:` declared), MediaMTX 1.21.3
+(`authInternalUsers`: one user may publish, `any` may read, `paths: all_others`) and oxrtc (`rtsp.publish: any`, a
+publish credential); each row is one FFmpeg run:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| no credential | published (exit 0): its credential is asked of peers off loopback only | `401`, FFmpeg stops | `401`, FFmpeg stops |
+| wrong password | published (exit 0), the same reason | `401`, FFmpeg stops | `401` after 250 ms, the connection closes |
+| right credential, H.264 | published | published | published |
+| H.264 + AAC | published | published | published |
+| H.264 + MP3 (a codec nobody carries into the stream) | published (exit 0) | published (exit 0) | **before: `404` at the `SETUP` of the MP3 track and FFmpeg stopped**; now the track is set up and its data dropped, the H.264 is published |
+| a name no stream has | the connection is closed (`Broken pipe`) | the path is made | under `streams`: `404`; under `any`: the stream is made and goes with its publisher |
+| a name with a slash (`a/b`) | closed | made | `400` (D80's name rule; MediaMTX's grammar belongs to the regex-paths lane) |
+| `?timeout=N` on the `ANNOUNCE` | read timeout of N seconds (`internal/rtsp/rtsp.go:244`, default 15 s for a publisher, `pkg/rtsp/conn.go:123`) | `readTimeout` of the file (10 s) | N seconds, held between 1 and 600; unset: `rtsp.session_timeout_seconds` (60 s) |
+
+**Decision.**
+
+1. *The ingest judges, the connection obeys.* `ANNOUNCE` on `rtsp://host/<stream>` goes through
+   `Ingest::check` (policy, authorizer, name, resolver); a request under `_publish/` is the token registry's, as before,
+   and where `rtsp.publish` is `off` (the default) no ingest exists and a name is a `403` that challenges nothing: a
+   closed server does not say what would open it (D28).
+2. *The stream is taken at `RECORD`, not at `ANNOUNCE`.* MediaMTX takes the path at `ANNOUNCE`; a client that announces
+   and never records (a scanner, a crashed encoder) then ends the previous publisher's stream. Here `ANNOUNCE` only
+   checks and parses; `SETUP` sets tracks up; `RECORD` claims (`Ingest::claim`) and publishes the tracks, so the
+   previous publisher is replaced when its successor can actually send, and an announce with no `RECORD` dies at
+   `setup_play_timeout` (5 s) having cost nobody anything. The price: a conflict with `override_publisher: false` shows
+   at `RECORD` (`400`), not at `ANNOUNCE`; FFmpeg ends either way.
+3. *A publisher's credential is its own.* `rtsp.publish_username`/`publish_password`, else `rtsp.username`/`password`
+   (one credential for a small installation); judged by the ingest's `StaticAuthorizer`, which keeps the secret for the
+   Digest check (`Authorizer::secret`). A wrong credential costs 250 ms and closes the connection (D24); no credential
+   is a `401` with Digest and Basic on one connection, as for readers. A peer on loopback needs no credential when
+   `rtsp.local_auth: false` **or when the file gives no credential at all**: the machine's own processes publish into
+   an open server and nobody else does (a non-loopback peer is `403` until a credential exists). That second rule is
+   go2rtc's loopback behaviour without its hole: go2rtc lets any peer on the port publish into a declared stream when it
+   has no credential, and every loopback peer even when it has one (measured above).
+4. *A publisher is never asked a reader's credential, and a reader's never publishes.* `OPTIONS`, the one request a
+   client sends before saying what it is, takes either credential; `ANNOUNCE` takes the publisher's alone; `SETUP`,
+   `RECORD`, `TEARDOWN` and the keepalives on a connection that an `ANNOUNCE` authenticated ask nothing more;
+   `DESCRIBE` there still asks a reader's. Tested with two different credentials (a reader's in a publisher's
+   `ANNOUNCE`: `401`; a publisher's in a `DESCRIBE`: `401`).
+5. *Every media is answered.* An announce lists what the server cannot carry (VP9, MP3, a data track); FFmpeg and
+   GStreamer set up every media they announced and stop on the first `404`. The media nobody carries is set up (its
+   channels assigned) and its data dropped; the carried ones are published. Only an announce with nothing carried is a
+   `415`, whose body names what was refused (`unsupported: video vp9, audio mpa`).
+6. *Refusals as statuses:* policy off, forbidden: `403` (and close); no credential: `401`; bad name or an existing
+   publisher with `override_publisher: false`: `400`; no such stream under `streams`: `404`; a bound reached (publishers,
+   per address, streams, sources): `503`; not `application/sdp`: `415`.
+7. *Keys* (all `Restart`): `rtsp.publish` (`off`, `streams`, `any`; default `off`), `rtsp.publish_username` and
+   `rtsp.publish_password` (both or neither), `rtsp.max_publishers` (64), `rtsp.max_publishers_per_ip` (16),
+   `rtsp.override_publisher` (true); they build the one `Ingest` of the process (`apps/oxrtc/src/ingest.rs`), which the
+   RTMP, WHIP and SRT servers take when they come.
+8. *A replaced publisher's connection ends* (`closed_owned()` of the lease, watched beside its socket); its readers go on
+   with the newcomer (D80). A silent publisher ends at the session timeout, or the one it asked for.
+
+**Why the same or better.** Same: any path under `any` (MediaMTX), a declared stream under `streams` (go2rtc),
+`overridePublisher`, `?timeout=`, MP3 and the like accepted in an announce. Better: the credential is asked of loopback
+too (go2rtc's is not), a closed server answers the same to everyone, a publisher is never asked what it was not given,
+bounds on publishers and per address, a previous publisher never lost to an announce that does not record, readers carried
+over a replacement.
+
+Proof (real path, `apps/oxrtc/tests/publish_ffmpeg.rs`): FFmpeg publishes H.264 + AAC with the Digest credential in the
+URL; FFmpeg reads it over RTSP (`h264,aac`), over `GET /api/stream.mp4`, and a str0m viewer plays it over WHEP from its
+first keyframe; the same with H.265 + Opus (the viewer gets H.264, D57); a wrong or missing credential, the reader's
+credential and the API's: `401`; policy off: `403`; an unknown name under `streams`: `404`; a second FFmpeg takes the
+name and the first ends. With a raw client (`crates/rtsp-server/tests/publish_named.rs`, 14 cases): Digest and Basic,
+the 250 ms, the two credentials kept apart, the override both ways, the announce that never records, `?timeout=`, the
+mixed announce, the bounds, the kick.
+
 ## D184 - Names of Home Assistant's files: the key order, ambiguity refused, and the address followed as a child source (N-HASS HASIMP2, 2026-12-22)
 
 **Context.** `hass:<name>` (PARITY row 66). go2rtc 1.9.15 (`internal/hass/hass.go`, `RedirectFunc` and its import) fills a map once at start,
@@ -11004,6 +11075,59 @@ Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
 
 
+## D194 - The table of path entries: one immutable table, MediaMTX's selection order, a change classified by what it touches (N-PATHS-REGEX PC2, 2026-12-22)
+
+`crates/core/src/paths/{conf,table,diff,capture,family}.rs`: `PathPartial` (what one entry says, every field optional),
+`PathDefaults` (what every entry starts from), `PathConf` (the merge, checked), `PathTable` (the entries, immutable),
+`PathTables` (the holder that swaps one for the next), `PathTable::diff` (the `ReloadPlan` between two tables).
+
+**MediaMTX 1.21.3** (M1, M2, M6, M10, measured on the reference binary; `tests/data/find_golden.tsv` holds 194 of its answers): an
+exact name first; else every regular-expression key sorted by its text in byte order, the first that matches anywhere in the
+name; `all`, `all_others` and `~^.*$` last, one of the three allowed; a name that fits nothing is refused. The load refuses a
+pattern with a static source that is not `sourceOnDemand`, `alwaysAvailable` or `runOnInit` on a pattern, in words the tests
+copy. A reload closes the path and every reader on it for any change but a few `record*`, `forward` and `rpiCamera*` fields
+(`maxReaders: 5 -> 6` killed a live reader). Its table is a Go map the path manager reads under its own goroutine. **go2rtc 1.9.15**
+has no table: `streams:` is the whole of it, and no stream has a setting of its own.
+
+**oxrtc.**
+
+- **One table, never edited.** A change builds a new `PathTable` and `PathTables::swap` puts it in force; a reader holds the `Arc`
+  it took until it finishes, and the lock is held for the swap alone. There is no state to lock across an `await` and none to get
+  half-edited: a table that fails to build is never in force (a bad file changes nothing, F22).
+- **Selection is MediaMTX's, with one added rule.** Exact, then the patterns in the byte order of their text, then the alias. A name
+  that is not a `ClientPathName` (a space, `:`, a character outside `0-9 a-z A-Z _ - / .`) is looked up as an exact name and never
+  reaches a pattern: an operator's `a b` stays reachable (go2rtc's freedom, D136) and a client cannot make a pattern capture
+  what the file system or a source URL would read differently. The golden agrees with MediaMTX on every one of its 194
+  answers, two gateways (eleven entries; the same plus `all_others`).
+- **The merge is MediaMTX's `newPath`**: the entry wins field by field and a list replaces the list (`sources` of the entry
+  replace `sources` of the defaults), an explicit `maxReaders: 0` wins over a default of 4. `source` and `sources` together are
+  refused with MediaMTX's words; `sources` is oxrtc's list of up to eight, tried by what the reader can take. `sourceOnDemand`
+  has three values (yes, no, unset) because `paths:` and `streams:` entries do not share a default (plan 3.1).
+- **Refusals in MediaMTX's words** where the rule is the same (`a path with a regular expression (or path 'all_others') and a
+  static source must have 'sourceOnDemand' set to true`, the two others, `all_others, all and '~^.*$' are aliases`, `source
+  redirect must be filled`, `'sourceRedirect' is useless when source is not 'redirect'`), none holding a source, a value or a
+  name beyond the first 80 bytes of the key.
+- **Better than MediaMTX on the capture hole (D138's second half).** MediaMTX accepts `rtsp://$G1:554/x`: a client picks the machine the
+  server connects to. Here a placeholder in the scheme or the authority of a source is refused when the table is built
+  (`CaptureInHost`); `allowCaptureInHost: yes` lifts it for one entry and then `captureHosts` (names, addresses, `10.1.0.0/16`)
+  must name the machines, and a loopback, link-local, unspecified or multicast address is never one, whatever the list says
+  (`CaptureHosts::allows`, for the hub to ask once it has the expansion). A `$G7` for a key with three groups (that
+  MediaMTX leaves in the URL as written) is refused too; `$G12` for a key with two is group 1 and a `2`, as MediaMTX replaces it.
+- **Hot update beats MediaMTX (plan 3.6, DF).** `diff` classifies each key `Unchanged`, `HotUpdate`, `Recreate`, `Added` or
+  `Removed`. Only what the stream's source is made from recreates it: the source templates (the one a publisher or a redirect target
+  does not count: read at each request), `useAbsoluteTimestamp`, `sourceFingerprint`, the capture rules, and the keys of a source
+  or publisher family. `maxReaders`, the on-demand delays, `overridePublisher`, `fallback`, `maxDynamic`, record, forward,
+  always available, hooks and the legacy credentials are applied in place with no reader touched. `ReloadPlan::needs_rematch` is true
+  only when a key was added or removed (a new pattern can take a name an old one served). The classification is a function of two
+  tables and O(entries) (1024 entries diffed in the test inside two seconds in a debug build).
+- **Bounds, each hit by a test**: 1024 entries, a key of 256 bytes (a pattern of 1024), eight sources, 32 capture hosts, 256 keys and
+  4096 values in an entry's family slots, a delay of at most 366 days. Debug prints a source, a fingerprint and a redirect
+  target as `<redacted>` and `Template` shows its size: a credential in a `rtsp://user:pass@` source reaches no error and no log
+  (the fuzz target `path_table` checks it on every generated table).
+
+**Not here.** The hub's use of the table (a dynamic stream made from an entry, its removal when idle, the cap per address) is PC3; the
+settings in force on a running stream is PC4; the file's keys become a `PathPartial` in PF2 (`maxDynamic: 0` there is "the hub's cap").
+A family key's value is held, not interpreted: the owning lane types it (`FamilyValue`, `Family::recreates`).
 ## D196 - `streams:` and `paths:` in one file: how they meet, what is held from the start, and what is refused when the file is read (N-PATHS-REGEX, PF2 part 1, 2026-12-22)
 
 Measured on MediaMTX 1.21.3 (`--validate-conf`) and read in go2rtc 1.9.15 (`internal/streams`: a stream is a name and its
@@ -11104,3 +11228,23 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not done yet (next slices of WP3).** STUN through the session's own socket and the complete-offer wait, TURN relay with
 `ice=relay`, the 8-server bound, the proofs against MediaMTX's trickle and a STUN responder of the tests.
+## D198 - The authorization contract lives in `oxrtc-core`, the engine in `oxrtc-auth`; a request is let through by the first user that fits it (F20A1, F20A3, 2026-12-23)
+
+**Decision.** Every listener asks one question, `Authorizer::authorize(&AuthRequest) -> Result<Grant, Denied>`, defined in `crates/core/src/auth.rs` (`Action` with ten names, `Protocol` with seven, `Credentials`, `Grant` with its `Scope`, `Denied` with the pause and the challenge it asks the protocol for, `AllowAll`, `IpNet` and `IpNets`). The engine that decides is `crates/auth` (`oxrtc-auth`): the protocol crates depend on the contract and never on argon2, bcrypt, regex or aws-lc-rs, the API and the binary depend on the engine. `crates/core/src/authz.rs`, the older synchronous question the ingest admission asks (one publish credential, one read credential), is not touched in this step: an adapter over this trait replaces it when the listeners are wired (F20A5, F20P1), so that no listener changes behaviour in the step that introduces the contract. The two never share a name at the crate root (`oxrtc_core::auth::Authorizer` against `oxrtc_core::Authorizer`).
+
+**What MediaMTX 1.21.3 does** (measured, plan 2.1): `Manager.Authenticate(*Request)` takes one request and returns an error or nothing; the permission is `{action, path}`, the path empty, a name or `~regex` matched anywhere in the name; the user `any` is checked by nothing, a wrong password does not matter; every refusal, forbidden or wrong, is the same 401. go2rtc 1.9.15 has one user and one password for the API and one for RTSP.
+
+**What oxrtc keeps.** The six action names, `any`, the unanchored `~regex` (the dialect of `oxrtc_core::paths`, Go's, on a linear engine: no pattern can take the CPU, the fuzz target `auth_pattern` and the catastrophic corpus of `pattern_tests.rs` say so), and the single indistinguishable refusal: a wrong password, an unknown user, a missing permission and an address outside `ips` give one `Denied` with one detail, one pause (250 ms, D24) and one hashing cost.
+
+**Where it is better, and why.**
+- A grant instead of a verdict: it carries the user, the protocol, an end (`expires_at`) and a generation, answers `allows(action, path)` without asking again (a listing filters with it), and `Authorizer::is_current` turns false when its user was removed or changed, so a long session is ended by its next 5 s tick (MediaMTX keeps it until `expireAt`). `Engine::replace` keeps the generation of a user whose name and fingerprint did not change: a reload that touches Bob does not end Alice's streams.
+- `except` (a deny list: MediaMTX has no deny and a regular expression has no look-ahead), `protocols` (only through these), roles expanded when the file is read, a glob (`cam*`) beside the regular expression, `Api` implying `Streams`, `Config`, `Talk` and `Record` and nothing else (MediaMTX's `api` grants no `read`: kept).
+- A path on an action that names no stream (`{action: metrics, path: cam1}`) is refused when the file is read; MediaMTX ignores it and the operator thinks the rule restricts something.
+- A named user with neither a password nor `proxy_only` is refused; MediaMTX accepts an empty `pass`, which an empty password then matches.
+- The permission is looked at before the password, so a user who could not do the thing costs no hashing; a request that carried a password and reached no hashing (an unknown name, a user without the permission) is hashed against a dummy of the costliest kind configured, so "no such user" and "wrong password" cost the same (counted in verifier calls, not time: `an_unknown_user_costs_the_same_hashing_as_a_wrong_password`).
+- A busy hashing gate is `Unavailable` with a retry time, not a 401 that looks like a wrong password.
+- A regular expression is counted against 1024 for the whole configuration; the compile limit is the paths programme's (1 MiB, 1024 bytes of pattern), not the 256 KiB of the plan, because the dialect is the one compiled there and writing a second would be the duplicate this repository forbids; the pattern text is cut at 256 bytes.
+- Digest reaches a plain or `ha1:` user (RFC 2617 and RFC 7616 vectors pass); a hashed password cannot answer it and Digest is then not offered (MediaMTX refuses to start in that case).
+- A bearer `user:password` (what OBS can send) is read as that password; a legacy password (`api.password`, `rtsp.password`) is read as a `plain:` literal, so one that starts with `sha256:` stays a password.
+
+**Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
