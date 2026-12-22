@@ -1712,7 +1712,7 @@
         },
         "slow_request_timeout_seconds": {
           "default": 60,
-          "description": "the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads",
+          "description": "the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`)",
           "maximum": 600,
           "minimum": 5,
           "type": "integer"
@@ -1867,6 +1867,18 @@
       },
       "description": "an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one",
       "properties": {
+        "allow_devices": {
+          "default": false,
+          "description": "whether `GET /api/ffmpeg/devices` lists the machine's cameras and microphones (and an `ffmpeg:` source may open one); off by default: a list of the hardware is not for every credential holder; file only",
+          "type": "boolean"
+        },
+        "allow_files": {
+          "description": "the absolute directories and files an `ffmpeg:` source may read, and `GET /api/ffmpeg/files` lists (media files three levels down, a link only when its target is under the same root); none by default: no file input and a `403` from that route; file only",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "bin": {
           "default": "ffmpeg",
           "description": "the FFmpeg program; without it `$OXRTC_FFMPEG`, else `ffmpeg` from the `PATH`",
@@ -2230,6 +2242,13 @@
           "description": "whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404`",
           "type": "boolean"
         },
+        "hz": {
+          "default": 99,
+          "description": "the native sampler's rate in samples per second of CPU time; `spans` ignores it",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "listen": {
           "description": "empty: the routes are on the API's own listener under `/debug/pprof`",
           "type": [
@@ -2251,6 +2270,14 @@
             "string",
             "number",
             "boolean"
+          ]
+        },
+        "sampler": {
+          "default": "spans",
+          "description": "what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason)",
+          "enum": [
+            "spans",
+            "native"
           ]
         },
         "token": {

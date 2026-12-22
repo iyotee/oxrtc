@@ -194,6 +194,10 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/hooks/catalog", Need::Checks(API), ""),
     row(POST, "/api/hooks/test", Need::Checks(API), ""),
     row(POST, "/api/hooks/flush", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/devices", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/hardware", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/files", Need::Checks(API), ""),
     row(
         GET,
         "/api/v1/info",

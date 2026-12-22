@@ -87,7 +87,13 @@ pub(crate) fn apply(config: &Config, api: ApiState, cancel: &CancellationToken) 
         );
     }
     let dedicated = !section.listen.is_empty();
-    Ok(api.with_profiling(auth, section.max_seconds, dedicated, Some(Arc::new(Process)), cancel.child_token()))
+    let api = api.with_profiling(auth, section.max_seconds, dedicated, Some(Arc::new(Process)), cancel.child_token());
+    if section.sampler != oxrtc_api::config::SamplerKind::Native {
+        return Ok(api);
+    }
+    let hz = u32::try_from(section.hz).unwrap_or(oxrtc_diag::DEFAULT_HZ);
+    tracing::info!(hz, "profiling: the native CPU sampler answers /debug/pprof/profile");
+    Ok(api.with_native_sampler(hz))
 }
 
 /// Serves the profiler's routes on their own listener.

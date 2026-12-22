@@ -96,7 +96,7 @@ pub use accounts::{Holding, StreamMemory};
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use carry::Carry;
 pub use channel::ProducerSink;
-pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
+pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, MAX_CHILD_DEPTH, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use eviction::Unheard;
 pub use frame::Frame;

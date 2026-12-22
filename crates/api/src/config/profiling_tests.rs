@@ -71,3 +71,34 @@ fn an_unknown_key_is_a_warning_and_the_debug_form_hides_the_secrets() {
     let shown = format!("{:?}", config.profiling);
     assert!(!shown.contains("hunter"), "{shown}");
 }
+
+#[test]
+fn the_sampler_is_spans_unless_the_file_says_native_and_the_rate_is_bounded() {
+    let default = section("{enabled: true}");
+    assert_eq!((default.sampler, default.hz), (SamplerKind::Spans, 99));
+    let native = section("{sampler: native, hz: 250}");
+    assert_eq!((native.sampler, native.hz), (SamplerKind::Native, 250));
+    assert_eq!(section("{sampler: spans}").sampler, SamplerKind::Spans);
+    assert_eq!(section("{hz: 1000}").hz, 1000);
+    for bad in ["{hz: 1001}", "{hz: 0}", "{hz: fast}"] {
+        let error = parse(&format!("profiling: {bad}\n")).unwrap_err().to_string();
+        assert!(error.contains("profiling.hz"), "{bad}: {error}");
+    }
+    let error = parse("profiling: {sampler: perf}\n").unwrap_err().to_string();
+    assert!(error.contains("profiling.sampler") && error.contains("spans or native"), "{error}");
+}
+
+#[test]
+fn a_native_sampler_is_refused_where_the_build_cannot_sample_and_only_while_the_section_is_on() {
+    let on = section("{enabled: true, token: t, sampler: native}").auth();
+    if oxrtc_diag::native_available() {
+        assert!(on.unwrap().is_some());
+    } else {
+        let message = on.unwrap_err().to_string();
+        assert!(
+            message.contains("profiling.sampler is native") && message.contains("profiling.sampler: spans"),
+            "{message}"
+        );
+    }
+    assert_eq!(section("{sampler: native}").auth().unwrap(), None, "an off section runs nothing, so asks nothing");
+}

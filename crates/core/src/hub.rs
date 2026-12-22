@@ -259,7 +259,7 @@ impl Hub {
         {
             return Ok(existing);
         }
-        let ctx = FactoryCtx { hub: self.me.clone(), stream: name.to_owned() };
+        let ctx = FactoryCtx::new(self.me.clone(), name);
         let built = specs
             .into_iter()
             .enumerate()

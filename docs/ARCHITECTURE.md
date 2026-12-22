@@ -165,8 +165,8 @@ by namespace and key, no I/O); the binary's implementation is
 configuration file's own patch code when `api.allow_config_write` allows). No
 vendor crate uses either yet (cld2 and cld5 are the first).
 
-`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152) is the span profiler and
-the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
+`crates/diag` (`oxrtc-diag`, F21D1, D108, F21D2, D152, F21D3, D170) is the span
+profiler, the optional native sampler and the pprof encoders: a `tracing` layer, a bounded table, three renderers and the
 heap profile's encoder (`heap.rs`: owner chains and the bytes each holds, over
 the protobuf half in `proto.rs` that the span profile shares), with no socket
 and no `unsafe`. The routes that serve it are `crates/api/src/debug_routes.rs`. It depends on the core and on `tracing-subscriber`
@@ -597,6 +597,16 @@ Frames are access units; H.264/H.265 payloads are length-prefixed NAL units,
 validated on publish. Timestamps are in the track's clock rate, on the
 timeline above; `Frame::received` is when the frame entered oxrtc, kept
 through relays.
+
+### A source that is another source: `FactoryCtx::child` (contract C-CHILD, N-HASS HASIMP2)
+
+A driver whose address is computed while it runs (a Home Assistant camera whose file holds an `rtsp:` URL, a vendor camera with a rotating token) builds
+the driver of that address with `ctx.child(&spec)` and runs it with its own sink and its own cancellation token: the child's failure is the parent's
+error, and a parent that is stopped (its token, or its run dropped) stops the child with it. The child is built by the same factory as any source, so every
+check of that factory applies and a scheme with no factory (`exec:`, which the project does not have) cannot come out of a file. Bounds: three levels
+(`MAX_CHILD_DEPTH`), a spec already being built above is a cycle, a `stream:` or any other alias is refused (the hub never runs one), a hub that is
+gone is refused. Every message names `SourceSpec::redacted()`; the chain a context keeps is hashes, so `Debug` of it holds no address. A driver calls
+`child` at each run to follow an address that changed. Test: `crates/core/tests/child.rs` (nine).
 
 ## Data path and copies
 
@@ -1147,6 +1157,8 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
+| `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
+| `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
 feed and the response's slot: hyper drops it when a write to the client
@@ -2629,7 +2641,37 @@ format and a structural checker of a profile, written apart from the encoder.
 Why spans before a sampler: a sampling profiler needs signals or thread
 suspension, i.e. `unsafe`, which the workspace forbids, and Windows, the
 owner's platform, has no safe one at all; a native sampler for Linux and macOS
-behind a feature is F21D3.
+behind a feature is F21D3 (below).
+
+### The native sampler (F21D3, D170)
+
+`crates/diag/src/native.rs` is the part of the native sampler every build has:
+`start_native(hz)` and `NativeCapture::stop()`, the `SamplerError`s, and
+`table_from_stacks`, which folds sampled stacks (`Stack`: a thread's name, the
+function names outermost first, a sample count) into the same `SpanTable` the
+span profiler fills, so `pprof::encode`, `collapsed::render` and `top::render`
+serve both with no second path. A stack is recorded on every one of its
+prefixes (`SpanTable::record_stack`): an entry is inclusive of its children, and
+`rows()` takes the direct children off to give each path its own time. A native
+table keeps 16,384 paths (a span table 4,096: a stack puts one path per frame
+depth), cuts a stack at 128 frames and keeps each function name once, leaked,
+at most 32,768 of 200 bytes. The one capture slot (`capture::Slot`) is shared
+with the span capture: the two never run together, and a native capture does
+not turn the span call sites on.
+
+`native_backend.rs` is the only code that knows `pprof` (the crate, Apache-2.0,
+signal-based, Linux and macOS: `cfg(all(unix, feature = "sampler"))`,
+`[target.'cfg(unix)'.dependencies]` and an optional dependency, so a Windows
+build and a build without the feature carry none of it, checked on the built
+file by `apps/oxrtc/tests/sampler_binary.rs`). It owns the profiler on a thread
+of its own (`oxrtc-sampler`): the guard is never held across an `.await`,
+stops the timer before the names of the functions are looked up, and a capture
+dropped without a report stops without looking anything up. `profiling.sampler:
+native` is refused by `ProfilingSection::auth()` when `unavailable_reason()` says
+the build cannot sample, so `--check`, a reload and a start all say it with the
+reason; the route (`debug_routes.rs`, `run_native`) looks the names up on a
+blocking thread. `docs/PROFILING.md` says what to build and run, and what to use
+on Windows, where no safe sampler exists.
 
 ### The endpoints and the heap profile (F21D2, D152)
 
