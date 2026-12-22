@@ -2055,6 +2055,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-slate"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "oxrtc-tplink"
 version = "0.3.0"
 dependencies = [

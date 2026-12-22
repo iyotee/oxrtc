@@ -24,6 +24,7 @@ oxrtc-diag = { path = "../crates/diag", features = ["fuzzing"] }
 oxrtc-flv = { path = "../crates/flv", features = ["fuzzing"] }
 oxrtc-ffmpeg = { path = "../crates/ffmpeg", features = ["fuzzing"] }
 oxrtc-hass = { path = "../crates/hass", features = ["fuzzing"] }
+oxrtc-logsink = { path = "../crates/logsink", features = ["fuzzing"] }
 oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
@@ -36,6 +37,7 @@ oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
+oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
@@ -248,6 +250,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "log_line"
+path = "fuzz_targets/log_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "reload_plan"
 path = "fuzz_targets/reload_plan.rs"
 test = false
@@ -334,6 +343,13 @@ bench = false
 [[bin]]
 name = "ffmpeg_encoders"
 path = "fuzz_targets/ffmpeg_encoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffmpeg_drawtext"
+path = "fuzz_targets/ffmpeg_drawtext.rs"
 test = false
 doc = false
 bench = false
@@ -474,6 +490,13 @@ bench = false
 [[bin]]
 name = "audio_adpcm"
 path = "fuzz_targets/audio_adpcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slate_text"
+path = "fuzz_targets/slate_text.rs"
 test = false
 doc = false
 bench = false

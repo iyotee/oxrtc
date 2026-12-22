@@ -1,0 +1,30 @@
+[package]
+name = "oxrtc-slate"
+description = "The generators of oxrtc's always-available streams (F24): a text raster and silent sound of every codec a slate carries, with no network and no FFmpeg."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+# The G.722 encoder the wideband silence is made with; no libopus (the Opus
+# silence is a packet written by hand, see `audio.rs`).
+oxrtc-audio = { workspace = true, default-features = false }
+oxrtc-mp4.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "process", "io-util", "fs"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -25,13 +25,13 @@ use crate::{App, Launch, VERSION};
 /// The result is the process's exit code: 0 after a stop, 1 when the server
 /// cannot start, the code `POST /api/exit` gave.
 pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, started: impl Fn()) -> u8 {
-    tracing::info!(version = VERSION, platform = std::env::consts::OS, arch = std::env::consts::ARCH, "oxrtc");
     let path = config_path(layers);
     // One command at a time: a second while the first is acted on waits.
     let (commands, mut received) = tokio::sync::mpsc::channel(1);
     // The configuration the running server started from, once one has.
     let mut ran: Option<LoadedTree> = None;
     let mut announced = false;
+    let mut version_said = false;
     loop {
         // One reload task per running server: it reads this channel, and
         // `POST /api/reload` (which the app builds from the sending end)
@@ -45,10 +45,23 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
         };
         let started_from_file = match oxrtc_api::config::load_layers_tree(layers) {
             Ok(loaded) => {
+                // The file's levels and layout first, so that every line after
+                // this one (the version's included, as go2rtc's) is written in
+                // the layout the file asks for.
+                logs.apply(&loaded.config.log);
+                if !version_said {
+                    version_said = true;
+                    tracing::info!(
+                        version = VERSION,
+                        platform = std::env::consts::OS,
+                        arch = std::env::consts::ARCH,
+                        "oxrtc"
+                    );
+                }
                 for warning in &loaded.warnings {
                     tracing::warn!("config: {warning}");
                 }
-                start(loaded, logs, launch()).await
+                start(loaded, launch()).await
             }
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
@@ -61,7 +74,8 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             }
             (Err(error), Some(previous)) => {
                 tracing::error!("{error}: starting again from the configuration that ran before");
-                match start(previous, logs, launch()).await {
+                logs.apply(&previous.config.log);
+                match start(previous, launch()).await {
                     Ok(started) => started,
                     Err(error) => {
                         tracing::error!("{error}");
@@ -113,10 +127,10 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
     })
 }
 
-/// Starts the server from `config`, its log levels first; the configuration
-/// is handed back with the running server.
-async fn start(loaded: LoadedTree, logs: &LogHandle, launch: Launch) -> Result<(LoadedTree, App), String> {
-    logs.apply(&loaded.config.log);
+/// Starts the server from `config` (its log levels and layout are in force:
+/// the caller applied them); the configuration is handed back with the
+/// running server.
+async fn start(loaded: LoadedTree, launch: Launch) -> Result<(LoadedTree, App), String> {
     match App::start_with(&loaded.config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
         Ok(app) => Ok((loaded, app)),
         Err(error) => Err(error.to_string()),
