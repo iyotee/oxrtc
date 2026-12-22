@@ -213,3 +213,13 @@ fn an_unreadable_zone_with_local_time_reads_as_utc_rather_than_failing() {
     let sdt = SystemDateTime::parse(answer(&doc).as_bytes(), Limits::DEFAULT).expect("parses");
     assert_eq!(sdt.device_utc(), Some(T + 8 * 3600));
 }
+
+#[test]
+fn a_date_time_made_from_unix_seconds_reads_back_to_the_same_second() {
+    for unix in [T, 0, 951_868_799, 4_102_444_799, -1, -86_400] {
+        let d = DateTime::from_unix(unix);
+        assert_eq!(d.unix_as_utc(), Some(unix), "{d:?}");
+    }
+    let d = DateTime::from_unix(T);
+    assert_eq!((d.year, d.month, d.day, d.hour, d.minute, d.second), (2026, 12, 1, 10, 15, 30));
+}

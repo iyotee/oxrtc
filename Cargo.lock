@@ -2201,6 +2201,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-server"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-onvif",
+ "proptest",
+ "sha2 0.10.9",
+ "subtle",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
