@@ -52,6 +52,7 @@ mod packet;
 mod pes;
 mod program;
 mod psi;
+mod reads;
 mod section;
 mod sink;
 mod source;
@@ -67,6 +68,7 @@ pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Ref
 pub use mux::StreamMux;
 pub use mux_types::{Chunks, DATAGRAM, MuxCounters, MuxOptions, chunks};
 pub use program::{ProgramInfo, StreamInfo, StreamKind};
+pub use reads::reads;
 pub use source::TsSource;
 pub use source_types::{NO_SUPPORTED_CODEC, SourceCounters, SourceEvent, SourceLimits};
 pub use writer::{Writer, supported};

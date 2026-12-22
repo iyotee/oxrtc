@@ -11,6 +11,7 @@
 //! | [`files`] | Home Assistant's own `.storage` files and the camera adapters (HASIMP1): bytes in, [`files::Candidate`]s out, no network |
 //! | [`ws`] | Home Assistant's framing (`conn`) and the command multiplexer (`mux`) over `oxrtc_net::ws` |
 //! | [`api`] | Typed calls: ping, `camera/capabilities`, the camera listing, unsubscribe |
+//! | [`seam`], [`index`], [`resolve`] | The names of Home Assistant's own files (HASIMP2): the index followed as the files change, the key order, and the trait the drivers ask |
 //! | [`pool`] | One shared connection per instance, reference counted, closed 30 s after its last user |
 //! | [`driver`] | The registered `hass` scheme: its factory and its driver |
 //! | `fake` | A Home Assistant in Rust behind the `fake` feature, for the proofs; never in a server build |
@@ -27,9 +28,13 @@ pub mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod files;
+pub mod index;
 pub mod pool;
+pub mod resolve;
+pub mod seam;
 pub mod settings;
 pub mod spec;
+mod static_run;
 pub mod token;
 pub mod ws;
 

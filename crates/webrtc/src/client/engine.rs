@@ -16,6 +16,7 @@ use str0m::net::{Protocol, Receive, Transmit};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::{mpsc, watch};
 
+use super::admit::Admission;
 use super::frames::{Incoming, Publisher};
 use super::keyframe::Keyframes;
 use super::offer::{answer_config, check_sdp, host_line, offer_config, remote_lines, rtc_direction, rtc_kind};
@@ -41,6 +42,7 @@ pub(crate) struct Engine {
     is_connected: bool,
     last_seq: HashMap<Mid, u64>,
     peer: Option<SocketAddr>,
+    admission: Admission,
 }
 
 impl Engine {
@@ -53,6 +55,7 @@ impl Engine {
         shared: Arc<Shared>,
     ) -> Self {
         let publisher = Publisher::new(sink, config.timeouts.tracks_gather);
+        let admission = Admission::new(config.signalling_ip, config.candidates_any);
         Self {
             shared,
             connected,
@@ -70,6 +73,7 @@ impl Engine {
             is_connected: false,
             last_seq: HashMap::new(),
             peer: None,
+            admission,
         }
     }
 
@@ -110,6 +114,9 @@ impl Engine {
     /// The offerer's second step.
     pub(crate) fn accept_answer(&mut self, sdp: &str, now: Instant) -> Result<(), PeerError> {
         check_sdp(sdp)?;
+        let sdp = self.admission.filter_sdp(sdp);
+        self.count_refused();
+        let sdp = sdp.as_str();
         let pending = self.pending.take().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the answer: {e}")))?;
         let rtc = self.rtc.as_mut().ok_or_else(|| PeerError::Protocol("an answer without an offer".into()))?;
@@ -121,6 +128,9 @@ impl Engine {
     /// The answerer's only step.
     pub(crate) fn accept_offer(&mut self, sdp: &str, now: Instant) -> Result<String, PeerError> {
         check_sdp(sdp)?;
+        let sdp = self.admission.filter_sdp(sdp);
+        self.count_refused();
+        let sdp = sdp.as_str();
         let offer = SdpOffer::from_sdp_string(sdp).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
         let rtc = self.build(answer_config())?;
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| PeerError::Protocol(format!("the offer: {e}")))?;
@@ -128,15 +138,35 @@ impl Engine {
         Ok(answer.to_sdp_string())
     }
 
-    /// One trickle message from the peer.
+    /// One trickle message from the peer: each candidate that passes the
+    /// admission rule is given to ICE, the others are counted and dropped.
     pub(crate) fn remote_candidate(&mut self, message: &str) -> Result<(), PeerError> {
         let lines = remote_lines(message)?;
         let rtc = self.rtc.as_mut().ok_or_else(|| PeerError::Protocol("a candidate before the SDP".into()))?;
         for line in lines {
+            if let Err(why) = self.admission.admit(line) {
+                tracing::debug!(why = why.as_str(), "a trickled candidate was not taken");
+                continue;
+            }
             let candidate = Candidate::from_sdp_string(line).map_err(|e| PeerError::Protocol(format!("{e}")))?;
             rtc.add_remote_candidate(candidate);
         }
+        self.count_refused();
         Ok(())
+    }
+
+    /// The name to resolve for the admission rule, while the signalling
+    /// host's address is unknown.
+    pub(crate) fn signalling_name(&self) -> Option<&str> {
+        self.admission.signalling_unknown().then_some(()).and(self.config.signalling_name.as_deref())
+    }
+
+    pub(crate) fn set_signalling(&mut self, ip: std::net::IpAddr) {
+        self.admission.set_signalling(ip);
+    }
+
+    fn count_refused(&self) {
+        self.shared.candidates_refused.store(self.admission.refused(), Ordering::Relaxed);
     }
 
     /// A datagram from the network, at `now`.

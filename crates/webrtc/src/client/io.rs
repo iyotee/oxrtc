@@ -82,7 +82,7 @@ impl Task {
                 biased;
                 () = self.cancel.cancelled() => return PeerError::Unreachable("closed".to_owned()),
                 command = self.commands.recv() => match command {
-                    Some(command) => self.command(command),
+                    Some(command) => self.command(command).await,
                     None => return PeerError::Unreachable("the session was dropped".to_owned()),
                 },
                 Some(()) = self.requests.next() => {
@@ -114,7 +114,13 @@ impl Task {
 
     /// One command; a refused one is the caller's to hear about, not the
     /// session's end.
-    fn command(&mut self, command: Command) -> Result<(), PeerError> {
+    async fn command(&mut self, command: Command) -> Result<(), PeerError> {
+        if matches!(command, Command::AcceptOffer { .. } | Command::AcceptAnswer { .. })
+            && let Some(name) = self.engine.signalling_name().map(str::to_owned)
+            && let Some(ip) = crate::client::admit::resolve(&name).await
+        {
+            self.engine.set_signalling(ip);
+        }
         let now = Instant::now();
         match command {
             Command::Offer { media, reply } => {

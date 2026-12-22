@@ -246,7 +246,7 @@ took the answer with it.
   "producers": [{
     "url": "rtsp://***@192.168.1.100:554/live/ch00_0",
     "medias": ["video, recvonly, H265", "audio, recvonly, PCMA/16000"],
-    "receivers": [{"codec": {"codec_name": "pcma", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
+    "receivers": [{"codec": {"codec_name": "pcm_alaw", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
   }],
   "consumers": [{
     "format_name": "preload",
@@ -483,8 +483,16 @@ is the one `POST /api/webrtc?dst=` gives today).
   recurring blackouts where it used to see a lag growing to 10 s, and so can a decoder that needs over 2 s to consume the cached group of pictures a new reader is given first (not measured, D18's review). Any other value, or two different ones, is
   refused with `400`. The reader's `User-Agent` is listed as the consumer's
   `user_agent`.
-- `ANNOUNCE`/`RECORD` (publication) for transcoders only, on one-time path
-  tokens; never open to arbitrary clients.
+- `ANNOUNCE`/`RECORD` (publication): on one-time path tokens for the transcoders (loopback only), and,
+  where `rtsp.publish` is `streams` or `any` (D182), by any client that gives the publish credential, on
+  `rtsp://host/<stream>`, over TCP. `Content-Type: application/sdp` is required (`415` otherwise, as go2rtc);
+  a media the server cannot carry (VP9, MP3, a data track) is set up and its data dropped, the others are
+  published, and an announce with nothing carried is a `415` whose body names what was refused; the stream is
+  taken at `RECORD` (MediaMTX takes its path at `ANNOUNCE`), so an announce that never records costs the
+  previous publisher nothing; `?timeout=N` (1 to 600 s) is go2rtc's read timeout. Statuses: `401` (Digest and
+  Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
+  may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
+  `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
@@ -496,6 +504,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   | Wrong credential | `401`, then the connection closes | `401` after 250 ms, then the connection closes; one warning per 10 s with a count, never the credential |
   | None given | `401`, the connection stays open for the retry | the same |
   | Publication (`ANNOUNCE` on `_publish/<token>`) | asked like the rest | not asked: the 128-bit token is its credential, and it is taken from loopback only |
+  | Publication by name (`ANNOUNCE` on `/<stream>`, D182) | asked of non-loopback peers only, so any publisher on loopback publishes with no credential or a wrong one (measured) | the publisher's own credential (`rtsp.publish_username`, else `rtsp.username`), asked of loopback too unless `rtsp.local_auth: false` or no credential is configured; never a reader's |
 
   A Digest nonce belongs to the connection that was given it: an answer made
   for another one (a player reusing its last connection's) is a `401` with
@@ -1731,6 +1740,17 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 | `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
 | `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |
 
+## One file, both sections: `streams:` with `paths:` (N-PATHS-REGEX PF2, D196)
+
+A go2rtc file runs as written, and so does a MediaMTX path section (`paths:` and `pathDefaults:`, copied from a
+`mediamtx.yml`); a file may hold both. A literal `paths:` entry that gives a source is a stream; a name in both
+sections is one stream (sources from `streams:`, settings from `paths:`) and giving it sources twice is refused. A
+`paths:` source is pulled and held from the start as MediaMTX does (`sourceOnDemand: no`, its default), a `streams:`
+source waits for a reader as go2rtc's does, and a `sourceOnDemand` the file writes decides for both. Where oxrtc
+refuses what MediaMTX accepts: a source template naming a group its pattern lacks (`~^cam(\d+)$` with `$G2`, or a plain
+name with `$G1`), measured accepted by 1.21.3 and refused when the file is read. Patterns and `all_others` are read and
+checked and do not serve a name yet.
+
 ## Runtime paths: `GET /api/paths` against MediaMTX's `/v3/paths` (N-PATHS-REGEX PA1, D148)
 
 MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` recorded from the binary
@@ -2174,3 +2194,23 @@ and two of them match the same object). Result: no unexplained difference. Route
 | a kind's routes (`/v3/rtsp/sessions`, `/v3/rtsp/conns`, `/v3/rtmp/conns`, `/v3/srt/conns`, `/v3/webrtc/sessions`, `/v3/hls/muxers`, `/v3/hls/sessions`, `/v3/moq/sessions` and their aliases) exist when the server runs | `404` today: a kind is bound when a source of it exists (F21O1's record, F21C2) | listed: `/v3/rtsp/conns/list` and `/sessions/list` are `200` on MediaMTX in the run, `404` here |
 | `POST .../kick/:id`, `/v3/config/*`, `/v3/recordings/*`, `/v3/auth/jwks/refresh`, `/v3/config/internal-users` | not bound (F21C2, F21G4, PA2 to PA4, F19, F20) | listed, each with its lane |
 | `MediaMTX`'s own answer for an M-JPEG track has `codecProps: null`, which its `openapi.yaml` does not allow | the same `null` (golden of PA1) | the reference's defect, kept: a client written against the binary reads `null` |
+
+## Stream configuration objects against MediaMTX's `/v3/config/paths` and go2rtc's `/api/streams` (F21G3, D189)
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3, 2026-12-22 (the table of D189 has the answers). oxrtc keeps go2rtc's `/api/streams` as it is (D48) and
+adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same objects in MediaMTX's own 92-key notation) is F21G4's, built on the same
+`Turn`.
+
+| MediaMTX 1.21.3 | oxrtc | Note |
+|---|---|---|
+| `POST /v3/config/paths/add/{name}` (`400 path already exists`) | `PUT` with `If-None-Match: *` (`412` when it exists) | a plain `PUT` replaces, as go2rtc's does |
+| `POST .../replace/{name}` | `PUT` | `201` when the stream is new, else `200` |
+| `PATCH .../patch/{name}` (a merge over the stored object, `404 path not found`) | `PATCH` (RFC 7386, `404 stream not found`) | `null` removes a key; a body that is not a merge patch's media type is `415` |
+| `DELETE .../delete/{name}` (`404`) | `DELETE` (`404`) | the stream's consumers end, as `DELETE /api/streams` |
+| `GET .../list?page=&itemsPerPage=` (`pageCount`, `itemCount`, `items`) | `GET .../streams?page=&per_page=` (`page_count`, `item_count`, `items`) | snake_case like every v1 route; `per_page` up to 1,000 and refused above, never cut |
+| a path's 92 keys | `sources` and the registered options (`preload`) | the keys a stream does not have yet join through `options::OPTIONS` |
+| no validator, no `If-Match`, no history | `ETag`, `If-Match`, `If-None-Match`, `/history`, `/rollback`, `/validate`, `?dry_run=true` | what neither reference has |
+| an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
+
+Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.

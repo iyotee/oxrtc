@@ -17,6 +17,9 @@ on for the cameras it names:
                             file needs a camera with AAC, Opus or no sound
       after_ms, connect_ms  oxrtc's timings (always_available.after_ms / connect_ms), unset: its defaults
       hold: false           oxrtc keeps the source connected with no reader (always_available.hold), as MediaMTX always does
+      camera: up            `never`: the camera is never started (AA02, AA03: a dead camera, away streams): its server
+                            answers nothing for the stream, no publisher runs, no frame code is read; faults are
+                            refused with it (the camera is already away for the whole run)
 
 A scenario with the key reads its viewers' pictures as `camera`, `slate` or `other` (framecode.classify) and its outages
 as always_metrics.py says. The `file` and `tracks` keys exclude each other, as MediaMTX's `alwaysAvailableFile` and
@@ -26,7 +29,9 @@ as always_metrics.py says. The `file` and `tracks` keys exclude each other, as M
 from __future__ import annotations
 
 KEYS = frozenset({"always"})
-SUB_KEYS = frozenset({"cameras", "sub", "tracks", "file", "after_ms", "connect_ms", "hold"})
+SUB_KEYS = frozenset({"cameras", "sub", "tracks", "file", "after_ms", "connect_ms", "hold", "camera"})
+#: The values of `camera`: it runs (faults cut it) or it never starts.
+CAMERAS = ("up", "never")
 #: The values of `file`: the slate clips the harness can make.
 FILES = ("grey",)
 #: The mid-grey of the slate every contender is asked for: eight-bit full range, read back as luma 118-136 once the
@@ -61,7 +66,13 @@ def normalize(data: dict) -> dict | None:
         "after_ms": raw.get("after_ms"),
         "connect_ms": raw.get("connect_ms"),
         "hold": bool(raw.get("hold", False)),
+        "camera": raw.get("camera", "up"),
     }
+
+
+def never_started(data: dict) -> bool:
+    """True when the scenario's camera is never started (`always.camera: never`)."""
+    return (data.get("always") or {}).get("camera", "up") == "never"
 
 
 def wanted(data: dict) -> bool:
@@ -78,9 +89,28 @@ def tracks_of(profile) -> list[dict]:
     return out
 
 
-def tracks(always: dict, profile) -> list[dict]:
-    """The tracks MediaMTX is told: the profile's own (`tracks: profile`) or the scenario's list."""
-    return tracks_of(profile) if always["tracks"] == "profile" else [dict(t) for t in always["tracks"]]
+def tracks(always: dict, profile, order: list[str] | None = None) -> list[dict]:
+    """The tracks MediaMTX is told: the profile's own (`tracks: profile`) or the scenario's list, in `order`."""
+    listed = tracks_of(profile) if always["tracks"] == "profile" else [dict(t) for t in always["tracks"]]
+    return in_order(listed, order)
+
+
+def in_order(listed: list[dict], order: list[str] | None) -> list[dict]:
+    """`listed` (MediaMTX tracks) in the order of the camera's own media sections, `order` (`video` and `audio`, as
+    ffprobe reads them from the camera's DESCRIBE answer). MediaMTX compares the tracks of a source with the declared
+    ones POSITION BY POSITION: measured on 1.21.3 (F24B2), a camera that lists its sound first is refused with `wants
+    to publish [G711 H264], but stream expects [H264 G711]`, for ever. go2rtc as the bench's camera server lists the
+    two in an order that changes from run to run, so the harness reads it and tells MediaMTX the same. None or a
+    different count: the list as given."""
+    kinds = ["video" if t["codec"] in VIDEO.values() else "audio" for t in listed]
+    if not order or sorted(order) != sorted(kinds):
+        return listed
+    pool = list(zip(kinds, listed))
+    out = []
+    for want in order:
+        i = next(i for i, (k, _) in enumerate(pool) if k == want)
+        out.append(pool.pop(i)[1])
+    return out
 
 
 def cameras(always: dict, count: int, camera_list) -> list[int]:
@@ -123,6 +153,10 @@ def validate(data: dict, count: int, camera_list, profiles: list, layout: str, e
         value = always[key]
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_MS):
             raise error(f"always.{key} is a whole number of milliseconds from 0 to {MAX_MS}")
+    if always["camera"] not in CAMERAS:
+        raise error(f"always.camera is one of {list(CAMERAS)}")
+    if always["camera"] == "never" and data.get("faults"):
+        raise error("always.camera `never` has no faults: the camera is away for the whole run")
     if always["file"] not in (False, *FILES):
         raise error(f"always.file is false or one of {list(FILES)}")
     explicit = always["tracks"] != "profile"
@@ -143,16 +177,19 @@ def validate(data: dict, count: int, camera_list, profiles: list, layout: str, e
             raise error(f"always.file needs a camera with sound in {sorted(FILE_AUDIO)}: MediaMTX refuses G.711 in a file")
 
 
-def facts(always: dict, profile) -> dict:
-    """What a run says of its always-available set-up (the tracks MediaMTX was told, the slate's source)."""
+def facts(always: dict, profile, told: list[dict] | None = None, order: list[str] | None = None) -> dict:
+    """What a run says of its always-available set-up (the tracks MediaMTX was told, the slate's source); `told` the
+    tracks it was given (in the camera's order), `order` that order."""
     return {
         "cameras": always["cameras"],
         "sub": always["sub"],
         "slate_source": always["file"] or "default",
-        "mediamtx_tracks": None if always["file"] else tracks(always, profile),
+        "mediamtx_tracks": None if always["file"] else (told if told is not None else tracks(always, profile)),
+        "camera_order": order,
         "after_ms": always["after_ms"],
         "connect_ms": always["connect_ms"],
         "hold": always["hold"],
+        "camera": always["camera"],
         # oxrtc's background is always the grey (servers/oxrtc.py): its text defaults are otherwise kept.
         "oxrtc_background": GREY,
     }

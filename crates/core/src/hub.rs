@@ -139,7 +139,17 @@ impl Hub {
         self.gap.set(stream, config)
     }
 
-    /// The slate configuration of `stream`, when it has one.
+    /// Gives every stream no [`Self::set_gap`] named the configuration
+    /// `resolver` returns for its name (the application's `*` and pattern
+    /// selectors), or none (`None` takes it away). It is asked when a slot
+    /// looks, so a stream made after the start (through the API, a reload) is
+    /// covered too; an explicit [`Self::set_gap`] wins, and the answer is
+    /// bound-checked like one.
+    pub fn set_gap_resolver(&self, resolver: Option<crate::gap::GapResolver>) {
+        self.gap.set_resolver(resolver);
+    }
+
+    /// The slate configuration of `stream`, when it has one (set, or resolved).
     pub fn gap_config(&self, stream: &str) -> Option<Arc<crate::gap::GapConfig>> {
         self.gap.config(stream)
     }
@@ -171,8 +181,9 @@ impl Hub {
         self.me.clone()
     }
 
-    /// Changes each time a stream is made.
-    pub(crate) fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
+    /// Changes each time a stream is made: what a task that must do
+    /// something for every new stream (the slate's `hold`) waits on.
+    pub fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
         self.appeared.subscribe()
     }
 
@@ -320,6 +331,38 @@ impl Hub {
         drop(streams);
         tracing::info!(stream = name, stopped, "stream's sources replaced in place; its consumers go on");
         Ok(existing)
+    }
+
+    /// Whether [`Self::upsert`] would take `sources` for `name` as far as it
+    /// can be known without changing anything: the name, the number of
+    /// sources, each one's parse and driver, and a loop through aliases. The
+    /// one refusal left to the call itself is the stream limit (and a race
+    /// with another call). Nothing is started, held or replaced - the
+    /// configuration API's dry run and validation read it (F21G3).
+    pub fn check<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<(), HubError> {
+        validate_name(name)?;
+        if sources.is_empty() {
+            return Err(HubError::NoSources);
+        }
+        if sources.len() > self.limits.get().max_sources_per_stream {
+            return Err(HubError::TooManySources);
+        }
+        let ctx = FactoryCtx::new(self.me.clone(), name);
+        let mut aliases = Vec::new();
+        let mut origin = Vec::new();
+        for (index, raw) in sources.iter().enumerate() {
+            let spec = SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error })?;
+            let driver = self.drivers.build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
+            if let Some(alias) = driver.alias() {
+                aliases.push(Source::Alias { spec, alias: alias.clone() });
+                origin.push(index);
+            }
+        }
+        if let Some((at, path)) = cycle(&self.read(), name, &aliases) {
+            let index = origin.get(at).copied().unwrap_or(at);
+            return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
+        }
+        Ok(())
     }
 
     /// Stops every source `name`'s stream runs now and lets the hub start

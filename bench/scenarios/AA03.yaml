@@ -1,14 +1,24 @@
 id: AA03
-title: What a slate costs - 25 away streams, with a viewer and a reader each, then held with nobody reading
+title: What a slate costs - 25 away streams, a viewer and a reader on each
 measures: [always-available, cpu, memory]
-status: not-implemented
-reason: >
-  needs oxrtc's always_available section with `hold` and `max_active` (F24 core A4, P1) and 25 cameras that never
-  started, which F24B2 adds with the scenario.
+status: ready
 notes: >
-  Twenty-five streams whose camera is away. First 3 minutes with one WebRTC viewer (a browser each) and one RTSP
-  reader each; then 3 minutes with `hold` and no reader at all (oxrtc: nothing runs but the held sources, no
-  generator; MediaMTX: twenty-five generators, running whether anyone reads or not). Measured: the server tree's CPU,
-  RSS, handles and threads, per stream and per delivered picture (the scoreboard's rows). MediaMTX's default slate is
-  1920x1080 at 30 fps with silent sound; oxrtc's is the camera's own shape at 10 fps: the CPU per delivered picture
-  says what a lower rate costs and saves.
+  Twenty-five streams whose camera never started, for 3 minutes, with one WebRTC viewer (a browser page each) and one
+  RTSP reader each. Measured: the server tree's CPU, RSS, handles and threads, per stream, and its CPU per picture
+  delivered (a viewer's presented pictures plus a reader's packets: always_metrics.cost), the scoreboard's rows.
+  The other half of the plan's AA03, the same streams held with nobody reading, is AA03H.
+  MediaMTX's default slate is 1920x1080 at 30 fps with silent sound; oxrtc's is the camera's own shape at 10 fps (a
+  camera that never answered has no known shape: its default): the CPU per delivered picture says what a lower rate
+  costs and saves. go2rtc has no slate: its viewers and readers are shown nothing and its row is the cost of refusing
+  fifty readers. The viewers do not read the frame code (`decode_first: 0`: twenty-five browsers reading pixels would
+  load the machine for nothing: a slate has no code), so a picture is counted, not classified; the time to a first
+  picture is recorded and not ranked (twenty-five arrive at once in one page). A viewer shown nothing is the figure here (`no_picture`), not a failed run.
+duration_s: 180
+cameras:
+  count: 25
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+always: {cameras: all, camera: never}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 0, reconnect: false}
+rtsp:
+  - {cameras: all, per_camera: 1}

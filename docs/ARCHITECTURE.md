@@ -102,9 +102,47 @@ is read, with the bounds on a hash's work), `hashing.rs` (the lines
 checked against) and `verify.rs` (`Verifier`: constant-time checks for the
 cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
 `min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
-harness of the `auth_credential` target. The users, permissions, patterns, the
-`auth:` section and the `Authorizer` that A3 builds on them come after; D139
-holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+harness of the `auth_credential` target. D139 holds the forms a `pass:` takes
+and what MediaMTX 1.21.3 does with each.
+
+### Authentication: how a listener plugs in (F20A1, F20A3, D198)
+
+The contract is `oxrtc_core::auth` (`crates/core/src/auth.rs`, `auth/request.rs`,
+`auth/grant.rs`, `auth/ipnet.rs`): no I/O, no protocol, no new dependency. A
+listener reads what its protocol carries into an `AuthRequest` (the action, the
+stream name, the protocol, the client's address, the `Credentials` it sent:
+none, a user and password, a token, a Digest response, or the name a trusted
+proxy asserted) and calls `Authorizer::authorize`. It never compares a
+credential itself. The answer is a `Grant` (the user, an end, what it may do:
+`allows(action, path)` without asking again, `expired()` to select on, a
+generation) or a `Denied`:
+
+| `Denied` | what the listener does |
+|---|---|
+| `ask_credentials` | no credential was sent and one could pass: sends its challenge (`Authorizer::challenge(protocol)` says Basic, Digest, Bearer) and counts nothing |
+| `kind: Credentials` | a credential was refused, whatever the reason: waits `pause` (250 ms), answers 401 (RTSP 401, RTMP and SRT rejected) |
+| `kind: Banned` | the address failed too often: answers at once, 429 with `Retry-After` on HTTP, the connection closed elsewhere, no pause |
+| `kind: Unavailable` | a backend, a key set or the hashing gate could not answer: 503 with `Retry-After` |
+| `kind: Expired` | a token, a link or a grant is past its end |
+
+A long session (HLS, WHEP, a WebSocket, an RTSP read) ends at `Grant.expires_at`
+and asks `Authorizer::is_current(grant)` every 5 s. `oxrtc_core::authz`, the
+synchronous publish-or-read question of the ingest admission, still exists
+beside it and is replaced by an adapter over this trait when the listeners are
+wired (F20A5, F20P1).
+
+`crates/auth` implements the contract for the internal method: `pattern.rs`
+(`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
+regular expressions in all), `permission.rs` (`{action, path, except,
+protocols}`, `Rules` as a grant's scope), `user.rs` (`UserSpec` as the file
+wrote it, roles expanded, `User` built; `any`, `proxy_only`), `engine.rs`
+(`Engine`: the first user that fits the address, a permission and a proof lets
+the request through; a dummy hashing for an unknown user; `replace` keeps
+unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
+and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
+`rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
+`api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
+keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
@@ -225,7 +263,12 @@ one table between oxrtc's codecs and str0m's: payload chooser, offer reader, ans
 `crates/ffmpeg/src/native/table.rs` (the native sound transcode). Each crate exports `carries(Codec) -> oxrtc_core::Carry`
 (`crates/core/src/carry.rs`) built from a carried table and an unsupported table with a reason; one test per crate runs
 `assert_every_codec_listed` over `Codec::ALL`, so a codec added to the vocabulary fails every crate that has not listed it,
-by name. `docs/CODECS.md` (CDC3) is held to those functions.
+by name. `docs/CODECS.md` (CDC3, D190) is held to those functions by `apps/oxrtc/tests/docs_codecs.rs`: the same trait of answers
+per column, plus three more that the matrix needed (`oxrtc_mpegts::reads` for what `TsSource` turns into tracks,
+`oxrtc_rtsp_server::accepts_publish` and `oxrtc_webrtc::peer_accepts` for what a publisher or a peer may send), and
+`crates/api/src/outputs.rs` (`serves(Output, Codec)`), where the lists `stream.mp4`, MSE, HLS and `stream.ts` ask a stream for
+are kept once (they were written in the route and ended up different). `crates/api/src/ffname.rs` is the name `/api/streams`
+gives a track (`codec_name`: FFmpeg's, as go2rtc's JSON writes it).
 
 `crates/slate` (`oxrtc-slate`, F24 G1, D135) is a helper crate for always-available streams, on the
 core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` (the slate's text, `%name %since
@@ -289,7 +332,7 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
 
 - **Gap filler** (`gap.rs`, F24A1): the contract of a slate for a stream whose source is away, and nothing
   else - no I/O, no codec knowledge beyond `TrackInfo`. `GapMaker` (`supports(codec)`, `open(&GapRequest)`)
-  is what the application hands the hub, once, with `Hub::set_gap_maker` (as `set_h264_transcode`: the
+  is what the application hands the hub, once, with `Hub::set_gap_maker` (`apps/oxrtc/src/gap.rs`, F24P2: the H.264 slate and the silences as one run; `Hub::set_gap_resolver` is the section's answer for a stream nobody `set_gap`-ed, and `keep_holds` reads the `hold` streams as `preload:` does) (as `set_h264_transcode`: the
   core knows no encoder); it opens a `GapRun` (`tracks`, `poll(elapsed, out)`, `next_due`, `update`) that
   produces `GapFrame`s in each track's own clock. `GapConfig` is one stream's `always_available` section
   (defaults: 500 ms after, 2000 ms connect, 1000 ms minimum slate, 1280x720, `#202020` on `#e0e0e0`, 64
@@ -1171,6 +1214,10 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `control_v1/page.rs`, `rate.rs` | `Page`: `page` from 0 and `per_page` 1 to 1,000, refused by parameter name and never by value (fuzz target `control_query`); `Kicks`: 30 a second per address, 4,096 addresses |
 | `v3/mod.rs`, `paths.rs`, `forward.rs`, `uuid.rs` | MediaMTX's control API, runtime side, under `/v3` (F21C3, D177), merged by `routes.rs` when `api.v3` is on: `GET /v3/info`, `/v3/paths/list`, `/v3/paths/get/{*name}`, `/v3/paths/forward-dests/list\|get` (and the deprecated `/v3/paths/forward/...`), `/v3/paths/static-sources/get/{*name}`. The path item and the page are `paths_routes::one` and `page`, the ones behind `GET /api/paths`: one implementation, two mounts. `uuid::parse` is Go's `uuid.Parse` (its five forms, its refusals), the reader of every `:id` the session kinds will bind. The kinds (`/v3/rtsp/sessions`, `/v3/rtmp/conns`, `/v3/hls/muxers` ...) wait for F21O1's record: a kind that does not run is `404`, as on MediaMTX. Fuzz target `v3_path`; `scripts/v3_diff.py` replays 33 routes against MediaMTX 1.21.3 |
 | `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
+| `config_v1/mod.rs` | `/api/v1/config/*` (F21G3, D189): the router merged in `routes.rs`, `Shared` (the keyed hash of the ETags, the history, the one lock a check and its change share), `ConfigError` (MediaMTX's error shape, or the `412` that also names the current tag), `Meta` (who, `?persist`, `?dry_run`, `If-Match`, `If-None-Match`), the body and media-type checks |
+| `config_v1/model.rs`, `options.rs` | a stream's configuration object (`sources` as they run, redacted only in a view; strict keys) and its keyed-hash ETag; `StreamOption` and the `OPTIONS` slice, the one place a lane adds a per-stream setting (the regex path, always-available, recording, forwarding, hooks): today `preload`, held by the preload registry |
+| `config_v1/write.rs` | `Turn`: the lock, the preconditions, `validate` (everything `Hub::check` and each option know before anything is touched), `apply` (the sources first, the one step that can still be refused, then the options), `persist` (the file's writer of `PUT /api/streams`), the history entry, the answer with its `ETag`; every writing route and the rollback go through it |
+| `config_v1/streams.rs`, `history.rs`, `rollback.rs`, `validate.rs`, `merge.rs` | the routes of the object (list, read with `304`, `PUT`, `PATCH`, `DELETE`), the last 32 changes in memory (the stored form for a rollback, a redacted listing), `POST /rollback?to=n`, `POST /validate` (a stream object, or a file's text held to what `POST /api/config` would accept), and the bounded RFC 7386 merge patch (16 levels, 4,096 keys and items) |
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
@@ -1400,7 +1447,7 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 `paths_keys.rs` is the table of keys: one line per key of MediaMTX 1.21.3's
 `Path` struct (family, value kind, default, deprecation), plus oxrtc's four;
 the parser, the closest-key suggestion, the defaults and the documentation test
-(`apps/oxrtc/tests/docs_paths.rs`) all read it. `paths_value.rs` reads a value
+(`apps/oxrtc/tests/docs_paths.rs`) all read it. `apps/oxrtc/src/paths.rs` (PF2, D196) is where `streams:` and `paths:` meet: `plan(config)` gives the streams to create, the names to hold from the start and the notes of what is read and not served yet; `App::start`, `check::check_config` (so `--validate-conf` and a reload candidate) and `add_streams` all use it, and it builds every source template with a sample name. `paths_value.rs` reads a value
 of each kind as MediaMTX does (the YAML 1.1 words `yes/no/on/off`, Go durations
 with a day unit, sizes, the `forward:` and `alwaysAvailableTracks:` lists, the
 word `<redacted>` refused). `paths.rs` is `PathsSection {defaults, entries}`,
@@ -1969,6 +2016,8 @@ handle).
 | File | What it holds |
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
+| `admit.rs` | which candidates of the peer are dialled (D188): the class of each against the signalling host's, port 0, unspecified, multicast, names and the cloud metadata address refused, 64 a session, the SDP filtered before str0m reads it |
+| `hosts_tests.rs` | tests of the local side: the loopback rule, `pull_ips`, `pull_interfaces`, `pull_networks` (the socket's family), `pull_udp_ports` and its exhausted-range refusal (D188) |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
 | `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
@@ -2000,13 +2049,13 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
 | `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
 
-## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
+## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
 alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
 the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
-pure part, with no network and no protocol; the table, the hub's resolution and the file that fills them are PC2 to PC6
-and PF1 to PF5.
+pure part, with no network and no protocol; PC2 adds the table of entries and what a new table asks of the streams; the hub's
+resolution (PC3) and the settings in force on a stream (PC4) are the next steps, and the file that fills the table is PF2.
 
 | File | What it holds |
 |---|---|
@@ -2014,7 +2063,12 @@ and PF1 to PF5.
 | `pattern.rs` | `PathPattern` (`parse("~^cam(\d+)$")`, `captures`, `is_match`, `groups`; bounds 1024 bytes, 32 groups, 1 MiB compiled, 250 nesting), `PathKey` (`Exact`, `Pattern`, `AllOthers` for `all`, `all_others` and `~^.*$`; `order`: patterns by byte order of their text, the alias last) |
 | `golang.rs` | Go's `regexp` dialect on the `regex` crate: the rewrite of the pattern text (ASCII `\d \w \s \b`, `\Q..\E`, stray braces, named groups as plain groups, class corner cases) and the refusals (flags `u x R`, `\u`, lone `\1`, repeat counts over 1000 or multiplying over 1000, `a**`) |
 | `template.rs` | `Template::parse` and `expand`, `PathContext{name, captures, query}`; `highest_group`, `placeholder_in_authority`; 4096 bytes in and out, `$MTX_QUERY` 1024 bytes, percent-encoded and only after a `?` |
-| `fuzzing.rs` | the harnesses of the targets `path_pattern` and `path_template` |
+| `conf.rs` | `PathPartial` (what an entry says: every field optional; `over` merges), `PathDefaults`, `PathConf` (`new(defaults, partial)`: MediaMTX's `newPath`, checked: `SourceKind` `Publisher` / `Sources(Vec<Template>)` / `Redirect`, `on_demand` yes/no/unset, delays, `max_readers`, `override_publisher`, `fallback`, `use_absolute_timestamp`, `source_fingerprint`, `allow_capture_in_host`, `capture_hosts`, `max_dynamic`, and the family slots); `ConfError`; 8 sources, 256 keys and 4096 values of slots, a delay of at most 366 days |
+| `family.rs` | `Secret` (`Debug` shows `<redacted>`), `Family`, `FamilyValue` (a typed value that prints only its size), `Slot`; `Family::recreates` is the part of the classification a family owns |
+| `capture.rs` | `CaptureHosts`: the machines a source made from a client's name may connect to (names, addresses, networks; never loopback, link-local, unspecified or multicast) |
+| `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
+| `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
+| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template` and `path_table` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
 touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to
@@ -2022,7 +2076,9 @@ touch names**: the recorder (F19) and every protocol that publishes keep the pla
 boundary, because the hub now accepts `a b` and `x:y`. A lane that needs a `~regex` matcher (F19's `record.streams`,
 F20's permission paths) uses `PathPattern`, not a second engine; `crates/record/src/select.rs` still has its own
 compile step and moves onto it when F19 next touches it. `crates/core/tests/data/pattern_corpus.tsv` and
-`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`).
+`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`); `find_golden.tsv` is 194 answers of two
+real MediaMTX gateways to "which entry serves this name" (`scripts/paths_find_golden.py`: a publisher's ANNOUNCE, SETUP and RECORD per name,
+`confName` read back from `/v3/paths/get`), asserted by `crates/core/tests/find_golden.rs`.
 
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 
@@ -2238,7 +2294,9 @@ a `Candidate` (D124). The later steps of N-HASS add the index, the resolver, the
 | `ws::mux` | One task owns the socket: 64 commands in flight, 16 subscriptions, an answer within `command_timeout_ms`, a ping after 30 s of quiet and the connection ended when its pong is 10 s late, a message over `max_message_mib` ends it; a caller that gave up frees its slot |
 | `api` | `HassApi`: `ping`, `camera/capabilities` (an unknown or switched-off camera is `NotFound`), the camera listing by `subscribe_entities` with a `camera` domain include, read once and unsubscribed, `get_states` as the fallback |
 | `pool` | `Pool`/`Lease`: one connection per instance (address, certificate check, token source), reference counted, closed 30 s after the last lease, a dead one replaced by the next; `max_connections` instances; the ban-safe policy (a token refused three times for an address is not sent again until it changes) |
-| `driver` | `HassFactory` (the `hass` scheme, no I/O at build) and `HassDriver` (lease, resolve, capabilities; ends `Unsupported` until the stream modes land) |
+| `seam`, `index`, `resolve` | `StaticSources` (a name in, `Resolution` out: `Found` with its redacted `SourceSpec`, `NotFound` with near names, `Ambiguous`, `NeedsLive`, `Unsupported`, `Unavailable`); `HassIndex` (the last good reading of the three files behind a swap, a stat of them before any reading, one task per index every `hass.refresh_s` that ends with it, a missing or half-written file keeps the reading and warns once; `hass.entities` first); the key tables of `resolve::Table` (five rungs, exact then folded, 16384 keys) and `carried`/`with_options` (the options of a `hass:` source carried to the address) (HASIMP2, D184) |
+| `static_run` | The decision of a run (files, live API or refusal) and the address run as a child source through `FactoryCtx::child` at each connection, its `detail` shown as the source's |
+| `driver` | `HassFactory` (the `hass` scheme, no I/O at build; `with_files` puts Home Assistant's files behind it) and `HassDriver` (the files first, then lease, resolve, capabilities; the live path ends `Unsupported` until the stream modes land) |
 | `fake` (feature `fake`) | The stand-in Home Assistant: a real WebSocket server with the ban, delays, silences, cuts, an oversize answer and a starting-up 503, a TLS certificate, the Supervisor's `/core/websocket` path and a close with code 1001; never in a server build |
 
 The API crate holds the file's text (`config/hass.rs`, sixteen keys with ranges); `apps/oxrtc/src/hass.rs` reads the token file (first check), the Supervisor's token from `SUPERVISOR_TOKEN` and the CA
@@ -2648,6 +2706,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  A client that publishes by name (F13P2, D182) takes `recorder_named.rs`:
+  `ANNOUNCE` is judged by the core's `Ingest` (`RtspServerConfig::ingest`, built
+  by `apps/oxrtc/src/ingest.rs` from `rtsp.publish*`), `auth_publish.rs` is the
+  gate's publisher side (whose credential a request needs: `Scope`; the Digest
+  or Basic check against `Authorizer::secret`), the stream is claimed at
+  `RECORD` and its lease's end is watched beside the socket
+  (`PublishLease::closed_owned`); the medias the server does not carry are
+  tracks with no depacketizer (`recorder.rs` `Track`): set up, never read.
   `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
   sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
   `table.rs` tells a session by the address of its connection and its
