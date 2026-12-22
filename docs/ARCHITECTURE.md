@@ -102,9 +102,47 @@ is read, with the bounds on a hash's work), `hashing.rs` (the lines
 checked against) and `verify.rs` (`Verifier`: constant-time checks for the
 cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
 `min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
-harness of the `auth_credential` target. The users, permissions, patterns, the
-`auth:` section and the `Authorizer` that A3 builds on them come after; D139
-holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+harness of the `auth_credential` target. D139 holds the forms a `pass:` takes
+and what MediaMTX 1.21.3 does with each.
+
+### Authentication: how a listener plugs in (F20A1, F20A3, D198)
+
+The contract is `oxrtc_core::auth` (`crates/core/src/auth.rs`, `auth/request.rs`,
+`auth/grant.rs`, `auth/ipnet.rs`): no I/O, no protocol, no new dependency. A
+listener reads what its protocol carries into an `AuthRequest` (the action, the
+stream name, the protocol, the client's address, the `Credentials` it sent:
+none, a user and password, a token, a Digest response, or the name a trusted
+proxy asserted) and calls `Authorizer::authorize`. It never compares a
+credential itself. The answer is a `Grant` (the user, an end, what it may do:
+`allows(action, path)` without asking again, `expired()` to select on, a
+generation) or a `Denied`:
+
+| `Denied` | what the listener does |
+|---|---|
+| `ask_credentials` | no credential was sent and one could pass: sends its challenge (`Authorizer::challenge(protocol)` says Basic, Digest, Bearer) and counts nothing |
+| `kind: Credentials` | a credential was refused, whatever the reason: waits `pause` (250 ms), answers 401 (RTSP 401, RTMP and SRT rejected) |
+| `kind: Banned` | the address failed too often: answers at once, 429 with `Retry-After` on HTTP, the connection closed elsewhere, no pause |
+| `kind: Unavailable` | a backend, a key set or the hashing gate could not answer: 503 with `Retry-After` |
+| `kind: Expired` | a token, a link or a grant is past its end |
+
+A long session (HLS, WHEP, a WebSocket, an RTSP read) ends at `Grant.expires_at`
+and asks `Authorizer::is_current(grant)` every 5 s. `oxrtc_core::authz`, the
+synchronous publish-or-read question of the ingest admission, still exists
+beside it and is replaced by an adapter over this trait when the listeners are
+wired (F20A5, F20P1).
+
+`crates/auth` implements the contract for the internal method: `pattern.rs`
+(`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
+regular expressions in all), `permission.rs` (`{action, path, except,
+protocols}`, `Rules` as a grant's scope), `user.rs` (`UserSpec` as the file
+wrote it, roles expanded, `User` built; `any`, `proxy_only`), `engine.rs`
+(`Engine`: the first user that fits the address, a permission and a proof lets
+the request through; a dummy hashing for an unknown user; `replace` keeps
+unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
+and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
+`rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
+`api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
+keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
