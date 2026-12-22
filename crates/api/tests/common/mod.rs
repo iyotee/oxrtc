@@ -487,6 +487,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
     ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.ts?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
     ("GET", "/api/stream.aac?src=x"),
