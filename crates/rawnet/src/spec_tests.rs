@@ -39,8 +39,8 @@ fn the_query_names_the_sender_and_the_interface() {
     let plan = plan("rtp://239.1.2.3:5004?source=10.0.0.5&interface=all#video=h264").unwrap();
     assert_eq!(plan.source, Some("10.0.0.5".parse().unwrap()));
     assert_eq!(plan.interface, Interface::All);
-    let sdp = format!(
-        "v=0\r\nc=IN IP4 232.1.2.3/16\r\na=source-filter: incl IN IP4 232.1.2.3 10.9.8.7\r\nm=video 5004 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\n"
+    let sdp = String::from(
+        "v=0\r\nc=IN IP4 232.1.2.3/16\r\na=source-filter: incl IN IP4 232.1.2.3 10.9.8.7\r\nm=video 5004 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\n",
     );
     let ssm = plan_from(&format!("rtp://232.1.2.3:5004#sdp={}", encoded(&sdp)));
     assert_eq!(ssm.source, Some("10.9.8.7".parse().unwrap()), "the SDP's source filter is the default");
