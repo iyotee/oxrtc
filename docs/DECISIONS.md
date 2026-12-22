@@ -10265,3 +10265,30 @@ read, a second input, a graph that opens a connection) is refused with the token
 The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
+
+## D169 - The switch between the slate and the source is invisible in both directions (F24 A3, 2026-12-22)
+
+**Decision.** (1) A slate's frames are dated from the slate's origin (`origin + pts`, capped at now), not from the moment the generator was polled, so every
+track of the slate shares one origin: the silence and the picture start together and a sound-and-picture slate keeps its lip sync (W1b) through a
+cutover. (2) The slate's last picture is let to run its course: the channel remembers where each slate track got to and the step between its last two
+frames, and at the cutover the timelines are told the source starts no earlier than the latest of those ends (`Timelines::finish_after`; at least one
+40 ms step). The first anchor the source makes is moved there when the wall clock would put it sooner, by at most 250 ms (`MAX_FINISH`), and the anchors of
+every other track by the same amount, so the offsets between the source's own tracks (a sound that arrived 200 ms before its keyframe) survive; the delay
+is used once and the next restart forgets it. A slate of 4 pictures a second or more is finished whole; a slower one (Motion JPEG at 1 a second) is
+cut short, so the source's first picture is never put off by more than a quarter of a second. (3) A source whose shape is not the slate's tells its
+consumers once, by the track list itself, which each egress already handles (RTSP readers go on when kinds, codecs and rates are the same, WebRTC
+`set_tracks`, MSE and MP4 a new init segment, HLS and DASH a discontinuity), and the log says it once per distinct change (`stream <name>: tracks changed
+from the slate (h264 -> h265)`): the same change at the next outage is not repeated. (4) The rest was A1's and is now proven: the slate's group is cached
+for a consumer that joins during a slate, one that joins after the cutover gets the live keyframe and none of the slate, a slow consumer loses slate frames
+like live ones and resumes at the next slate keyframe, a return that fails again within the minimum drops what was held and the slate goes on.
+
+**What the references do** (the plan's section 2 measurements; not measured again here, the real path being F24P2's). MediaMTX writes its offline sample
+and waits the last sample's duration before the live stream takes over: a measured gap of 0.04 s at the switch. go2rtc has no slate and no switch: its
+viewer keeps the last picture (frozen) until the source returns or the watchdog restarts it.
+
+**Why this is the same or better.** The live frame is dated after the slate's last picture as MediaMTX's is, at a bound of 250 ms where MediaMTX's wait is one
+sample; the channel does it with timestamps and no delay of delivery, so a source that returns at once is not held back (the frames are delivered at once
+with times after the slate's end), and the audio and picture of a source keep one offset to each other, which a per-track wait would lose. The shape change
+is logged once, where MediaMTX logs a reconnect each time. Sizes (`h264 1280x720`) are not in the log line: the SPS reader is `oxrtc-mp4`'s and the core
+does not depend on it; a size `CodecParams` carries (VP8, VP9) is shown. Proof: `channel_gap_cutover_tests.rs`, `channel_gap_model_tests.rs` (10,000
+sequences, fails when the keyframe rule is removed), `tests/gap_cutover.rs`, `timeline_tests.rs`.
