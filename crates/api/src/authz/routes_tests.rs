@@ -159,3 +159,24 @@ fn a_route_with_no_row_is_unclassified() {
     assert_eq!(resolved("PUT", "/api/login"), None);
     assert_eq!(resolved("POST", "/log.html"), None);
 }
+
+#[test]
+fn mediamtx_v3_routes_are_the_api_action_and_a_wildcard_takes_slashes() {
+    let api = vec![need(Action::Api, Protocol::Http, Subject::None)];
+    for uri in [
+        "/v3/info",
+        "/v3/paths/list?page=1",
+        "/v3/paths/get/cam",
+        "/v3/paths/get/live/cam",
+        "/v3/paths/get//cam",
+        "/v3/paths/get/",
+        "/v3/paths/static-sources/get/a/b/c",
+        "/v3/paths/forward-dests/get?path=cam&id=x",
+    ] {
+        assert_eq!(checks("GET", uri), api, "{uri}");
+    }
+    assert!(resolved("POST", "/v3/paths/get/cam").is_none(), "only GET is bound");
+    assert!(resolved("GET", "/v3/paths/get").is_none(), "the wildcard needs a name");
+    assert!(matches("/v3/paths/get/{*name}", "/v3/paths/get/x"));
+    assert!(!matches("/v3/paths/get/{*name}", "/v3/paths/get"));
+}
