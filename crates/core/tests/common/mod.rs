@@ -13,6 +13,8 @@ use oxrtc_core::{
     SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError, TrackInfo,
 };
 
+pub mod gap;
+
 pub const KEY: &[u8] = &[0, 0, 0, 2, 0x65, 0x88];
 pub const DELTA: &[u8] = &[0, 0, 0, 2, 0x41, 0x9a];
 
@@ -204,6 +206,7 @@ impl SourceDriver for FakeDriver {
                     (MediaKind::Video, true) => Bytes::from_static(KEY),
                     (MediaKind::Video, false) => Bytes::from_static(DELTA),
                     (MediaKind::Audio, _) => Bytes::from_static(&[0xd5; 160]),
+                    (MediaKind::Data, _) => Bytes::from_static(&[0; 16]),
                 };
                 sink.publish(Frame::new(*track, pts as i64 * 3600, *key, data))
                     .map_err(|e| SourceError::Refused(e.to_string()))?;

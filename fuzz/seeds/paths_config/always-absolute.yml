@@ -1,0 +1,6 @@
+paths:
+  a:
+    alwaysAvailable: yes
+    useAbsoluteTimestamp: yes
+    alwaysAvailableTracks:
+      - codec: H264

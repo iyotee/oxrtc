@@ -168,6 +168,7 @@ pub fn tracks_from_bytes(data: &[u8]) -> Vec<TrackInfo> {
             Some(match codec.kind() {
                 MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
                 MediaKind::Audio => TrackInfo::audio(codec, clock, u16::from(channels % 9)),
+                MediaKind::Data => TrackInfo { clock_rate: clock, ..TrackInfo::data(codec) },
             })
         })
         .collect()
@@ -335,12 +336,31 @@ pub fn packetize_roundtrip(codec: Codec, bodies: &[Vec<u8>]) -> Result<(), Strin
         }
         // Its own harness, `jpeg_frame`: a frame is a whole file there.
         Codec::Jpeg => return Ok(()),
+        // Named by F30 CDC1, with no payloader yet: each joins this round trip when its payloader lands.
+        Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => return Ok(()),
     };
     let track = match codec.kind() {
         MediaKind::Video => TrackInfo::video(codec),
         MediaKind::Audio => {
             TrackInfo::audio(codec, spec.clock_rate.get(), spec.channels.map_or(1, std::num::NonZeroU16::get))
         }
+        MediaKind::Data => TrackInfo::data(codec),
     };
     let (sent, data) = match codec {
         Codec::H264 | Codec::H265 => {
@@ -451,6 +471,10 @@ pub use jpeg_harness::jpeg_frame;
 #[path = "fuzzing_auth.rs"]
 mod auth_harness;
 pub use auth_harness::authorization;
+
+#[path = "fuzzing_udp.rs"]
+mod udp_harness;
+pub use udp_harness::udp_datagram;
 
 #[path = "fuzzing_transport.rs"]
 mod transport_harness;

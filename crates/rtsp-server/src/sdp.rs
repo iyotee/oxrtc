@@ -1,22 +1,21 @@
 //! Session descriptions, with `sdp-types`: written for `DESCRIBE`, read from
 //! `ANNOUNCE`.
 
-use std::fmt::Write as _;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use oxrtc_core::{Codec, CodecParams, MediaKind, TrackInfo};
+use oxrtc_core::{Codec, CodecParams, G726Packing, MediaKind, TrackInfo};
 use sdp_types::{AddrType, Attribute, Connection, Media, NetType, Origin, Session, Time};
 
-use crate::packetize::payload_type;
+use crate::packetize::{family, payload_type};
 use oxrtc_depacketize::DepacketizerSpec;
 
 /// Whether a track of this codec can be published into this server (`ANNOUNCE`):
-/// the server sends Motion JPEG to its readers, and nothing publishes it.
+/// the server sends Motion JPEG to its readers, and nothing publishes it; a codec
+/// no family of `packetize/` serves is refused (a 415 at `ANNOUNCE`) until the
+/// step that carries it adds its family.
 pub(crate) fn publishable(codec: Codec) -> bool {
-    !matches!(codec, Codec::Jpeg)
+    family(codec).is_some_and(|family| family.publishable)
 }
 
 /// The control attribute of track `index`, and what `SETUP` URLs end with.
@@ -26,13 +25,6 @@ pub(crate) fn control(index: usize) -> String {
 
 fn attribute(name: &str, value: impl Into<String>) -> Attribute {
     Attribute { attribute: name.to_owned(), value: Some(value.into()) }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        let _ = write!(s, "{b:02X}");
-        s
-    })
 }
 
 fn rtpmap(track: &TrackInfo) -> String {
@@ -47,37 +39,41 @@ fn rtpmap(track: &TrackInfo) -> String {
         Codec::Pcma | Codec::Pcmu => format!("{}/{rate}/{ch}", track.codec.as_str().to_ascii_uppercase()),
         Codec::L16 => format!("L16/{rate}/{ch}"),
         Codec::Aac => format!("mpeg4-generic/{rate}/{ch}"),
+        // The names of F30 CDC1's codecs, as RFC 3551, 4175-era and the later payload formats spell them.
+        Codec::Vp8 => format!("VP8/{rate}"),
+        Codec::Vp9 => format!("VP9/{rate}"),
+        Codec::Av1 => format!("AV1/{rate}"),
+        Codec::Mpeg4Video => format!("MP4V-ES/{rate}"),
+        Codec::Mpeg12Video => format!("MPV/{rate}"),
+        Codec::G722 => format!("G722/{rate}"),
+        Codec::G726 => match track.params {
+            CodecParams::G726 { bits, packing: G726Packing::Aal2 } => {
+                format!("AAL2-G726-{}/{rate}", u32::from(bits) * 8)
+            }
+            CodecParams::G726 { bits, packing: G726Packing::Rfc3551 } => format!("G726-{}/{rate}", u32::from(bits) * 8),
+            _ => format!("G726-32/{rate}"),
+        },
+        Codec::MpegAudio => format!("MPA/{rate}"),
+        Codec::Ac3 => format!("AC3/{rate}/{ch}"),
+        Codec::Eac3 => format!("EAC3/{rate}/{ch}"),
+        Codec::Flac => format!("FLAC/{rate}/{ch}"),
+        Codec::L8 => format!("L8/{rate}/{ch}"),
+        Codec::L24 => format!("L24/{rate}/{ch}"),
+        Codec::Klv => format!("smpte336m/{rate}"),
+        Codec::PassVideo | Codec::PassData => match &track.params {
+            CodecParams::Pass { encoding, .. } => format!("{encoding}/{rate}"),
+            _ => format!("{}/{rate}", track.codec.as_str()),
+        },
+        Codec::PassAudio => match &track.params {
+            CodecParams::Pass { encoding, .. } => format!("{encoding}/{rate}/{ch}"),
+            _ => format!("{}/{rate}/{ch}", track.codec.as_str()),
+        },
     }
 }
 
+/// The `a=fmtp` value of a track: its family's, if the codec has one.
 fn fmtp(track: &TrackInfo) -> Option<String> {
-    match (track.codec, &track.params) {
-        (Codec::H264, CodecParams::H264 { sps, pps }) => {
-            let mut f =
-                format!("packetization-mode=1;sprop-parameter-sets={},{}", STANDARD.encode(sps), STANDARD.encode(pps));
-            if let Some(profile) = sps.get(1..4) {
-                let _ = write!(f, ";profile-level-id={}", hex(profile));
-            }
-            Some(f)
-        }
-        (Codec::H264, _) => Some("packetization-mode=1".to_owned()),
-        (Codec::H265, CodecParams::H265 { vps, sps, pps }) => Some(format!(
-            "sprop-vps={};sprop-sps={};sprop-pps={}",
-            STANDARD.encode(vps),
-            STANDARD.encode(sps),
-            STANDARD.encode(pps)
-        )),
-        (Codec::Aac, params) => {
-            let mut f = "streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3"
-                .to_owned();
-            if let CodecParams::Aac { config } = params {
-                let _ = write!(f, ";config={}", hex(config));
-            }
-            Some(f)
-        }
-        (Codec::Opus, _) if track.channels == 2 => Some("sprop-stereo=1".to_owned()),
-        _ => None,
-    }
+    family(track.codec).and_then(|family| (family.fmtp)(track))
 }
 
 /// The `a=framerate` value of a video track whose pictures are dated every
@@ -258,6 +254,8 @@ fn announced(media: &Media) -> Option<Announced> {
     let info = match kind {
         MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
         MediaKind::Audio => TrackInfo::audio(codec, clock, channels.map_or(1, NonZeroU16::get)),
+        // Nothing publishes a data track yet (`publishable` refuses them above).
+        MediaKind::Data => return None,
     };
     let control = media.attributes.iter().find(|a| a.attribute == "control").and_then(|a| a.value.clone());
     let spec = DepacketizerSpec { media: media.media.clone(), encoding, clock_rate, channels, fmtp: prefixed("fmtp") };

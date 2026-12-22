@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
-use oxrtc_core::{BoxFuture, Start, Stream};
+use oxrtc_core::{BoxFuture, ConsumerTag, Start, Stream};
 use thiserror::Error;
 
 use crate::config::IceServer;
@@ -105,6 +105,39 @@ pub trait Snapshotter: Send + Sync + 'static {
     -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
 }
 
+/// Produces a stream's picture as raw video (`GET /api/stream.y4m`).
+pub trait RawVideo: Send + Sync + 'static {
+    /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read
+    /// through `tag`'s subscription; resolves once the file's first bytes
+    /// are there, and ends with the chunks (dropping them ends the process).
+    fn y4m(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        tag: ConsumerTag,
+    ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>>;
+}
+
+/// The chunks of a raw file as they are made.
+pub trait RawChunks: Send {
+    /// The next chunk; `None` once the file has ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<Bytes>>;
+}
+
+/// Why no raw video was produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RawVideoError {
+    /// The stream has no picture to give (`500`).
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// As many raw readers as the server allows are running (`503`).
+    #[error("too many raw readers")]
+    Busy,
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
 /// Why no picture was produced.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SnapshotError {
@@ -114,4 +147,32 @@ pub enum SnapshotError {
     /// Anything else (`500`).
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+/// The hooks engine, as the API asks it (F23 HKB1): its statistics, its ring
+/// of deliveries, its catalogue of events, a synthetic delivery and a flush.
+/// The binary implements it over the engine of `oxrtc-hooks`; the API depends
+/// on neither it nor HTTP clients. Nothing it returns holds a secret (an
+/// endpoint's URL is redacted to its host), and the API checks that again.
+pub trait HooksBackend: Send + Sync + 'static {
+    /// Every endpoint and the totals.
+    fn status(&self) -> crate::hooks_model::HooksStatus;
+    /// The ring's deliveries, newest first, of one endpoint or of all, at most
+    /// `limit` of them (the API bounds it).
+    fn deliveries(
+        &self,
+        endpoint: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::hooks_model::DeliveryView>, crate::hooks_model::HooksError>;
+    /// Every kind of event the engine knows.
+    fn catalog(&self) -> Vec<crate::hooks_model::CatalogEntry>;
+    /// Makes one synthetic event (`data.test: true`), sends it to the one
+    /// endpoint and answers how it ended.
+    fn test(
+        &self,
+        request: crate::hooks_model::TestRequest,
+    ) -> BoxFuture<'static, Result<crate::hooks_model::TestOutcome, crate::hooks_model::HooksError>>;
+    /// Drops the events waiting for one endpoint or for all, counting them.
+    fn flush(&self, endpoint: Option<&str>)
+    -> Result<crate::hooks_model::FlushOutcome, crate::hooks_model::HooksError>;
 }

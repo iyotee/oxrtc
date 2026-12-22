@@ -1,0 +1,14 @@
+{
+  "id": "val-duration-bare-number-refused",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M3"
+  ],
+  "note": "A bare number is not a duration.",
+  "file": "paths:\n  a: {sourceOnDemandCloseAfter: 10}\n",
+  "validate": {
+    "accepted": false,
+    "message": "json: cannot unmarshal number into Go value of type string"
+  }
+}

@@ -1,0 +1,4 @@
+{"level":"info","version":"1.9.15","platform":"windows/amd64","revision":"7c05066","time":1797266868096,"message":"go2rtc"}
+{"level":"debug","version":"go1.27.3","vcs.time":"2026-10-25T12:22:07Z","time":1797266868096,"message":"build"}
+{"level":"info","addr":"127.0.0.1:0","time":1797266868099,"message":"[rtsp] listen"}
+{"level":"info","addr":"127.0.0.1:0","time":1797266868099,"message":"[api] listen"}

@@ -1,7 +1,8 @@
 //! The command line, as go2rtc's (`-c`/`--config` given any number of times,
 //! `-d`/`--daemon`, `-v`/`--version`, Go's flag package also taking `-` or
 //! `--` and `=` in place of the space) and MediaMTX's `--validate-conf`
-//! (here `--check`, D63); and `service`, which installs, starts, stops,
+//! (also spelled `--check`, D63, F22LD3: the sources follow, as `-c` gives
+//! them); `--print-config`, which shows the configuration that runs; and `service`, which installs, starts, stops,
 //! removes and runs oxrtc as a Windows service (`cli_service.rs`, D64).
 
 use std::ffi::OsStr;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use oxrtc_api::config::{Layer, MAX_LAYERS};
 
+pub use crate::cli_auth::{Algorithm, AuthCommand, HashArgs};
 pub use crate::cli_service::{Account, SERVICE_NAME, ServiceCommand};
 
 /// The help text, printed by `--help` and with every usage error.
@@ -21,8 +23,20 @@ pub const USAGE: &str = "usage of oxrtc:
                  /usr/etc or /etc/oxrtc, else go2rtc.yaml in the working directory
   -d, --daemon   Run in background (not on Windows)
   -v, --version  Print version and exit
-      --check    Check a configuration file and exit: 0 when it is valid, 1 when it is not
+      --validate-conf [SOURCE...]
+                 Read the configuration as a start would (sources as -c, or the default
+                 ones) without binding anything and exit: 0 when it is valid, 1 when it
+                 is not (--check is the same)
+      --print-config [SOURCE...]
+                 Print the configuration that would run, secrets hidden, each value
+                 followed by the source it came from, and exit
+      --strict   An unknown key or a ${NAME} that is not set is an error (app.strict)
+      --schema   Print the JSON Schema of the configuration file (draft-07) and exit
   -h, --help     Print this text and exit
+
+  auth hash [--algo argon2id|bcrypt|sha256|ha1|ha1-sha256] [--user <name>] [--m <KiB> --t <n> --p <n>] [--cost <n>]
+                 Print the pass: line to paste into auth.users for a password typed twice
+                 at the terminal (or read from standard input), never from an argument
 
   service install|uninstall|start|stop -c <file> [-name <service>]
           [-account localservice|networkservice|localsystem] [-log <file>]
@@ -65,16 +79,35 @@ pub enum Command {
         layers: Vec<Layer>,
         /// `-d`.
         daemon: bool,
+        /// `--strict`: `app.strict` is set after every other source.
+        strict: bool,
     },
     /// Print the version and exit.
     Version,
     /// Print the help and exit.
     Help,
-    /// Check this file and exit.
-    Check(PathBuf),
+    /// Print the configuration file's JSON Schema and exit.
+    Schema,
+    /// `--validate-conf [SOURCE...]`: read the configuration as a start would,
+    /// bind nothing, say whether it is valid.
+    Validate {
+        /// The sources, as for a run (none: the default ones).
+        layers: Vec<Layer>,
+        /// `--strict`.
+        strict: bool,
+    },
+    /// `--print-config [SOURCE...]`: the configuration that would run.
+    Print {
+        /// The sources, as for a run (none: the default ones).
+        layers: Vec<Layer>,
+        /// `--strict`.
+        strict: bool,
+    },
     /// Install, start, stop, remove or run (what the service control manager
     /// starts) the Windows service.
     Service(ServiceCommand),
+    /// `auth hash`: print a credential line for a password read from the terminal.
+    Auth(AuthCommand),
 }
 
 /// Why the command line is unusable.
@@ -95,9 +128,9 @@ pub enum CliError {
     /// An argument this program does not know.
     #[error("unknown argument {0:?}")]
     Unknown(String),
-    /// `--check` given twice, or with a `-c`.
-    #[error("--check takes one file and no -c")]
-    CheckAlone,
+    /// `--validate-conf` (or `--check`) and `--print-config` given together, or one twice.
+    #[error("--validate-conf and --print-config are each given once, and not together")]
+    OneMode,
     /// More `-c` than a configuration is made of.
     #[error("at most {MAX_LAYERS} -c are read")]
     TooMany,
@@ -121,6 +154,18 @@ pub enum CliError {
     /// A service name the service control manager would refuse or that is not one word.
     #[error("the service name {0:?} is not 1 to 64 letters, digits, - . or _")]
     BadName(String),
+    /// `auth` with no verb.
+    #[error("auth needs a verb: hash")]
+    NoAuthVerb,
+    /// A word of `auth hash` that is no flag: never quoted, it may be a password.
+    #[error("auth hash takes flags only: the password is typed at the terminal or piped in, never an argument")]
+    AuthNoWord,
+    /// A flag of `auth hash` that wants a number and was given something else.
+    #[error("{0} wants a whole number")]
+    BadNumber(String),
+    /// `--algo` is none of argon2id, bcrypt, sha256, ha1, ha1-sha256.
+    #[error("--algo is none of argon2id, bcrypt, sha256, ha1, ha1-sha256")]
+    BadAlgorithm,
     /// `-account` is none of the three.
     #[error("the account {0:?} is none of localservice, networkservice, localsystem")]
     BadAccount(String),
@@ -137,15 +182,27 @@ pub(crate) fn flag_name(arg: &str) -> Option<&str> {
 /// error and reads at most [`MAX_LAYERS`] `-c`.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliError> {
     let mut args = args.into_iter().peekable();
+    if args.peek().map(String::as_str) == Some("auth") {
+        args.next();
+        return crate::cli_auth::parse(args).map(Command::Auth);
+    }
     if args.peek().map(String::as_str) == Some("service") {
         args.next();
         return crate::cli_service::parse(args).map(Command::Service);
     }
     let mut layers: Vec<Layer> = Vec::new();
     let mut daemon = false;
-    let mut check: Option<PathBuf> = None;
+    let mut mode: Option<Mode> = None;
+    let mut strict = false;
     while let Some(arg) = args.next() {
-        let Some(name) = flag_name(&arg) else { return Err(CliError::Unknown(arg)) };
+        let Some(name) = flag_name(&arg) else {
+            // The sources of a check or a print follow it, as a go2rtc's `-c` would give them.
+            if mode.is_some() {
+                push_layer(&mut layers, &arg)?;
+                continue;
+            }
+            return Err(CliError::Unknown(arg));
+        };
         let (name, inline) = match name.split_once('=') {
             Some((name, value)) => (name, Some(value.to_owned())),
             None => (name, None),
@@ -153,8 +210,26 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
         match name {
             "version" | "v" if inline.is_none() => return Ok(Command::Version),
             "help" | "h" if inline.is_none() => return Ok(Command::Help),
+            "schema" if inline.is_none() => return Ok(Command::Schema),
             "daemon" | "d" if inline.is_none() => daemon = true,
-            "config" | "c" | "check" | "validate-conf" => {
+            "strict" if inline.is_none() => strict = true,
+            "validate-conf" | "check" | "print-config" if inline.is_none() => {
+                let this = if name == "print-config" { Mode::Print } else { Mode::Validate };
+                if mode.replace(this).is_some() {
+                    return Err(CliError::OneMode);
+                }
+            }
+            "validate-conf" | "check" | "print-config" => {
+                let this = if name == "print-config" { Mode::Print } else { Mode::Validate };
+                if mode.replace(this).is_some() {
+                    return Err(CliError::OneMode);
+                }
+                match inline.filter(|value| !value.is_empty()) {
+                    Some(value) => push_layer(&mut layers, &value)?,
+                    None => return Err(CliError::MissingValue(arg)),
+                }
+            }
+            "config" | "c" => {
                 let value = match inline {
                     Some(value) => value,
                     None => args.next().ok_or_else(|| CliError::MissingValue(arg.clone()))?,
@@ -162,25 +237,32 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, CliErro
                 if value.is_empty() {
                     return Err(CliError::MissingValue(arg));
                 }
-                if matches!(name, "check" | "validate-conf") {
-                    if check.replace(PathBuf::from(value)).is_some() {
-                        return Err(CliError::CheckAlone);
-                    }
-                } else {
-                    if layers.len() >= MAX_LAYERS {
-                        return Err(CliError::TooMany);
-                    }
-                    layers.push(Layer::of_argument(&value).map_err(|_| CliError::BadSet)?);
-                }
+                push_layer(&mut layers, &value)?;
             }
             _ => return Err(CliError::Unknown(arg)),
         }
     }
-    match check {
-        Some(_) if !layers.is_empty() => Err(CliError::CheckAlone),
-        Some(path) => Ok(Command::Check(path)),
-        None => Ok(Command::Run { layers, daemon }),
+    match mode {
+        Some(Mode::Validate) => Ok(Command::Validate { layers, strict }),
+        Some(Mode::Print) => Ok(Command::Print { layers, strict }),
+        None => Ok(Command::Run { layers, daemon, strict }),
     }
+}
+
+/// What a flag that reads the configuration and exits asks for.
+#[derive(Clone, Copy)]
+enum Mode {
+    Validate,
+    Print,
+}
+
+/// One more source, as `-c` reads it.
+fn push_layer(layers: &mut Vec<Layer>, value: &str) -> Result<(), CliError> {
+    if layers.len() >= MAX_LAYERS {
+        return Err(CliError::TooMany);
+    }
+    layers.push(Layer::of_argument(value).map_err(|_| CliError::BadSet)?);
+    Ok(())
 }
 
 /// The places a run with no `-c` and no `OXRTC_CONFIG` looks in, in order:

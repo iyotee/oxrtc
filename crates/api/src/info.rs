@@ -46,6 +46,22 @@ struct SourceInfo {
     rtcp_packets: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     jitter_ms: Option<f64>,
+    /// What a source read over UDP has put back in order, dropped twice-sent
+    /// or too-late packets of, and refused (oxrtc only, F13C2; written with
+    /// `transport=udp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_reordered: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_duplicate: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_late: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtp_dropped: Option<u64>,
+    /// Why the connection is carried by TCP though the source began with UDP
+    /// (the automatic transport's switch, oxrtc only, F13C3); written only
+    /// while it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport_fallback: Option<String>,
     /// The client that publishes into the source, while one does (oxrtc
     /// only): a stream's `publisher:` source, taken through the ingest
     /// registry.
@@ -151,19 +167,7 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// go2rtc's (SDP's) upper-case codec name.
-fn sdp_name(codec: Codec) -> &'static str {
-    match codec {
-        Codec::H264 => "H264",
-        Codec::H265 => "H265",
-        Codec::Jpeg => "JPEG",
-        Codec::Opus => "OPUS",
-        Codec::Pcma => "PCMA",
-        Codec::Pcmu => "PCMU",
-        Codec::Aac => "MPEG4-GENERIC",
-        Codec::L16 => "L16",
-    }
-}
+use crate::codecs::sdp_name;
 
 /// `video, recvonly, H265` / `audio, recvonly, PCMA/16000` / `audio, recvonly, OPUS/48000/2`.
 fn producer_media(track: &TrackInfo) -> String {
@@ -307,6 +311,11 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             rtp_lost: s.detail.as_ref().map(|d| d.lost),
             rtcp_packets: s.detail.as_ref().map(|d| d.control_packets),
             jitter_ms: s.detail.as_ref().map(|d| d.jitter_us as f64 / 1000.0),
+            rtp_reordered: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.reordered),
+            rtp_duplicate: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.duplicate),
+            rtp_late: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.late),
+            rtp_dropped: s.detail.as_ref().and_then(|d| d.udp).map(|u| u.dropped),
+            transport_fallback: s.detail.as_ref().and_then(|d| d.fallback.clone()),
             publisher: s.publisher.as_ref().map(|p| PublisherInfo {
                 protocol: p.protocol,
                 remote_addr: p.remote.clone(),

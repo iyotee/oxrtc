@@ -1,0 +1,3 @@
+paths:
+  proxied:
+    source: srt://host:port?streamid=streamid

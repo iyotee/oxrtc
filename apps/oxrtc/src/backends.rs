@@ -10,17 +10,17 @@ use bytes::Bytes;
 use oxrtc_api::config::IceServer;
 use oxrtc_api::{
     AnswerError, Answered, AudioPlayback, IceSummary, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest,
-    PlaybackStream, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+    PlaybackStream, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
 };
 use oxrtc_core::jpeg::Shape;
 use oxrtc_core::spec::redact;
 use oxrtc_core::{
-    BoxFuture, CancellationToken, FactoryCtx, ProducerSink, SourceDriver, SourceFactory, SourceSpec, SpecError, Start,
-    Stream,
+    BoxFuture, CancellationToken, ConsumerTag, FactoryCtx, ProducerSink, SourceDriver, SourceFactory, SourceSpec,
+    SpecError, Start, Stream,
 };
 use oxrtc_ffmpeg::{
     AudioHttp, AudioPlayer, HttpBody, InputError, InputPolicy, Pacing, PlayError, PlayInput, PlayLimits, PlayStream,
-    PublishLease, PublishTarget, StillError, Stills,
+    PublishLease, PublishTarget, RawError, RawStream, RawVideo as Raw, StillError, Stills,
 };
 use oxrtc_http_client::{Bodies, Body};
 use oxrtc_rtsp_server::{PublishHandle, Publishers};
@@ -112,7 +112,7 @@ impl AudioHttp for WavBodies {
 }
 
 /// `POST /api/webrtc` answered by the WebRTC server.
-pub struct Answerer(pub Arc<WebRtcServer>);
+pub struct Answerer(pub Arc<WebRtcServer>, pub oxrtc_webrtc::source::PullDefaults);
 
 /// The API's view of a WHEP failure. Every reason reaches the caller's
 /// answer body (and openIVR's log), so a URL in it is redacted.
@@ -147,8 +147,50 @@ pub fn ice_servers(servers: &[IceServer]) -> Vec<oxrtc_webrtc::IceServer> {
         .collect()
 }
 
+/// What every pulled WebRTC session starts from (F29): the servers of
+/// `webrtc.ice_servers`, which a source's own `#ice_servers=` adds to, and
+/// the three `webrtc.pull_*_timeout_ms` a source's `#stun_timeout=`,
+/// `#handshake_timeout=` and `#tracks_timeout=` override.
+pub fn pull_defaults(section: &oxrtc_api::config::WebRtcSection) -> oxrtc_core::PeerConfig {
+    let mut config = oxrtc_core::PeerConfig {
+        ice_servers: pull_ice_servers(&section.ice_servers),
+        ..oxrtc_core::PeerConfig::default()
+    };
+    let timeouts = &mut config.timeouts;
+    for (key, slot) in [
+        (section.pull_stun_timeout_ms, &mut timeouts.stun_gather),
+        (section.pull_handshake_timeout_ms, &mut timeouts.handshake),
+        (section.pull_tracks_timeout_ms, &mut timeouts.tracks_gather),
+    ] {
+        if let Some(ms) = key {
+            *slot = std::time::Duration::from_millis(ms);
+        }
+    }
+    config
+}
+
+/// The servers of the configuration as the pulled sessions' engine reads
+/// them.
+fn pull_ice_servers(servers: &[IceServer]) -> Vec<oxrtc_core::IceServer> {
+    servers
+        .iter()
+        .map(|s| {
+            let server = oxrtc_core::IceServer::new(s.urls.clone());
+            match (&s.username, &s.credential) {
+                (Some(user), Some(credential)) => {
+                    server.with_credential(user.clone(), oxrtc_core::Secret::new(credential.clone()))
+                }
+                _ => server,
+            }
+        })
+        .collect()
+}
+
 impl WebRtcAnswerer for Answerer {
     fn set_ice_servers(&self, servers: Vec<IceServer>) -> IceSummary {
+        // The sessions this server opens as a client follow the same list
+        // (D22): the next one started, and each reconnection, reads it.
+        self.1.set_ice_servers(pull_ice_servers(&servers));
         let kept = self.0.set_ice_servers(&ice_servers(&servers));
         IceSummary { turn: kept.turn, stun: kept.stun }
     }
@@ -183,6 +225,46 @@ impl WebRtcAnswerer for Answerer {
 
 /// `GET /api/frame.jpeg` made by FFmpeg.
 pub struct Snapshots(pub Arc<Stills>);
+
+/// `GET /api/stream.y4m` made by FFmpeg.
+pub struct RawY4m(pub Arc<Raw>);
+
+/// The API's view of a raw video failure, redacted as every reason is.
+pub fn raw_error(error: RawError) -> RawVideoError {
+    let reason = redact(&error.to_string());
+    match error {
+        RawError::Busy(_) => RawVideoError::Busy,
+        RawError::Subscribe(_) | RawError::Closed | RawError::Timeout(_) | RawError::Unsupported(_) => {
+            RawVideoError::Unavailable(reason)
+        }
+        RawError::Width | RawError::Config(_) | RawError::Spawn(_) | RawError::Ffmpeg(_) => {
+            RawVideoError::Internal(reason)
+        }
+    }
+}
+
+impl RawVideo for RawY4m {
+    fn y4m(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        tag: ConsumerTag,
+    ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>> {
+        let raw = self.0.clone();
+        Box::pin(async move {
+            let made = raw.y4m(stream, shape, tag).await.map_err(raw_error)?;
+            Ok(Box::new(Chunks(made)) as Box<dyn RawChunks>)
+        })
+    }
+}
+
+struct Chunks(RawStream);
+
+impl RawChunks for Chunks {
+    fn next(&mut self) -> BoxFuture<'_, Option<Bytes>> {
+        Box::pin(self.0.next())
+    }
+}
 
 /// The API's view of a still failure: what the stream cannot give is
 /// "unavailable", what went wrong on our side is "internal". The reason

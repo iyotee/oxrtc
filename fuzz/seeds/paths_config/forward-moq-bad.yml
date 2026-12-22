@@ -1,0 +1,5 @@
+paths:
+  a:
+    forward:
+      - dest: moqt://h/x
+        moqTransport: tcp

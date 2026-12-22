@@ -1,0 +1,211 @@
+//! The fuzz targets' harnesses on stable, under proptest: random bytes, files
+//! close enough to Home Assistant's to reach the adapters, and the real files
+//! cut and flipped.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use proptest::prelude::*;
+use serde_json::{Value, json};
+
+use crate::fuzzing::{SEPARATOR, entries_bytes, storage_bytes};
+
+/// Cases per property: 1000 in `cargo test`, more for a soak run with
+/// `OXRTC_PROPTEST_CASES=200000` (see `fuzz/README.md`).
+fn cases() -> u32 {
+    std::env::var("OXRTC_PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(1000)
+}
+
+const ENTRIES: &[u8] = include_bytes!("../tests/fixtures/real/core.config_entries");
+const ENTITIES: &[u8] = include_bytes!("../tests/fixtures/real/core.entity_registry");
+const DEVICES: &[u8] = include_bytes!("../tests/fixtures/real/core.device_registry");
+
+/// Any JSON value, a few levels deep.
+fn any_json() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(|n| json!(n)),
+        any::<f64>().prop_map(|n| json!(n)),
+        "[ -~]{0,24}".prop_map(Value::String),
+        prop::sample::select(vec![
+            "rtsp://u:pw1234567@h/s",
+            "http://h/v.mjpg",
+            "{{ x }}",
+            "https://h/s.jpg",
+            "udp",
+            "tcp",
+            "udp_multicast",
+            "http",
+            "Main",
+            "fe80::1"
+        ])
+        .prop_map(|s| json!(s)),
+    ];
+    leaf.prop_recursive(3, 24, 4, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+            prop::collection::hash_map("[a-z_]{1,16}", inner, 0..5).prop_map(|m| json!(m)),
+        ]
+    })
+}
+
+/// The keys the adapters look for, with any value.
+fn field_map() -> impl Strategy<Value = Value> {
+    let keys = [
+        "stream_source",
+        "still_image_url",
+        "mjpeg_url",
+        "username",
+        "password",
+        "host",
+        "port",
+        "rtsp_port",
+        "stream",
+        "rtsp_transport",
+        "verify_ssl",
+        "framerate",
+        "authentication",
+        "advanced",
+    ];
+    prop::collection::vec((prop::sample::select(keys.to_vec()), any_json()), 0..8)
+        .prop_map(|pairs| Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()))
+}
+
+fn files() -> impl Strategy<Value = Vec<u8>> {
+    let entry = (prop::sample::select(vec!["generic", "mjpeg", "foscam", "reolink", "onvif", "somecam", "webrtc"]), field_map(), field_map(), any_json(), prop::option::of("[a-z]{3,8}")).prop_map(
+        |(domain, data, options, title, disabled)| json!({"entry_id": format!("{domain}-{}", title), "domain": domain, "title": title, "data": data, "options": options, "disabled_by": disabled}),
+    );
+    let entity = ("[a-z]{1,6}", any_json(), prop::option::of("[a-z]{1,6}")).prop_map(|(name, extra, disabled)| json!({"entity_id": format!("camera.{name}"), "config_entry_id": "generic-null", "name": extra, "disabled_by": disabled, "device_id": "d"}));
+    (prop::collection::vec(entry, 0..6), prop::collection::vec(entity, 0..6)).prop_map(|(entries, entities)| {
+        let a = json!({"version": 1, "key": "core.config_entries", "data": {"entries": entries}});
+        let b = json!({"version": 1, "key": "core.entity_registry", "data": {"entities": entities}});
+        let c = json!({"version": 1, "key": "core.device_registry", "data": {"devices": [{"id": "d", "name": "n", "name_by_user": 3}]}});
+        [a.to_string().into_bytes(), vec![SEPARATOR], b.to_string().into_bytes(), vec![SEPARATOR], c.to_string().into_bytes()].concat()
+    })
+}
+
+#[test]
+fn the_harness_reads_the_real_files() {
+    let all = [ENTRIES, &[SEPARATOR], ENTITIES, &[SEPARATOR], DEVICES].concat();
+    assert_eq!(storage_bytes(&all), Ok(()));
+}
+
+#[test]
+fn a_short_input_is_not_a_crash() {
+    for data in [&b""[..], b"\x1e", b"\x1e\x1e", b"{", b"\x00"] {
+        assert_eq!(storage_bytes(data), Ok(()));
+        assert_eq!(entries_bytes(data), Ok(()));
+    }
+}
+
+#[test]
+fn fuzz_seeds_replay() {
+    for (target, harness) in
+        [("hass_storage", storage_bytes as fn(&[u8]) -> Result<(), String>), ("hass_entries", entries_bytes)]
+    {
+        let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target);
+        let mut replayed = 0;
+        for entry in std::fs::read_dir(&seeds).unwrap() {
+            let path = entry.unwrap().path();
+            let data = std::fs::read(&path).unwrap();
+            assert_eq!(harness(&data), Ok(()), "{}", path.display());
+            replayed += 1;
+        }
+        assert!(replayed >= 5, "only {replayed} seeds under {}", seeds.display());
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    #[test]
+    fn random_bytes(data in prop::collection::vec(any::<u8>(), 0..3000)) {
+        prop_assert_eq!(storage_bytes(&data), Ok(()));
+        prop_assert_eq!(entries_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn plausible_files(data in files()) {
+        prop_assert_eq!(storage_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn plausible_entries(pick in any::<u8>(), data in field_map(), options in field_map(), title in any_json()) {
+        let mut bytes = vec![pick];
+        for part in [&data, &options, &title] {
+            bytes.extend_from_slice(part.to_string().as_bytes());
+            bytes.push(SEPARATOR);
+        }
+        prop_assert_eq!(entries_bytes(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn the_real_files_cut_and_flipped(cut in 0usize..6000, flips in prop::collection::vec((0usize..6000, any::<u8>()), 0..8)) {
+        let mut all = [ENTRIES, &[SEPARATOR], ENTITIES, &[SEPARATOR], DEVICES].concat();
+        all.truncate(cut.max(1));
+        for (at, byte) in flips {
+            if let Some(slot) = all.get_mut(at) {
+                *slot = byte;
+            }
+        }
+        prop_assert_eq!(storage_bytes(&all), Ok(()));
+    }
+}
+
+mod ws_message_twin {
+    use proptest::prelude::*;
+
+    use super::cases;
+    use crate::fuzzing::ws_message;
+
+    /// What Home Assistant says, close enough to reach every arm of the reader.
+    fn near_a_frame() -> impl Strategy<Value = Vec<u8>> {
+        let kinds = prop::sample::select(vec![
+            "auth_required",
+            "auth_ok",
+            "auth_invalid",
+            "result",
+            "event",
+            "pong",
+            "ping",
+            "bogus",
+        ]);
+        let message = (kinds, any::<u64>(), any::<bool>(), "[ -~\u{1}\u{1b}]{0,300}").prop_map(|(kind, id, success, text)| {
+            let text = text.replace(['"', '\\'], "");
+            format!(
+                r#"{{"id":{id},"type":"{kind}","success":{success},"message":"{text}","ha_version":"{text}","error":{{"code":"{text}","message":"{text}"}},"result":{{"a":[1,2]}},"event":{{}}}}"#
+            )
+        });
+        prop_oneof![
+            message.clone().prop_map(String::into_bytes),
+            prop::collection::vec(message, 0..5).prop_map(|m| format!("[{}]", m.join(",")).into_bytes()),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+        #[test]
+        fn any_bytes_are_read_or_refused(data in prop::collection::vec(any::<u8>(), 0..2048)) {
+            prop_assert_eq!(ws_message(&data), Ok(()));
+        }
+
+        #[test]
+        fn frames_near_the_real_ones_hold_the_invariants(data in near_a_frame()) {
+            prop_assert_eq!(ws_message(&data), Ok(()));
+        }
+
+        #[test]
+        fn a_real_frame_cut_anywhere_is_never_a_panic(cut in 0usize..200) {
+            let frame = br#"{"id":4,"type":"result","success":false,"error":{"code":"home_assistant_error","message":"Camera not found"}}"#;
+            prop_assert_eq!(ws_message(&frame[..cut.min(frame.len())]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn deep_and_wide_input_is_refused_without_a_stack_overflow() {
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert_eq!(ws_message(deep.as_bytes()), Ok(()));
+        let wide = format!("[{}]", vec!["{}"; 100_000].join(","));
+        assert_eq!(ws_message(wide.as_bytes()), Ok(()));
+    }
+}

@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false},
   "log": true,
   "web_ui": true,
   "session": false
@@ -136,6 +136,21 @@ was authenticated by the web interface's session cookie, D58) are oxrtc only.
 
 This API in OpenAPI 3.1, its version filled in. `200` `application/yaml`.
 go2rtc publishes its own on its web site; its server answers `404` here.
+
+### `GET /api/schema.json`
+
+The JSON Schema (draft-07) of the configuration file, generated from the key
+registry: one property per key with its type, default, range and summary, the
+go2rtc keys oxrtc does not serve present and `deprecated`, `additionalProperties:
+false` in every section so that a typo is a red line in an editor. `200`
+`application/json`, about 90 KB, the same bytes for every caller (under the
+API's authentication like every route: the schema holds no secret, but the API is
+never open by default). `oxrtc --schema` prints it and `docs/oxrtc.schema.json`
+is the committed copy (`# yaml-language-server: $schema=...`).
+
+### `GET /schema.json`
+
+The same schema at go2rtc's path (its web interface fetches it from there).
 
 ### `GET /api/schemes`
 
@@ -170,6 +185,53 @@ ran. `501` where the binary takes no command.
 **`api.allow_exit`**. `?code=N`, 0 to 125 (`400 Code must be in the range
 [0, 125]` otherwise). `200 OK`, then the server stops as on a signal and the
 process ends with `N`.
+
+### `POST /api/reload`
+
+**`api.allow_reload`** (`403` otherwise; `501` where the binary wired no
+reload task). The configuration is read again (every `-c` piece) and what
+changed is applied per component, without stopping anything a change does not
+touch ([CONFIGURATION.md](CONFIGURATION.md#reloading) says which keys apply
+and which wait for a restart). `?check`: everything runs but nothing commits.
+The candidate is read and validated first, as a start validates it: one that
+cannot be parsed, that would leave the API unusable or that a start would
+refuse changes nothing, and the report says so (`ok: false`, `failed` names
+`load`). `200 application/json`, the report, awaited up to 30 s:
+
+```json
+{
+  "at": 1764600000000,
+  "trigger": "api",
+  "check": false,
+  "ok": true,
+  "elapsed_ms": 4,
+  "applied": ["streams.garden"],
+  "pending_restart": ["api.listen"],
+  "failed": [],
+  "warnings": [],
+  "sources": [{"path": "/etc/oxrtc/oxrtc.yaml", "changed": true}]
+}
+```
+
+`trigger` is `"api"`, `"signal"` (SIGHUP on Unix) or `"watch"` (the file
+changed, `app.watch`); the reload it starts is kept for `GET /api/reload` like
+any other. `applied` and `pending_restart`
+are key paths, never a value: `pending_restart` is every key the file says
+differently from what the server started with and that nothing applies live.
+`failed` names the component (`streams`, `log`, or `load`), its keys and a
+redacted reason; a refused part is retried at the next reload regardless.
+`ok` is `false` while `failed` is not empty, and the others still took
+effect. One reload at a time (`409` for a second while one runs) and at most
+one per `app.reload_min_interval_ms` (`429` with `Retry-After` otherwise).
+go2rtc has no such route (its "restart" replaces the process, unsupported on
+Windows); MediaMTX's hot reload recreates every path on almost any change.
+
+### `GET /api/reload`
+
+**`api.allow_reload`**. The most recent report above, or `null` before the
+first reload ran; `?history` answers the kept ones (the last 16), oldest
+first. Never starts a reload. `GET /api` carries the most recent one as
+`reload` where the API lets a client reload.
 
 ### `POST /api/login`
 
@@ -214,6 +276,14 @@ The file as written, comments and credentials included: `200`
 (`403` otherwise; go2rtc answers every caller). `410` when the server runs
 without a file, `404` when it cannot be read.
 
+`GET /api/config?effective` (oxrtc only, F22LD3, D165) answers the configuration that runs instead of the file: every `-c` source
+merged, `${NAME}` replaced, the defaults of the keys nobody set filled in, and after each value `# source N: <file|inline|key>` or
+`# default` (`200` `application/yaml`). `&format=json` gives `{"config": <tree>, "provenance": {"api.listen": "source 1: x.yaml"},
+"sources": ["x.yaml"]}` (`format` is `yaml` or `json`, `400` otherwise). Same right as the file (`api.allow_config_read` or
+`api.allow_config_write`), but a secret is `***` even for a reader who may read the file: a key the registry marks secret, an `env:`
+value, the user information of a stream URL, a value the process holds as a secret. It answers the configuration the server last
+loaded (the start, or the last accepted reload), and works with no file (an inline-only run). `501` where the server was not given one.
+
 ### `POST /api/config`
 
 **`api.allow_config_write`.** The body becomes the file, once oxrtc's own
@@ -251,11 +321,11 @@ alone until it connects, then `format_name`, `protocol` and
 `mse/fmp4`, `mp4`, `mjpeg`, `hls/fmp4`, `hls/mpegts`, `rtsp`, `preload`,
 `probe`, `native_audio`; `remote_addr`, `user_agent`). **oxrtc only**: each consumer's `queue`, `frames`, `bytes`
 and `dropped`, and a `sources` list with **every** source, running or not,
-its `state` (`idle`, `connecting`, `running`, `retrying`, `failed`, `publishing`), its
+its `state` (`idle`, `connecting`, `waking` - held while the stream's gate wakes what it reads, no failure counted -, `running`, `retrying`, `failed`, `publishing`), its
 last `error` (redacted), `failures`, `last_frame_age_ms`, `frames`,
 `bytes`, `rejected`, `demand`, and for a connected camera `transport` (`tcp`),
 `rtp_packets`, `rtp_lost` (by sequence numbers), `rtcp_packets` (each packet of
-a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), none of
+a compound one) and `jitter_ms` (the RFC 3550 interarrival jitter of the media, to the microsecond, over TCP as over UDP; 0 until two packets have come), and, for a source read over UDP (F13C2), `rtp_reordered`, `rtp_duplicate`, `rtp_late` and `rtp_dropped` (packets put back in order, packets that came twice, packets that came after their gap was given up, datagrams dropped for not being the stream's), `transport_fallback` for a source read with `#transport=auto` that is not on UDP (F13C3, D144: `udp: the camera answered 461 to SETUP`, `udp: no packet in 750 ms`, `udp: failed before, tried again in 58 s`; absent otherwise), none of
 which carries a credential; a source the
 server runs for the stream (its Motion JPEG transcode, or the
 `publisher:#ingest` source a client's publication added to the stream) is
@@ -424,6 +494,108 @@ A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
 
+## RTSPtoWeb routes
+
+RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
+written against it: the client library of Home Assistant's older
+`rtsp_to_webrtc` integration (`rtsp-to-webrtc` 0.6.1) and anything that makes a
+stream, then offers it a WebRTC session, the way that server is used. They
+sit **outside** `/api` (RTSPtoWeb's own spelling, and go2rtc's), behind the
+same authentication, the same cross-site rule, the same body (64 KiB) and time
+limits as the routes above, and under `api.base_path` when one is set.
+`api.rtsp_to_web: false` removes them (`404`).
+
+Every answer but the offer's is `{"status": 1, "payload": ...}` when it
+worked and `{"status": 0, "payload": "<reason>"}` when it did not, the reason
+redacted. **The shim owns the streams it makes** (`api.rtsp_to_web_max`, 16 by
+default, at once): `list`, `info`, `edit`, `delete` and `reload` act on those
+only, and an id that names a stream the shim did not make is refused `409`
+instead of replaced (go2rtc replaces it). The id is 1 to 64 characters of
+letters, digits and `- _ . :` and names the stream (a `:` written `.`: a stream
+name has none); the body's `name` is a label. A stream the shim made is removed
+`api.rtsp_to_web_idle_s` (120 s by default) after its last viewer, and is not
+written to the configuration file. A source goes through the same checks as
+`PUT /api/streams` (a served scheme, `api.max_streams`), and every route that
+changes the server answers only while `api.allow_stream_changes` holds (`403`).
+`delete` and `reload` are `GET`s in RTSPtoWeb: a `GET` that a page of another
+site sent (its fetch metadata) is refused `403` too.
+
+### `GET /static`
+
+The heartbeat of the RTSPtoWebRTC protocol: `{"status": 1, "payload": {}}`, go2rtc's answer.
+
+### `GET /streams`
+
+The streams the shim made, by id: `{"status": 1, "payload": {"<id>": {"name": "...", "channels": {"0": {"name": "ch1", "url": "rtsp://***@..."}}}}}`
+(go2rtc's is always empty). The URL is redacted.
+
+### `POST /stream/{id}/add`
+
+Body `{"name": "...", "channels": {"0": {"name": "ch1", "url": "<source>"}}}`
+(channel `0` only: one source a stream; the fields RTSPtoWeb has beyond these
+are read and left). `200 {"status": 1, "payload": "success"}`. The same source
+again changes nothing; another one is `409` (edit it). `400` for an id,
+body or source this server refuses (the reason says which), `403` without
+`api.allow_stream_changes`, `409` for an id that names a stream of the
+operator's, `429` past `api.rtsp_to_web_max` or `api.max_streams`.
+
+### `POST /stream/{id}/edit`
+
+The same body: the stream's source changes in place, its viewers stay. `404`
+without such a stream, `409` for one that is not the shim's.
+
+### `GET /stream/{id}/delete`
+
+Removes the stream; its viewers end. `404` or `409` as `edit`.
+
+### `GET /stream/{id}/reload`
+
+Starts the stream's sources again (a camera that rebooted).
+
+### `GET /stream/{id}/info`
+
+One stream, as `/streams` lists it.
+
+### `POST /stream/{id}/channel/{channel}/add`
+
+Body `{"name": "...", "url": "<source>"}`: channel `0` is the stream's own add
+(a stream has one channel). Another channel number is `404`.
+
+### `POST /stream/{id}/channel/{channel}/edit`
+
+The channel's source changes, as `edit`.
+
+### `GET /stream/{id}/channel/{channel}/delete`
+
+Refused `400` for a stream of the shim's: a stream is its one channel, and a
+stream without it is a stream deleted (`/stream/{id}/delete`).
+
+### `GET /stream/{id}/channel/{channel}/reload`
+
+As `/stream/{id}/reload`.
+
+### `GET /stream/{id}/channel/{channel}/info`
+
+The channel: `{"name": "ch1", "url": "rtsp://***@..."}`.
+
+### `GET /stream/{id}/channel/{channel}/codec`
+
+The codecs of the stream's tracks as they are now, `[{"Type": "H264", "kind": "video"}, ...]`;
+a stream nobody reads has none yet (nothing is opened for the question).
+
+### `POST /stream/{id}/channel/{channel}/webrtc`
+
+The offer in the form field `data` (base64 of the SDP), the answer **base64 as
+plain text** (`200`, `text/plain`, the session's resource in `Location` as
+`POST /api/webrtc` names it, oxrtc only). It is answered by the same WebRTC
+egress as `POST /api/webrtc` (the offer's codecs choose the source, the H.265
+transcode, the session limits), for any stream of this server by id, the
+operator's included, behind the API's credential (RTSPtoWeb serves it to
+anyone; `?token=` and `?uuid=` are ignored). `404` for no such stream,
+`400` for a form with no `data` or one that is not base64 (`{"status": 0, ...}`),
+`500 streams: <reason>` when no source opens, `503` past the session limits,
+`501` when WebRTC is off.
+
 ## Media
 
 Each media route answers `404 stream not found` for an unknown `src` and
@@ -473,6 +645,13 @@ file after `S` seconds of media; `filename=F` makes it a download;
 source sets a stream as `/api/ws` does. `500` when no source opens or no
 codec matches; `503` past the response bounds.
 
+`rotate=90|180|270` turns the picture and `scale=<x>:<y>` sets its pixel
+aspect ratio, both written in the init segment as go2rtc writes them (the
+media is untouched; Safari ignores the turn, Firefox the ratio; a value that
+is none of those is set aside and logged). A Safari `User-Agent` (`Safari/`
+and no `Chrome/`) with no `duration` is answered `301` to
+`stream.m3u8?<the query>` (and `&mp4` when it has none), as go2rtc does.
+
 ### `GET /api/stream.aac`
 
 The stream's AAC as one endless ADTS file over a chunked body, for an
@@ -489,6 +668,16 @@ for. A stream with no AAC track is `404`, its reason saying what it carries
 `#audio=aac` on an `ffmpeg:` source to have a stream that is. `500` for an
 AAC config ADTS cannot name (an explicit sampling rate, a program config
 element); `503` past the response bounds, which `stream.mp4` shares.
+
+### `GET /api/stream.y4m`
+
+The stream's picture as raw video, YUV4MPEG2 (`video/x-yuv4mpeg`), chunked,
+for `ffplay -f yuv4mpegpipe`, OpenCV or a vision pipeline. One FFmpeg decodes
+it for each reader (go2rtc serves it only from a source that is raw already,
+`ffmpeg:camera#raw`): four at once, two an address, `503` past them, so
+that decoded video (a 1080p picture at 25 a second is 78 MB/s) cannot take
+the machine. `width`, `height` and `rotate` shape it as `frame.jpeg`'s do.
+`500` when the stream has no picture or FFmpeg cannot read it.
 
 ### `GET /api/stream.mjpeg`
 
@@ -630,6 +819,190 @@ Every bound the API and the hub enforce, `name`, `value` and, for those the
 server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
+
+### `GET /api/v1/profile`
+
+oxrtc only; the route exists when `profiling.enabled` is true (`404`
+otherwise) and is behind the API's own credential, not the profiler's. A span
+profile of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
+above), for a person with `curl`. `format=pprof` (the default) is
+`profile.proto`, `format=folded` is collapsed stacks (`a;b;c N`, what
+`flamegraph.pl` and speedscope read) and `format=top` is a table of the paths by
+own time. One capture at a time, shared with
+`/debug/pprof/profile`: a second is `429` with `Retry-After`.
+
+## The profiler
+
+oxrtc only (D152): what `go tool pprof` asks of MediaMTX 1.21.3's
+`pprofAddress`, answered from oxrtc's span profiler and its memory accounts.
+`profiling.enabled` turns the routes on; they are on the API's listener or on
+`profiling.listen`, behind the profiler's own credential (`profiling.token` as
+`Authorization: Bearer`, or `profiling.username` and `profiling.password` as
+HTTP Basic: the API's credential does not open them), never open by default.
+A request without it is `401`. A capture is one at a time (`429` and
+`Retry-After` for a second), at most `profiling.max_seconds` (`400` above, and
+for a `seconds` that is not a whole number), ends early and cleanly when the
+server stops or the client leaves, and is a line of the log with the caller's
+address. `go tool pprof -top -seconds=10 http://host:9999/debug/pprof/profile`
+and `go tool pprof -top http://host:9999/debug/pprof/heap` read it.
+
+### `GET /debug/pprof/`
+
+An index of what the profiler answers, as Go's.
+
+### `GET /debug/pprof`
+
+The same, without the final slash.
+
+### `GET /debug/pprof/profile`
+
+The span profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
+(uncompressed, `application/octet-stream`, which `go tool pprof` reads), whose
+samples are span paths (`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`)
+with `busy`/`nanoseconds` (own time) and `count`. The workspace forbids the
+`unsafe` a CPU sampler needs, so time is attributed to the spans the code opens
+at its hot paths, not to a stack the process happens to be in.
+
+### `GET /debug/pprof/heap`
+
+`inuse_space` from oxrtc's own memory accounts, as `profile.proto`; with
+`debug=1`, a text table. Each sample is an owner chain and the bytes it holds:
+`stream <name>;gop cache` (`api.gop_cache_mib`), `stream <name>;consumer
+queues` (the frames waiting for the readers), `api.output_memory;held outside
+queues` (the HLS windows), `api.log ring`, `api.stills cache`, and
+`process;unattributed` (the resident memory no account claims, so that the
+total is the process's resident size). A Go heap profile says which allocation
+site holds the memory; this one says which budget does. An account that holds
+nothing is not listed.
+
+### `GET /debug/pprof/threadcreate`
+
+The process's threads by name, as text (`threadcreate profile: total N`, then
+`count name`). Linux only; elsewhere `501`.
+
+### `GET /debug/pprof/cmdline`
+
+The program's name, never its arguments (they may carry a password; Go and
+MediaMTX answer the whole command line).
+
+### `GET /debug/pprof/symbol`
+
+`num_symbols: 0`: the profiles name spans, there is no address to look up.
+
+### `GET /debug/pprof/allocs`
+
+`404` with what oxrtc has instead (`heap`): it has no allocator profile.
+
+### `GET /debug/pprof/goroutine`
+
+`404` with what oxrtc has instead (`threadcreate`): it has no goroutines.
+
+### `GET /debug/pprof/block`
+
+`404` with what oxrtc has instead (`profile`): it has no lock profile.
+
+### `GET /debug/pprof/mutex`
+
+`404`, as `block`.
+
+### `GET /debug/pprof/trace`
+
+`404` with what oxrtc has instead (`profile?seconds=N`): it has no execution trace.
+## Runtime paths in MediaMTX's notation
+
+`GET /api/paths` answers what MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` answer, for the
+streams of this server (N-PATHS-REGEX PA1, D148): the same keys, the same types, the same words where both servers have
+the thing. The notation is MediaMTX's camelCase on purpose (it is the notation of the file's `paths:` too, and a client
+written for MediaMTX reads these keys); every other route of this API is snake_case. The same credential, cross-site
+guard and 10 s deadline as the rest, `Cache-Control: no-store`.
+
+### `GET /api/paths`
+
+`?itemsPerPage=` (default 100, **1 to 1,000**: MediaMTX takes up to 2^31-1, a larger value is refused with `400 items per page is over 1000`, never cut) and `?page=` (from 0) answer `{"itemCount", "pageCount", "items"}`,
+the paths by name, only the paths of the page being read from the hub; `pageCount` is 0 for no path at all and a page past
+the end is an empty `items`, not an error. Both numbers are read as Go's `strconv.ParseUint(s, 10, 31)` reads them, and a
+refusal is its words, `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\": invalid syntax"}` (or `value
+out of range`; a sign, a space and an underscore are syntax errors), the quoted value cut at 64 characters. An empty value
+is the default. `?name=live/cam` answers that one path (`itemsPerPage` and `page` are ignored), `404
+{"status":"error","error":"path not found"}` for a name no stream has.
+
+An item has, always and in this order: `name`; `confName` (the entry of the file the name resolves to: the name itself
+until the path table resolves patterns); `ready`, `readyTime` (deprecated twins of `available`); `available` (a source
+delivers tracks now) and `availableTime`; `online` (a source is attached: configured, even one nobody has asked to start,
+or a publisher that holds the path; so a camera nobody watches is `online: true, available: false`, as on MediaMTX) and
+`onlineTime`; `source` (`{"type","id"}` or `null`); `tracks` (deprecated: the codec labels) and `tracks2` (`codec` and
+`codecProps` by codec: H.264 and H.265 `width`, `height`, `profile`, `level`; AV1 `width`, `height`, `profile`, `level`,
+`tier`; VP9 `profile`; Opus `channelCount`; MPEG-4 Audio and AC-3 `sampleRate`, `channelCount`; G.711 `muLaw`,
+`sampleRate`, `channelCount`; LPCM `bitDepth`, `sampleRate`, `channelCount`; `null` for a codec MediaMTX shows nothing of);
+`readers` (`{"type","id"}`, by type then id); `inboundBytes`, `outboundBytes`, `inboundFramesInError` and the deprecated
+`bytesReceived`, `bytesSent`. A path with no track has `[]`, a time that is not known is `null`. **The three times are
+`null` for now**: the hub does not date its states (ROADMAP, PC6).
+
+`source.type` and the readers' `type` are MediaMTX's words where it has the thing (`rtspSource`, `rtmpSource`,
+`hlsSource`, `srtSource`, `webRTCSource`, `rtspSession`, `rtmpConn`, `srtConn`, `webRTCSession`, `hlsSession`), and
+`<scheme>Source` or `<kind>Session` for what only oxrtc has (`ffmpegSource`, `onvifSource`, `mp4Session`,
+`mjpegSession`). The server's own readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides
+its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
+answer: nothing here carries a credential.
+
+## Hooks
+
+oxrtc's own routes, beside MediaMTX's `runOn*` commands, for the webhook
+engine of F23: what each endpoint of the `hooks:` section has sent, what it
+could not, and a way to try one. The same credential (loopback included),
+cross-site guard and 10 s deadline as the rest of the API; plain-text
+failures as go2rtc's routes; JSON in `snake_case` with `Cache-Control:
+no-store`. An endpoint's URL is a secret in its path (Slack, Discord, ntfy
+and Telegram carry a token there), so every answer shows it as scheme, host
+and port with `/...` for the rest, never the path, the query or the user
+information; a receiver's answer is shown cleaned, 1 KiB at most; no header
+value or signing secret is ever in an answer. A server with no `hooks:`
+section answers `GET /api/hooks` with `"enabled": false` and the others `501
+hooks are not enabled`. An unknown endpoint is `404 endpoint not found`
+(never the name asked for), a name over 256 bytes or with a control character
+`400`.
+
+### `GET /api/hooks`
+
+`{"enabled", "endpoints": [...], "totals": {...}}`. Per endpoint: `name`,
+`url` (redacted as above), `events`, `streams`, `state` (`ok`, or `suspect`
+once it has failed five times in a row and is tried one request at a time),
+`queue_depth`, `outcomes` and `drops` (counts by the engine's words: a drop
+is `full`, `expired`, `shutdown`, `rate` or `flushed`), `last_success_ms` and
+`last_failure_ms` (Unix milliseconds), `last_status`, `last_error_class` (a
+class such as `timeout`, never the receiver's words), `latency_p50_ms` and
+`latency_p99_ms`. `totals`: `events`, `queued`, `in_flight`, `outcomes`,
+`drops`.
+
+### `GET /api/hooks/deliveries`
+
+The engine's ring of deliveries, newest first: `id` (the event id, the same
+on each retry), `endpoint`, `event`, `stream`, `seq`, `time_ms`, `attempts`,
+`outcome`, `status`, `error_class`, `latency_ms`, `excerpt`. `?endpoint=`
+keeps one endpoint's, `?limit=` is **1 to 200** (default 50; `400` outside
+it, never cut).
+
+### `GET /api/hooks/catalog`
+
+Every kind of event: `name`, `mediamtx` (the `runOn*` hook it replaces, or
+null), `variables` (what a template may read), `fired_by`, and `fired`,
+which is `false` while nothing in this build emits it (its lane has not
+landed): such an event can be listed in a rule and works the day it is.
+
+### `POST /api/hooks/test`
+
+**`api.allow_hooks_test`** (default `false`; `403` otherwise). `?endpoint=`
+(required, a configured one: `400` without, `404` unknown), `?event=` (an
+event of the catalogue, `400` otherwise) and `?stream=`. Sends one synthetic
+event, with `data.test: true`, to that endpoint only, and answers `{"id",
+"outcome", "status", "error_class", "latency_ms"}`: a receiver that refuses
+is a `200` saying so. At most one a second and 8 under way, in all (`429`).
+
+### `POST /api/hooks/flush`
+
+**`api.allow_kick`** (`403` otherwise: it drops events the operator may want).
+`?endpoint=` for one endpoint's queue, none for every one. The events are
+never delivered and are counted as `flushed`; answers `{"dropped": N}`.
 
 ## Web interface
 

@@ -131,6 +131,16 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | PW3 | 1 browser camera that leaves for 10 s (session DELETEd) and returns on the same stream | 1 WebRTC, reconnecting as openIVR's live view does | R01's method: from the publisher's new POST to the viewer's next NEW picture |
 | PW4 | 1 browser camera through each server's OWN publish page (go2rtc `webrtc.html`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned | 1 WebRTC | connect time from the page's own offer, first frame, latency, CPU; a contender with no page has no run |
 | PW4U | PW4 with the codec left to the browser and the page | 1 WebRTC | what each server answers (VP8, AV1 or H.264) and what that costs |
+| AA01 | 1 H.264 1080p 25 a second with A-law sound, cut for 10 s then 60 s; `always:` on (MediaMTX `alwaysAvailable`, oxrtc `always_available`; go2rtc has no feature: its freeze is the row) | 1 WebRTC + 1 RTSP reader that never reconnect | from the camera's stop to the first slate picture, from its return to its first new picture, the slate pictures shown, the longest wait for a new picture, decoder errors, connections lost (0 expected) (`bench/scenarios/AA01.yaml`, F24B2; `not-implemented` until oxrtc's section lands) |
+| AA02 | a camera that never started | 20 WebRTC viewers eight seconds apart | the first picture of a viewer of a dead camera (F24B2) |
+| AA03 | 25 away streams | 1 WebRTC + 1 RTSP reader each, then none (`hold`) | what a slate costs: tree CPU, RSS, handles and threads per stream and per delivered picture (F24B2) |
+| AA04 | a flapping camera (up 10 s, down 10 s for 3 minutes) | 1 WebRTC + 1 RTSP reader that never reconnect | pictures shown twice, decoder errors, A/V skew at each cutover, bytes (F24B3) |
+| AA05 | an FFmpeg publisher that comes and goes six times | 1 RTSP reader that never reconnects | the reader's continuity across a publisher's life (F24B3; needs the ingest lane) |
+| RM01 | 1 camera that PUSHES by RTMP (H.264 1080p25, GOP 25, no sound; one FFmpeg `-re -c copy -f flv`, the camera's own picture and frame code) | 1 WebRTC | publisher start to the first keyframe at the server's RTSP output (FFmpeg's own start included, the same for every server), the viewer's first frame, glass-to-glass latency by frame code against the emitter's clock, CPU and RSS of the server tree, CPU per delivered frame (`bench/scenarios/RM01.yaml`) |
+| RM01A | RM01 with AAC sound in the FLV | 1 WebRTC | the same rows, scored on the picture only: neither reference converts AAC to Opus, so the browser receives no sound from them and a sound row would compare a server that drops the sound with one that does not |
+| RM01P | RM01 with A-law sound in the FLV | 1 WebRTC | the same rows; go2rtc's FLV reader takes AAC only and ignores A-law, MediaMTX carries G.711: a sound row is "no verdict because the reference does not carry it", with that cause; oxrtc's native audio (D37) reaches the viewer |
+| RM02 | RM01's publication, no sound | 1 RTSP reader (ffprobe counting packets) | delivery (packets a second, none lost), the harness's first keyframe at the output, CPU and RSS with no browser on the machine |
+| RM03 | 50 cameras that push by RTMP (H.264 1080p25, no sound), `partial: true` | 50 RTSP readers, one a stream | tree RSS and CPU (per publication too), the readers' packets, how many publications the server took before refusing (`publications shown at the output`: a server that refuses some is a result, not an error), publisher restarts; the machine's whole CPU is read beside the server's as B05's notes say |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264
@@ -146,7 +156,9 @@ difference is reported, not hidden.
   children), normalized per core; on Linux also cgroup `cpu.stat`
   (`nr_throttled` first - see the Pi 5 lesson).
 - **Memory**: RSS and private bytes of the tree, sampled each second; growth
-  over the soak.
+  over the soak (S01: the closing hour against a baseline hour, with the
+  handle and thread counts and each viewer's delivery, by `bench/soak.py`;
+  the runbook and the pass criteria are in `bench/README.md`, "The 24 h soak").
 - **First frame**: from the WHEP POST to the first decoded frame
   (`requestVideoFrameCallback`), in a headless Edge/Chromium.
 - **Glass-to-glass**: the frame code read in the browser against the emitter's
@@ -181,8 +193,21 @@ bench/
 Since 2026-12-08 the harness also drives cameras that **publish into** the server
 under test and RTMP and HTTP-FLV readers of it (`bench/README.md`, "Publication
 and RTMP"), and, since 2026-12-13, **browsers that publish by WHIP** (PW1 to PW4U,
-`bench/README.md`, "Browser publishers (WHIP)"). The RTMP scenarios are listed here
+`bench/README.md`, "Browser publishers (WHIP)"). The RTMP ingest scenarios RM01 to RM03 (RM01A and RM01P are RM01 with AAC and A-law
+sound) were each run once for 20 s on go2rtc and MediaMTX on 2026-12-15 to prove that they
+measure (smoke runs, never reported); oxrtc was skipped for want of an RTMP listener (SRV3,
+`servers/oxrtc_probe.py` asks the binary what it serves). RM04 and RM05 (readers) are listed
 when each has run once.
+
+How RM01 to RM03 are scored, by the rules above (six A B B A passes, 60 s windows, the quiet-machine
+hook, each contender's build named in the session): the first-frame, latency, CPU, RSS and
+delivery rows are scored won, tied, tied behind or lost by the bench's own verdict (a tie only
+inside the noise of three or more A B B A passes, and listed); RM03's CPU and RSS belong to the D29
+count as B04's do (fifty publishers are fifty cameras, not a stress row); `publications shown`
+is higher-is-better and a contender that took every publication ties with another that did. A row
+whose reference cannot do the thing (a sound it drops, a feature it lacks) is "no verdict because
+the reference does not carry it", said with its cause, never hidden. The full runs are the closing
+bench's, alone on the machine with every lane's code merged.
 
 It reuses what the live bench of 2026-11-09 proved: one publisher process per
 camera emitting main and substream together (two processes start apart and skew

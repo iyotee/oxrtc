@@ -10,7 +10,7 @@ use crate::error::SubscribeError;
 use crate::eviction::{self, Unheard};
 use crate::hub::Hub;
 use crate::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
-use crate::limits::Limits;
+use crate::limits::LimitsCell;
 use crate::local::Alias;
 use crate::media::MediaKind;
 use crate::queue::ConsumerClass;
@@ -237,7 +237,7 @@ pub struct Stream {
     consumers: Mutex<Vec<ConsumerEntry>>,
     next_consumer: AtomicU64,
     pub(crate) closed: CancellationToken,
-    pub(crate) limits: Limits,
+    pub(crate) limits: LimitsCell,
     /// The streams made from this one ([`crate::derived`]), closed with it.
     pub(crate) derived: crate::derived::Derived,
 }
@@ -271,7 +271,7 @@ pub struct Preload {
 }
 
 impl Stream {
-    pub(crate) fn new(name: String, sources: Vec<Source>, limits: Limits, hub: Weak<Hub>) -> Arc<Self> {
+    pub(crate) fn new(name: String, sources: Vec<Source>, limits: LimitsCell, hub: Weak<Hub>) -> Arc<Self> {
         Arc::new(Self {
             name,
             sources: RwLock::new(Arc::new(sources)),
@@ -287,6 +287,19 @@ impl Stream {
     /// The stream's name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Resizes the keyframe cache of every source of this stream and of the
+    /// streams derived from it ([`crate::Hub::set_limits`]).
+    pub(crate) fn set_gop_cache_bytes(&self, bytes: usize) {
+        for source in self.sources().iter() {
+            if let Source::Slot(slot) = source {
+                slot.channel.set_gop_cache_bytes(bytes);
+            }
+        }
+        for derived in self.derived.all() {
+            derived.set_gop_cache_bytes(bytes);
+        }
     }
 
     /// How late the keyframes of its sources' pictures came, the latest of
@@ -375,6 +388,20 @@ impl Stream {
         self.hub.upgrade()
     }
 
+    /// How long a reader waits for this stream's tracks, and how long in all
+    /// while a source of it is still starting: the limits' pair, or the
+    /// gate's start timeout for both ([`crate::gate`]).
+    pub(crate) fn track_timeouts(&self) -> (std::time::Duration, std::time::Duration) {
+        let start = self.hub().and_then(|hub| hub.gate_policy(&self.name)).and_then(|policy| policy.start_timeout);
+        match start {
+            Some(timeout) => (timeout, timeout),
+            None => {
+                let limits = self.limits.get();
+                (limits.probe_timeout, limits.first_track_timeout)
+            }
+        }
+    }
+
     /// Its aliases, with each one's position.
     pub(crate) fn aliases(&self) -> Vec<(usize, Alias)> {
         aliases_of(&self.sources())
@@ -406,7 +433,8 @@ impl Stream {
 
     fn register(self: &Arc<Self>, tag: ConsumerTag) -> Result<Registration, SubscribeError> {
         let mut consumers = self.consumers_lock();
-        if consumers.len() >= self.limits.max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag) {
+        if consumers.len() >= self.limits.get().max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag)
+        {
             return Err(SubscribeError::TooManyConsumers);
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);
@@ -444,7 +472,7 @@ impl Stream {
     /// call whenever one source delivered.
     pub async fn subscribe(self: &Arc<Self>, want: &Want, tag: ConsumerTag) -> Result<Subscription, SubscribeError> {
         let registration = self.register(tag.clone())?;
-        let deadline = Instant::now() + self.limits.probe_timeout;
+        let deadline = Instant::now() + self.track_timeouts().0;
         let picks = self.select(want, tag.feeds_transcode, deadline).await?;
         Ok(Subscription::new(self.clone(), picks, registration, deadline, tag))
     }
@@ -452,7 +480,7 @@ impl Stream {
     /// Holds the sources `want` selects open, without reading them.
     pub async fn preload(self: &Arc<Self>, want: &Want) -> Result<Preload, SubscribeError> {
         let registration = self.register(ConsumerTag::new("preload"))?;
-        let picks = self.select(want, false, Instant::now() + self.limits.probe_timeout).await?;
+        let picks = self.select(want, false, Instant::now() + self.track_timeouts().0).await?;
         Ok(Preload { _picks: picks, _registration: registration })
     }
 

@@ -1,0 +1,15 @@
+Filters:
+  T.. = Timeline support
+  .S. = Slice threading
+  ..C = Command support
+  A = Audio input/output
+  V = Video input/output
+  N = Dynamic number and/or type of input/output
+  | = Source or sink filter
+ ------
+ T.. drawtext        V->V       Draw text on top of video frames using libfreetype library.
+ ..C scale            V->V       Scale the input video size and/or convert the image format.
+ T.. hflip            V->V       Horizontally flip the input video.
+ ... aresample        A->A       Resample audio data.
+ ... testsrc          |->V       Generate test pattern.
+ ... flite            |->A       Synthesize voice from text using libflite.

@@ -107,6 +107,7 @@ mod gate {
             config: RtspServerConfig::default(),
             auth,
             bad_credentials: Refusals::new(),
+            udp: None,
         }
     }
 

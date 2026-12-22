@@ -27,11 +27,34 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some(heading) = line.strip_prefix("### `") else { continue };
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
-        assert!(path.starts_with("/api"), "{line}");
+        assert!(path.starts_with("/api") || is_shim(path) || is_profiler(path), "{line}");
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
     }
     assert!(found.len() >= 37, "{} operations on the page", found.len());
     found
+}
+
+/// A route of the profiler (F21D2): outside `/api`, Go's own spelling, and
+/// not in the OpenAPI file (a debugging tool on its own credential).
+fn is_profiler(path: &str) -> bool {
+    path.starts_with("/debug/pprof")
+}
+
+/// An RTSPtoWeb route (HASSHM1): outside `/api`, RTSPtoWeb's own spelling.
+fn is_shim(path: &str) -> bool {
+    path == "/static" || path == "/streams" || path == "/schema.json" || path.starts_with("/stream/")
+}
+
+/// A `ROUTES` entry of the RTSPtoWeb routes (`/stream/x/channel/0/add`) as
+/// the page spells it (`/stream/{id}/channel/{channel}/add`).
+fn shim_template(path: &str) -> String {
+    match path.strip_prefix("/stream/x/") {
+        Some(rest) => match rest.strip_prefix("channel/0") {
+            Some(tail) => format!("/stream/{{id}}/channel/{{channel}}{tail}"),
+            None => format!("/stream/{{id}}/{rest}"),
+        },
+        None => path.to_owned(),
+    }
 }
 
 async fn described(api: &Api) -> BTreeSet<(String, String)> {
@@ -63,8 +86,11 @@ fn v1_template(path: &str) -> String {
 fn routed() -> BTreeSet<(String, String)> {
     let mut found: BTreeSet<(String, String)> = ROUTES
         .iter()
-        .filter(|(_, uri)| uri.starts_with("/api"))
-        .map(|(method, uri)| (method.to_ascii_lowercase(), v1_template(uri.split('?').next().unwrap())))
+        .filter(|(_, uri)| uri.starts_with("/api") || is_shim(uri.split('?').next().unwrap()))
+        .map(|(method, uri)| {
+            let path = uri.split('?').next().unwrap();
+            (method.to_ascii_lowercase(), shim_template(&v1_template(path)))
+        })
         .collect();
     for path in [
         "/api/hls/playlist.m3u8",
@@ -91,7 +117,7 @@ fn routed() -> BTreeSet<(String, String)> {
 #[tokio::test]
 async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
-    let page = documented(&page());
+    let page: BTreeSet<_> = documented(&page()).into_iter().filter(|(_, path)| !is_profiler(path)).collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();
     let extra: Vec<_> = page.difference(&described).collect();
@@ -108,11 +134,13 @@ async fn every_route_the_router_serves_is_on_the_page() {
 
 #[tokio::test]
 async fn every_operation_on_the_page_is_answered() {
-    let api = Api::new();
+    let api = profiled();
     for (method, path) in documented(&page()) {
-        let path = path.replace("{id}", "abc").replace("{name}", "abc");
+        let path = path.replace("{id}", "abc").replace("{name}", "abc").replace("{channel}", "0");
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
-        let reply = api.call(method.clone(), &path).await;
+        // The profiler has a credential of its own.
+        let credential = if is_profiler(&path) { format!("Bearer {PROFILER_TOKEN}") } else { basic(USER, PASS) };
+        let reply = api.send(method.clone(), &path, Vec::new(), Some(&credential)).await;
         assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
         assert!(
             !(reply.status == StatusCode::NOT_FOUND && reply.text() == "not found"),

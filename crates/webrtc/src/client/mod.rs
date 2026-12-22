@@ -111,7 +111,7 @@ fn fastrand_u32() -> u32 {
 /// addresses the filters name.
 fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Vec<SocketAddr>, PeerError> {
     let filters = &config.address_filters;
-    let mut hosts = host_candidates(bound, &[]);
+    let mut hosts = host_candidates(bound, &[], &crate::filters::Filters::default());
     hosts.retain(|a| filters.allow_loopback || !a.ip().is_loopback());
     if !filters.ips.is_empty() {
         hosts.retain(|a| filters.ips.contains(&a.ip()));

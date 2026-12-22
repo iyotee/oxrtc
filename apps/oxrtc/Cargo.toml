@@ -14,12 +14,19 @@ path = "src/main.rs"
 
 [dependencies]
 oxrtc-core.workspace = true
+oxrtc-diag.workspace = true
+# `pem_roots`: the certificates of `hass.ca_file`.
+oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
+oxrtc-auth = { path = "../../crates/auth" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
+oxrtc-hass = { path = "../../crates/hass" }
 oxrtc-http-client = { path = "../../crates/http-client" }
 oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
 oxrtc-mp4.workspace = true
+# The `onvif://` source: asks a camera where its stream is (F18, OVB2).
+oxrtc-onvif-client = { path = "../../crates/onvif-client" }
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
 oxrtc-webrtc = { path = "../../crates/webrtc" }
@@ -35,6 +42,9 @@ log = { version = "0.4.35", features = ["std"] }
 # do not depend on what retina asks for.
 jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 thiserror = "2"
+# The password of `oxrtc auth hash`, typed without echo (F20A2): the one place a
+# terminal is read, safe code on our side (the platform calls are inside the crate).
+rpassword = "7"
 
 # The physical memory the output budget is sized from where there is no
 # /proc/meminfo (Windows, macOS: D45). Already in the graph as the tests'
@@ -50,6 +60,8 @@ sysinfo = { version = "0.30.13", default-features = false }
 windows-service = "0.8"
 
 [dev-dependencies]
+# The watcher's decision under any sequence of stamps and times (watch_tests.rs).
+proptest.workspace = true
 # A certificate and a TLS client for the HTTPS and RTSPS tests (D62).
 oxrtc-net = { workspace = true, features = ["testing"] }
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util"] }

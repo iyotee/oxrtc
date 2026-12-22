@@ -17,6 +17,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::net::TcpStream;
 
 /// Longest version 1 header, the line and its CR LF (the specification's).
 pub const MAX_V1_BYTES: usize = 107;
@@ -201,6 +202,48 @@ impl std::fmt::Display for ReadError {
 }
 
 impl std::error::Error for ReadError {}
+
+/// Whether the first bytes of a connection from a trusted peer begin a header:
+/// `Some(true)` when they do, `Some(false)` when they cannot (the peer wrote
+/// none, and what it wrote is its own protocol's), `None` while they are a
+/// prefix of a signature and say neither yet.
+pub fn begins_header(buf: &[u8]) -> Option<bool> {
+    let v1 = buf.iter().zip(V1_SIGNATURE).all(|(a, b)| a == b);
+    let v2 = buf.iter().zip(V2_SIGNATURE).all(|(a, b)| *a == b);
+    if (v1 && buf.len() >= V1_SIGNATURE.len()) || (v2 && buf.len() >= V2_SIGNATURE.len()) {
+        Some(true)
+    } else if v1 || v2 {
+        None
+    } else {
+        Some(false)
+    }
+}
+
+/// How often a connection whose first bytes are a prefix of a signature is
+/// looked at again.
+const PEEK_PAUSE: Duration = Duration::from_millis(5);
+
+/// Looks, without taking a byte, at whether a trusted peer begins with a
+/// header. A peer that writes none is served as itself (MediaMTX 1.21.3's
+/// `rtspTrustedProxies` does: a program on the proxy's own host keeps
+/// working); one that writes nothing at all, or a part of a signature and then
+/// nothing, is cut at `timeout`.
+pub async fn peek_header(socket: &TcpStream, timeout: Duration) -> Result<bool, ReadError> {
+    let look = async {
+        let mut buf = [0u8; 12];
+        loop {
+            let n = socket.peek(&mut buf).await.map_err(ReadError::Io)?;
+            if n == 0 {
+                return Err(ReadError::Io(io::ErrorKind::UnexpectedEof.into()));
+            }
+            if let Some(begins) = begins_header(buf.get(..n).unwrap_or_default()) {
+                return Ok(begins);
+            }
+            tokio::time::sleep(PEEK_PAUSE).await;
+        }
+    };
+    tokio::time::timeout(timeout, look).await.map_err(|_| ReadError::Timeout)?
+}
 
 /// Reads the header a trusted proxy writes first, taking its bytes and no
 /// other (what follows is the client's own), within `timeout`.

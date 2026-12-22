@@ -8,10 +8,14 @@
 //! how many were lost.
 
 use std::io::Write;
+use std::sync::Arc;
 
-use oxrtc_logsink::queue;
+use oxrtc_logsink::queue::{self, Notice};
+use oxrtc_logsink::sink::Sink;
 use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
+
+use super::style::Style;
 
 /// Lines held while the reader is slow: about 1 MiB of typical lines.
 pub use queue::DEFAULT_CAPACITY as QUEUE_LINES;
@@ -23,24 +27,23 @@ pub struct LogWriter(queue::Writer);
 /// Writes out what is queued, then stops the thread, when dropped.
 pub type LogFlush = queue::Flush;
 
-/// The notice written ahead of the next line when `lost` lines were dropped.
-fn notice(lost: u64) -> Vec<u8> {
-    let time = crate::clock::now();
-    let text = super::line(
-        &time,
-        Level::WARN,
-        "oxrtc",
-        &format!("{lost} log lines dropped: their reader did not keep up"),
-        &[],
-    );
+/// The line a [`Notice`] is written as: a drop count ahead of the next line,
+/// or what a sink has to say (a rotation it could not do).
+fn notice(style: &Style, what: &Notice) -> Vec<u8> {
+    let message = match what {
+        Notice::Dropped(lost) => format!("{lost} log lines dropped: their reader did not keep up"),
+        Notice::Said(text) => text.clone(),
+    };
+    let text = super::layer::render(style, crate::clock::instant(), Level::WARN, "oxrtc", &message, &[]);
     let mut line = text.into_bytes();
     line.push(b'\n');
     line
 }
 
-/// A writer to `sink` through a queue of `capacity` lines, and its flush.
-pub fn spawn(sink: Box<dyn Write + Send>, capacity: usize) -> std::io::Result<(LogWriter, LogFlush)> {
-    let (writer, flush) = queue::spawn(sink, capacity, notice)?;
+/// A writer to `sink` through a queue of `capacity` lines, and its flush;
+/// the notice of a drop is written in the layout `style` names.
+pub fn spawn(sink: Box<dyn Sink>, capacity: usize, style: Arc<Style>) -> std::io::Result<(LogWriter, LogFlush)> {
+    let (writer, flush) = queue::spawn(sink, capacity, move |what| notice(&style, &what))?;
     Ok((LogWriter(writer), flush))
 }
 
@@ -48,6 +51,16 @@ impl LogWriter {
     /// Lines lost since the last line written out.
     pub fn dropped(&self) -> u64 {
         self.0.dropped()
+    }
+
+    /// Queues one whole line; never blocks.
+    pub fn send(&self, line: &[u8]) {
+        self.0.send(line);
+    }
+
+    /// Asks the sink's thread to open its file again.
+    pub fn reopen(&self) {
+        self.0.reopen();
     }
 }
 
@@ -71,7 +84,7 @@ impl<'a> MakeWriter<'a> for LogWriter {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use super::*;
 
@@ -89,14 +102,21 @@ mod tests {
 
     #[test]
     fn the_drop_notice_is_a_log_line_of_the_binary() {
-        let text = String::from_utf8(notice(7)).unwrap();
+        let text = String::from_utf8(notice(&Style::default(), &Notice::Dropped(7))).unwrap();
         assert!(text.ends_with(" WRN [app] 7 log lines dropped: their reader did not keep up\n"), "{text}");
+    }
+
+    #[test]
+    fn what_a_sink_says_is_a_warning_in_the_binarys_layout() {
+        let text = String::from_utf8(notice(&Style::default(), &Notice::Said("cannot rotate x".into()))).unwrap();
+        assert!(text.ends_with(" WRN [app] cannot rotate x\n"), "{text}");
     }
 
     #[test]
     fn a_line_written_reaches_the_sink_when_flushed() {
         let out = Arc::new(Mutex::new(Vec::new()));
-        let (mut writer, flush) = spawn(Box::new(Shared(out.clone())), 8).unwrap();
+        let (mut writer, flush) =
+            spawn(Box::new(oxrtc_logsink::sink::Plain(Shared(out.clone()))), 8, Arc::default()).unwrap();
         writer.write_all(b"one\n").unwrap();
         drop(flush);
         assert_eq!(out.lock().unwrap().as_slice(), b"one\n");

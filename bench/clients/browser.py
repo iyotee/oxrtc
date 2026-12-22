@@ -9,6 +9,7 @@ last getStats() counters.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -36,6 +37,9 @@ class Viewer:
     # Reconnect as openIVR's live view does (whep_probe.mjs, RECONNECT): for a
     # server that closes its viewers' sessions when the source drops.
     reconnect: bool = False
+    # Each presented picture is also read as `camera`, `slate` or `other` (framecode.classify_rgba): scenarios
+    # with `always:` (F24B1).
+    classify: bool = False
 
     def job(self) -> dict:
         return {
@@ -43,7 +47,7 @@ class Viewer:
             "referenceWidth": self.reference_width, "decode": self.decode,
             "cycles": self.cycles, "holdAfterFirstFrameMs": self.hold_after_first_frame_ms,
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
-            "reconnect": self.reconnect,
+            "reconnect": self.reconnect, "classify": self.classify,
         }
 
 
@@ -66,12 +70,18 @@ def cycle_delays(cycles: int, spread_ms: int) -> list[int]:
     return [int(((i * GOLDEN) % 1.0) * spread_ms) for i in range(cycles)]
 
 
+MAX_STATS_TICKS_ENV = "OXRTC_BENCH_MAX_STATS_TICKS"
+
+
 class BrowserProbe:
     """One headless browser holding every WebRTC viewer of a run."""
 
     def __init__(self, workdir: Path, origin: str, viewers: list[Viewer], seconds: float,
-                 channel: str = "msedge", tile_width: int | None = None):
+                 channel: str = "msedge", tile_width: int | None = None, wrap: list[str] | None = None):
         self.workdir = workdir
+        #: A command prefix the probe is run behind: R03's shaped viewer runs in the netem lab's namespace
+        #: (netem_lab.Lab.wrap), as root, so its Chromium is started without the sandbox it refuses to run as root.
+        self.wrap = list(wrap or [])
         self.job_path = workdir / "probe-job.json"
         self.out_path = workdir / "probe-out.json"
         self.seconds = seconds
@@ -79,9 +89,15 @@ class BrowserProbe:
             "origin": origin, "channel": channel, "seconds": seconds,
             "viewers": [v.job() for v in viewers], "maxFramesPerViewer": 200_000,
         }
+        if self.wrap:
+            self.job["noSandbox"] = True
         if tile_width:
             # Each viewer a tile of that width at 16:9 on a 1920x1080 page (RC5).
             self.job["tileWidth"] = int(tile_width)
+        if os.environ.get(MAX_STATS_TICKS_ENV):
+            # The readings of getStats() kept per viewer before they are thinned (clients/ticks.js): a test of the
+            # thinning on a short run; an acceptance run leaves it unset (3600, an hour at one reading a second).
+            self.job["maxStatsTicks"] = int(os.environ[MAX_STATS_TICKS_ENV])
         self.child: Child | None = None
 
     @staticmethod
@@ -94,7 +110,7 @@ class BrowserProbe:
             raise FileNotFoundError("node not found (set OXRTC_NODE)")
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.job_path.write_text(json.dumps(self.job), encoding="utf-8")
-        self.child = Child("browser", [node, str(PROBE), str(self.job_path), str(self.out_path)],
+        self.child = Child("browser", [*self.wrap, node, str(PROBE), str(self.job_path), str(self.out_path)],
                            self.workdir / "browser.log").start()
         return self
 

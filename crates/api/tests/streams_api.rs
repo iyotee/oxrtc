@@ -105,7 +105,7 @@ async fn a_probe_opens_the_stream_lists_itself_and_lets_go() {
     assert!(eventually(Duration::from_secs(2), || stream.snapshot().consumers.is_empty()).await);
     // Unknown stream, and a query that is not one.
     assert_eq!(api.call(Method::GET, "/api/streams?src=nope&video=all").await.status, StatusCode::NOT_FOUND);
-    assert_eq!(api.call(Method::GET, "/api/streams?src=cam&video=vp9").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(api.call(Method::GET, "/api/streams?src=cam&video=vp7").await.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

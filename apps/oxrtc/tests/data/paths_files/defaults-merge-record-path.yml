@@ -1,0 +1,4 @@
+pathDefaults:
+  recordPath: ./rec/%Y
+paths:
+  a:

@@ -5,6 +5,7 @@
 
 pub mod http;
 pub mod launch;
+pub mod reader;
 pub mod webcam;
 pub mod whep;
 
@@ -199,13 +200,16 @@ impl FakeCamera {
             .spawn()
             .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.go2rtc.display()));
         let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp, api_port: api };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        // 30 s, as the publication below: go2rtc.exe did not listen within 10 s
+        // in 3 runs of 20 on this PC with every core busy (its log nearly empty:
+        // not started yet, no defect to wait for).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while TcpStream::connect(("127.0.0.1", rtsp)).await.is_err() {
             // Its own words in the failure: a port taken in between, a
             // refused bind and a slow start read the same from outside.
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "go2rtc did not listen on {rtsp} within 10 s (exited: {:?}); its log:\n{}",
+                "go2rtc did not listen on {rtsp} within 30 s (exited: {:?}); its log:\n{}",
                 me.child.try_wait(),
                 std::fs::read_to_string(&log_path).unwrap_or_default()
             );
@@ -410,6 +414,14 @@ fn is_ffmpeg(process: &sysinfo::Process) -> bool {
     process.thread_kind().is_none() && process.name().to_ascii_lowercase().starts_with("ffmpeg")
 }
 
+/// A question oxrtc asks FFmpeg about itself (`-hide_banner -encoders`, `-version`: F16 FFIN2),
+/// which reads no input and runs for a few tens of milliseconds, once, at the first use: not
+/// one of the transcodes and captures these tests count.
+fn is_probe(process: &sysinfo::Process) -> bool {
+    let cmd = process.cmd();
+    cmd.iter().any(|arg| arg == "-hide_banner") && !cmd.iter().any(|arg| arg == "-i" || arg == "-f")
+}
+
 /// The FFmpeg processes `parent` started itself (its direct children).
 pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     let mut system = sysinfo::System::new();
@@ -418,7 +430,7 @@ pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     system
         .processes()
         .iter()
-        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process))
+        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process) && !is_probe(process))
         .map(|(pid, _)| pid.as_u32())
         .collect()
 }

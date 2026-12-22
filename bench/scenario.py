@@ -38,6 +38,10 @@ recording stream). `queries` are tried in order until one is not answered
     camera_source, upstream               how the contenders read the cameras: over RTSP (default), or pulled over
                                           WebRTC (`whep`, `ws`) from a go2rtc or MediaMTX camera server on the PC's
                                           LAN address (pull_keys.py says each; WR01-WR08, PLAN-F29-WEBRTCSRC.md)
+    always: {...}                         streams that stay available while their camera is away, and pictures read
+                                          as camera or slate (always_keys.py says each; AA01-AA05, PLAN-F24-ALWAYS.md)
+    netem: {viewer, delay_ms, loss_pct, ...}   one WebRTC viewer runs in the netem lab's namespace, behind a shaped
+                                         link, the others not (netem_keys.py says each; R03; netem/README.md)
     smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
                                           published: left out of `--scenarios all` and of the published-ids
                                           test (test_stats.py); run it by name to prove something, nothing more
@@ -55,7 +59,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_keys  # noqa: E402
 import ingest_keys  # noqa: E402
+import netem_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
@@ -64,7 +70,7 @@ SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
-            "smoke_only", *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
+            "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
@@ -205,6 +211,7 @@ def validate(data: dict) -> None:
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
     pull_keys.validate(data, layout(data), ScenarioError)
+    always_keys.validate(data, count, camera_list, profiles(data), layout(data), ScenarioError)
     if "smoke_only" in data and not isinstance(data["smoke_only"], bool):
         raise ScenarioError("smoke_only must be true or false")
     if layout(data) not in LAYOUTS:
@@ -248,8 +255,17 @@ def validate(data: dict) -> None:
         if fault.get("down_s", 0) <= 0 or fault.get("at_s", -1) < 0:
             raise ScenarioError("a fault has at_s >= 0 and down_s > 0")
     viewers += ingest_keys.validate(data, count, camera_list, SUFFIXES, MAX_VIEWERS, ScenarioError)
+    if "netem" in data and layout(data) == "real":
+        raise ScenarioError("netem is for the lab's own cameras: the real layout has its own viewers")
+    netem_keys.validate(data, sum(len(camera_list(g, count, ids)) * int(g.get("per_camera", 1))
+                                  for g in data.get("webrtc") or []), ScenarioError)
     if viewers > MAX_VIEWERS:
         raise ScenarioError(f"{viewers} consumers: more than {MAX_VIEWERS}")
+
+
+def netem(data: dict) -> dict | None:
+    """The run's normalized `netem:` settings (one shaped viewer), or None (netem_keys.py)."""
+    return netem_keys.spec(data)
 
 
 def wants(data: dict) -> set[str]:
@@ -264,3 +280,8 @@ def record(data: dict) -> dict | None:
 def playback(data: dict) -> bool:
     """Whether the playback listener is on for this run (record_keys.py)."""
     return record_keys.playback(data)
+
+
+def always(data: dict) -> dict | None:
+    """The run's normalized `always:` settings, or None (always_keys.py)."""
+    return always_keys.normalize(data)

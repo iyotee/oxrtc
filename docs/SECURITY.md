@@ -52,7 +52,9 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    `allow_config_read` hands out the file with every credential in it,
    `allow_config_write` lets the API rewrite it (never `api.allow_*`, the
    authentication switches nor `ffmpeg:`), `allow_restart` and `allow_exit`
-   let the API stop the server. `allow_stream_changes` (on, because openIVR
+   let the API stop the server, `allow_reload` lets it read the file again
+   (it applies only what the operator's own file says; a file that does not
+   load changes nothing). `allow_stream_changes` (on, because openIVR
    and Home Assistant add their cameras through it) can be turned off when the
    file is the only source of streams.
 5. **Leave `api.origin` empty.** It refuses a page of another site that would
@@ -64,7 +66,12 @@ password from `127.0.0.1` is let in on RTSP), and has `exec:`, `echo:` and
    to frame the pages; leave it empty unless a dashboard frames them.
 6. **Open the WebRTC port, and only it,** to viewers outside the LAN (UDP and
    TCP 8555), or give them a TURN server (`webrtc.ice_servers`). The API need
-   not be reachable by them directly.
+   not be reachable by them directly. A TURN server that runs with a shared
+   secret (coturn's `use-auth-secret`) is used without a long-lived password:
+   `username: AUTH_SECRET` and the secret as `credential` make oxrtc generate
+   a pair that dies in 24 hours (renewed after 12), so a log or a leaked file
+   shows a credential that has expired by the time anyone uses it; the secret
+   itself is as sensitive as any password of the file (point 7).
 7. **Keep the file private** (`chmod 600`, the service's own user): it holds
    the cameras' and the API's passwords. oxrtc never writes it unless
    `api.allow_config_write` says so, and then with the file's own permissions.
@@ -141,7 +148,8 @@ last untrusted hop are never read either. A proxy in front of RTSP writes the
 PROXY protocol (HAProxy, version 1 or 2: nginx `proxy_protocol on`, HAProxy
 `send-proxy-v2`) and is listed in `rtsp.trusted_proxies`
 (MediaMTX's `rtspTrustedProxies`): a listed peer that sends no header is
-closed.
+served as itself (a program on the proxy's own host), one that sends a bad
+header, or nothing within 5 s, is closed.
 
 Under a path, `api.base_path: /oxrtc` serves every route and page under it
 (go2rtc's `base_path`), so the proxy need not strip it: pass the request
@@ -167,6 +175,7 @@ strips and names is still honoured, before `base_path`).
 | A page of another site using the browser's credential | refused (`403`) for the WebSocket and every change; a `GET` of another site never sets a stream | checked on the WebSocket alone; its `POST` routes take another site's form (measured) |
 | The web interface framed or scripted by another page | Content-Security-Policy with this server's scripts only and frames by the sites `api.frame_ancestors` lists only (none by default), `X-Frame-Options: SAMEORIGIN`, `nosniff`; every text shown as text | none of the three headers, so any site frames its pages (measured) |
 | Credentials in logs and answers | every source shown as `rtsp://***@host/...`: in the log, `/api/streams`, errors, the web interface; TURN credentials and the API's never logged | sources masked in `/api/streams` |
+| A password kept in the file, or put into it by a value that is not what it seems | `${NAME}` takes it from the environment, `env:` or `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=`), so the file holds none; the value is the scalar's text and nothing else (a ` #`, a `: ` or a line break in it cannot end the line, add a key or add a stream), a name is 1 to 128 of `A-Za-z0-9_.-` (never a path) and a credential a regular file of 64 KiB; every substituted value is hidden wherever it appears, as a URL's password is | pasted into the text, so a value can add a stream or end the line; `${../../x}` reads a file out of the credentials directory; a value is masked only when found |
 | A compromised FFmpeg (a hostile camera's stream exploiting a decoder) | on Linux, through `oxrtc-exec`: killed with oxrtc even on `SIGKILL`, no new privileges, 4 GiB of address space, no file written, Landlock read-only to the system's libraries (not the configuration, not oxrtc's environment); on Windows a job object that dies with oxrtc | an ordinary child process, which outlives a killed go2rtc |
 | A camera or a viewer exhausting memory | every queue, buffer, map and connection count bounded, each with a test: a frame 8 MiB, a viewer's queue 2 s or 8 MiB, a recorder's 10 s or 32 MiB, one budget for every HTTP and WebSocket reader (`api.output_memory`) | no budget for its RTSP readers (measured) |
 | A viewer posing as another through a forwarding header, or all viewers counted as the proxy | `X-Forwarded-For` is read from the peers of `api.trusted_proxies` only, right to left to the first hop that is not listed; PROXY protocol headers from `rtsp.trusted_proxies` only | go2rtc only writes the header's text beside the peer's address in a consumer's listing, believed from any caller (`pkg/core/connection.go`), and counts no address; MediaMTX has both lists |
@@ -210,9 +219,12 @@ the GitHub command line checks with no other tool (as MediaMTX's archives can
 be): `gh attestation verify $asset --repo iyotee/oxrtc`, and `gh attestation
 verify oci://ghcr.io/iyotee/oxrtc:0.3.1 --repo iyotee/oxrtc` for an image. `SHA256SUMS` is signed too, and covers every other asset (the
 SBOMs among them): `sha256sum -c --ignore-missing SHA256SUMS` after verifying
-its bundle checks them all. The archives are rebuilt byte for byte from the same
-commit by `scripts/release_local.py`, and name no path of the machine that
-built them (D64, [PACKAGING.md](PACKAGING.md)).
+its bundle checks them all. `scripts/release_local.py` makes the same archives on
+a developer's machine (fixed file order and timestamps, so the same binaries
+make the same archive), and none names a path of the machine that built it
+(D64, [PACKAGING.md](PACKAGING.md)). The compiled binaries themselves are not
+claimed to be bit-for-bit reproducible across machines (D33): what ties an
+asset to its source is the signature, not a rebuild.
 
 Releases up to 0.3.0 are not signed (the version in the commands above is an example: use a release's own). A release made on a developer's
 machine because Actions could not run (D33) is not signed either, and says so.

@@ -4,6 +4,11 @@
 
 use crate::wav::{Format, MAX_HEADER_BYTES, Reader};
 
+/// The ADPCM codecs' harness (G.722; G.726 joins it).
+#[path = "fuzzing_adpcm.rs"]
+mod adpcm;
+pub use adpcm::{adpcm_bytes, g722};
+
 /// What the reader gives for `stream` fed in pieces of `chunk` bytes: the
 /// format, the samples, and whether it refused the stream.
 fn read(chunk: usize, stream: &[u8]) -> Result<(Option<Format>, Vec<u8>, bool), String> {

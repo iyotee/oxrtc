@@ -148,6 +148,17 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<ServiceCommand, C
     })
 }
 
+/// The directory a service works from: the configuration's own. A service
+/// starts in `C:\Windows\System32`, where a relative path of the configuration
+/// (`file:secrets/pass`, `hass.config`, a log or recording directory) would be
+/// read, or written, in the system's directory; beside the configuration it
+/// finds what the operator put there. `None` when the path has no directory
+/// part (a file name alone: the process's own directory is then right).
+pub fn working_directory(config: &std::path::Path) -> Option<PathBuf> {
+    let parent = config.parent()?;
+    if parent.as_os_str().is_empty() { None } else { Some(parent.to_owned()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +288,18 @@ mod tests {
         // Only the first argument names it: `-c service` is a piece of configuration.
         assert!(matches!(parse_line(["-c".to_owned(), "service".to_owned()]), Ok(Command::Run { .. })));
         assert_eq!(parse_line(["service".to_owned()]), Err(CliError::NoServiceVerb));
+    }
+
+    #[test]
+    fn a_service_works_from_the_directory_of_its_configuration() {
+        use std::path::Path;
+        #[cfg(windows)]
+        assert_eq!(
+            working_directory(Path::new("C:\\ProgramData\\oxrtc\\oxrtc.yaml")),
+            Some(PathBuf::from("C:\\ProgramData\\oxrtc"))
+        );
+        assert_eq!(working_directory(Path::new("/etc/oxrtc/oxrtc.yaml")), Some(PathBuf::from("/etc/oxrtc")));
+        assert_eq!(working_directory(Path::new("oxrtc.yaml")), None);
+        assert_eq!(working_directory(Path::new("")), None);
     }
 }

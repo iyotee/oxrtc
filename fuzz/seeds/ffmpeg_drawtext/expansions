@@ -1,0 +1,1 @@
+0fontfile=Arial:text=%{pts:hms} %{n} 100%:alpha=if(lt(t\,2)\,t/2\,1)

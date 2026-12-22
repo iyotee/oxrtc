@@ -220,6 +220,16 @@ proptest! {
     }
 
     #[test]
+    fn any_text_as_a_candidate(data in prop::collection::vec(any::<u8>(), 0..80)) {
+        prop_assert_eq!(candidate_text(&data), Ok(()));
+    }
+
+    #[test]
+    fn candidate_shapes_are_classified(text in "([0-9.]{1,15}|\\[[0-9a-f:]{2,12}\\]|[a-z0-9._-]{1,30}|stun)(:[0-9]{1,6})?") {
+        prop_assert_eq!(candidate_text(text.as_bytes()), Ok(()));
+    }
+
+    #[test]
     fn any_text_as_an_ice_url(data in prop::collection::vec(any::<u8>(), 0..80)) {
         prop_assert_eq!(ice_url(&data), Ok(()));
     }
@@ -230,7 +240,8 @@ proptest! {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 7] = [
+    let harnesses: [(&str, Harness); 8] = [
+        ("candidate_text", candidate_text),
         ("turn_datagrams", turn_datagrams),
         ("turn_stream", turn_stream),
         ("ice_url", ice_url),

@@ -104,7 +104,9 @@ impl Selector {
             }
             self.patterns.insert(at, (pattern, choice));
         } else {
-            oxrtc_core::hub::validate_name(entry).map_err(|_| SelectError::Name)?;
+            if !oxrtc_core::paths::is_plain_name(entry) {
+                return Err(SelectError::Name);
+            }
             if self.names.insert(entry.to_owned(), choice).is_some() {
                 return Err(SelectError::Twice);
             }

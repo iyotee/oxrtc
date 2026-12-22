@@ -1,0 +1,7 @@
+streams:
+  cam: rtsp://u:p@h/x
+pathDefaults:
+  sourceOnDemand: yes
+paths:
+  '~^(.+)$':
+    source: rtsp://other:8554/$G1

@@ -1,0 +1,161 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+use super::*;
+
+fn resolved(method: &str, uri: &str) -> Option<Resolved> {
+    resolve(method, &uri.parse::<Uri>().unwrap())
+}
+
+fn checks(method: &str, uri: &str) -> Vec<Required> {
+    match resolved(method, uri) {
+        Some(Resolved::Checks(checks)) => checks,
+        other => panic!("{method} {uri}: {other:?}"),
+    }
+}
+
+fn need(action: Action, protocol: Protocol, subject: Subject) -> Required {
+    Required { action, protocol, subject }
+}
+
+fn named(name: &str) -> Subject {
+    Subject::Named(name.to_owned())
+}
+
+#[test]
+fn a_pattern_matches_whole_segments() {
+    assert!(matches("/api/streams", "/api/streams"));
+    assert!(!matches("/api/streams", "/api/streams/"));
+    assert!(!matches("/api/streams", "/api/streams.dot"));
+    assert!(matches("/stream/{id}/info", "/stream/cam1/info"));
+    assert!(!matches("/stream/{id}/info", "/stream//info"), "an empty segment is no id");
+    assert!(!matches("/stream/{id}/info", "/stream/a/b/info"));
+    assert!(matches("/debug/pprof/", "/debug/pprof/"));
+    assert!(!matches("/debug/pprof", "/debug/pprof/"));
+}
+
+#[test]
+fn the_action_names_round_trip_and_the_path_ones_are_those_of_the_contract() {
+    for action in Action::ALL {
+        assert_eq!(Action::parse(action.as_str()), Some(action));
+    }
+    assert_eq!(Action::parse("admin"), None);
+    let per_stream: Vec<&str> = Action::ALL.into_iter().filter(|a| a.needs_path()).map(Action::as_str).collect();
+    assert_eq!(per_stream, ["publish", "read", "playback", "streams", "talk", "record"]);
+}
+
+#[test]
+fn a_listing_is_filtered_and_a_named_read_is_checked_on_its_name() {
+    assert_eq!(checks("GET", "/api/streams"), [need(Action::Read, Protocol::Http, Subject::Listing)]);
+    assert_eq!(checks("GET", "/api/streams?src=cam1"), [need(Action::Read, Protocol::Http, named("cam1"))]);
+    assert_eq!(checks("GET", "/api/preload"), [need(Action::Read, Protocol::Http, Subject::Listing)]);
+    assert_eq!(checks("PUT", "/api/preload?src=cam1"), [need(Action::Read, Protocol::Http, named("cam1"))]);
+}
+
+#[test]
+fn a_read_only_grant_cannot_make_the_server_open_a_source() {
+    // go2rtc's GetOrPatch: `name=` beside `src=` opens the source as `name`.
+    assert_eq!(checks("GET", "/api/frame.jpeg?src=cam1"), [need(Action::Read, Protocol::Http, named("cam1"))]);
+    assert_eq!(
+        checks("GET", "/api/stream.mp4?src=rtsp://x/y&name=new"),
+        [need(Action::Streams, Protocol::Http, named("new")), need(Action::Read, Protocol::Http, named("rtsp://x/y"))]
+    );
+}
+
+#[test]
+fn a_stream_change_is_checked_on_the_name_it_writes() {
+    assert_eq!(
+        checks("PUT", "/api/streams?name=cam2&src=rtsp://x"),
+        [need(Action::Streams, Protocol::Http, named("cam2"))]
+    );
+    let derived = crate::streams::named_after("rtsp://x");
+    assert_eq!(checks("PUT", "/api/streams?src=rtsp://x"), [need(Action::Streams, Protocol::Http, named(&derived))]);
+    assert_eq!(
+        checks("PUT", "/api/streams?name=b&from=a&src=x"),
+        [need(Action::Streams, Protocol::Http, named("b")), need(Action::Streams, Protocol::Http, named("a"))]
+    );
+    assert_eq!(checks("DELETE", "/api/streams?src=cam1"), [need(Action::Streams, Protocol::Http, named("cam1"))]);
+    assert_eq!(
+        checks("DELETE", "/api/publish?id=7"),
+        [need(Action::Streams, Protocol::Http, Subject::ById("7".into()))]
+    );
+    assert_eq!(
+        checks("POST", "/api/streams?src=cam1&dst=rtmp://y"),
+        [need(Action::Streams, Protocol::Http, named("cam1")), need(Action::Read, Protocol::Http, named("cam1"))]
+    );
+}
+
+#[test]
+fn a_missing_name_is_the_empty_one() {
+    assert_eq!(checks("DELETE", "/api/streams"), [need(Action::Streams, Protocol::Http, named(""))]);
+    assert_eq!(checks("PUT", "/api/streams"), [need(Action::Streams, Protocol::Http, named(""))]);
+}
+
+#[test]
+fn the_protocol_is_the_one_the_route_speaks() {
+    assert_eq!(checks("POST", "/api/webrtc?src=cam1"), [need(Action::Read, Protocol::Webrtc, named("cam1"))]);
+    assert_eq!(checks("GET", "/api/stream.m3u8?src=cam1"), [need(Action::Read, Protocol::Hls, named("cam1"))]);
+    assert_eq!(checks("GET", "/api/stream.mpd?src=cam1"), [need(Action::Read, Protocol::Hls, named("cam1"))]);
+}
+
+#[test]
+fn the_control_routes_need_api_and_the_configuration_needs_config() {
+    let api = [need(Action::Api, Protocol::Http, Subject::None)];
+    for (method, uri) in [
+        ("POST", "/api/restart"),
+        ("POST", "/api/exit"),
+        ("GET", "/api/streams.dot"),
+        ("DELETE", "/api/log"),
+        ("PUT", "/api/webrtc/ice"),
+        ("GET", "/api/v1/streams/cam1"),
+        ("POST", "/api/hooks/flush"),
+    ] {
+        assert_eq!(checks(method, uri), api, "{method} {uri}");
+    }
+    for method in ["GET", "POST", "PATCH"] {
+        assert_eq!(checks(method, "/api/config"), [need(Action::Config, Protocol::Http, Subject::None)]);
+    }
+    assert_eq!(checks("GET", "/api/v1/profile"), [need(Action::Pprof, Protocol::Http, Subject::None)]);
+}
+
+#[test]
+fn an_id_in_the_path_is_the_stream_and_is_decoded() {
+    assert_eq!(checks("POST", "/stream/cam%201/add"), [need(Action::Streams, Protocol::Http, named("cam 1"))]);
+    assert_eq!(checks("POST", "/stream/a+b/add"), [need(Action::Streams, Protocol::Http, named("a+b"))]);
+    assert_eq!(checks("GET", "/stream/cam1/channel/0/info"), [need(Action::Read, Protocol::Http, named("cam1"))]);
+    assert_eq!(checks("POST", "/stream/cam1/channel/0/webrtc"), [need(Action::Read, Protocol::Webrtc, named("cam1"))]);
+    assert_eq!(checks("GET", "/streams"), [need(Action::Read, Protocol::Http, Subject::Listing)]);
+}
+
+#[test]
+fn a_session_resource_is_a_capability_and_the_socket_is_checked_per_message() {
+    assert_eq!(resolved("PATCH", "/api/webrtc/abc"), Some(Resolved::Capability));
+    assert_eq!(resolved("DELETE", "/api/webrtc/abc"), Some(Resolved::Capability));
+    assert_eq!(resolved("GET", "/api/hls/segment.m4s?id=1"), Some(Resolved::Capability));
+    assert_eq!(resolved("GET", "/api/ws?src=cam1"), Some(Resolved::Socket));
+    assert_eq!(socket_message("webrtc", "cam1"), Some(need(Action::Read, Protocol::Webrtc, named("cam1"))));
+    assert_eq!(socket_message("hls", "cam1"), Some(need(Action::Read, Protocol::Hls, named("cam1"))));
+    for kind in ["mse", "mp4", "mjpeg"] {
+        assert_eq!(socket_message(kind, "cam1"), Some(need(Action::Read, Protocol::Http, named("cam1"))), "{kind}");
+    }
+    assert_eq!(socket_message("ping", "cam1"), None);
+}
+
+#[test]
+fn the_login_and_its_page_are_public_and_the_other_pages_need_a_grant() {
+    assert_eq!(resolved("POST", "/api/login"), Some(Resolved::Public));
+    assert_eq!(resolved("GET", "/api/login"), Some(Resolved::Public));
+    assert_eq!(resolved("POST", "/api/logout"), Some(Resolved::Public));
+    assert_eq!(resolved("GET", "/login.html"), Some(Resolved::Public));
+    assert_eq!(resolved("GET", "/log.html"), Some(Resolved::Grant));
+    assert_eq!(resolved("HEAD", "/log.html"), Some(Resolved::Grant));
+    assert_eq!(resolved("GET", "/api"), Some(Resolved::Grant));
+    assert_eq!(resolved("GET", "/debug/pprof/heap"), Some(Resolved::Own));
+}
+
+#[test]
+fn a_route_with_no_row_is_unclassified() {
+    assert_eq!(resolved("GET", "/no/such/route"), None);
+    assert_eq!(resolved("DELETE", "/api"), None);
+    assert_eq!(resolved("PUT", "/api/login"), None);
+    assert_eq!(resolved("POST", "/log.html"), None);
+}

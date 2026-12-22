@@ -67,6 +67,19 @@ def log_since(ref: refs.Reference, mark: int) -> list[str]:
     return [ln[-240:] for ln in keep[-6:]]
 
 
+def crashed(ref: refs.Reference) -> list[str]:
+    """The panic lines of a reference whose process is gone (go2rtc 1.9.15 dies on some cameras), else an empty list."""
+    child = ref.child
+    if child is None or child.popen is None or child.popen.poll() is None:
+        return []
+    try:
+        lines = (ref.workdir / f"{ref.name}.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    keep = [ln for ln in lines if ln.startswith(("panic:", "fatal error:")) or "pkg/" in ln and ".go:" in ln]
+    return [f"exit {child.popen.poll()}"] + [ln.strip()[:200] for ln in keep[:6]]
+
+
 def reference_side(ref: refs.Reference, case: Case, source: Path, camera: list[rtsp_tap.Packet], work: Path,
                    seconds: float, do_listen: bool) -> dict:
     log_path = ref.workdir / f"{ref.name}.log"
@@ -157,6 +170,11 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 result = reference_side(ref, case, sources[fixtures.source_name(case)], camera_packets[case.id],
                                         work, args.seconds, not args.no_listen)
+                crash = crashed(ref)
+                if crash:  # a reference that died on this case: say so, and give the next case a live one
+                    result["reference_crashed"] = crash
+                    ref.stop()
+                    ref.start()
                 done.parent.mkdir(parents=True, exist_ok=True)
                 done.write_text(json.dumps(result, indent=1), encoding="utf-8")
                 print(f"{name} {case.id}: accepted={result.get('accepted')} "

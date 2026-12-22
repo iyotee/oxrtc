@@ -9,15 +9,18 @@ use std::time::Duration;
 use oxrtc_api::config::{Config, QueueLimits, RtspTransport};
 use oxrtc_api::{ApiState, Auth, ServeLimits};
 use oxrtc_core::{CancellationToken, Drivers, Hub, Limits, PushOrigin, QueueBudget};
-use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, Stills};
+use oxrtc_ffmpeg::{FfmpegConfig, FfmpegFactory, InputPolicy, RawVideo, Stills};
 use oxrtc_http_client::{HttpClientConfig, HttpFactory};
 use oxrtc_rtsp_client::{ClientTransport, RtspClientConfig, RtspFactory};
-use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig};
+use oxrtc_rtsp_server::{LowerTransport, ReadAuth, RtspServer, RtspServerConfig, UdpSettings};
+use oxrtc_webrtc::source::PullFactory;
 use oxrtc_webrtc::{WebRtcClient, WebRtcConfig, WebRtcServer};
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
 
-use crate::backends::{Answerer, LateFactory, Playback, ServerTarget, Snapshots, WavBodies, ice_servers};
+use crate::backends::{
+    Answerer, LateFactory, Playback, RawY4m, ServerTarget, Snapshots, WavBodies, ice_servers, pull_defaults,
+};
 use crate::listen;
 
 /// How long [`App::shutdown`] waits for the servers' tasks.
@@ -63,6 +66,8 @@ pub struct Addresses {
     pub rtsp: SocketAddr,
     /// WebRTC media (UDP).
     pub webrtc: SocketAddr,
+    /// The profiler's listener of its own (`profiling.listen`), when it has one.
+    pub profiling: Option<SocketAddr>,
 }
 
 /// What a start knows besides the configuration.
@@ -75,6 +80,13 @@ pub struct Launch {
     pub logs: Option<Arc<oxrtc_api::LogRing>>,
     /// Where `POST /api/restart` and `/api/exit` send their command.
     pub commands: Option<tokio::sync::mpsc::Sender<oxrtc_api::Command>>,
+    /// Where `POST /api/reload` sends its request (the task of
+    /// [`crate::reload::serve`] reads the other end); without it the route
+    /// answers `501`.
+    pub reload: Option<tokio::sync::mpsc::Sender<oxrtc_api::ReloadAsk>>,
+    /// What `GET /api/config?effective` shows (F22LD3); the supervisor keeps
+    /// it current across reloads. Without it the route answers `501`.
+    pub effective: Option<oxrtc_api::config::EffectiveView>,
 }
 
 /// A running server.
@@ -87,6 +99,7 @@ pub struct App {
     cancel: CancellationToken,
     tasks: TaskTracker,
     addrs: Addresses,
+    reload: Option<oxrtc_api::ReloadHandle>,
 }
 
 impl std::fmt::Debug for App {
@@ -158,8 +171,26 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // What the transcodes' FFmpeg waits on its input: a transcode's
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
+        request_timeout: seconds(config.rtsp.request_timeout_seconds, defaults.request_timeout),
+        session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
+        setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),
+        max_payload: config.rtsp.pkt_size.unwrap_or(defaults.max_payload),
+        // An address that does not parse is refused at start, before this.
+        udp: udp_settings(config).ok().flatten(),
         ..defaults
     }
+}
+
+/// The shared UDP sockets of `rtsp.udp_listen`, `udp_max_payload` and
+/// `udp_buffer_kib`; none when no address is given.
+fn udp_settings(config: &Config) -> Result<Option<UdpSettings>, String> {
+    let Some(text) = &config.rtsp.udp_listen else { return Ok(None) };
+    let listen = listen::parse("rtsp.udp_listen", text)?;
+    Ok(Some(UdpSettings {
+        listen,
+        max_datagram: config.rtsp.udp_max_payload.unwrap_or(oxrtc_rtsp_server::DEFAULT_MAX_DATAGRAM),
+        buffer_kib: config.rtsp.udp_buffer_kib.unwrap_or(oxrtc_rtsp_server::DEFAULT_BUFFER_KIB),
+    }))
 }
 
 /// What the RTSP server names a transport of `rtsp.transports`.
@@ -178,6 +209,7 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
     WebRtcConfig {
         listen,
         candidates: config.webrtc.candidates.clone(),
+        filters: webrtc_filters(&config.webrtc.filters),
         ice_servers: ice_servers(&config.webrtc.ice_servers),
         max_sessions: config.webrtc.max_sessions.unwrap_or(defaults.max_sessions),
         max_sessions_per_ip: config.webrtc.max_sessions_per_ip.unwrap_or(defaults.max_sessions_per_ip),
@@ -185,6 +217,22 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         microphone_off: (!config.webrtc.allow_microphone)
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
         ..defaults
+    }
+}
+
+/// `webrtc.filters` as the WebRTC server takes them: the parser has checked every
+/// address and network, so what does not read is left out.
+fn webrtc_filters(filters: &oxrtc_api::config::WebRtcFilters) -> oxrtc_webrtc::Filters {
+    oxrtc_webrtc::Filters {
+        candidates: filters.candidates.clone(),
+        loopback: filters.loopback,
+        networks: filters
+            .networks
+            .as_ref()
+            .map(|list| list.iter().filter_map(|name| oxrtc_webrtc::Network::parse(name)).collect()),
+        interfaces: filters.interfaces.clone(),
+        ips: filters.ips.clone(),
+        udp_ports: filters.udp_ports,
     }
 }
 
@@ -214,6 +262,11 @@ fn playout(config: &Config, defaults: oxrtc_webrtc::Playout) -> oxrtc_webrtc::Pl
     }
 }
 
+/// A whole number of seconds over a default.
+fn seconds(configured: Option<usize>, default: Duration) -> Duration {
+    configured.map_or(default, |s| Duration::from_secs(s as u64))
+}
+
 /// A MiB count in bytes (the parser bounds it: `config::MAX_MIB`).
 fn mib(count: usize) -> usize {
     count.saturating_mul(1024 * 1024)
@@ -229,7 +282,7 @@ fn queue_budget(configured: QueueLimits, default: QueueBudget) -> QueueBudget {
 
 /// The hub's limits: the oxrtc-only keys of `api:` (D16) and the queue
 /// budgets of `rtsp:` and `webrtc:` (D15), each over its default.
-fn hub_limits(config: &Config) -> Limits {
+pub(crate) fn hub_limits(config: &Config) -> Limits {
     let defaults = Limits::default();
     let streams = config.api.streams;
     Limits {
@@ -252,10 +305,23 @@ fn hub_limits(config: &Config) -> Limits {
 /// The API listener's bounds.
 fn serve_limits(config: &Config) -> ServeLimits {
     let defaults = ServeLimits::default();
-    ServeLimits {
+    config.api.timeouts.serve_limits(ServeLimits {
         max_connections: config.api.max_connections.unwrap_or(defaults.max_connections),
         max_connections_per_ip: config.api.max_connections_per_ip.unwrap_or(defaults.max_connections_per_ip),
         ..defaults
+    })
+}
+
+/// `rtsp.client.transport`, or why a start refuses it (shared with
+/// [`crate::check::check_config`], which a reload runs before it applies).
+pub(crate) fn client_transport(config: &Config) -> Result<ClientTransport, String> {
+    let transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
+    match transport.pending() {
+        Some(step) => Err(format!(
+            "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
+            transport.as_str()
+        )),
+        None => Ok(transport),
     }
 }
 
@@ -281,13 +347,7 @@ impl App {
         // A default no source could be read with stops the start, as
         // `rtsp.transports` does: not a server that is up with every camera
         // refused one by one (a file may not run with a transport missing).
-        let client_transport = ClientTransport::parse(&config.rtsp.client.transport).unwrap_or_default();
-        if let Some(step) = client_transport.pending() {
-            return Err(StartError::Config(format!(
-                "rtsp.client.transport: {} is not done yet (step {step}); this client reads over TCP",
-                client_transport.as_str()
-            )));
-        }
+        let client_transport = client_transport(config).map_err(StartError::Config)?;
         // The certificates first: a bad key stops the start, naming the key.
         let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
         let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
@@ -309,6 +369,7 @@ impl App {
             _ => None,
         };
         let rtsp_addr = listen::parse("rtsp.listen", &config.rtsp.listen).map_err(StartError::Config)?;
+        udp_settings(config).map_err(StartError::Config)?;
         let webrtc_addr = listen::parse("webrtc.listen", &config.webrtc.listen).map_err(StartError::Config)?;
 
         // Before the drivers: a pulled source's factory is built on it.
@@ -322,6 +383,15 @@ impl App {
         let http = HttpFactory::new(HttpClientConfig::default());
         let bodies = http.bodies();
         drivers.register(Arc::new(http));
+        // Pulled WebRTC sources (F29): `webrtc:`, `whep://` and `wheps://`, on
+        // the client engine; their signalling dialects register in
+        // `DialectRegistry::standard` as their steps land.
+        let pull = PullFactory::new(peers.clone()).with_defaults(pull_defaults(&config.webrtc));
+        // `PUT /api/webrtc/ice` reaches the sessions this factory opens too.
+        let pull_servers = pull.defaults();
+        drivers.register(Arc::new(pull));
+        // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
+        drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
         let hub = Hub::new(drivers, hub_limits(config));
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);
@@ -359,6 +429,7 @@ impl App {
             .await
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
+        let profiling_listener = crate::diag::bind(config).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
             Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
@@ -374,12 +445,21 @@ impl App {
             rtsp_tls: rtsp.tls_addr(),
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
+            profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
         let rtsp_client = RtspClientConfig {
             loopback_ports: vec![addrs.rtsp.port()],
             transport: client_transport,
+            udp: oxrtc_rtsp_client::UdpSettings {
+                ports: config.rtsp.client.udp_ports,
+                read_buffer_kib: config.rtsp.client.udp_read_buffer_kib,
+                reorder_ms: config.rtsp.client.udp_reorder_ms,
+                silence_ms: config.rtsp.client.udp_silence_ms,
+                grace_ms: config.rtsp.client.udp_grace_ms,
+            },
+            bind: config.rtsp.client.bind,
             ..RtspClientConfig::default()
         };
         let ffmpeg_defaults = FfmpegConfig::default();
@@ -410,22 +490,33 @@ impl App {
             .with_permissions(config.api.permissions)
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
-            .with_webrtc(Arc::new(Answerer(webrtc.clone())))
+            .with_rtsp_to_web(config.api.rtsp_to_web)
+            .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
+            .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_base_path(&config.api.base_path)
             .with_trusted_proxies(config.api.trusted_proxies.clone())
-            .with_hls_limits(config.hls.limits());
+            .with_hls_limits(config.hls.limits())
+            .with_timeouts(config.api.timeouts);
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
+        api = crate::diag::apply(config, api, &cancel)?;
         if let Some(logs) = launch.logs {
             api = api.with_logs(logs);
         }
         if let Some(commands) = launch.commands {
             api = api.with_commands(commands);
+        }
+        if let Some(view) = launch.effective {
+            api = api.with_effective(view);
+        }
+        let reload = launch.reload.map(|ask| oxrtc_api::ReloadHandle::new(ask, config.app.reload_min_interval()));
+        if let Some(handle) = &reload {
+            api = api.with_reloader(handle.clone());
         }
 
         // The configured streams exist before the first request is served: a
@@ -467,18 +558,34 @@ impl App {
             serve("api (unix)", oxrtc_api::Binding::Unix(listener), edge(None), Some(Box::new(guard)));
             tracing::info!(path = ?config.api.unix_listen, "api: unix listen");
         }
+        if let Some((listener, addr)) = profiling_listener {
+            crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
+            tracing::info!(%addr, "profiling: listen");
+        }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
+        // go2rtc's `preload:`: the streams held from the start, once the API
+        // that answers for them is served.
+        if !config.preload.is_empty() {
+            tracing::info!(preload = config.preload.len(), "preload: configured");
+            api.hold_preloads(config.preload.clone(), &cancel);
+        }
         if let Some(addr) = addrs.rtsp_tls {
             tracing::info!(%addr, "rtsp: rtsps listen");
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload })
     }
 
     /// The bound addresses.
     pub fn addresses(&self) -> Addresses {
         self.addrs
+    }
+
+    /// Where reports are kept for `GET /api/reload`: what the reload task
+    /// records into. `None` when the launch had no reload channel.
+    pub fn reload_handle(&self) -> Option<oxrtc_api::ReloadHandle> {
+        self.reload.clone()
     }
 
     /// The connector of pulled WebRTC sessions, for the factories of the
@@ -498,7 +605,7 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _ } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
         api.release_preloads();

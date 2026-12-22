@@ -20,7 +20,7 @@ struct Walker {
     warnings: Vec<String>,
 }
 
-fn invalid(path: &str, expected: &str) -> ConfigError {
+pub(super) fn invalid(path: &str, expected: &str) -> ConfigError {
     ConfigError::Invalid(format!("{path}: expected {expected}"))
 }
 
@@ -83,11 +83,27 @@ const MAX_GRACE_MS: u64 = 3_600_000;
 
 /// An idle grace in milliseconds, from 0 (stopped with its last consumer) to
 /// an hour, or `None` for an empty value (the default).
-fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
+pub(super) fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
     let expected = || invalid(path, &format!("a whole number from 0 to {MAX_GRACE_MS}"));
     match value {
         Value::Null => Ok(None),
         Value::Number(n) => n.as_u64().filter(|ms| *ms <= MAX_GRACE_MS).map(Some).ok_or_else(expected),
+        _ => Err(expected()),
+    }
+}
+
+/// The longest `webrtc.pull_*_timeout_ms` takes: ten minutes.
+const MAX_PULL_TIMEOUT_MS: u64 = 600_000;
+
+/// A pulled session's phase timeout in milliseconds, from 1 to ten minutes,
+/// or `None` for an empty value (the default).
+fn pull_timeout(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
+    let expected = || invalid(path, &format!("a whole number of milliseconds from 1 to {MAX_PULL_TIMEOUT_MS}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => {
+            n.as_u64().filter(|ms| (1..=MAX_PULL_TIMEOUT_MS).contains(ms)).map(Some).ok_or_else(expected)
+        }
         _ => Err(expected()),
     }
 }
@@ -240,7 +256,26 @@ impl Walker {
                         _ => return Err(invalid(&path, "true or false")),
                     }
                 }
+                // The RTSPtoWeb routes (HASSHM1).
+                "rtsp_to_web" => {
+                    api.rtsp_to_web.enabled = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
+                "rtsp_to_web_max" => {
+                    if let Some(max) = bounded(value, &path, crate::rtsptoweb::MAX_STREAMS_LIMIT)? {
+                        api.rtsp_to_web.max_streams = max;
+                    }
+                }
+                "rtsp_to_web_idle_s" => {
+                    if let Some(secs) = bounded(value, &path, crate::rtsptoweb::MAX_IDLE_SECS)? {
+                        api.rtsp_to_web.idle = std::time::Duration::from_secs(secs as u64);
+                    }
+                }
                 other if super::permissions::key(&mut api.permissions, other, value, &path)? => {}
+                other if super::timeouts::api_key(&mut api.timeouts, other, value, &path)? => {}
                 other => self.warn_unknown("api.", other),
             }
         }
@@ -250,6 +285,7 @@ impl Walker {
 
     fn rtsp(&mut self, value: &Value) -> Result<RtspSection, ConfigError> {
         let mut rtsp = RtspSection::default();
+        let mut transports_given = false;
         for (key, value) in self.entries(mapping(value, "rtsp")?, "rtsp") {
             match key {
                 "listen" => rtsp.listen = scalar(value, "rtsp.listen")?.unwrap_or(rtsp.listen),
@@ -257,7 +293,11 @@ impl Walker {
                 "max_connections_per_ip" => {
                     rtsp.max_connections_per_ip = count(value, "rtsp.max_connections_per_ip")?;
                 }
-                "transports" => rtsp.transports = super::transports::transports(value, "rtsp.transports")?,
+                "transports" => {
+                    rtsp.transports = super::transports::transports(value, "rtsp.transports")?;
+                    transports_given = !matches!(value, Value::Null);
+                }
+                "udp_listen" => rtsp.udp_listen = optional(value, "rtsp.udp_listen")?,
                 "tls_listen" => rtsp.tls.listen = optional(value, "rtsp.tls_listen")?,
                 "tls_cert" => rtsp.tls.cert = optional(value, "rtsp.tls_cert")?,
                 "tls_key" => rtsp.tls.key = optional(value, "rtsp.tls_key")?,
@@ -276,10 +316,12 @@ impl Walker {
                 }
                 "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
+                other if super::timeouts::rtsp_key(&mut rtsp, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
         }
         rtsp.tls.warnings("rtsp", &mut self.warnings);
+        super::transports::udp_agrees(&mut rtsp, transports_given)?;
         rtsp_credential(&rtsp)?;
         Ok(rtsp)
     }
@@ -300,13 +342,27 @@ impl Walker {
         for (key, value) in self.entries(mapping(value, "webrtc")?, "webrtc") {
             match key {
                 "listen" => webrtc.listen = scalar(value, "webrtc.listen")?.unwrap_or(webrtc.listen),
-                "candidates" => webrtc.candidates = string_list(value, "webrtc.candidates")?,
+                "candidates" => {
+                    let list = string_list(value, "webrtc.candidates")?;
+                    super::filters::check_candidates(&list)?;
+                    webrtc.candidates = list;
+                }
                 "ice_servers" => webrtc.ice_servers = self.ice_servers(value)?,
+                "filters" => webrtc.filters = super::filters::parse(value, &mut self.warnings)?,
                 "max_sessions" => webrtc.max_sessions = count(value, "webrtc.max_sessions")?,
                 "max_sessions_per_ip" => {
                     webrtc.max_sessions_per_ip = count(value, "webrtc.max_sessions_per_ip")?;
                 }
                 "max_pull_sessions" => webrtc.max_pull_sessions = count(value, "webrtc.max_pull_sessions")?,
+                "pull_stun_timeout_ms" => {
+                    webrtc.pull_stun_timeout_ms = pull_timeout(value, "webrtc.pull_stun_timeout_ms")?;
+                }
+                "pull_handshake_timeout_ms" => {
+                    webrtc.pull_handshake_timeout_ms = pull_timeout(value, "webrtc.pull_handshake_timeout_ms")?;
+                }
+                "pull_tracks_timeout_ms" => {
+                    webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
+                }
                 "lip_sync" => {
                     webrtc.lip_sync = match value {
                         Value::Bool(b) => *b,
@@ -416,6 +472,7 @@ impl Walker {
                 self.warn_unknown("hls.", key);
             }
         }
+        hls.check()?;
         Ok(hls)
     }
 
@@ -429,6 +486,16 @@ impl Walker {
         Ok(talk)
     }
 
+    fn hass(&mut self, value: &Value) -> Result<super::HassSection, ConfigError> {
+        let mut hass = super::HassSection::default();
+        for (key, value) in self.entries(mapping(value, "hass")?, "hass") {
+            if !super::hass::key(&mut hass, key, value, &format!("hass.{key}"))? {
+                self.warn_unknown("hass.", key);
+            }
+        }
+        Ok(hass)
+    }
+
     fn sources(&mut self, value: &Value) -> Result<super::SourcesSection, ConfigError> {
         let mut sources = super::SourcesSection::default();
         for (key, value) in self.entries(mapping(value, "sources")?, "sources") {
@@ -437,6 +504,16 @@ impl Walker {
             }
         }
         Ok(sources)
+    }
+
+    fn app(&mut self, value: &Value) -> Result<super::AppSection, ConfigError> {
+        let mut app = super::AppSection::default();
+        for (key, value) in self.entries(mapping(value, "app")?, "app") {
+            if !super::app::key(&mut app, key, value, &format!("app.{key}"))? {
+                self.warn_unknown("app.", key);
+            }
+        }
+        Ok(app)
     }
 
     fn vendors(&mut self, value: &Value) -> Result<super::VendorsSection, ConfigError> {
@@ -451,6 +528,16 @@ impl Walker {
             vendors.insert(name.to_owned(), vendor);
         }
         Ok(vendors)
+    }
+
+    fn profiling(&mut self, value: &Value) -> Result<super::ProfilingSection, ConfigError> {
+        let mut profiling = super::ProfilingSection::default();
+        for (key, value) in self.entries(mapping(value, "profiling")?, "profiling") {
+            if !super::profiling::key(&mut profiling, key, value, &format!("profiling.{key}"))? {
+                self.warn_unknown("profiling.", key);
+            }
+        }
+        Ok(profiling)
     }
 
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
@@ -478,16 +565,32 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "rtsp" => config.rtsp = walker.rtsp(value)?,
             "webrtc" => config.webrtc = walker.webrtc(value)?,
             "streams" => config.streams = walker.streams(value)?,
+            "preload" => config.preload = super::preload::parse(value)?,
             "publish" => config.publish = walker.publish(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
             "talk" => config.talk = walker.talk(value)?,
+            "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
+            "hass" => config.hass = walker.hass(value)?,
             "sources" => config.sources = walker.sources(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
+            "profiling" => config.profiling = walker.profiling(value)?,
+            "app" => config.app = walker.app(value)?,
+            "paths" => config.paths.entries = super::paths::entries(value, &mut walker.warnings)?,
+            "pathDefaults" => {
+                config.paths.defaults = super::paths::partial(value, "pathDefaults", &mut walker.warnings)?
+            }
+            // The names for `${NAME}` (expand.rs reads them from the raw text,
+            // before the file is parsed): here the shape is all that is held.
+            "env" => {
+                mapping(value, "env")?;
+            }
             other if super::vendors::VENDOR_SECTIONS.contains(&other) => {}
             other => walker.warn_unknown("", other),
         }
     }
+    super::timeouts::check(&config.api, &config.hls)?;
+    super::paths_rules::check(&config.paths)?;
     Ok((config, walker.warnings))
 }

@@ -68,6 +68,13 @@ class Server:
     #: The scenario's `playback:` (scenario.playback()): the playback listener is on, read from `record_dir()`.
     playback: bool = False
     playback_port: int = field(default_factory=free_port)
+    #: The scenario's `always:` for this run (always_run.prepare): the streams that stay available while their
+    #: camera is away and what the contender is told about them, or None. Set before it is started.
+    always: dict | None = None
+    #: The address viewers reach the server's API and WebRTC listeners at. Loopback, except in the netem lab
+    #: (R03, netem_lab.py), where it is the lab's server address: the listeners then listen on every address
+    #: and offer it as a WebRTC candidate, so that a viewer in the lab's namespace reaches them.
+    viewer_host: str = "127.0.0.1"
 
     name = "base"
     binary_name = "base"
@@ -83,6 +90,10 @@ class Server:
 
     def __post_init__(self) -> None:
         """Hook for subclasses (credentials); the dataclass __init__ calls it."""
+
+    #: What this contender does with a scenario's `always:` (always_keys.py), said in the run's record: the default
+    #: is go2rtc's, which has no such feature - its viewers keep the last picture, frozen, and that is its row.
+    always_mode: ClassVar[str] = "none: no always-available streams; the viewers keep the last picture, frozen"
 
     #: Why X01 has no attack on a listener this server does not have (hostile_listeners says None).
     hostile_unsupported: ClassVar[dict[str, str]] = {}
@@ -116,6 +127,11 @@ class Server:
         """The stream name a viewer of camera N asks for."""
         base = f"camera_{camera}" + ("_sub" if sub else "")
         return base if want == "copy" else f"{base}_{want}"
+
+    @property
+    def in_lab(self) -> bool:
+        """True when viewers come from the netem lab's namespace (`viewer_host` is not loopback)."""
+        return self.viewer_host != "127.0.0.1"
 
     def whep_url(self, stream: str) -> str:
         raise NotImplementedError
@@ -293,6 +309,7 @@ class Server:
                       **({"playback": self.playback_port} if self.record or self.playback else {})},
             "transcode_kbps": {str(k): v for k, v in sorted((self.transcode_kbps or {}).items())} or None,
             "record": self.record,
+            **({"always": {"mode": self.always_mode, "streams": self.always["streams"]}} if self.always else {}),
         }
 
     def streams_info(self) -> object:

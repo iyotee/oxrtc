@@ -52,7 +52,9 @@ row of a public bench. What it changes today:
   browser that decodes the camera's H.265 gets it with no FFmpeg running, and
   one that does not gets the H.264 transcode, started for it alone.
 - **go2rtc's API, unchanged.** The same configuration file, routes, query
-  parameters and answers.
+  parameters and answers. An editor checks the file as it is typed: a JSON
+  Schema generated from the key registry (`oxrtc --schema`,
+  [docs/oxrtc.schema.json](docs/oxrtc.schema.json), `GET /schema.json`).
 
 ## Not there yet
 
@@ -144,7 +146,7 @@ private networks: a viewer's WebRTC media arrives on port 8555, UDP and TCP.
 *Next release*, described in [PACKAGING.md](docs/PACKAGING.md):
 
 - `-c`, several files and `key.sub=value` pieces merged in order, `oxrtc.yaml`
-  or `go2rtc.yaml` found by itself, `oxrtc --check <file>`.
+  or `go2rtc.yaml` found by itself, `oxrtc --validate-conf` (what a start would say, starting nothing).
 - A hardened systemd unit in every Linux archive, and on Windows
   `oxrtc service install` to start it at boot.
 - Container images on `ghcr.io/iyotee/oxrtc`, with or without FFmpeg.
@@ -227,6 +229,7 @@ Every row, lost ones included, is in [BENCHMARKS.md](docs/BENCHMARKS.md) and
 | Page | What |
 |---|---|
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | every key of the file: type, default, range, example |
+| [PATHS.md](docs/PATHS.md) | every key of a `paths:` entry, MediaMTX's notation |
 | [SOURCES.md](docs/SOURCES.md) | every source scheme and its options, with examples |
 | [OUTPUTS.md](docs/OUTPUTS.md) | every way to read a stream, with examples |
 | [API.md](docs/API.md) | every HTTP route; the same in OpenAPI at `/api/openapi.yaml` |
