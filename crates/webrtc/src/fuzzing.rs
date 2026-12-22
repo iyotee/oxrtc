@@ -21,8 +21,11 @@ use crate::turn::url;
 mod mic;
 #[path = "fuzzing_source.rs"]
 mod source;
+#[path = "fuzzing_whep.rs"]
+mod whep;
 pub use mic::{mic_rtp, whep_offer};
 pub use source::pull_source;
+pub use whep::{whep_link, whep_response_head};
 
 const REALM: &str = "fuzz.test";
 const USERNAME: &str = "1700000000:fuzz";
