@@ -10846,6 +10846,51 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
+
+`crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
+`rtsp-to-webrtc` 0.6.1 speaks two servers: RTSPtoWeb's (HASSHM1) and the older `deepch/RTSPtoWebRTC`, whose
+`WebRTCClient.offer_stream_id` posts `url` and `sdp64` to `POST /stream` and reads `{"sdp64": ...}`. Measured on go2rtc
+1.9.15 (2026-12-22, `work/hasshm/g2r2`): `POST /stream` is a `307` to `/stream/`; `POST /stream/receiver/<id>`,
+`GET /stream/codec/<id>` are `404 stream not found` (it looks for a stream named `receiver` or `codec`);
+`POST /streams/multi/control/add` is `404`; `/stream/<id>/channel/0/hls/live/index.m3u8` and `.../mse` are `500
+SetRemoteDescription called with no ice-ufrag`. MediaMTX 1.21.3 has none of these routes. RTSPtoWeb's current source
+(deepch/RTSPtoWeb, `doc/api.md` and `internal/server/api_streams.go`, MIT, read as the specification) fixes the batch
+bodies: `{"streams": {id: stream}}` and an array of ids, answered `200` with a status per stream and `0` overall when
+one failed; its `delete` answers `GET`, `POST` and `DELETE`.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| `POST /stream` (url + sdp64) | `307` | none | `{"sdp64"}`, a stream made for the address |
+| batch add / delete | `404` | none | per-stream status, at most 256 |
+| `hls`, `hlsll` aliases | `500` | none | `307` to this server's own HLS session |
+| streams a request can make | no bound | n/a | `api.rtsp_to_web_max`, idle removal |
+
+Decisions:
+
+1. *One stream for an address, found before it is made.* `POST /stream` reads the stream that already reads exactly
+   that address (a hub stream with that one source, the operator's or an earlier request's) before it makes one: a
+   camera that rations its connections (the owner's XM cameras) is not opened twice, and watching an existing stream
+   needs no permission to change streams (the same credential watches any stream by id through `/api/webrtc`).
+   Otherwise the stream is `rtspw_` and the 16 hex digits of the address's FNV-1a (the hash `src_<hash>` already uses:
+   one function, `streams::fnv_hex`), counted in HASSHM1's registry (one cap, one idle sweep, one list), made only
+   while `api.allow_stream_changes` holds. A collision of two addresses is a `409` on the second, never an overwrite.
+2. *Errors tell their status.* The plan said `500` for every failure of the old form; the library reads `{"error"}`
+   from any status of 400 or more, so the status is exact (`400` bad form or scheme, `403` permission, `503` past the
+   cap or the session limits, `500` a source that does not open, `501` WebRTC off) and the body is the old server's.
+3. *The cap answers `503`* (the plan's wording) here, where HASSHM1's management routes answer `429`: an offer is a
+   request for a service the server cannot give now, a management call is a client past its quota. Both name
+   `api.rtsp_to_web_max`.
+4. *`receiver` and `codec` are no stream ids.* The old server's paths `/stream/receiver/<id>` and `/stream/codec/<id>`
+   would be shadowed by a stream of that name, so the ids are refused (`400`) instead of made unreachable.
+5. *HLS is aliased by a redirect, MSE is not.* `hls/live/index.m3u8` and `hlsll/live/index.m3u8` answer `307` to
+   `/api/stream.m3u8?src=<stream>`: the playlist's addresses are relative, so a player that follows the redirect reads
+   this server's own session, with Low-Latency parts for a client that asks (one session kind serves both names): no
+   second HLS. RTSPtoWeb's `mse` WebSocket is a different protocol (a binary message of `9` and the codec list, then
+   the init segment and fragments; `/api/ws` takes JSON commands), and a WebSocket redirect is not followed by a
+   browser: it would be a second MSE writer, so it is **not served** and is listed in COMPATIBILITY for the owner.
+6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
+   applies to all three.
 
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 
