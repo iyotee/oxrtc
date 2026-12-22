@@ -126,7 +126,7 @@ mod properties {
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut body = String::new();
-        for (at, (n, kind)) in paths.iter().enumerate().filter(|(at, _)| Some(*at) != skip) {
+        for (n, kind) in paths.iter().enumerate().filter(|(at, _)| Some(*at) != skip).map(|(_, pair)| pair) {
             let key = match kind % 4 {
                 0 => format!("p{}", n % 6),
                 1 => format!("'~^q{}(\\d+)$'", n % 3),
