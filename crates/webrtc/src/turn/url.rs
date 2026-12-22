@@ -9,6 +9,8 @@ const MAX_URL: usize = 300;
 /// Longest DNS name (RFC 1035).
 const MAX_HOST: usize = 253;
 pub(crate) const DEFAULT_PORT: u16 = 3478;
+/// The port of a `turns:` URL that names none (RFC 7065).
+pub(crate) const DEFAULT_TLS_PORT: u16 = 5349;
 
 /// A server this client can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,13 +39,17 @@ pub(crate) enum Transport {
     /// `?transport=tcp`: one TCP connection to the server (RFC 8656
     /// section 3.1), for a network that lets no UDP through.
     Tcp,
+    /// `turns:`: TLS over one TCP connection (RFC 7065, R43), the server's
+    /// certificate checked against its name by the system's roots.
+    Tls,
 }
 
 impl fmt::Display for ServerUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let scheme = match self.kind {
-            Kind::Stun => "stun",
-            Kind::Turn => "turn",
+        let scheme = match (self.kind, self.transport) {
+            (Kind::Stun, _) => "stun",
+            (Kind::Turn, Transport::Tls) => "turns",
+            (Kind::Turn, _) => "turn",
         };
         if self.host.contains(':') {
             write!(f, "{scheme}:[{}]:{}", self.host, self.port)?;
@@ -51,7 +57,7 @@ impl fmt::Display for ServerUrl {
             write!(f, "{scheme}:{}:{}", self.host, self.port)?;
         }
         match self.transport {
-            Transport::Udp => Ok(()),
+            Transport::Udp | Transport::Tls => Ok(()),
             Transport::Tcp => f.write_str("?transport=tcp"),
         }
     }
@@ -62,7 +68,8 @@ impl fmt::Display for ServerUrl {
 pub(crate) enum UrlError {
     #[error("not a stun:/turn: URL")]
     Malformed,
-    /// `stuns:` and `turns:` need TLS (or DTLS) to the server.
+    /// `stuns:` needs TLS to a STUN server, which ICE has no use for: a
+    /// reflexive address learned over TCP is not the UDP one a peer reaches.
     #[error("{0}: TLS to the server is not supported")]
     Secure(&'static str),
 }
@@ -73,11 +80,11 @@ pub(crate) fn parse(url: &str) -> Result<ServerUrl, UrlError> {
         return Err(UrlError::Malformed);
     }
     let (scheme, rest) = url.split_once(':').ok_or(UrlError::Malformed)?;
-    let kind = match scheme.to_ascii_lowercase().as_str() {
-        "stun" => Kind::Stun,
-        "turn" => Kind::Turn,
+    let (kind, secure) = match scheme.to_ascii_lowercase().as_str() {
+        "stun" => (Kind::Stun, false),
+        "turn" => (Kind::Turn, false),
+        "turns" => (Kind::Turn, true),
         "stuns" => return Err(UrlError::Secure("stuns")),
-        "turns" => return Err(UrlError::Secure("turns")),
         _ => return Err(UrlError::Malformed),
     };
     let (authority, query) = match rest.split_once('?') {
@@ -85,6 +92,12 @@ pub(crate) fn parse(url: &str) -> Result<ServerUrl, UrlError> {
         None => (rest, None),
     };
     let transport = match (kind, query) {
+        // RFC 7065: `turns:` is TLS over TCP, `transport=tcp` being what it says already.
+        (Kind::Turn, None) if secure => Transport::Tls,
+        (Kind::Turn, Some(query)) if secure => match query.to_ascii_lowercase().as_str() {
+            "transport=tcp" => Transport::Tls,
+            _ => return Err(UrlError::Malformed),
+        },
         (_, None) => Transport::Udp,
         (Kind::Turn, Some(query)) => match query.to_ascii_lowercase().as_str() {
             "transport=udp" => Transport::Udp,
@@ -94,13 +107,14 @@ pub(crate) fn parse(url: &str) -> Result<ServerUrl, UrlError> {
         // RFC 7064: a stun: URI has no query.
         (Kind::Stun, Some(_)) => return Err(UrlError::Malformed),
     };
-    let (host, port) = split_host_port(authority)?;
+    let default_port = if transport == Transport::Tls { DEFAULT_TLS_PORT } else { DEFAULT_PORT };
+    let (host, port) = split_host_port(authority, default_port)?;
     Ok(ServerUrl { kind, transport, host, port })
 }
 
 /// `host`, `host:port`, `[v6]`, `[v6]:port`. No user information (RFC 7065
 /// keeps credentials out of the URL) and no path.
-fn split_host_port(authority: &str) -> Result<(String, u16), UrlError> {
+fn split_host_port(authority: &str, default_port: u16) -> Result<(String, u16), UrlError> {
     let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
         let (inside, after) = bracketed.split_once(']').ok_or(UrlError::Malformed)?;
         let ip: Ipv6Addr = inside.parse().map_err(|_| UrlError::Malformed)?;
@@ -120,7 +134,7 @@ fn split_host_port(authority: &str) -> Result<(String, u16), UrlError> {
         (host.to_ascii_lowercase(), port)
     };
     let port = match port {
-        None => DEFAULT_PORT,
+        None => default_port,
         Some(port) => match port.parse::<u16>() {
             Ok(number) if number != 0 && port.bytes().all(|b| b.is_ascii_digit()) => number,
             _ => return Err(UrlError::Malformed),
@@ -169,7 +183,23 @@ mod tests {
             parse("turn:relay.example.org:3478?transport=udp"),
             parse("turn:relay.example.org:3478?transport=tcp")
         );
-        assert_eq!(parse("turns:relay.example.org:5349"), Err(UrlError::Secure("turns")));
+        // TLS to the server: turns: (R43), over TCP, 5349 by default.
+        let tls = parse("turns:relay.example.org:443").unwrap();
+        assert_eq!((tls.kind, tls.transport, tls.port), (Kind::Turn, Transport::Tls, 443));
+        assert_eq!(tls.to_string(), "turns:relay.example.org:443");
+        assert_eq!(parse("TURNS:relay.example.org:443?transport=tcp"), Ok(tls), "transport=tcp says what turns: says");
+        assert_eq!(parse("stuns:relay.example.org:5349"), Err(UrlError::Secure("stuns")));
+    }
+
+    #[test]
+    fn turns_defaults_to_the_tls_port_and_takes_no_other_transport() {
+        let secure = parse("turns:relay.example.org").unwrap();
+        assert_eq!((secure.transport, secure.port), (Transport::Tls, DEFAULT_TLS_PORT));
+        assert_eq!(parse("turns:[2001:db8::1]").unwrap().to_string(), "turns:[2001:db8::1]:5349");
+        assert_eq!(parse("turn:relay.example.org").unwrap().port, DEFAULT_PORT, "turn: keeps 3478");
+        for url in ["turns:host?transport=udp", "turns:host?transport=sctp", "turns:host?x=y", "turns:host:0"] {
+            assert_eq!(parse(url), Err(UrlError::Malformed), "{url}");
+        }
     }
 
     #[test]

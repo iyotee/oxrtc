@@ -107,7 +107,7 @@ fn delay(retry: &mut Retry, error: &PushError, healthy: bool, ran: Duration) -> 
 pub(crate) async fn supervise(hub: Weak<Hub>, mut appeared: watch::Receiver<u64>, entry: Arc<PushEntry>) {
     let Some(limits) = hub.upgrade().map(|hub| hub.limits().clone()) else { return };
     let push = limits.push;
-    let waits = Limits { backoff_initial: push.retry_initial, backoff_max: push.retry_max, ..limits.clone() };
+    let waits = Limits { backoff_initial: push.retry_initial, backoff_max: push.retry_max, ..(*limits).clone() };
     let mut retry = Retry::new(&waits, false);
     let mut attempts = 0u64;
     let mut said = None;

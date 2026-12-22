@@ -140,7 +140,7 @@ impl Subscription {
     /// (else from the next keyframe: the first routes of a consumer that
     /// asked so; a later source change resumes from the cache).
     fn add_routes(&mut self, picks: Vec<Pick>, cached: bool) {
-        let budget = self.stream.limits.queue_budget(self.tag.class);
+        let budget = self.stream.limits.get().queue_budget(self.tag.class);
         // A reader that writes over HTTP or a WebSocket draws from the
         // process-wide budget too (`crate::memory`).
         let pool = if self.tag.pooled { self.stream.hub().and_then(|hub| hub.output_memory().cloned()) } else { None };
@@ -268,7 +268,7 @@ impl Subscription {
                         // stream lending them may come back.
                         Err(error) => {
                             tracing::debug!(stream = self.stream.name(), %error, "a stream read through an alias is gone; asking again later");
-                            self.reselect(self.stream.limits.backoff_max);
+                            self.reselect(self.stream.limits.get().backoff_max);
                         }
                     }
                     continue;
@@ -371,7 +371,7 @@ impl Subscription {
                         self.pending.push_back(event);
                     }
                 } else {
-                    if self.backlog.len() >= self.stream.limits.max_backlog_frames {
+                    if self.backlog.len() >= self.stream.limits.get().max_backlog_frames {
                         self.backlog.clear();
                         for route in &mut self.routes {
                             route.need_keyframe = true;
@@ -393,7 +393,7 @@ impl Subscription {
     fn report_lag(&mut self, lost: u64) {
         self.unreported_drops = self.unreported_drops.saturating_add(lost);
         let Some(overflows) = self.lags.refused() else { return };
-        let budget = self.stream.limits.queue_budget(self.tag.class);
+        let budget = self.stream.limits.get().queue_budget(self.tag.class);
         let (stream, consumer) = (self.stream.name(), self.tag.kind.as_str());
         let remote = self.tag.remote.as_deref().unwrap_or("-");
         let dropped = std::mem::take(&mut self.unreported_drops);

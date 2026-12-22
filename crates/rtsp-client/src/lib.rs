@@ -33,17 +33,19 @@
 //! expected to demote that target's warnings to debug (see [`RETINA_LOG_TARGET`]).
 #![forbid(unsafe_code)]
 
+mod auto;
 mod codec;
+mod codec_table;
 mod driver;
 /// Harness of the fuzz target `source_spec` (`fuzz/`) and its property tests.
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
-mod jitter;
 mod options;
 mod stale;
 mod target;
 mod tls;
+mod transport;
 mod tunnel;
 
 use std::sync::Arc;
@@ -53,8 +55,9 @@ use oxrtc_core::local::LocalDriver;
 use oxrtc_core::{FactoryCtx, SourceDriver, SourceFactory, SourceSpec, SpecError};
 use oxrtc_net::Tls;
 
+pub use codec_table::carries;
 pub use driver::MAX_RTSP_MESSAGE_BYTES;
-pub use options::ClientTransport;
+pub use options::{ClientTransport, UdpSettings};
 pub use oxrtc_core::spec::MAX_TIMEOUT_SECS;
 pub use stale::{MAX_STALE_WAIT, SILENT_STALE_WAIT};
 pub use target::{DEFAULT_RTSP_PORT, DEFAULT_RTSPS_PORT};
@@ -83,6 +86,12 @@ pub struct RtspClientConfig {
     /// How a source with no `#transport=` is read (the file's
     /// `rtsp.client.transport`): `tcp`, go2rtc's, and what the owner's cameras need.
     pub transport: ClientTransport,
+    /// The ports, receive buffer and reorder window of a source read over
+    /// UDP (the file's `rtsp.client.udp_*`).
+    pub udp: UdpSettings,
+    /// The local address a camera is connected from, when the host has
+    /// several (`rtsp.client.bind`).
+    pub bind: Option<std::net::IpAddr>,
 }
 
 impl Default for RtspClientConfig {
@@ -93,6 +102,8 @@ impl Default for RtspClientConfig {
             user_agent: concat!("oxrtc/", env!("CARGO_PKG_VERSION")).to_owned(),
             extra_roots: Vec::new(),
             transport: ClientTransport::Tcp,
+            udp: UdpSettings::default(),
+            bind: None,
         }
     }
 }
@@ -113,6 +124,11 @@ impl RtspFactory {
     pub fn new(mut config: RtspClientConfig) -> Self {
         config.default_stall_timeout =
             config.default_stall_timeout.clamp(Duration::from_secs(1), Duration::from_secs(MAX_TIMEOUT_SECS));
+        let (low, high) = config.udp.ports;
+        if low < 1024 || high <= low {
+            tracing::warn!("invalid UDP port range in the configuration; using the default one");
+            config.udp.ports = UdpSettings::default().ports;
+        }
         if !is_header_value(&config.user_agent) {
             tracing::warn!("invalid RTSP user agent in the configuration; using the default one");
             config.user_agent = RtspClientConfig::default().user_agent;
@@ -136,7 +152,12 @@ impl SourceFactory for RtspFactory {
     }
 
     fn build(&self, spec: &SourceSpec, ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
-        let defaults = Defaults { stall_timeout: self.config.default_stall_timeout, transport: self.config.transport };
+        let defaults = Defaults {
+            stall_timeout: self.config.default_stall_timeout,
+            transport: self.config.transport,
+            udp: self.config.udp,
+            bind: self.config.bind,
+        };
         match target::parse(spec, &self.config.loopback_ports, defaults)? {
             Target::Loopback { name, query } => LocalDriver::build(ctx.stream_name(), &name, &query),
             Target::Camera(camera) => Ok(Arc::new(RtspDriver::new(

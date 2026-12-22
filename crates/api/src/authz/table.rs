@@ -1,0 +1,254 @@
+//! What each route of the API needs (F20-AUTH plan 3.4), as data.
+//!
+//! One row per route pattern as the router registers it; a lane that adds a
+//! route adds its row here, and `tests/authz_routes.rs` fails until it does
+//! (and for a row whose route is gone, and for a method the router answers
+//! that no row lists). The rows say what a credential must be allowed to do;
+//! [`super::routes`] turns a row and a request into the checks to run.
+
+pub use super::names::{Action, Protocol};
+
+/// Where the stream name a check applies to comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Name {
+    /// The action is not granted per stream.
+    None,
+    /// The query parameter of that name.
+    Query(&'static str),
+    /// The query parameter when present, else the answer is a listing
+    /// filtered to the names the grant may read (`GET /api/streams?src=x`
+    /// reads one stream, `GET /api/streams` lists them).
+    QueryOrListing(&'static str),
+    /// The query parameter when present, else the name the server derives
+    /// from the first `src` (`PUT /api/streams?src=url`).
+    QueryOrDerived(&'static str),
+    /// The stream a resource of the query names by its id (`DELETE
+    /// /api/publish?id=`): the handler finds it, then checks it.
+    ById(&'static str),
+    /// A path segment, `{id}` in the pattern.
+    Param(&'static str),
+    /// A listing filtered to the names the grant may read; an Api grant sees
+    /// all.
+    Listing,
+}
+
+/// One thing a credential must be allowed to do for the request to proceed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Check {
+    /// The action.
+    pub action: Action,
+    /// The protocol the request arrives by.
+    pub protocol: Protocol,
+    /// Where the stream name comes from.
+    pub name: Name,
+    /// The check applies only when the query holds this key (go2rtc's
+    /// `GetOrPatch`: `name=` beside `src=` makes the server open a source).
+    pub when_query: Option<&'static str>,
+}
+
+/// What a route needs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Need {
+    /// The route authenticates itself, or serves what a login needs.
+    Public,
+    /// Any valid grant, whatever it allows.
+    Grant,
+    /// Every check must pass.
+    Checks(&'static [Check]),
+    /// The id in the URL is a capability the server handed out (WHEP, HLS):
+    /// the id and the user that created it, or an Api grant.
+    Capability,
+    /// The WebSocket: the socket keeps its grant and each message is checked
+    /// as the route of its type ([`super::routes::socket_message`]).
+    Socket,
+    /// The route has its own credential (the profiler's, D152).
+    Own,
+}
+
+/// A route of the API.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    /// Upper-case methods; one row per pattern and need.
+    pub methods: &'static [&'static str],
+    /// The pattern as the router registers it (`{id}` is a segment).
+    pub pattern: &'static str,
+    /// What it needs.
+    pub need: Need,
+    /// What the check does not say.
+    pub note: &'static str,
+}
+
+const fn check(action: Action, protocol: Protocol, name: Name) -> Check {
+    Check { action, protocol, name, when_query: None }
+}
+
+const fn only_with(action: Action, protocol: Protocol, name: Name, key: &'static str) -> Check {
+    Check { action, protocol, name, when_query: Some(key) }
+}
+
+use Action::{Api, Config, Pprof, Read, Streams};
+use Name::{ById, Listing, Param, Query, QueryOrDerived, QueryOrListing};
+use Protocol::{Hls, Http, Webrtc};
+
+/// An action no stream is named by: the API as a whole.
+const API: &[Check] = &[check(Api, Http, Name::None)];
+const CONFIG: &[Check] = &[check(Config, Http, Name::None)];
+const PPROF: &[Check] = &[check(Pprof, Http, Name::None)];
+/// `src` names the stream (or, on the routes of `GET_OR_PATCH`, a source).
+const READ_SRC_HTTP: &[Check] = &[check(Read, Http, Query("src"))];
+const READ_SRC_HLS: &[Check] = &[check(Read, Hls, Query("src"))];
+const READ_SRC_WEBRTC: &[Check] = &[check(Read, Webrtc, Query("src"))];
+/// go2rtc's `GetOrPatch`: `name=` beside `src=` makes the server open the
+/// source under that name, which a Read-only grant must not do.
+const GET_OR_PATCH: &[Check] = &[only_with(Streams, Http, Query("name"), "name"), check(Read, Http, Query("src"))];
+const LIST_READ: &[Check] = &[check(Read, Http, Listing)];
+const LIST_READ_ONE: &[Check] = &[check(Read, Http, QueryOrListing("src"))];
+const STREAM_CHANGE: &[Check] =
+    &[check(Streams, Http, QueryOrDerived("name")), only_with(Streams, Http, Query("from"), "from")];
+const STREAM_DELETE: &[Check] = &[check(Streams, Http, Query("src"))];
+/// A push sends the stream out: it changes the server and reads the stream.
+const PUSH: &[Check] = &[check(Streams, Http, Query("src")), check(Read, Http, Query("src"))];
+const PUSH_LIST: &[Check] = &[check(Streams, Http, Listing)];
+const PUSH_STOP: &[Check] = &[check(Streams, Http, ById("id"))];
+const PRELOAD: &[Check] = &[check(Read, Http, Query("src"))];
+const SHIM_LIST: &[Check] = &[check(Read, Http, Listing)];
+const SHIM_CHANGE: &[Check] = &[check(Streams, Http, Param("id"))];
+const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
+const SHIM_WEBRTC: &[Check] = &[check(Read, Webrtc, Param("id"))];
+
+const fn row(methods: &'static [&'static str], pattern: &'static str, need: Need, note: &'static str) -> Row {
+    Row { methods, pattern, need, note }
+}
+
+const GET: &[&str] = &["GET"];
+const POST: &[&str] = &["POST"];
+const PUT: &[&str] = &["PUT"];
+const GET_POST: &[&str] = &["GET", "POST"];
+const GET_DELETE: &[&str] = &["GET", "DELETE"];
+const PATCH_DELETE: &[&str] = &["PATCH", "DELETE"];
+
+/// Every route of the API, in the order of `routes.rs`.
+pub const ROWS: &[Row] = &[
+    row(GET, "/api", Need::Grant, "drops the file path and the RTSP address unless the grant allows Api"),
+    row(GET, "/api/schemes", Need::Grant, ""),
+    row(GET, "/api/openapi.yaml", Need::Grant, ""),
+    row(GET, "/api/schema.json", Need::Grant, ""),
+    row(GET, "/schema.json", Need::Grant, ""),
+    row(
+        GET,
+        "/api/streams",
+        Need::Checks(LIST_READ_ONE),
+        "a listing shows the streams the grant may read; ?src= reads one",
+    ),
+    row(
+        PUT,
+        "/api/streams",
+        Need::Checks(STREAM_CHANGE),
+        "name from `name`, else derived from `src`; `from` is a rename",
+    ),
+    row(&["PATCH"], "/api/streams", Need::Checks(STREAM_CHANGE), "same as PUT"),
+    row(POST, "/api/streams", Need::Checks(PUSH), "a push; a `dst` naming a stream is two-way audio (F12: Talk)"),
+    row(&["DELETE"], "/api/streams", Need::Checks(STREAM_DELETE), ""),
+    row(GET, "/api/streams.dot", Need::Checks(API), "the whole graph"),
+    row(GET, "/api/publish", Need::Checks(PUSH_LIST), "pushes listed by their stream"),
+    row(&["DELETE"], "/api/publish", Need::Checks(PUSH_STOP), "names one by id"),
+    row(GET_DELETE, "/api/log", Need::Checks(API), ""),
+    row(POST, "/api/restart", Need::Checks(API), "also behind api.allow_restart, a cap over any grant"),
+    row(POST, "/api/exit", Need::Checks(API), "also behind api.allow_exit, a cap over any grant"),
+    row(PUT, "/api/webrtc/ice", Need::Checks(API), ""),
+    row(PATCH_DELETE, "/api/webrtc/{id}", Need::Capability, "the id and the creating user, or Api"),
+    row(GET, "/api/ws", Need::Socket, "each message is checked as the route of its type"),
+    row(GET, "/api/preload", Need::Checks(LIST_READ), "listed by the names the grant may read"),
+    row(&["PUT", "DELETE"], "/api/preload", Need::Checks(PRELOAD), ""),
+    row(POST, "/api/webrtc", Need::Checks(READ_SRC_WEBRTC), "WHEP; `dst=` (WHIP, F11) is Publish on dst"),
+    row(GET_POST, "/api/reload", Need::Checks(CONFIG), "status and reload of the file"),
+    row(GET, "/api/stream.mp4", Need::Checks(GET_OR_PATCH), "src may name a source: Streams on `name` too"),
+    row(GET, "/api/frame.mp4", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/frame.jpeg", Need::Checks(GET_OR_PATCH), "src may name a source: Streams on `name` too"),
+    row(GET, "/api/stream.mjpeg", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/stream.aac", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/stream.y4m", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/stream.m3u8", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
+    row(GET, "/api/stream.mpd", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
+    row(GET, "/api/hls/playlist.m3u8", Need::Capability, "the session id"),
+    row(GET, "/api/hls/init.mp4", Need::Capability, "the session id"),
+    row(GET, "/api/hls/segment.m4s", Need::Capability, "the session id"),
+    row(GET, "/api/hls/segment.ts", Need::Capability, "the session id"),
+    row(GET, "/api/hls/part.m4s", Need::Capability, "the session id"),
+    row(GET, "/api/hls/part.ts", Need::Capability, "the session id"),
+    row(GET, "/api/hls/manifest.mpd", Need::Capability, "the session id"),
+    row(
+        &["GET", "POST", "PATCH"],
+        "/api/config",
+        Need::Checks(CONFIG),
+        "also behind api.allow_config_read and allow_config_write",
+    ),
+    row(
+        GET,
+        "/api/paths",
+        Need::Checks(LIST_READ),
+        "MediaMTX's runtime paths, filtered to the names the grant may read",
+    ),
+    row(GET, "/api/hooks", Need::Checks(API), ""),
+    row(GET, "/api/hooks/deliveries", Need::Checks(API), ""),
+    row(GET, "/api/hooks/catalog", Need::Checks(API), ""),
+    row(POST, "/api/hooks/test", Need::Checks(API), ""),
+    row(POST, "/api/hooks/flush", Need::Checks(API), ""),
+    row(
+        GET,
+        "/api/v1/info",
+        Need::Checks(API),
+        "the native control API (D99): all of it is the api action, as MediaMTX's",
+    ),
+    row(GET, "/api/v1/streams", Need::Checks(API), ""),
+    row(GET, "/api/v1/streams/{name}", Need::Checks(API), ""),
+    row(POST, "/api/v1/streams/{name}/restart", Need::Checks(API), ""),
+    row(POST, "/api/v1/streams/{name}/kick", Need::Checks(API), ""),
+    row(GET, "/api/v1/listeners", Need::Checks(API), ""),
+    row(GET, "/api/v1/limits", Need::Checks(API), ""),
+    row(
+        GET,
+        "/v3/info",
+        Need::Checks(API),
+        "MediaMTX's control API (F21C3, D177): every route is the api action, as MediaMTX's own, whatever the path",
+    ),
+    row(GET, "/v3/paths/list", Need::Checks(API), ""),
+    row(GET, "/v3/paths/get/{*name}", Need::Checks(API), ""),
+    row(GET, "/v3/paths/get/", Need::Checks(API), ""),
+    row(GET, "/v3/paths/forward-dests/list", Need::Checks(API), ""),
+    row(GET, "/v3/paths/forward-dests/get", Need::Checks(API), ""),
+    row(GET, "/v3/paths/forward/list", Need::Checks(API), ""),
+    row(GET, "/v3/paths/forward/get", Need::Checks(API), ""),
+    row(GET, "/v3/paths/static-sources/get/{*name}", Need::Checks(API), ""),
+    row(GET, "/v3/paths/static-sources/get/", Need::Checks(API), ""),
+    row(GET, "/api/v1/profile", Need::Checks(PPROF), "present when `profiling:` is on"),
+    row(GET, "/debug/pprof", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/profile", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/heap", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/threadcreate", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/cmdline", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/symbol", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/allocs", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/goroutine", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/block", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/mutex", Need::Own, "the profiler's own credential (D152)"),
+    row(GET, "/debug/pprof/trace", Need::Own, "the profiler's own credential (D152)"),
+    row(GET_POST, "/api/login", Need::Public, "checks the credential itself (D58)"),
+    row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
+    // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).
+    row(GET, "/static", Need::Grant, "RTSPtoWeb's heartbeat"),
+    row(GET, "/streams", Need::Checks(SHIM_LIST), "listed by the names the grant may read"),
+    row(POST, "/stream/{id}/add", Need::Checks(SHIM_CHANGE), ""),
+    row(POST, "/stream/{id}/edit", Need::Checks(SHIM_CHANGE), ""),
+    row(GET, "/stream/{id}/delete", Need::Checks(SHIM_CHANGE), "RTSPtoWeb changes with a GET"),
+    row(GET, "/stream/{id}/reload", Need::Checks(SHIM_CHANGE), "restarts the stream"),
+    row(GET, "/stream/{id}/info", Need::Checks(SHIM_READ), ""),
+    row(POST, "/stream/{id}/channel/{channel}/add", Need::Checks(SHIM_CHANGE), ""),
+    row(POST, "/stream/{id}/channel/{channel}/edit", Need::Checks(SHIM_CHANGE), ""),
+    row(GET, "/stream/{id}/channel/{channel}/delete", Need::Checks(SHIM_CHANGE), "RTSPtoWeb changes with a GET"),
+    row(GET, "/stream/{id}/channel/{channel}/reload", Need::Checks(SHIM_CHANGE), "restarts the channel"),
+    row(GET, "/stream/{id}/channel/{channel}/info", Need::Checks(SHIM_READ), ""),
+    row(GET, "/stream/{id}/channel/{channel}/codec", Need::Checks(SHIM_READ), ""),
+    row(POST, "/stream/{id}/channel/{channel}/webrtc", Need::Checks(SHIM_WEBRTC), "an offer"),
+];

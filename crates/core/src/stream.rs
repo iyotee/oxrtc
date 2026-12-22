@@ -10,7 +10,7 @@ use crate::error::SubscribeError;
 use crate::eviction::{self, Unheard};
 use crate::hub::Hub;
 use crate::info::{ConsumerSnapshot, SourceSnapshot, SourceState, StreamSnapshot};
-use crate::limits::Limits;
+use crate::limits::LimitsCell;
 use crate::local::Alias;
 use crate::media::MediaKind;
 use crate::queue::ConsumerClass;
@@ -237,7 +237,7 @@ pub struct Stream {
     consumers: Mutex<Vec<ConsumerEntry>>,
     next_consumer: AtomicU64,
     pub(crate) closed: CancellationToken,
-    pub(crate) limits: Limits,
+    pub(crate) limits: LimitsCell,
     /// The streams made from this one ([`crate::derived`]), closed with it.
     pub(crate) derived: crate::derived::Derived,
 }
@@ -271,7 +271,7 @@ pub struct Preload {
 }
 
 impl Stream {
-    pub(crate) fn new(name: String, sources: Vec<Source>, limits: Limits, hub: Weak<Hub>) -> Arc<Self> {
+    pub(crate) fn new(name: String, sources: Vec<Source>, limits: LimitsCell, hub: Weak<Hub>) -> Arc<Self> {
         Arc::new(Self {
             name,
             sources: RwLock::new(Arc::new(sources)),
@@ -287,6 +287,31 @@ impl Stream {
     /// The stream's name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Resizes the keyframe cache of every source of this stream and of the
+    /// streams derived from it ([`crate::Hub::set_limits`]).
+    pub(crate) fn set_gop_cache_bytes(&self, bytes: usize) {
+        for source in self.sources().iter() {
+            if let Source::Slot(slot) = source {
+                slot.channel.set_gop_cache_bytes(bytes);
+            }
+        }
+        for derived in self.derived.all() {
+            derived.set_gop_cache_bytes(bytes);
+        }
+    }
+
+    /// Asks the sources that are running for a keyframe, for a consumer whose
+    /// picture broke or started late and whose cached group of pictures cannot
+    /// be replayed ([`crate::keyframe_request`]); how many sources took it.
+    pub fn request_keyframe(&self) -> usize {
+        let sources = self.sources();
+        let slots = sources.iter().filter_map(|source| match source {
+            Source::Slot(slot) => Some(slot),
+            _ => None,
+        });
+        slots.map(|slot| slot.channel.keyframe_signal.request()).count()
     }
 
     /// How late the keyframes of its sources' pictures came, the latest of
@@ -382,7 +407,10 @@ impl Stream {
         let start = self.hub().and_then(|hub| hub.gate_policy(&self.name)).and_then(|policy| policy.start_timeout);
         match start {
             Some(timeout) => (timeout, timeout),
-            None => (self.limits.probe_timeout, self.limits.first_track_timeout),
+            None => {
+                let limits = self.limits.get();
+                (limits.probe_timeout, limits.first_track_timeout)
+            }
         }
     }
 
@@ -417,7 +445,8 @@ impl Stream {
 
     fn register(self: &Arc<Self>, tag: ConsumerTag) -> Result<Registration, SubscribeError> {
         let mut consumers = self.consumers_lock();
-        if consumers.len() >= self.limits.max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag) {
+        if consumers.len() >= self.limits.get().max_consumers_per_stream && !eviction::let_one_go(&mut consumers, &tag)
+        {
             return Err(SubscribeError::TooManyConsumers);
         }
         let id = self.next_consumer.fetch_add(1, Ordering::Relaxed);

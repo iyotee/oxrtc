@@ -40,6 +40,8 @@ pub(crate) type Reply = Result<Response, Fail>;
 pub(crate) struct Fail {
     status: StatusCode,
     message: String,
+    /// Seconds a `429` or a `503` tells the client to wait (`Retry-After`).
+    pub(crate) retry_after: Option<u64>,
 }
 
 impl Fail {
@@ -56,12 +58,17 @@ impl Fail {
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
-        (self.status, self.message).into_response()
+        let retry_after = self.retry_after;
+        let mut response = (self.status, self.message).into_response();
+        if let Some(seconds) = retry_after {
+            response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
 }
 
 pub(crate) fn text(status: StatusCode, message: impl AsRef<str>) -> Fail {
-    Fail { status, message: oxrtc_core::spec::redact(message.as_ref()) }
+    Fail { status, message: oxrtc_core::spec::redact(message.as_ref()), retry_after: None }
 }
 
 pub(crate) fn json<T: Serialize>(value: &T) -> Response {
@@ -84,6 +91,11 @@ impl Query {
             pairs.push((key.into_owned(), value.into_owned()));
         }
         Ok(Self(pairs))
+    }
+
+    /// Every pair, in order.
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     pub(crate) fn first(&self, key: &str) -> Option<&str> {
@@ -147,10 +159,13 @@ pub fn router(state: ApiState) -> Router {
     if *state.auth == crate::Auth::Unauthenticated {
         tracing::warn!("api: authentication is disabled by configuration; any local process controls the server");
     }
+    let (quick_timeout, slow_timeout) = (state.timeouts.request(), state.timeouts.slow());
     let quick = Router::new()
         .route("/api", get(crate::control::info))
         .route("/api/schemes", get(crate::control::schemes))
         .route("/api/openapi.yaml", get(crate::control::openapi))
+        .route("/api/schema.json", get(crate::control::schema))
+        .route("/schema.json", get(crate::control::schema))
         .route(
             "/api/streams",
             get(crate::streams::list)
@@ -169,11 +184,15 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
+        .merge(crate::paths_routes::router())
+        // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
+        .merge(if state.v3 { crate::v3::router() } else { Router::new() })
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
         .merge(crate::rtsptoweb::quick(&state))
         // The hooks engine's surface (F23 HKB1).
         .merge(crate::hooks::router())
-        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT));
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
         .route("/api/webrtc", post(webrtc))
@@ -185,23 +204,23 @@ pub fn router(state: ApiState) -> Router {
         // not a deadline.
         .route("/api/stream.mp4", get(crate::mp4::stream_mp4))
         .route("/api/frame.mp4", get(crate::mp4::frame_mp4))
-        // Sound alone, as ADTS (F14): the same bounds as `stream.mp4`.
-        .route("/api/stream.aac", get(crate::aac::stream_aac))
         // Its deadline is its own (`snapshot.rs`): the wait for the keyframe
         // of a source still starting, then the quick one to encode it.
         .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/stream.mjpeg", get(crate::mjpeg::stream_mjpeg))
+        .route("/api/stream.aac", get(crate::aac::stream_aac))
+        .route("/api/stream.y4m", get(crate::y4m::stream_y4m))
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
         .merge(crate::rtsptoweb::slow(&state))
-        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, SLOW_TIMEOUT));
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, slow_timeout));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a
     // blocking reload waits at most `HlsLimits::max_wait`.
     let sessions = crate::hls::router()
-        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, SLOW_TIMEOUT))
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, slow_timeout))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES));
     // The configuration file is larger than a request body elsewhere.
@@ -210,14 +229,14 @@ pub fn router(state: ApiState) -> Router {
             "/api/config",
             get(crate::config_file::get).post(crate::config_file::post).patch(crate::config_file::patch),
         )
-        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
         .layer(DefaultBodyLimit::max(crate::config::MAX_CONFIG_BYTES))
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
     let web = if state.web_ui {
         crate::web::router(false, &state.framing)
-            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
     } else {
         Router::new()
     };
@@ -229,7 +248,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/login", get(crate::login::status).post(crate::login::login))
         .route("/api/logout", post(crate::login::logout))
         .merge(public)
-        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, QUICK_TIMEOUT))
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
         .layer(DefaultBodyLimit::max(crate::login::MAX_LOGIN_BODY))
         .layer(RequestBodyLimitLayer::new(crate::login::MAX_LOGIN_BODY));
     let routed = quick
@@ -237,12 +256,20 @@ pub fn router(state: ApiState) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .merge(config)
+        // `GET /api/v1/profile`, when `profiling:` is on (F21D2).
+        .merge(crate::debug_routes::extra(&state))
         .merge(web)
         .fallback(|| async { text(StatusCode::NOT_FOUND, "not found") })
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cross_site::guard))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
+        .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
+            crate::debug_routes::pprof(&state)
+        } else {
+            Router::new()
+        })
         // Outside authentication: a preflight carries no credential (D54).
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::cors::headers))
         // The first thing a request meets: counted under the client a trusted
@@ -276,6 +303,9 @@ async fn put_preload(State(state): State<ApiState>, uri: Uri) -> Reply {
     match state.preloads.start(stream, want, media, state.preload_wait).await {
         Ok(medias) => {
             tracing::info!(stream = %name, medias = ?medias, "api: preload held");
+            // go2rtc writes the hold into its file (`app.PatchConfig`), so that
+            // the next start holds it again; only while the file may be written.
+            crate::config_file::persist_preload(&state, &name, Some(&stored_query(&query))).await?;
             Ok(StatusCode::OK.into_response())
         }
         Err(error) => {
@@ -286,12 +316,24 @@ async fn put_preload(State(state): State<ApiState>, uri: Uri) -> Reply {
     }
 }
 
+/// The query go2rtc writes in its file for a preload: Go's `url.Values.Encode`
+/// of the `video`, `audio` and `microphone` pairs, keys in order (`audio=opus&video=`).
+fn stored_query(query: &Query) -> String {
+    let mut pairs: Vec<&(String, String)> =
+        query.0.iter().filter(|(k, _)| matches!(k.as_str(), "video" | "audio" | "microphone")).collect();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs.into_iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .finish()
+}
+
 async fn delete_preload(State(state): State<ApiState>, uri: Uri) -> Reply {
     let query = Query::of(&uri)?;
     let name = query.first("src").ok_or_else(|| text(StatusCode::BAD_REQUEST, "src is required"))?;
     if state.preloads.release(name) {
         tracing::info!(stream = name, "api: preload released");
     }
+    crate::config_file::persist_preload(&state, name, None).await?;
     Ok(StatusCode::OK.into_response())
 }
 

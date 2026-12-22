@@ -1,0 +1,14 @@
+{
+  "id": "val-unknown-key",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "An unknown key under a path is refused naming it.",
+  "file": "paths:\n  a: {maxReader: 1}\n",
+  "validate": {
+    "accepted": false,
+    "message": "json: unknown field \"maxReader\""
+  }
+}

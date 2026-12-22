@@ -5,6 +5,7 @@
 
 pub mod http;
 pub mod launch;
+pub mod reader;
 pub mod webcam;
 pub mod whep;
 
@@ -413,15 +414,25 @@ fn is_ffmpeg(process: &sysinfo::Process) -> bool {
     process.thread_kind().is_none() && process.name().to_ascii_lowercase().starts_with("ffmpeg")
 }
 
+/// A question oxrtc asks FFmpeg about itself (`-hide_banner -encoders`, `-version`: F16 FFIN2),
+/// which reads no input and runs for a few tens of milliseconds, once, at the first use: not
+/// one of the transcodes and captures these tests count.
+fn is_probe(process: &sysinfo::Process) -> bool {
+    let cmd = process.cmd();
+    cmd.iter().any(|arg| arg == "-hide_banner") && !cmd.iter().any(|arg| arg == "-i" || arg == "-f")
+}
+
 /// The FFmpeg processes `parent` started itself (its direct children).
 pub fn ffmpeg_children(parent: u32) -> Vec<u32> {
     let mut system = sysinfo::System::new();
-    system.refresh_processes();
+    // The command line is read only when asked: by default `refresh_processes` leaves it
+    // empty on Linux, and a probe would then pass for a transcode (CI, F16 FFIN2).
+    system.refresh_processes_specifics(sysinfo::ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet));
     let parent = sysinfo::Pid::from_u32(parent);
     system
         .processes()
         .iter()
-        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process))
+        .filter(|(_, process)| process.parent() == Some(parent) && is_ffmpeg(process) && !is_probe(process))
         .map(|(pid, _)| pid.as_u32())
         .collect()
 }

@@ -80,24 +80,23 @@ fn an_operator_s_template_of_that_name_wins() {
 }
 
 #[test]
-fn anything_else_is_still_a_template_name_that_must_exist() {
+fn anything_else_is_not_a_layout() {
+    // Not a layout: either refused outright, or (a lawful filter of its own)
+    // read as inline arguments, which is the allow-list's doing, not the layouts'.
     for raw in [
         "-vf hflip,movie=secret",
         "-vf hflip  x",
-        "-vf  hflip",
         "-VF hflip",
-        "-vf scale=1:1",
-        "-vf transpose=3",
         "-vf hflip -y out.mp4",
         "-i /etc/passwd",
         "-vf hflip#raw=-y",
     ] {
         let Ok(spec) = SourceSpec::parse(&home_assistant(raw)) else { continue };
         let refused = plan(&spec, &Templates::new(&BTreeMap::new()), RELAY, "camera_1");
-        assert!(
-            matches!(&refused, Err(SpecError::Invalid(why)) if why.contains("no template")),
-            "{raw:?}: {refused:?}"
-        );
+        assert!(matches!(&refused, Err(SpecError::Invalid(_))), "{raw:?}: {refused:?}");
+    }
+    for raw in ["-vf  hflip", "-vf scale=1:1", "-vf transpose=3"] {
+        assert!(crate::orientation::layout(raw).is_none(), "{raw:?} is no layout");
     }
 }
 

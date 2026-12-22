@@ -35,15 +35,15 @@ pub const MAX_REDIRECTS: u8 = 5;
 pub const MAX_HEAD_BYTES: usize = 64 * 1024;
 
 /// Where a connection goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Origin {
-    tls: bool,
-    host: String,
-    port: u16,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Origin {
+    pub(crate) tls: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
 }
 
 impl Origin {
-    fn of(url: &Url) -> Result<Self, SourceError> {
+    pub(crate) fn of(url: &Url) -> Result<Self, SourceError> {
         let tls = url.scheme() == "https";
         let host = match url.host() {
             Some(url::Host::Domain(name)) => name.to_owned(),
@@ -58,9 +58,9 @@ impl Origin {
 
 /// An open connection: the request sender, and the task that drives the
 /// connection, ended with it.
-struct Conn {
-    origin: Origin,
-    sender: SendRequest<Empty<Bytes>>,
+pub(crate) struct Conn {
+    pub(crate) origin: Origin,
+    pub(crate) sender: SendRequest<Empty<Bytes>>,
     task: JoinHandle<()>,
 }
 
@@ -91,7 +91,7 @@ pub(crate) struct Fetcher {
     headers: Vec<(HeaderName, HeaderValue)>,
 }
 
-fn unreachable(why: impl std::fmt::Display) -> SourceError {
+pub(crate) fn unreachable(why: impl std::fmt::Display) -> SourceError {
     SourceError::Unreachable(redact(&why.to_string()))
 }
 
@@ -131,7 +131,7 @@ impl Fetcher {
         Self::handshake(origin, CloseIsEof(secured)).await
     }
 
-    async fn handshake<I>(origin: Origin, io: I) -> Result<Conn, SourceError>
+    pub(crate) async fn handshake<I>(origin: Origin, io: I) -> Result<Conn, SourceError>
     where
         I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -284,7 +284,7 @@ impl Fetcher {
 }
 
 /// The client for the challenges of a `401`: Digest when offered, else Basic.
-fn challenge(response: &Response<Incoming>) -> Result<PasswordClient, SourceError> {
+pub(crate) fn challenge(response: &Response<Incoming>) -> Result<PasswordClient, SourceError> {
     let mut builder = PasswordClient::builder();
     for value in response.headers().get_all(WWW_AUTHENTICATE) {
         if let Ok(text) = value.to_str() {

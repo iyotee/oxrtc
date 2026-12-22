@@ -71,6 +71,10 @@ class Server:
     #: The scenario's `always:` for this run (always_run.prepare): the streams that stay available while their
     #: camera is away and what the contender is told about them, or None. Set before it is started.
     always: dict | None = None
+    #: The address viewers reach the server's API and WebRTC listeners at. Loopback, except in the netem lab
+    #: (R03, netem_lab.py), where it is the lab's server address: the listeners then listen on every address
+    #: and offer it as a WebRTC candidate, so that a viewer in the lab's namespace reaches them.
+    viewer_host: str = "127.0.0.1"
 
     name = "base"
     binary_name = "base"
@@ -123,6 +127,11 @@ class Server:
         """The stream name a viewer of camera N asks for."""
         base = f"camera_{camera}" + ("_sub" if sub else "")
         return base if want == "copy" else f"{base}_{want}"
+
+    @property
+    def in_lab(self) -> bool:
+        """True when viewers come from the netem lab's namespace (`viewer_host` is not loopback)."""
+        return self.viewer_host != "127.0.0.1"
 
     def whep_url(self, stream: str) -> str:
         raise NotImplementedError

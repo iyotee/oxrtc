@@ -1,10 +1,12 @@
 """The scenario keys of publication and of RTMP: `ingest`, `rtmp`, `flv`, `push` (F10; scenario.py).
 
-    ingest: [{protocol, cameras, per_camera, audio, suffix}]
+    ingest: [{protocol, cameras, per_camera, audio, suffix, partial}]
         cameras that PUBLISH into the server under test instead of being pulled by it. `protocol` is how
         (`rtmp`; another protocol adds itself to PROTOCOLS and to cams/ingest.py). One FFmpeg a camera pushes
         `per_camera` copies of it, to `camera_N<suffix>`, `camera_N<suffix>-2`, ... `audio` is the sound it
         pushes (aac, pcma, opus, none; the profile's by default). A camera is in one group at most.
+        `partial: true` makes a server that refuses some publications a result (the tables count the ones that showed)
+        instead of an error (RM03); the run is an error only when none showed.
         `protocol: whip` has more keys (client, codec, bitrate_kbps, fault: whip_keys.py).
     rtmp:  [{cameras, per_camera, suffix, tool, duration_s, frames}]   RTMP readers of the server under test
     flv:   [the same]                                                  HTTP-FLV readers (/api/stream.flv)
@@ -31,7 +33,7 @@ KEYS = frozenset({"ingest", "push", *READER_KEYS})
 #: The most copies of one camera a publisher pushes.
 MAX_COPIES = 8
 
-_INGEST = {"protocol", "cameras", "per_camera", "audio", "suffix", *whip_keys.KEYS}
+_INGEST = {"protocol", "cameras", "per_camera", "audio", "suffix", "partial", *whip_keys.KEYS}
 _READER = {"cameras", "per_camera", "suffix", "tool", "duration_s", "frames"}
 _PUSH = {"protocol", "cameras", "suffix"}
 
@@ -74,6 +76,8 @@ def validate(data: dict, count: int, camera_list, suffixes: set[str], max_consum
         if group.get("suffix", "") not in suffixes:
             raise error(f"suffix must be one of {sorted(suffixes)}")
         whip_keys.validate(group, error)
+        if not isinstance(group.get("partial", False), bool):
+            raise error("ingest.partial is true or false")
         _count(group, "ingest", MAX_COPIES, error)
         cams = set(camera_list(group, count))
         if cams & fed:

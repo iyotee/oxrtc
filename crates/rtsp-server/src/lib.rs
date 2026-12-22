@@ -26,12 +26,15 @@
 mod accept;
 mod auth;
 mod conn;
+mod egress;
 mod framing;
 mod huffman;
 mod jpeg;
 mod outbox;
 mod pace;
 mod packetize;
+mod udp_leg;
+pub use packetize::carries;
 mod peer;
 mod publish;
 mod reader;
@@ -39,6 +42,7 @@ mod recode;
 mod recorder;
 mod sdp;
 mod transport;
+mod udp;
 mod wire;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
@@ -57,9 +61,13 @@ use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
 pub use auth::ReadAuth;
+pub use packetize::{MAX_PKT_SIZE, MIN_PKT_SIZE};
 pub use peer::{PeerInfo, Via};
 pub use publish::{PublishHandle, Publishers};
 pub use transport::LowerTransport;
+pub use udp::{
+    DEFAULT_BUFFER_KIB, DEFAULT_MAX_DATAGRAM, MAX_BUFFER_KIB, MIN_MAX_DATAGRAM, ReceiverStats, UdpSettings, UdpStats,
+};
 
 /// Default [`RtspServerConfig::max_connections_per_ip`]: half the total, so
 /// that one address never takes every slot, while the NVR alone on loopback
@@ -120,6 +128,9 @@ pub struct RtspServerConfig {
     /// held for the pace of its pictures past it, a second kept back (`pace`,
     /// D36).
     pub transcode_timeout: Duration,
+    /// Largest RTP payload a reader's packets carry (go2rtc's `rtsp.pkt_size`),
+    /// held to [`MIN_PKT_SIZE`] to [`MAX_PKT_SIZE`].
+    pub max_payload: usize,
     /// RTSPS (`rtsp.tls_listen`, D62): a second listener where every
     /// connection speaks TLS first, MediaMTX's `rtspsAddress`; the same
     /// readers, limits and authentication as the plain one.
@@ -138,9 +149,13 @@ pub struct RtspServerConfig {
     /// How the media of a session may travel (`rtsp.transports`, MediaMTX's
     /// `rtspTransports`). A `SETUP` takes the first offer of the client's
     /// `Transport` header, in its order, that this lists; when none is, it is
-    /// answered `461`. Only `Tcp` runs today: a set that names `Udp` or
-    /// `Multicast` still answers `461` to their offers until they do.
+    /// answered `461`. `Tcp` always runs, `Udp` when `udp` is set and its
+    /// sockets bind; `Multicast` still answers `461` to its offers until it runs.
     pub transports: Vec<LowerTransport>,
+    /// The shared UDP sockets (`rtsp.udp_listen`, F13S2), used when
+    /// `transports` lists `Udp`. If they cannot be bound the server starts
+    /// without UDP and says so once.
+    pub udp: Option<UdpSettings>,
 }
 
 /// An RTSPS listener: where, and the certificate it serves.
@@ -166,11 +181,13 @@ impl Default for RtspServerConfig {
             max_request_bytes: 64 * 1024,
             auth: None,
             transcode_timeout: Duration::from_secs(5),
+            max_payload: packetize::MAX_PAYLOAD,
             tls: None,
             tls_handshake_timeout: Duration::from_secs(5),
             trusted_proxies: TrustedProxies::default(),
             proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
             transports: vec![LowerTransport::Tcp],
+            udp: None,
         }
     }
 }
@@ -184,6 +201,8 @@ pub(crate) struct Shared {
     pub(crate) auth: Option<ReadAuth>,
     /// Refused credentials, counted for one warning per interval.
     pub(crate) bad_credentials: Refusals,
+    /// The shared UDP sockets, when bound (`rtsp.udp_listen`).
+    pub(crate) udp: Option<Arc<udp::Mux>>,
 }
 
 /// A bound RTSP server, ready to [`run`](Self::run).
@@ -221,7 +240,20 @@ impl RtspServer {
         let tls_addr = secure.as_ref().map(|(bound, _)| bound.local_addr()).transpose()?;
         let publishers = Publishers::new(local_addr, config.auth.is_some());
         let auth = config.auth.clone();
-        let shared = Arc::new(Shared { hub, publishers, config, auth, bad_credentials: Refusals::new() });
+        // UDP only where the operator allowed it and a pair of ports could be
+        // bound: otherwise one warning, and the server is up without it
+        // (Windows reserves ranges of ports, os error 10013).
+        let udp = match &config.udp {
+            Some(settings) if config.transports.contains(&LowerTransport::Udp) => match udp::Mux::bind(settings) {
+                Ok(mux) => Some(Arc::new(mux)),
+                Err(error) => {
+                    tracing::warn!(listen = %settings.listen, %error, "rtsp: UDP is off, its sockets could not be bound");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let shared = Arc::new(Shared { hub, publishers, config, auth, bad_credentials: Refusals::new(), udp });
         Ok(Self { listener, secure, local_addr, tls_addr, shared })
     }
 
@@ -233,6 +265,12 @@ impl RtspServer {
     /// The address of the RTSPS listener, when there is one.
     pub fn tls_addr(&self) -> Option<SocketAddr> {
         self.tls_addr
+    }
+
+    /// The shared UDP sockets, when they are bound: usable before and while
+    /// [`run`](Self::run) runs.
+    pub fn udp(&self) -> Option<UdpHandle> {
+        self.shared.udp.clone().map(UdpHandle)
     }
 
     /// The registry of publication tokens. Clonable, usable before and while
@@ -260,9 +298,30 @@ impl RtspServer {
                     .await;
             }
         };
-        tokio::join!(plain, tls);
+        let udp = async {
+            if let Some(mux) = &shared.udp {
+                mux.clone().run(cancel.clone()).await;
+            }
+        };
+        tokio::join!(plain, tls, udp);
         tracker.close();
         let _ = tokio::time::timeout(SHUTDOWN_GRACE, tracker.wait()).await;
         Ok(())
+    }
+}
+
+/// What a caller may know of the shared UDP sockets (`rtsp.udp_listen`).
+#[derive(Debug, Clone)]
+pub struct UdpHandle(Arc<udp::Mux>);
+
+impl UdpHandle {
+    /// The RTP and RTCP ports a client is told (`server_port=`).
+    pub fn ports(&self) -> (u16, u16) {
+        self.0.ports()
+    }
+
+    /// What the sockets did, since they were bound.
+    pub fn stats(&self) -> UdpStats {
+        self.0.stats()
     }
 }

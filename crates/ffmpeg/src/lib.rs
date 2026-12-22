@@ -23,6 +23,8 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod args_inline;
+mod caps;
 mod confine;
 #[cfg(windows)]
 mod console;
@@ -33,6 +35,7 @@ pub mod fuzzing;
 pub mod hardware;
 mod limiter;
 mod native;
+pub use native::table::carries as native_audio_carries;
 mod orientation;
 mod play;
 mod play_args;
@@ -42,12 +45,13 @@ mod play_native;
 mod play_process;
 mod play_url;
 mod process;
+mod raw;
+mod rawargs;
 mod relay;
 mod spawner;
 pub mod split;
 mod stills;
 mod templates;
-mod version;
 mod x264;
 
 use std::collections::BTreeMap;
@@ -56,6 +60,7 @@ use std::time::Duration;
 
 use oxrtc_core::ProducerSink;
 
+pub use caps::Caps;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
 pub use native::{AudioHttp, HttpBody};
@@ -64,6 +69,7 @@ pub use play::{AudioPlayer, PlayError, PlayFrame, PlayStream};
 pub use play_args::{MAX_VOLUME, PlayLimits, RATES as PLAY_RATES};
 pub use play_input::{InputError, InputPolicy, MAX_INPUT_BYTES, Pacing, PlayInput};
 pub use play_loop::FRAME as PLAY_FRAME;
+pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 

@@ -44,7 +44,7 @@ async fn mediamtx_serves_both_tunnels_and_both_play() {
 /// `#transport=ws://` and as MediaMTX's `rtsp+ws://`.
 #[tokio::test]
 async fn a_websocket_front_to_go2rtc_plays_in_both_dialects() {
-    let Some(go2rtc) = Go2rtc::start(&format!("{H264}")).await else { return };
+    let Some(go2rtc) = Go2rtc::start(H264).await else { return };
     let front = TunnelFront::start(go2rtc.rtsp, Auth::None, None).await;
     plays(&format!("rtsp://127.0.0.1:{}/h264#transport=ws://127.0.0.1:{}/ws#timeout=30", go2rtc.rtsp, front.port))
         .await;

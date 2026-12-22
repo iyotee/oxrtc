@@ -32,7 +32,7 @@ proptest.workspace = true
 # The tunnel front of the integration tests: the Digest check is written from the RFC.
 md-5 = "0.10"
 base64 = "0.22"
-tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "process", "io-util"] }
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "process", "io-util", "test-util"] }
 # The fake RTSPS camera of the integration tests: a certificate of its own
 # (rcgen is dimpl's, on the same aws-lc-rs feature) served by rustls.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

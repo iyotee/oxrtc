@@ -1,0 +1,5 @@
+app:
+  watch: false
+  strict: true
+hls:
+  segment_ms: 800

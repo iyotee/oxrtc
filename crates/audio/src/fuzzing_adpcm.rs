@@ -4,6 +4,7 @@
 //! the stream and the same from one run to the next.
 
 use crate::g722::{Decoder, Encoder};
+use crate::g726::{self, Packing, Rate};
 
 /// `coded` through a G.722 decoder in pieces of `chunk` bytes.
 fn decode(chunk: usize, coded: &[u8]) -> Vec<i16> {
@@ -57,10 +58,77 @@ pub fn g722(chunk: usize, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// G.726 at `rate` and `packing` on `data` read as a code stream, and read
+/// as samples: a sample a code word out of the decoder, the same in pieces
+/// of `chunk` bytes as in one piece (the bits that do not make a code word
+/// wait), the same twice, saturated exactly as the wide value says; whole
+/// code words (`bits` bytes for 8 samples) out of the encoder, the same in
+/// pieces of `chunk` samples, and decodable to what the encoder was fed;
+/// and the two packings are each other's reverse.
+pub fn g726(rate: Rate, packing: Packing, chunk: usize, data: &[u8]) -> Result<(), String> {
+    let bits = usize::from(rate.bits());
+    let decode = |chunk: usize, coded: &[u8]| {
+        let mut decoder = g726::Decoder::new(rate, packing);
+        let mut out = Vec::new();
+        for piece in coded.chunks(chunk.max(1)) {
+            decoder.decode(piece, &mut out);
+        }
+        out
+    };
+    let whole = decode(usize::MAX, data);
+    if whole.len() != data.len() * 8 / bits {
+        return Err(format!("{} samples from {} bytes at {bits} bits", whole.len(), data.len()));
+    }
+    if decode(chunk, data) != whole {
+        return Err(format!("pieces of {chunk} bytes decode differently from one piece"));
+    }
+    let codes = g726::unpack(data, rate, packing);
+    if codes.len() != whole.len() {
+        return Err(format!("{} code words but {} samples", codes.len(), whole.len()));
+    }
+    let mut wide = g726::Decoder::new(rate, packing);
+    for (&code, &sample) in codes.iter().zip(&whole) {
+        if i32::from(sample) != wide.decode_code_wide(code).clamp(-32768, 32767) {
+            return Err("the wide and the saturated decoders disagree".into());
+        }
+    }
+    let samples: Vec<i16> = data.as_chunks::<2>().0.iter().map(|&pair| i16::from_le_bytes(pair)).collect();
+    let encode = |chunk: usize| {
+        let mut encoder = g726::Encoder::new(rate, packing);
+        let mut out = Vec::new();
+        for piece in samples.chunks(chunk.max(1)) {
+            encoder.encode(piece, &mut out);
+        }
+        out
+    };
+    let coded = encode(usize::MAX);
+    if coded.len() != samples.len() * bits / 8 {
+        return Err(format!("{} bytes from {} samples at {bits} bits", coded.len(), samples.len()));
+    }
+    if encode(chunk) != coded {
+        return Err(format!("pieces of {chunk} samples encode differently from one piece"));
+    }
+    if decode(usize::MAX, &coded).len() != coded.len() * 8 / bits {
+        return Err("the encoder's own bytes do not decode to a sample a code word".into());
+    }
+    let other = if packing == Packing::Le { Packing::Be } else { Packing::Le };
+    let whole_bytes = data.len() - data.len() % bits;
+    let head = data.get(..whole_bytes).unwrap_or_default();
+    if g726::repack(&g726::repack(head, rate, packing, other), rate, other, packing) != head {
+        return Err("repacking to the other packing and back changes the bytes".into());
+    }
+    Ok(())
+}
+
 /// [`g722`] from bytes: the first picks the piece size, the rest is the data.
+/// [`g726`] too, at the rate and packing the second byte picks.
 pub fn adpcm_bytes(data: &[u8]) -> Result<(), String> {
     let Some((&chunk, rest)) = data.split_first() else { return Ok(()) };
-    g722(usize::from(chunk) + 1, rest)
+    g722(usize::from(chunk) + 1, rest)?;
+    let Some((&pick, rest)) = rest.split_first() else { return Ok(()) };
+    let rate = Rate::ALL.get(usize::from(pick & 3)).copied().unwrap_or(Rate::K32);
+    let packing = if pick & 4 == 0 { Packing::Le } else { Packing::Be };
+    g726(rate, packing, usize::from(chunk) + 1, rest)
 }
 
 #[cfg(test)]
@@ -98,6 +166,14 @@ mod tests {
         }
         let alternating: Vec<u8> = (0..20_000).map(|i| if i % 2 == 0 { 0xFF } else { 0x7F }).collect();
         assert_eq!(g722(64, &alternating), Ok(()));
+        for rate in Rate::ALL {
+            for packing in [Packing::Le, Packing::Be] {
+                for byte in [0x00u8, 0xFF, 0x80, 0x7F, 0x55, 0xAA] {
+                    assert_eq!(g726(rate, packing, 5, &vec![byte; 20_000]), Ok(()), "{rate:?} {packing:?} {byte:#x}");
+                }
+                assert_eq!(g726(rate, packing, 64, &alternating), Ok(()));
+            }
+        }
     }
 
     proptest! {
@@ -106,6 +182,17 @@ mod tests {
         #[test]
         fn any_bytes_hold_the_contract(chunk in 1usize..300, data in prop::collection::vec(any::<u8>(), 0..3000)) {
             prop_assert_eq!(g722(chunk, &data), Ok(()));
+        }
+
+        #[test]
+        fn g726_holds_the_contract(
+            rate in 0usize..4,
+            be in any::<bool>(),
+            chunk in 1usize..300,
+            data in prop::collection::vec(any::<u8>(), 0..3000),
+        ) {
+            let packing = if be { Packing::Be } else { Packing::Le };
+            prop_assert_eq!(g726(Rate::ALL[rate], packing, chunk, &data), Ok(()));
         }
 
         #[test]

@@ -13,6 +13,8 @@ use oxrtc_core::{
     SourceDriver, SourceError, SourceFactory, SourceSpec, SpecError, TrackInfo,
 };
 
+pub mod gap;
+
 pub const KEY: &[u8] = &[0, 0, 0, 2, 0x65, 0x88];
 pub const DELTA: &[u8] = &[0, 0, 0, 2, 0x41, 0x9a];
 

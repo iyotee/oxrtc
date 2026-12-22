@@ -43,6 +43,36 @@ pub(crate) fn bind_udp(listen: SocketAddr) -> io::Result<UdpSocket> {
     UdpSocket::from_std(raw.into())
 }
 
+/// [`bind_udp`] on a port of `range` when `listen` names none (port 0), as
+/// go2rtc's `webrtc.filters.udp_ports`: from a random start, the next free
+/// one; the system's choice when there is no range, or when `listen` has a port.
+pub(crate) fn bind_udp_in(listen: SocketAddr, range: Option<(u16, u16)>) -> io::Result<UdpSocket> {
+    let Some((first, last)) = range.filter(|_| listen.port() == 0).filter(|(first, last)| first <= last && *first > 0)
+    else {
+        return bind_udp(listen);
+    };
+    let count = usize::from(last - first) + 1;
+    let start = random_below(count);
+    let mut refused = None;
+    for step in 0..count {
+        let port = first + u16::try_from((start + step) % count).unwrap_or(0);
+        match bind_udp(SocketAddr::new(listen.ip(), port)) {
+            Ok(socket) => return Ok(socket),
+            Err(error) => refused = Some(error),
+        }
+    }
+    Err(refused.unwrap_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "no port in webrtc.filters.udp_ports")))
+}
+
+/// A number below `count` (not for security: where a port search starts).
+fn random_below(count: usize) -> usize {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0;
+    }
+    usize::try_from(u64::from_le_bytes(bytes) % u64::try_from(count.max(1)).unwrap_or(1)).unwrap_or(0)
+}
+
 /// Reads the shared socket until the server stops: a STUN server's answer
 /// goes to its probe, everything else to the sessions.
 pub(crate) async fn receive_loop(shared: Arc<Shared>) {

@@ -82,6 +82,27 @@ pub struct SourceDetail {
     /// The interarrival jitter of the media (RFC 3550, 6.4.1), in microseconds:
     /// zero until two packets have come.
     pub jitter_us: u64,
+    /// What the reorder buffer of a source read over UDP has counted on the
+    /// current connection; none for any other transport (F13C2).
+    pub udp: Option<UdpDetail>,
+    /// Why the current connection is not carried the way the source first
+    /// tried, when it is not: the automatic transport's switch from UDP to TCP
+    /// (`udp: no packet in 3000 ms`); none otherwise (F13C3).
+    pub fallback: Option<String>,
+}
+
+/// What a UDP source's reorder buffer has done on the current connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UdpDetail {
+    /// Packets that came after a later one and were put back in order.
+    pub reordered: u64,
+    /// Packets that came twice.
+    pub duplicate: u64,
+    /// Packets that came after their gap was given up.
+    pub late: u64,
+    /// Datagrams dropped for not being the stream's: another sender, another
+    /// SSRC, not RTP.
+    pub dropped: u64,
 }
 
 impl SourceDetail {
@@ -89,7 +110,7 @@ impl SourceDetail {
     /// and any control character replaced by a space: what the hub keeps of
     /// what a driver reports.
     pub fn bounded(mut self) -> Self {
-        for text in [&mut self.peer, &mut self.protocol, &mut self.transport] {
+        for text in [&mut self.peer, &mut self.protocol, &mut self.transport, &mut self.fallback] {
             if let Some(value) = text.as_mut() {
                 *value = value.chars().take(MAX_DETAIL_TEXT).map(|c| if c.is_control() { ' ' } else { c }).collect();
             }

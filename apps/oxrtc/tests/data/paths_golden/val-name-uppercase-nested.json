@@ -1,0 +1,14 @@
+{
+  "id": "val-name-uppercase-nested",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M1",
+    "M2"
+  ],
+  "note": "Upper case and nested names are fine.",
+  "file": "paths:\n  \"Live/Cam_1.a-b\": {}\n",
+  "validate": {
+    "accepted": true
+  }
+}

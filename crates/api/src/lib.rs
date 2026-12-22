@@ -19,12 +19,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{Hub, Refusals};
+use oxrtc_core::{CancellationToken, Hub, Refusals};
 
 mod aac;
 mod auth;
+pub mod authz;
 mod backend;
 mod base_path;
+mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
@@ -33,6 +35,9 @@ mod control_v1;
 mod cors;
 mod counted;
 mod cross_site;
+mod debug_heap;
+mod debug_query;
+mod debug_routes;
 mod dot;
 mod edge;
 mod fmp4;
@@ -48,7 +53,13 @@ mod log_ring;
 mod login;
 pub mod mjpeg;
 mod mp4;
+mod mp4_picture;
 pub mod origins;
+mod paths_build;
+pub mod paths_json;
+mod paths_query;
+mod paths_routes;
+mod paths_tracks;
 mod playback;
 mod preload;
 mod profiling;
@@ -66,8 +77,10 @@ mod tls_io;
 mod tls_sniff;
 mod token_store;
 mod unread;
+mod v3;
 mod web;
 pub mod ws;
+mod y4m;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -76,9 +89,13 @@ pub mod fuzzing;
 
 pub use auth::Auth;
 pub use backend::{
-    AnswerError, Answered, HooksBackend, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+    AnswerError, Answered, HooksBackend, IceSummary, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo,
+    RawVideoError, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
 };
+pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
+pub use debug_heap::ProcessProbe;
+pub use debug_routes::profiler_router;
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]
 pub use edge::{UnixGuard, bind_unix};
@@ -120,12 +137,18 @@ pub struct ApiState {
     version: Arc<str>,
     auth: Arc<Auth>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
+    /// The ingest behind `/api/ws?dst=` (and WHIP): none answers `501`-like errors.
+    publisher: Option<Arc<dyn PublisherAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
     /// The hooks engine the `/api/hooks` routes read and drive (F23).
     hooks: Option<Arc<dyn HooksBackend>>,
     /// The pace of `POST /api/hooks/test`.
     hooks_test: Arc<hooks::TestPace>,
     playback: Option<Arc<dyn AudioPlayback>>,
+    /// Raw video for `GET /api/stream.y4m`.
+    raw: Option<Arc<dyn RawVideo>>,
+    /// The raw responses open, against their own small bounds.
+    y4m: Arc<slots::Slots>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
@@ -164,6 +187,10 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether the web interface's pages are served (`api.web_ui`, D50).
     web_ui: bool,
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
+    v3: bool,
+    /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
+    timeouts: config::ApiTimeouts,
     /// Which sites may frame them (`api.frame_ancestors`, D59).
     framing: Framing,
     /// The web interface's login sessions (D58).
@@ -183,6 +210,9 @@ pub struct ApiState {
     /// `None` for a server the binary did not wire one for (every test
     /// harness that does not need it).
     reloader: Option<ReloadHandle>,
+    /// What `GET /api/config?effective` shows (F22LD3); `None` answers `501`.
+    effective: Option<config::EffectiveView>,
+    profiling: Option<Arc<debug_routes::Profiler>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -215,10 +245,13 @@ impl ApiState {
             version: version.into(),
             auth: Arc::new(auth),
             answerer: None,
+            publisher: None,
             snapshotter: None,
             hooks: None,
             hooks_test: Arc::new(hooks::TestPace::new()),
             playback: None,
+            raw: None,
+            y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
@@ -237,6 +270,8 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             web_ui: true,
+            v3: true,
+            timeouts: config::ApiTimeouts::default(),
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
@@ -245,6 +280,8 @@ impl ApiState {
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),
             reloader: None,
+            effective: None,
+            profiling: None,
         }
     }
 
@@ -289,10 +326,25 @@ impl ApiState {
         self
     }
 
+    /// The deadlines of the routes (`api.request_timeout_seconds` and
+    /// `api.slow_request_timeout_seconds`; the listener's are
+    /// [`config::ApiTimeouts::serve_limits`]).
+    pub fn with_timeouts(mut self, timeouts: config::ApiTimeouts) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+
     /// Whether the web interface's pages are served (`api.web_ui`; on by
     /// default, as go2rtc's).
     pub fn with_web_ui(mut self, on: bool) -> Self {
         self.web_ui = on;
+        self
+    }
+
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`; on by
+    /// default).
+    pub fn with_v3(mut self, on: bool) -> Self {
+        self.v3 = on;
         self
     }
 
@@ -378,9 +430,28 @@ impl ApiState {
         self
     }
 
+    /// The configuration `GET /api/config?effective` shows (F22LD3): the
+    /// binary keeps the cell current across reloads.
+    pub fn with_effective(mut self, view: config::EffectiveView) -> Self {
+        self.effective = Some(view);
+        self
+    }
+
     /// Enables `POST /api/webrtc` and the session resources it names.
     pub fn with_webrtc(mut self, answerer: Arc<dyn WebRtcAnswerer>) -> Self {
         self.answerer = Some(answerer);
+        self
+    }
+
+    /// Enables publishers over `/api/ws?dst=` (WHIPR2).
+    pub fn with_publisher(mut self, publisher: Arc<dyn PublisherAnswerer>) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+
+    /// Enables `GET /api/stream.y4m`.
+    pub fn with_raw_video(mut self, raw: Arc<dyn RawVideo>) -> Self {
+        self.raw = Some(raw);
         self
     }
 
@@ -413,6 +484,13 @@ impl ApiState {
     pub fn with_preload_wait(mut self, wait: Duration) -> Self {
         self.preload_wait = wait.min(PRELOAD_WAIT);
         self
+    }
+
+    /// Holds the preloads of the configuration (`preload:`, go2rtc's), each
+    /// in a task of its own, asked again until it holds (see `Preloads::keep`);
+    /// they end with `stop`, or when a request releases or replaces them.
+    pub fn hold_preloads(&self, items: Vec<(String, String)>, stop: &CancellationToken) {
+        self.preloads.keep(&self.hub, items, self.preload_wait, stop);
     }
 
     /// Releases every preload (at shutdown).

@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use oxrtc_api::Command as ApiCommand;
-use oxrtc_api::config::{Layer, LoadedTree};
+use oxrtc_api::config::{EffectiveView, Layer, LoadedTree};
 use oxrtc_core::CancellationToken;
 
 use crate::logging::LogHandle;
-use crate::reload::{self, Engine, LogComponent, StreamsComponent};
+use crate::reload::{self, Engine, LimitsComponent, LogComponent, StreamsComponent, WatchComponent, Watcher, Watching};
 use crate::{App, Launch, VERSION};
 
 /// Runs the server until `stop` is cancelled, or until `POST /api/exit`; `POST
@@ -42,31 +42,37 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             logs: Some(logs.memory()),
             commands: Some(commands.clone()),
             reload: Some(ask.clone()),
+            effective: None,
         };
         let started_from_file = match oxrtc_api::config::load_layers_tree(layers) {
-            Ok(loaded) => {
-                // The file's levels and layout first, so that every line after
-                // this one (the version's included, as go2rtc's) is written in
-                // the layout the file asks for.
-                logs.apply(&loaded.config.log);
-                if !version_said {
-                    version_said = true;
-                    tracing::info!(
-                        version = VERSION,
-                        platform = std::env::consts::OS,
-                        arch = std::env::consts::ARCH,
-                        "oxrtc"
-                    );
+            Ok(loaded) => match logs.prepare(&loaded.config.log) {
+                // A file the log cannot be written to refuses the start, the
+                // path named (MediaMTX does; go2rtc silently keeps no file).
+                Err(error) => Err(error),
+                Ok(prepared) => {
+                    // The file's levels, layout and sinks first, so that every
+                    // line after this one (the version's included, as go2rtc's)
+                    // is written as the file asks.
+                    prepared.commit();
+                    if !version_said {
+                        version_said = true;
+                        tracing::info!(
+                            version = VERSION,
+                            platform = std::env::consts::OS,
+                            arch = std::env::consts::ARCH,
+                            "oxrtc"
+                        );
+                    }
+                    for warning in &loaded.warnings {
+                        tracing::warn!("config: {warning}");
+                    }
+                    start(loaded, launch()).await
                 }
-                for warning in &loaded.warnings {
-                    tracing::warn!("config: {warning}");
-                }
-                start(loaded, launch()).await
-            }
+            },
             // A YAML error may quote the line it failed on.
             Err(error) => Err(format!("config: {}", oxrtc_core::spec::redact(&error.to_string()))),
         };
-        let (loaded, app) = match (started_from_file, ran.take()) {
+        let (loaded, app, view) = match (started_from_file, ran.take()) {
             (Ok(started), _) => started,
             (Err(error), None) => {
                 tracing::error!("{error}");
@@ -86,13 +92,22 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
         };
         let reloading = CancellationToken::new();
         let reload_task = app.reload_handle().map(|handle| {
-            let mut engine = Engine::new(layers.to_vec(), &loaded);
+            let mut engine = Engine::new(layers.to_vec(), &loaded).with_view(view.clone());
             engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
+            engine.register(Box::new(LimitsComponent::new(app.hub().clone())));
             let applier = logs.applier();
             engine.register(Box::new(LogComponent::new(Arc::new(move |section| {
-                applier.apply(section);
+                let prepared = applier.prepare(section)?;
+                Ok(Box::new(move || {
+                    prepared.commit();
+                }) as reload::CommitLog)
             }))));
-            tokio::spawn(reload::serve(engine, asks, handle, reloading.clone()))
+            // The watcher looks at the files the server was loaded from; its
+            // settings are the file's, and a reload moves them.
+            let (settings, current) = tokio::sync::watch::channel(reload::WatchSettings::of(&loaded.config.app));
+            engine.register(Box::new(WatchComponent::new(settings)));
+            let watching = Watching { watcher: Watcher::new(layers), settings: current };
+            tokio::spawn(reload::serve(engine, asks, handle, Some(watching), reloading.clone()))
         });
         ran = Some(loaded);
         if !announced {
@@ -130,9 +145,11 @@ fn config_path(layers: &[Layer]) -> Option<PathBuf> {
 /// Starts the server from `config` (its log levels and layout are in force:
 /// the caller applied them); the configuration is handed back with the
 /// running server.
-async fn start(loaded: LoadedTree, launch: Launch) -> Result<(LoadedTree, App), String> {
+async fn start(loaded: LoadedTree, mut launch: Launch) -> Result<(LoadedTree, App, EffectiveView), String> {
+    let view = EffectiveView::new(loaded.effective());
+    launch.effective = Some(view.clone());
     match App::start_with(&loaded.config, std::env::var_os("OXRTC_FFMPEG"), launch).await {
-        Ok(app) => Ok((loaded, app)),
+        Ok(app) => Ok((loaded, app, view)),
         Err(error) => Err(error.to_string()),
     }
 }

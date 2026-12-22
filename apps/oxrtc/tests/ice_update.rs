@@ -46,8 +46,8 @@ async fn the_running_server_takes_new_ice_servers_and_counts_the_ones_it_can_use
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(
         reply.json(),
-        json!({"turn": 2, "stun": 1}),
-        "the TLS URL and the entry without a credential are left out"
+        json!({"turn": 3, "stun": 1}),
+        "the UDP, TCP and TLS URLs are used, the entry without a credential is left out"
     );
     // Again, the same: nothing changes, and an empty list removes them all.
     assert_eq!(put(&body).await.status, 200);

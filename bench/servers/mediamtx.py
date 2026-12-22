@@ -274,7 +274,8 @@ class Mediamtx(Server):
             "authMethod": "internal",
             "authInternalUsers": [
                 # X01's attacker speaks from 127.0.0.2 and up (options: allow_ips): the same access as the viewer's
-                {"user": "any", "pass": "", "ips": [self.options.get("allow_ips", "127.0.0.1/32")],
+                {"user": "any", "pass": "",
+                 "ips": [self.options.get("allow_ips", "127.0.0.1/32"), *(["10.77.0.0/30"] if self.in_lab else [])],
                  "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}]},
             ],
             "api": True,
@@ -297,12 +298,12 @@ class Mediamtx(Server):
             "moq": False,
             **({"hlsAddress": f"127.0.0.1:{self.hls_port}", "hlsVariant": "lowLatency"} if self.outputs else {}),
             "webrtc": True,
-            "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
+            "webrtcAddress": f"{'0.0.0.0' if self.in_lab else '127.0.0.1'}:{self.webrtc_http_port}",
             # every interface, as for go2rtc (servers/go2rtc.py says why)
             "webrtcLocalUDPAddress": f":{self.webrtc_port}",
             "webrtcLocalTCPAddress": "",
             "webrtcIPsFromInterfaces": True,
-            "webrtcAdditionalHosts": ["127.0.0.1"],
+            "webrtcAdditionalHosts": ["127.0.0.1", *([self.viewer_host] if self.in_lab else [])],
             # No STUN, as for go2rtc: a public STUN server is not the server's speed.
             "webrtcICEServers2": [],
             "playback": bool(self.record or self.playback),
@@ -324,7 +325,7 @@ class Mediamtx(Server):
         return f"http://127.0.0.1:{self.api_port}/v3/paths/list"
 
     def whep_url(self, stream: str) -> str:
-        return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whep"
+        return f"http://{self.viewer_host}:{self.webrtc_http_port}/{stream}/whep"
 
     def publish_url(self, stream: str) -> str | None:
         """WHIP: `POST /<path>/whip` on the WebRTC listener, a path that `all_others` takes (the bench's ingest paths)."""

@@ -246,7 +246,7 @@ pub fn options_invariants(text: &str) -> Result<(), String> {
     // header's colon but the mask.
     let redacted = spec.redacted();
     for fragment in redacted.split('#').skip(1) {
-        if let Some(header) = fragment.strip_prefix("header=")
+        if let Some(header) = fragment.get(..7).filter(|key| key.eq_ignore_ascii_case("header=")).and(fragment.get(7..))
             && header.split_once(':').map_or(header, |(_, value)| value.trim()) != "***"
         {
             return Err(format!("a header's value shown in {redacted:?}"));

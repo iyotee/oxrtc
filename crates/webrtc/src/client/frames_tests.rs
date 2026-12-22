@@ -26,6 +26,7 @@ fn unit<'a>(mid: &str, at: Instant, time: u64, key: bool, data: &'a [u8]) -> Inc
         at,
         contiguous: true,
         keyframe: key,
+        sender: None,
         data,
     }
 }
@@ -114,10 +115,9 @@ async fn sound_and_picture_keep_the_gap_between_their_first_packets() {
     publisher.push(&unit("a", start, 5_000_000, false, &[1]), start);
     let later = start + Duration::from_millis(40);
     publisher.push(&unit("v", later, 9_000_000, true, &video(true)), later);
-    let (audio, video_line) = (&publisher.lines[0], &publisher.lines[1]);
-    assert_eq!(audio.origin.1, 0);
-    assert_eq!(video_line.origin.1, 3600, "40 ms at 90 kHz");
-    assert_eq!(video_line.pts(9_003_600), 7200);
+    assert_eq!(publisher.lines[0].timing.first_date(), 0);
+    assert_eq!(publisher.lines[1].timing.first_date(), 3600, "40 ms at 90 kHz");
+    assert_eq!(publisher.lines[1].timing.date(9_003_600), 7200);
 }
 
 #[tokio::test]

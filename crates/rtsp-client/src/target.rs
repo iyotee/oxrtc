@@ -11,7 +11,7 @@ use percent_encoding::percent_decode_str;
 use retina::client::Credentials;
 use url::Url;
 
-use crate::options::{self, ClientTransport, Transport};
+use crate::options::{self, ClientTransport, Transport, UdpSettings};
 use crate::tls::host_of;
 use crate::tunnel::{Kind, PROTOCOL_BINARY, PROTOCOL_ONVIF, TunnelTarget};
 
@@ -28,6 +28,8 @@ pub const DEFAULT_RTSPS_PORT: u16 = 322;
 pub(crate) struct Defaults {
     pub(crate) stall_timeout: Duration,
     pub(crate) transport: ClientTransport,
+    pub(crate) udp: UdpSettings,
+    pub(crate) bind: Option<IpAddr>,
 }
 
 /// Where a source points.
@@ -70,6 +72,12 @@ pub(crate) struct CameraTarget {
     /// The tunnel the whole RTSP connection goes through (`rtsp+ws://`,
     /// `rtsps+http://`, `#transport=ws://`), when there is one.
     pub(crate) tunnel: Option<TunnelTarget>,
+    /// How a UDP read binds its ports and holds its packets (the file's `rtsp.client`).
+    pub(crate) udp: UdpSettings,
+    /// `rtsp.client.bind`: the local address of the connections.
+    pub(crate) bind: Option<IpAddr>,
+    /// `#any_port`: the camera's datagrams are taken from any of its ports.
+    pub(crate) any_port: bool,
 }
 
 impl CameraTarget {
@@ -79,9 +87,10 @@ impl CameraTarget {
         self.tls || self.tunnel.as_ref().is_some_and(|t| t.tls)
     }
 
-    /// How the media is carried, in a listing: `tcp`, or the tunnel's name.
-    pub(crate) fn transport_name(&self) -> &'static str {
-        self.tunnel.as_ref().map_or_else(|| self.transport.name(), TunnelTarget::name)
+    /// How the media is carried, in a listing: the tunnel's name when there is
+    /// one, else the wire's (`tcp` or `udp`).
+    pub(crate) fn transport_name(&self, wire: &'static str) -> &'static str {
+        self.tunnel.as_ref().map_or(wire, TunnelTarget::name)
     }
 }
 
@@ -101,6 +110,9 @@ impl fmt::Debug for CameraTarget {
             .field("pin", &self.pin)
             .field("media", &self.media)
             .field("tunnel", &self.tunnel)
+            .field("udp", &self.udp)
+            .field("bind", &self.bind)
+            .field("any_port", &self.any_port)
             .finish()
     }
 }
@@ -289,6 +301,7 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
             other => (other, None),
         },
     };
+    let any_port = options::any_port(spec, &transport)?;
     // `#verify`, `#insecure` and `#fingerprint` are about the TLS of the source:
     // rtsps's, or the tunnel's when it is wss.
     let tls_scheme = if tunnel.as_ref().is_some_and(|t| t.tls) { "rtsps" } else { scheme };
@@ -324,6 +337,9 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         pin,
         media,
         tunnel,
+        udp: defaults.udp,
+        bind: defaults.bind,
+        any_port,
     })))
 }
 

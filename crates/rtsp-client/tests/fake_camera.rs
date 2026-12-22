@@ -260,7 +260,7 @@ async fn sources_are_checked_when_the_stream_is_created() {
     let refused = |source: String| refused_as("cam", source);
     assert_eq!(refused(format!("rtsp://127.0.0.1:{port}/cam")), SpecError::SelfReference);
     for bad in [
-        format!("rtsp://127.0.0.1:{port}/not a name"),
+        format!("rtsp://127.0.0.1:{port}/not\\name"),
         format!("rtsp://127.0.0.1:{port}/other?video=nope"),
         "rtsp:///live".to_owned(),
         "rtsp://cam/x#timeout=0".to_owned(),

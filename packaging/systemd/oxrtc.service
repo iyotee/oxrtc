@@ -9,8 +9,8 @@
 #   sudo install -m 644 oxrtc.service /etc/systemd/system/
 #   sudo systemctl enable --now oxrtc
 #
-# packaging/systemd/README.md (docs/PACKAGING.md) says what to change for a
-# webcam (a /dev/video device) and for `api.allow_config_write`.
+# docs/PACKAGING.md ("systemd") says what to change for a webcam (a /dev/video
+# device), for `api.allow_config_write` and for a port under 1024.
 [Unit]
 Description=oxrtc media gateway
 Documentation=https://github.com/iyotee/oxrtc

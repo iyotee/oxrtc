@@ -9,6 +9,8 @@ repository = "https://github.com/iyotee/oxrtc"
 
 [dependencies]
 oxrtc-core.workspace = true
+# `turns:` (R43): the TLS handshake with a TURN server, the helper the camera clients share.
+oxrtc-net.workspace = true
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 tokio = { version = "1.54", default-features = false, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 bytes = "1.12"
@@ -34,6 +36,11 @@ fuzzing = []
 [dev-dependencies]
 tokio = { version = "1.54", default-features = false, features = ["net", "rt", "rt-multi-thread", "sync", "time", "macros", "process", "fs", "test-util"] }
 proptest = "1"
+# The fake TURN server of the TLS link's tests: a certificate of its own
+# (rcgen is dimpl's, on the same aws-lc-rs feature) served by rustls.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 oxrtc-core = { workspace = true, features = ["testing"] }
 
 [lints]

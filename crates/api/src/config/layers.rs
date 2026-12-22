@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 use serde_norway::{Mapping, Value};
 
-use super::{Config, ConfigError, MAX_CONFIG_BYTES, parse};
+use super::print::{Effective, refuse_masks};
+use super::provenance::Provenance;
+use super::{Config, ConfigError, ExpandContext, MAX_CONFIG_BYTES, expand, parse};
 
 /// Most pieces one configuration is made of.
 pub const MAX_LAYERS: usize = 16;
@@ -80,21 +82,25 @@ impl Layer {
         Ok(Self::File(PathBuf::from(arg)))
     }
 
-    /// The piece as a YAML tree.
-    fn tree(&self) -> Result<Value, ConfigError> {
+    /// The piece as a YAML tree, and what loading it warned of.
+    fn tree(&self, ctx: &mut ExpandContext) -> Result<(Value, Vec<String>), ConfigError> {
         match self {
-            Self::File(path) => tree_of(&read_text(path)?),
-            Self::Inline(text) => tree_of(text),
+            Self::File(path) => {
+                let (text, said) = read_expanded(path, ctx)?;
+                Ok((tree_of(&text)?, said))
+            }
+            Self::Inline(text) => Ok((tree_of(text)?, Vec::new())),
             Self::Set { path, value } => {
                 let leaf = serde_norway::from_str::<Value>(value)
                     .ok()
                     .filter(|v| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Sequence(_)))
                     .unwrap_or_else(|| Value::String(value.clone()));
-                Ok(path.iter().rev().fold(leaf, |inner, key| {
+                let tree = path.iter().rev().fold(leaf, |inner, key| {
                     let mut map = Mapping::new();
                     map.insert(Value::from(key.as_str()), inner);
                     Value::Mapping(map)
-                }))
+                });
+                Ok((tree, Vec::new()))
             }
         }
     }
@@ -158,11 +164,22 @@ pub(super) fn read_text(path: &Path) -> Result<String, ConfigError> {
     Ok(text)
 }
 
+/// A file as it is loaded (F22LD2): its `env:` section learned, then its
+/// `${NAME}` expressions replaced, as `ctx` says. What it warned of comes with
+/// the text, never a value.
+pub(super) fn read_expanded(path: &Path, ctx: &mut ExpandContext) -> Result<(String, Vec<String>), ConfigError> {
+    let raw = read_text(path)?;
+    let mut warnings = ctx.learn_env(&raw);
+    let done = expand(&raw, ctx)?;
+    warnings.extend(done.warnings);
+    Ok((done.text, warnings))
+}
+
 impl Layer {
     /// What names the piece in a message: the path of a file, `inline` for a
     /// document, the dotted key of a `key.sub=value` (never its value, which
     /// may be a password).
-    fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         match self {
             Self::File(path) => path.display().to_string(),
             Self::Inline(_) => "inline".to_owned(),
@@ -208,16 +225,66 @@ pub struct LoadedTree {
     pub tree: Value,
     /// Unknown keys and the like, as [`parse`] words them.
     pub warnings: Vec<String>,
+    /// The source of every leaf of [`LoadedTree::tree`] (F22LD3).
+    pub provenance: Provenance,
+    /// What each source is called, the first is number 1 (a file's path,
+    /// `inline`, the dotted key of a `key.sub=value`).
+    pub sources: Vec<String>,
+}
+
+impl LoadedTree {
+    /// The configuration as it runs, secrets hidden, with where each leaf came
+    /// from (`--print-config`, `GET /api/config?effective`).
+    pub fn effective(&self) -> Effective {
+        Effective::new(&self.tree, &self.provenance, self.sources.clone())
+    }
+
+    /// The warnings that `app.strict` turns into an error (and the streams a
+    /// start would skip, said at the end of every load).
+    pub fn strict_warnings(&self) -> Vec<&str> {
+        self.warnings.iter().map(String::as_str).filter(|w| is_strict_warning(w)).collect()
+    }
+
+    /// What every load checks at its end: no `***` where a credential belongs,
+    /// and, under `app.strict`, no warning that names an unknown key or a
+    /// variable that is not set.
+    fn finished(mut self) -> Result<Self, ConfigError> {
+        refuse_masks(&self.tree)?;
+        self.warnings.extend(super::check::refused_streams(&self.config));
+        let strict = self.strict_warnings();
+        if self.config.app.strict_mode() && !strict.is_empty() {
+            let shown: Vec<&str> = strict.iter().copied().take(5).collect();
+            let more = strict.len().saturating_sub(shown.len());
+            let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
+            return Err(ConfigError::Invalid(format!("app.strict is on: {}{tail}", shown.join("; "))));
+        }
+        Ok(self)
+    }
+}
+
+/// Whether a warning names an unknown key or a variable that is not set: the
+/// ones `app.strict` and `--strict` refuse (MediaMTX refuses an unknown key
+/// always; go2rtc ignores it, so this is opt-in).
+pub fn is_strict_warning(warning: &str) -> bool {
+    warning.contains("unknown key ")
+        || warning.contains("is not set and has no default")
+        || warning.contains("is not a name that can be looked up")
+        || warning.contains(super::check::REFUSED)
 }
 
 /// [`load_layers`], without logging, and with the merged tree. One file is
 /// read as it is (its errors name its own lines).
 pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
+    let mut ctx = ExpandContext::from_process();
     if let [Layer::File(path)] = layers {
-        let text = read_text(path)?;
+        let (text, mut warnings) = read_expanded(path, &mut ctx)?;
         let tree = tree_of(&text)?;
-        let (config, warnings) = parse(&text)?;
-        return Ok(LoadedTree { config, tree, warnings });
+        let (config, said) = parse(&text)?;
+        warnings.extend(said);
+        register_secrets(&config, &mut warnings);
+        let provenance = Provenance::of(&tree, 1);
+        let sources = vec![path.display().to_string()];
+        return LoadedTree { config, tree, warnings, provenance, sources }.finished();
     }
     if layers.len() > MAX_LAYERS {
         return Err(ConfigError::Invalid(format!("at most {MAX_LAYERS} configurations (-c) are read")));
@@ -225,10 +292,14 @@ pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     let mut tree = Value::Mapping(Mapping::new());
     let mut missing: Option<ConfigError> = None;
     let mut read_any = false;
+    let mut said = Vec::new();
+    let mut provenance = Provenance::default();
     for (index, layer) in layers.iter().enumerate() {
-        match layer.tree() {
-            Ok(piece) => {
+        match layer.tree(&mut ctx) {
+            Ok((piece, warned)) => {
+                provenance.merge(&piece, index + 1);
                 crate::config_file::merge(&mut tree, piece);
+                said.extend(warned.into_iter().map(|w| format!("source {} ({}): {w}", index + 1, layer.describe())));
                 read_any = true;
             }
             Err(ConfigError::Io { path, source }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -243,7 +314,20 @@ pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
-    Ok(LoadedTree { config, tree, warnings })
+    said.extend(warnings);
+    register_secrets(&config, &mut said);
+    let sources = layers.iter().map(Layer::describe).collect();
+    LoadedTree { config, tree, warnings: said, provenance, sources }.finished()
+}
+
+/// The credentials a configuration holds are secrets wherever they turn up in
+/// a message, not only as a URL's user information (`oxrtc_core::secret_values`).
+fn register_secrets(config: &Config, warnings: &mut Vec<String>) {
+    let values = [&config.api.password, &config.api.token, &config.rtsp.password]
+        .into_iter()
+        .flatten()
+        .chain(config.webrtc.ice_servers.iter().flat_map(|ice| [&ice.username, &ice.credential]).flatten());
+    warnings.extend(values.filter_map(|value| super::expand::register(value)));
 }
 
 #[cfg(test)]
@@ -375,3 +459,7 @@ mod tests {
         assert!(shown.contains("source 2 (inline)") && shown.contains("map"), "{shown}");
     }
 }
+
+#[cfg(test)]
+#[path = "strict_tests.rs"]
+mod strict_tests;

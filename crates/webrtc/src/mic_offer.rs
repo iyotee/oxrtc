@@ -12,7 +12,7 @@
 
 use oxrtc_core::Codec;
 use str0m::change::SdpOffer;
-use str0m::format::{Codec as RtcCodec, PayloadParams};
+use str0m::format::PayloadParams;
 use str0m::media::{Direction, MediaKind as RtcKind, Mid};
 
 /// Codecs of the microphone line kept, at most (a browser lists about ten).
@@ -99,12 +99,7 @@ fn scan(index: usize, mid: Mid, params: Vec<PayloadParams>) -> MicLine {
     let mut named = Vec::new();
     for params in params {
         let spec = params.spec();
-        let codec = match spec.codec {
-            RtcCodec::Opus => Some(Codec::Opus),
-            RtcCodec::PCMA if spec.clock_rate.get() == 8000 => Some(Codec::Pcma),
-            RtcCodec::PCMU if spec.clock_rate.get() == 8000 => Some(Codec::Pcmu),
-            _ => None,
-        };
+        let codec = crate::codecs::mic_codec(spec.codec, spec.clock_rate.get());
         if let Some(name) = crate::offer::media_codec_name(spec.codec)
             && named.len() < MAX_MIC_CODECS
             && !named.contains(&name)

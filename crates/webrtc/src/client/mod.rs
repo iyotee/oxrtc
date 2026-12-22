@@ -26,10 +26,13 @@ mod codecs;
 mod engine;
 mod frames;
 mod io;
+mod keyframe;
 mod limits;
 mod offer;
 mod params;
 mod session;
+mod stats;
+mod timing;
 
 #[cfg(test)]
 mod test_support;
@@ -111,7 +114,7 @@ fn fastrand_u32() -> u32 {
 /// addresses the filters name.
 fn hosts(bound: SocketAddr, config: &PeerConfig) -> Result<Vec<SocketAddr>, PeerError> {
     let filters = &config.address_filters;
-    let mut hosts = host_candidates(bound, &[]);
+    let mut hosts = host_candidates(bound, &[], &crate::filters::Filters::default());
     hosts.retain(|a| filters.allow_loopback || !a.ip().is_loopback());
     if !filters.ips.is_empty() {
         hosts.retain(|a| filters.ips.contains(&a.ip()));
@@ -140,8 +143,17 @@ impl PeerConnector for WebRtcClient {
         let (ended_tx, ended) = watch::channel(None);
         let shared = Arc::new(Shared::default());
         let cancel = cancel.child_token();
+        let requests = sink.keyframe_requests();
         let engine = Engine::new(config, sink, hosts.clone(), candidates_tx, connected_tx, shared.clone());
-        tokio::spawn(io::run(io::Task { engine, commands, socket, hosts, cancel: cancel.clone(), ended: ended_tx }));
+        tokio::spawn(io::run(io::Task {
+            engine,
+            commands,
+            socket,
+            hosts,
+            requests,
+            cancel: cancel.clone(),
+            ended: ended_tx,
+        }));
         Ok(Box::new(ClientSession {
             _slot: slot,
             commands: commands_tx,

@@ -5,6 +5,13 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use oxrtc_net::host_interfaces;
 
+/// Every live test of this crate multicasts on the same group and port 3702 of
+/// the same interface, so a fixture or a responder started by one test answers
+/// the probe of another (a spoofed-answer test would then see the other test's
+/// device). The live tests take this lock in turn instead of running side by
+/// side.
+pub static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Skips where this host lacks what a test needs, and fails where
 /// `OXRTC_NO_SKIP` is set (CI): a skip there would hide a test that never ran.
 pub fn skip(why: &str) {

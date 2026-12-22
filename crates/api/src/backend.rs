@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
-use oxrtc_core::{BoxFuture, Start, Stream};
+use oxrtc_core::{BoxFuture, ConsumerTag, Start, Stream};
 use thiserror::Error;
 
 use crate::config::IceServer;
@@ -94,6 +94,66 @@ pub enum AnswerError {
     Internal(String),
 }
 
+/// How a publisher's offer reached the server: what its session is listed
+/// as (go2rtc's `protocol`: `http+udp` for a `POST`, `ws+udp` for the
+/// socket's `?dst=`, measured on 1.9.15 fed by Edge).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishVia {
+    /// `POST /api/webrtc?dst=`: WHIP.
+    Http,
+    /// `/api/ws?dst=`: go2rtc's WebSocket dialect (WHIPR2).
+    WebSocket,
+}
+
+/// The WebRTC ingest behind WHIP and `/api/ws?dst=`: answers a publisher's
+/// offer, so that what it sends becomes the stream's picture. The engine
+/// (WHIPE2) implements it; until then the binary answers `501`.
+pub trait PublisherAnswerer: Send + Sync + 'static {
+    /// The complete SDP answer to a publisher's `offer_sdp` for `stream`,
+    /// from `remote` when known, whose request said `user_agent`, with the
+    /// id of the session's resource. The answer is made without waiting for
+    /// every candidate (the socket sends them after it).
+    fn accept(
+        &self,
+        stream: Arc<Stream>,
+        offer_sdp: String,
+        remote: Option<SocketAddr>,
+        user_agent: Option<String>,
+        via: PublishVia,
+    ) -> BoxFuture<'static, Result<Answered, PublishError>>;
+
+    /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to
+    /// the publisher session of resource `resource`.
+    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+
+    /// Ends the publisher session of resource `resource`, returning once its
+    /// publication has left the stream.
+    fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+}
+
+/// Why a publisher's offer was not answered.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PublishError {
+    /// The offer cannot be parsed or used (`400`).
+    #[error("bad offer: {0}")]
+    BadOffer(String),
+    /// None of the offer's tracks can be taken, or more than the limit (`406`).
+    #[error("{0}")]
+    NoUsableTrack(String),
+    /// The stream has a publisher and `publish.override` is off (`409`).
+    #[error("stream already has a publisher")]
+    AlreadyPublishing,
+    /// Too many publishers (`503`).
+    #[error("too many publishers")]
+    Busy,
+    /// The server does not take publishers yet (`501`).
+    #[error("{0}")]
+    Unsupported(String),
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
 /// Produces a still picture of a stream.
 pub trait Snapshotter: Send + Sync + 'static {
     /// A JPEG of one of the stream's keyframes, shaped as `shape` asks
@@ -103,6 +163,39 @@ pub trait Snapshotter: Send + Sync + 'static {
     /// the call (`frame.jpeg?start=next`), up to one group of pictures later.
     fn jpeg(&self, stream: Arc<Stream>, shape: Shape, start: Start)
     -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
+}
+
+/// Produces a stream's picture as raw video (`GET /api/stream.y4m`).
+pub trait RawVideo: Send + Sync + 'static {
+    /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read
+    /// through `tag`'s subscription; resolves once the file's first bytes
+    /// are there, and ends with the chunks (dropping them ends the process).
+    fn y4m(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        tag: ConsumerTag,
+    ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>>;
+}
+
+/// The chunks of a raw file as they are made.
+pub trait RawChunks: Send {
+    /// The next chunk; `None` once the file has ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<Bytes>>;
+}
+
+/// Why no raw video was produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RawVideoError {
+    /// The stream has no picture to give (`500`).
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// As many raw readers as the server allows are running (`503`).
+    #[error("too many raw readers")]
+    Busy,
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
 }
 
 /// Why no picture was produced.

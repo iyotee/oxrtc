@@ -39,12 +39,12 @@ pub const MAX_FIELD: usize = 2048;
 /// The SOAP 1.2 / WS-Addressing / WS-Discovery namespaces every envelope
 /// here uses, exactly as go2rtc's client and Home Assistant's `WSDiscovery`
 /// write them.
-const NS_ENVELOPE: &str = "http://www.w3.org/2003/05/soap-envelope";
-const NS_ADDRESSING: &str = "http://schemas.xmlsoap.org/ws/2004/08/addressing";
-const NS_DISCOVERY: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery";
-const NS_DEVICE: &str = "http://www.onvif.org/ver10/network/wsdl";
-const NS_DEVICE_SERVICE: &str = "http://www.onvif.org/ver10/device/wsdl";
-const DISCOVERY_TO: &str = "urn:schemas-xmlsoap-org:ws:2005:04:discovery";
+pub(crate) const NS_ENVELOPE: &str = "http://www.w3.org/2003/05/soap-envelope";
+pub(crate) const NS_ADDRESSING: &str = "http://schemas.xmlsoap.org/ws/2004/08/addressing";
+pub(crate) const NS_DISCOVERY: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery";
+pub(crate) const NS_DEVICE: &str = "http://www.onvif.org/ver10/network/wsdl";
+pub(crate) const NS_DEVICE_SERVICE: &str = "http://www.onvif.org/ver10/device/wsdl";
+pub(crate) const DISCOVERY_TO: &str = "urn:schemas-xmlsoap-org:ws:2005:04:discovery";
 const PROBE_ACTION: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe";
 
 /// A random `urn:uuid:` text good enough for a `MessageID`: WS-Discovery
@@ -74,7 +74,7 @@ pub fn random_message_id() -> String {
     out
 }
 
-fn escape(text: &str, out: &mut String) {
+pub(crate) fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -86,7 +86,7 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(amp) = rest.find('&') {
@@ -192,7 +192,7 @@ pub struct ParsedEnvelope {
 /// matching tag is found; every call advances past at least the `<` it
 /// looked at, so a caller looping on the returned index cannot spin forever
 /// on adversarial input.
-fn find_open_tag(hay: &str, local: &str, from: usize) -> Option<(usize, bool)> {
+pub(crate) fn find_open_tag(hay: &str, local: &str, from: usize) -> Option<(usize, bool)> {
     let mut i = from;
     loop {
         let window = hay.get(i..)?;
@@ -218,7 +218,7 @@ fn find_open_tag(hay: &str, local: &str, from: usize) -> Option<(usize, bool)> {
 
 /// Finds the matching `</prefix:local>` for a tag opened at `from`, within
 /// `hay`. Bounded the same way as [`find_open_tag`].
-fn find_close_tag(hay: &str, local: &str, from: usize) -> Option<usize> {
+pub(crate) fn find_close_tag(hay: &str, local: &str, from: usize) -> Option<usize> {
     let mut i = from;
     loop {
         let window = hay.get(i..)?;
@@ -238,7 +238,7 @@ fn find_close_tag(hay: &str, local: &str, from: usize) -> Option<usize> {
 /// The text content of the first `<...local>...</...local>` at or after
 /// `from`, and the index just past its close tag (or just past the tag
 /// itself, if self-closing).
-fn tag_content<'a>(hay: &'a str, local: &str, from: usize) -> Option<(&'a str, usize)> {
+pub(crate) fn tag_content<'a>(hay: &'a str, local: &str, from: usize) -> Option<(&'a str, usize)> {
     let (after_open, self_closing) = find_open_tag(hay, local, from)?;
     if self_closing {
         return Some(("", after_open));
@@ -249,7 +249,7 @@ fn tag_content<'a>(hay: &'a str, local: &str, from: usize) -> Option<(&'a str, u
     Some((content, end))
 }
 
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.split_whitespace().take(MAX_TOKENS).map(|t| unescape(t.get(..t.len().min(MAX_FIELD)).unwrap_or(t))).collect()
 }
 

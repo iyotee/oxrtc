@@ -1,0 +1,6 @@
+paths:
+  a:
+    alwaysAvailable: yes
+    alwaysAvailableTracks:
+      - codec: H264
+        sampleRate: 8000

@@ -1,19 +1,46 @@
-//! `oxrtc --check <file>` (MediaMTX's `--validate-conf`, D63): whether the
-//! file would start the server, without starting it.
+//! `oxrtc --validate-conf [SOURCE...]` (MediaMTX's flag, also `--check`, D63,
+//! F22LD3): whether the configuration would start the server, without starting
+//! it, read through the pipeline a start uses (sources, `${NAME}`, merge,
+//! parser) and then through what a start checks before it binds.
 
 use std::path::Path;
 
+use oxrtc_api::config::Layer;
+
 use crate::listen;
 
-/// Checks the file as a start would: it parses (a bad key names itself, never
-/// its value), the API has a credential or the explicit opt-in to none, and
-/// the three listen addresses are addresses. Returns the warnings (unknown
-/// keys) or the first error.
-pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
+/// What each source is called in the report: a file's path, `inline`, the key
+/// of a `key=value` (its value may be a password and is never shown).
+pub fn describe(layers: &[Layer]) -> Vec<String> {
+    layers
+        .iter()
+        .map(|layer| match layer {
+            Layer::Set { .. } => format!("{} (key=value)", layer.describe()),
+            _ => layer.describe(),
+        })
+        .collect()
+}
+
+/// Checks the sources as a start would: they load and merge (a bad key names
+/// itself, never its value), the API has a credential or the explicit opt-in
+/// to none, the listen addresses are addresses, the certificates and slate
+/// files read. Returns the warnings or the first error. A stream that the
+/// start would refuse (and skip, saying so) is a warning of the load, and an
+/// error under `app.strict`.
+pub fn check_layers(layers: &[Layer]) -> Result<Vec<String>, String> {
     let redacted = |e: &dyn std::fmt::Display| oxrtc_core::spec::redact(&e.to_string());
-    let (config, warnings) = oxrtc_api::config::validate_file(path).map_err(|e| redacted(&e))?;
-    check_config(&config)?;
-    Ok(warnings)
+    let loaded = oxrtc_api::config::load_layers_tree(layers).map_err(|e| redacted(&e))?;
+    let config = &loaded.config;
+    oxrtc_api::Auth::from_config(&config.api).map_err(|e| redacted(&e))?;
+    config.profiling.auth().map_err(|e| redacted(&e))?;
+    config.always_available.load().map_err(|e| redacted(&e))?;
+    check_config(config)?;
+    Ok(loaded.warnings)
+}
+
+/// [`check_layers`] of one file.
+pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
+    check_layers(&[Layer::File(path.to_owned())])
 }
 
 /// What a start checks of a configuration before it binds anything, beyond
@@ -30,6 +57,11 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     }
     listen::parse("rtsp.listen", &config.rtsp.listen)?;
     listen::parse("webrtc.listen", &config.webrtc.listen)?;
+    // The profiler's own credential and, when it has a listener of its own, its address (D152).
+    config.profiling.auth().map_err(|e| e.to_string())?;
+    if config.profiling.enabled && !config.profiling.listen.is_empty() {
+        listen::parse("profiling.listen", &config.profiling.listen)?;
+    }
     // The certificates are read as a start reads them: a bad one names its key.
     if config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| e.to_string())?.is_some() {
         listen::parse("api.tls_listen", config.api.tls.listen.as_deref().unwrap_or_default())?;

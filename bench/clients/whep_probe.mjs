@@ -4,7 +4,7 @@
 //
 // job.json: { origin, channel, seconds, viewers: [{ label, url, headers, referenceWidth,
 //             decode, classify, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
-//       maxFramesPerViewer, tileWidth? }
+//       maxFramesPerViewer, tileWidth?, noSandbox? }
 //
 // Per viewer: a recvonly RTCPeerConnection (video + audio), its offer POSTed to
 // the WHEP URL once ICE gathering is done (non-trickle, as openIVR's frontend
@@ -398,6 +398,8 @@ const browser = isFirefox
       '--disable-features=WebRtcHideLocalIpsWithMdns',
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
+      // a probe run as root, in the netem lab's namespace (R03), as Chromium refuses without it
+      ...(job.noSandbox ? ['--no-sandbox'] : []),
     ],
   })
 let output = { error: null }

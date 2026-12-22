@@ -159,17 +159,7 @@ impl Stills {
         };
         let mut args = split("global", "-hide_banner")?;
         args.extend(["-f", format, "-i", "pipe:0", "-frames:v", "1"].map(String::from));
-        let mut filters = Vec::new();
-        if shape.width.is_some() || shape.height.is_some() {
-            let side = |s: Option<u32>| s.map_or_else(|| "-1".to_owned(), |s| s.to_string());
-            filters.push(format!("scale={}:{}", side(shape.width), side(shape.height)));
-        }
-        match shape.rotate {
-            Rotate::None => {}
-            Rotate::Quarter => filters.push("transpose=1".to_owned()),
-            Rotate::Half => filters.push("transpose=1,transpose=1".to_owned()),
-            Rotate::ThreeQuarters => filters.push("transpose=2".to_owned()),
-        }
+        let filters = shape_filters(shape);
         if !filters.is_empty() {
             args.extend(["-vf".to_owned(), filters.join(",")]);
         }
@@ -218,6 +208,23 @@ impl Stills {
     }
 }
 
+/// go2rtc's filters for a picture's shape (`internal/ffmpeg/jpeg.go`): the
+/// scale first, then the turn.
+pub(crate) fn shape_filters(shape: Shape) -> Vec<String> {
+    let mut filters = Vec::new();
+    if shape.width.is_some() || shape.height.is_some() {
+        let side = |s: Option<u32>| s.map_or_else(|| "-1".to_owned(), |s| s.to_string());
+        filters.push(format!("scale={}:{}", side(shape.width), side(shape.height)));
+    }
+    match shape.rotate {
+        Rotate::None => {}
+        Rotate::Quarter => filters.push("transpose=1".to_owned()),
+        Rotate::Half => filters.push("transpose=1,transpose=1".to_owned()),
+        Rotate::ThreeQuarters => filters.push("transpose=2".to_owned()),
+    }
+    filters
+}
+
 /// A keyframe with its track's codec and parameters.
 type Picked = (Codec, CodecParams, Arc<Frame>);
 
@@ -242,7 +249,7 @@ async fn keyframe(stream: &Arc<Stream>, start: Start) -> Result<Picked, StillErr
 }
 
 /// The frame in Annex B, preceded by its parameter sets when it lacks them.
-fn annex_b(frame: &Frame, params: &CodecParams, codec: Codec) -> Bytes {
+pub(crate) fn annex_b(frame: &Frame, params: &CodecParams, codec: Codec) -> Bytes {
     let has_sets = frame.nal_units().any(|nal| match codec {
         Codec::H264 => h264_nal_type(nal) == Some(7),
         _ => h265_nal_type(nal) == Some(33),

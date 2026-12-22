@@ -85,10 +85,18 @@ fn the_ice_servers_openivr_writes_are_read_as_one_entry() {
 fn a_file_go2rtc_wrote_back_reads_the_same_streams() {
     let (written, _) = parse(&fixture("openivr_written.yaml")).unwrap();
     let (resaved, warnings) = parse(&fixture("go2rtc_resaved.yaml")).unwrap();
-    // go2rtc saves the preloads it holds under a key of its own: not ours to
-    // follow (openIVR rewrites the whole file at every start), said, ignored.
-    assert!(warnings.iter().all(|w| w.contains("preload")), "{warnings:?}");
-    assert!(!warnings.is_empty(), "the `preload:` section is reported, not silently dropped");
+    // go2rtc saves the preloads it holds under `preload:`: read, as go2rtc does (P7, D69).
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        resaved.preload.iter().map(|(name, query)| (name.as_str(), query.as_str())).collect::<Vec<_>>(),
+        [
+            ("camera_1_rec", "audio=opus"),
+            ("camera_2_rec", "audio=opus"),
+            ("camera_4_rec", "video="),
+            ("camera_12_rec", "video=")
+        ],
+        "the `preload:` section is read"
+    );
     // Block-style lists, sorted keys: the same sources for every stream the
     // two files share (the copy go2rtc kept has no camera credential in it,
     // and none of the substream that camera declares).

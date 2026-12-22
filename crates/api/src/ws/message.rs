@@ -50,6 +50,11 @@ pub enum Incoming {
         sdp: String,
         /// How it was asked, and so how it is answered.
         dialect: Dialect,
+        /// The offer's message carried `ice_servers` of its own. They are
+        /// never used (D39: a caller's TURN server is a relay the server
+        /// would open for anyone who can reach it); a publisher's socket
+        /// says so in the log.
+        ice_servers: bool,
     },
     /// An offer message without an offer in it.
     BadOffer {
@@ -111,7 +116,9 @@ pub fn parse(text: &str) -> Result<Incoming, MessageError> {
     let raw: Raw = serde_json::from_value(whole).map_err(|_| MessageError::NotMessage)?;
     Ok(match raw.kind.as_str() {
         "webrtc/offer" => match raw.value {
-            Value::String(sdp) if !sdp.trim().is_empty() => Incoming::Offer { sdp, dialect: Dialect::Sdp },
+            Value::String(sdp) if !sdp.trim().is_empty() => {
+                Incoming::Offer { sdp, dialect: Dialect::Sdp, ice_servers: false }
+            }
             _ => Incoming::BadOffer { dialect: Dialect::Sdp, reason: "the value is not an SDP offer" },
         },
         "webrtc" => object_offer(&raw.value),
@@ -134,7 +141,11 @@ fn object_offer(value: &Value) -> Incoming {
         return bad("the value is not an offer");
     }
     match object.get("sdp").and_then(Value::as_str) {
-        Some(sdp) if !sdp.trim().is_empty() => Incoming::Offer { sdp: sdp.to_owned(), dialect: Dialect::Object },
+        Some(sdp) if !sdp.trim().is_empty() => Incoming::Offer {
+            sdp: sdp.to_owned(),
+            dialect: Dialect::Object,
+            ice_servers: object.get("ice_servers").is_some_and(|servers| !servers.is_null()),
+        },
         _ => bad("the offer has no SDP"),
     }
 }

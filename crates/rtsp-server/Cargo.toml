@@ -28,6 +28,9 @@ base64 = "0.22"
 md-5 = "0.10"
 subtle = "2.6"
 getrandom = "0.3"
+# The shared UDP pair (`rtsp.udp_listen`): socket buffers and a dual-stack bind, which
+# tokio's own bind cannot set. Already in the graph through oxrtc-net.
+socket2 = { version = "0.6", features = ["all"] }
 
 [features]
 # Exposes the `fuzzing` harnesses to the cargo-fuzz targets in `fuzz/`. Never

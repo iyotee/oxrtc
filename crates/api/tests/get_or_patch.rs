@@ -82,7 +82,7 @@ async fn a_source_is_held_to_the_rules_of_a_put() {
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{src}: {}", reply.text());
     }
     // A name that is no stream name here.
-    let reply = api.call(Method::GET, "/api/frame.jpeg?src=fake:cam1&name=a/b").await;
+    let reply = api.call(Method::GET, "/api/frame.jpeg?src=fake:cam1&name=a%23b").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert!(api.hub.streams().is_empty(), "nothing set");
     // Off with the stream changes.

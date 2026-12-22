@@ -26,8 +26,20 @@ use crate::config::MAX_CONFIG_BYTES;
 /// A top-level section this build already gives a meaning to. A vendor's own
 /// namespace must never be one of these: writing under it would rewrite part
 /// of the server's own configuration instead of a vendor's credentials.
-const RESERVED_SECTIONS: [&str; 11] =
-    ["api", "rtsp", "webrtc", "streams", "publish", "ffmpeg", "hls", "talk", "sources", "vendors", "log"];
+const RESERVED_SECTIONS: [&str; 12] = [
+    "api",
+    "rtsp",
+    "webrtc",
+    "streams",
+    "publish",
+    "ffmpeg",
+    "hls",
+    "talk",
+    "always_available",
+    "sources",
+    "vendors",
+    "log",
+];
 
 /// The binary's [`TokenStore`]: reads and writes the configuration file's
 /// own top-level section named `namespace`.

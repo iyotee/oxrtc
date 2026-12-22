@@ -12,37 +12,37 @@ use crate::media::Codec;
 use crate::queue::{ConsumerClass, ConsumerQueue};
 
 /// The marks a test frame carries as its last byte: whose frame it is.
-const SLATE: u8 = 0xAA;
-const LIVE: u8 = 0xBB;
+pub(super) const SLATE: u8 = 0xAA;
+pub(super) const LIVE: u8 = 0xBB;
 
-fn h264(key: bool, mark: u8) -> Bytes {
+pub(super) fn h264(key: bool, mark: u8) -> Bytes {
     // One NAL unit behind its length: 4 + 1 + 3 bytes, the last one the mark.
     Bytes::from(vec![0, 0, 0, 4, if key { 0x65 } else { 0x41 }, 0x88, 0x88, mark])
 }
 
-fn aac(mark: u8) -> Bytes {
+pub(super) fn aac(mark: u8) -> Bytes {
     Bytes::from(vec![0x21, 0x10, 0x04, mark])
 }
 
-fn video() -> TrackInfo {
+pub(super) fn video() -> TrackInfo {
     TrackInfo::video(Codec::H264)
 }
 
-fn sound() -> TrackInfo {
+pub(super) fn sound() -> TrackInfo {
     TrackInfo::audio(Codec::Aac, 48_000, 2)
 }
 
-fn channel() -> Arc<Channel> {
+pub(super) fn channel() -> Arc<Channel> {
     Channel::new(&Limits::default(), Instant::now(), "rtsp://cam/1".into())
 }
 
-fn attach(channel: &Channel) -> Attachment {
+pub(super) fn attach(channel: &Channel) -> Attachment {
     channel.attach(Limits::default().queue_budget(ConsumerClass::Live), None)
 }
 
 /// What a consumer read, in the words of the tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Seen {
+pub(super) enum Seen {
     /// The track list: its kinds ('v' or 'a').
     Tracks(String),
     /// A frame: track, keyframe, the mark, the time.
@@ -50,7 +50,7 @@ enum Seen {
     Discontinuity,
 }
 
-async fn read(queue: &ConsumerQueue) -> Vec<Seen> {
+pub(super) async fn read(queue: &ConsumerQueue) -> Vec<Seen> {
     let mut seen = Vec::new();
     while let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(1), queue.recv()).await {
         seen.push(match item {
@@ -65,16 +65,16 @@ async fn read(queue: &ConsumerQueue) -> Vec<Seen> {
     seen
 }
 
-fn slate_frame(track: u8, pts: i64, key: bool) -> Frame {
+pub(super) fn slate_frame(track: u8, pts: i64, key: bool) -> Frame {
     Frame::new(track, pts, key, if track == 0 { h264(key, SLATE) } else { aac(SLATE) })
 }
 
-fn live_frame(track: u8, pts: i64, key: bool) -> Frame {
+pub(super) fn live_frame(track: u8, pts: i64, key: bool) -> Frame {
     Frame::new(track, pts, key, if track == 0 { h264(key, LIVE) } else { aac(LIVE) })
 }
 
 /// The reading without its times, which the timeline decides.
-fn untimed(seen: &[Seen]) -> Vec<Seen> {
+pub(super) fn untimed(seen: &[Seen]) -> Vec<Seen> {
     seen.iter()
         .map(|s| match s {
             Seen::Frame(track, key, mark, _) => Seen::Frame(*track, *key, *mark, 0),
@@ -83,7 +83,7 @@ fn untimed(seen: &[Seen]) -> Vec<Seen> {
         .collect()
 }
 
-fn marks(seen: &[Seen]) -> Vec<u8> {
+pub(super) fn marks(seen: &[Seen]) -> Vec<u8> {
     seen.iter().filter_map(|s| if let Seen::Frame(_, _, mark, _) = s { Some(*mark) } else { None }).collect()
 }
 
@@ -393,7 +393,7 @@ proptest! {
                     }
                 }
                 let inner = channel.lock();
-                assert!(inner.gop_bytes <= channel.gop_cache_bytes);
+                assert!(inner.gop_bytes <= channel.gop_cache_bytes.load(Ordering::Relaxed));
                 if let Some(gap) = &inner.gap {
                     assert!(gap.held_bytes <= CUTOVER_MAX_BYTES);
                 }

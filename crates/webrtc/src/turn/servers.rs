@@ -14,13 +14,15 @@ use tracing::{info, warn};
 use super::Credentials;
 use super::driver::{Deliver, Outgoing, Relay, lock};
 use super::probe::Probe;
-use super::url::{Kind, ServerUrl, UrlError, parse};
+use super::url::ServerUrl;
+use super::wanted::Wanted;
 use crate::stun::Hmac;
+use crate::turn_rest;
 
 /// TURN servers used at most; the rest are warned about and left out.
-const MAX_RELAYS: usize = 4;
+pub(super) const MAX_RELAYS: usize = 4;
 /// STUN servers used at most.
-const MAX_PROBES: usize = 4;
+pub(super) const MAX_PROBES: usize = 4;
 /// Retired allocations kept at most (each holds a socket or a connection at
 /// the server): past it the oldest end, and the sessions that had its address
 /// with them. Credentials that rotate every few minutes never reach it.
@@ -59,60 +61,6 @@ pub struct IceSummary {
     pub stun: usize,
 }
 
-/// The usable servers of a configuration.
-struct Wanted {
-    relays: Vec<(ServerUrl, Credentials)>,
-    probes: Vec<ServerUrl>,
-}
-
-impl Wanted {
-    /// A URL that cannot be used is warned about by its position: a
-    /// malformed one may hold anything, a credential included.
-    fn of(config: &[IceServer]) -> Self {
-        let mut wanted = Self { relays: Vec::new(), probes: Vec::new() };
-        for (entry, server) in config.iter().enumerate() {
-            for (index, raw) in server.urls.iter().enumerate() {
-                let url = match parse(raw) {
-                    Ok(url) => url,
-                    // A valid URL of a transport not supported (`turns:`, TLS
-                    // to the server): said, not warned.
-                    Err(reason @ UrlError::Secure(_)) => {
-                        info!(entry, url = index, %reason, "webrtc.ice_servers: URL not used");
-                        continue;
-                    }
-                    Err(reason) => {
-                        warn!(entry, url = index, %reason, "webrtc.ice_servers: URL not used");
-                        continue;
-                    }
-                };
-                wanted.add(url, server, entry);
-            }
-        }
-        wanted
-    }
-
-    fn add(&mut self, url: ServerUrl, server: &IceServer, entry: usize) {
-        match url.kind {
-            Kind::Stun if self.probes.len() < MAX_PROBES => {
-                if !self.probes.contains(&url) {
-                    self.probes.push(url);
-                }
-            }
-            Kind::Turn if self.relays.len() < MAX_RELAYS => {
-                let (Some(username), Some(password)) = (&server.username, &server.credential) else {
-                    warn!(entry, server = %url, "webrtc.ice_servers: a TURN server needs a username and a credential");
-                    return;
-                };
-                let credentials = Credentials { username: username.clone(), password: password.clone() };
-                if !self.relays.iter().any(|(u, c)| *u == url && *c == credentials) {
-                    self.relays.push((url, credentials));
-                }
-            }
-            _ => warn!(entry, server = %url, "webrtc.ice_servers: too many servers of this kind; not used"),
-        }
-    }
-}
-
 #[derive(Default)]
 struct State {
     /// Every allocation alive: the ones offered, and the retired ones that
@@ -136,13 +84,20 @@ pub(crate) struct IceServers {
     /// The server's: every task is a child of it.
     cancel: CancellationToken,
     runtime: OnceLock<Runtime>,
+    /// The configuration in force, kept for the replacement of the pairs
+    /// `AUTH_SECRET` generated; held while one is applied, so that the API's
+    /// replacement and the timer's never overwrite each other.
+    config: Mutex<Vec<IceServer>>,
+    /// When the first generated pair is due to be replaced (Unix seconds).
+    renew_at: Mutex<Option<u64>>,
 }
 
 impl IceServers {
     /// The usable servers of a configuration; their tasks start with
     /// [`Self::start`] and stop with `cancel`.
     pub(crate) fn new(config: &[IceServer], cancel: &CancellationToken) -> Self {
-        let wanted = Wanted::of(config);
+        let wanted = Wanted::of(config, Vec::new(), turn_rest::now_unix());
+        let renew_at = wanted.renew_at;
         let state = State {
             relays: wanted
                 .relays
@@ -157,6 +112,8 @@ impl IceServers {
             started: tokio::time::Instant::now(),
             cancel: cancel.clone(),
             runtime: OnceLock::new(),
+            config: Mutex::new(config.to_vec()),
+            renew_at: Mutex::new(renew_at),
         }
     }
 
@@ -261,7 +218,22 @@ impl IceServers {
     /// offered, so it keeps its allocation); one that is no longer wanted is
     /// retired at once.
     pub(crate) fn replace(&self, config: &[IceServer]) -> IceSummary {
-        let wanted = Wanted::of(config);
+        let mut current = lock(&self.config);
+        config.clone_into(&mut current);
+        self.apply(&current, turn_rest::now_unix())
+    }
+
+    /// Applies `config` as the one in force at `now_unix` (the caller holds
+    /// `self.config`).
+    fn apply(&self, config: &[IceServer], now_unix: u64) -> IceSummary {
+        let alive = lock(&self.state)
+            .relays
+            .iter()
+            .filter(|r| r.retired_at().is_none())
+            .map(|r| (r.url().clone(), r.credentials().clone()))
+            .collect();
+        let wanted = Wanted::of(config, alive, now_unix);
+        *lock(&self.renew_at) = wanted.renew_at;
         let summary = IceSummary { turn: wanted.relays.len(), stun: wanted.probes.len() };
         let now = Instant::now();
         let mut state = lock(&self.state);
@@ -272,6 +244,33 @@ impl IceServers {
         self.changed.notify_waiters();
         info!(turn = summary.turn, stun = summary.stun, "webrtc.ice_servers replaced");
         summary
+    }
+
+    /// How long until the first pair `AUTH_SECRET` generated is due to be
+    /// replaced; `None` when no entry asks for one.
+    pub(crate) fn renewal_in(&self, now_unix: u64) -> Option<Duration> {
+        let due = (*lock(&self.renew_at))?;
+        Some(Duration::from_secs(due.saturating_sub(now_unix)))
+    }
+
+    /// Replaces the generated pairs that are due: a new allocation beside
+    /// each old one, which is retired once the new holds, as for any other
+    /// replacement of a credential. Returns whether it replaced any.
+    pub(crate) fn renew(&self, now_unix: u64) -> bool {
+        let current = lock(&self.config);
+        if self.renewal_in(now_unix) != Some(Duration::ZERO) {
+            return false;
+        }
+        let summary = self.apply(&current, now_unix);
+        drop(current);
+        self.changed.notify_waiters();
+        info!(turn = summary.turn, "webrtc.ice_servers: generated TURN credentials renewed");
+        true
+    }
+
+    /// What `replace` and `renew` signal: the rotation task wakes on it.
+    pub(crate) fn changes(&self) -> Arc<Notify> {
+        self.changed.clone()
     }
 
     fn replace_probes(&self, state: &mut State, wanted: Vec<ServerUrl>) {
@@ -382,3 +381,7 @@ fn retire_beyond_limit(state: &mut State) {
 #[cfg(test)]
 #[path = "servers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "servers_rest_tests.rs"]
+mod rest_tests;
