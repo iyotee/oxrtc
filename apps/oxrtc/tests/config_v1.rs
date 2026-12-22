@@ -69,7 +69,13 @@ impl Drop for Run {
     }
 }
 
-async fn send(api: std::net::SocketAddr, method: &str, target: &str, body: Option<&Value>, extra: &[(&str, &str)]) -> Reply {
+async fn send(
+    api: std::net::SocketAddr,
+    method: &str,
+    target: &str,
+    body: Option<&Value>,
+    extra: &[(&str, &str)],
+) -> Reply {
     let bytes = body.map(|b| serde_json::to_vec(b).unwrap()).unwrap_or_default();
     let mut request = Request::new(method, target).auth(API_USER, API_PASS);
     if body.is_some() {
@@ -107,7 +113,8 @@ async fn a_stream_is_configured_through_json_with_real_readers_and_survives_a_re
 
     // (1) A stream made through the API, persisted, read by FFmpeg.
     let source = format!("{h264}#timeout=10");
-    let created = send(api, "PUT", &format!("{BASE}/cam3?persist=true"), Some(&json!({"sources": [source]})), &[]).await;
+    let created =
+        send(api, "PUT", &format!("{BASE}/cam3?persist=true"), Some(&json!({"sources": [source]})), &[]).await;
     assert_eq!(created.status, 201, "{}", created.text());
     assert!(!created.text().contains(&camera_password), "a password is never shown: {}", created.text());
     assert_eq!(created.json()["persisted"], true);
@@ -116,15 +123,16 @@ async fn a_stream_is_configured_through_json_with_real_readers_and_survives_a_re
     let memory_only = send(api, "PUT", &format!("{BASE}/mem"), Some(&json!({"sources": [source]})), &[]).await;
     assert_eq!(memory_only.status, 201, "{}", memory_only.text());
     let written = std::fs::read_to_string(&file).unwrap();
-    assert!(written.contains("cam3:") && !written.contains("mem:"), "only what was persisted is in the file:\n{written}");
+    assert!(
+        written.contains("cam3:") && !written.contains("mem:"),
+        "only what was persisted is in the file:\n{written}"
+    );
 
     // (2) Two writers, one tag: exactly one 200, one 412 with the winner's tag.
     let tag = etag(&send(api, "GET", &format!("{BASE}/cam3"), None, &[]).await);
     let (path, tag_header) = (format!("{BASE}/cam3"), [("If-Match", tag.as_str())]);
-    let (first, second) = (
-        json!({"sources": [format!("{h264}#timeout=11")]}),
-        json!({"sources": [format!("{h264}#timeout=12")]}),
-    );
+    let (first, second) =
+        (json!({"sources": [format!("{h264}#timeout=11")]}), json!({"sources": [format!("{h264}#timeout=12")]}));
     let (a, b) = tokio::join!(
         send(api, "PUT", &path, Some(&first), &tag_header),
         send(api, "PUT", &path, Some(&second), &tag_header),
@@ -139,7 +147,8 @@ async fn a_stream_is_configured_through_json_with_real_readers_and_survives_a_re
     // (3) A change of the source (same codecs) and the history puts it back: the
     // reader of the stream stays through both.
     let before = send(api, "GET", &format!("{BASE}/cam3"), None, &[]).await.json()["sources"].clone();
-    let changed = send(api, "PUT", &format!("{BASE}/cam3"), Some(&json!({"sources": [format!("{h264}#timeout=14")]})), &[]).await;
+    let changed =
+        send(api, "PUT", &format!("{BASE}/cam3"), Some(&json!({"sources": [format!("{h264}#timeout=14")]})), &[]).await;
     assert_eq!(changed.status, 200, "{}", changed.text());
     three.advances_within("cam3 on the changed source", Duration::from_secs(60)).await;
     let history = send(api, "GET", "/api/v1/config/history", None, &[]).await.json();
@@ -167,7 +176,8 @@ async fn a_stream_is_configured_through_json_with_real_readers_and_survives_a_re
     wait_healthy(run.ports.api()).await;
     assert_eq!(send(api, "GET", &format!("{BASE}/cam3"), None, &[]).await.status, 200, "cam3 was persisted");
     assert_eq!(send(api, "GET", &format!("{BASE}/mem"), None, &[]).await.status, 404, "mem was not");
-    let stale = send(api, "PUT", &format!("{BASE}/cam3"), Some(&json!({"sources": [source]})), &[("If-Match", &old_tag)]).await;
+    let stale =
+        send(api, "PUT", &format!("{BASE}/cam3"), Some(&json!({"sources": [source]})), &[("If-Match", &old_tag)]).await;
     assert_eq!(stale.status, 412, "a tag does not outlive its server: {}", stale.text());
     let again = Reader::start(&tools, &rtsp("cam3"));
     again.advances_within("cam3 after the restart", Duration::from_secs(60)).await;
