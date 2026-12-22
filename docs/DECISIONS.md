@@ -11030,3 +11030,30 @@ go2rtc's. A pass-through track is named by its encoding in lower case. `ffname.r
 
 **Not changed.** The existing `label` field and MediaMTX's `/v3/paths` labels keep their forms. Measured: `go2rtc.exe` 1.9.15's own source (`pkg/core/codec.go:44-80`),
 not remembered; the reference cells come from the measurements D116, D118 and D119 recorded, not from a new run.
+
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
+Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D188 - ICE and addresses of a pulled WebRTC session: which candidates of the peer are dialled, from which local addresses, through which servers (F29 WP3, 2026-12-22)
+
+**The question.** A pulled session sends ICE checks to addresses the PEER chose. Each is a packet this server sends
+(a connection it opens, over ICE-TCP): a source reached over the internet could list `127.0.0.1:6379`, the router at
+`192.168.1.1` or the cloud metadata address, and the server would probe them for it.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| The peer's candidates | `AddICECandidate` and the SDP's, pion's, no check (`pkg/webrtc/conn.go:161`) | `AddICECandidate`, no check (`peer_connection.go:712`) | admitted by class (below) |
+| Loopback as a client | its client API has no loopback filter: its producer started, delivered nothing and was retried after 30 s with 127.0.0.1 servers (measured 2026-12-01); it worked on the LAN address | works | works when the signalling host is loopback, never otherwise |
+| Candidates of a pull | `filters` apply to the server API; the client API is `NewAPI()` | `LocalRandomUDP` | the filter vocabulary of go2rtc (`webrtc.pull_*`), below |
+
+**Chosen (WP3a, admission).** `client/admit.rs`. A candidate of the peer, from the answer's SDP or from trickle, is
+dialled only when its address class (public, private (RFC 1918, 100.64/10, fc00::/7), link-local, loopback; an IPv4
+address written as IPv6 is the IPv4 one) is not more internal than the class of the address the signalling went to
+(`PeerConfig::signalling_ip`: a literal, `localhost`, or the first address the name resolves to within 5 s; unknown is
+public). `#candidates=any` lifts only that rule. Refused whatever the option: port 0, an unspecified, multicast or
+broadcast address, a host name (mDNS `.local` names included: str0m cannot resolve them), and the cloud metadata
+address (169.254.169.254, `fd00:ec2::254`) unless it is the signalling host itself. At most 64 candidates are taken
+over a session's life, SDP and trickle together. A refused candidate is removed from the SDP before str0m reads it and
+counted (`PeerStats::candidates_refused`), never an error for the session: the peer's other candidates still connect.
+The table test `a_candidate_more_internal_than_the_signalling_host_is_refused` runs every class pair; the fuzz target
+`ice_candidate_line` and its proptest twins hold the invariants with the standard library's own predicates.
