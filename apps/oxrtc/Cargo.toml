@@ -36,6 +36,8 @@ oxrtc-onvif-client = { path = "../../crates/onvif-client" }
 oxrtc-rawnet = { path = "../../crates/rawnet" }
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
+# The slate of an always-available stream (F24P2): its picture and its silence.
+oxrtc-slate.workspace = true
 oxrtc-webrtc = { path = "../../crates/webrtc" }
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }

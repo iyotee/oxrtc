@@ -11,12 +11,25 @@ pub const MAX_ID_LEN: usize = 64;
 pub const MAX_LABEL_LEN: usize = 128;
 /// Longest channel number the routes read (`/channel/<n>/...`).
 const MAX_CHANNEL_LEN: usize = 8;
+/// Longest address `POST /stream` takes to make a stream from (HASSHM2): a
+/// camera's address is far shorter, and a stream made by a request is the
+/// narrow door.
+pub const MAX_FORM_URL_LEN: usize = 2048;
+/// The prefix of the name of a stream `POST /stream` made.
+pub const EPHEMERAL_PREFIX: &str = "rtspw_";
+/// Ids the routes of the older server own as a path segment
+/// (`/stream/receiver/<id>`, `/stream/codec/<id>`): no stream is made under them.
+const RESERVED_IDS: [&str; 2] = ["receiver", "codec"];
+
+/// What an id may be, for the answer that refuses one.
+pub const ID_RULE: &str = "a stream id is 1 to 64 characters of letters, digits, - _ . and :";
 
 /// A stream id: 1 to [`MAX_ID_LEN`] characters of letters, digits and
 /// `- _ . :` (a Home Assistant id, a base32 digest or an entity id).
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
+        && !RESERVED_IDS.contains(&id)
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
         // `.`, `..` and `:` are not names (a dot segment), nor is `_publish`.
         && oxrtc_core::hub::validate_name(&stream_name(id)).is_ok()
@@ -97,7 +110,11 @@ fn object(body: &[u8]) -> Result<serde_json::Map<String, serde_json::Value>, Str
 /// refused with the reason. Fields RTSPtoWeb has and this does not use
 /// (`on_demand`, `debug`, `audio`) are left out of the reading.
 pub fn definition(body: &[u8]) -> Result<Definition, String> {
-    let map = object(body)?;
+    definition_of(&object(body)?)
+}
+
+/// A stream's definition read from its JSON object (one entry of a batch).
+pub fn definition_of(map: &serde_json::Map<String, serde_json::Value>) -> Result<Definition, String> {
     let name = label(map.get("name"), "name")?;
     let channels = match map.get("channels") {
         Some(serde_json::Value::Object(channels)) if !channels.is_empty() => channels,
@@ -112,6 +129,65 @@ pub fn definition(body: &[u8]) -> Result<Definition, String> {
     Ok(Definition { name, channel_name: label(zero.get("name"), "the channel's name")?, url: url(zero.get("url"))? })
 }
 
+/// One stream of a batch: its id and its definition, or why it is not readable.
+pub type BatchItem = (String, Result<Definition, String>);
+
+/// Most streams one batch request may carry.
+pub const MAX_BATCH: usize = 256;
+
+/// The body of `POST /streams/multi/control/add`: `{"streams": {"<id>":
+/// <a stream's body>, ...}}`, at most [`MAX_BATCH`] of them. A stream whose
+/// body is not readable is carried with its reason, so that the others are
+/// still made, as RTSPtoWeb answers each.
+pub fn batch_add(body: &[u8]) -> Result<Vec<BatchItem>, String> {
+    let map = object(body)?;
+    let Some(serde_json::Value::Object(streams)) = map.get("streams") else {
+        return Err("streams is required: {\"<id>\": {\"channels\": ...}}".to_owned());
+    };
+    if streams.is_empty() {
+        return Err("streams is empty".to_owned());
+    }
+    if streams.len() > MAX_BATCH {
+        return Err(format!("at most {MAX_BATCH} streams in one request"));
+    }
+    Ok(streams
+        .iter()
+        .map(|(id, value)| {
+            let read = match value {
+                serde_json::Value::Object(map) => definition_of(map),
+                _ => Err("a stream is a JSON object".to_owned()),
+            };
+            (id.clone(), read)
+        })
+        .collect())
+}
+
+/// The body of `POST /streams/multi/control/delete`: an array of ids (or an
+/// object with them in `streams`), at most [`MAX_BATCH`].
+pub fn batch_delete(body: &[u8]) -> Result<Vec<String>, String> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| "the body is not JSON".to_owned())?;
+    let list = match value {
+        serde_json::Value::Array(list) => list,
+        serde_json::Value::Object(mut map) => match map.remove("streams") {
+            Some(serde_json::Value::Array(list)) => list,
+            _ => return Err("the body is an array of stream ids".to_owned()),
+        },
+        _ => return Err("the body is an array of stream ids".to_owned()),
+    };
+    if list.is_empty() {
+        return Err("streams is empty".to_owned());
+    }
+    if list.len() > MAX_BATCH {
+        return Err(format!("at most {MAX_BATCH} streams in one request"));
+    }
+    list.into_iter()
+        .map(|id| match id {
+            serde_json::Value::String(id) => Ok(id),
+            _ => Err("a stream id is a string".to_owned()),
+        })
+        .collect()
+}
+
 /// The body of `POST /stream/<id>/channel/<n>/add` and `/edit`:
 /// `{"name": ..., "url": ...}`.
 pub fn channel_definition(body: &[u8]) -> Result<Definition, String> {
@@ -119,15 +195,41 @@ pub fn channel_definition(body: &[u8]) -> Result<Definition, String> {
     Ok(Definition { name: None, channel_name: label(map.get("name"), "name")?, url: url(map.get("url"))? })
 }
 
+/// The text of a form field that holds base64 of an SDP: decoded, UTF-8.
+fn base64_field(body: &[u8], field: &str) -> Result<String, String> {
+    let data = form_urlencoded::parse(body).find(|(key, _)| key == field).map(|(_, value)| value.into_owned());
+    let data = data.ok_or_else(|| format!("the form has no {field}"))?;
+    let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data.trim())
+        .map_err(|_| format!("{field} is not base64"))?;
+    String::from_utf8(decoded).map_err(|_| "the offer is not UTF-8".to_owned())
+}
+
 /// The SDP of the form of `POST /stream/<id>/channel/<n>/webrtc`: the offer
 /// in base64 in the field `data` (RTSPtoWeb's, which the client library of
 /// Home Assistant sends).
 pub fn offer(body: &[u8]) -> Result<String, String> {
-    let data = form_urlencoded::parse(body).find(|(key, _)| key == "data").map(|(_, value)| value.into_owned());
-    let data = data.ok_or_else(|| "the form has no data".to_owned())?;
-    let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data.trim())
-        .map_err(|_| "data is not base64".to_owned())?;
-    String::from_utf8(decoded).map_err(|_| "the offer is not UTF-8".to_owned())
+    base64_field(body, "data")
+}
+
+/// The form of `POST /stream`, the older RTSPtoWebRTC server's: the address of
+/// the camera in `url` and the offer in base64 in `sdp64`. Other fields (the
+/// library sends its channel data along) are not read.
+pub fn stream_form(body: &[u8]) -> Result<(String, String), String> {
+    let url = form_urlencoded::parse(body).find(|(key, _)| key == "url").map(|(_, value)| value.trim().to_owned());
+    let url = match url {
+        Some(url) if !url.is_empty() => url,
+        _ => return Err("the form has no url".to_owned()),
+    };
+    if url.len() > MAX_FORM_URL_LEN || url.chars().any(char::is_control) {
+        return Err(format!("the url is at most {MAX_FORM_URL_LEN} bytes, with no control character"));
+    }
+    Ok((url, base64_field(body, "sdp64")?))
+}
+
+/// The name of the stream a request for `url` makes: the same for the same
+/// address, so that every viewer of it reads one stream.
+pub fn ephemeral_name(url: &str) -> String {
+    format!("{EPHEMERAL_PREFIX}{}", crate::streams::fnv_hex(url))
 }
 
 #[cfg(test)]
@@ -139,9 +241,23 @@ mod tests {
         for good in ["a", "camera.front", "ABC-123_x:y", &"a".repeat(MAX_ID_LEN)] {
             assert!(valid_id(good), "{good}");
         }
-        for bad in
-            ["", "a b", "a/b", "a?b", "é", "../x", "a\n", ".", "..", ":", "::", "_publish", &"a".repeat(MAX_ID_LEN + 1)]
-        {
+        for bad in [
+            "",
+            "a b",
+            "a/b",
+            "a?b",
+            "é",
+            "../x",
+            "a\n",
+            ".",
+            "..",
+            ":",
+            "::",
+            "_publish",
+            "receiver",
+            "codec",
+            &"a".repeat(MAX_ID_LEN + 1),
+        ] {
             assert!(!valid_id(bad), "{bad:?}");
         }
         assert_eq!(stream_name("camera:front"), "camera.front");

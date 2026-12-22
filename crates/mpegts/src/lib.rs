@@ -62,7 +62,7 @@ mod writer;
 pub use continuity::rewound;
 pub use demux::Demuxer;
 pub use error::TsError;
-pub use es::{carries, carries_stream};
+pub use es::carries;
 pub use es_read::unsupported_codec;
 pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
 pub use mux::StreamMux;

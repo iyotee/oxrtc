@@ -1,8 +1,8 @@
-//! G.711 behind its own stream types, for the streaming writer only (the
-//! HLS writer does not carry it: no browser decodes it in a segment). FFmpeg
-//! 8.0.1 reads `0x90` as A-law and `0x91` as mu-law (its demuxer's table;
-//! proven by `crates/mpegts/tests/stream_ffmpeg.rs`), and so does this crate's
-//! demuxer: one byte per sample, no header.
+//! G.711 behind go2rtc's stream types (`0x90` A-law, `0x91` mu-law), for the
+//! streaming writer, when asked, and for no other writer: no browser decodes
+//! it in an HLS segment, and FFmpeg 8.0.1 reads neither type (measured:
+//! `0x90`, `0x91` and the private `0x06` give an unknown codec or a data
+//! stream). This crate's demuxer reads them: one byte per sample, no header.
 
 use oxrtc_core::{Codec, TrackInfo};
 

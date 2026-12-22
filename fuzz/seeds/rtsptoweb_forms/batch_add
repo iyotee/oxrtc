@@ -1,0 +1,2 @@
+/streams/multi/control/add
+{"streams":{"gate":{"name":"g","channels":{"0":{"name":"ch1","url":"rtsp://u:p@cam/x"}}},"bad":3}}
