@@ -57,6 +57,7 @@ pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
 pub mod origins;
+mod outputs;
 mod paths_build;
 pub mod paths_json;
 mod paths_query;
@@ -117,6 +118,7 @@ pub use listener::{
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
+pub use outputs::{Output, serves};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use reload_routes::{

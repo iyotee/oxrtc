@@ -10801,3 +10801,31 @@ Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H
 message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
 that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
 Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D190 - The codec matrix is a document the tests hold, and `/api/streams` names a codec the way go2rtc's JSON does (F30 CDC3, 2026-12-22)
+
+F30 CDC3. Three lanes add codecs at once; a list of what each path carries, kept by hand, drifts the day it is written. `docs/CODECS.md` is
+the list, and `apps/oxrtc/tests/docs_codecs.rs` is what keeps it true.
+
+**The matrix.** One row per codec of `Codec::ALL`, 16 columns (RTSP in, out and publish; WebRTC out and pull in; WHIP in; MSE and
+`stream.mp4`; HLS fMP4 and TS; TS in and out; RTMP and FLV; recording; SRT; MoQ; the automatic derivation), one table for oxrtc and one for
+each reference server. A cell is `done`, `no(reason)`, `lane(ID)`, `n/a` or `measure(ID)`. oxrtc's cells are held to the crates:
+`done` exactly where the crate behind the column carries the codec; a column no crate answers for yet (F10, F19, F15, F36, F11's route) may not
+say `done`, so the lane that builds it has to add its crate's answer to the test in the same commit, which is the point; every `lane(ID)` must be
+a ROADMAP item. The reference tables are held to the same rows, columns and grammar only: a cell there is a measurement, not a function.
+
+**Why a route's list is data.** `stream.mp4`, HLS and `stream.ts` each carried the list of codecs they ask a stream for as a literal in the
+route (`mp4.rs`, `ts.rs`, `hls/routes.rs`), and the lists had drifted (Opus and PCM in `stream.mp4`, not in HLS; Opus in `stream.ts`, not in HLS TS).
+They are constants of `crates/api/src/outputs.rs` now, the routes read them, and `serves(Output, Codec)` answers for the document, refusing a
+codec the writer carries but the route does not ask for with a sentence that says so. A lane that lets an output take a codec adds it to a list
+and the test names the cell to flip.
+
+**The names.** go2rtc's `Codec.MarshalJSON` (`pkg/core/codec.go`) writes `codec_name` as FFmpeg's name (`hevc`, `mjpeg`, `pcm_alaw`, `pcm_mulaw`,
+`pcm_s16be`, `vp8`, `vp9`, `av1`, `flac`, `mp3`) and passes any other rtpmap name through as it came (`G722`, `AAL2-G726-32`). oxrtc writes
+FFmpeg's name for every codec it names (`ffprobe` prints the same for the same stream: `mpeg4`, `mpeg1video` or `mpeg2video`, `mp1`, `mp2` or `mp3`
+by layer, `ac3`, `eac3`, `g722`, `adpcm_g726` or `adpcm_g726le` by packing, `pcm_u8`, `pcm_s24be`, `klv`), so a client that reads go2rtc's
+JSON reads oxrtc's, and one that matches on `ffprobe`'s names reads it too. The `medias` lines keep the rtpmap form (`H265`, `PCMA/16000`), as
+go2rtc's. A pass-through track is named by its encoding in lower case. `ffname.rs` is a match with no default arm, so a codec added to the vocabulary fails to compile there until it is named. `GET /api/streams.dot` uses the same name.
+
+**Not changed.** The existing `label` field and MediaMTX's `/v3/paths` labels keep their forms. Measured: `go2rtc.exe` 1.9.15's own source (`pkg/core/codec.go:44-80`),
+not remembered; the reference cells come from the measurements D116, D118 and D119 recorded, not from a new run.

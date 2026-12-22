@@ -53,7 +53,7 @@ type TsFeed = FeedOf<Ts>;
 
 /// Every codec the writer takes, in the order every egress shares.
 fn writable() -> Want {
-    Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac, Codec::Opus])
+    Want::preferred(crate::outputs::TS_WRITABLE)
 }
 
 /// What a `stream.ts` query asks for: go2rtc's `video` and `audio` filters,
