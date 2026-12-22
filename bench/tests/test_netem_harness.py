@@ -265,5 +265,35 @@ class Servers(unittest.TestCase):
             self.assertTrue(cfg[key].startswith("127.0.0.1:"), key)
 
 
+class LabRunnerTests(unittest.TestCase):
+    """NT3: what run_r03.sh and the probe do so that the run reaches the lab address on the real path."""
+
+    def test_the_probe_switches_the_local_network_checks_off_only_for_a_non_loopback_origin(self) -> None:
+        # Found by the first browser run in the lab: the page is fulfilled by Playwright's router, so Chromium
+        # counts it a public insecure context and refuses the same-origin fetch to 10.77.0.1 ("Failed to fetch").
+        text = (BENCH / "clients" / "whep_probe.mjs").read_text(encoding="utf-8")
+        self.assertIn("loopbackOrigin ? [] : [", text)
+        for feature in ("LocalNetworkAccessChecks", "BlockInsecurePrivateNetworkRequests"):
+            self.assertIn(feature, text)
+        # the loopback arguments are the ones every other scenario was measured with
+        self.assertIn("const disabledFeatures = ['WebRtcHideLocalIpsWithMdns',", text)
+        for host in ("localhost", "127.0.0.1", "[::1]"):
+            self.assertIn(f"'{host}'", text)
+
+    def test_the_runner_script_is_a_unix_script_that_names_only_its_own_home(self) -> None:
+        raw = (BENCH / "netem" / "run_r03.sh").read_bytes()
+        self.assertNotIn(b"\r", raw)
+        self.assertNotIn(b"\0", raw)
+        text = raw.decode("utf-8")
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        for word in ("kill", "wsl", "--shutdown", "--terminate", "--unregister", "iptables", "nft ", "eth0"):
+            self.assertNotIn(word, code, word)
+        self.assertIn('OXN=${OXN_HOME:-/root/oxn}', text)
+        self.assertIn("lab.sh\" check", text)
+        self.assertIn("--scenarios R03", text)
+        for binary in ("OXRTC_BIN", "OXRTC_GO2RTC", "OXRTC_MEDIAMTX", "OXRTC_FFMPEG", "OXRTC_BROWSER_CHANNEL"):
+            self.assertIn(binary, text)
+
+
 if __name__ == "__main__":
     unittest.main()
