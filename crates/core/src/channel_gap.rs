@@ -28,6 +28,16 @@ use crate::media::{MediaKind, TrackInfo};
 /// ahead of the picture.
 const HELD_LEAD: Duration = Duration::from_millis(250);
 
+/// The latest time a slate's track was given and how long its pictures last.
+#[derive(Debug, Clone, Copy)]
+struct Tail {
+    /// On the timeline, in the track's clock.
+    last: i64,
+    /// The step between the last two frames, 0 until there are two.
+    step: i64,
+    rate: u32,
+}
+
 /// What a channel keeps while a slate runs.
 #[derive(Debug)]
 pub(super) struct GapState {
@@ -48,9 +58,28 @@ pub(super) struct GapState {
     /// When the source's first keyframe (or first frame, with no video) was
     /// held for `min_until`; what follows it is held too.
     pending: Option<Instant>,
+    /// When the slate began: its frames are dated from here, whatever the
+    /// moment the generator was polled (every track of the slate shares this
+    /// origin, so a sound and its picture start together and a cutover keeps
+    /// them in step).
+    origin: Instant,
+    /// Where each track of the slate has got to.
+    tail: Vec<Option<Tail>>,
 }
 
 impl GapState {
+    /// When the slate's last pictures have run their course, counted from
+    /// the hub's epoch: its latest frame's time plus the step the slate
+    /// kept (a picture lasts until the next would have come; 40 ms when
+    /// there was only one). `None` when no frame was published.
+    fn end(&self) -> Option<Duration> {
+        let rated = |tail: &Tail| {
+            let step = tail.step.max(i64::from(tail.rate / 25));
+            crate::timeline::duration(tail.last.saturating_add(step), tail.rate)
+        };
+        self.tail.iter().flatten().map(rated).max()
+    }
+
     fn hold(&mut self, frame: Frame, now: Instant) {
         self.held_bytes = self.held_bytes.saturating_add(frame.data.len());
         self.held.push_back(frame);
@@ -165,6 +194,8 @@ impl Channel {
             held_bytes: 0,
             min_until,
             pending: None,
+            origin: Instant::now(),
+            tail: vec![None; tracks.len()],
         });
         inner.timelines.restart();
         inner.install_tracks(tracks.clone(), false);
@@ -184,7 +215,23 @@ impl Channel {
             return Ok(false);
         }
         let size = frame.data.len();
-        let (frame, _) = self.admit(&mut inner, frame)?;
+        let mut frame = frame;
+        let origin = inner.gap.as_ref().map_or_else(Instant::now, |gap| gap.origin);
+        if let Some(track) = inner.tracks.as_ref().and_then(|tracks| tracks.get(usize::from(frame.track))) {
+            // Dated from the slate's origin, not from the poll that made it.
+            let now = Instant::now();
+            frame.received = origin
+                .checked_add(crate::timeline::duration(frame.pts, track.clock_rate))
+                .map_or(now, |at| at.min(now));
+        }
+        let (frame, rate) = self.admit(&mut inner, frame)?;
+        if let Some(tail) = inner.gap.as_mut().and_then(|gap| gap.tail.get_mut(usize::from(frame.track))) {
+            let step = tail.as_ref().map_or(0, |old| {
+                let step = frame.pts.saturating_sub(old.last);
+                if step > 0 { step } else { old.step }
+            });
+            *tail = Some(Tail { last: frame.pts, step, rate });
+        }
         self.counters.gap_frames.fetch_add(1, Ordering::Relaxed);
         self.counters.gap_bytes.fetch_add(size as u64, Ordering::Relaxed);
         inner.deliver(&Item::Frame(frame));
@@ -274,6 +321,7 @@ impl Channel {
     /// emptied, as after [`Channel::reset`].
     fn finish_gap(&self, inner: &mut Inner, trigger: Option<Instant>, skipped: bool) {
         let Some(gap) = inner.gap.take() else { return };
+        let end = gap.end();
         inner.timelines.restart();
         let Some(live) = gap.live_tracks else {
             inner.clear_tracks();
@@ -282,6 +330,11 @@ impl Channel {
         };
         let live: Arc<[TrackInfo]> = live.into();
         inner.install_tracks(live.clone(), true);
+        if let Some(end) = end {
+            // The slate's last picture is let to run its course: the source
+            // starts after it (at most MAX_FINISH after the wall clock).
+            inner.timelines.finish_after(end);
+        }
         if skipped {
             inner.deliver(&Item::Discontinuity);
         }
@@ -298,3 +351,11 @@ impl Channel {
 #[cfg(test)]
 #[path = "channel_gap_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "channel_gap_cutover_tests.rs"]
+mod cutover_tests;
+
+#[cfg(test)]
+#[path = "channel_gap_model_tests.rs"]
+mod model_tests;
