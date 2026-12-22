@@ -108,7 +108,7 @@ pub mod fuzzing;
 
 #[cfg(test)]
 mod source_audio_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "fuzzing"))]
 mod source_fixtures;
 #[cfg(test)]
 mod source_tests;
