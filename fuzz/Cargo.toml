@@ -276,6 +276,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mpegts_source"
+path = "fuzz_targets/mpegts_source.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "config_text"
 path = "fuzz_targets/config_text.rs"
 test = false
@@ -600,6 +607,13 @@ bench = false
 [[bin]]
 name = "slate_text"
 path = "fuzz_targets/slate_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slate_h264_sps"
+path = "fuzz_targets/slate_h264_sps.rs"
 test = false
 doc = false
 bench = false

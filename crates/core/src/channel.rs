@@ -140,6 +140,8 @@ pub(crate) struct Channel {
     /// across reconnections and never set from a slate: the shape a slate
     /// takes when nothing else says ([`Channel::last_shape`]).
     last_shape: Mutex<Option<Vec<TrackInfo>>>,
+    /// Consumers asking the source for a keyframe ([`crate::keyframe_request`]).
+    pub(crate) keyframe_signal: crate::keyframe_request::KeyframeSignal,
 }
 
 /// What a new consumer starts from: the current tracks, the cached group of
@@ -170,6 +172,7 @@ impl Channel {
             label,
             gop_overflow_logged: AtomicBool::new(false),
             last_shape: Mutex::new(None),
+            keyframe_signal: crate::keyframe_request::KeyframeSignal::default(),
         })
     }
 
@@ -519,6 +522,12 @@ impl ProducerSink {
     /// from pieces cuts them there, before they are whole.
     pub fn max_frame_bytes(&self) -> usize {
         self.channel.max_frame_bytes
+    }
+
+    /// The consumers' requests for a keyframe, for a source whose peer can
+    /// be asked for one ([`crate::keyframe_request`]).
+    pub fn keyframe_requests(&self) -> crate::keyframe_request::KeyframeRequests {
+        self.channel.keyframe_signal.handle()
     }
 
     /// The tracks announced so far on this connection.

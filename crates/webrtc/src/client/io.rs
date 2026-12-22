@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use oxrtc_core::{CancellationToken, PeerError};
+use oxrtc_core::{CancellationToken, KeyframeRequests, PeerError};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
 
@@ -25,6 +25,8 @@ pub(crate) struct Task {
     pub(crate) commands: mpsc::Receiver<Command>,
     pub(crate) socket: UdpSocket,
     pub(crate) hosts: Vec<SocketAddr>,
+    /// Consumers of the pulled stream asking for a picture.
+    pub(crate) requests: KeyframeRequests,
     pub(crate) cancel: CancellationToken,
     pub(crate) ended: watch::Sender<Option<PeerError>>,
 }
@@ -82,6 +84,10 @@ impl Task {
                 command = self.commands.recv() => match command {
                     Some(command) => self.command(command),
                     None => return PeerError::Unreachable("the session was dropped".to_owned()),
+                },
+                Some(()) = self.requests.next() => {
+                    self.engine.want_pictures(Instant::now(), true);
+                    Ok(())
                 },
                 received = self.socket.recv_from(&mut buf) => match received {
                     Ok((len, source)) => {

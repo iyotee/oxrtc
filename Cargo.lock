@@ -1990,6 +1990,7 @@ name = "oxrtc-mpegts"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "oxrtc-mp4",
  "proptest",
