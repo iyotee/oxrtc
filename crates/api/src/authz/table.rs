@@ -6,7 +6,7 @@
 //! that no row lists). The rows say what a credential must be allowed to do;
 //! [`super::routes`] turns a row and a request into the checks to run.
 
-pub use super::names::{Action, Protocol};
+pub use oxrtc_core::auth::{Action, Protocol};
 
 /// Where the stream name a check applies to comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +114,9 @@ const PRELOAD: &[Check] = &[check(Read, Http, Query("src"))];
 const SHIM_LIST: &[Check] = &[check(Read, Http, Listing)];
 const SHIM_CHANGE: &[Check] = &[check(Streams, Http, Param("id"))];
 const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
+/// `/api/v1/config/streams/{name}` (F21G3): the stream is the path segment.
+const CONFIG_STREAM_READ: &[Check] = &[check(Read, Http, Param("name"))];
+const CONFIG_STREAM_CHANGE: &[Check] = &[check(Streams, Http, Param("name"))];
 const SHIM_WEBRTC: &[Check] = &[check(Read, Webrtc, Param("id"))];
 const SHIM_HLS: &[Check] = &[check(Read, Hls, Param("id"))];
 /// The stream is named by the form's address or the batch's body, which only
@@ -229,6 +232,22 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/v1/streams/{name}/kick", Need::Checks(API), ""),
     row(GET, "/api/v1/listeners", Need::Checks(API), ""),
     row(GET, "/api/v1/limits", Need::Checks(API), ""),
+    row(GET, "/api/v1/config/streams", Need::Checks(LIST_READ), "F21G3, D189: listed by the names the grant may read"),
+    row(GET, "/api/v1/config/streams/{name}", Need::Checks(CONFIG_STREAM_READ), ""),
+    row(
+        &["PUT", "PATCH", "DELETE"],
+        "/api/v1/config/streams/{name}",
+        Need::Checks(CONFIG_STREAM_CHANGE),
+        "also behind api.allow_stream_changes; ?persist=true also api.allow_config_write",
+    ),
+    row(GET, "/api/v1/config/history", Need::Checks(API), "every stream's changes: the api action"),
+    row(
+        POST,
+        "/api/v1/config/rollback",
+        Need::Checks(API),
+        "names a stream only through the history's number: the api action, also api.allow_stream_changes",
+    ),
+    row(POST, "/api/v1/config/validate", Need::Checks(API), "applies nothing"),
     row(
         GET,
         "/v3/info",

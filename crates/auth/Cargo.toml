@@ -13,6 +13,13 @@ repository.workspace = true
 fuzzing = []
 
 [dependencies]
+# The contract this crate implements (F20A1) and the path pattern dialect (Go's
+# regexp, as MediaMTX reads it) that the paths programme already compiles.
+oxrtc-core.workspace = true
+futures-util.workspace = true
+# The `auth:` section is read from a parsed YAML value, as every other section
+# of the configuration is (crates/api/src/config).
+serde_norway = "0.9.42"
 # Password hashing, verification and creation (F20A2, D-numbers in
 # docs/DECISIONS.md): RustCrypto's Argon2 (the PHC string format, argon2id and
 # argon2i) and bcrypt, nothing else in the graph does either.
@@ -34,6 +41,7 @@ serde = "1"
 serde_json = "1"
 
 [dev-dependencies]
+regex = { version = "1.12", default-features = false, features = ["std", "unicode-perl"] }
 proptest.workspace = true
 tempfile = "3"
 tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }

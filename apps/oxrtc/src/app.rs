@@ -118,20 +118,35 @@ pub fn ffmpeg_bin(configured: Option<&Path>, env: Option<OsString>) -> PathBuf {
     }
 }
 
-/// Adds every configured stream; a refused one is logged (redacted) and
-/// skipped.
-fn add_streams(hub: &Hub, config: &Config) {
+/// Adds every configured stream, those of `streams:` and the literal entries
+/// of `paths:` that give sources (`crate::paths`); a refused one is logged
+/// (redacted) and skipped. Returns what `paths:` asks to hold from the start
+/// (`sourceOnDemand: no`), as the preloads it joins.
+fn add_streams(hub: &Hub, config: &Config, plan: &crate::paths::Plan) -> Vec<(String, String)> {
     let mut added = 0usize;
-    for (name, sources) in &config.streams {
+    let mut held = Vec::new();
+    for (name, sources) in &plan.streams {
         match hub.upsert(name, sources) {
-            Ok(_) => added += 1,
+            Ok(_) => {
+                added += 1;
+                if plan.held.contains(name) && !config.preload.iter().any(|(preloaded, _)| preloaded == name) {
+                    held.push((name.clone(), String::new()));
+                }
+            }
             Err(error) => {
                 let reason = oxrtc_core::spec::redact(&error.to_string());
                 tracing::warn!(stream = %name, "streams: refused: {reason}");
             }
         }
     }
-    tracing::info!(added, configured = config.streams.len(), "streams: configured");
+    tracing::info!(added, configured = plan.streams.len(), "streams: configured");
+    if plan.entries > 0 {
+        tracing::info!(entries = plan.entries, patterns = plan.patterns, "paths: configured");
+    }
+    for note in &plan.notes {
+        tracing::warn!("{note}");
+    }
+    held
 }
 
 /// Starts every push of `publish:` (D87). One of a stream that does not exist
@@ -363,6 +378,8 @@ impl App {
         // `rtsp.transports` does: not a server that is up with every camera
         // refused one by one (a file may not run with a transport missing).
         let client_transport = client_transport(config).map_err(StartError::Config)?;
+        // `streams:` and `paths:` meet: refused here, before anything binds.
+        let path_plan = crate::paths::plan(config).map_err(StartError::Config)?;
         // The certificates first: a bad key stops the start, naming the key.
         let api_tls = config.api.tls.server("api", oxrtc_api::ALPN).map_err(|e| StartError::Config(e.to_string()))?;
         let rtsp_tls = config.rtsp.tls.server("rtsp", &[]).map_err(|e| StartError::Config(e.to_string()))?;
@@ -455,6 +472,7 @@ impl App {
             tracing::warn!("api.unix_listen: Unix sockets are not served on this platform, ignored");
         }
         let mut rtsp_settings = rtsp_config(config, rtsp_addr);
+        rtsp_settings.ingest = crate::ingest::build(config, &hub);
         if let (Some(server), Some(listen)) = (rtsp_tls, rtsp_tls_addr) {
             rtsp_settings.tls = Some(oxrtc_rtsp_server::TlsListener { listen, server });
         }
@@ -570,7 +588,7 @@ impl App {
 
         // The configured streams exist before the first request is served: a
         // client that sees `GET /api` answer can use them at once.
-        add_streams(&hub, config);
+        let held = add_streams(&hub, config, &path_plan);
         add_pushes(&hub, config);
 
         let tasks = TaskTracker::new();
@@ -615,9 +633,16 @@ impl App {
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
         // go2rtc's `preload:`: the streams held from the start, once the API
         // that answers for them is served.
-        if !config.preload.is_empty() {
-            tracing::info!(preload = config.preload.len(), "preload: configured");
-            api.hold_preloads(config.preload.clone(), &cancel);
+        // The `paths:` entries that hold their source (`sourceOnDemand: no`)
+        // join them: one mechanism holds a stream from the start.
+        let preloads: Vec<(String, String)> = config.preload.iter().cloned().chain(held).collect();
+        if !preloads.is_empty() {
+            tracing::info!(
+                preload = config.preload.len(),
+                held = preloads.len() - config.preload.len(),
+                "preload: configured"
+            );
+            api.hold_preloads(preloads, &cancel);
         }
         if let Some(addr) = addrs.rtsp_tls {
             tracing::info!(%addr, "rtsp: rtsps listen");

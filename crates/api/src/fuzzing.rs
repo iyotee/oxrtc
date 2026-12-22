@@ -481,3 +481,7 @@ pub fn web_headers(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[path = "fuzzing_streamcfg.rs"]
+mod streamcfg_harness;
+pub use streamcfg_harness::stream_config;

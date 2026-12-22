@@ -40,12 +40,11 @@ pub struct Permissions {
     /// endpoint. Off because it makes the server send a request on a caller's
     /// word, even if only to the operator's own receivers.
     pub hooks_test: bool,
-    /// `api.allow_path_changes` (default `false`, N-PATHS-REGEX PA2): `POST`,
-    /// `PATCH`, `PUT` and `DELETE /api/paths/config` and `PATCH
-    /// /api/paths/defaults` (and MediaMTX's `/v3/config/paths` and
-    /// `/v3/config/pathdefaults` writes). Off because a caller who may change a
-    /// path decides which hosts the server connects to, as with `PUT
-    /// /api/streams`, and because a path can carry more than a source.
+    /// `api.allow_path_changes` (default `false`, N-PATHS-REGEX PF2, D48's
+    /// rule): the routes that add, patch, replace and delete a path
+    /// configuration at run time (MediaMTX's `/v3/config/paths/*` and
+    /// oxrtc's own). Off because a path entry can name a source and a hook.
+    /// `api.allow_config_write` decides whether the change is kept in the file.
     pub path_changes: bool,
 }
 

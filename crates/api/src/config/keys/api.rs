@@ -157,6 +157,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"streams at once, from the file and the API together; one more is refused"##,
     },
     Key {
+        path: "api.max_dynamic_streams",
+        kind: Kind::Int { min: 0, max: Some(65536), unit: Unit::Count },
+        default: Some(r##"256"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file"##,
+    },
+    Key {
         path: "api.max_consumers_per_stream",
         kind: Kind::Int { min: 1, max: None, unit: Unit::Count },
         default: Some(r##"64"##),
@@ -289,7 +298,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"`POST`, `PATCH`, `PUT` and `DELETE /api/paths/config` and `PATCH /api/paths/defaults` answer (a path entry is read by `GET` whatever this says): a caller who changes a path decides which hosts the server connects to, so it is off; at most 20 changes a minute from one address (N-PATHS-REGEX PA2)"##,
+        summary: r##"the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`)"##,
     },
     Key {
         path: "api.reported_version",
