@@ -1,6 +1,7 @@
 //! The harnesses of the two fuzz targets (`fuzz/`) and of their property
 //! tests: any bytes into the reader (`mpegts_reader`), and tracks and frames
-//! made from any bytes through the writer and read back (`mpegts_writer`).
+//! made from any bytes through the writer and the streaming writer and read
+//! back (`mpegts_writer`).
 //! Each returns an error naming the invariant that broke; a panic is a
 //! defect by itself.
 
@@ -9,9 +10,11 @@ use oxrtc_core::frame::NalUnits;
 use oxrtc_core::{Codec, CodecParams, Frame, TrackInfo};
 
 mod demux;
+mod mux;
 mod source;
 
 pub use demux::demux_bytes;
+pub use mux::mux_bytes;
 pub use source::source_bytes;
 
 use crate::pes::TIME_MASK;
@@ -157,7 +160,8 @@ pub fn writer_bytes(data: &[u8]) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    // The same input through the streaming writer, with options of its own.
+    mux_bytes(data)
 }
 
 #[cfg(test)]

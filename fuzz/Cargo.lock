@@ -1992,9 +1992,12 @@ version = "0.3.0"
 dependencies = [
  "bytes",
  "futures-util",
+ "getrandom 0.3.4",
+ "http-auth",
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-net",
+ "oxrtc-rtsp-tunnel",
  "percent-encoding",
  "retina",
  "tokio",
@@ -2030,8 +2033,10 @@ name = "oxrtc-rtsp-tunnel"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "getrandom 0.3.4",
  "sha1 0.10.7",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

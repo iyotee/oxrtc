@@ -64,17 +64,17 @@ pub struct StreamMux {
 }
 
 impl StreamMux {
-    /// Whether [`StreamMux::new`] takes this track: what [`crate::supported`]
-    /// takes, and G.711 (8 kHz mono, under the stream types `0x90` and `0x91`).
-    pub fn supports(track: &TrackInfo) -> bool {
-        Es::of_stream(track).is_ok()
+    /// Whether [`StreamMux::new`] takes this track under `options`: what [`crate::supported`]
+    /// takes, and G.711 (8 kHz mono) when [`MuxOptions::g711`] is set.
+    pub fn supports(track: &TrackInfo, options: &MuxOptions) -> bool {
+        Es::of_stream(track, options.g711).is_ok()
     }
 
     /// A writer for `tracks`, each [`StreamMux::supports`]ed, with `options`.
     /// A track the container cannot carry is refused with the reason.
     pub fn new(tracks: &[TrackInfo], options: MuxOptions) -> Result<Self, TsError> {
         options.check()?;
-        let layout = Layout::build(tracks, Es::of_stream)?;
+        let layout = Layout::build(tracks, |track| Es::of_stream(track, options.g711))?;
         let pcr_pid = layout.pcr_pid();
         Ok(Self {
             pat_section: psi::pat(PMT_PID),

@@ -174,6 +174,20 @@ the browser can do, never its `User-Agent`, and moves on when one fails.
 query. `/links.html?src=garden` lists every address of a stream with a copy
 button.
 
+## Across a slate (`always_available:`)
+
+Measured on the real path (`apps/oxrtc/tests/always.rs`): go2rtc 1.9.15 serves a camera that FFmpeg publishes
+(H.264 720p at 25 fps with A-law sound), oxrtc reads it with `quiet_ms: 2000`, and one FFmpeg reads oxrtc over
+RTSP with `-xerror` while the camera is taken away twice for 8 s. The reader never reconnects and decodes every
+picture; it is shown the camera, then the slate (1280x720, 10 pictures a second, with silent A-law beside it),
+then the camera again at the first keyframe, twice. Presentation times only rise in the pictures and in the
+sound, and the longest step is the 1.6 s of silence the source is given before it is called away (`quiet_ms`).
+A viewer that arrives in the middle of an outage gets a picture at once: `GET /api/frame.mp4` answered 200 in
+4 ms (the same request on a stream with no slate was not timed here). With the section absent the same run
+freezes as before: no picture reaches the reader. `stream.mp4` is one file with one init segment: at the slate the stream's parameter sets are
+the slate's, so the file ends there with "the stream's tracks changed" (measured, F24P4 owns the fix); RTSP,
+whose parameter sets travel in band, goes on.
+
 ## Not served yet
 
 go2rtc's MPEG-TS, AAC, FLV and Y4M over HTTP, RTMP, two-way audio, HomeKit and
