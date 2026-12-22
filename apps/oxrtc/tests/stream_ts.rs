@@ -111,8 +111,8 @@ async fn ffmpeg_reads_stream_ts_in_silence_and_a_reader_that_joins_late_syncs_on
     assert_eq!(probed["format"]["format_name"], "mpegts", "{probed}");
     assert_eq!(codec_names(&probed), ["aac", "h264"], "{probed}");
 
-    // FFmpeg decodes five seconds of it, and warns of nothing.
     let began = Instant::now();
+    // FFmpeg decodes five seconds of it, and warns of nothing.
     let (ok, said) = decode(&tools, &url(api, "/api/stream.ts?src=sound&duration=5"), 30).await;
     assert!(ok && said.is_empty(), "FFmpeg reads it in silence: ok {ok}, said {said:?}");
     assert!(began.elapsed() < Duration::from_secs(14), "ended on its duration: {:?}", began.elapsed());
@@ -198,5 +198,71 @@ async fn ffmpeg_reads_stream_ts_in_silence_and_a_reader_that_joins_late_syncs_on
     assert_eq!(codec_names(&probed), ["h264"], "{probed}");
     camera.stop().await;
     remove_dir(&dir).await;
+    assert!(app.shutdown().await);
+}
+
+#[tokio::test]
+async fn an_h265_camera_is_written_as_it_is_and_as_h264_when_the_reader_asks_for_h264() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let camera = FakeCamera::start(&tools).await;
+    let text = format!(
+        "api:\n  listen: \"{ANY}\"\n  username: \"{USER}\"\n  password: \"{PASS}\"\n\
+         rtsp:\n  listen: \"{ANY}\"\nwebrtc:\n  listen: \"{ANY}\"\n  candidates: []\n\
+         ffmpeg:\n  bin: \"{}\"\n  h265_to_h264: true\n\
+         streams:\n  hevc: \"{}\"\n",
+        tools.ffmpeg.display(),
+        camera.url("h265"),
+    );
+    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    let api = app.addresses().api;
+    // The camera's own H.265 by default (as stream.mp4: no transcode a reader did not ask for).
+    let probed = probe_streams(&tools, &url(api, "/api/stream.ts?src=hevc")).await;
+    assert_eq!(codec_names(&probed), ["hevc"], "{probed}");
+    // `video=h264`: the stream's H.264 derived from it, read by FFmpeg in silence.
+    let derived = url(api, "/api/stream.ts?src=hevc&video=h264");
+    let probed = probe_streams(&tools, &derived).await;
+    assert_eq!(codec_names(&probed), ["h264"], "{probed}");
+    let (ok, said) = decode(&tools, &derived, 3).await;
+    assert!(ok && said.is_empty(), "FFmpeg reads the derived H.264 in silence: ok {ok}, said {said:?}");
+    camera.stop().await;
+    assert!(app.shutdown().await);
+}
+
+/// Headless Edge plays the response through mpegts.js (Media Source
+/// Extensions): the picture starts, its time follows the wall clock, its
+/// frames are decoded and lit. Needs Edge, Playwright and mpegts.js installed
+/// outside the repository (`OXRTC_MPEGTS_FROM`, `npm install mpegts.js` in a
+/// scratch directory; `OXRTC_PLAYWRIGHT_FROM` names the openIVR frontend's
+/// `package.json` in a lane's clone): run by hand,
+/// `cargo test -p oxrtc --test stream_ts -- --ignored`. The server answers without a credential, which a page's fetch
+/// cannot carry.
+#[tokio::test]
+#[ignore = "needs headless Edge, Playwright and mpegts.js (OXRTC_MPEGTS_FROM)"]
+async fn edge_plays_stream_ts_through_mpegts_js() {
+    let Some(tools) = Tools::find() else { return skip("FFmpeg or go2rtc not found") };
+    let camera = FakeCamera::start_with_aac(&tools).await;
+    let text = format!(
+        "api:\n  listen: \"{ANY}\"\n  allow_unauthenticated: true\n\
+         rtsp:\n  listen: \"{ANY}\"\nwebrtc:\n  listen: \"{ANY}\"\n  candidates: []\n\
+         ffmpeg:\n  bin: \"{}\"\n\
+         streams:\n  sound: \"{}\"\n",
+        tools.ffmpeg.display(),
+        camera.url("with_sound"),
+    );
+    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    let api = app.addresses().api;
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/api/tests/browser/stream_ts.mjs");
+    let play = |address: String| {
+        let script = script.clone();
+        async move { Command::new("node").arg(&script).arg(address).arg("6").stdin(Stdio::null()).output().await.unwrap() }
+    };
+    let ours = play(format!("http://{api}/api/stream.ts?src=sound")).await;
+    let said = String::from_utf8_lossy(&ours.stdout).into_owned();
+    eprintln!("oxrtc: {said}");
+    assert!(ours.status.success(), "Edge did not play stream.ts: {said} {}", String::from_utf8_lossy(&ours.stderr));
+    // go2rtc 1.9.15's, for the record.
+    let theirs = play(format!("http://127.0.0.1:{}/api/stream.ts?src=with_sound", camera.api_port)).await;
+    eprintln!("go2rtc: {}", String::from_utf8_lossy(&theirs.stdout));
+    camera.stop().await;
     assert!(app.shutdown().await);
 }

@@ -1394,9 +1394,11 @@ oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), a go2rtc camer
 | `ffprobe` on the URL | not measured | `mpegts`, h264 and aac |
 | ffprobe on a cut that starts at a byte that is no packet's, 20 001 bytes before a keyframe | not measured (it writes its tables once, at the start, which a cut does not hold) | `mpegts`, h264 and aac, and 10 or more pictures decoded from the cut |
 | time to the first bytes of the body, a camera already read | 18 ms | 8 ms |
+| mpegts.js 1.8.2 in headless Edge (MSE, `crates/api/tests/browser/stream_ts.mjs`, 6 s, a 720p H.264 and AAC camera) | plays: first picture 0.75 s, time follows the wall clock, 143 frames decoded, 0 dropped, no error | plays: first picture 0.76 s, 151 frames decoded, 0 dropped, no error |
+| an H.265 camera, `ffprobe` on `stream.ts?video=h264` (oxrtc only: go2rtc has no transcode on demand for a plain reader) | not measured | `hevc` by default, `h264` for `video=h264` (the stream's transcode, D57), FFmpeg decodes 3 s in silence |
 
 go2rtc's muxer (`pkg/mpegts/muxer.go`) writes no program clock reference at all; oxrtc writes one on every picture.
-Not tried yet: ffplay, VLC, mpegts.js in a browser, a set-top box (TSOUT2's next step).
+Not tried yet: ffplay (needs a window), VLC, a set-top box (TSOUT2's next step).
 
 ## HLS and DASH (`stream.m3u8`, `stream.mpd`, M5 F6, D47)
 
