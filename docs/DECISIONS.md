@@ -10266,6 +10266,37 @@ The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not nar
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
 
+## D173 - `/api/ws?dst=` is a publisher's socket: the role is the query's, `ice_servers` are never used, and the trait is the engine's seam (F11 WHIPR2, 2026-12-22)
+
+go2rtc 1.9.15 (`internal/webrtc/webrtc.go` `asyncHandler`, measured on the binary) takes a socket's role from its query
+alone: `src` is a viewer's (`GetOrPatch`), else `dst` a publisher's (`streams.Get`: an existing stream only), whatever
+directions the offer's lines have. It builds the server-side peer connection from the offer message's `ice_servers`
+when it has any, answers without waiting for candidates, sends its own candidates as messages after the answer, and
+ends a producer with its peer connection, not its socket. Its failures are `{"type":"error","value":"webrtc/offer:
+<reason>"}` with the socket left open (measured: `stream not found`, `sdp: syntax error at pos 1: "a"`,
+`SetRemoteDescription called with no ice-ufrag`). MediaMTX 1.21.3 has no such socket: it publishes by WHIP only.
+
+oxrtc does the same and changes one thing, on purpose. 1. The role is the query's (`ws/publish.rs::target`), `src`
+read first and an empty `src` no `src`, `dst` an existing stream, `stream not found` otherwise: a socket never creates
+a stream by publishing (WHIPR1's `publish.create` is the WHIP route's key, not this one's). 2. The offer goes to a new
+`PublisherAnswerer` (`accept` / `trickle` / `close`, `crates/api/src/backend.rs`; `PublishVia::WebSocket` is what
+the listing calls `ws+udp`), so the API crate still knows nothing of WebRTC; a `src` socket's offer reaches only the
+viewer backend, which refuses one that only sends, and a `dst` socket finds no stream for `mse`, `mp4`, `hls` and
+`mjpeg`. 3. The answer, its candidates as messages, the client's candidates before and after the answer, the session
+outliving the socket and the socket's bounds are the viewer's own (D39), the code shared, so a fix to one reaches the
+other. 4. A caller's `ice_servers` are **parsed to a flag and never used** (a debug line says so): go2rtc opens the
+relay the caller names, which for an authenticated caller is a way to make the server send STUN and TURN traffic to any
+address. That is the one place oxrtc is deliberately not go2rtc: the server's own `webrtc.ice_servers` are the only
+ones, as for a viewer (D39). 5. The binary answers every offer `publishing over WebRTC is not supported by this server
+yet` (`NoPublishers`) until the ingest engine (WHIPE2) is merged; the authorisation of a `dst` socket is
+`authz::routes::socket_publish` (`Publish` by WebRTC), enforced when F20 enforces the table.
+
+**Why this is the same or better.** Every message and error go2rtc's page (`webrtc.html?dst=`) and Home Assistant's
+library read is served in the same words; the one difference (a caller's TURN server) closes a relay go2rtc leaves
+open; MediaMTX offers nothing on a socket. Not done here: the engine behind the trait and the proof with a real sender
+and a browser (WHIPE2), the `ws+udp` listing (WHIPR4), and merging with WHIPR1's `POST /api/webrtc?dst=` route, which
+shares the trait.
+
 ## D169 - The switch between the slate and the source is invisible in both directions (F24 A3, 2026-12-22)
 
 **Decision.** (1) A slate's frames are dated from the slate's origin (`origin + pts`, capped at now), not from the moment the generator was polled, so every
@@ -10470,3 +10501,43 @@ streams equals what `ffmpeg -c copy` writes and `ffprobe -show_packets` shows, r
 pieces (`tests/source_ffmpeg.rs`). What no reference does is told apart on streams made by hand (`source_tests.rs`):
 several pictures in a PES, a picture over two, a clock past the wrap, a lost packet. Not measured here: go2rtc's and
 MediaMTX's own behaviour on those streams (only their sources were read).
+
+## D177 - MediaMTX's `/v3` on the API's own listener, one implementation behind two spellings, a kind bound when a source of it exists (F21C3, 2026-12-22)
+
+A script, an exporter, a dashboard or a Home Assistant add-on written for MediaMTX's `apiAddress` talks to `/v3`.
+oxrtc already answers the same data at `GET /api/paths` (PA1, D148) and `/api/v1` (D99); the question is how a third
+spelling is added without a third implementation.
+
+What the references do, read in `internal/api/api.go` and measured on 1.21.3 (`scripts/v3_diff.py`): MediaMTX serves
+`/v3` on a listener of its own (`apiAddress`, 9997) with its internal users (`any` from loopback with no credential);
+a session or connection kind's routes exist only when its server runs; `*name` is a gin wildcard that keeps its
+leading slash and a name shorter than two bytes is `400 invalid name`; lists are `{itemCount, pageCount, items}` with
+`page` and `itemsPerPage` read by `strconv.ParseUint(s, 10, 31)` and no upper bound; an identifier is Go's
+`uuid.Parse`. go2rtc has no equivalent route.
+
+Decisions:
+
+1. *The API's listener, not a new one.* `/v3` is served beside `/api` with the same credential, cross-site guard,
+   deadline and rate rules (the loopback exemption of MediaMTX stays refused, D7). A listener of its own would need its
+   own limits, TLS and credential for no gain: the client changes a port either way. `api.v3` (default `true`) turns the
+   routes off.
+2. *One implementation, two mounts.* The path item and the page are the functions behind `GET /api/paths`
+   (`paths_routes::one`, `page`); `/v3` adds only the spelling (`{*name}`, `forward-dests`, `static-sources`). A test
+   holds the two answers equal.
+3. *`itemsPerPage` stays 1 to 1,000.* MediaMTX takes up to 2^31-1; a page of a million paths is a million items in one
+   answer. The refusal is MediaMTX's words with oxrtc's own bound (`items per page is over 1000`), listed in
+   COMPATIBILITY.
+4. *A kind is bound when a source of it exists.* The session and connection routes are not stubbed with empty lists:
+   `/v3/rtsp/sessions` is `404` while nothing registers RTSP sessions, as MediaMTX has no route for a server that does
+   not run. They wait for the observatory's record (F21O1) so that one table maps every kind, instead of one handler per
+   lane that drifts from the others.
+5. *`created` of a static source is the server's start* where the hub does not date a source (the schema requires a
+   string and `null` fails it); `readyTime` and its twins stay `null` where the schema allows it. Both are the same debt
+   (PC6's runtime snapshot), listed, not hidden.
+6. *Reads only.* Every handler asks `Action::Read` of F21C1's seam; the writes of MediaMTX's API (`config`, `kick`) are
+   other lanes' routes (F21C2, F21G4, PA2/PA4) and are not bound here.
+
+Proof (real path): `scripts/v3_diff.py` runs MediaMTX 1.21.3 and oxrtc side by side (FFmpeg publishing four cameras,
+an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON types of every answer, and the words of
+every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
+`api/openapi.yaml`.
