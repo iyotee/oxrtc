@@ -1391,6 +1391,14 @@ MediaMTX's words. The corpus of 226 files and MediaMTX's verdict on each
 (`scripts/paths_files.py`) is the contract. Nothing here reaches a stream: PF2
 builds the table from it.
 
+`paths_conf_json.rs`, `paths_store.rs` and `paths_config_routes.rs` (N-PATHS-REGEX PA2, D191) are the path configuration API.
+`paths_conf_json.rs` writes a path's configuration as MediaMTX's JSON (every key with its value in force, the durations as Go prints them with a day
+unit, the sizes as `bytefmt` does, secrets hidden) and reads a request body as Go's decoder reads it, then through the file's own value parser (`paths_value.rs`).
+`paths_store.rs` is `AddPath`, `PatchPath`, `ReplacePath`, `RemovePath` and `PatchPathDefaults` as functions of a `PathsSection`, the whole result checked by
+`paths_rules::check`, and the `PathsBackend` trait: `current()` and `update(next)` under one lock, the seam where `Hub::apply_paths` (PC4) applies the table
+and PF5 writes the file; `MemoryPaths` is the backend until then, and the binary's. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
+bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz target `paths_body`.
+
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
 `POST /api/reload`, SIGHUP on Unix and the file watcher (F22RL2, D150)

@@ -1756,6 +1756,26 @@ the documentation does not say, measured:
 | `inboundBytes` and the others reset when a source restarts | cumulative since the stream was made (the hub's counters) | |
 | `GET /v3/paths/get/<name>` | `GET /api/paths?name=<name>`; `/v3/...` itself is PA4's | |
 
+## Path configuration: `/api/paths/config` against MediaMTX's `/v3/config/paths` (N-PATHS-REGEX PA2, D191)
+
+Measured on MediaMTX 1.21.3 (`GET /v3/config/paths/get/<name>` and `/v3/config/pathdefaults/get` recorded into
+`crates/api/tests/data/paths_api/config_*.json`; `crates/api/tests/paths_config.rs` replays the sequence of calls).
+
+| MediaMTX | oxrtc | |
+|---|---|---|
+| `GET .../paths/list`, `get/<name>`: every key with its value in force, `name` first | the same keys and JSON types, held to the goldens; the keys of oxrtc's own (`sources`, `allowCaptureInHost`, `captureHosts`, `maxDynamic`) come with them | the legacy per-path credentials (`readUser` ...) are in neither |
+| a duration is `10s`, `1h0m0s`, `2d`, `1d12h0m0s`, `""` for zero; a size `50M`, `1.5G`, `0B` | the same, by the same rules (`bytefmt.ByteSize`, `time.Duration.String` with a day unit) | same |
+| `add`, `replace`, `patch`, `delete`, the defaults: status and words | the same (`path already exists`, `path not found`, `path configuration not found`, `json: unknown field "x"`, `json: cannot unmarshal ...`, `invalid path name '...'`) | same |
+| a value the file's rules refuse: the rule's words, sometimes quoting the value (`time: invalid duration "xx"`) | the rule's words from the file's parser, never quoting the value | differs, on purpose: a value can be a password |
+| a patch that fails stays in the running configuration; every later change fails with its error | a failed change changes nothing | **better** (measured: a `source` of `<redacted>` poisons MediaMTX until restart) |
+| passphrases, bearer tokens and credentials returned as they are | `<redacted>`; sent back as shown, kept | **better** |
+| any `Content-Type`, no switch, no bound beyond Go's | `application/json` (`415`), `api.allow_path_changes` (`403`), 64 KiB, 20 changes a minute per address (`429`), 1024 entries | stricter, on purpose |
+| the sizes `K` to `E` | the same (`P` and `E` added to the file's parser) | same |
+| a size past 2^63 wraps | refused | D141 |
+| the change reaches the running paths | **not yet**: the table is kept in memory (PC4 applies it) | missing until PC4 |
+| the file is never written | not yet written either (PF5 writes it when `allow_config_write` holds) | same until PF5 |
+| `/v3/config/paths/...`, `/v3/config/pathdefaults/...` | PA4 mounts the same handlers under `/v3` | PA4 |
+
 ## Web video codecs: VP8, VP9 and AV1 on go2rtc 1.9.15 and MediaMTX 1.21.3 (F30 WEB1, D116)
 
 What each reference does with the three codecs, measured on the binaries on 2026-12-14 (Windows, FFmpeg 8.0.1 as the

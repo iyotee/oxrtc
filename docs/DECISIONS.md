@@ -10801,3 +10801,34 @@ Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H
 message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
 that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
 Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D191 - The path configuration API: MediaMTX's CRUD, nothing kept from a failed change, secrets hidden, off unless the file allows it (N-PATHS-REGEX PA2, 2026-12-22)
+
+**What MediaMTX 1.21.3 does (measured on the binary).** `POST /v3/config/paths/add/<name>`, `PATCH .../patch/<name>`, `POST .../replace/<name>`,
+`DELETE .../delete/<name>` and `GET`/`PATCH /v3/config/pathdefaults/...` change the running configuration in memory (never the file),
+answer `{"status":"ok"}` or `{"status":"error","error":"..."}`, and ask for no `Content-Type`. A body is read by Go's decoder
+(`json: unknown field "x"`, `json: cannot unmarshal string into Go value of type bool`), then the load-time rules apply. Three things
+a user would not want: a patch that fails validation **stays** in the running configuration, so that every later change, of any path,
+answers the same error until the process restarts (a `source` of `<redacted>` sent in a patch did it); `GET` returns passphrases
+and bearer tokens as they are; durations and sizes are written in their own forms (`1h0m0s`, `2d`, `""` for zero; `1.5G`, `0B`).
+go2rtc has no path configuration: its `PUT /api/streams` changes one stream's sources and nothing else.
+
+**What oxrtc does.** `GET`, `POST`, `PATCH`, `PUT` and `DELETE /api/paths/config[?name=]` and `GET`/`PATCH /api/paths/defaults`
+(`crates/api/src/paths_{conf_json,store,config_routes}.rs`): MediaMTX's semantics (a second add is `400 path already exists`, a patch of a
+missing entry `404 path not found`, a replace creates, a second delete is 404, `all`, `all_others` and `~^.*$` are one entry), its words where the rule is the same
+(the unknown-field, the type and the name refusals; the file's own words for the value rules), its notation (the keys, the durations and sizes
+as it writes them, held to goldens recorded from the binary). Three choices that go further, each with its measurement:
+
+1. **A change that fails changes nothing.** The next table is built from a copy, checked with every rule of the file for every entry (a change of
+   `pathDefaults` can break an entry), and only then handed to the backend under one lock; two changes never start from the same table.
+2. **Secrets are not returned.** A passphrase, a bearer token and a credential read `<redacted>`; a source, a forward destination and a list
+   of sources read as the rest of the API shows them. A body that sends a hidden value back as shown keeps the old one (the object read, one key changed
+   and written back is the editor's whole cycle); the word with nothing behind it is refused.
+3. **Off unless the file allows it** (`api.allow_path_changes`, default `false`, as `allow_config_write` and `allow_reload`): a caller who changes a path
+   decides which hosts the server connects to. `Content-Type: application/json` is required (a cross-site form can send any bytes with the other types),
+   a body is 64 KiB at most, 20 changes a minute per address, 1024 entries.
+
+**Done and not.** The table behind the routes is the file's, kept in memory (`MemoryPaths`); the `PathsBackend` trait is the seam where
+`Hub::apply_paths` (PC4) applies a new table to the streams and PF5 writes the file. Until they land a change is validated, counted and read back
+but reaches no stream and is lost at the next start; the docs say so. The size units `P` and `E` that MediaMTX reads were added to the file's parser
+on the way (PF1 stopped at `T`).

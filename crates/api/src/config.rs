@@ -82,7 +82,8 @@ pub use paths::{
 pub use paths_keys::{
     Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
 };
-pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
+pub use paths_rules::check as check_paths;
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED, parse_value as parse_path_value};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};

@@ -40,6 +40,13 @@ pub struct Permissions {
     /// endpoint. Off because it makes the server send a request on a caller's
     /// word, even if only to the operator's own receivers.
     pub hooks_test: bool,
+    /// `api.allow_path_changes` (default `false`, N-PATHS-REGEX PA2): `POST`,
+    /// `PATCH`, `PUT` and `DELETE /api/paths/config` and `PATCH
+    /// /api/paths/defaults` (and MediaMTX's `/v3/config/paths` and
+    /// `/v3/config/pathdefaults` writes). Off because a caller who may change a
+    /// path decides which hosts the server connects to, as with `PUT
+    /// /api/streams`, and because a path can carry more than a source.
+    pub path_changes: bool,
 }
 
 impl Default for Permissions {
@@ -53,6 +60,7 @@ impl Default for Permissions {
             reload: false,
             allow_kick: true,
             hooks_test: false,
+            path_changes: false,
         }
     }
 }
@@ -88,7 +96,7 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 8] = [
+pub const PERMISSION_KEYS: [&str; 9] = [
     "allow_stream_changes",
     "allow_config_read",
     "allow_config_write",
@@ -97,6 +105,7 @@ pub const PERMISSION_KEYS: [&str; 8] = [
     "allow_reload",
     "allow_kick",
     "allow_hooks_test",
+    "allow_path_changes",
 ];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
@@ -110,6 +119,7 @@ pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path:
         "allow_reload" => &mut permissions.reload,
         "allow_kick" => &mut permissions.allow_kick,
         "allow_hooks_test" => &mut permissions.hooks_test,
+        "allow_path_changes" => &mut permissions.path_changes,
         _ => return Ok(false),
     };
     match value {

@@ -161,6 +161,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_exit", s(&allow.exit)),
         ("api.allow_reload", s(&allow.reload)),
         ("api.allow_hooks_test", s(&allow.hooks_test)),
+        ("api.allow_path_changes", s(&allow.path_changes)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
         ("api.rtsp_to_web", s(&api.rtsp_to_web.enabled)),

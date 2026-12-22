@@ -986,6 +986,70 @@ or a publisher that holds the path; so a camera nobody watches is `online: true,
 its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
 answer: nothing here carries a credential.
 
+## Path configuration in MediaMTX's notation
+
+`/api/paths/config` and `/api/paths/defaults` read and change the entries of the file's `paths:` and `pathDefaults:`
+with the semantics and the words of MediaMTX 1.21.3's `/v3/config/paths/*` and `/v3/config/pathdefaults/*` (N-PATHS-REGEX
+PA2), measured on the binary: the same keys (camelCase, the notation of the file), the same JSON types, the same status
+codes, the same error words where both servers have the rule. The same credential, cross-site guard and 10 s deadline
+as every route, `Cache-Control: no-store`.
+
+### `GET /api/paths/config`
+
+`{"itemCount", "pageCount", "items"}` (`?itemsPerPage=` 1 to 1,000 and `?page=` as `GET /api/paths`): the entries by name, every key with its value in force
+(the entry's, else `pathDefaults:`'s, else MediaMTX's default). `?name=N` answers that one entry by its literal name (`~^cam(\d+)$` as written), `404
+path configuration not found` for a name that is not an entry. MediaMTX: `GET /v3/config/paths/list` and `get/<name>`.
+
+### `POST /api/paths/config`
+
+`?name=N`: add an entry; the body holds the keys given, the rest comes from `pathDefaults:`; `400 path already exists`. MediaMTX: `POST /v3/config/paths/add/<name>`.
+
+### `PATCH /api/paths/config`
+
+`?name=N`: merge the keys given into the entry; `404 path not found`. MediaMTX: `PATCH /v3/config/paths/patch/<name>`.
+
+### `PUT /api/paths/config`
+
+`?name=N`: replace the entry with the keys given and the defaults for the rest; creates it when it is not there. MediaMTX: `POST /v3/config/paths/replace/<name>`.
+
+### `DELETE /api/paths/config`
+
+`?name=N`: remove the entry; a second delete is `404 path not found`. MediaMTX: `DELETE /v3/config/paths/delete/<name>`.
+
+### `GET /api/paths/defaults`
+
+`pathDefaults:` with MediaMTX's own for what the file leaves out. MediaMTX: `GET /v3/config/pathdefaults/get`.
+
+### `PATCH /api/paths/defaults`
+
+Merge the keys given into `pathDefaults:`; every entry is checked against the new defaults. MediaMTX: `PATCH /v3/config/pathdefaults/patch`.
+
+An answer to a change is `{"status":"ok"}` or `{"status":"error","error":"..."}`.
+
+- **Switch.** A change answers `403` unless the file sets `api.allow_path_changes: true` (default `false`); a read never needs it.
+  The body must be sent as `Content-Type: application/json` (`415` otherwise: MediaMTX does not ask, a cross-site form
+  could send the same bytes), is at most 64 KiB, and a caller makes at most 20 changes a minute (`429`).
+  `501` where the build holds no path table.
+- **Keys.** The body is a JSON object of keys of the table in [PATHS.md](PATHS.md). An unknown key is `400 json: unknown field "x"`
+  and a value of another JSON type is Go's words (`json: cannot unmarshal string into Go value of type bool`); the value is
+  then read by the file's own parser, which names the key and never quotes the value. `null` and `name` give nothing. The
+  durations are written as Go prints them with a day unit (`10s`, `1h0m0s`, `2d`, zero is the empty string) and the sizes as
+  MediaMTX does (`50M`, `1.5G`, `0B`).
+- **Names.** An entry is a name (`cam1`, `live/cam1`) or a pattern (`~^cam(\d+)$`); `all`, `all_others` and `~^.*$` are one
+  entry, listed as `all_others`. A bad name is `400 invalid path name 'a b': ...` in MediaMTX's words; at most 1024 entries.
+- **Checked as the file is.** The result of a change is checked with every rule of the file (`source` with
+  `sourceRedirect`, `sourceOnDemand` against a publisher, `recordPath`, ...), for every entry (a change of the defaults can
+  break an entry), and **a change that fails changes nothing**: MediaMTX 1.21.3 keeps a failed patch in its running
+  configuration and refuses every later change with the same error (measured), oxrtc answers the next one.
+- **Secrets.** A passphrase, a bearer token and a credential read `<redacted>`; a `source`, a forward destination and a
+  list of sources read as the rest of the API shows them (`***` for the user information and secret query values). MediaMTX
+  1.21.3 returns all of these as they are (measured), so this is a difference on purpose. A `PATCH` or `PUT` that sends a
+  value back as it was shown keeps the old secret, so an editor can read, change one key and write back the whole object;
+  the word `<redacted>` with no secret behind it is refused.
+- **What it changes today.** The table is the file's, kept in memory: a change is read back, validated and counted, and
+  is lost at the next start. **It is not yet applied to the streams** (the table meets the hub in PC4) **and is not
+  written to the file** (PF5), which the section's own pages say too.
+
 ## MediaMTX's control API under /v3
 
 `/v3` (F21C3, D177) is MediaMTX 1.21.3's control API, runtime side, on this API's listener: a script, an exporter, a

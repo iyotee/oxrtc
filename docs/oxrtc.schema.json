@@ -1521,6 +1521,11 @@
           "description": "`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too",
           "type": "boolean"
         },
+        "allow_path_changes": {
+          "default": false,
+          "description": "`POST`, `PATCH`, `PUT` and `DELETE /api/paths/config` and `PATCH /api/paths/defaults` answer (a path entry is read by `GET` whatever this says): a caller who changes a path decides which hosts the server connects to, so it is off; at most 20 changes a minute from one address (N-PATHS-REGEX PA2)",
+          "type": "boolean"
+        },
         "allow_paths": {
           "deprecated": true,
           "description": "Not served: use the api.allow_* switches: each route that changes the server is off until the file allows it"

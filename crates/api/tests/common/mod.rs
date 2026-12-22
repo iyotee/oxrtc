@@ -458,6 +458,13 @@ impl Reply {
 /// Every route of the API, with a method that reaches its handler.
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api"),
+    ("GET", "/api/paths/config"),
+    ("POST", "/api/paths/config?name=x"),
+    ("PATCH", "/api/paths/config?name=x"),
+    ("PUT", "/api/paths/config?name=x"),
+    ("DELETE", "/api/paths/config?name=x"),
+    ("GET", "/api/paths/defaults"),
+    ("PATCH", "/api/paths/defaults"),
     ("GET", "/api/schemes"),
     ("GET", "/api/openapi.yaml"),
     ("GET", "/api/schema.json"),

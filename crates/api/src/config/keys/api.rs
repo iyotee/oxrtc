@@ -283,6 +283,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"`POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23)"##,
     },
     Key {
+        path: "api.allow_path_changes",
+        kind: Kind::Bool,
+        default: Some(r##"false"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"`POST`, `PATCH`, `PUT` and `DELETE /api/paths/config` and `PATCH /api/paths/defaults` answer (a path entry is read by `GET` whatever this says): a caller who changes a path decides which hosts the server connects to, so it is off; at most 20 changes a minute from one address (N-PATHS-REGEX PA2)"##,
+    },
+    Key {
         path: "api.reported_version",
         kind: Kind::Enum(&["go2rtc", "oxrtc"]),
         default: Some(r##"go2rtc"##),

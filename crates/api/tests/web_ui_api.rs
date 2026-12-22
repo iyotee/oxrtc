@@ -53,6 +53,7 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
         allow_kick: true,
         reload: false,
         hooks_test: false,
+        path_changes: false,
     };
     let api =
         Api::build(|s| s.with_permissions(everything).with_commands(commands).with_logs(Arc::new(LogRing::default())));
