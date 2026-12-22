@@ -66,4 +66,22 @@ pub(super) const KEYS: &[Key] = &[
         with: &[],
         summary: r##"the explicit opt-in to a profiler with no credential, said in the log at every start"##,
     },
+    Key {
+        path: "profiling.sampler",
+        kind: Kind::Enum(&["spans", "native"]),
+        default: Some(r##"spans"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason)"##,
+    },
+    Key {
+        path: "profiling.hz",
+        kind: Kind::Int { min: 1, max: Some(1000), unit: Unit::Count },
+        default: Some(r##"99"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"the native sampler's rate in samples per second of CPU time (1 to 1,000); `spans` ignores it"##,
+    },
 ];

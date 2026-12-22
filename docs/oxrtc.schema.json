@@ -2225,6 +2225,13 @@
           "description": "whether the `/debug/pprof` routes and `GET /api/v1/profile` exist; off, they answer `404`",
           "type": "boolean"
         },
+        "hz": {
+          "default": 99,
+          "description": "the native sampler's rate in samples per second of CPU time (1 to 1,000); `spans` ignores it",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "listen": {
           "description": "empty: the routes are on the API's own listener under `/debug/pprof`",
           "type": [
@@ -2246,6 +2253,14 @@
             "string",
             "number",
             "boolean"
+          ]
+        },
+        "sampler": {
+          "default": "spans",
+          "description": "what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason)",
+          "enum": [
+            "spans",
+            "native"
           ]
         },
         "token": {
