@@ -1587,7 +1587,10 @@ the bytes of its frames; times wrap at 33 bits, as every reader expects.
 | `psi.rs`, `crc.rs` | the PAT and the PMT (an `Opus` registration and its extension descriptor for Opus), their CRC-32/MPEG-2 |
 | `continuity.rs` | `rewound`: a copy of packets whose continuity counters, each PID's moved back by its packets with a payload, end just before the original's begin, so that the copy then the original read as one run (HLS's first keyframe alone, D47: FFmpeg read the same counters twice as lost packets) |
 | `reader.rs` | tests and fuzz targets only: a reader of whole 188-byte packets, written apart from the writer (sync, counters, the tables with their CRC, each PES with its times, PCR and random access); the demuxer below is the one of sources |
-| `fuzzing.rs`, `fuzzing/demux.rs` | the harnesses of `mpegts_reader`, `mpegts_writer` and `mpegts_demux` |
+| `fuzzing.rs`, `fuzzing/demux.rs`, `fuzzing/source.rs` | the harnesses of `mpegts_reader`, `mpegts_writer`, `mpegts_demux` and `mpegts_source` |
+| `source.rs`, `source_types.rs` | `TsSource`: the demuxer with a reader per stream; `push`, `finish`, `give_up_probing`, `select`; `SourceEvent`, `SourceLimits` (probe 1000 ms and 5 MiB, 16 MiB a picture, 4096 units), `SourceCounters`; the tracks announced when every stream gave a frame or the probe ended, later streams added at the end |
+| `es_read.rs`, `h26x_au.rs`, `h264_au.rs`, `h265_au.rs`, `h264_slice.rs` | the reader trait and `unsupported_codec` (the one table of streams not read yet); H.264 and H.265 access units cut by the codec's own picture rules from PES in any cut, the parameter sets kept and put in band ahead of every keyframe; the slice header fields H.264 compares |
+| `aac_read.rs`, `audio_read.rs`, `clock.rs` | AAC in ADTS and in LATM (LOAS) cut across PES and dated by sample count; Opus behind its control header and G.711 on `0x90`/`0x91`; the 33-bit clock unwrapped against the last time of any stream, a jump closed up |
 | `demux.rs`, `demux/sync.rs`, `demux/tables.rs` | `Demuxer`: `push`, `finish`, `select`, `programs`, `counters`; the alignment (strides 188, 192, 204), the packet loop, the PAT and PMT |
 | `header.rs`, `section.rs`, `assemble.rs`, `sink.rs` | a packet's header and adaptation field; sections put back together from PSI packets with their CRC; a PES put back together from a PID's payloads (times with marker bits, declared and open length); the per-PID state (continuity, bytes held, counters, the PES waiting for the alignment to be confirmed) |
 | `program.rs`, `events.rs` | `ProgramInfo`, `StreamInfo`, `StreamKind` (stream types, registration and DVB descriptors); `DemuxEvent`, `PesPacket`, `Limits`, `Counters`, `Selection`, `Refusal` |
@@ -1663,6 +1666,16 @@ HEVC and Opus, the 192-byte layout, a 204-byte one, `-muxrate` padding,
 `pat_pmt_at_frames`, two programs, two encodes joined: every PES's bytes, size
 and times against ffprobe packet for packet), the fuzz target `mpegts_demux`
 and its proptest twin.
+
+`TsSource` (`source.rs`, TSDMX2, D168) is the demuxer's other half: each PES goes to the reader of its stream, and
+what comes out is the core's tracks and frames. The pictures of H.264 and H.265 are put together from the NAL
+units, not from the PES (a PES may hold two pictures, or half of one); the audio is cut from the bytes of
+successive PES as one stream; every time is on one axis (the 33-bit wrap and a jump closed up, the first time of the
+stream is 0, an audio frame after the first in a PES is dated by its sample count). It does no I/O and has no
+clock: the probe that waits for every stream is measured on the stream's own times, and `give_up_probing` is
+the caller's timer. `unsupported_codec` is the one table of what is not read yet (MPEG-1/2/4 video, MPEG audio, AC-3,
+E-AC-3, KLV, subtitles): F30 deletes a line and adds a reader. Proof: `source_tests.rs`, `source_audio_tests.rs`,
+`tests/source_ffmpeg.rs` (FFmpeg 8.0.1 streams against `ffmpeg -c copy` and `ffprobe`), the fuzz target `mpegts_source`.
 
 ## RTSP tunnels (`crates/rtsp-tunnel`)
 
