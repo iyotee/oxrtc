@@ -400,6 +400,7 @@ log:
 | `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
+| `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 | `api.rtsp_to_web` | true/false | `true` | | serves RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, [API.md](API.md#rtsptoweb-routes)) for the programs written against it (the client library of Home Assistant's `rtsp_to_webrtc`); `false` answers `404` there. go2rtc answers a slice of it always |
 | `api.rtsp_to_web_max` | number | `16` | 1 to 1024 | streams the RTSPtoWeb routes may make at once (they never count a stream of the operator's); one more is refused `429`; every one also counts against `api.max_streams` |
@@ -496,6 +497,11 @@ rtsp:
 | `webrtc.ice_servers[].credential` | string | none | | the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
+| `webrtc.max_publishers` | count | `16` | 1 and up | WHIP publishers at once, counted apart from the viewers' `max_sessions` so that a flood of publishers cannot take a viewer's place; one more offer is answered `503`, naming this key |
+| `webrtc.max_publishers_per_ip` | count | `8` | 1 and up | publishers one caller address holds at once |
+| `webrtc.publish_max_mbps` | count | `60` | 0 to 100000 | megabits a second one publisher may send, `0` for no limit; what is beyond it is dropped and counted, and a publisher that stays over it for 5 s is cut |
+| `webrtc.track_gather_timeout_ms` | milliseconds | `3000` | 1 to 600000 | how long a publisher's track list waits for its other lines once the first is ready; a camera's picture needs its first keyframe, so this is longer than MediaMTX's 2 s |
+| `webrtc.handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a publisher's session may take after its offer is answered (MediaMTX's `webrtcHandshakeTimeout`), then the publication is given back |
 | `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
 | `webrtc.pull_stun_timeout_ms` | milliseconds | `5000` | 1 to 600000 | how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless. MediaMTX's `whepSTUNGatherTimeout`; go2rtc has none. A source's `#stun_timeout=` (seconds) overrides it |
 | `webrtc.pull_handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff. MediaMTX's `whepHandshakeTimeout`. A source's `#handshake_timeout=` overrides it |
@@ -856,9 +862,10 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
-No source scheme of this build listens yet (`docs/ROADMAP.md`, F14 RAWNET2):
-the two keys are read, bounded and refused out of range, and the listening
-sources take their buffer and their slot from them.
+`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp));
+the other sockets of the family follow. The two keys are read, bounded and
+refused out of range, and the listening sources take their buffer and their
+slot from them.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
@@ -1010,10 +1017,13 @@ opens it.
 | `profiling.password` | string | none | any text | its password; needs `profiling.username` |
 | `profiling.max_seconds` | seconds | `60` | 1 to 60 | the longest capture: `seconds=N` above it is `400`, never a capture of that length (Go's `net/http/pprof`, so MediaMTX, holds a request for any number of seconds). A request without `seconds`, or with `0`, is 30 seconds (`go tool pprof`'s own default), cut to this limit |
 | `profiling.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a profiler with no credential, said in the log at every start. `profiling.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+| `profiling.sampler` | text | `spans` | `spans` or `native` | what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason). `native` (D170) puts code with no span in the profile, and on a build that cannot sample it is refused at the start with the reason and what to set instead (`--check` and a reload say the same); with the section off it asks nothing |
+| `profiling.hz` | number | `99` | 1 to 1000 | the native sampler's rate in samples per second of CPU time; `spans` ignores it |
 
 A change of the section waits for a restart. What the routes answer is in
-`docs/API.md` ("The profiler"), and how a profile is read is in
-`docs/ARCHITECTURE.md` ("Profiling").
+`docs/API.md` ("The profiler"), how a profile is read is in
+`docs/ARCHITECTURE.md` ("Profiling"), and what to build and run for each kind of
+profile, on each system, is in [PROFILING.md](PROFILING.md).
 
 ```yaml
 profiling:
@@ -1021,6 +1031,8 @@ profiling:
   listen: "127.0.0.1:9999"   # its own listener, loopback only
   token: ${PROFILER_TOKEN}
   max_seconds: 30
+  # sampler: native   # a build with --features profiling-sampler (Linux, macOS)
+  # hz: 99
 ```
 
 ## `paths:` - MediaMTX's path sections

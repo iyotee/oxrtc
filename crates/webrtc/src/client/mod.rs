@@ -22,19 +22,19 @@
 //! sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 //! picture's request (WP2).
 
-mod codecs;
+pub(crate) mod codecs;
 mod engine;
-mod frames;
+pub(crate) mod frames;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzz;
 mod io;
-mod keyframe;
+pub(crate) mod keyframe;
 mod limits;
 mod offer;
 mod params;
 mod session;
 mod stats;
-mod timing;
+pub(crate) mod timing;
 
 #[cfg(test)]
 mod test_support;

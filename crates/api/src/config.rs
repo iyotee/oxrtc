@@ -86,7 +86,9 @@ pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
-pub use profiling::{MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection};
+pub use profiling::{
+    DEFAULT_PROFILE_HZ, MAX_PROFILE_HZ, MAX_PROFILE_SECONDS, PROFILING_KEYS, ProfilingSection, SamplerKind,
+};
 pub use provenance::Provenance;
 pub use publish::PublishSection;
 pub use rtsp_client::{
@@ -244,6 +246,9 @@ pub struct ApiConfig {
     /// `api.web_ui` (oxrtc only, D50, default `true`): whether the web
     /// interface's pages are served (go2rtc serves its own always).
     pub web_ui: bool,
+    /// `api.v3` (oxrtc only, F21C3, default `true`): whether MediaMTX's control
+    /// API is served under `/v3` on the API's listener.
+    pub v3: bool,
     /// `api.head_timeout_seconds`, `idle_timeout_seconds`,
     /// `request_timeout_seconds` and `slow_request_timeout_seconds` (oxrtc
     /// only): the deadlines the API held as constants until 0.3.0.
@@ -312,6 +317,7 @@ impl Default for ApiConfig {
             permissions: Permissions::default(),
             reported_version: ReportedVersion::default(),
             web_ui: true,
+            v3: true,
             timeouts: ApiTimeouts::default(),
             tls: TlsSettings::default(),
             unix_listen: None,
@@ -471,6 +477,21 @@ pub struct WebRtcSection {
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
     pub pull_tracks_timeout_ms: Option<u64>,
+    /// `webrtc.max_publishers` (oxrtc only): publishers (WHIP) at once, counted
+    /// apart from the viewers; `None` is the server's default (16).
+    pub max_publishers: Option<usize>,
+    /// `webrtc.max_publishers_per_ip` (oxrtc only): publishers one address
+    /// holds at once; `None` is 8.
+    pub max_publishers_per_ip: Option<usize>,
+    /// `webrtc.publish_max_mbps` (oxrtc only): megabits a second one publisher
+    /// may send, 0 for no limit; `None` is 60.
+    pub publish_max_mbps: Option<u32>,
+    /// `webrtc.track_gather_timeout_ms` (oxrtc only): how long a publisher's
+    /// track list waits for its other lines; `None` is 3000.
+    pub track_gather_timeout_ms: Option<u64>,
+    /// `webrtc.handshake_timeout_ms` (oxrtc only): how long ICE and DTLS of a
+    /// publisher's session may take; `None` is 10000.
+    pub handshake_timeout_ms: Option<u64>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -515,6 +536,11 @@ impl Default for WebRtcSection {
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
             pull_tracks_timeout_ms: None,
+            max_publishers: None,
+            max_publishers_per_ip: None,
+            publish_max_mbps: None,
+            track_gather_timeout_ms: None,
+            handshake_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
@@ -584,6 +610,7 @@ impl fmt::Debug for ApiConfig {
             .field("permissions", &self.permissions)
             .field("reported_version", &self.reported_version)
             .field("web_ui", &self.web_ui)
+            .field("v3", &self.v3)
             .field("timeouts", &self.timeouts)
             .field("tls", &self.tls)
             .field("unix_listen", &self.unix_listen)

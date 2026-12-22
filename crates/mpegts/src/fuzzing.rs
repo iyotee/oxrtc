@@ -9,8 +9,10 @@ use oxrtc_core::frame::NalUnits;
 use oxrtc_core::{Codec, CodecParams, Frame, TrackInfo};
 
 mod demux;
+mod source;
 
 pub use demux::demux_bytes;
+pub use source::source_bytes;
 
 use crate::pes::TIME_MASK;
 use crate::reader::read;

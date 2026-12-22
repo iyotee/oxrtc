@@ -27,7 +27,7 @@ fn delivering(source: &SourceSnapshot) -> bool {
 }
 
 /// The scheme of a (redacted) source URL, lower-case.
-fn scheme(url: &str) -> String {
+pub(crate) fn scheme(url: &str) -> String {
     url.split_once(':').map_or(url, |(scheme, _)| scheme).to_ascii_lowercase()
 }
 

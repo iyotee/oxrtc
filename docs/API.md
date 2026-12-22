@@ -494,6 +494,16 @@ A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
 
+`GET /api/ws?dst=<stream>` is a **publisher's** socket (go2rtc's
+`/api/ws?dst=`, the browser as a camera): its `webrtc/offer` or `webrtc`
+message is an offer that sends, answered the same way and its candidates
+exchanged the same way, and the session lives on after the socket closes. The role
+comes from the query alone; `src` wins when both are given; `dst` names a
+stream that exists (`webrtc/offer: stream not found` otherwise). A caller's
+`ice_servers` are never used. A `dst` socket answers `mse`, `mp4`, `hls`
+and `mjpeg` as a socket that names no stream. Until the WebRTC ingest exists
+the offer is answered `webrtc/offer: publishing over WebRTC is not supported by this server yet`.
+
 ## RTSPtoWeb routes
 
 RTSPtoWeb's own API on this server's listener (HASSHM1, D125), for the programs
@@ -824,7 +834,7 @@ MediaMTX has.
 
 oxrtc only; the route exists when `profiling.enabled` is true (`404`
 otherwise) and is behind the API's own credential, not the profiler's. A span
-profile of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
+profile (or the native sampler's, `profiling.sampler`) of the next `seconds` (1 to `profiling.max_seconds`, 30 without; `400`
 above), for a person with `curl`. `format=pprof` (the default) is
 `profile.proto`, `format=folded` is collapsed stacks (`a;b;c N`, what
 `flamegraph.pl` and speedscope read) and `format=top` is a table of the paths by
@@ -856,12 +866,19 @@ The same, without the final slash.
 
 ### `GET /debug/pprof/profile`
 
-The span profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
+The CPU profile of `seconds` (default 30, `0` is 30 as in Go): `profile.proto`
 (uncompressed, `application/octet-stream`, which `go tool pprof` reads), whose
-samples are span paths (`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`)
-with `busy`/`nanoseconds` (own time) and `count`. The workspace forbids the
-`unsafe` a CPU sampler needs, so time is attributed to the spans the code opens
-at its hot paths, not to a stack the process happens to be in.
+samples are paths with `busy`/`nanoseconds` (own time) and `count`. By default
+(`profiling.sampler: spans`) the paths are span paths
+(`hub_publish;hub_fan_out;queue_push`, `api_request:/api/streams`): the
+workspace forbids the `unsafe` a CPU sampler needs, so time is attributed to the
+spans the code opens at its hot paths, not to a stack the process happens to be
+in. With `profiling.sampler: native` (D170; Linux and macOS, a build with
+`--features profiling-sampler`) the paths are call stacks sampled at
+`profiling.hz`, rooted at the thread's name (`thread:tokio-rt-worker;...`),
+so code with no span is in the profile. A server that cannot sample refuses
+that setting at its start, so no request is answered `501` in normal use. See
+[PROFILING.md](PROFILING.md).
 
 ### `GET /debug/pprof/heap`
 
@@ -944,6 +961,72 @@ or a publisher that holds the path; so a camera nobody watches is `online: true,
 `mjpegSession`). The server's own readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides
 its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
 answer: nothing here carries a credential.
+
+## MediaMTX's control API under /v3
+
+`/v3` (F21C3, D177) is MediaMTX 1.21.3's control API, runtime side, on this API's listener: a script, an exporter, a
+dashboard or an add-on written for MediaMTX's `apiAddress` reaches oxrtc by changing a port. The same credential,
+cross-site guard and 10 s deadline as every route here (a refusal carries `WWW-Authenticate: Basic`, as MediaMTX
+sends it); MediaMTX's camelCase JSON and error shape `{"status":"error","error":"..."}`, `Cache-Control: no-store`;
+only `GET` is bound. `api.v3: false` leaves every route out (`404`). A list is `{"itemCount", "pageCount", "items"}`
+with `?page=` (from 0) and `?itemsPerPage=` (default 100, **1 to 1,000**: MediaMTX takes up to 2^31-1), both read as
+Go's `strconv.ParseUint(s, 10, 31)` reads them, so a refusal is its words (`strconv.ParseUint: parsing "abc": invalid
+syntax`, `invalid items per page`), the quoted value cut at 64 characters. The item of a path is `GET /api/paths`'s,
+field for field (that section says which keys), because it is the same function.
+
+The session and connection kinds MediaMTX registers when its server runs (`/v3/rtsp/sessions`, `/v3/rtmp/conns`,
+`/v3/srt/conns`, `/v3/webrtc/sessions`, `/v3/hls/muxers` and their deprecated one-word aliases) are bound when a
+source of the kind exists here, and are `404` until then, as on MediaMTX; `docs/COMPATIBILITY.md` ("MediaMTX control API:
+route by route") says which and why. MediaMTX's own `api/openapi.yaml` describes these routes; oxrtc's `openapi.yaml`
+does not list them.
+
+### `GET /v3/info`
+
+`{"version", "started"}`: oxrtc's release and the RFC 3339 time the process started.
+
+### `GET /v3/paths/list`
+
+A page of every path by name, `GET /api/paths`'s items. `?name=` is ignored, as MediaMTX ignores it.
+
+### `GET /v3/paths/get/{*name}`
+
+One path; the name keeps its slashes (`/v3/paths/get/live/cam`) and takes `%2F`. `404 path not found` for a name no
+stream has, `400 invalid name` for an empty one.
+
+### `GET /v3/paths/get/`
+
+`400 invalid name`: MediaMTX's wildcard keeps its slash, and a name shorter than two bytes is refused.
+
+### `GET /v3/paths/forward-dests/list`
+
+`?path=` (required: `400 invalid path`, `404 path not found`) answers the forward destinations of the path as `{"itemCount":
+0, "pageCount": 0, "items": []}` until the forwarding lane (F25) registers its destinations.
+
+### `GET /v3/paths/forward-dests/get`
+
+`?path=&id=`: the identifier is read first, as Go's `uuid.Parse` reads it (`400 invalid UUID length: 3`, `400 invalid
+UUID format`, `400 invalid urn prefix: "urn:uuix:"`), then the path, then the destination (`404 forward destination not
+found`, the only answer until F25 registers any).
+
+### `GET /v3/paths/forward/list`
+
+The deprecated spelling of `forward-dests/list`.
+
+### `GET /v3/paths/forward/get`
+
+The deprecated spelling of `forward-dests/get`.
+
+### `GET /v3/paths/static-sources/get/{*name}`
+
+The source the file configures for the path, as `{"created", "state", "lastError", "type", "typeSpecific"}`: `state`
+`idle`, `running` or `error`; `type` MediaMTX's word (`rtspSource`, `rtmpSource`, ...; `<scheme>Source` for a source only
+oxrtc has); `typeSpecific` carries `inboundBytes`, the one counter the hub keeps (MediaMTX adds RTP packets, losses and
+jitter); `created` is when this server started until the hub dates a source. `404 path not found`, and `404 path has no
+static source` for a path only a publisher feeds.
+
+### `GET /v3/paths/static-sources/get/`
+
+`400 invalid name`.
 
 ## Hooks
 
