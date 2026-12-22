@@ -480,6 +480,15 @@ impl App {
         );
         // The sounds played on a speaker count in the same process cap (F12C1).
         let playback = Playback { player: Arc::new(factory.audio_player()), policy: InputPolicy::default() };
+        // `GET /api/ffmpeg*`: the probes, under the file's access policy (F16 FFAPI1, FFAPI2).
+        let probes = crate::ffmpeg_probes::Probes::new(
+            factory.clone(),
+            oxrtc_ffmpeg::hardware::HardwareProbe::new(&ffmpeg),
+            crate::ffmpeg_probes::Policy {
+                files: config.ffmpeg.allow_files.clone(),
+                devices: config.ffmpeg.allow_devices.unwrap_or(false),
+            },
+        );
         let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);
         if !set {
             return Err(StartError::Config("source factories set twice".into()));
@@ -495,6 +504,7 @@ impl App {
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
+            .with_ffmpeg(Arc::new(probes))
             .with_ws_origin(config.api.origin.clone())
             .with_frame_ancestors(config.api.frame_ancestors.clone())
             .with_base_path(&config.api.base_path)

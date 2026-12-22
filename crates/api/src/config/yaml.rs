@@ -456,6 +456,22 @@ impl Walker {
                         _ => return Err(invalid("ffmpeg.h265_to_h264", "true or false")),
                     }
                 }
+                "allow_files" => {
+                    ffmpeg.allow_files = string_list(value, &path)?
+                        .into_iter()
+                        .map(|root| {
+                            let root = PathBuf::from(root);
+                            if root.is_absolute() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
+                        })
+                        .collect::<Result<_, _>>()?;
+                }
+                "allow_devices" => {
+                    ffmpeg.allow_devices = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_devices", "true or false")),
+                    }
+                }
                 template => {
                     let text = scalar(value, &path)?.unwrap_or_default();
                     ffmpeg.templates.insert(template.to_owned(), text);

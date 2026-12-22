@@ -40,6 +40,7 @@ mod debug_query;
 mod debug_routes;
 mod dot;
 mod edge;
+mod ffmpeg_routes;
 mod fmp4;
 mod forwarded;
 mod hls;
@@ -88,8 +89,9 @@ pub mod fuzzing;
 
 pub use auth::Auth;
 pub use backend::{
-    AnswerError, Answered, HooksBackend, IceSummary, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError,
-    Snapshotter, WebRtcAnswerer,
+    AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, HooksBackend,
+    IceSummary, Listing, ProbeError, RawChunks, RawVideo, RawVideoError, ResourceError, SnapshotError, Snapshotter,
+    WebRtcAnswerer,
 };
 pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
@@ -141,6 +143,10 @@ pub struct ApiState {
     hooks: Option<Arc<dyn HooksBackend>>,
     /// The pace of `POST /api/hooks/test`.
     hooks_test: Arc<hooks::TestPace>,
+    /// What `GET /api/ffmpeg*` asks of the binary (F16 FFAPI1, FFAPI2).
+    ffmpeg: Option<Arc<dyn FfmpegProbes>>,
+    /// The bounds of those routes: one probe of each kind at a time.
+    ffmpeg_pace: Arc<ffmpeg_routes::Pace>,
     playback: Option<Arc<dyn AudioPlayback>>,
     /// Raw video for `GET /api/stream.y4m`.
     raw: Option<Arc<dyn RawVideo>>,
@@ -243,6 +249,8 @@ impl ApiState {
             snapshotter: None,
             hooks: None,
             hooks_test: Arc::new(hooks::TestPace::new()),
+            ffmpeg: None,
+            ffmpeg_pace: Arc::new(ffmpeg_routes::Pace::new()),
             playback: None,
             raw: None,
             y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
@@ -444,6 +452,13 @@ impl ApiState {
     /// Enables the `/api/hooks` routes over the hooks engine.
     pub fn with_hooks(mut self, hooks: Arc<dyn HooksBackend>) -> Self {
         self.hooks = Some(hooks);
+        self
+    }
+
+    /// Enables `GET /api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`
+    /// and `/api/ffmpeg/files` over the binary's FFmpeg probes.
+    pub fn with_ffmpeg(mut self, probes: Arc<dyn FfmpegProbes>) -> Self {
+        self.ffmpeg = Some(probes);
         self
     }
 

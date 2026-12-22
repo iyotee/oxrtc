@@ -559,6 +559,14 @@ pub struct FfmpegSection {
     /// decode it (D57); `None` is the default (on). go2rtc reads it as a
     /// template nothing names.
     pub h265_to_h264: Option<bool>,
+    /// `ffmpeg.allow_files` (oxrtc only, F16 FFIN3): the absolute directories
+    /// and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files`
+    /// lists; empty (the default) is no file input. File only.
+    pub allow_files: Vec<PathBuf>,
+    /// `ffmpeg.allow_devices` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// open the machine's cameras and microphones and
+    /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
+    pub allow_devices: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -619,6 +627,8 @@ impl fmt::Debug for FfmpegSection {
             .field("max_memory_mib", &self.max_memory_mib)
             .field("native_audio", &self.native_audio)
             .field("h265_to_h264", &self.h265_to_h264)
+            .field("allow_files", &self.allow_files)
+            .field("allow_devices", &self.allow_devices)
             .field("templates", &templates)
             .finish()
     }
