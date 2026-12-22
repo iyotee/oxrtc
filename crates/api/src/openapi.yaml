@@ -906,6 +906,26 @@ paths:
         "404": { description: "No such stream (or channel) of the shim's." }
         "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
         "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Remove a stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    delete:
+      tags: [RTSPtoWeb]
+      summary: Remove a stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
 
   /stream/{id}/reload:
     parameters:
@@ -987,6 +1007,26 @@ paths:
         "404": { description: "No such stream (or channel) of the shim's." }
         "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
         "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Refused for a stream of the shim's (a stream is its one channel - delete the stream)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    delete:
+      tags: [RTSPtoWeb]
+      summary: Refused for a stream of the shim's (a stream is its one channel - delete the stream)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
 
   /stream/{id}/channel/{channel}/reload:
     parameters:
@@ -1047,6 +1087,97 @@ paths:
         "500": { description: "{status: 0, payload: streams: <reason>}" }
         "501": { description: WebRTC is off. }
         "503": { description: No session slot left. }
+
+  /stream:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "The older RTSPtoWebRTC server's offer - form fields url (the camera's address) and sdp64 (base64 offer); the stream is the one that reads the address or an ephemeral rtspw_<hash> one"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { type: object, required: [url, sdp64], properties: { url: { type: string, maxLength: 2048 }, sdp64: { type: string, contentEncoding: base64 } } } }
+      responses:
+        "200": { description: "{sdp64: <base64 answer>}; the session's resource in Location", content: { application/json: {} } }
+        "400": { description: "{error: <reason>}: no url or sdp64, a bad address, a scheme not served." }
+        "403": { description: "{error: ...}: api.allow_stream_changes is off and no stream reads the address." }
+        "500": { description: "{error: streams: <reason>}" }
+        "501": { description: WebRTC is off. }
+        "503": { description: "{error: ...}: too many shim streams, or no session slot left." }
+
+  /stream/receiver/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: The older server's offer for a stream that exists - form field data (base64), the answer as base64 text
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { type: object, properties: { data: { type: string, contentEncoding: base64 } } } }
+      responses:
+        "200": { description: "The answer, base64 (text/plain)", content: { text/plain: {} } }
+        "400": { description: "{error: <reason>}" }
+        "404": { description: "{error: stream not found}" }
+        "501": { description: WebRTC is off. }
+        "503": { description: No session slot left. }
+
+  /stream/codec/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: The older server's codec list - a bare array of the tracks the stream has now
+      responses:
+        "200": { description: A JSON array., content: { application/json: {} } }
+        "404": { description: "{error: stream not found}" }
+
+  /streams/multi/control/add:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's batch add - {streams: {id: stream}}, at most 256, each made as /stream/{id}/add makes it"
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [streams], properties: { streams: { type: object } } } }
+      responses:
+        "200": { description: "{status: 1|0 (0 when any failed), payload: {id: {status, payload}}}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: not a non-empty streams object, or past 256." }
+        "403": { description: api.allow_stream_changes is off. }
+
+  /streams/multi/control/delete:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's batch delete - an array of ids, at most 256, each removed as /stream/{id}/delete does"
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: array, items: { type: string } } }
+      responses:
+        "200": { description: "{status: 1|0 (0 when any failed), payload: {id: {status, payload}}}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}" }
+        "403": { description: api.allow_stream_changes is off. }
+
+  /stream/{id}/channel/{channel}/hls/live/index.m3u8:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's HLS address - a 307 to /api/stream.m3u8?src=<stream>, this server's own HLS session"
+      responses:
+        "307": { description: "Location: /api/stream.m3u8?src=<stream>" }
+        "404": { description: "{status: 0, payload: stream not found}" }
+
+  /stream/{id}/channel/{channel}/hlsll/live/index.m3u8:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: RTSPtoWeb's Low-Latency HLS address - the same 307 as hls (one session kind serves both)
+      responses:
+        "307": { description: "Location: /api/stream.m3u8?src=<stream>" }
+        "404": { description: "{status: 0, payload: stream not found}" }
 
   /api/frame.jpeg:
     get:

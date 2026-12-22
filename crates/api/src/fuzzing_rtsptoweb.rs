@@ -42,6 +42,7 @@ pub fn rtsptoweb_request(data: &[u8]) -> Result<(), String> {
             }
         }
     }
+    older_server(body)?;
     if let Ok(offer) = forms::offer(body) {
         let again =
             format!("data={}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, offer.as_bytes()));
@@ -49,6 +50,56 @@ pub fn rtsptoweb_request(data: &[u8]) -> Result<(), String> {
             Ok(back) if back == offer => {}
             other => return Err(format!("an offer that does not read back: {other:?}")),
         }
+    }
+    Ok(())
+}
+
+/// What the older server's form and the batch bodies promise (HASSHM2): the
+/// form's address is bounded and has no control character, its offer reads
+/// back, the name made from an address is `rtspw_` and 16 hex digits and is a
+/// stream name, the same for the same address; a batch is bounded and its
+/// ids are strings.
+fn older_server(body: &[u8]) -> Result<(), String> {
+    if let Ok((url, offer)) = forms::stream_form(body) {
+        if url.is_empty() || url.len() > forms::MAX_FORM_URL_LEN || url.chars().any(char::is_control) {
+            return Err(format!("a form address of {} bytes taken", url.len()));
+        }
+        let name = forms::ephemeral_name(&url);
+        let digits = name.strip_prefix(forms::EPHEMERAL_PREFIX).unwrap_or_default();
+        if digits.len() != 16 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("a name made from an address that is not rtspw_ and 16 hex digits: {name}"));
+        }
+        if oxrtc_core::hub::validate_name(&name).is_err()
+            || !forms::valid_id(&name)
+            || name != forms::ephemeral_name(&url)
+        {
+            return Err(format!("a name made from an address that is not stable and valid: {name}"));
+        }
+        let again = format!(
+            "url=x&sdp64={}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, offer.as_bytes())
+        );
+        match forms::stream_form(again.as_bytes()) {
+            Ok((_, back)) if back == offer => {}
+            other => return Err(format!("an sdp64 that does not read back: {other:?}")),
+        }
+    }
+    if let Ok(items) = forms::batch_add(body) {
+        if items.is_empty() || items.len() > forms::MAX_BATCH {
+            return Err(format!("a batch of {} streams taken", items.len()));
+        }
+        for (_, read) in items {
+            if let Ok(definition) = read
+                && (definition.url.is_empty() || definition.url.len() > oxrtc_core::spec::MAX_SPEC_LEN)
+            {
+                return Err("a batch source past its bound taken".into());
+            }
+        }
+    }
+    if let Ok(ids) = forms::batch_delete(body)
+        && (ids.is_empty() || ids.len() > forms::MAX_BATCH)
+    {
+        return Err(format!("a batch delete of {} ids taken", ids.len()));
     }
     Ok(())
 }
