@@ -10266,6 +10266,65 @@ The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not nar
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
 
+## D170 - A native sampling profiler behind a cargo feature, `unsafe` kept in a dependency, Windows by ETW (F21D3, 2026-12-22)
+
+F21 D3: `profiling.sampler: native`, over D108's span profiler and D152's routes.
+
+What the references do (read; D108 and D152 measured them). MediaMTX 1.21.3 profiles with Go's runtime
+profiler, which samples every goroutine's stack on every platform and is always in the binary
+(`pprof: yes` only opens the routes). go2rtc 1.9.15 has no profiler (`/api/stack` is a goroutine dump).
+A Rust server has no such runtime: reading another thread's stack takes a signal handler or a suspended
+thread, which is `unsafe`, and the workspace is `unsafe_code = forbid`. Spans (D108) are safe and say
+which part of the server is busy, and cannot see code that has no site, a library, or the runtime.
+
+Decided:
+
+1. **The sampler is `pprof` 0.15 (Apache-2.0), a Cargo feature that is off in every default and release
+   build** (`oxrtc-diag/sampler`, the binary's `profiling-sampler`). The `unsafe` is in the dependency
+   (a `SIGPROF` handler on an interval timer of CPU time); the workspace's own code stays `forbid(unsafe_code)`
+   and knows the crate through one module (`native_backend.rs`) behind `native.rs`'s trait. It is a
+   `[target.'cfg(unix)'.dependencies]` optional dependency: Windows never builds it. Why optional: a signal
+   handler is a risk in a media server (a handler that unwinds through a library that holds a lock can
+   deadlock; the crate documents it, and the build blocklists `libc`, `libgcc`, `pthread` and `vdso` on the
+   architectures that take a blocklist), so a user who never profiles carries none of it, and
+   `apps/oxrtc/tests/sampler_binary.rs` proves it on the built file. MediaMTX's profiler is always there and
+   always safe because Go's runtime owns the signal; oxrtc cannot say the same, so it is a choice made at build time.
+2. **Only the capture asks for it.** The sampler runs for the 60 seconds at most that D152's `seconds` allows, on
+   the same one capture slot as the span capture (a second request is `429`), behind the profiler's own
+   credential. `profiling.hz` is 1 to 1,000 (99 by default, not a multiple of 100). The thread that owns the
+   profiler is its own, so the guard is never held across an `.await`, sampling stops before the names of the
+   functions are looked up, and the lookup is not counted.
+3. **`native` where it cannot run is refused at the start, with the reason** (`oxrtc --check`, a reload and a
+   start all say it): "this build has no native sampler: build with `--features profiling-sampler`" and, on
+   Windows, "does not exist on Windows". The alternative, a profiler that answers `501` to every request, is
+   a configuration the operator did not mean. An off section asks nothing.
+4. **The profile is the same encoder.** A sampled stack becomes a path in the span profiler's own table
+   (root: `thread:<name>`, then the functions, outermost first, no more than 128), recorded on every prefix so
+   that `rows()` gives each path its own time; `pprof::encode`, the collapsed stacks and the plain table serve
+   both. The sampler's own frames (`backtrace::...::trace`, `pprof::backtrace`) sit at the leaf of every stack and
+   are dropped, found on the first real run (`go tool pprof -traces` showed them as 100 % of the flat time).
+   A native table keeps 16,384 paths (the span table 4,096), and a function name is leaked once, at most 32,768
+   of 200 bytes (about 6 MiB in the worst case).
+5. **Windows uses the system's profiler, and the repository makes that easy.** `[profile.profiling]` (release,
+   `debug = 1`, `strip = "none"`) is what ETW's WPA, `perf` and Instruments read to name functions and lines;
+   `docs/PROFILING.md` gives `wpr -start CPU` and `xperf -on PROC_THREAD+LOADER+PROFILE -stackwalk Profile`
+   (the tools' own help, not run here: both need an elevated prompt), `perf record` and `sample`. The CI job
+   `profiling-sampler` builds the profile on Linux and keeps the binary as an artifact.
+
+Measured (Debian 13 under WSL2 on the owner's PC, 16 processors, release build of the test, four busy threads
+for 3 seconds, A B B A twice; the machine was shared, the plain runs themselves differ by 20 %):
+no capture 412,330 rounds, 99 Hz 95.75 % of that, 1,000 Hz 88.48 % of that
+(`crates/diag/tests/sampler_cost.rs`, `#[ignore]`d: it prints). 99 Hz is inside the noise of this machine; PRF1 (F21D5)
+measures the server with 50 viewers. `go tool pprof` 1.27 read a native profile of a busy function with no span:
+`-top` and `-traces` name `pprof_native::busy_loop_with_no_span` under `thread:native-busy-0`. The dependency adds
+26 crates to `Cargo.lock` (addr2line, backtrace, gimli, nix, object, symbolic-demangle, spin and their own dependencies:
+all MIT or Apache-2.0 or both; `cargo deny check` is clean: advisories, bans, licenses and sources, the duplicate-version
+warnings are `bitflags` 1 through `nix` and the others the workspace already has).
+
+Not done here: the sampler on macOS is built by the same crate and proven by nothing but its documentation (no Mac on
+this PC; the CI has no macOS job); `go tool pprof` against a release server next to MediaMTX under the same load
+(PRF1); the size of the release binary with and without the feature, and the built-file test on Linux: the full `oxrtc` does not build in the Debian under WSL (`opusic-sys` needs a C toolchain the distribution lacks), so both wait for the CI job `profiling-sampler`.
+
 ## D179 - A WHIP publisher is answered on the shared socket, receives in oxrtc's own codec order, and takes its stream when its offer is answered (F11 WHIPE2, 2026-12-22)
 
 `WebRtcServer::accept_publisher` (`crates/webrtc/src/ingest/`) answers a publisher's offer and feeds what it sends to the
@@ -10531,6 +10590,43 @@ came 84-95 ms after the connection (by their policies, not re-run against this c
 path with FFmpeg decoding every picture with `-xerror` and no error line; a camera that never answers is asked again at
 the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
 frame code and `duplicates` (see the ROADMAP's WP2a).
+
+## D181 - The FFmpeg routes: go2rtc's two, a gate on the devices, a bounded probe and two of oxrtc's own (F16 FFAPI1, FFAPI2, 2026-12-22)
+
+**Measured on go2rtc 1.9.15 on the development PC (2 cameras, 5 microphones, one NVIDIA GPU) and read in its
+source (`internal/ffmpeg/device/devices.go`, `hardware.go`, `internal/api/api.go` `ResponseSources`):**
+`GET /api/ffmpeg/devices` answered `200 application/json` in 5.7 s with 7 sources, each `{"name","url"}` (no `info`),
+the first call only (the list is kept for the process's life); `GET /api/ffmpeg/hardware` answered 5 rows `{"name":"OK"|
+"ERROR","url":"ffmpeg:...#video=h264#hardware=cuda"}` in 43 s, **and 28.9 s again on the second call**, because it runs
+every probe on every call, with no limit on callers and no deadline; `GET /api/ffmpeg/files` is `404 page not found`
+and `GET /api/ffmpeg` is `405` (it is the `POST` that plays something). An empty list is `404 no sources`. Both
+routes answer to any credential, with no key. MediaMTX has no such route (its API lists paths, sessions and
+recordings).
+
+**What oxrtc does.**
+1. `GET /api/ffmpeg/devices` and `GET /api/ffmpeg/hardware` answer in go2rtc's `{"sources":[...]}` shape and its
+   `404 no sources`, field by field decoded-equal (an empty `name`, `info` or `url` is left out as Go's `omitempty`
+   does). `info` is oxrtc's: the encoder tried and its time, or FFmpeg's first error line.
+2. The devices list is off until the file says `ffmpeg.allow_devices: true` (`403 disabled by configuration: set
+   ffmpeg.allow_devices: true in the file`): a list of a machine's cameras and microphones is hardware disclosure, and
+   go2rtc gives it to any credential holder. Files and devices keys are file-only, like all of `ffmpeg:`.
+3. A probe is bounded where go2rtc's is not: **one probe of each kind at a time** (a second caller gets `503` with
+   `Retry-After`), a deadline per kind (`504`; the hardware's is 55 s, under the 60 s of `api.slow_request_timeout_
+   seconds`, because go2rtc's own took 43 s and 28.9 s here on a loaded machine: the 30 s a first draft of the plan
+   gave would have cut a probe that works), and the hardware answer is **kept 5 minutes** (FFHW1) with `?refresh=1`
+   honoured once every 10 s (a faster one reads the last answer), where go2rtc probes again on every call.
+4. Two routes go2rtc does not have, for the web interface (FFAPI3): `GET /api/ffmpeg/files` (the media files under
+   `ffmpeg.allow_files`, three directories down, 1000 files, a 2 s walk, links followed only inside the root, no
+   content read, in the same shape so the page's table code is shared) and `GET /api/ffmpeg` (what this FFmpeg is: its
+   release, libavformat, the encoders and filters that matter, what the file allows, the process cap).
+5. `ffmpeg.allow_files` and `ffmpeg.allow_devices` are FFIN3's keys, written first by this lane because two routes need
+   their gate; their enforcement on the sources (canonical paths, Landlock) stays FFIN3's.
+
+**Why this is the same or better.** The shape is go2rtc's, so a go2rtc client works; the cost of a caller is bounded
+(go2rtc's hardware route can be asked for in a loop to start FFmpeg encodes for ever); and a credential no longer
+discloses the machine's hardware by default. **Not done:** the device enumeration itself (FFIN6, FFIN7: with the key on,
+the list is empty and the route answers `404 no sources`), `screen`, `listen` and `hardware` of `GET /api/ffmpeg` are
+constants (`false`, `false`, `off`) until FFIN3 and FFHW3 give them keys.
 
 ## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
 

@@ -12,6 +12,12 @@ publish = false
 name = "oxrtc"
 path = "src/main.rs"
 
+[features]
+# `profiling.sampler: native` (F21D3): a signal-based CPU sampler for Linux and
+# macOS, through the `pprof` crate, so that code with no span is seen too.
+# Never in a default or release build: see docs/PROFILING.md.
+profiling-sampler = ["oxrtc-diag/sampler"]
+
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-diag.workspace = true
@@ -61,6 +67,8 @@ sysinfo = { version = "0.30.13", default-features = false }
 windows-service = "0.8"
 
 [dev-dependencies]
+# Looks for the native sampler's marker in the built binary (sampler_binary.rs); already in the graph (http-client).
+memchr = "2"
 # The watcher's decision under any sequence of stamps and times (watch_tests.rs).
 proptest.workspace = true
 # A certificate and a TLS client for the HTTPS and RTSPS tests (D62).

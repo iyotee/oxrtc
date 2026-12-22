@@ -95,6 +95,14 @@ class Oxrtc(Go2rtc):
         self.password = secrets.token_urlsafe(18)
 
     @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        return None  # both protocols and every mode: what the binary lacks is asked of it (`lacks`: hass-source)
+
+    @classmethod
+    def hass_source(cls, url: str, mode: str) -> str:
+        return f"{url}#mode={mode}"
+
+    @classmethod
     def lacks(cls, feature: str) -> str | None:
         """Asked of the binary itself (oxrtc_probe.py): F10's parts land one at a time."""
         return oxrtc_probe.missing(cls).get(feature) if cls.available() else None

@@ -130,6 +130,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pull_datagrams"
+path = "fuzz_targets/pull_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mic_rtp"
 path = "fuzz_targets/mic_rtp.rs"
 test = false

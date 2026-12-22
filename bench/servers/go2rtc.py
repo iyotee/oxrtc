@@ -88,7 +88,7 @@ class Go2rtc(Server):
     binary_name = "go2rtc"
     tested = True
     provenance = "go2rtc README (1.9.x) and openIVR's go2rtc_manager.py; run on this machine"
-    layouts = frozenset({"plain", "openivr", "real"})
+    layouts = frozenset({"plain", "openivr", "real", "hass"})
     #: RTMP in and out (`rtmp.listen`, off by default) and `/api/stream.flv`.
     without = {
         "record": "go2rtc has no recorder (F19B1): its row is the FFmpeg-copy contender's (servers/ffmpeg_seg.py)",
@@ -112,10 +112,19 @@ class Go2rtc(Server):
             return f"webrtc:ws://{host}:{port}/api/ws?src={stream}"
         return f"webrtc:http://{host}:{port}/api/webrtc?src={stream}"
 
+    @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        if mode != "webrtc":
+            return "unsupported by the reference: no such mode in go2rtc 1.9.15 (a hass:// source is WebRTC only)"
+        if protocol != "legacy":
+            return ("unsupported by the reference: go2rtc 1.9.15's hass:// speaks only camera/web_rtc_offer, a command "
+                    "no Home Assistant since 2024.11 has (D126: measured against 2026.11.3, it fails)")
+        return None
+
     @staticmethod
     def source_line(url: str) -> str:
-        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` one is written as it is."""
-        return url if url.startswith("webrtc:") else f"{url}#timeout=15"
+        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one is written as is."""
+        return url if url.startswith(("webrtc:", "hass:")) else f"{url}#timeout=15"
 
     def flv_url(self, stream: str) -> str | None:
         return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"

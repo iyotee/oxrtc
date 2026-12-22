@@ -98,6 +98,10 @@ class Mediamtx(Server):
         return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
 
     @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        return "unsupported by the reference: MediaMTX 1.21.3 has no Home Assistant source (D126: no hass, supervisor or ingress in its tree)"
+
+    @classmethod
     def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
         if dialect == "ws":
             return ("unsupported by the reference: MediaMTX 1.21.3 has no WebSocket dialect (its WebRTC source is WHEP only; "

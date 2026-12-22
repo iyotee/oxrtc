@@ -34,6 +34,7 @@ tags:
   - name: Control v1
   - name: Paths
   - name: Hooks
+  - name: FFmpeg
 
 components:
   securitySchemes:
@@ -1398,3 +1399,72 @@ paths:
         "403": { $ref: "#/components/responses/forbidden" }
         "404": { description: No such endpoint. }
         "501": { description: The file has no hooks section. }
+
+  /api/ffmpeg/devices:
+    get:
+      tags: [FFmpeg]
+      summary: The cameras and microphones of this machine, in go2rtc's shape (ffmpeg.allow_devices)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { sources: { type: array, items: { type: object, properties: { name: { type: string }, info: { type: string }, url: { type: string } } } } } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: Nothing found (the text is `no sources`). }
+        "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
+        "504": { description: The probe took too long. }
+
+  /api/ffmpeg/hardware:
+    get:
+      tags: [FFmpeg]
+      summary: The hardware encoders and whether each works, probed once and kept (go2rtc's shape)
+      parameters:
+        - { name: refresh, in: query, description: "1 asks the probe again, at most once every 10 seconds.", schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { sources: { type: array, items: { type: object, properties: { name: { type: string }, info: { type: string }, url: { type: string } } } } } }
+        "404": { description: Nothing found (the text is `no sources`). }
+        "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
+        "504": { description: The probe took too long. }
+
+  /api/ffmpeg/files:
+    get:
+      tags: [FFmpeg]
+      summary: The media files under ffmpeg.allow_files, in the same shape (oxrtc only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { sources: { type: array, items: { type: object, properties: { name: { type: string }, info: { type: string }, url: { type: string } } } } } }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: Nothing found (the text is `no sources`). }
+        "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
+        "504": { description: The probe took too long. }
+
+  /api/ffmpeg:
+    get:
+      tags: [FFmpeg]
+      summary: What this server's FFmpeg is and what the file lets it touch (oxrtc only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: [string, "null"] }
+                  libavformat: { type: [string, "null"] }
+                  encoders: { type: array, items: { type: string } }
+                  filters: { type: object, properties: { drawtext: { type: boolean }, flite: { type: boolean }, lavfi: { type: boolean } } }
+                  indevs: { type: array, items: { type: string } }
+                  allow: { type: object, properties: { files: { type: integer }, devices: { type: boolean }, screen: { type: boolean }, listen: { type: boolean } } }
+                  processes: { type: object, properties: { running: { type: integer }, max: { type: integer } } }
+                  hardware: { type: string }
+        "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
+        "504": { description: The probe took too long. }

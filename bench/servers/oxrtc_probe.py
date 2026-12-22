@@ -10,6 +10,7 @@ binary is started and tried as the scenarios will use it:
   is published through; PW4);
 - `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
   does, a pulled scenario has no oxrtc run and the session says why;
+- `hass-source`: `/api/schemes` lists `hass`, the source scheme of a Home Assistant camera (N-HASS; hass_keys.py);
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -68,11 +69,16 @@ def describes_whip(description: bytes) -> bool:
 
 def lists_webrtc_source(schemes: bytes) -> bool:
     """Whether `GET /api/schemes` (a JSON list of the schemes a source may have) names `webrtc`."""
+    return lists_scheme(schemes, "webrtc")
+
+
+def lists_scheme(schemes: bytes, scheme: str) -> bool:
+    """Whether `GET /api/schemes` names `scheme`."""
     try:
         listed = json.loads(schemes.decode("utf-8", "replace"))
     except ValueError:
         return False
-    return isinstance(listed, list) and "webrtc" in listed
+    return isinstance(listed, list) and scheme in listed
 
 
 def is_publish_page(status: int, body: bytes) -> bool:
@@ -100,6 +106,8 @@ def missing(server_cls) -> dict[str, str]:
         status, schemes = server.request("GET", f"http://127.0.0.1:{server.api_port}/api/schemes")
         if status != 200 or not lists_webrtc_source(schemes):
             out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
+        if status != 200 or not lists_scheme(schemes, "hass"):
+            out["hass-source"] = "this oxrtc binary has no Home Assistant source yet (/api/schemes does not list hass)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
             return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
@@ -125,7 +133,7 @@ def missing(server_cls) -> dict[str, str]:
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
         return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
-                              "webrtc-pull"), why)
+                              "webrtc-pull", "hass-source"), why)
     finally:
         if publisher is not None:
             publisher.stop()

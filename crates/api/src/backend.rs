@@ -236,3 +236,103 @@ pub trait HooksBackend: Send + Sync + 'static {
     fn flush(&self, endpoint: Option<&str>)
     -> Result<crate::hooks_model::FlushOutcome, crate::hooks_model::HooksError>;
 }
+
+/// One row of a listing the web interface turns into a source: go2rtc's
+/// `{"name", "info", "url"}` (F16 FFAPI1).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Listing {
+    /// What the row is called (a device, `OK` or `ERROR`, a file).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// What is known of it (a size and a date, a device's modes, an encoder's
+    /// error); go2rtc leaves it out of the hardware rows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub info: String,
+    /// The source text that reads it (`ffmpeg:...`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+/// What `GET /api/ffmpeg` says of the FFmpeg this server runs: the facts the
+/// start-up line logs, so a page shows why `#video=h264` is refused or
+/// `drawtext` fails (F16 FFAPI2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegSummary {
+    /// The release word of `-version`; `None` when FFmpeg did not answer.
+    pub version: Option<String>,
+    /// libavformat's `major.minor`.
+    pub libavformat: Option<String>,
+    /// The transcode and hardware encoders that are present.
+    pub encoders: Vec<String>,
+    /// The filters and input device the sources of `#drawtext` and `virtual`
+    /// need.
+    pub filters: FfmpegFilters,
+    /// The input devices of `-devices`.
+    pub indevs: Vec<String>,
+    /// What the file allows `ffmpeg:` sources to touch.
+    pub allow: FfmpegAllow,
+    /// FFmpeg processes now and at most.
+    pub processes: FfmpegProcesses,
+    /// `off`, `auto` or the engine the hardware key names.
+    pub hardware: String,
+}
+
+/// Whether the filters and device a transcode needs exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegFilters {
+    /// The `drawtext` filter.
+    pub drawtext: bool,
+    /// The `flite` filter (a voice).
+    pub flite: bool,
+    /// The `lavfi` input device (the virtual sources).
+    pub lavfi: bool,
+}
+
+/// The access policy of `ffmpeg:` sources, as the file states it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegAllow {
+    /// Roots under which files may be read (`ffmpeg.allow_files`).
+    pub files: usize,
+    /// Cameras and microphones (`ffmpeg.allow_devices`).
+    pub devices: bool,
+    /// The screen (`ffmpeg.allow_screen`).
+    pub screen: bool,
+    /// Inputs that listen on a port (`ffmpeg.allow_listen`).
+    pub listen: bool,
+}
+
+/// FFmpeg processes running and the cap (`ffmpeg.max_processes`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegProcesses {
+    /// Running now, stills and probes included.
+    pub running: usize,
+    /// The cap.
+    pub max: usize,
+}
+
+/// Why a listing was not made.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProbeError {
+    /// The file does not allow it (`403`): the key to set.
+    #[error("disabled by configuration: set {0} in the file")]
+    Disabled(&'static str),
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+/// What the FFmpeg routes ask of the binary (F16 FFAPI1, FFAPI2): the cameras
+/// and microphones of the machine, the encoders it probed, the media files
+/// under the allowed roots and what its FFmpeg can do. The API bounds the
+/// callers (one probe at a time, a deadline) and cleans what comes back; the
+/// binary decides whether the file allows each listing.
+pub trait FfmpegProbes: Send + Sync + 'static {
+    /// The cameras and microphones; an empty list is `404`.
+    fn devices(&self) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// The encoder rows, probed or from the last probe; `refresh` asks again.
+    fn hardware(&self, refresh: bool) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// The media files under the allowed roots, bounded.
+    fn files(&self) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// What this FFmpeg can do and what the file allows it.
+    fn summary(&self) -> BoxFuture<'static, FfmpegSummary>;
+}

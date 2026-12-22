@@ -228,6 +228,33 @@ jobs:
           "$RUNNER_TEMP/pprof-venv/bin/pip" install --quiet protobuf
           PATH="$RUNNER_TEMP/pprof-venv/bin:$PATH" OXRTC_REQUIRE_PPROF_TOOLS=1 cargo test -p oxrtc-diag --test pprof_readers --locked -- --ignored
 
+  # The native CPU sampler (F21D3, D170): `pprof` behind the `profiling-sampler`
+  # feature, off in every default and release build. Linux is where it is proven
+  # (macOS is the same crate, Windows has no safe sampler and refuses it): the
+  # unit tests of the backend on real threads, the profiler's routes naming a
+  # function that has no span, `go tool pprof` reading the profile, the built
+  # file holding the sampler's strings exactly when the feature is on, and the
+  # `profiling` build (release plus symbols) kept as an artifact.
+  profiling-sampler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install && rustup show active-toolchain
+      - run: cargo test -p oxrtc-diag --features sampler --locked
+      - run: OXRTC_REQUIRE_PPROF_TOOLS=1 cargo test -p oxrtc-diag --features sampler --test pprof_native --locked -- --ignored
+      - run: cargo test -p oxrtc-api --features oxrtc-diag/sampler --test debug_pprof_native --locked
+      - run: cargo test -p oxrtc --features profiling-sampler --test sampler_binary --locked
+      - run: cargo build --profile profiling --features profiling-sampler -p oxrtc --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oxrtc-profiling-linux-x86_64
+          path: target/profiling/oxrtc
+          if-no-files-found: error
+          retention-days: 14
+
   # The release script's own tests (archives, checksums, notices, the ELF
   # checks of a cross-built binary) and its contracts with release.yml and
   # deny.toml: standard library only, no Rust build.

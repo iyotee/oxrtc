@@ -77,6 +77,13 @@ impl FfmpegFactory {
         self.caps.caps(&self.launch).await
     }
 
+    /// FFmpeg processes running now (sources and the audio player) and the cap
+    /// (`ffmpeg.max_processes`).
+    #[must_use]
+    pub fn processes(&self) -> (usize, usize) {
+        self.limiter.usage()
+    }
+
     /// The audio player (`play.rs`) of this factory: it starts its FFmpeg
     /// through the same launch and counts it in the same process cap as
     /// the sources', and reads WAV inputs with the same HTTP client.

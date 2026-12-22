@@ -82,6 +82,7 @@ async fn camera(
     clip: Vec<Vec<u8>>,
     join_at: usize,
     honours_pli: bool,
+    lossy: bool,
 ) -> (String, impl FnOnce(String) -> tokio::task::JoinHandle<u64>, Arc<AtomicU64>) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let local = socket.local_addr().unwrap();
@@ -97,12 +98,34 @@ async fn camera(
         tokio::spawn(async move {
             let mut buf = vec![0u8; 2048];
             let (mut next, mut index, mut time, mut asked) = (Instant::now(), join_at, 3_000_000u64, 0u64);
+            let (mut random, mut held): (u64, Option<(Vec<u8>, std::net::SocketAddr)>) = (0x9e37_79b9_7f4a_7c15, None);
             loop {
                 let timeout = loop {
                     match rtc.poll_output() {
                         Ok(Output::Timeout(t)) => break t,
                         Ok(Output::Transmit(t)) => {
+                            // The network of the loss proof: 5 % lost, 3 % late
+                            // by one datagram, 1 % delivered twice.
+                            random ^= random << 13;
+                            random ^= random >> 7;
+                            random ^= random << 17;
+                            let roll = if lossy { random % 100 } else { 99 };
+                            if roll < 5 {
+                                continue;
+                            }
+                            if roll < 8 {
+                                if let Some((late, to)) = held.replace((t.contents.to_vec(), t.destination)) {
+                                    let _ = socket.send_to(&late, to).await;
+                                }
+                                continue;
+                            }
                             let _ = socket.send_to(&t.contents, t.destination).await;
+                            if roll == 8 {
+                                let _ = socket.send_to(&t.contents, t.destination).await;
+                            }
+                            if let Some((late, to)) = held.take() {
+                                let _ = socket.send_to(&late, to).await;
+                            }
                         }
                         Ok(Output::Event(str0m::Event::KeyframeRequest(_))) => {
                             asked += 1;
@@ -170,7 +193,7 @@ async fn decodes_clean(annex_b: &[u8]) {
 /// Pulls the camera and returns the time from the connection to the first
 /// picture, the pictures (Annex B) and the keyframe requests the camera heard.
 async fn pull(clip: Vec<Vec<u8>>, join_at: usize, honours_pli: bool, pictures: usize) -> (Duration, Vec<u8>, u64) {
-    let (offer, start, _) = camera(clip, join_at, honours_pli).await;
+    let (offer, start, _) = camera(clip, join_at, honours_pli, false).await;
     let pulled = pulled("media").await;
     let session =
         WebRtcClient::default().open(loopback_config(), pulled.sink.clone(), CancellationToken::new()).unwrap();
@@ -227,7 +250,7 @@ async fn a_camera_that_ignores_requests_is_still_asked_again_and_the_pull_waits_
 #[tokio::test]
 async fn a_consumers_request_for_a_keyframe_reaches_the_camera_once_however_many_ask() {
     let Some(clip) = clip(12).await else { return };
-    let (offer, start, heard) = camera(clip, 100, true).await;
+    let (offer, start, heard) = camera(clip, 100, true, false).await;
     let pulled = pulled("consumer").await;
     let session =
         WebRtcClient::default().open(loopback_config(), pulled.sink.clone(), CancellationToken::new()).unwrap();
@@ -252,4 +275,36 @@ async fn a_consumers_request_for_a_keyframe_reaches_the_camera_once_however_many
     let after = heard.load(Ordering::SeqCst);
     assert!((1..=3).contains(&(after - before)), "{} requests reached the camera", after - before);
     camera.abort();
+}
+
+#[tokio::test]
+async fn a_lossy_network_is_repaired_and_every_picture_that_comes_out_decodes() {
+    let Some(clip) = clip(12).await else { return };
+    // The camera starts at its keyframe (the clip's first unit) and runs 8 s
+    // over a network that loses 5 %, delays 3 % and doubles 1 % of its
+    // datagrams.
+    let (offer, start, heard) = camera(clip, 0, true, true).await;
+    let pulled = pulled("lossy").await;
+    let session =
+        WebRtcClient::default().open(loopback_config(), pulled.sink.clone(), CancellationToken::new()).unwrap();
+    let answer = session.accept_offer(&offer).await.unwrap();
+    let camera = start(answer);
+    tokio::time::timeout(WAIT, session.connected()).await.expect("connects").unwrap();
+    let mut subscription = tokio::time::timeout(WAIT, pulled.subscription).await.expect("subscribes").unwrap();
+    let (mut annex_b, mut pictures) = (Vec::new(), 0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        if let Ok(Ok(Event::Frame { frame, .. })) =
+            tokio::time::timeout(Duration::from_millis(500), subscription.recv()).await
+        {
+            annex_b.extend_from_slice(&frame.to_annex_b());
+            pictures += 1;
+        }
+    }
+    let stats = session.stats();
+    camera.abort();
+    eprintln!("lossy: {pictures} pictures; {stats:?}; the camera heard {} requests", heard.load(Ordering::SeqCst));
+    assert!(pictures > 100, "{pictures} pictures in 8 s at 25 a second");
+    assert!(stats.nack_sent > 0, "the losses were asked for again: {stats:?}");
+    decodes_clean(&annex_b).await;
 }

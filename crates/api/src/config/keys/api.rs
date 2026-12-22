@@ -378,6 +378,6 @@ pub(super) const KEYS: &[Key] = &[
             ("hls.max_wait_seconds", "1"),
             ("api.idle_timeout_seconds", "3600"),
         ],
-        summary: r##"the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads"##,
+        summary: r##"the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`)"##,
     },
 ];
