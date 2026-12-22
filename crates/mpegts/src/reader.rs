@@ -44,6 +44,32 @@ pub struct Pes {
     pub data: Vec<u8>,
 }
 
+/// A clock reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcrMark {
+    /// Which packet of the input carried it.
+    pub packet: usize,
+    /// The PID it came on.
+    pub pid: u16,
+    /// Its base, on the 90 kHz clock.
+    pub pcr: u64,
+    /// Whether its `discontinuity_indicator` was set.
+    pub discontinuity: bool,
+    /// Whether the packet had a payload (a PES) or the reference alone.
+    pub payload: bool,
+}
+
+/// A table (PAT or PMT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableMark {
+    /// Which packet of the input carried it.
+    pub packet: usize,
+    /// Its PID.
+    pub pid: u16,
+    /// Its `version_number`.
+    pub version: u8,
+}
+
 /// What a stream holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Read {
@@ -57,6 +83,12 @@ pub struct Read {
     pub tables: usize,
     /// Every PES, in order.
     pub pes: Vec<Pes>,
+    /// Every clock reference, in order, wherever it came.
+    pub pcrs: Vec<PcrMark>,
+    /// Every table, in order.
+    pub table_marks: Vec<TableMark>,
+    /// Null packets.
+    pub nulls: usize,
 }
 
 fn time(b: &[u8]) -> Option<u64> {
@@ -160,6 +192,10 @@ pub fn read(data: &[u8]) -> Result<Read, String> {
         }
         let start = b1 & 0x40 != 0;
         let pid = pid_of(head.get(1..).unwrap_or_default());
+        if pid == 0x1FFF {
+            read.nulls += 1;
+            continue;
+        }
         let control = head.get(3).copied().unwrap_or(0);
         let counter = control & 0x0F;
         let has_payload = control & 0x10 != 0;
@@ -177,6 +213,13 @@ pub fn read(data: &[u8]) -> Result<Read, String> {
                     let b = field.get(1..7).ok_or("a PCR cut short")?;
                     let base = b.iter().take(4).fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte));
                     pcr = Some((base << 1) | u64::from(b.get(4).copied().unwrap_or(0) >> 7));
+                    read.pcrs.push(PcrMark {
+                        packet: index,
+                        pid,
+                        pcr: pcr.unwrap_or(0),
+                        discontinuity: flags & 0x80 != 0,
+                        payload: has_payload,
+                    });
                 }
             }
             at = 5 + length;
@@ -197,6 +240,9 @@ pub fn read(data: &[u8]) -> Result<Read, String> {
             }
             let (table_id, body) = section(payload)?;
             read.tables += 1;
+            let version =
+                payload.get(6 + usize::from(payload.first().copied().unwrap_or(0))).map_or(0, |b| (b >> 1) & 0x1F);
+            read.table_marks.push(TableMark { packet: index, pid, version });
             match (pid, table_id) {
                 (0, 0x00) => read.pmt_pid = Some(pid_of(body.get(2..).unwrap_or_default())),
                 (_, 0x02) => pmt(&mut read, body)?,
