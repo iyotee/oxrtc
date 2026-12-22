@@ -96,13 +96,25 @@ pub async fn subscribe(
     let first = match with_tracks(stream, want, tag.clone()).await {
         Ok((subscription, tracks)) => Taken::new(subscription, tracks),
         // Nothing the reader takes, not even a sound (it asked none, or the
-        // camera has none): the camera's H.265 in H.264 may still be.
-        Err(Untaken::Subscribe(SubscribeError::NoMatchingSource)) if receivers.is_some() => {
+        // camera has none): the camera's H.265 in H.264 may still be. A
+        // reader that says nothing of what it decodes (`stream.mp4`,
+        // `stream.ts`) is in the same case when its own `video=h264` leaves
+        // out the H.265 it was offered.
+        Err(Untaken::Subscribe(SubscribeError::NoMatchingSource)) => {
             return unlisted(stream, want, tag).await.ok_or(Untaken::Subscribe(SubscribeError::NoMatchingSource));
         }
         Err(other) => return Err(other),
     };
-    let Some(receivers) = receivers else { return Ok(first) };
+    let Some(receivers) = receivers else {
+        // Said nothing of what it decodes, but asked for a picture without
+        // H.265 and was given the sound alone from an H.265 camera.
+        if !first.tracks.iter().any(|t| t.kind == MediaKind::Video)
+            && let Some(transcoded) = unlisted(stream, want, tag).await
+        {
+            return Ok(transcoded);
+        }
+        return Ok(first);
+    };
     if matches!(want.video, MediaWant::Any) {
         return Ok(first);
     }

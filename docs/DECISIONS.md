@@ -8771,6 +8771,75 @@ expression that needs quoting makes a file that does not parse (an error, never 
 Changes if: a go2rtc file in the wild depends on a value pasted into the structure (a variable holding `key: value` lines),
 which is the injection this refuses; or a service manager's credentials directory holds a name this refuses.
 
+## D134 - RTSP client tunnels: the pumps live in the codec crate, a password goes out only when the server asks for it, and a redirect is an error (2026-12-14)
+
+F13T2: `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` (MediaMTX's schemes) and go2rtc's
+`#transport=ws://[user:pass@]host[:port]/path` (and `wss://`) on the RTSP client.
+
+**What the references do** (measured on the binaries, 2026-12-14; the bytes of F13T1's captures agree):
+
+- **MediaMTX 1.21.3**, as a client (`source: rtsp+ws://u:p%40ss@127.0.0.1:<port>/cam` against a recording TCP
+  server): `GET / HTTP/1.1`, `Host: 127.0.0.1:<port>`, `User-Agent: Go-http-client/1.1`, `Sec-WebSocket-Protocol:
+  rtsp.onvif.org`, **no `Authorization`**: the URL's credentials are the RTSP login only, and the path of the URL is not
+  the WebSocket's target (it is `/`). `rtsp+http://...`: `GET /cam HTTP/1.1` with `X-Sessioncookie` (32 hex digits) and
+  `Accept: application/x-rtsp-tunnelled`, then a `POST /cam` with `Content-Length: 30000` and one base64 body, again
+  with no `Authorization`. No port: `rtsp+ws` dials 554 and `rtsps+ws` 322 (a listener on each told them apart);
+  `rtsp+http` with no port reached none of 80, 322, 443, 554 and 8554 within 12 s (cause not traced). It serves both
+  tunnels on its RTSP port. What it answers to a `401` of the tunnel was not measured.
+- **go2rtc 1.9.15**, as a client of `#transport=ws://` (its own process pulling through a tunnel front): `GET <path as
+  written>` with `Sec-WebSocket-Protocol: binary` (Axis cameras ask for it); with user information in the address it
+  **sends `Authorization: Basic` on its first request, before any challenge** (Go's HTTP client does) and, on a `401`
+  that offers Digest, asks again with Digest; other challenges end the source (`unsupported auth`, read in
+  `pkg/tcp/request.go`). Its HTTP client follows redirects (Go's default, 10 hops: read in `pkg/tcp/request.go`, no
+  `CheckRedirect`). It has no HTTP tunnel client and no tunnel scheme.
+
+**What oxrtc does, and why it is the same or better.**
+
+- Both dialects, each as its reference sends it: the four schemes take MediaMTX's (`/` and `rtsp.onvif.org` for the
+  WebSocket, the URL's path and a 32-digit cookie for the HTTP tunnel) and `#transport=ws://` go2rtc's (the address
+  as written, `binary`). Default ports 554 and 322, as MediaMTX's measured.
+- **A password goes out only when the server asks for it.** go2rtc sends Basic first, whether the server needs it
+  or not (and in clear text on a `ws://` address); MediaMTX sends none on the tunnel's own requests (what it does with a `401` was not measured). oxrtc sends nothing, reads the
+  `401`, and answers with Digest when it is offered and Basic otherwise (`http-auth`, the client the HTTP webcam driver and retina
+  already use: no new dependency), once, on a fresh connection, with the method of each request (the HTTP tunnel's `POST`
+  is answered for `POST`). A server that needs no login never sees the password; a server that offers Digest
+  never sees it in clear text. The URL's credentials of an `rtsp+ws://` source are lent to the tunnel's HTTP too
+  (a camera that guards its WebSocket with the camera's own login); in
+  `#transport=ws://user:pass@...` the credentials belong to the WebSocket alone and the RTSP URL's go to RTSP.
+- **A redirect is an error** (`the server answered 302 to the WebSocket upgrade (a redirect is not followed)`), never
+  followed: a tunnel that bounces the client to another host is the classic way to point a camera gateway at an
+  internal address, and no camera sends one. go2rtc follows up to 10.
+- **`wss://` checks the certificate of a name and not of an address** (go2rtc's `https`: an address has no
+  certificate an authority signs); `#insecure` turns it off and `#verify` forces it, `#fingerprint=` pins it, as for `rtsps`.
+  `rtsps+...` is unchecked unless `#verify` says so, as `rtsps` is (D20).
+- **The tunnel's media is TCP.** `#transport` on a tunnel scheme can say only `tcp`; a tunnel inside a tunnel
+  (`#transport=ws://` on `rtsp+ws://`), `#transport=ws://` on `rtsps://` or `rtspx://`, `#verify` on a plain `rtsp+ws` are refused
+  when the stream is made. A tunnel to a loopback port of this very server is a tunnel, not the alias of one of its streams.
+- **One implementation of each tunnel, for both sides.** The part that runs a tunnel over a connection (decode,
+  mask, pong, ping, close; base64 both ways) is `rtsp-tunnel`'s feature `io`
+  (`pump.rs`, `pump_http.rs`): a pipe of 64 KiB each way for the RTSP code and one task for the wire. The client
+  here uses it as a `Connector` of retina (D20's hook); the server of F13T3 will use the same code, so that a frame
+  is read and written in one place only. The cost is an in-memory copy and a task per tunnel; a camera's
+  stream is a few megabits, which that does not notice. The `io` feature keeps the fuzz harness free of Tokio.
+- A quiet WebSocket is pinged every 30 s (RTSP's own keepalive is a request every half of the session timeout; an
+  idle NAT forgets a connection sooner); only the latest ping is answered, so a flood costs one pong, not one each.
+  The masking key of every frame is drawn from the system's random source; no random source, no frame.
+- Nothing about a source's credentials or target is printed: the tunnel's debug text has neither, every refusal is a
+  sentence of ours, and the spec's redaction covers `#transport=ws://user:pw@`.
+
+**Proofs** (real): MediaMTX 1.21.3 serves `rtsp+ws` and `rtsp+http` on its RTSP port with FFmpeg's test pattern published
+and oxrtc plays both; a tunnel front (the server side of both tunnels, test code) in front of go2rtc 1.9.15 plays in all
+three of oxrtc's forms; go2rtc's own `#transport=ws://` client pulls through the front with no login, with a Basic and
+with a Digest one (`crates/rtsp-client/tests/peers.rs`); the fake camera behind the front covers Digest on both tunnels,
+Basic, a refused login, a redirect, a server that is not HTTP, TLS (`rtsps+ws`, `rtsps+http`, `wss`) and `#verify`
+(`tests/tunnels.rs`); the pumps are tested in `rtsp-tunnel` on both roles. Not proven here: Axis and Dahua cameras
+themselves (the plan's "recorded handshakes" are go2rtc's measured `GET`, `binary`, Basic then Digest above; no camera was opened).
+
+Changes if: a camera is found that wants `rtsp.onvif.org` on a `#transport=ws://` address (the subprotocol is then
+a fragment), or whose WebSocket target for `rtsp+ws://` is the URL's path and not `/`, or a tunnel server that
+refuses the first request without credentials and closes before the challenge (it would need Basic sent first, as go2rtc does,
+behind an option), or MediaMTX's `rtsp+http` default port is found to be 80.
+
 ## D135 - The slate's text raster and sound generators: an original font, silence written by hand, and where each codec's floor is (F24 G1, 2026-12-14)
 
 `crates/slate` (`oxrtc-slate`) holds what an always-available stream shows and plays while its source is away; this is
@@ -10897,3 +10966,11 @@ of video by up to a second) the clock still never goes back but its references c
 
 Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
+
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. An H.265 camera is written as it is, and as the stream's H.264 for `video=h264`: the reader that says nothing of what it decodes
+(`stream.mp4`, `stream.ts`) was given `codecs not matched` for that filter, because only a reader that lists its decoders reached the transcode made on demand
+(D57); `h265_fallback::subscribe` now reaches it for any reader whose own wish leaves the H.265 out and whose subscription found no picture (with the sound alone as
+well), so `stream.mp4?video=h264` on an H.265 camera is transcoded too, with `ffmpeg.h265_to_h264: false` giving the old answer (test in
+`crates/core/tests/h264_transcode.rs`; on the real path `apps/oxrtc/tests/stream_ts.rs`: ffprobe reads `hevc` by default and `h264` for the filter, FFmpeg decodes
+3 s of the derived picture in silence). A source that comes back with a new track list goes on in the same response
+(`crates/api/tests/stream_ts.rs`, fake source: a second PMT lists the new tracks). Not done here: VLC, a set-top box, bench TS05 (TSOUT6).
