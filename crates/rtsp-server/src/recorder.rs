@@ -1,49 +1,100 @@
-//! A publishing session: `ANNOUNCE` on a registered token, `SETUP` with
-//! `mode=record`, `RECORD`, then RTP depacketized into the token's sink.
+//! A publishing session: `ANNOUNCE` on a registered token or, for an
+//! authenticated client, on a stream's name (`recorder_named.rs`), `SETUP`
+//! with `mode=record`, `RECORD`, then RTP depacketized into the sink.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, Frame};
+use oxrtc_core::{Admission, CancellationToken, Frame, Ingest, ProducerSink, PublishLease};
 use rtsp_types::StatusCode;
 use rtsp_types::headers::{SESSION, TRANSPORT};
 use tokio::time::Instant;
 
 use crate::Shared;
 use crate::conn::{Reply, Req, is_loopback, target};
-use crate::publish::{Claim, PUBLISH_PREFIX};
+use crate::publish::PUBLISH_PREFIX;
 use crate::sdp::{Announced, parse_announce};
 use crate::transport::{self, LowerTransport, Role};
 use crate::wire::reply;
 use oxrtc_depacketize::{Depacketized, TrackDepacketizer};
 
-struct Track {
-    announced: Announced,
-    depacketizer: TrackDepacketizer,
+pub(crate) struct Track {
+    pub(crate) announced: Announced,
+    pub(crate) depacketizer: TrackDepacketizer,
     /// Interleaved RTP and RTCP channels, once set up.
-    channels: Option<(u8, u8)>,
+    pub(crate) channels: Option<(u8, u8)>,
 }
 
 /// A publishing session.
 pub(crate) struct Recorder {
-    claim: Claim,
-    tracks: Vec<Track>,
+    /// Where the frames go: a token's sink from the `ANNOUNCE` on, a lease's
+    /// from the `RECORD` on.
+    pub(crate) sink: Option<ProducerSink>,
+    /// What `RECORD` takes the stream with, for a client admitted by name.
+    pub(crate) admitted: Option<(Arc<Ingest>, Admission)>,
+    /// The hold on the stream, once `RECORD` took it; dropping it ends the
+    /// publication.
+    pub(crate) lease: Option<PublishLease>,
+    /// Cancelled when the publication is over, whoever ended it.
+    pub(crate) ended: CancellationToken,
+    /// Whether dropping this cancels `ended` (a name's, which nobody else
+    /// holds); a token's belongs to the registry.
+    pub(crate) owns_ended: bool,
+    pub(crate) tracks: Vec<Track>,
     /// Indexes into `tracks`, in `SETUP` order: the published track list.
-    published: Vec<usize>,
-    recording: bool,
-    deadline: Option<Instant>,
+    pub(crate) published: Vec<usize>,
+    pub(crate) recording: bool,
+    pub(crate) deadline: Option<Instant>,
+    /// How long it may stay silent once recording, when the client asked
+    /// (`?timeout=` on the `ANNOUNCE`, go2rtc's).
+    pub(crate) idle: Option<Duration>,
     scratch: Vec<Depacketized>,
     errors: u64,
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
+        if self.owns_ended {
+            self.ended.cancel();
+        }
         if self.errors > 0 {
             tracing::debug!(errors = self.errors, "rtsp: publication had depacketization errors");
         }
     }
 }
 
+/// The medias of an announced SDP this server carries, as tracks to set up.
+pub(crate) fn tracks_of(announced: Vec<Announced>, max_frame_bytes: usize) -> Vec<Track> {
+    announced
+        .into_iter()
+        .filter_map(|announced| {
+            let depacketizer =
+                TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, max_frame_bytes).ok()?;
+            Some(Track { announced, depacketizer, channels: None })
+        })
+        .collect()
+}
+
 impl Recorder {
+    /// A session with its tracks and nothing held yet.
+    pub(crate) fn new(tracks: Vec<Track>, ended: CancellationToken, owns_ended: bool, wait: Duration) -> Self {
+        Self {
+            sink: None,
+            admitted: None,
+            lease: None,
+            ended,
+            owns_ended,
+            tracks,
+            published: Vec::new(),
+            recording: false,
+            deadline: Instant::now().checked_add(wait),
+            idle: None,
+            scratch: Vec::new(),
+            errors: 0,
+        }
+    }
+
     /// Takes a registered token from a loopback peer and reads its SDP.
     pub(crate) fn announce(shared: &Shared, peer: SocketAddr, request: &Req) -> Result<(Self, Reply), Reply> {
         let fail = |status| reply(request, status).build(Vec::new());
@@ -57,29 +108,14 @@ impl Recorder {
             tracing::debug!(%error, "rtsp: refused announce");
             fail(StatusCode::BadRequest)
         })?;
-        let tracks: Vec<Track> = announced
-            .into_iter()
-            .filter_map(|announced| {
-                let depacketizer =
-                    TrackDepacketizer::new(announced.spec.clone(), announced.info.codec, limits.max_frame_bytes)
-                        .ok()?;
-                Some(Track { announced, depacketizer, channels: None })
-            })
-            .collect();
+        let tracks = tracks_of(announced, limits.max_frame_bytes);
         if tracks.is_empty() {
             return Err(fail(StatusCode::UnsupportedMediaType));
         }
         // Only once the request is known good: claiming ends the previous session.
         let claim = shared.publishers.claim(token).ok_or_else(|| fail(StatusCode::NotFound))?;
-        let recorder = Self {
-            claim,
-            tracks,
-            published: Vec::new(),
-            recording: false,
-            deadline: Instant::now().checked_add(shared.config.setup_play_timeout),
-            scratch: Vec::new(),
-            errors: 0,
-        };
+        let mut recorder = Self::new(tracks, claim.session, false, shared.config.setup_play_timeout);
+        recorder.sink = Some(claim.sink);
         Ok((recorder, reply(request, StatusCode::Ok).build(Vec::new())))
     }
 
@@ -87,9 +123,15 @@ impl Recorder {
         self.deadline
     }
 
-    /// Cancelled when the token is deregistered or claimed by a newer session.
+    /// Cancelled when the publication is over: its token deregistered or
+    /// claimed by a newer session, or its lease closed.
     pub(crate) fn session_token(&self) -> CancellationToken {
-        self.claim.session.clone()
+        self.ended.clone()
+    }
+
+    /// How long it may stay silent, when it said.
+    pub(crate) fn idle(&self) -> Option<Duration> {
+        self.idle
     }
 
     fn find(&self, uri: &str) -> Option<usize> {
@@ -146,10 +188,16 @@ impl Recorder {
             .filter_map(|&i| self.tracks.get(i))
             .map(|t| t.announced.info.clone().with_params(t.depacketizer.params()))
             .collect();
-        if let Err(error) = self.claim.sink.set_tracks(infos) {
+        let sink = match self.take_stream() {
+            Ok(sink) => sink,
+            Err(status) => return fail(status),
+        };
+        if let Err(error) = sink.set_tracks(infos) {
             tracing::debug!(%error, "rtsp: publication tracks refused");
+            self.lease = None;
             return fail(StatusCode::BadRequest);
         }
+        self.sink = Some(sink);
         self.recording = true;
         self.deadline = None;
         reply(request, StatusCode::Ok).header(SESSION, session).build(Vec::new())
@@ -173,8 +221,9 @@ impl Recorder {
         if track.depacketizer.push(packet, &mut self.scratch).is_err() {
             self.errors += 1;
         }
+        let Some(sink) = &self.sink else { return };
         for frame in self.scratch.drain(..) {
-            if self.claim.sink.publish(Frame::new(track_id, frame.pts, frame.keyframe, frame.data)).is_err() {
+            if sink.publish(Frame::new(track_id, frame.pts, frame.keyframe, frame.data)).is_err() {
                 self.errors += 1;
             }
         }

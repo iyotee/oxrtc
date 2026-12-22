@@ -426,6 +426,7 @@ impl App {
             tracing::warn!("api.unix_listen: Unix sockets are not served on this platform, ignored");
         }
         let mut rtsp_settings = rtsp_config(config, rtsp_addr);
+        rtsp_settings.ingest = crate::ingest::build(config, &hub);
         if let (Some(server), Some(listen)) = (rtsp_tls, rtsp_tls_addr) {
             rtsp_settings.tls = Some(oxrtc_rtsp_server::TlsListener { listen, server });
         }

@@ -213,8 +213,54 @@ pub(crate) struct Announced {
 /// Reads an announced SDP: the medias this server can carry, at most
 /// `max_tracks` of them. Others are skipped.
 pub(crate) fn parse_announce(body: &[u8], max_tracks: usize) -> Result<Vec<Announced>, String> {
+    parse_announce_report(body, max_tracks).map(|report| report.usable)
+}
+
+/// What an announced SDP held: the medias this server carries and the ones it
+/// does not, each as the words that name it (`video vp9`, `audio mpa`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Announcement {
+    pub(crate) usable: Vec<Announced>,
+    pub(crate) refused: Vec<String>,
+}
+
+/// [`parse_announce`] that also says what it skipped, for the `415` that names
+/// them when nothing was usable.
+pub(crate) fn parse_announce_report(body: &[u8], max_tracks: usize) -> Result<Announcement, String> {
     let session = Session::parse(body).map_err(|e| format!("bad SDP: {e}"))?;
-    Ok(session.medias.iter().filter_map(announced).take(max_tracks).collect())
+    let mut report = Announcement::default();
+    for media in &session.medias {
+        match announced(media) {
+            Some(track) if report.usable.len() < max_tracks => report.usable.push(track),
+            Some(_) => {}
+            None if report.refused.len() < MAX_REFUSED_LISTED => report.refused.push(name_of(media)),
+            None => {}
+        }
+    }
+    Ok(report)
+}
+
+/// Most refused medias a `415` names.
+const MAX_REFUSED_LISTED: usize = 8;
+
+/// `video vp9`: the media and its encoding, as far as the SDP says, cut to
+/// what is safe to put in an answer.
+fn name_of(media: &Media) -> String {
+    let pt = media.fmt.split_whitespace().next().unwrap_or_default();
+    let encoding = media
+        .attributes
+        .iter()
+        .filter(|a| a.attribute == "rtpmap")
+        .filter_map(|a| a.value.as_deref()?.split_once(' '))
+        .find(|(key, _)| *key == pt)
+        .and_then(|(_, rest)| rest.split('/').next())
+        .map_or_else(|| format!("type {pt}"), str::to_ascii_lowercase);
+    let name: String = format!("{} {encoding}", media.media)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
+        .take(48)
+        .collect();
+    name
 }
 
 fn announced(media: &Media) -> Option<Announced> {

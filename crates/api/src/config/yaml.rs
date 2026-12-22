@@ -317,12 +317,14 @@ impl Walker {
                 "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
                 other if super::timeouts::rtsp_key(&mut rtsp, other, value, &format!("rtsp.{other}"))? => {}
+                other if super::rtsp_publish::key(&mut rtsp.publish, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
         }
         rtsp.tls.warnings("rtsp", &mut self.warnings);
         super::transports::udp_agrees(&mut rtsp, transports_given)?;
         rtsp_credential(&rtsp)?;
+        super::rtsp_publish::agrees(&rtsp)?;
         Ok(rtsp)
     }
 

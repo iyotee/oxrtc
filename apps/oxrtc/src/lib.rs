@@ -17,6 +17,7 @@ pub mod confine;
 pub mod daemon;
 mod diag;
 pub mod hass;
+mod ingest;
 pub mod listen;
 pub mod logging;
 mod memory;
