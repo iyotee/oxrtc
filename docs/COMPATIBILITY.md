@@ -123,6 +123,8 @@ keys it does not know, still reads a file that carries them. Today:
 | `ffmpeg.max_processes` | 64 | FFmpeg processes at once, stills included; go2rtc reads it as a template nothing names |
 | `ffmpeg.max_memory_mib` | 4096 | address space of each FFmpeg (`RLIMIT_AS`), Linux only, where FFmpeg runs confined through `oxrtc-exec` (ARCHITECTURE "Processes"); go2rtc reads it as a template nothing names |
 | `ffmpeg.native_audio` | `true` | an `ffmpeg:` sound transcode (`#audio=opus`, `pcma`, `pcmu`, `pcm` and their rates) of a stream of this server, its loopback RTSP URL or an `http(s)` WAV is made in process when the input is G.711 or L16, with no FFmpeg (W5, D37); `false` runs FFmpeg for every source, as before; go2rtc reads it as a template nothing names |
+| `ffmpeg.allow_files` | none | the absolute directories and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files` lists; go2rtc reads any path an API caller names, oxrtc reads none until the file names a root (F16 FFAPI2; the enforcement on the source itself is FFIN3's) |
+| `ffmpeg.allow_devices` | `false` | whether `GET /api/ffmpeg/devices` answers (go2rtc lists the machine's cameras and microphones to any credential holder); file only (F16 FFAPI1) |
 | `api.max_streams` | 512 | streams at once, from the file and `PUT /api/streams` together (D16) |
 | `api.max_consumers_per_stream` | 64 | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or a `DESCRIBE`) (D16) |
 | `api.max_frame_mib` | 8 | largest frame a source may publish, in MiB; a larger one is refused and counted in the source's `rejected` (D16), and a camera's access unit cut at it while it is built is counted there too (D26) |
@@ -838,6 +840,27 @@ go2rtc's user agent), and a stream with no sound declines the source (a
   session that connects more than 2 s after its offer resumes from the same
   cache rather than at the camera's next keyframe.
 
+### WHEP as a client: `whep://`, `wheps://`, `webrtc:http(s)://` (F29 WH2, D174)
+
+Measured on MediaMTX 1.21.3 and go2rtc 1.9.15 on 2026-12-22 (a real hub, the
+real engine, an FFmpeg camera, 60 pictures decoded by FFmpeg with `-xerror`;
+`crates/webrtc/tests/pull_whep.rs`):
+
+| What | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc |
+|---|---|---|---|
+| `OPTIONS` before the offer | yes; `204`, `Access-Control-Allow-Methods` with `PATCH`, `Link: rel="ice-server"` for `webrtcICEServers2` | answers `204` and nothing else | asked first, a failure tolerated; both of the others read |
+| the answer | `201` and `application/sdp`, both checked | any answer | `201` and `application/sdp`; a `200`, or no type with an SDP body, is taken too (go2rtc's server answers that way) |
+| the `Location` | followed, wherever it points | none | followed only on the authority that answered, no credential in it |
+| trickle `PATCH` | with the `ETag`; an answer without one fails | none | with the `ETag`; none given, no trickle; 64 at most; `405` and `501` end it |
+| `DELETE` of the session | on close, bounded | none; lives with the peer connection | on close and when the run fails after the `POST` |
+| credentials | bearer only (`whepBearerToken`) | the address's user and password | bearer (`#token`), Basic from the address, any `#header=` |
+| redirects | Go's, ten, anywhere | Go's, ten, anywhere | three, on the host written; `#redirect=any` leaves it without the credentials |
+| the certificate | verified; `sourceFingerprint` pins | verified | verified; `#fingerprint=` pins; `#insecure` skips |
+
+oxrtc is the same or stricter where the others follow a server's word
+(`Location`, redirects) and the same or looser where they refuse an answer that
+is plainly an SDP.
+
 ### A page's microphone (M6 F12B1, D68)
 
 A page that sends its microphone (go2rtc's `video+audio+microphone` option, the
@@ -1361,6 +1384,20 @@ tables from both servers; oxrtc writes the standard tables into them anyway (D46
 
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
 `stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once).
+
+## `stream.ts` (F14 TSOUT2, D183)
+
+oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), a go2rtc camera (H.264 and AAC, 720p).
+
+| Client | go2rtc 1.9.15 `stream.ts` | oxrtc `stream.ts` |
+|---|---|---|
+| `ffmpeg -v warning -xerror -i URL -f null -` (5 s) | exits 0, says `non-existing PPS 0 referenced` and `no frame!` for each picture before the first keyframe it can decode (its PAT and PMT are written once, at the start, and the parameter sets are not repeated) | exits 0 and says nothing |
+| `ffprobe` on the URL | not measured | `mpegts`, h264 and aac |
+| ffprobe on a cut that starts at a byte that is no packet's, 20 001 bytes before a keyframe | not measured (it writes its tables once, at the start, which a cut does not hold) | `mpegts`, h264 and aac, and 10 or more pictures decoded from the cut |
+| time to the first bytes of the body, a camera already read | 18 ms | 8 ms |
+
+go2rtc's muxer (`pkg/mpegts/muxer.go`) writes no program clock reference at all; oxrtc writes one on every picture.
+Not tried yet: ffplay, VLC, mpegts.js in a browser, a set-top box (TSOUT2's next step).
 
 ## HLS and DASH (`stream.m3u8`, `stream.mpd`, M5 F6, D47)
 
@@ -2069,6 +2106,18 @@ Measured on MediaMTX 1.21.3 with `pprof: yes` and `pprofAddress: 127.0.0.1:<port
 | Second capture while one runs | CPU profile already running: `500` | `429` with `Retry-After` |
 | CORS (`pprofAllowOrigins`), TLS (`pprofEncryption`) | yes | on the API's listener, the API's (`api.origin`, `api.tls_listen`); on `profiling.listen`, neither: a loopback or tunnelled tool, not a browser |
 | Extra | none | `GET /api/v1/profile?seconds=N&format=folded|top|pprof` for a person with `curl` |
+
+## WHIP ingest: what a publisher is answered (F11 WHIPE2, D179)
+
+`WebRtcServer::accept_publisher` answers a publisher's offer: H.264, H.265, Opus, PCMA and PCMU are received, in that
+order (the answer's order, not the offer's: Edge 158 offers VP8 first, publishes H.264 to go2rtc 1.9.15 and VP8 to
+MediaMTX 1.21.3, which answer as described in D179; Edge against oxrtc's answer is the ignored test `whip_edge`,
+not written yet). A line that sends and receives is answered `recvonly`. Lines that only receive, or that send
+nothing oxrtc receives, are refused in the answer (port 0); an offer with no usable line is refused with the codec lists
+of both sides (go2rtc's `codecs not matched` form). The HTTP routes that carry the offer are WHIPR1's and are not wired
+yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
+`webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
+go2rtc and MediaMTX cap none of them.
 
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 

@@ -27,6 +27,10 @@ pub enum RestError {
     /// A redirect to something that is not an HTTP(S) URL.
     #[error("a redirect to something that is not HTTP(S)")]
     BadRedirect,
+    /// A redirect the client's [`crate::RedirectScope`] does not follow: to
+    /// another host, or from `https` down to `http`.
+    #[error("a redirect to {0} is not followed")]
+    RedirectRefused(&'static str),
     /// Too many requests of this client are already in flight.
     #[error("too many requests in flight")]
     Busy,

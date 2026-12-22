@@ -167,6 +167,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/frame.jpeg", Need::Checks(GET_OR_PATCH), "src may name a source: Streams on `name` too"),
     row(GET, "/api/stream.mjpeg", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.aac", Need::Checks(READ_SRC_HTTP), ""),
+    row(GET, "/api/stream.ts", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.y4m", Need::Checks(READ_SRC_HTTP), ""),
     row(GET, "/api/stream.m3u8", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
     row(GET, "/api/stream.mpd", Need::Checks(READ_SRC_HLS), "creates the HLS session the next routes read"),
@@ -194,6 +195,10 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/hooks/catalog", Need::Checks(API), ""),
     row(POST, "/api/hooks/test", Need::Checks(API), ""),
     row(POST, "/api/hooks/flush", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/devices", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/hardware", Need::Checks(API), ""),
+    row(GET, "/api/ffmpeg/files", Need::Checks(API), ""),
     row(
         GET,
         "/api/v1/info",

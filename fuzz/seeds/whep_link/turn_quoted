@@ -1,0 +1,1 @@
+<turn:turn.example:3478?transport=udp>; rel="ice-server"; username="user"; credential="pa\"ss"; credential-type="password"
