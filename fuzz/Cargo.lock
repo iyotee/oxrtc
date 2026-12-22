@@ -1777,6 +1777,7 @@ dependencies = [
  "oxrtc-onvif",
  "oxrtc-onvif-client",
  "oxrtc-rawfmt",
+ "oxrtc-rawnet",
  "oxrtc-recstore",
  "oxrtc-rest",
  "oxrtc-rtmp",
@@ -1873,6 +1874,7 @@ name = "oxrtc-mpegts"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "thiserror 2.0.21",
 ]
@@ -1927,6 +1929,22 @@ name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "oxrtc-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-rawnet"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "oxrtc-core",
+ "oxrtc-depacketize",
+ "oxrtc-net",
+ "proptest",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

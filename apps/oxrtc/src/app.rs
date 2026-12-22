@@ -392,6 +392,11 @@ impl App {
         drivers.register(Arc::new(pull));
         // Home Assistant: one shared connection per instance (N-HASS, HASAPI1).
         drivers.register(crate::hass::factory(&config.hass).map_err(StartError::Config)?);
+        // Sources that listen: an encoder pushes RTP at a port (RAWNET2).
+        drivers.register(Arc::new(oxrtc_rawnet::RawnetFactory::new(
+            config.sources.registry(),
+            config.sources.udp_read_buffer_kib(),
+        )));
         let hub = Hub::new(drivers, hub_limits(config));
         // One budget for every reader that writes over HTTP or a WebSocket (D45).
         let output_memory = crate::memory::budget(config);

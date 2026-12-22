@@ -12,7 +12,10 @@
 //! `codec::Depacketizer` and `testutil::DepacketizeBuf`; those are public but
 //! `doc(hidden)`, which is why the dependency is pinned to an exact version.
 
+pub mod jitter;
 pub mod own;
+
+pub use jitter::Jitter;
 
 use std::num::{NonZeroU16, NonZeroU32};
 
