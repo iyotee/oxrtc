@@ -107,6 +107,12 @@ fn damage(kind: u8, at: usize, packets: &mut Vec<Vec<u8>>) -> bool {
                 packets.remove(i);
             }
         }
+        7 => {
+            // One byte lost inside a packet: the alignment shifts from there on.
+            let Some(p) = packets.get_mut(i) else { return false };
+            let at = (at.wrapping_mul(37) + 1) % p.len().max(1);
+            p.remove(at);
+        }
         _ => return false,
     }
     // A repeated once and a null packet lose nothing.
@@ -127,6 +133,12 @@ fn built(data: &[u8]) -> Result<(), String> {
     while let [op, len, tail @ ..] = rest {
         let (body, after) = tail.split_at(usize::from(*len % 64).saturating_mul(8).min(tail.len()));
         rest = after;
+        // A payload that carries a sync byte at the right places can pass for
+        // packets after a byte was lost (three sync bytes in a row at the
+        // stride are believed again: 2^-16 for bytes that are not ones'
+        // own); the damage here is judged on streams without that chance.
+        let body: Vec<u8> = body.iter().map(|b| if *b == 0x47 { 0x46 } else { *b }).collect();
+        let body = body.as_slice();
         let (pid, id) = if op & 1 == 0 { (V, 0xE0) } else { (A, 0xC0) };
         let time = u64::from(*len) * 3600;
         let mut made = g.pes(pid, &pes(id, Some(time), None, body, op & 2 != 0), None, false);
@@ -167,7 +179,8 @@ fn built(data: &[u8]) -> Result<(), String> {
 /// made a sync byte behind real tables; read whole and in pieces with small
 /// bounds, the same events, the bytes held within the bound, no more payload
 /// than input; and a stream written from the input with packets lost,
-/// repeated, flagged and padded, which gives only PES that were written
+/// repeated, swapped, flagged and padded and a byte lost inside a packet,
+/// which gives only PES that were written
 /// whole.
 pub fn demux_bytes(data: &[u8]) -> Result<(), String> {
     let chunk = 1 + usize::from(data.first().copied().unwrap_or(0)) * 3;

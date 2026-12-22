@@ -28,13 +28,21 @@
 //! cannot carry is refused with a [`TsError`], never truncated.
 #![forbid(unsafe_code)]
 
+mod aac_read;
 mod assemble;
+mod audio_read;
+mod clock;
 mod continuity;
 mod crc;
 mod demux;
 mod error;
 mod es;
+mod es_read;
 mod events;
+mod h264_au;
+mod h264_slice;
+mod h265_au;
+mod h26x_au;
 mod header;
 mod packet;
 mod pes;
@@ -42,14 +50,19 @@ mod program;
 mod psi;
 mod section;
 mod sink;
+mod source;
+mod source_types;
 mod writer;
 
 pub use continuity::rewound;
 pub use demux::Demuxer;
 pub use error::TsError;
 pub use es::carries;
+pub use es_read::unsupported_codec;
 pub use events::{Counters, DemuxEvent, Limits, MAX_SECTION_BYTES, PesPacket, Refusal, Selection};
 pub use program::{ProgramInfo, StreamInfo, StreamKind};
+pub use source::TsSource;
+pub use source_types::{NO_SUPPORTED_CODEC, SourceCounters, SourceEvent, SourceLimits};
 pub use writer::{Writer, supported};
 
 /// A transport packet's size.
@@ -92,3 +105,10 @@ pub mod testgen;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+#[cfg(test)]
+mod source_audio_tests;
+#[cfg(test)]
+mod source_fixtures;
+#[cfg(test)]
+mod source_tests;
