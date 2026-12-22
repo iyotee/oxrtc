@@ -389,7 +389,8 @@ impl App {
 
         // Before the drivers: a pulled source's factory is built on it.
         let peers = Arc::new(pull_connector(config));
-        let rtsp_factory = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
+        let rtsp_factory =
+            LateFactory::new(&["rtsp", "rtsps", "rtspx", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http"]);
         let ffmpeg_factory = LateFactory::new(&["ffmpeg"]);
         let mut drivers = Drivers::new();
         drivers.register(rtsp_factory.clone());

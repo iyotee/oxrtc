@@ -62,6 +62,10 @@ async fn every_route_of_the_router_is_described() {
         .map(|(method, uri)| {
             let path = uri.split('?').next().unwrap();
             // The RTSPtoWeb routes (HASSHM1) as the description spells them.
+            let path = match path.strip_prefix("/stream/receiver/").or_else(|| path.strip_prefix("/stream/codec/")) {
+                Some(_) => path.trim_end_matches('x').to_owned() + "{id}",
+                None => path.to_owned(),
+            };
             let path = match path.strip_prefix("/stream/x/") {
                 Some(rest) => match rest.strip_prefix("channel/0") {
                     Some(tail) => format!("/stream/{{id}}/channel/{{channel}}{tail}"),

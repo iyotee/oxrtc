@@ -287,10 +287,16 @@ fn own_stream(state: &ApiState, src: &str) -> Option<String> {
 /// The name of a stream set from `src` alone: the same for the same source
 /// (FNV-1a, 64 bits).
 pub(crate) fn named_after(src: &str) -> String {
-    let hash = src
+    format!("src_{}", fnv_hex(src))
+}
+
+/// FNV-1a over `text`, 64 bits, as 16 hex digits: the part of a name that
+/// stands for an address (`src_...`, and `rtspw_...` for the RTSPtoWeb shim).
+pub(crate) fn fnv_hex(text: &str) -> String {
+    let hash = text
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
-    format!("src_{hash:016x}")
+    format!("{hash:016x}")
 }
 
 /// `GET /api/streams.dot[?src=a&src=b]`: the streams as a Graphviz graph,

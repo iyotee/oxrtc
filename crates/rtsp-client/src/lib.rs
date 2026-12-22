@@ -46,6 +46,7 @@ mod stale;
 mod target;
 mod tls;
 mod transport;
+mod tunnel;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -147,7 +148,7 @@ fn is_header_value(value: &str) -> bool {
 
 impl SourceFactory for RtspFactory {
     fn schemes(&self) -> &[&'static str] {
-        &["rtsp", "rtsps", "rtspx"]
+        &["rtsp", "rtsps", "rtspx", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http"]
     }
 
     fn build(&self, spec: &SourceSpec, ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
