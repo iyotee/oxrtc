@@ -133,10 +133,11 @@ has no socket and no protocol knowledge ("Recording" below).
 `crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
 `crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
 bounded HTTPS client their REST calls go through (`GET`/`POST`/`PUT` with a
-JSON, form or raw body; certificate verification always on; one deadline over
+JSON, form or raw body, `PATCH`, `DELETE`, `OPTIONS` and any method; certificate verification on unless the
+client is built with the `TlsMode` of a pin or `#insecure` (WHEP's, F29 WH2, D174; a vendor's never is); one deadline over
 the head and the whole body; a 1 MiB body cap; a per-client limit on requests in
 flight; same-origin redirects keep `Authorization` and cookies, another origin
-gets neither; a jar of 64 cookies of 4 KiB scoped by host, path and `Secure`).
+gets neither, or a `RedirectPolicy` that stays on the same host; a jar of 64 cookies of 4 KiB scoped by host, path and `Secure`). The WHEP source of `crates/webrtc` is its second user.
 It depends on `crates/net` and on no protocol crate, so a vendor crate that
 uses it still depends on the core and the helpers alone. Its counterpart in the
 core is `token_store.rs` (the `TokenStore` trait: a vendor's rotated token,
@@ -1842,6 +1843,7 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `driver.rs`, `detail.rs` | `PullDriver`: one run is one session, the config built from the connector's defaults and the source's own, the handshake bounded, closed at the peer within 2 s on a stop and from a task when the hub drops a stalled run, listed as go2rtc's `http+udp` / `ws+udp` |
 | `ice.rs` | `#ice_servers=<json>`, bounded, never quoting a value |
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
+| `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
 
 ## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
 

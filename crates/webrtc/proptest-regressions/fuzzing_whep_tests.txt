@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 326aed3be9bf46a4e581538a2083c2388cff0edb6d8a2f0d73260e97fe224833 # shrinks to text = "201\napplication/sdp\n/hall/whep/abc\n\"tag\"\nhttp://cam.example:8889/hall/whep\nm=video 9 X 96\r\nm=video 9 X 96\r\n"
