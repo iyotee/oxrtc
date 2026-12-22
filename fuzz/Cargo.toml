@@ -361,6 +361,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "v3_path"
+path = "fuzz_targets/v3_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pprof_query"
 path = "fuzz_targets/pprof_query.rs"
 test = false

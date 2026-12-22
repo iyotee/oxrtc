@@ -31,6 +31,7 @@ mod conn;
 mod media;
 pub mod message;
 pub mod mse;
+mod publish;
 
 /// The bounds of `/api/ws`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +164,7 @@ pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> 
     let context = conn::Context {
         state: state.clone(),
         src: query.first("src").map(str::to_owned),
+        dst: query.first("dst").map(str::to_owned),
         name: query.first("name").map(str::to_owned),
         remote,
         user_agent,
