@@ -12,7 +12,11 @@
 //! `oxrtc-audio`.
 #![forbid(unsafe_code)]
 
+mod access_unit;
+mod annexb;
+mod bitstream;
 mod counters;
+mod dater;
 mod format;
 mod identify;
 mod pace;
@@ -25,7 +29,9 @@ mod sniff;
 mod sniff_adts;
 mod sniff_multipart;
 mod sniff_video;
+mod sps_timing;
 
+pub use bitstream::{MAX_ACCESS_UNIT, MAX_LEAD};
 pub use counters::{PumpCounters, PumpStats};
 pub use format::{DEFAULT_PCM_RATE, Format, HintError, PcmKind};
 pub use identify::{Known, identify};
@@ -38,7 +44,13 @@ pub use sniff::{MAX_SNIFF, Sniff, sniff, sniff_at_end};
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+#[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_annexb;
 
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod fuzzing_tests;
+
+#[cfg(test)]
+#[path = "fuzzing_annexb_tests.rs"]
+mod fuzzing_annexb_tests;

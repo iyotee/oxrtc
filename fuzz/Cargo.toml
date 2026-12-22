@@ -479,6 +479,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "annexb_stream"
+path = "fuzz_targets/annexb_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "interface_text"
 path = "fuzz_targets/interface_text.rs"
 test = false
