@@ -77,6 +77,7 @@ mod tls_io;
 mod tls_sniff;
 mod token_store;
 mod unread;
+mod v3;
 mod web;
 pub mod ws;
 mod y4m;
@@ -186,6 +187,8 @@ pub struct ApiState {
     config_lock: Arc<std::sync::Mutex<()>>,
     /// Whether the web interface's pages are served (`api.web_ui`, D50).
     web_ui: bool,
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
+    v3: bool,
     /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
     timeouts: config::ApiTimeouts,
     /// Which sites may frame them (`api.frame_ancestors`, D59).
@@ -267,6 +270,7 @@ impl ApiState {
             commands: None,
             config_lock: Arc::default(),
             web_ui: true,
+            v3: true,
             timeouts: config::ApiTimeouts::default(),
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
@@ -334,6 +338,13 @@ impl ApiState {
     /// default, as go2rtc's).
     pub fn with_web_ui(mut self, on: bool) -> Self {
         self.web_ui = on;
+        self
+    }
+
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`; on by
+    /// default).
+    pub fn with_v3(mut self, on: bool) -> Self {
+        self.v3 = on;
         self
     }
 

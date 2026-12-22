@@ -152,6 +152,10 @@ pub fn matches(pattern: &str, path: &str) -> bool {
         match (pattern.next(), path.next()) {
             (None, None) => return true,
             (Some(want), Some(got)) => {
+                // `{*name}` (MediaMTX's `*name`, F21C3) takes the rest of the path, slashes included.
+                if want.starts_with("{*") && want.ends_with('}') {
+                    return !got.is_empty() || path.next().is_some();
+                }
                 let any = want.starts_with('{') && want.ends_with('}');
                 if any && got.is_empty() || !any && want != got {
                     return false;

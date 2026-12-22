@@ -2068,3 +2068,29 @@ Measured on MediaMTX 1.21.3 with `pprof: yes` and `pprofAddress: 127.0.0.1:<port
 | Second capture while one runs | CPU profile already running: `500` | `429` with `Retry-After` |
 | CORS (`pprofAllowOrigins`), TLS (`pprofEncryption`) | yes | on the API's listener, the API's (`api.origin`, `api.tls_listen`); on `profiling.listen`, neither: a loopback or tunnelled tool, not a browser |
 | Extra | none | `GET /api/v1/profile?seconds=N&format=folded|top|pprof` for a person with `curl` |
+
+## MediaMTX control API: route by route, field by field (F21C3, D177)
+
+`/v3` of oxrtc against `/v3` of MediaMTX 1.21.3, asked the same 33 routes by `scripts/v3_diff.py` (FFmpeg publishing
+four cameras into MediaMTX, oxrtc pulling the same four, an RTSP reader on each; both servers on loopback, ports
+probed): status code, keys and JSON type of every answer, the words of every error, and each answer validated against
+MediaMTX's own `api/openapi.yaml` (jsonschema, `oneOf` read as `anyOf`: the file's alternatives have no discriminator
+and two of them match the same object). Result: no unexplained difference. Routes bound: `GET /v3/info`,
+`/v3/paths/list`, `/v3/paths/get/*name`, `/v3/paths/forward-dests/list|get`, the deprecated `/v3/paths/forward/list|get`,
+`/v3/paths/static-sources/get/*name`.
+
+| MediaMTX | oxrtc | |
+|---|---|---|
+| served on `apiAddress` (9997), a listener of its own; loopback `any` has the `api` action with no credential | on the API's listener, behind its credential (D7: loopback is authenticated too), `api.v3` | same routes, same answers; a script changes a port and adds a credential |
+| `/v3/info` `{version, started}` | the same two keys; `version` is oxrtc's release, `started` RFC 3339 UTC | same |
+| a list: `page` and `itemsPerPage` as `strconv.ParseUint(s, 10, 31)`, `itemsPerPage=0` is `invalid items per page`, no upper bound | the same refusals word for word; `itemsPerPage` over 1,000 is `items per page is over 1000` | oxrtc bounds a page (a million paths are a million items in one answer) |
+| `/v3/paths/list`, `get/*name`: the path item | the same item (the function behind `GET /api/paths`, PA1): `source.type` is `rtspSource` where oxrtc pulls the camera and MediaMTX has an `rtspSession` for the publisher; `readyTime`, `availableTime`, `onlineTime` are `null` until the hub dates its states (PC6) | listed, with its reason |
+| `get/*name` of a name with a slash | the same (`/v3/paths/get/live/cam`, `%2F` too) | same |
+| `get/` with no name: `400 invalid name`; `get//cam`: `404 path not found` | the same two answers | same |
+| `forward-dests/list?path=`: `400 invalid path`, `404 path not found`, a list | the same; always an empty list until the forwarding lane (F25) registers destinations | waits for F25 |
+| `forward-dests/get?path=&id=`: the id is read first (`uuid.Parse`: `invalid UUID length: 3`, `invalid UUID format`, `invalid urn prefix: "urn:uuix:"`), then the path, then `404 forward destination not found` | the same order and the same words (`v3/uuid.rs`, held by 33 routes of `v3_diff.py`, 5 forms, fuzz target `v3_path`) | same |
+| `static-sources/get/*name`: `{created, state, lastError, type, typeSpecific}`, `typeSpecific` the RTSP counters (RTP packets, lost, in error, jitter, RTCP) or the RTMP, SRT, WebRTC, MoQ ones | the same five keys; `typeSpecific` is `{inboundBytes}`, the one counter the hub keeps; `created` is the server's start while the hub does not date a source | the counters wait for F21O1's records |
+| `404 path has no static source` for a path a publisher feeds | the same | same |
+| a kind's routes (`/v3/rtsp/sessions`, `/v3/rtsp/conns`, `/v3/rtmp/conns`, `/v3/srt/conns`, `/v3/webrtc/sessions`, `/v3/hls/muxers`, `/v3/hls/sessions`, `/v3/moq/sessions` and their aliases) exist when the server runs | `404` today: a kind is bound when a source of it exists (F21O1's record, F21C2) | listed: `/v3/rtsp/conns/list` and `/sessions/list` are `200` on MediaMTX in the run, `404` here |
+| `POST .../kick/:id`, `/v3/config/*`, `/v3/recordings/*`, `/v3/auth/jwks/refresh`, `/v3/config/internal-users` | not bound (F21C2, F21G4, PA2 to PA4, F19, F20) | listed, each with its lane |
+| `MediaMTX`'s own answer for an M-JPEG track has `codecProps: null`, which its `openapi.yaml` does not allow | the same `null` (golden of PA1) | the reference's defect, kept: a client written against the binary reads `null` |

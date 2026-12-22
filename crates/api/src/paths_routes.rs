@@ -20,7 +20,7 @@ use crate::ApiState;
 use crate::control_v1::authz::{self, Action};
 use crate::control_v1::{V1Error, fail, ok};
 use crate::paths_build::item;
-use crate::paths_json::PathList;
+use crate::paths_json::{PathItem, PathList};
 use crate::paths_query::PathsQuery;
 use crate::routes::Query;
 
@@ -33,16 +33,29 @@ async fn list(State(state): State<ApiState>, uri: Uri) -> Result<Response, V1Err
     authz::allow(&state, Action::Read)?;
     let query = Query::of(&uri).map_err(|e| fail(StatusCode::BAD_REQUEST, e.message()))?;
     let asked = PathsQuery::read(&query).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
-    if let Some(name) = &asked.name {
-        // `conf_name` is the name itself until the path table resolves
-        // patterns (PC3): every stream of the hub is a plain entry.
-        let stream = state.hub.get(name).ok_or_else(|| fail(StatusCode::NOT_FOUND, "path not found"))?;
-        return Ok(ok(&item(&stream.snapshot(), stream.name())));
+    match &asked.name {
+        Some(name) => Ok(ok(&one(&state, name)?)),
+        None => Ok(ok(&page(&state, &asked))),
     }
+}
+
+/// The path of one stream, `404 path not found` for a name no stream has:
+/// the one implementation behind `GET /api/paths?name=` and MediaMTX's
+/// `GET /v3/paths/get/<name>` ([`crate::v3`]).
+pub(crate) fn one(state: &ApiState, name: &str) -> Result<PathItem, V1Error> {
+    // `conf_name` is the name itself until the path table resolves
+    // patterns (PC3): every stream of the hub is a plain entry.
+    let stream = state.hub.get(name).ok_or_else(|| fail(StatusCode::NOT_FOUND, "path not found"))?;
+    Ok(item(&stream.snapshot(), stream.name()))
+}
+
+/// A page of every path, by name: behind `GET /api/paths` and `GET
+/// /v3/paths/list`. Only the paths of the page are snapshotted.
+pub(crate) fn page(state: &ApiState, asked: &PathsQuery) -> PathList {
     let mut streams = state.hub.streams();
     streams.sort_by(|a, b| a.name().cmp(b.name()));
     let (window, page_count) = asked.window(streams.len());
     let items =
         streams.get(window).unwrap_or_default().iter().map(|stream| item(&stream.snapshot(), stream.name())).collect();
-    Ok(ok(&PathList { item_count: streams.len(), page_count, items }))
+    PathList { item_count: streams.len(), page_count, items }
 }

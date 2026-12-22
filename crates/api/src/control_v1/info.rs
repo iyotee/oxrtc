@@ -39,7 +39,7 @@ struct Features {
     log: bool,
 }
 
-fn started_at() -> String {
+pub(crate) fn started_at() -> String {
     let elapsed = crate::control::started().elapsed();
     let now = std::time::SystemTime::now();
     let started = now.checked_sub(elapsed).unwrap_or(now);

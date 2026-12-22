@@ -12,6 +12,10 @@ use crate::ws::mse;
 mod control_harness;
 pub use control_harness::control_query;
 
+#[path = "fuzzing_v3.rs"]
+mod v3_harness;
+pub use v3_harness::v3_path;
+
 #[path = "fuzzing_profile.rs"]
 mod profile_harness;
 pub use profile_harness::pprof_query;
