@@ -288,7 +288,7 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
 
 - **Gap filler** (`gap.rs`, F24A1): the contract of a slate for a stream whose source is away, and nothing
   else - no I/O, no codec knowledge beyond `TrackInfo`. `GapMaker` (`supports(codec)`, `open(&GapRequest)`)
-  is what the application hands the hub, once, with `Hub::set_gap_maker` (as `set_h264_transcode`: the
+  is what the application hands the hub, once, with `Hub::set_gap_maker` (`apps/oxrtc/src/gap.rs`, F24P2: the H.264 slate and the silences as one run; `Hub::set_gap_resolver` is the section's answer for a stream nobody `set_gap`-ed, and `keep_holds` reads the `hold` streams as `preload:` does) (as `set_h264_transcode`: the
   core knows no encoder); it opens a `GapRun` (`tracks`, `poll(elapsed, out)`, `next_due`, `update`) that
   produces `GapFrame`s in each track's own clock. `GapConfig` is one stream's `always_available` section
   (defaults: 500 ms after, 2000 ms connect, 1000 ms minimum slate, 1280x720, `#202020` on `#e0e0e0`, 64

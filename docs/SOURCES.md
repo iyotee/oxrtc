@@ -624,6 +624,20 @@ and reads `camera/capabilities`; then it ends with the reason "no stream mode ye
 asking again does not help) until the modes land. go2rtc opens a new WebSocket for each request and never
 times one out; the tables are in [D128](DECISIONS.md) and [D145](DECISIONS.md).
 
+## A source that is away: `always_available:`
+
+A stream listed in [`always_available:`](CONFIGURATION.md) does not go dark when its source does. The
+binary hands the hub one maker (`apps/oxrtc/src/gap.rs`: the H.264 picture of `oxrtc-slate` and the silence of
+every sound codec it makes, as one run for the whole shape) and the section's answer for a name, asked when a
+stream looks, so a stream made after the start (`PUT /api/streams`, a restart) that matches `*` or a
+`~pattern` has its slate too. A source whose connection goes quiet for `quiet_ms` (2 s at least once its
+rhythm is learned, the stall timeout before), or that ends, shows the slate in the camera's size, profile and
+sound until its next keyframe, and the stream never ends for a reader. `hold: true` reads the source from the
+start, as `preload:` does, so the slate is there for the first viewer of a camera that is down and the source
+is connected when nobody watches. A `file` or `image` slate is read at load but not shown yet (a stream that
+asks for one keeps today's behaviour and the log says so once). Measured on the real path with go2rtc as the
+camera server and FFmpeg `-xerror` as the reader (`apps/oxrtc/tests/always.rs`): [OUTPUTS.md](OUTPUTS.md).
+
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 
 [PARITY.md](PARITY.md) names the milestone of each: RTSP over UDP and

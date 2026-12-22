@@ -139,7 +139,17 @@ impl Hub {
         self.gap.set(stream, config)
     }
 
-    /// The slate configuration of `stream`, when it has one.
+    /// Gives every stream no [`Self::set_gap`] named the configuration
+    /// `resolver` returns for its name (the application's `*` and pattern
+    /// selectors), or none (`None` takes it away). It is asked when a slot
+    /// looks, so a stream made after the start (through the API, a reload) is
+    /// covered too; an explicit [`Self::set_gap`] wins, and the answer is
+    /// bound-checked like one.
+    pub fn set_gap_resolver(&self, resolver: Option<crate::gap::GapResolver>) {
+        self.gap.set_resolver(resolver);
+    }
+
+    /// The slate configuration of `stream`, when it has one (set, or resolved).
     pub fn gap_config(&self, stream: &str) -> Option<Arc<crate::gap::GapConfig>> {
         self.gap.config(stream)
     }
@@ -171,8 +181,9 @@ impl Hub {
         self.me.clone()
     }
 
-    /// Changes each time a stream is made.
-    pub(crate) fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
+    /// Changes each time a stream is made: what a task that must do
+    /// something for every new stream (the slate's `hold`) waits on.
+    pub fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
         self.appeared.subscribe()
     }
 
