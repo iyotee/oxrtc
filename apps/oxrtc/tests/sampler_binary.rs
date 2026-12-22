@@ -25,7 +25,7 @@ fn a_native_sampler_asked_of_a_build_without_one_is_refused_by_check_with_the_re
     let config = dir.join("oxrtc.yaml");
     std::fs::write(
         &config,
-        "api:\n  listen: 127.0.0.1:0\nprofiling:\n  enabled: true\n  allow_unauthenticated: true\n  sampler: native\n",
+        "api:\n  listen: 127.0.0.1:0\n  token: t\nprofiling:\n  enabled: true\n  allow_unauthenticated: true\n  sampler: native\n",
     )
     .unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_oxrtc"))

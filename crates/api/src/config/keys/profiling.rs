@@ -82,6 +82,6 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"the native sampler's rate in samples per second of CPU time (1 to 1,000); `spans` ignores it"##,
+        summary: r##"the native sampler's rate in samples per second of CPU time; `spans` ignores it"##,
     },
 ];

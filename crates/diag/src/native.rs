@@ -86,6 +86,7 @@ pub(crate) trait Running: Send {
 /// trace_unsynchronized`, `<pprof::backtrace::...::Trace>::trace`), and no
 /// code of oxrtc's is above them. Dropped from the leaf side only, so a real
 /// function of the program that happens to be named alike stays.
+#[cfg(any(all(unix, feature = "sampler"), test))]
 fn is_the_samplers_own_frame(name: &str) -> bool {
     name.starts_with("backtrace::")
         || name.contains("pprof::backtrace")
@@ -95,6 +96,7 @@ fn is_the_samplers_own_frame(name: &str) -> bool {
 
 /// `frames` outermost first, without the sampler's own frames at the leaf
 /// end (the last elements).
+#[cfg(any(all(unix, feature = "sampler"), test))]
 pub(crate) fn without_the_samplers_frames(mut frames: Vec<String>) -> Vec<String> {
     while frames.last().is_some_and(|name| is_the_samplers_own_frame(name)) {
         frames.pop();

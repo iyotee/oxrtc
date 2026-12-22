@@ -2227,7 +2227,7 @@
         },
         "hz": {
           "default": 99,
-          "description": "the native sampler's rate in samples per second of CPU time (1 to 1,000); `spans` ignores it",
+          "description": "the native sampler's rate in samples per second of CPU time; `spans` ignores it",
           "maximum": 1000,
           "minimum": 1,
           "type": "integer"
