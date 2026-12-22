@@ -60,6 +60,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use client::WebRtcClient;
+pub use client::codecs::accepts as peer_accepts;
 pub use codecs::carries;
 pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;

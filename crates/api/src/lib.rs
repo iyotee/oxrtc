@@ -41,6 +41,7 @@ mod debug_routes;
 mod dot;
 mod edge;
 mod ffmpeg_routes;
+mod ffname;
 mod fmp4;
 mod forwarded;
 mod hls;
