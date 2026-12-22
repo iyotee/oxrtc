@@ -102,9 +102,47 @@ is read, with the bounds on a hash's work), `hashing.rs` (the lines
 checked against) and `verify.rs` (`Verifier`: constant-time checks for the
 cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
 `min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
-harness of the `auth_credential` target. The users, permissions, patterns, the
-`auth:` section and the `Authorizer` that A3 builds on them come after; D139
-holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+harness of the `auth_credential` target. D139 holds the forms a `pass:` takes
+and what MediaMTX 1.21.3 does with each.
+
+### Authentication: how a listener plugs in (F20A1, F20A3, D198)
+
+The contract is `oxrtc_core::auth` (`crates/core/src/auth.rs`, `auth/request.rs`,
+`auth/grant.rs`, `auth/ipnet.rs`): no I/O, no protocol, no new dependency. A
+listener reads what its protocol carries into an `AuthRequest` (the action, the
+stream name, the protocol, the client's address, the `Credentials` it sent:
+none, a user and password, a token, a Digest response, or the name a trusted
+proxy asserted) and calls `Authorizer::authorize`. It never compares a
+credential itself. The answer is a `Grant` (the user, an end, what it may do:
+`allows(action, path)` without asking again, `expired()` to select on, a
+generation) or a `Denied`:
+
+| `Denied` | what the listener does |
+|---|---|
+| `ask_credentials` | no credential was sent and one could pass: sends its challenge (`Authorizer::challenge(protocol)` says Basic, Digest, Bearer) and counts nothing |
+| `kind: Credentials` | a credential was refused, whatever the reason: waits `pause` (250 ms), answers 401 (RTSP 401, RTMP and SRT rejected) |
+| `kind: Banned` | the address failed too often: answers at once, 429 with `Retry-After` on HTTP, the connection closed elsewhere, no pause |
+| `kind: Unavailable` | a backend, a key set or the hashing gate could not answer: 503 with `Retry-After` |
+| `kind: Expired` | a token, a link or a grant is past its end |
+
+A long session (HLS, WHEP, a WebSocket, an RTSP read) ends at `Grant.expires_at`
+and asks `Authorizer::is_current(grant)` every 5 s. `oxrtc_core::authz`, the
+synchronous publish-or-read question of the ingest admission, still exists
+beside it and is replaced by an adapter over this trait when the listeners are
+wired (F20A5, F20P1).
+
+`crates/auth` implements the contract for the internal method: `pattern.rs`
+(`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
+regular expressions in all), `permission.rs` (`{action, path, except,
+protocols}`, `Rules` as a grant's scope), `user.rs` (`UserSpec` as the file
+wrote it, roles expanded, `User` built; `any`, `proxy_only`), `engine.rs`
+(`Engine`: the first user that fits the address, a permission and a proof lets
+the request through; a dummy hashing for an unknown user; `replace` keeps
+unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
+and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
+`rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
+`api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
+keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
@@ -1176,6 +1214,10 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `control_v1/page.rs`, `rate.rs` | `Page`: `page` from 0 and `per_page` 1 to 1,000, refused by parameter name and never by value (fuzz target `control_query`); `Kicks`: 30 a second per address, 4,096 addresses |
 | `v3/mod.rs`, `paths.rs`, `forward.rs`, `uuid.rs` | MediaMTX's control API, runtime side, under `/v3` (F21C3, D177), merged by `routes.rs` when `api.v3` is on: `GET /v3/info`, `/v3/paths/list`, `/v3/paths/get/{*name}`, `/v3/paths/forward-dests/list\|get` (and the deprecated `/v3/paths/forward/...`), `/v3/paths/static-sources/get/{*name}`. The path item and the page are `paths_routes::one` and `page`, the ones behind `GET /api/paths`: one implementation, two mounts. `uuid::parse` is Go's `uuid.Parse` (its five forms, its refusals), the reader of every `:id` the session kinds will bind. The kinds (`/v3/rtsp/sessions`, `/v3/rtmp/conns`, `/v3/hls/muxers` ...) wait for F21O1's record: a kind that does not run is `404`, as on MediaMTX. Fuzz target `v3_path`; `scripts/v3_diff.py` replays 33 routes against MediaMTX 1.21.3 |
 | `control_v1/streams.rs`, `tracks.rs`, `info.rs`, `listeners.rs`, `limits.rs` | a stream's item (MediaMTX's three states, sources, tracks with size, profile and level read from the SPS, consumers by kind, bytes), `Hub::restart`'s route, the build's facts, the connection pools the API bounds, every bound with its use |
+| `config_v1/mod.rs` | `/api/v1/config/*` (F21G3, D189): the router merged in `routes.rs`, `Shared` (the keyed hash of the ETags, the history, the one lock a check and its change share), `ConfigError` (MediaMTX's error shape, or the `412` that also names the current tag), `Meta` (who, `?persist`, `?dry_run`, `If-Match`, `If-None-Match`), the body and media-type checks |
+| `config_v1/model.rs`, `options.rs` | a stream's configuration object (`sources` as they run, redacted only in a view; strict keys) and its keyed-hash ETag; `StreamOption` and the `OPTIONS` slice, the one place a lane adds a per-stream setting (the regex path, always-available, recording, forwarding, hooks): today `preload`, held by the preload registry |
+| `config_v1/write.rs` | `Turn`: the lock, the preconditions, `validate` (everything `Hub::check` and each option know before anything is touched), `apply` (the sources first, the one step that can still be refused, then the options), `persist` (the file's writer of `PUT /api/streams`), the history entry, the answer with its `ETag`; every writing route and the rollback go through it |
+| `config_v1/streams.rs`, `history.rs`, `rollback.rs`, `validate.rs`, `merge.rs` | the routes of the object (list, read with `304`, `PUT`, `PATCH`, `DELETE`), the last 32 changes in memory (the stored form for a rollback, a redacted listing), `POST /rollback?to=n`, `POST /validate` (a stream object, or a file's text held to what `POST /api/config` would accept), and the bounded RFC 7386 merge patch (16 levels, 4,096 keys and items) |
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
