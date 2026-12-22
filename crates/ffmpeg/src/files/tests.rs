@@ -114,7 +114,7 @@ fn an_unreadable_directory_is_skipped() {
     tree.file("ok.mp4", 1);
     tree.file("locked/x.mp4", 1);
     let locked = tree.0.join("locked");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let files = list(std::slice::from_ref(&tree.0));
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     // Running as root reads it anyway.
