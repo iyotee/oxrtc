@@ -711,6 +711,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "path_table"
+path = "fuzz_targets/path_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtsp_udp_client"
 path = "fuzz_targets/rtsp_udp_client.rs"
 test = false
