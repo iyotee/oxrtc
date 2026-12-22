@@ -612,6 +612,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "slate_h264_sps"
+path = "fuzz_targets/slate_h264_sps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "onvif_source_spec"
 path = "fuzz_targets/onvif_source_spec.rs"
 test = false
