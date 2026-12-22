@@ -37,6 +37,7 @@ mod profiling;
 mod provenance;
 mod publish;
 mod rtsp_client;
+mod rtsp_publish;
 pub mod schema;
 mod schema_kind;
 mod schema_paths;
@@ -95,6 +96,7 @@ pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
     MAX_UDP_REORDER_MS, RTSP_CLIENT_TRANSPORTS, RtspClientSection,
 };
+pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
@@ -406,6 +408,10 @@ pub struct RtspSection {
     /// `rtsp.client:` (oxrtc only, F13C1): what a camera source does when
     /// its URL says nothing.
     pub client: RtspClientSection,
+    /// `rtsp.publish`, `publish_username`, `publish_password`,
+    /// `max_publishers`, `max_publishers_per_ip`, `override_publisher`
+    /// (F13P2, D182): who may publish into a stream by its name.
+    pub publish: RtspPublish,
 }
 
 impl Default for RtspSection {
@@ -429,6 +435,7 @@ impl Default for RtspSection {
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
             transports: RtspTransports::default(),
             client: RtspClientSection::default(),
+            publish: RtspPublish::default(),
         }
     }
 }
@@ -454,6 +461,7 @@ impl fmt::Debug for RtspSection {
             .field("trusted_proxies", &self.trusted_proxies)
             .field("transports", &self.transports)
             .field("client", &self.client)
+            .field("publish", &self.publish)
             .finish()
     }
 }

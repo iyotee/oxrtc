@@ -212,9 +212,101 @@ pub(crate) struct Announced {
 
 /// Reads an announced SDP: the medias this server can carry, at most
 /// `max_tracks` of them. Others are skipped.
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn parse_announce(body: &[u8], max_tracks: usize) -> Result<Vec<Announced>, String> {
+    let report = parse_announce_report(body, max_tracks)?;
+    Ok(report
+        .media
+        .into_iter()
+        .filter_map(|medium| if let Medium::Carried(track) = medium { Some(track) } else { None })
+        .collect())
+}
+
+/// A media of an announced SDP that this server does not carry. Its
+/// `SETUP` is still answered (its data dropped), so that a client that sets
+/// up every media it announced is not stopped by the one that is not carried.
+#[derive(Debug, Clone)]
+pub(crate) struct Skipped {
+    /// The words that name it (`video vp9`).
+    pub(crate) name: String,
+    /// Its `a=control`, if any.
+    pub(crate) control: Option<String>,
+}
+
+/// One media of an announced SDP.
+#[derive(Debug, Clone)]
+pub(crate) enum Medium {
+    /// Carried into the stream.
+    Carried(Announced),
+    /// Not carried.
+    Skipped(Skipped),
+}
+
+/// What an announced SDP held, in the order it listed it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Announcement {
+    pub(crate) media: Vec<Medium>,
+}
+
+impl Announcement {
+    /// The names of the medias that are not carried.
+    pub(crate) fn skipped(&self) -> Vec<&str> {
+        self.media
+            .iter()
+            .filter_map(|medium| if let Medium::Skipped(skipped) = medium { Some(skipped.name.as_str()) } else { None })
+            .collect()
+    }
+}
+
+/// Most medias that are not carried one announcement keeps (the SDP is
+/// bounded by the request's size, and a client has no use for more).
+const MAX_SKIPPED_KEPT: usize = 16;
+
+/// [`parse_announce`] that keeps what it skipped, for the `415` that names
+/// it when nothing was usable and for the `SETUP`s of the ones skipped.
+pub(crate) fn parse_announce_report(body: &[u8], max_tracks: usize) -> Result<Announcement, String> {
     let session = Session::parse(body).map_err(|e| format!("bad SDP: {e}"))?;
-    Ok(session.medias.iter().filter_map(announced).take(max_tracks).collect())
+    let mut report = Announcement::default();
+    let (mut carried, mut skipped) = (0, 0);
+    for media in &session.medias {
+        match announced(media) {
+            Some(track) if carried < max_tracks => {
+                carried += 1;
+                report.media.push(Medium::Carried(track));
+            }
+            // A carried media past the bound is skipped like any other.
+            _ if skipped < MAX_SKIPPED_KEPT => {
+                skipped += 1;
+                report.media.push(Medium::Skipped(Skipped { name: name_of(media), control: control_of(media) }));
+            }
+            _ => {}
+        }
+    }
+    Ok(report)
+}
+
+fn control_of(media: &Media) -> Option<String> {
+    media.attributes.iter().find(|a| a.attribute == "control").and_then(|a| a.value.clone())
+}
+
+/// `video vp9`: the media and its encoding, as far as the SDP says, cut to
+/// what is safe to put in an answer.
+fn name_of(media: &Media) -> String {
+    let pt = media.fmt.split_whitespace().next().unwrap_or_default();
+    let encoding = media
+        .attributes
+        .iter()
+        .filter(|a| a.attribute == "rtpmap")
+        .filter_map(|a| a.value.as_deref()?.split_once(' '))
+        .find(|(key, _)| *key == pt)
+        .and_then(|(_, rest)| rest.split('/').next())
+        .map_or_else(|| format!("type {pt}"), str::to_ascii_lowercase);
+    let name: String = format!("{} {encoding}", media.media)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
+        .take(48)
+        .collect();
+    name
 }
 
 fn announced(media: &Media) -> Option<Announced> {
@@ -257,7 +349,7 @@ fn announced(media: &Media) -> Option<Announced> {
         // Nothing publishes a data track yet (`publishable` refuses them above).
         MediaKind::Data => return None,
     };
-    let control = media.attributes.iter().find(|a| a.attribute == "control").and_then(|a| a.value.clone());
+    let control = control_of(media);
     let spec = DepacketizerSpec { media: media.media.clone(), encoding, clock_rate, channels, fmtp: prefixed("fmtp") };
     Some(Announced { control, info, spec })
 }
