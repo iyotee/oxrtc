@@ -1233,6 +1233,12 @@ a stream, starting at the first `add` and ending when it empties: a stream with 
 `rtsp_to_web_idle_s` is removed from the hub. The offer goes through the `WebRtcAnswerer` of `POST /api/webrtc`;
 the shim has no WebRTC of its own and creates no stream outside the hub's `upsert`.
 
+HASSHM2 (D185) adds `offer.rs` (the offer route of RTSPtoWeb, moved there, and the older server's `POST /stream`,
+`POST /stream/receiver/<id>`, `GET /stream/codec/<id>`: a form's address is a stream that already reads it or an
+ephemeral `rtspw_<hash>` one added to the same registry), `batch.rs` (`/streams/multi/control/add` and `/delete`, each
+stream through the registry's own `add` and `remove`) and `playback.rs` (the `hls` and `hlsll` addresses as `307`
+redirects to `/api/stream.m3u8`).
+
 ## The rest of go2rtc's API (`crates/api/src/control.rs`, M5 F7)
 
 The application's own routes, as go2rtc names them. `GET /api` answers the

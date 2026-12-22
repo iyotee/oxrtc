@@ -1249,7 +1249,18 @@ none of it.
 | `GET /stream/<id>/delete`, `/reload`, `/info` | on the streams the shim made; `404` / `409` for the others |
 | `/stream/<id>/channel/0/add`, `/edit`, `/reload`, `/info`, `/codec` | the channel's forms; `channel/0/delete` is refused (a stream is its one channel: delete the stream); `codec` lists the tracks the stream has now, `[{"Type": "H264", "kind": "video"}]`, a list where the library's `get_codec_info` insists on an object (Home Assistant never calls it) |
 | `POST /stream/<id>/channel/0/webrtc` | form `data` (base64 offer), the answer base64 text, through `POST /api/webrtc`'s answerer; any stream of the server by id |
-| not served | RTSPtoWeb's `/stream/<id>/channel/0/hls/...`, `hlsll`, `mse` playback addresses and its batch routes (`/streams/multi/control/...`): HASSHM2 decides them; `?token=` and `?uuid=` are ignored |
+| `POST /streams/multi/control/add`, `/delete` | RTSPtoWeb's batch routes: `{"streams": {id: stream}}` and an array of ids; each as its own route makes it, `200` with `{id: {status, payload}}` and status 0 overall when any failed; at most 256 (HASSHM2) |
+| `GET /stream/<id>/channel/0/hls/live/index.m3u8`, `hlsll/live/index.m3u8` | `307` to this server's own HLS session of the stream (`/api/stream.m3u8?src=`); no second HLS (HASSHM2) |
+| not served | RTSPtoWeb's `/stream/<id>/channel/0/mse` WebSocket (its protocol is a byte `9` with the codec list, then the init segment and fragments; `/api/ws` `{"type":"mse"}` is this server's, which a client written for RTSPtoWeb does not speak), its `save/mp4` and `poster.jpg` addresses and its `/ui` pages; `?token=` and `?uuid=` are ignored |
+
+The older RTSPtoWebRTC server's routes (`deepch/RTSPtoWebRTC`, HASSHM2, D185), which the same library's
+`WebRTCClient` speaks:
+
+| Route | oxrtc | go2rtc 1.9.15 (measured) |
+|---|---|---|
+| `POST /stream` form `url`, `sdp64` | `{"sdp64": answer}`; the stream that reads the address, or an ephemeral `rtspw_<hash>` stream (registry cap, idle removal); `{"error": ...}` with a status | `307` to `/stream/` |
+| `POST /stream/receiver/<id>` form `data` | the answer as base64 text, for a stream that exists | `404 stream not found` (a stream named `receiver` is looked for) |
+| `GET /stream/codec/<id>` | a bare array of codecs | `404 stream not found` (a stream named `codec`) |
 
 The keys are `api.rtsp_to_web`, `api.rtsp_to_web_max` and `api.rtsp_to_web_idle_s`
 ([CONFIGURATION.md](CONFIGURATION.md)); every route sits behind the API's credential (a server URL of the library

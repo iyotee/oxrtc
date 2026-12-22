@@ -556,7 +556,15 @@ without such a stream, `409` for one that is not the shim's.
 
 ### `GET /stream/{id}/delete`
 
-Removes the stream; its viewers end. `404` or `409` as `edit`.
+Removes the stream; its viewers end. `404` or `409` as `edit`. `POST` and `DELETE` do the same (RTSPtoWeb's current server accepts them as well; a `GET` that a page of another site sent is refused `403`).
+
+### `POST /stream/{id}/delete`
+
+As the `GET`.
+
+### `DELETE /stream/{id}/delete`
+
+As the `GET`.
 
 ### `GET /stream/{id}/reload`
 
@@ -579,6 +587,14 @@ The channel's source changes, as `edit`.
 
 Refused `400` for a stream of the shim's: a stream is its one channel, and a
 stream without it is a stream deleted (`/stream/{id}/delete`).
+
+### `POST /stream/{id}/channel/{channel}/delete`
+
+As the `GET`.
+
+### `DELETE /stream/{id}/channel/{channel}/delete`
+
+As the `GET`.
 
 ### `GET /stream/{id}/channel/{channel}/reload`
 
@@ -605,6 +621,75 @@ anyone; `?token=` and `?uuid=` are ignored). `404` for no such stream,
 `400` for a form with no `data` or one that is not base64 (`{"status": 0, ...}`),
 `500 streams: <reason>` when no source opens, `503` past the session limits,
 `501` when WebRTC is off.
+
+### `POST /streams/multi/control/add`
+
+RTSPtoWeb's batch route (HASSHM2): body `{"streams": {"<id>": <the body of /stream/{id}/add>, ...}}`, at
+most 256 streams. Each is made as `/stream/{id}/add` makes it (the same checks, the same registry and
+caps), and the answer is `200 {"status": 1, "payload": {"<id>": {"status": 1, "payload": "success"}}}`
+with each stream's own status and reason, **`"status": 0` overall when any failed**: read each
+result even on `200`. `400` for a body that is not a non-empty `streams` object, `403` without
+`api.allow_stream_changes`.
+
+### `POST /streams/multi/control/delete`
+
+Body: an array of ids (`["a", "b"]`, or `{"streams": [...]}`), at most 256. Each is removed as
+`/stream/{id}/delete` does, with the same per-stream answer as the batch add.
+
+### `GET /stream/{id}/channel/{channel}/hlsll/live/index.m3u8`
+
+The same `307` as `hls/live/index.m3u8` below: one session kind serves both names.
+
+### `GET /stream/{id}/channel/{channel}/hls/live/index.m3u8`
+
+RTSPtoWeb's playback addresses, `hls` and `hlsll` (HASSHM2): `307` to `/api/stream.m3u8?src=<stream>`, this
+server's own HLS session (its playlist's addresses are relative, so a player that follows the
+redirect resolves them against it; the playlist carries the Low-Latency parts to a client that
+asks for them, so both names go to the one session kind). `404` for no such stream. The same
+credential is needed as for every route. RTSPtoWeb's MSE WebSocket address (`.../channel/0/mse`)
+is **not served**: its first message is a byte `9` and the codec list, then the init segment and
+the fragments (a protocol of its own, where `/api/ws` takes JSON commands); use `/api/ws` with
+`{"type": "mse"}`.
+
+## The older RTSPtoWebRTC server's routes
+
+The server Home Assistant's `rtsp_to_webrtc` integration spoke before RTSPtoWeb (HASSHM2, D185),
+`deepch/RTSPtoWebRTC`. They answer on the same listener, behind the same credential, cross-site
+rule, limits and `api.rtsp_to_web`, and fail as `{"error": "<reason>"}` (the one field its
+client library reads) with a status. Home Assistant's library, given a server that answers both
+protocols, picks RTSPtoWeb's; go2rtc 1.9.15 answers `POST /stream` with a `307` to `/stream/` and `404 stream not found` on the two
+others, and `404` on the batch routes (measured, 2026-12-22).
+
+### `POST /stream`
+
+Form fields `url` (the camera's address, at most 2048 bytes, no control character) and `sdp64`
+(the offer, base64); other fields are read as nothing. The answer is `200 {"sdp64": "<base64
+answer>"}` (the session's resource in `Location`, oxrtc only). The stream it plays is, in this order:
+
+1. a stream of this server that already reads exactly that address (one connection to a camera
+   that rations them; no permission needed, as any stream may be watched by its id);
+2. else a **stream made for the request**, named `rtspw_` and 16 hex digits of the address (the
+   same address is the same stream, for every viewer), counted in the shim's registry
+   (`api.rtsp_to_web_max`), made only while `api.allow_stream_changes` holds and the address is a
+   served scheme, removed `api.rtsp_to_web_idle_s` after its last viewer, never written to the
+   configuration file.
+
+`400` for a form without `url` or `sdp64`, a bad address or scheme, `403` without
+`api.allow_stream_changes`, `503` past the registry's cap (`too many shim streams`) or the session
+limits, `500 streams: <reason>` when no source opens, `501` when WebRTC is off.
+
+### `POST /stream/receiver/{id}`
+
+For a stream that exists (any stream of the hub): form field `data` (the offer, base64; `suuid` is
+read as nothing), the answer base64 as plain text, as `/stream/{id}/channel/0/webrtc`. `404` for no
+such stream. The ids `receiver` and `codec` are not stream ids of the RTSPtoWeb routes (a stream
+named like them could not be reached on these paths).
+
+### `GET /stream/codec/{id}`
+
+The codecs of the stream's tracks as they are now, a bare JSON array
+`[{"Type": "H264", "kind": "video"}, ...]` (empty for a stream nobody reads yet; nothing is
+opened for the question). `404 {"error": ...}` for no such stream.
 
 ## Media
 
