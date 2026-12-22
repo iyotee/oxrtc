@@ -1974,6 +1974,7 @@ handle).
 |---|---|
 | `limits.rs` | the places: at most 16 sessions, the 17th `Busy` naming `webrtc.max_pull_sessions` |
 | `admit.rs` | which candidates of the peer are dialled (D188): the class of each against the signalling host's, port 0, unspecified, multicast, names and the cloud metadata address refused, 64 a session, the SDP filtered before str0m reads it |
+| `hosts_tests.rs` | tests of the local side: the loopback rule, `pull_ips`, `pull_interfaces`, `pull_networks` (the socket's family), `pull_udp_ports` and its exhausted-range refusal (D188) |
 | `offer.rs` | what an SDP may hold before str0m parses it (64 KiB, 8 media lines), the codecs an offer lists, host candidate lines, a trickle message's bound |
 | `codecs.rs` | the one table between the core's codecs and str0m's (F30's VP8, VP9, AV1, G.722 are one line each), and what an offer lists (D176): H.264 in packetization mode 1 first and one mode-0 line last, the caller's codec order kept, transport-cc, `nack`, `nack pli` and `ccm fir` without `goog-remb`, RTX for video, stereo Opus with in-band FEC, no RED, ULPFEC, comfort noise or telephone events |
 | `engine.rs` | the `Rtc`, the SDP exchange of either role, what its events mean (connected, closed, lost, media, str0m's reception statistics), the handshake deadline, the keyframe requests (`keyframe.rs`) and what a sender report says (`timing.rs`) |
@@ -2662,6 +2663,14 @@ Where the servers listen beyond a plain port, and who a peer really is.
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
   refuse a track set up twice and channels that overlap.
+  A client that publishes by name (F13P2, D182) takes `recorder_named.rs`:
+  `ANNOUNCE` is judged by the core's `Ingest` (`RtspServerConfig::ingest`, built
+  by `apps/oxrtc/src/ingest.rs` from `rtsp.publish*`), `auth_publish.rs` is the
+  gate's publisher side (whose credential a request needs: `Scope`; the Digest
+  or Basic check against `Authorizer::secret`), the stream is claimed at
+  `RECORD` and its lease's end is watched beside the socket
+  (`PublishLease::closed_owned`); the medias the server does not carry are
+  tracks with no depacketizer (`recorder.rs` `Track`): set up, never read.
   `udp/` is RTP over UDP to readers (F13S2, D161): `mod.rs` binds one pair of
   sockets (`rtsp.udp_listen`, RTCP on the next port) and reads both,
   `table.rs` tells a session by the address of its connection and its

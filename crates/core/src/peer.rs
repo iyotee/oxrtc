@@ -158,11 +158,15 @@ pub struct AddressFilters {
     /// `udp4`, `udp6`, `tcp4`, `tcp6` or a CIDR, as go2rtc's `networks`
     /// writes them; empty is unrestricted.
     pub networks: Vec<String>,
-    /// Whether a session may gather a loopback host candidate. Only true
-    /// when the signalling host itself is loopback (D104): go2rtc cannot
-    /// pull over loopback at all (measured 2026-12-01, its client API has no
-    /// loopback filter and its producer retries forever); MediaMTX can.
+    /// Whether a session may gather a loopback host candidate when
+    /// `loopback` does not say. Set by the source's driver when the
+    /// signalling host itself is loopback (D104): go2rtc cannot pull over
+    /// loopback at all (measured 2026-12-01, its client API has no loopback
+    /// filter and its producer retries forever); MediaMTX can.
     pub allow_loopback: bool,
+    /// `webrtc.pull_loopback`: `Some` decides, `None` leaves it to
+    /// `allow_loopback`.
+    pub loopback: Option<bool>,
 }
 
 /// What a [`PeerConnector`] is given to open a session.
