@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::fuzzing::{name_bytes, pattern_bytes, template_bytes};
+use super::fuzzing::{builds, name_bytes, pattern_bytes, table_bytes, template_bytes};
 
 fn seeds(target: &str) -> Vec<Vec<u8>> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target);
@@ -19,9 +19,11 @@ fn seeds(target: &str) -> Vec<Vec<u8>> {
 
 #[test]
 fn the_committed_seeds_pass() {
-    for (target, harness) in
-        [("path_pattern", pattern_bytes as fn(&[u8]) -> Result<(), String>), ("path_template", template_bytes)]
-    {
+    for (target, harness) in [
+        ("path_pattern", pattern_bytes as fn(&[u8]) -> Result<(), String>),
+        ("path_template", template_bytes),
+        ("path_table", table_bytes),
+    ] {
         let found = seeds(target);
         assert!(found.len() >= 4, "{target}: seeds missing");
         for seed in found {
@@ -48,6 +50,13 @@ proptest! {
     }
 
     #[test]
+    fn any_bytes_build_a_table_that_answers_as_the_linear_reading_does(
+        data in proptest::collection::vec(any::<u8>(), 0..400),
+    ) {
+        prop_assert_eq!(table_bytes(&data), Ok(()));
+    }
+
+    #[test]
     fn any_bytes_keep_the_template_bounds(data in proptest::collection::vec(any::<u8>(), 0..400)) {
         prop_assert_eq!(template_bytes(&data), Ok(()));
     }
@@ -70,4 +79,22 @@ proptest! {
     fn any_bytes_keep_the_name_rules(data in proptest::collection::vec(any::<u8>(), 0..64)) {
         prop_assert_eq!(name_bytes(&data), Ok(()));
     }
+}
+
+/// A generator that never builds a table tests nothing: a good share of random
+/// inputs must get past the first refusal.
+#[test]
+fn the_table_generator_builds_a_good_share_of_its_inputs() {
+    let mut state = 0x9e37_79b9_u32;
+    let mut built = 0;
+    for _ in 0..400 {
+        let data: Vec<u8> = (0..120)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                state.to_le_bytes()[2]
+            })
+            .collect();
+        built += usize::from(builds(&data));
+    }
+    assert!(built >= 100, "{built} of 400 inputs built a table");
 }

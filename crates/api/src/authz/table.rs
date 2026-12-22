@@ -6,7 +6,7 @@
 //! that no row lists). The rows say what a credential must be allowed to do;
 //! [`super::routes`] turns a row and a request into the checks to run.
 
-pub use super::names::{Action, Protocol};
+pub use oxrtc_core::auth::{Action, Protocol};
 
 /// Where the stream name a check applies to comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -21,6 +21,7 @@
 
 pub mod aac;
 pub mod accounts;
+pub mod auth;
 pub mod authz;
 pub mod backoff;
 pub mod bits;

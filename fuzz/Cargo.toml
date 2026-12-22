@@ -424,6 +424,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_cidr"
+path = "fuzz_targets/auth_cidr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_pattern"
+path = "fuzz_targets/auth_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "jwt_token"
 path = "fuzz_targets/jwt_token.rs"
 test = false
@@ -692,6 +706,13 @@ bench = false
 [[bin]]
 name = "path_template"
 path = "fuzz_targets/path_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_table"
+path = "fuzz_targets/path_table.rs"
 test = false
 doc = false
 bench = false

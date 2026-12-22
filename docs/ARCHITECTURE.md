@@ -102,9 +102,47 @@ is read, with the bounds on a hash's work), `hashing.rs` (the lines
 checked against) and `verify.rs` (`Verifier`: constant-time checks for the
 cheap kinds, Argon2 and bcrypt on the blocking pool behind a gate of
 `min(cpus / 2, 4)` permits with a 2 s wait, then `Busy`); `fuzzing.rs` is the
-harness of the `auth_credential` target. The users, permissions, patterns, the
-`auth:` section and the `Authorizer` that A3 builds on them come after; D139
-holds the forms a `pass:` takes and what MediaMTX 1.21.3 does with each.
+harness of the `auth_credential` target. D139 holds the forms a `pass:` takes
+and what MediaMTX 1.21.3 does with each.
+
+### Authentication: how a listener plugs in (F20A1, F20A3, D198)
+
+The contract is `oxrtc_core::auth` (`crates/core/src/auth.rs`, `auth/request.rs`,
+`auth/grant.rs`, `auth/ipnet.rs`): no I/O, no protocol, no new dependency. A
+listener reads what its protocol carries into an `AuthRequest` (the action, the
+stream name, the protocol, the client's address, the `Credentials` it sent:
+none, a user and password, a token, a Digest response, or the name a trusted
+proxy asserted) and calls `Authorizer::authorize`. It never compares a
+credential itself. The answer is a `Grant` (the user, an end, what it may do:
+`allows(action, path)` without asking again, `expired()` to select on, a
+generation) or a `Denied`:
+
+| `Denied` | what the listener does |
+|---|---|
+| `ask_credentials` | no credential was sent and one could pass: sends its challenge (`Authorizer::challenge(protocol)` says Basic, Digest, Bearer) and counts nothing |
+| `kind: Credentials` | a credential was refused, whatever the reason: waits `pause` (250 ms), answers 401 (RTSP 401, RTMP and SRT rejected) |
+| `kind: Banned` | the address failed too often: answers at once, 429 with `Retry-After` on HTTP, the connection closed elsewhere, no pause |
+| `kind: Unavailable` | a backend, a key set or the hashing gate could not answer: 503 with `Retry-After` |
+| `kind: Expired` | a token, a link or a grant is past its end |
+
+A long session (HLS, WHEP, a WebSocket, an RTSP read) ends at `Grant.expires_at`
+and asks `Authorizer::is_current(grant)` every 5 s. `oxrtc_core::authz`, the
+synchronous publish-or-read question of the ingest admission, still exists
+beside it and is replaced by an adapter over this trait when the listeners are
+wired (F20A5, F20P1).
+
+`crates/auth` implements the contract for the internal method: `pattern.rs`
+(`""`, a name, `~regex` in the dialect of `oxrtc_core::paths`, a glob; 1024
+regular expressions in all), `permission.rs` (`{action, path, except,
+protocols}`, `Rules` as a grant's scope), `user.rs` (`UserSpec` as the file
+wrote it, roles expanded, `User` built; `any`, `proxy_only`), `engine.rs`
+(`Engine`: the first user that fits the address, a permission and a proof lets
+the request through; a dummy hashing for an unknown user; `replace` keeps
+unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
+and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
+`rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
+`api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
+keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
@@ -2010,13 +2048,13 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
 | `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
 
-## Paths: names, patterns and templates (`crates/core/src/paths/`, N-PATHS-REGEX PC1, D136, D137, D138)
+## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
 
 MediaMTX's `paths:` model on oxrtc's streams (plan `PLAN-N-PATHS-REGEX.md`): a key is a plain name, a `~regex` or the
 alias `all_others`; a name a client asks for that no stream has is matched against the table and, when an entry fits,
 the stream is made from the entry's sources with `$G1`, `$MTX_PATH` and `$MTX_QUERY` filled in. This first step is the
-pure part, with no network and no protocol; the table, the hub's resolution and the file that fills them are PC2 to PC6
-and PF1 to PF5.
+pure part, with no network and no protocol; PC2 adds the table of entries and what a new table asks of the streams; the hub's
+resolution (PC3) and the settings in force on a stream (PC4) are the next steps, and the file that fills the table is PF2.
 
 | File | What it holds |
 |---|---|
@@ -2024,7 +2062,12 @@ and PF1 to PF5.
 | `pattern.rs` | `PathPattern` (`parse("~^cam(\d+)$")`, `captures`, `is_match`, `groups`; bounds 1024 bytes, 32 groups, 1 MiB compiled, 250 nesting), `PathKey` (`Exact`, `Pattern`, `AllOthers` for `all`, `all_others` and `~^.*$`; `order`: patterns by byte order of their text, the alias last) |
 | `golang.rs` | Go's `regexp` dialect on the `regex` crate: the rewrite of the pattern text (ASCII `\d \w \s \b`, `\Q..\E`, stray braces, named groups as plain groups, class corner cases) and the refusals (flags `u x R`, `\u`, lone `\1`, repeat counts over 1000 or multiplying over 1000, `a**`) |
 | `template.rs` | `Template::parse` and `expand`, `PathContext{name, captures, query}`; `highest_group`, `placeholder_in_authority`; 4096 bytes in and out, `$MTX_QUERY` 1024 bytes, percent-encoded and only after a `?` |
-| `fuzzing.rs` | the harnesses of the targets `path_pattern` and `path_template` |
+| `conf.rs` | `PathPartial` (what an entry says: every field optional; `over` merges), `PathDefaults`, `PathConf` (`new(defaults, partial)`: MediaMTX's `newPath`, checked: `SourceKind` `Publisher` / `Sources(Vec<Template>)` / `Redirect`, `on_demand` yes/no/unset, delays, `max_readers`, `override_publisher`, `fallback`, `use_absolute_timestamp`, `source_fingerprint`, `allow_capture_in_host`, `capture_hosts`, `max_dynamic`, and the family slots); `ConfError`; 8 sources, 256 keys and 4096 values of slots, a delay of at most 366 days |
+| `family.rs` | `Secret` (`Debug` shows `<redacted>`), `Family`, `FamilyValue` (a typed value that prints only its size), `Slot`; `Family::recreates` is the part of the classification a family owns |
+| `capture.rs` | `CaptureHosts`: the machines a source made from a client's name may connect to (names, addresses, networks; never loopback, link-local, unspecified or multicast) |
+| `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
+| `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
+| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template` and `path_table` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
 touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to
@@ -2032,7 +2075,9 @@ touch names**: the recorder (F19) and every protocol that publishes keep the pla
 boundary, because the hub now accepts `a b` and `x:y`. A lane that needs a `~regex` matcher (F19's `record.streams`,
 F20's permission paths) uses `PathPattern`, not a second engine; `crates/record/src/select.rs` still has its own
 compile step and moves onto it when F19 next touches it. `crates/core/tests/data/pattern_corpus.tsv` and
-`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`).
+`name_corpus.tsv` are MediaMTX's own verdicts (`scripts/paths_corpus.py`, `scripts/paths_names.py`); `find_golden.tsv` is 194 answers of two
+real MediaMTX gateways to "which entry serves this name" (`scripts/paths_find_golden.py`: a publisher's ANNOUNCE, SETUP and RECORD per name,
+`confName` read back from `/v3/paths/get`), asserted by `crates/core/tests/find_golden.rs`.
 
 ## Ingest: a client publishes into a stream (`crates/core/src/{ingest,ingest_types,ingest_lease,ingest_names,authz,publisher}.rs`, M6 F13P1, D80)
 

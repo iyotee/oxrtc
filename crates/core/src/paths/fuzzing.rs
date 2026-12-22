@@ -2,6 +2,7 @@
 //! their proptest twins in `fuzzing_tests.rs`): what a pattern, a name, a
 //! template and a query may do to the server, whatever the bytes.
 
+pub use super::table_fuzzing::{builds, table_bytes};
 use super::{ClientPathName, MAX_EXPANSION_LEN, PathContext, PathPattern, StreamName, Template, validate_stream_name};
 
 /// `pattern NUL name`: the pattern is compiled within its bounds (1024 bytes,
