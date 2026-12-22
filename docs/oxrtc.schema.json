@@ -2933,6 +2933,49 @@
           "minimum": 1,
           "type": "integer"
         },
+        "pull_interfaces": {
+          "description": "the interfaces a pulled WebRTC session takes its host candidates from (go2rtc's `filters.interfaces`, which in go2rtc applies to the server only); empty is every one",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array"
+        },
+        "pull_ips": {
+          "description": "the local addresses a pulled WebRTC session takes its host candidates from (go2rtc's `filters.ips`); empty is every one",
+          "items": {
+            "anyOf": [
+              {
+                "format": "ipv4",
+                "type": "string"
+              },
+              {
+                "format": "ipv6",
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "pull_loopback": {
+          "description": "whether a pulled session gathers a loopback host candidate: by default only when the signalling host is itself loopback (go2rtc cannot pull over loopback at all, measured 2026-12-01; MediaMTX can); `true` always, `false` never",
+          "type": "boolean"
+        },
+        "pull_networks": {
+          "description": "the transports and families a pulled WebRTC session gathers candidates of (go2rtc's `filters.networks`); `udp6` alone binds the session's socket on IPv6, `udp4` and `udp6` together bind IPv4; the `tcp` ones are ICE over TCP",
+          "items": {
+            "enum": [
+              "udp4",
+              "udp6",
+              "tcp4",
+              "tcp6"
+            ]
+          },
+          "type": "array"
+        },
         "pull_stun_timeout_ms": {
           "default": 5000,
           "description": "how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless",
@@ -2946,6 +2989,25 @@
           "maximum": 600000,
           "minimum": 1,
           "type": "integer"
+        },
+        "pull_udp_ports": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 65535,
+                "minimum": 1024,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "pattern": "^[0-9]{4,5}-[0-9]{4,5}$",
+              "type": "string"
+            }
+          ],
+          "description": "the range the UDP port of each pulled WebRTC session is taken from, the first free one from a random start (go2rtc's `filters.udp_ports`, MediaMTX's `LocalRandomUDP` and the range of an interface); a range with no free port is a refusal naming this key"
         },
         "queue_max_mib": {
           "default": 8,
