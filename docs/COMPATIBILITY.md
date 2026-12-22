@@ -246,7 +246,7 @@ took the answer with it.
   "producers": [{
     "url": "rtsp://***@192.168.1.100:554/live/ch00_0",
     "medias": ["video, recvonly, H265", "audio, recvonly, PCMA/16000"],
-    "receivers": [{"codec": {"codec_name": "pcma", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
+    "receivers": [{"codec": {"codec_name": "pcm_alaw", "codec_type": "audio", "clock_rate": 16000}, "packets": 1234}]
   }],
   "consumers": [{
     "format_name": "preload",
@@ -1739,6 +1739,17 @@ and what `GET /api/v1/streams/cam` answers for the same camera. go2rtc 1.9.15 ha
 | `400 {"status":"error","error":"strconv.ParseUint: parsing \"abc\"..."}` | `400 {"status":"error","error":"page is invalid"}` | oxrtc never echoes the value |
 | `404 {"status":"error","error":"path not found"}` | `404 {"status":"error","error":"unknown stream"}` | |
 | `/v3/info {version, started}` | `/api/v1/info`: `oxrtc_version`, `go2rtc_api_version`, `started`, `uptime_seconds`, `build_target`, `features` | a superset |
+
+## One file, both sections: `streams:` with `paths:` (N-PATHS-REGEX PF2, D196)
+
+A go2rtc file runs as written, and so does a MediaMTX path section (`paths:` and `pathDefaults:`, copied from a
+`mediamtx.yml`); a file may hold both. A literal `paths:` entry that gives a source is a stream; a name in both
+sections is one stream (sources from `streams:`, settings from `paths:`) and giving it sources twice is refused. A
+`paths:` source is pulled and held from the start as MediaMTX does (`sourceOnDemand: no`, its default), a `streams:`
+source waits for a reader as go2rtc's does, and a `sourceOnDemand` the file writes decides for both. Where oxrtc
+refuses what MediaMTX accepts: a source template naming a group its pattern lacks (`~^cam(\d+)$` with `$G2`, or a plain
+name with `$G1`), measured accepted by 1.21.3 and refused when the file is read. Patterns and `all_others` are read and
+checked and do not serve a name yet.
 
 ## Runtime paths: `GET /api/paths` against MediaMTX's `/v3/paths` (N-PATHS-REGEX PA1, D148)
 

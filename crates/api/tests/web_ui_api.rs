@@ -39,7 +39,7 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
     // command channel (restart and exit could not be done).
     assert_eq!(
         shown["allow"],
-        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false})
+        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false})
     );
     assert_eq!(shown["log"], false);
 
@@ -53,13 +53,14 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
         allow_kick: true,
         reload: false,
         hooks_test: false,
+        path_changes: false,
     };
     let api =
         Api::build(|s| s.with_permissions(everything).with_commands(commands).with_logs(Arc::new(LogRing::default())));
     let shown = api.call(Method::GET, "/api").await.json();
     assert_eq!(
         shown["allow"],
-        serde_json::json!({"stream_changes": false, "config_read": true, "config_write": true, "restart": true, "exit": true, "reload": false, "hooks_test": false}),
+        serde_json::json!({"stream_changes": false, "config_read": true, "config_write": true, "restart": true, "exit": true, "reload": false, "hooks_test": false, "path_changes": false}),
         "config_write reads the file too"
     );
     assert_eq!(shown["log"], true);

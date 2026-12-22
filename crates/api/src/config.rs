@@ -289,6 +289,24 @@ pub struct StreamLimits {
     /// `api.transcode_idle_grace_ms`: the same for an `ffmpeg:` source that
     /// encodes; one that only copies keeps `idle_grace_ms` (D36).
     pub transcode_idle_grace_ms: Option<u64>,
+    /// `api.max_dynamic_streams`: streams a `paths:` pattern may create from
+    /// clients' requests at once (N-PATHS-REGEX PF2); `None` is
+    /// [`DEFAULT_MAX_DYNAMIC_STREAMS`], and `Some(0)` serves no name the file
+    /// does not write.
+    pub max_dynamic_streams: Option<usize>,
+}
+
+/// The streams `paths:` patterns may create at once when
+/// `api.max_dynamic_streams` is not given.
+pub const DEFAULT_MAX_DYNAMIC_STREAMS: usize = 256;
+/// The most `api.max_dynamic_streams` takes.
+pub const MAX_DYNAMIC_STREAMS: usize = 65536;
+
+impl StreamLimits {
+    /// `api.max_dynamic_streams` with its default applied.
+    pub fn dynamic_streams(&self) -> usize {
+        self.max_dynamic_streams.unwrap_or(DEFAULT_MAX_DYNAMIC_STREAMS)
+    }
 }
 
 /// A consumer queue's budget (oxrtc only, D15): `rtsp.queue_*` for the RTSP

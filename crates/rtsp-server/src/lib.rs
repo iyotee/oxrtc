@@ -35,7 +35,7 @@ mod outbox;
 mod pace;
 mod packetize;
 mod udp_leg;
-pub use packetize::carries;
+pub use packetize::{accepts_publish, carries};
 mod peer;
 mod publish;
 mod reader;
