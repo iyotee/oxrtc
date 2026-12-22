@@ -10403,3 +10403,43 @@ came 84-95 ms after the connection (by their policies, not re-run against this c
 path with FFmpeg decoding every picture with `-xerror` and no error line; a camera that never answers is asked again at
 the paces above and the pull still starts at its keyframe. Not done here: the loss shim, lip sync through the bench
 frame code and `duplicates` (see the ROADMAP's WP2a).
+
+## D168 - MPEG-TS read as tracks and frames: pictures cut by the codec's own rules, one clock, a keyframe is an IDR (F14 TSDMX2, 2026-12-22)
+
+`TsSource` (`crates/mpegts/src/source.rs`) is the `Demuxer` of D75 with one reader
+per elementary stream: bytes in any pieces give `SourceEvent::{Tracks, TrackChanged,
+Frame, Discontinuity, Skipped, Unreadable, Refused, Failed}`. What the two
+references do (go2rtc 1.9.15 read in `pkg/h264/h264.go`, `pkg/mpegts`; MediaMTX
+1.21.3 in `internal/protocols/mpegts/to_stream.go`, which hands the access unit the
+demuxer library gives it) and what oxrtc does:
+
+| | go2rtc | MediaMTX | oxrtc |
+|---|---|---|---|
+| a PES is | one access unit | one access unit | any number of units; an access unit is what H.264 7.4.1.2.3 and H.265 7.4.2.4.4 say (a delimiter, a parameter set or an SEI after a picture, a first slice of another picture, compared by `frame_num`, `pps_id`, `idr_pic_id` and the picture order count fields), so a PES with two pictures gives two frames and one picture over two PES gives one |
+| keyframe | an IDR (`IsKeyframe`, `h264.go:27`) | the downstream H.264 format's random access, which is the IDR (mediacommon's `IsRandomAccess`; not in the cloned sources, not measured here) | an IDR (H.264) or an IRAP (H.265, types 16 to 21); a picture that starts after a recovery point SEI is told apart (`recovery_point`) and is not one |
+| a first picture | the first access unit | the first access unit | the first keyframe with its parameter sets; what comes before is counted, not given |
+| parameter sets | as the stream has them | as the stream has them | in band ahead of every keyframe (the depacketizer's `EachKeyFrame`), access unit delimiters and filler dropped |
+| a loss | not examined | not examined | the PES is dropped, the picture the lost PES would have gone on with is given, and the track waits for its next keyframe |
+| a clock that wraps (26.5 h) or jumps | not examined | not examined | one continuous axis: 33 bits unwrapped against the last time of any stream, a step over 10 s (or an announced discontinuity that is not where a continuous clock would be) closed up 3000 ticks after the last |
+| tracks | probes up to 5 MiB or 5 s, later streams lost (the plan's reading, `demuxer.go`) | when the demuxer library says | when every stream of the program gave a first frame, or `probe_ms` (1000) of the stream's own time went by, or `probe_bytes` (5 MiB) are held; a stream that shows itself later is added to the end and the tracks said again |
+| AAC in LATM (`0x11`) | no case for it in `pkg/mpegts/demuxer.go` | read (`to_stream.go`, `MPEG4AudioLATM`) | read through `oxrtc_codec::latm` (one parser, fuzzed there) |
+| G.711 in `0x90`/`0x91` (Tapo) | read (`demuxer.go:396`) | not in the cloned sources | read, dated by sample count |
+
+**Why a keyframe stays an IDR.** An x264 stream with `intra-refresh=1` writes one IDR and then
+a recovery point every wave; FFmpeg 8's `ffprobe` marks both as `K`. Both references
+wait for an IDR, so a viewer joining such a camera waits for the first one. oxrtc gives the same
+`keyframe` flag as them (the core's contract of a point to cut a segment or answer a PLI)
+and says the recovery points too, so a consumer that can start there has what it needs; none uses it yet
+(ROADMAP, TSDMX2).
+
+**Not decided here, measured later.** An unbounded video PES is complete when its last
+transport packet is padded with stuffing, which would give a frame one frame sooner than waiting for
+the next PES start (both references wait). It is not done: the demuxer would need to say where a PES
+ends, and nothing here measured the gain on a camera.
+
+**Why this is the same or better.** Every NAL unit, AAC frame, Opus packet size, time and
+keyframe flag of FFmpeg 8.0.1's H.264 (B-frames, delimiters, intra refresh), H.265, AAC (ADTS and LATM) and Opus
+streams equals what `ffmpeg -c copy` writes and `ffprobe -show_packets` shows, read whole, byte by byte and in
+pieces (`tests/source_ffmpeg.rs`). What no reference does is told apart on streams made by hand (`source_tests.rs`):
+several pictures in a PES, a picture over two, a clock past the wrap, a lost packet. Not measured here: go2rtc's and
+MediaMTX's own behaviour on those streams (only their sources were read).
