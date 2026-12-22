@@ -211,6 +211,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/stream.mjpeg", get(crate::mjpeg::stream_mjpeg))
         .route("/api/stream.aac", get(crate::aac::stream_aac))
+        .route("/api/stream.ts", get(crate::ts::stream_ts))
         .route("/api/stream.y4m", get(crate::y4m::stream_y4m))
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))

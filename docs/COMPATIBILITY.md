@@ -1384,6 +1384,20 @@ tables from both servers; oxrtc writes the standard tables into them anyway (D46
 Not served: go2rtc's `POST /api/stream.mjpeg?dst=` (an MJPEG pushed into a stream: an ingest, M6),
 `stream.ascii` (M6). `stream.aac` is served by F14 TSOUT1 (D76) and `stream.y4m` (YUV4MPEG2) by P7 (D69, [API.md](API.md)): go2rtc's `stream.y4m` is an empty `200` for a stream that is not raw already (measured), oxrtc's decodes the picture in one FFmpeg a reader (4 at once).
 
+## `stream.ts` (F14 TSOUT2, D183)
+
+oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), a go2rtc camera (H.264 and AAC, 720p).
+
+| Client | go2rtc 1.9.15 `stream.ts` | oxrtc `stream.ts` |
+|---|---|---|
+| `ffmpeg -v warning -xerror -i URL -f null -` (5 s) | exits 0, says `non-existing PPS 0 referenced` and `no frame!` for each picture before the first keyframe it can decode (its PAT and PMT are written once, at the start, and the parameter sets are not repeated) | exits 0 and says nothing |
+| `ffprobe` on the URL | not measured | `mpegts`, h264 and aac |
+| ffprobe on a cut that starts at a byte that is no packet's, 20 001 bytes before a keyframe | not measured (it writes its tables once, at the start, which a cut does not hold) | `mpegts`, h264 and aac, and 10 or more pictures decoded from the cut |
+| time to the first bytes of the body, a camera already read | 18 ms | 8 ms |
+
+go2rtc's muxer (`pkg/mpegts/muxer.go`) writes no program clock reference at all; oxrtc writes one on every picture.
+Not tried yet: ffplay, VLC, mpegts.js in a browser, a set-top box (TSOUT2's next step).
+
 ## HLS and DASH (`stream.m3u8`, `stream.mpd`, M5 F6, D47)
 
 | Request | oxrtc | go2rtc 1.9.15 | MediaMTX 1.21.3 |
