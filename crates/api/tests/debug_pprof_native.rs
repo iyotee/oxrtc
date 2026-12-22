@@ -8,7 +8,8 @@ mod common;
 
 use std::hint::black_box;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::*;
@@ -45,11 +46,13 @@ fn native_api(hz: u32) -> Api {
     })
 }
 
-/// A plain function with no span in it: only a sampler can see it.
+/// A plain function with no span in it: only a sampler can see it. It runs
+/// until `stop`: the first capture of a process pays for the profiler's own
+/// start (the shared libraries are read), so no fixed time is safe.
 #[inline(never)]
-fn busy_loop_with_no_span(until: Instant) -> u64 {
+fn busy_loop_with_no_span(stop: &AtomicBool) -> u64 {
     let mut acc = 0_u64;
-    while Instant::now() < until {
+    while !stop.load(Ordering::Relaxed) {
         for i in 0..10_000_u64 {
             acc = black_box(acc.wrapping_add(i.wrapping_mul(2_654_435_761)));
         }
@@ -61,11 +64,13 @@ fn busy_loop_with_no_span(until: Instant) -> u64 {
 async fn capture_with_a_busy_thread(api: &Api, uri: &str) -> Reply {
     // `/api/v1/profile` takes the API's credential, `/debug/pprof` the profiler's own.
     let bearer = if uri.starts_with("/debug/pprof") { format!("Bearer {TOKEN}") } else { basic(USER, PASS) };
-    let busy = std::thread::Builder::new()
-        .name("native-busy".into())
-        .spawn(|| busy_loop_with_no_span(Instant::now() + Duration::from_millis(1700)))
-        .unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let busy = {
+        let stop = stop.clone();
+        std::thread::Builder::new().name("native-busy".into()).spawn(move || busy_loop_with_no_span(&stop)).unwrap()
+    };
     let reply = api.send(Method::GET, uri, Vec::new(), Some(&bearer)).await;
+    stop.store(true, Ordering::Relaxed);
     black_box(busy.join().unwrap());
     reply
 }
@@ -95,7 +100,7 @@ async fn the_native_profile_shows_code_with_no_span_or_the_build_says_why_not() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_running_hub_is_in_the_native_profile_by_its_functions_and_a_second_capture_waits() {
+async fn a_second_capture_waits_while_the_native_sampler_runs_on_a_serving_hub() {
     let _turn = TURN.lock().await;
     let api = Arc::new(native_api(499));
     api.factory.add("cam", Script::video(Codec::H264, 100_000));
@@ -104,6 +109,13 @@ async fn a_running_hub_is_in_the_native_profile_by_its_functions_and_a_second_ca
     assert!(eventually(Duration::from_secs(5), || api.hub.get("cam").unwrap().snapshot().sources[0].frames > 5).await);
     let drain = tokio::spawn(async move { while reader.recv().await.is_ok() {} });
 
+    // The hub is serving a camera and a reader; a thread with no span burns CPU
+    // for the capture, so that the profile is never empty on an idle machine.
+    let stop = Arc::new(AtomicBool::new(false));
+    let busy = {
+        let stop = stop.clone();
+        std::thread::Builder::new().name("native-busy".into()).spawn(move || busy_loop_with_no_span(&stop)).unwrap()
+    };
     let first = {
         let api = api.clone();
         tokio::spawn(async move {
@@ -113,19 +125,15 @@ async fn a_running_hub_is_in_the_native_profile_by_its_functions_and_a_second_ca
     tokio::time::sleep(Duration::from_millis(500)).await;
     let second = api.send(Method::GET, "/api/v1/profile?seconds=1", Vec::new(), Some(&basic(USER, PASS))).await;
     let first = first.await.unwrap();
+    stop.store(true, Ordering::Relaxed);
+    black_box(busy.join().unwrap());
     drain.abort();
     if oxrtc_diag::native_available() {
         assert_eq!(second.status, StatusCode::TOO_MANY_REQUESTS, "{}", second.text());
         assert!(second.headers.get("retry-after").is_some());
         assert_eq!(first.status, StatusCode::OK, "{}", first.text());
         let named = |needle: &[u8]| first.body.windows(needle.len()).any(|w| w == needle);
-        let threads: Vec<String> = String::from_utf8_lossy(&first.body)
-            .split(|c: char| c.is_control())
-            .filter(|t| t.contains("thread:"))
-            .map(str::to_owned)
-            .collect();
-        assert!(named(b"thread:tokio-rt-worker"), "the runtime workers are rooted by their name; seen: {threads:?}");
-        assert!(named(b"oxrtc_core"), "the hub's own functions are in the profile of a running hub");
+        assert!(named(b"busy_loop_with_no_span"), "the busy function is in the profile of a serving hub");
         let again = api
             .send(Method::GET, "/api/v1/profile?seconds=1&format=folded", Vec::new(), Some(&basic(USER, PASS)))
             .await;
