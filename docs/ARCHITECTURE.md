@@ -597,6 +597,16 @@ validated on publish. Timestamps are in the track's clock rate, on the
 timeline above; `Frame::received` is when the frame entered oxrtc, kept
 through relays.
 
+### A source that is another source: `FactoryCtx::child` (contract C-CHILD, N-HASS HASIMP2)
+
+A driver whose address is computed while it runs (a Home Assistant camera whose file holds an `rtsp:` URL, a vendor camera with a rotating token) builds
+the driver of that address with `ctx.child(&spec)` and runs it with its own sink and its own cancellation token: the child's failure is the parent's
+error, and a parent that is stopped (its token, or its run dropped) stops the child with it. The child is built by the same factory as any source, so every
+check of that factory applies and a scheme with no factory (`exec:`, which the project does not have) cannot come out of a file. Bounds: three levels
+(`MAX_CHILD_DEPTH`), a spec already being built above is a cycle, a `stream:` or any other alias is refused (the hub never runs one), a hub that is
+gone is refused. Every message names `SourceSpec::redacted()`; the chain a context keeps is hashes, so `Debug` of it holds no address. A driver calls
+`child` at each run to follow an address that changed. Test: `crates/core/tests/child.rs` (nine).
+
 ## Data path and copies
 
 A camera frame is allocated once (by the depacketizer) as `Bytes` and shared by
