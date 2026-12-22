@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import hass_keys
 import pull_keys
 from cams.mtx_server import MediamtxCameraServer
 from cams.publisher import CameraServer, stream_names
@@ -29,11 +30,11 @@ class NoLanAddress(RuntimeError):
 def camera_server(data: dict, workdir: Path, count: int, lan: str | None = None):
     """The camera server of this scenario: a go2rtc (or, for `upstream: mediamtx`, a MediaMTX), its WebRTC
     listener on the LAN address when the cameras are pulled. `lan` is the address to use (None: asked of the PC)."""
-    if not pull_keys.pulled(data):
+    if not (pull_keys.pulled(data) or hass_keys.is_hass(data)):
         return CameraServer(workdir, count)
     host = lan or lan_address()
     if host is None:
-        raise NoLanAddress("a pulled scenario needs the PC's LAN address (go2rtc cannot pull over 127.0.0.1); "
+        raise NoLanAddress("a pulled or hass scenario needs the PC's LAN address (go2rtc cannot pull over 127.0.0.1); "
                            "set OXRTC_BENCH_LAN_ADDRESS")
     cls = MediamtxCameraServer if pull_keys.upstream(data) == "mediamtx" else CameraServer
     return cls(workdir, count, host=host)
