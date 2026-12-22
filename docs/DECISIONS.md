@@ -8771,6 +8771,75 @@ expression that needs quoting makes a file that does not parse (an error, never 
 Changes if: a go2rtc file in the wild depends on a value pasted into the structure (a variable holding `key: value` lines),
 which is the injection this refuses; or a service manager's credentials directory holds a name this refuses.
 
+## D134 - RTSP client tunnels: the pumps live in the codec crate, a password goes out only when the server asks for it, and a redirect is an error (2026-12-14)
+
+F13T2: `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` (MediaMTX's schemes) and go2rtc's
+`#transport=ws://[user:pass@]host[:port]/path` (and `wss://`) on the RTSP client.
+
+**What the references do** (measured on the binaries, 2026-12-14; the bytes of F13T1's captures agree):
+
+- **MediaMTX 1.21.3**, as a client (`source: rtsp+ws://u:p%40ss@127.0.0.1:<port>/cam` against a recording TCP
+  server): `GET / HTTP/1.1`, `Host: 127.0.0.1:<port>`, `User-Agent: Go-http-client/1.1`, `Sec-WebSocket-Protocol:
+  rtsp.onvif.org`, **no `Authorization`**: the URL's credentials are the RTSP login only, and the path of the URL is not
+  the WebSocket's target (it is `/`). `rtsp+http://...`: `GET /cam HTTP/1.1` with `X-Sessioncookie` (32 hex digits) and
+  `Accept: application/x-rtsp-tunnelled`, then a `POST /cam` with `Content-Length: 30000` and one base64 body, again
+  with no `Authorization`. No port: `rtsp+ws` dials 554 and `rtsps+ws` 322 (a listener on each told them apart);
+  `rtsp+http` with no port reached none of 80, 322, 443, 554 and 8554 within 12 s (cause not traced). It serves both
+  tunnels on its RTSP port. What it answers to a `401` of the tunnel was not measured.
+- **go2rtc 1.9.15**, as a client of `#transport=ws://` (its own process pulling through a tunnel front): `GET <path as
+  written>` with `Sec-WebSocket-Protocol: binary` (Axis cameras ask for it); with user information in the address it
+  **sends `Authorization: Basic` on its first request, before any challenge** (Go's HTTP client does) and, on a `401`
+  that offers Digest, asks again with Digest; other challenges end the source (`unsupported auth`, read in
+  `pkg/tcp/request.go`). Its HTTP client follows redirects (Go's default, 10 hops: read in `pkg/tcp/request.go`, no
+  `CheckRedirect`). It has no HTTP tunnel client and no tunnel scheme.
+
+**What oxrtc does, and why it is the same or better.**
+
+- Both dialects, each as its reference sends it: the four schemes take MediaMTX's (`/` and `rtsp.onvif.org` for the
+  WebSocket, the URL's path and a 32-digit cookie for the HTTP tunnel) and `#transport=ws://` go2rtc's (the address
+  as written, `binary`). Default ports 554 and 322, as MediaMTX's measured.
+- **A password goes out only when the server asks for it.** go2rtc sends Basic first, whether the server needs it
+  or not (and in clear text on a `ws://` address); MediaMTX sends none on the tunnel's own requests (what it does with a `401` was not measured). oxrtc sends nothing, reads the
+  `401`, and answers with Digest when it is offered and Basic otherwise (`http-auth`, the client the HTTP webcam driver and retina
+  already use: no new dependency), once, on a fresh connection, with the method of each request (the HTTP tunnel's `POST`
+  is answered for `POST`). A server that needs no login never sees the password; a server that offers Digest
+  never sees it in clear text. The URL's credentials of an `rtsp+ws://` source are lent to the tunnel's HTTP too
+  (a camera that guards its WebSocket with the camera's own login); in
+  `#transport=ws://user:pass@...` the credentials belong to the WebSocket alone and the RTSP URL's go to RTSP.
+- **A redirect is an error** (`the server answered 302 to the WebSocket upgrade (a redirect is not followed)`), never
+  followed: a tunnel that bounces the client to another host is the classic way to point a camera gateway at an
+  internal address, and no camera sends one. go2rtc follows up to 10.
+- **`wss://` checks the certificate of a name and not of an address** (go2rtc's `https`: an address has no
+  certificate an authority signs); `#insecure` turns it off and `#verify` forces it, `#fingerprint=` pins it, as for `rtsps`.
+  `rtsps+...` is unchecked unless `#verify` says so, as `rtsps` is (D20).
+- **The tunnel's media is TCP.** `#transport` on a tunnel scheme can say only `tcp`; a tunnel inside a tunnel
+  (`#transport=ws://` on `rtsp+ws://`), `#transport=ws://` on `rtsps://` or `rtspx://`, `#verify` on a plain `rtsp+ws` are refused
+  when the stream is made. A tunnel to a loopback port of this very server is a tunnel, not the alias of one of its streams.
+- **One implementation of each tunnel, for both sides.** The part that runs a tunnel over a connection (decode,
+  mask, pong, ping, close; base64 both ways) is `rtsp-tunnel`'s feature `io`
+  (`pump.rs`, `pump_http.rs`): a pipe of 64 KiB each way for the RTSP code and one task for the wire. The client
+  here uses it as a `Connector` of retina (D20's hook); the server of F13T3 will use the same code, so that a frame
+  is read and written in one place only. The cost is an in-memory copy and a task per tunnel; a camera's
+  stream is a few megabits, which that does not notice. The `io` feature keeps the fuzz harness free of Tokio.
+- A quiet WebSocket is pinged every 30 s (RTSP's own keepalive is a request every half of the session timeout; an
+  idle NAT forgets a connection sooner); only the latest ping is answered, so a flood costs one pong, not one each.
+  The masking key of every frame is drawn from the system's random source; no random source, no frame.
+- Nothing about a source's credentials or target is printed: the tunnel's debug text has neither, every refusal is a
+  sentence of ours, and the spec's redaction covers `#transport=ws://user:pw@`.
+
+**Proofs** (real): MediaMTX 1.21.3 serves `rtsp+ws` and `rtsp+http` on its RTSP port with FFmpeg's test pattern published
+and oxrtc plays both; a tunnel front (the server side of both tunnels, test code) in front of go2rtc 1.9.15 plays in all
+three of oxrtc's forms; go2rtc's own `#transport=ws://` client pulls through the front with no login, with a Basic and
+with a Digest one (`crates/rtsp-client/tests/peers.rs`); the fake camera behind the front covers Digest on both tunnels,
+Basic, a refused login, a redirect, a server that is not HTTP, TLS (`rtsps+ws`, `rtsps+http`, `wss`) and `#verify`
+(`tests/tunnels.rs`); the pumps are tested in `rtsp-tunnel` on both roles. Not proven here: Axis and Dahua cameras
+themselves (the plan's "recorded handshakes" are go2rtc's measured `GET`, `binary`, Basic then Digest above; no camera was opened).
+
+Changes if: a camera is found that wants `rtsp.onvif.org` on a `#transport=ws://` address (the subprotocol is then
+a fragment), or whose WebSocket target for `rtsp+ws://` is the URL's path and not `/`, or a tunnel server that
+refuses the first request without credentials and closes before the challenge (it would need Basic sent first, as go2rtc does,
+behind an option), or MediaMTX's `rtsp+http` default port is found to be 80.
+
 ## D135 - The slate's text raster and sound generators: an original font, silence written by hand, and where each codec's floor is (F24 G1, 2026-12-14)
 
 `crates/slate` (`oxrtc-slate`) holds what an always-available stream shows and plays while its source is away; this is
@@ -10777,6 +10846,51 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D185 - The older RTSPtoWebRTC server's routes, the batch routes and RTSPtoWeb's HLS addresses (HASSHM2, 2026-12-22)
+
+`crates/api/src/rtsptoweb/` (`offer.rs`, `batch.rs`, `playback.rs`) completes HASSHM1's family. The library
+`rtsp-to-webrtc` 0.6.1 speaks two servers: RTSPtoWeb's (HASSHM1) and the older `deepch/RTSPtoWebRTC`, whose
+`WebRTCClient.offer_stream_id` posts `url` and `sdp64` to `POST /stream` and reads `{"sdp64": ...}`. Measured on go2rtc
+1.9.15 (2026-12-22, `work/hasshm/g2r2`): `POST /stream` is a `307` to `/stream/`; `POST /stream/receiver/<id>`,
+`GET /stream/codec/<id>` are `404 stream not found` (it looks for a stream named `receiver` or `codec`);
+`POST /streams/multi/control/add` is `404`; `/stream/<id>/channel/0/hls/live/index.m3u8` and `.../mse` are `500
+SetRemoteDescription called with no ice-ufrag`. MediaMTX 1.21.3 has none of these routes. RTSPtoWeb's current source
+(deepch/RTSPtoWeb, `doc/api.md` and `internal/server/api_streams.go`, MIT, read as the specification) fixes the batch
+bodies: `{"streams": {id: stream}}` and an array of ids, answered `200` with a status per stream and `0` overall when
+one failed; its `delete` answers `GET`, `POST` and `DELETE`.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| `POST /stream` (url + sdp64) | `307` | none | `{"sdp64"}`, a stream made for the address |
+| batch add / delete | `404` | none | per-stream status, at most 256 |
+| `hls`, `hlsll` aliases | `500` | none | `307` to this server's own HLS session |
+| streams a request can make | no bound | n/a | `api.rtsp_to_web_max`, idle removal |
+
+Decisions:
+
+1. *One stream for an address, found before it is made.* `POST /stream` reads the stream that already reads exactly
+   that address (a hub stream with that one source, the operator's or an earlier request's) before it makes one: a
+   camera that rations its connections (the owner's XM cameras) is not opened twice, and watching an existing stream
+   needs no permission to change streams (the same credential watches any stream by id through `/api/webrtc`).
+   Otherwise the stream is `rtspw_` and the 16 hex digits of the address's FNV-1a (the hash `src_<hash>` already uses:
+   one function, `streams::fnv_hex`), counted in HASSHM1's registry (one cap, one idle sweep, one list), made only
+   while `api.allow_stream_changes` holds. A collision of two addresses is a `409` on the second, never an overwrite.
+2. *Errors tell their status.* The plan said `500` for every failure of the old form; the library reads `{"error"}`
+   from any status of 400 or more, so the status is exact (`400` bad form or scheme, `403` permission, `503` past the
+   cap or the session limits, `500` a source that does not open, `501` WebRTC off) and the body is the old server's.
+3. *The cap answers `503`* (the plan's wording) here, where HASSHM1's management routes answer `429`: an offer is a
+   request for a service the server cannot give now, a management call is a client past its quota. Both name
+   `api.rtsp_to_web_max`.
+4. *`receiver` and `codec` are no stream ids.* The old server's paths `/stream/receiver/<id>` and `/stream/codec/<id>`
+   would be shadowed by a stream of that name, so the ids are refused (`400`) instead of made unreachable.
+5. *HLS is aliased by a redirect, MSE is not.* `hls/live/index.m3u8` and `hlsll/live/index.m3u8` answer `307` to
+   `/api/stream.m3u8?src=<stream>`: the playlist's addresses are relative, so a player that follows the redirect reads
+   this server's own session, with Low-Latency parts for a client that asks (one session kind serves both names): no
+   second HLS. RTSPtoWeb's `mse` WebSocket is a different protocol (a binary message of `9` and the codec list, then
+   the init segment and fragments; `/api/ws` takes JSON commands), and a WebSocket redirect is not followed by a
+   browser: it would be a second MSE writer, so it is **not served** and is listed in COMPATIBILITY for the owner.
+6. *Delete answers `GET`, `POST` and `DELETE`*, as RTSPtoWeb's current server does; the cross-site refusal of HASSHM1
+   applies to all three.
 
 ## D183 - `stream.ts`: the stream's own codecs as MPEG-TS, the tables before every keyframe and every 100 ms, a clock reference on every picture (F14 TSOUT2, 2026-12-22)
 
@@ -10799,8 +10913,92 @@ route's own table cadence (`ts.rs` `Tables`) when it lands; the route's tests st
 
 Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H.264 and AAC): `ffmpeg -v warning -xerror` reads 5 s of oxrtc's output with no
 message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
-that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
-Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. An H.265 camera is written as it is, and as the stream's H.264 for `video=h264`: the reader that says nothing of what it decodes
+(`stream.mp4`, `stream.ts`) was given `codecs not matched` for that filter, because only a reader that lists its decoders reached the transcode made on demand
+(D57); `h265_fallback::subscribe` now reaches it for any reader whose own wish leaves the H.265 out and whose subscription found no picture (with the sound alone as
+well), so `stream.mp4?video=h264` on an H.265 camera is transcoded too, with `ffmpeg.h265_to_h264: false` giving the old answer (test in
+`crates/core/tests/h264_transcode.rs`; on the real path `apps/oxrtc/tests/stream_ts.rs`: ffprobe reads `hevc` by default and `h264` for the filter, FFmpeg decodes
+3 s of the derived picture in silence). A source that comes back with a new track list goes on in the same response
+(`crates/api/tests/stream_ts.rs`, fake source: a second PMT lists the new tracks). Not done here: VLC, a set-top box, bench TS05 (TSOUT6).
+
+## D192 - The streaming MPEG-TS writer: the tables every 100 ms, a clock at least every 40 ms, a restart that is marked; twice the references' overhead, on purpose (F14 TSDMX3, 2026-12-22)
+
+`StreamMux` (`crates/mpegts/src/mux.rs`) is the writer of a stream that goes on (`stream.ts`, SRT, UDP, a recording,
+forwarding), beside the `Writer` that HLS segments are made of and whose bytes it does not change. What the two
+references write, measured on the same 12 s clip (libx264 640x360 at 25 fps with a keyframe a second, AAC at 48 kHz,
+copied, not re-encoded) and read back by `ffprobe -v warning` and `ffmpeg -v warning -xerror` (FFmpeg 8.0.1):
+
+| | go2rtc 1.9.15 `GET /api/stream.ts` | MediaMTX 1.21.3 recorder, `recordFormat: mpegts` | oxrtc `StreamMux` |
+|---|---|---|---|
+| bytes for 980 735 (go2rtc, oxrtc) or 1 152 984 (MediaMTX, its own run) bytes of elementary stream | 1 038 136 (5.85 % over) | 1 225 384 (6.28 % over) | 1 101 868 (12.35 % over) |
+| PAT and PMT | once, at the start (1 pair in 8.6 s) | 11 pairs in 10 s (one a keyframe) | 86 pairs in 8.6 s: every 100 ms and before every keyframe |
+| a clock reference | read in `pkg/mpegts/muxer.go`: none | not decomposed | at least every 40 ms, in the PES of the picture track, alone in a packet (no payload, counter not moved) when pictures are sparse |
+| sound | several AAC frames in one PES (81 PES of 404 frames by the packets' flags) | 190 PES | one PES per frame (404) |
+| messages of `ffprobe -v warning` and `ffmpeg -xerror` on the whole file | none | none | none |
+| a reader that joins at a packet | no tables at all after the first pair (not measured further) | about one pair a keyframe (11 in 10 s with a keyframe a second), so up to a second (inferred from the counts, not measured by joining) | the tables within 100 ms (a join at every packet of 4 s of H.264 with AAC: at most 12 600 ticks of clock to the next pair, 9 000 of period and 3 600 of the clock's own spacing), then a keyframe |
+
+**Why the overhead is twice theirs.** 3.3 points are the tables (a pair is 376 bytes, ten a second, at 114 KB/s of
+stream); the rest is the sound, a PES of its own per frame (a frame of 270 bytes takes two packets, the second mostly
+stuffing; go2rtc's bundling saves about 3 points and MediaMTX's some). Both are choices the owner's bar made (a join
+within 100 ms is FFmpeg's `pat_period` default, and a player that joins a live view at any packet is the reason `stream.ts`
+exists; not bundling sound keeps the latency of a frame, 21 ms, where a bundle of five holds 100 ms). The price is
+recorded, not hidden. Not done: an option that bundles sound frames into one PES up to a size and a time
+(FFmpeg's `pes_payload_size`, 2930 bytes by default), which would bring the overhead near theirs for a viewer that
+does not mind 100 ms (ROADMAP, TSDMX3).
+
+**Restarts.** `mark_discontinuity()` moves the PMT's version up one, writes the tables, and flags the next clock
+reference `discontinuity_indicator`; a frame whose time is 30 s or more from the last clock (either way) does the
+same without the version, so a source that stalls for an hour costs one flagged packet and not 3.6 million filler
+packets. Measured on FFmpeg 8.0.1: a restart that jumps forward 100 s reads with no error (`ffprobe` warns "DTS
+discontinuity" on its own, whoever wrote the stream, so the test says nothing on warnings there); times that start again
+at the same values make FFmpeg's demuxer say "DTS out of order" and drop nothing; this crate's `TsSource` follows both.
+
+**G.711 is refused unless asked.** FFmpeg 8.0.1 reads no stream type for it, measured by writing the same samples
+under each: `0x90` and `0x91` give an unknown codec ("parser not found for codec none", probing never ends), `0x06` with no
+descriptor a data stream (`bin_data`); FFmpeg's own muxer writes none. go2rtc writes `0x90` only for the Tapo camera's
+back channel (`pkg/tapo`) and reads `0x90`/`0x91`; this crate's demuxer reads them too. So `MuxOptions::g711` (off by
+default) writes go2rtc's `0x90` (A-law) and `0x91` (mu-law), 8 kHz mono, bit for bit (proved through `TsSource`); without it a
+G.711 track is refused with that sentence.
+
+**Clock, delay and time.** The clock reference is the decode time of the picture track's frame without the delay
+(`muxdelay_ms`, 700 like FFmpeg), never back (the later of a frame's time and the last reference), and the PES carry
+their times that much ahead, so a reference never runs ahead of a decode. A call writes at most what its gap owes:
+3000 clock-only packets, 3000 table pairs, 20 000 null packets (a constant rate: `muxrate`, 100 kbit/s to 1 Gbit/s,
+counted from the last restart, the rest forgiven); the options are checked at `new` and refused with their range
+(THREAT_MODEL.md). Frames must come in the order of their decode times across the tracks within the skew the delay
+absorbs, which is what a subscription delivers; handed in the order of a foreign interleave (go2rtc's file, audio ahead
+of video by up to a second) the clock still never goes back but its references come from whichever frame is later.
+
+Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
+`crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
+
+## D190 - The codec matrix is a document the tests hold, and `/api/streams` names a codec the way go2rtc's JSON does (F30 CDC3, 2026-12-22)
+
+F30 CDC3. Three lanes add codecs at once; a list of what each path carries, kept by hand, drifts the day it is written. `docs/CODECS.md` is
+the list, and `apps/oxrtc/tests/docs_codecs.rs` is what keeps it true.
+
+**The matrix.** One row per codec of `Codec::ALL`, 16 columns (RTSP in, out and publish; WebRTC out and pull in; WHIP in; MSE and
+`stream.mp4`; HLS fMP4 and TS; TS in and out; RTMP and FLV; recording; SRT; MoQ; the automatic derivation), one table for oxrtc and one for
+each reference server. A cell is `done`, `no(reason)`, `lane(ID)`, `n/a` or `measure(ID)`. oxrtc's cells are held to the crates:
+`done` exactly where the crate behind the column carries the codec; a column no crate answers for yet (F10, F19, F15, F36, F11's route) may not
+say `done`, so the lane that builds it has to add its crate's answer to the test in the same commit, which is the point; every `lane(ID)` must be
+a ROADMAP item. The reference tables are held to the same rows, columns and grammar only: a cell there is a measurement, not a function.
+
+**Why a route's list is data.** `stream.mp4`, HLS and `stream.ts` each carried the list of codecs they ask a stream for as a literal in the
+route (`mp4.rs`, `ts.rs`, `hls/routes.rs`), and the lists had drifted (Opus and PCM in `stream.mp4`, not in HLS; Opus in `stream.ts`, not in HLS TS).
+They are constants of `crates/api/src/outputs.rs` now, the routes read them, and `serves(Output, Codec)` answers for the document, refusing a
+codec the writer carries but the route does not ask for with a sentence that says so. A lane that lets an output take a codec adds it to a list
+and the test names the cell to flip.
+
+**The names.** go2rtc's `Codec.MarshalJSON` (`pkg/core/codec.go`) writes `codec_name` as FFmpeg's name (`hevc`, `mjpeg`, `pcm_alaw`, `pcm_mulaw`,
+`pcm_s16be`, `vp8`, `vp9`, `av1`, `flac`, `mp3`) and passes any other rtpmap name through as it came (`G722`, `AAL2-G726-32`). oxrtc writes
+FFmpeg's name for every codec it names (`ffprobe` prints the same for the same stream: `mpeg4`, `mpeg1video` or `mpeg2video`, `mp1`, `mp2` or `mp3`
+by layer, `ac3`, `eac3`, `g722`, `adpcm_g726` or `adpcm_g726le` by packing, `pcm_u8`, `pcm_s24be`, `klv`), so a client that reads go2rtc's
+JSON reads oxrtc's, and one that matches on `ffprobe`'s names reads it too. The `medias` lines keep the rtpmap form (`H265`, `PCMA/16000`), as
+go2rtc's. A pass-through track is named by its encoding in lower case. `ffname.rs` is a match with no default arm, so a codec added to the vocabulary fails to compile there until it is named. `GET /api/streams.dot` uses the same name.
+
+**Not changed.** The existing `label` field and MediaMTX's `/v3/paths` labels keep their forms. Measured: `go2rtc.exe` 1.9.15's own source (`pkg/core/codec.go:44-80`),
+not remembered; the reference cells come from the measurements D116, D118 and D119 recorded, not from a new run.
 
 ## D191 - The path configuration API: MediaMTX's CRUD, nothing kept from a failed change, secrets hidden, off unless the file allows it (N-PATHS-REGEX PA2, 2026-12-22)
 

@@ -88,6 +88,12 @@ pub(crate) fn from_mse(family: &str, rest: &str) -> Vec<Codec> {
     ROWS.iter().filter(|row| row.mse.contains(&family) && (row.mse_rest)(rest)).map(|row| row.codec).collect()
 }
 
+/// The RFC 6381 families an MSE `codecs=` entry asks `codec` with: none for a
+/// codec a browser has no name for.
+pub(crate) fn from_mse_names(codec: Codec) -> &'static [&'static str] {
+    row_of(codec).map_or(&[], |row| row.mse)
+}
+
 /// Whether the API names `codec`, or why not.
 pub fn carries(codec: Codec) -> Carry {
     match row_of(codec) {

@@ -51,7 +51,7 @@ it; reopened on the first request).
 | A stream's sources changed while it plays (`PUT`/`PATCH` `/api/streams`, a reloaded file) | consumers kept (measured, D67) | readers kept where it can (hot reload) | done: same stream, readers kept, a source in both lists keeps running (D67) | - |
 | Home Assistant's mirrored/turned camera (`#raw=-vf hflip` and the three others it writes) | runs the text as FFmpeg arguments | - | done: built-in filter chains, no free argument (D67, D6 narrowed) | - |
 | RTSP over UDP, UDP multicast | no (TCP only) | yes | no | M6 |
-| RTSP tunnelled (WebSocket, HTTP) | WebSocket | WebSocket, HTTP | no | M6 |
+| RTSP tunnelled (WebSocket, HTTP) | WebSocket (client only) | WebSocket, HTTP (client and server) | client done (F13T2, D134: `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` and go2rtc's `#transport=ws://`, read from MediaMTX 1.21.3 and through a front to go2rtc 1.9.15); server: F13T3 | F13T3 |
 | RTSP backchannel (two-way audio, ONVIF Profile T) | yes | no | no | M6 |
 | HTTP MJPEG (multipart), JPEG polled | yes | no (through FFmpeg) | done | - |
 | HTTP/TCP raw streams: FLV, MPEG-TS, H.264/H.265 bitstream, ADTS, WAV, Y4M | yes | MPEG-TS (UDP), RTP (UDP) | no | M6 |

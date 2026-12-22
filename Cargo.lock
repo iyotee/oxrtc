@@ -1834,17 +1834,20 @@ dependencies = [
  "oxrtc-audio",
  "oxrtc-auth",
  "oxrtc-core",
+ "oxrtc-depacketize",
  "oxrtc-diag",
  "oxrtc-ffmpeg",
  "oxrtc-hass",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-mp4",
+ "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-onvif-client",
  "oxrtc-rawnet",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
+ "oxrtc-slate",
  "oxrtc-webrtc",
  "proptest",
  "rpassword",
@@ -2290,11 +2293,16 @@ dependencies = [
 name = "oxrtc-rtsp-client"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "futures-util",
+ "getrandom 0.3.4",
+ "http-auth",
+ "md-5",
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-net",
+ "oxrtc-rtsp-tunnel",
  "percent-encoding",
  "proptest",
  "rcgen",
@@ -2339,9 +2347,12 @@ name = "oxrtc-rtsp-tunnel"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "getrandom 0.3.4",
+ "oxrtc-rtsp-tunnel",
  "proptest",
  "sha1 0.10.7",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
