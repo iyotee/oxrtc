@@ -6,7 +6,7 @@
 #   wsl.exe -d Debian -u root -- bash /mnt/k/.../bench/netem/run_r03.sh --servers go2rtc,oxrtc,mediamtx \
 #       --reps 1 --duration 40 --session nt3-smoke
 #
-# Arguments after the script name go to bench/run.py after `--scenarios R03`. The binaries are the ones
+# Arguments after the script name go to bench/run.py after `--scenarios R03` (`R03_SCENARIO=<id>` names another scenario file: the control run of the NT3 notes). The binaries are the ones
 # README.md names; a variable already set wins (OXRTC_BIN, OXRTC_GO2RTC, OXRTC_MEDIAMTX, OXRTC_FFMPEG,
 # OXRTC_BROWSER_CHANNEL, OXRTC_PLAYWRIGHT_FROM). The machine's bench lock is not taken here (the lock is a
 # Windows-side script); a measured run holds it first: `bash oxrtc-lanes/bench-lock.sh acquire <who>`.
@@ -38,4 +38,4 @@ fi
 export OXRTC_BENCH_HOOK=${OXRTC_BENCH_HOOK:-}
 
 bash "$HERE/lab.sh" check || exit 3
-cd "$REPO" && exec python3 bench/run.py --scenarios R03 "$@"
+cd "$REPO" && exec python3 bench/run.py --scenarios "${R03_SCENARIO:-R03}" "$@"
