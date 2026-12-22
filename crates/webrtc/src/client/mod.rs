@@ -22,9 +22,9 @@
 //! sent to the peer and a data channel (WP5), RTCP feedback beyond the first
 //! picture's request (WP2).
 
-mod codecs;
+pub(crate) mod codecs;
 mod engine;
-mod frames;
+pub(crate) mod frames;
 mod io;
 mod limits;
 mod offer;

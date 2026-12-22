@@ -214,9 +214,25 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         max_sessions: config.webrtc.max_sessions.unwrap_or(defaults.max_sessions),
         max_sessions_per_ip: config.webrtc.max_sessions_per_ip.unwrap_or(defaults.max_sessions_per_ip),
         playout: playout(config, defaults.playout),
+        publish: publish_config(config, &defaults.publish),
         microphone_off: (!config.webrtc.allow_microphone)
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
         ..defaults
+    }
+}
+
+/// The publishers' side of `webrtc:`: its limits and timings.
+fn publish_config(config: &Config, defaults: &oxrtc_webrtc::PublishConfig) -> oxrtc_webrtc::PublishConfig {
+    let webrtc = &config.webrtc;
+    let millis =
+        |value: Option<u64>, default: std::time::Duration| value.map_or(default, std::time::Duration::from_millis);
+    oxrtc_webrtc::PublishConfig {
+        max_publishers: webrtc.max_publishers.unwrap_or(defaults.max_publishers),
+        max_publishers_per_ip: webrtc.max_publishers_per_ip.unwrap_or(defaults.max_publishers_per_ip),
+        max_mbps: webrtc.publish_max_mbps.unwrap_or(defaults.max_mbps),
+        track_gather_timeout: millis(webrtc.track_gather_timeout_ms, defaults.track_gather_timeout),
+        keyframe_interval: millis(webrtc.keyframe_interval_ms, defaults.keyframe_interval),
+        handshake_timeout: millis(webrtc.handshake_timeout_ms, defaults.handshake_timeout),
     }
 }
 

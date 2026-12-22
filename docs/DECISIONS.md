@@ -10265,3 +10265,41 @@ read, a second input, a graph that opens a connection) is refused with the token
 The API accepts what go2rtc's refuses on a space. Not done here: `-c` is not narrowed by the capability probe
 (FFIN2: `Checker::with_codecs` takes its list), `drawtext` has no font until FFHW5 wires `ffmpeg.fontfiles`, and
 `#raw=-ss`/`-t` on a file input read back waits for FFIN4's file source.
+
+## D179 - A WHIP publisher is answered on the shared socket, receives in oxrtc's own codec order, and takes its stream when its offer is answered (F11 WHIPE2, 2026-12-22)
+
+`WebRtcServer::accept_publisher` (`crates/webrtc/src/ingest/`) answers a publisher's offer and feeds what it sends to the
+stream the core's `Ingest` (D80) names for it. The choices, with what the references do (as measured on this PC for
+`PLAN-F11-WHIP.md`: Edge 158 with its fake camera as the publisher, go2rtc 1.9.15 and MediaMTX 1.21.3 as the servers):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| Codecs received | H.264 (three profiles), H.265, Opus, PCMU, PCMA | everything the offer lists | H.264 (every profile), H.265, Opus, PCMA, PCMU |
+| Order of the answer | its own | the offer's: Edge, which offers VP8 first, publishes VP8 | its own, H.264 first: Edge publishes H.264 |
+| A line that sends and receives | answered as is | answered as is | answered `recvonly`: the offer is read as sending only (`rewrite.rs`) |
+| Who is replaced by a second publisher | both are kept | the first (`overridePublisher`, default true); `false` is answered `201` and the session closed about 5 s later | the first when `Ingest`'s `override_publisher` is on; off, the newcomer is refused at once (`AlreadyPublishing`) |
+| When the stream is taken | at the answer | when the tracks are gathered | at the answer: a refused publisher never took anything, and a session that never connects gives the stream back at `webrtc.handshake_timeout_ms` (10 s) |
+| Publishers at once | not capped | not capped | `webrtc.max_publishers` (16) and `webrtc.max_publishers_per_ip` (8), counted apart from the viewers' `max_sessions` |
+| Rate | not capped | not capped | `webrtc.publish_max_mbps` (60): beyond it dropped and counted, cut after 5 s over |
+
+**Why H.264 first.** Every reader of oxrtc (RTSP, HLS, MSE, MP4, MJPEG by transcode, WHEP) plays H.264; a publisher that
+sends VP8 or AV1 because the offer listed them first would give a stream most readers cannot carry. The answer lists
+what this server receives in its own order, whatever the offer's. VP8, VP9, AV1 and G.722 come with WHIPE5.
+
+**Why the stream is taken at the answer.** The credential, the name and the offer are all checked before the stream is
+claimed (`Ingest::check`, then the offer read and answered, then `Ingest::claim`), so a refusal changes nothing; and a
+second publisher with overriding off is refused in the answer instead of 5 s later. The cost is that a publisher that
+replaces another and then never connects has taken the stream from it: bounded by the handshake timeout, and the
+replaced publisher's session is told at once (`CloseReason::Overridden`). MediaMTX's later claim has the opposite cost
+(a publisher that is refused is told after it connected).
+
+**What is shared.** The session loop is oxrtc's own for a publisher (`ingest/session.rs`), but the frames are the pulled
+WebRTC source's (`client/frames.rs::Publisher`: Annex B to the core's form, parameter sets from the first keyframe, the
+track list announced when the first keyframe or `webrtc.track_gather_timeout_ms` (3 s) has come, a keyframe asked for
+after any gap), so a picture is read the same whichever side opened the connection. A picture is asked for with a PLI at
+the connection and every `webrtc.keyframe_interval_ms` (2 s: go2rtc's and MediaMTX's) while it has not started, at most
+once a second.
+
+Not done here (WHIPE3 to WHIPE6, WHIPR1 to WHIPR5): the sender reports' clock, a keyframe asked for when a reader joins
+without a cached one (the core has no such signal yet), `PublisherStats` for the listing, simulcast, the HTTP route
+`POST /api/webrtc?dst=`, and the fixtures of the real clients.

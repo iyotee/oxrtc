@@ -1,0 +1,293 @@
+//! One publisher's session: its `Rtc` driven by the server's shared socket,
+//! its media handed to the stream it holds, and the end of either.
+//!
+//! The session ends on: a DELETE or the server's stop (`session.cancel`), the
+//! publication taken away (another publisher replaced it, an operator kicked
+//! it, the stream was removed: [`PublishLease::closed`]), the handshake not
+//! done in time, the peer silent for `session_idle_timeout`, str0m's own end
+//! (ICE disconnected, DTLS closed), or the publisher over its rate for too long.
+//! The lease is dropped first, so the stream's readers are told at once.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oxrtc_core::PublishLease;
+use str0m::media::{KeyframeRequestKind, MediaData, MediaKind as RtcKind, Mid};
+use str0m::net::Transmit;
+use str0m::{Event, IceConnectionState, Input, Output, Rtc};
+use tracing::{debug, info, warn};
+
+use super::limits::Place;
+use super::rate::{Rate, Verdict};
+use crate::client::frames::{Incoming, Publisher};
+use crate::registry::Session;
+use crate::server::Shared;
+use crate::session::Peer;
+use crate::socket::send;
+
+/// Outputs drained when a session closes (RTCP BYE, DTLS close_notify).
+const CLOSE_DRAIN: usize = 64;
+
+/// The least between two requests for a picture: a publisher is asked at most
+/// once a second.
+const MIN_PLI_GAP: Duration = Duration::from_secs(1);
+
+/// Everything a publisher's session task owns.
+pub(crate) struct Run {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) session: Arc<Session>,
+    pub(crate) lease: PublishLease,
+    pub(crate) publisher: Publisher,
+    /// The media lines that carry a picture.
+    pub(crate) videos: Vec<Mid>,
+    /// How many lines carry a track.
+    pub(crate) lines: usize,
+    pub(crate) rate: Rate,
+    /// Its place among the publishers, given back when the task ends.
+    pub(crate) place: Place,
+}
+
+/// What the session counted.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Counters {
+    pub(crate) packets: u64,
+    pub(crate) bytes: u64,
+    pub(crate) lost: u64,
+    pub(crate) plis: u64,
+}
+
+struct State {
+    connected: Option<Instant>,
+    /// When the pictures not started are asked for next.
+    keyframe_at: Option<Instant>,
+    last_pli: Option<Instant>,
+    last_seq: HashMap<Mid, u64>,
+    counters: Counters,
+}
+
+/// Removes the session from the registry however its task ends.
+struct Unregister(Arc<Shared>, u64);
+
+impl Drop for Unregister {
+    fn drop(&mut self) {
+        self.0.unregister(self.1);
+    }
+}
+
+pub(crate) async fn run(run: Run) {
+    let Run { shared, session, lease, mut publisher, videos, lines, mut rate, place } = run;
+    let _unregister = Unregister(shared.clone(), session.id);
+    publisher.expect(lines);
+    let settings = shared.config.publish.clone();
+    let idle = shared.config.session_idle_timeout;
+    let began = Instant::now();
+    let mut state = State {
+        connected: None,
+        keyframe_at: None,
+        last_pli: None,
+        last_seq: HashMap::new(),
+        counters: Counters::default(),
+    };
+    let mut transmits: Vec<Transmit> = Vec::new();
+    let reason: String = loop {
+        let now = Instant::now();
+        let (step, last_rx) = {
+            let mut peer = session.peer();
+            let Peer { rtc, last_rx, .. } = &mut *peer;
+            let step = drive(rtc, &mut state, &mut publisher, &videos, &mut rate, &mut transmits, &settings);
+            (step, *last_rx)
+        };
+        send(&shared, &session.candidates, &mut transmits).await;
+        let next = match step {
+            Ok(next) => next,
+            Err(reason) => break reason,
+        };
+        publisher.tick(now);
+        let idle_at = last_rx + idle;
+        if now >= idle_at {
+            break "idle timeout".into();
+        }
+        let handshake_at = began + settings.handshake_timeout;
+        if state.connected.is_none() && now >= handshake_at {
+            break format!("ICE and DTLS did not connect within {} s", settings.handshake_timeout.as_secs());
+        }
+        let mut wake_at = next.min(idle_at);
+        if state.connected.is_none() {
+            wake_at = wake_at.min(handshake_at);
+        }
+        for own in [publisher.deadline(), state.keyframe_at].into_iter().flatten() {
+            wake_at = wake_at.min(own);
+        }
+        let wake_at = tokio::time::Instant::from_std(wake_at.max(now));
+        tokio::select! {
+            biased;
+            () = session.cancel.cancelled() => break "cancelled".into(),
+            closed = lease.closed() => break format!("the publication ended: {closed}"),
+            () = session.wake.notified() => {}
+            () = tokio::time::sleep_until(wake_at) => {}
+        }
+    };
+    // The readers are told first, then the session goes from the tables.
+    drop(lease);
+    shared.retire(session.id);
+    // The place is given back with the session: a `DELETE` that returned has freed it.
+    drop(place);
+    {
+        let mut peer = session.peer();
+        let _ = peer.rtc.close();
+        for _ in 0..CLOSE_DRAIN {
+            match peer.rtc.poll_output() {
+                Ok(Output::Transmit(transmit)) => transmits.push(transmit),
+                Ok(Output::Event(_)) => {}
+                Ok(Output::Timeout(_)) | Err(_) => break,
+            }
+        }
+    }
+    send(&shared, &session.candidates, &mut transmits).await;
+    let published = publisher.stats();
+    let heard = session.peer().heard;
+    if !heard && state.connected.is_none() && crate::unreached::warn_now(Instant::now()) {
+        warn!(
+            session = session.id,
+            port = shared.local.port(),
+            "no packet from the publisher ever reached this server: a firewall between them, or an answer's \
+             candidates the publisher cannot reach (webrtc.candidates, webrtc.listen); said at most once a minute"
+        );
+    }
+    let reason = crate::unreached::reason(reason, state.connected.is_some(), heard);
+    info!(
+        session = session.id,
+        %reason,
+        frames = published.frames,
+        bytes = published.bytes,
+        dropped = published.dropped,
+        refused = published.refused,
+        packets = state.counters.packets,
+        lost = state.counters.lost,
+        rate_dropped = rate.dropped,
+        keyframe_requests = state.counters.plis,
+        "webrtc publisher session ended"
+    );
+}
+
+/// Advances the `Rtc` to now, hands it what the peer sent to the publisher
+/// end, and collects what it has to send. Returns when it next needs the
+/// clock, or why the session is over.
+fn drive(
+    rtc: &mut Rtc,
+    state: &mut State,
+    publisher: &mut Publisher,
+    videos: &[Mid],
+    rate: &mut Rate,
+    transmits: &mut Vec<Transmit>,
+    settings: &super::PublishConfig,
+) -> Result<Instant, String> {
+    let now = Instant::now();
+    rtc.handle_input(Input::Timeout(now)).map_err(|e| e.to_string())?;
+    loop {
+        match rtc.poll_output().map_err(|e| e.to_string())? {
+            Output::Timeout(at) => {
+                if state.keyframe_at.is_some_and(|due| now >= due) {
+                    ask_for_pictures(rtc, state, publisher, videos, now, settings);
+                }
+                if !rtc.is_alive() {
+                    return Err("closed".into());
+                }
+                return Ok(at);
+            }
+            Output::Transmit(transmit) => transmits.push(transmit),
+            Output::Event(event) => match event {
+                Event::Connected => {
+                    debug!("ice and dtls connected");
+                    state.connected.get_or_insert(now);
+                    state.keyframe_at = Some(now);
+                    ask_for_pictures(rtc, state, publisher, videos, now, settings);
+                }
+                Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                    return Err("ice disconnected".into());
+                }
+                Event::Closed => return Err("closed by the peer".into()),
+                Event::MediaData(data) => media(&data, state, publisher, rate, now)?,
+                _ => {}
+            },
+        }
+    }
+}
+
+/// One reassembled unit from the peer, to the stream's tracks.
+fn media(
+    data: &MediaData,
+    state: &mut State,
+    publisher: &mut Publisher,
+    rate: &mut Rate,
+    now: Instant,
+) -> Result<(), String> {
+    let spec = data.params.spec();
+    let (first, last) = (**data.seq_range.start(), **data.seq_range.end());
+    let missing = match state.last_seq.insert(data.mid, last) {
+        Some(before) if first > before.saturating_add(1) && first - before < 1 << 15 => first - before - 1,
+        _ => 0,
+    };
+    state.counters.packets = state.counters.packets.saturating_add(last.saturating_sub(first).saturating_add(1));
+    state.counters.lost = state.counters.lost.saturating_add(missing);
+    match rate.take(now, data.data.len()) {
+        Verdict::Taken => {}
+        // What is over the rate is not published; a picture that lost a unit
+        // needs its next keyframe, which the publisher's gate asks for.
+        Verdict::Dropped => {
+            state.keyframe_at.get_or_insert(now);
+            return Ok(());
+        }
+        Verdict::Cut => return Err("the publisher stayed over webrtc.publish_max_mbps".into()),
+    }
+    state.counters.bytes = state.counters.bytes.saturating_add(data.data.len() as u64);
+    let unit = Incoming {
+        mid: data.mid,
+        codec: spec.codec,
+        clock_rate: spec.clock_rate.get(),
+        channels: u16::from(spec.channels.unwrap_or(1)),
+        time: data.time.numer(),
+        at: data.network_time,
+        contiguous: data.contiguous && missing == 0,
+        keyframe: data.is_keyframe(),
+        data: &data.data,
+    };
+    if publisher.push(&unit, now).keyframe_wanted {
+        state.keyframe_at.get_or_insert(now);
+    }
+    Ok(())
+}
+
+/// Asks for a picture on every video line that has none it can start from,
+/// at most once a second, and again after `keyframe_interval` while one is
+/// still wanted.
+fn ask_for_pictures(
+    rtc: &mut Rtc,
+    state: &mut State,
+    publisher: &Publisher,
+    videos: &[Mid],
+    now: Instant,
+    settings: &super::PublishConfig,
+) {
+    if let Some(last) = state.last_pli
+        && now < last + MIN_PLI_GAP
+    {
+        state.keyframe_at = Some(last + MIN_PLI_GAP);
+        return;
+    }
+    let mut waiting = false;
+    for mid in videos {
+        if rtc.media(*mid).is_none_or(|m| m.kind() != RtcKind::Video) || !publisher.video_waiting(*mid) {
+            continue;
+        }
+        waiting = true;
+        if let Some(mut writer) = rtc.writer(*mid)
+            && writer.request_keyframe(None, KeyframeRequestKind::Pli).is_ok()
+        {
+            state.counters.plis = state.counters.plis.saturating_add(1);
+            state.last_pli = Some(now);
+        }
+    }
+    state.keyframe_at = waiting.then(|| now + settings.keyframe_interval.max(MIN_PLI_GAP));
+}

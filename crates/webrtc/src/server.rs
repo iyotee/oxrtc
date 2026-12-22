@@ -38,7 +38,7 @@ use crate::{WebRtcConfig, WhepError};
 
 /// How long an offer answered right after startup waits for the ICE
 /// servers' first answers (a TURN allocation takes two round trips).
-const ICE_SETTLE: Duration = Duration::from_secs(2);
+pub(crate) const ICE_SETTLE: Duration = Duration::from_secs(2);
 
 /// How long the answer waits for the speaker's formats before it refuses a
 /// page's microphone (the viewer's own subscription runs meanwhile).
@@ -60,8 +60,10 @@ pub(crate) struct Shared {
     pub(crate) registry: Mutex<Registry>,
     pub(crate) per_ip: PerIpLimit,
     next_id: AtomicU64,
-    crypto: Arc<CryptoProvider>,
-    cert: DtlsCert,
+    pub(crate) crypto: Arc<CryptoProvider>,
+    pub(crate) cert: DtlsCert,
+    /// Publishers (WHIP), counted apart from the viewers' sessions.
+    pub(crate) publishers: crate::ingest::Publishers,
     pub(crate) cancel: CancellationToken,
     pub(crate) ice: IceServers,
     pub(crate) tcp: Option<Arc<TcpEgress>>,
@@ -72,8 +74,13 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// The next session id.
+    pub(crate) fn next_session_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// The candidates an answer offers now.
-    fn local_candidates(&self) -> LocalCandidates {
+    pub(crate) fn local_candidates(&self) -> LocalCandidates {
         let mapped = self.ice.reflexive();
         let mut written = self.extras.addresses.clone();
         written.extend(self.resolved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned());
@@ -108,7 +115,7 @@ impl Shared {
 
 /// The WebRTC egress: one UDP socket, any number of sessions up to the limit.
 pub struct WebRtcServer {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 impl Drop for WebRtcServer {
@@ -152,6 +159,8 @@ impl WebRtcServer {
             false => None,
         };
         let per_ip = PerIpLimit::new(config.max_sessions_per_ip);
+        let publishers =
+            crate::ingest::Publishers::new(config.publish.max_publishers, config.publish.max_publishers_per_ip);
         // A child: dropping the server stops it without cancelling the caller.
         let stop = cancel.child_token();
         let ice = IceServers::new(&config.ice_servers, &stop);
@@ -168,6 +177,7 @@ impl WebRtcServer {
             next_id: AtomicU64::new(1),
             crypto,
             cert,
+            publishers,
             cancel: stop,
             ice,
             tcp: tcp.as_ref().map(|(egress, _)| egress.clone()),

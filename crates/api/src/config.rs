@@ -471,6 +471,24 @@ pub struct WebRtcSection {
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
     pub pull_tracks_timeout_ms: Option<u64>,
+    /// `webrtc.max_publishers` (oxrtc only): publishers (WHIP) at once, counted
+    /// apart from the viewers; `None` is the server's default (16).
+    pub max_publishers: Option<usize>,
+    /// `webrtc.max_publishers_per_ip` (oxrtc only): publishers one address
+    /// holds at once; `None` is 8.
+    pub max_publishers_per_ip: Option<usize>,
+    /// `webrtc.publish_max_mbps` (oxrtc only): megabits a second one publisher
+    /// may send, 0 for no limit; `None` is 60.
+    pub publish_max_mbps: Option<u32>,
+    /// `webrtc.track_gather_timeout_ms` (oxrtc only): how long a publisher's
+    /// track list waits for its other lines; `None` is 3000.
+    pub track_gather_timeout_ms: Option<u64>,
+    /// `webrtc.keyframe_interval_ms` (oxrtc only): how often a publisher whose
+    /// picture has not started is asked for one; `None` is 2000.
+    pub keyframe_interval_ms: Option<u64>,
+    /// `webrtc.handshake_timeout_ms` (oxrtc only): how long ICE and DTLS of a
+    /// publisher's session may take; `None` is 10000.
+    pub handshake_timeout_ms: Option<u64>,
     /// `webrtc.queue_max_mib` / `webrtc.queue_max_seconds` (oxrtc only): the
     /// budget of a live consumer's queue - a WebRTC viewer, and the API's
     /// stills and preloads, of the same class (D15).
@@ -515,6 +533,12 @@ impl Default for WebRtcSection {
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
             pull_tracks_timeout_ms: None,
+            max_publishers: None,
+            max_publishers_per_ip: None,
+            publish_max_mbps: None,
+            track_gather_timeout_ms: None,
+            keyframe_interval_ms: None,
+            handshake_timeout_ms: None,
             queue: QueueLimits::default(),
             lip_sync: true,
             max_sound_late_ms: None,
