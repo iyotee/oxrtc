@@ -294,3 +294,13 @@ impl Subscriber for Capture {
     fn enter(&self, _: &Id) {}
     fn exit(&self, _: &Id) {}
 }
+
+#[tokio::test]
+async fn all_profiles_is_not_a_source_to_run_it_is_expanded_when_the_stream_is_added() {
+    let camera = Camera::new(vec![Ok("rtsp://10.0.0.9/a".into())]);
+    let built = Arc::new(Built::default());
+    let refused = hub(&camera, &built).upsert("door", &["onvif://u:p@10.0.0.9#profiles=all"]);
+    let message = format!("{:?}", refused.expect_err("a source that stands for several is refused"));
+    assert!(message.contains("#profiles=all"), "{message}");
+    assert_eq!(camera.asked(), 0);
+}

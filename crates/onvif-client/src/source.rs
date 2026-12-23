@@ -101,6 +101,13 @@ impl SourceFactory for OnvifFactory {
 
     fn build(&self, spec: &SourceSpec, ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
         let target = OnvifTarget::parse(spec)?;
+        if target.all_profiles {
+            // Building must not do I/O, and the profiles are the camera's to list:
+            // the source is expanded when the stream is added ([`crate::choose::expand`]).
+            return Err(SpecError::Invalid(
+                "#profiles=all stands for one source per profile of the camera: it is expanded when the stream is added, and until then each profile is a source of its own with #token=".into(),
+            ));
+        }
         Ok(Arc::new(OnvifDriver::new(target, ctx.clone(), self.resolver.clone(), self.delegate.clone())))
     }
 }
