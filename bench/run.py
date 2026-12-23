@@ -353,6 +353,13 @@ class Run:
             return ingest_run.publisher(self._feeds[cam], self._server, cam_server, self.dir / "cams")
         return Publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
 
+    def _calibration_s(self) -> float:
+        """How long the emitter's clock is read: 8 s, and twice what a group of pictures lasts beyond 1.5 s (a reader
+        joins a camera at its next keyframe: with a GOP of 69 pictures at 14.3 a second, 4.8 s, WR01's camera 2 read
+        nothing in 8 s)."""
+        gop_s = self.profile.gop * self.profile.frame_ms / 1000
+        return 8.0 + 2 * max(0.0, gop_s - 1.5)
+
     def _calibrate(self, cam_server: CameraServer) -> dict:
         out: dict = {}
         threads = []
@@ -362,7 +369,7 @@ class Run:
             main, sub = stream_names(cam)
 
             def job(cam=cam, sub=sub):
-                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", 8.0)
+                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", self._calibration_s())
 
             t = threading.Thread(target=job, daemon=True)
             t.start()
