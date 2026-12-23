@@ -9,6 +9,8 @@
 //!   bounds the hashing work;
 //! - [`pattern`], [`permission`], [`user`]: what a user may do, on which streams,
 //!   through which protocols, from which addresses;
+//! - [`config`], [`assemble`]: the `auth:` section read from the file (and
+//!   MediaMTX's spellings of it), the legacy keys, the start-up refusals;
 //! - [`engine`]: the internal method, [`oxrtc_core::auth::Authorizer`] over a
 //!   list of users; [`legacy`]: the old keys as users; [`digest`]: RFC 2617 and
 //!   7616 responses;
@@ -18,6 +20,8 @@
 //! what is wrong and never quotes the text it read.
 #![forbid(unsafe_code)]
 
+pub mod assemble;
+pub mod config;
 pub mod credential;
 pub mod digest;
 pub mod engine;

@@ -431,6 +431,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_config"
+path = "fuzz_targets/auth_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "auth_pattern"
 path = "fuzz_targets/auth_pattern.rs"
 test = false
