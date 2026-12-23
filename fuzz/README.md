@@ -10,7 +10,7 @@ dated nightly is named on the command line.
 | `rtsp_request` | bytes on an RTSP connection, cut into reads of a chosen size: requests, interleaved frames, keep-alives | `oxrtc_rtsp_server::fuzzing::rtsp_stream_bytes` |
 | `sdp_announce` | an `ANNOUNCE` body, then each kept track into its depacketizer | `fuzzing::sdp_announce` |
 | `sdp_describe` | any track list through `DESCRIBE`'s SDP and back through `ANNOUNCE`'s parser | `fuzzing::sdp_roundtrip` |
-| `depacketize` | RTP packets from a publisher into the H.264, H.265, Opus, G.711, L16 and AAC depacketizers | `fuzzing::depacketize_bytes` |
+| `depacketize` | RTP packets from a publisher into the H.264, H.265, Opus, G.711, L16 and AAC depacketizers, and the six MPEG ones (MP4V-ES, MPV, MPA, AC-3, E-AC-3, LATM; F30 MPG3) | `fuzzing::depacketize_bytes` |
 | `packetize` | frames through this server's packetizers and back through the depacketizers | `fuzzing::packetize_bytes` |
 | `jpeg_frame` | a JPEG file, or a scan behind valid headers (with the standard Huffman tables or tables of its own, coded again), through the RTP/JPEG reader, the fragments and the packetizer, and back through the depacketizer | `fuzzing::jpeg_frame` |
 | `authorization` | the parameters of an `Authorization: Digest` header, the way a reader sends them: quoted and bare values, escapes, commas inside quotes; read, written out and read again | `fuzzing::authorization` |

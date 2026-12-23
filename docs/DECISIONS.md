@@ -10972,3 +10972,52 @@ of video by up to a second) the clock still never goes back but its references c
 Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
 
+
+## D195 - MPEG in RTP: what each family reads, what comes out, and what a loss costs (F30-CODECS, MPG3, 2026-12-22)
+
+F30 MPG3. `crates/depacketize/src/own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs` are the six encodings retina has no depacketizer for,
+registered in `own::REGISTRY` (D154) and mapped by the RTSP client's `codec_table.rs`: `MP4V-ES` to `Codec::Mpeg4Video`,
+`MPV` (static type 32) to `Mpeg12Video`, `MPA` (static type 14) to `MpegAudio`, `AC3` to `Ac3`, `EAC3` to `Eac3`, and
+`MP4A-LATM` to `Codec::Aac` (the access units and the `AudioSpecificConfig`, as every other AAC source gives them). The
+parsers are MPG2's (D133); nothing here reads a bitstream beyond a start code, a sync word and a length.
+
+**What goes in and what comes out.** The payload formats are the RFCs': 3016 (MP4V-ES: a slice of the elementary stream,
+the VOP ends at the marker; MP4A-LATM: an `AudioMuxElement`, `cpresent` default 1), 2250 (MPV: a 4-byte header, 8 with the
+MPEG-2 extension; MPA: 4 bytes whose last two are the fragmentation offset), 4184 (AC-3: `MBZ(6) FT(2) NF(8)`, type 0 whole
+frames, 1 and 2 the first piece, 3 a later one) and 4598 (E-AC-3: `MBZ(7) F(1) NF(8)`). A picture is the packets of one
+timestamp up to the marker (or up to the next timestamp, for a camera that sets none and loses nothing). Sound frames
+come out one by one. An E-AC-3 frame out is an access unit (an independent frame of substream 0 and what depends on it), as
+`dec3` and an MP4 sample want it, let go when the next begins.
+
+- **The configuration is put in front of what needs it.** An intra VOP with no Video Object Layer of its own gets the
+  `fmtp` `config=` (or the last layer seen in band) before it; an intra MPEG picture with no sequence header gets the last
+  one seen. MediaMTX does the same for MPEG-4 (`internal/stream/format_updater.go`); it does not for MPEG-1/2, whose first
+  GOP then reaches a reader with no header (measured: 18 pictures before the first one that has it, below). A stream starts at the first intra
+  picture that has a sequence header, in band or learned: the pictures before it cannot be decoded and are left out.
+- **A loss costs a picture and what refers to it.** A picture that lost a packet, or whose start is gone, is dropped,
+  and so is every picture after it up to the next intra picture (`Gate`): P and B pictures of a lost reference decode to
+  garbage in FFmpeg, and the browser fallback (CDC5) would encode that garbage. Sound loses only the frame: a piece held
+  of a cut frame is dropped by a loss or by an offset that does not continue it, and the next frame is dated by its own
+  packet.
+- **Audio dates.** The first frame of a packet is dated by the RTP timestamp, the rest by the samples before them as an
+  exact rational of the clock (`own/clock.rs`: 1152 samples at 44.1 kHz are 2351.02 ticks of 90 kHz, a day of frames ends
+  on the exact tick). A timestamp within two ticks of the count keeps the count's date (evenly spaced frames from a
+  sender that rounds each packet), any other starts the count again from it.
+- **Bounds.** Every piece held is bounded (8 KiB for a cut audio frame, `max_frame` for a picture, judged on `pending()`
+  after each packet as for every own depacketizer); a payload shorter than its header is an error that resets the track;
+  an `AudioMuxElement` that does not parse is an error; `cpresent=0` with no usable `config=` is refused at SETUP.
+
+**What the references send, measured on the MPG1 captures** (FFmpeg 8.0.1 as the camera, then MediaMTX 1.21.3 and go2rtc
+1.9.15 serving it; `crates/depacketize/tests/mpeg_rtp.rs` reads all three and asserts the frames equal the packets' own
+bytes cut by the markers, the headers and the parsers' split): FFmpeg is exact on every point, to the tick. MediaMTX
+sends the first GOP of MPEG-1/2 video with no sequence header, packs several AC-3 frames into one payload that it then
+fragments (type 1 with `NF` 2 carrying three frames: not what RFC 4184 says, read as the bytes held, every whole frame out),
+aggregates MPEG audio frames into packets it dates by an increment of its own (14976 over three frames on a VBR MP3), and
+dates 22.05 and 24 kHz MPEG audio in samples rather than 90 kHz ticks; go2rtc does the same for the low rates, dates the
+other frames from its own clock (within a frame of the count), and writes an empty media type (`m= 0 RTP/AVP 96`) for
+codecs it does not name, which the client's table accepts for these six names. Their timestamps are followed as sent: a
+sender's clock is the sender's. MediaMTX reads MP4V-ES, MPV, MPA, AC-3 and LATM into its own formats and has no E-AC-3
+(MPG1); go2rtc cannot depacketize any of them and relays the RTP by name. oxrtc reads all six, E-AC-3 included.
+
+Proof: ROADMAP, MPG3. Changes if: a captured sender turns out to need a rule the RFC does not give (add it here with the
+capture), or CDC5's browser fallback wants the loss rule per consumer.

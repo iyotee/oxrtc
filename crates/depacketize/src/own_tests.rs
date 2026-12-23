@@ -73,8 +73,8 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_registry_is_empty_until_a_lane_adds_a_file() {
-    assert!(own::REGISTRY.is_empty());
+fn the_registry_claims_its_own_encodings_and_nothing_else() {
+    assert!(own::REGISTRY.iter().all(|entry| !entry.codecs.is_empty()));
     assert!(own::for_spec(&spec("x-joiner")).is_none());
     assert!(TrackDepacketizer::new(spec("x-joiner"), Codec::Klv, 1000).is_err());
 }

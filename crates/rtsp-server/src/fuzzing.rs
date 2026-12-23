@@ -218,7 +218,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 /// The depacketizers a publication can use, by index.
-pub const DEPACKETIZERS: usize = 6;
+pub const DEPACKETIZERS: usize = 12;
 
 fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
     let (media, encoding, clock, channels, codec, fmtp) = match which % DEPACKETIZERS {
@@ -227,7 +227,7 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
         2 => ("audio", "opus", 48_000, std::num::NonZeroU16::new(2), Codec::Opus, None),
         3 => ("audio", "pcmu", 8000, None, Codec::Pcmu, None),
         4 => ("audio", "l16", 44_100, std::num::NonZeroU16::new(2), Codec::L16, None),
-        _ => (
+        5 => (
             "audio",
             "mpeg4-generic",
             16_000,
@@ -236,6 +236,29 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
             Some(
                 "streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408",
             ),
+        ),
+        // F30 MPG3: the encodings oxrtc's own depacketizers read.
+        6 => (
+            "video",
+            "mp4v-es",
+            90_000,
+            None,
+            Codec::Mpeg4Video,
+            Some(
+                "profile-level-id=1; config=000001B0F1000001B5A913000001000000012008D48D0800CD0B042414103F000001B24C61766336322E31312E313030",
+            ),
+        ),
+        7 => ("video", "mpv", 90_000, None, Codec::Mpeg12Video, None),
+        8 => ("audio", "mpa", 90_000, None, Codec::MpegAudio, None),
+        9 => ("audio", "ac3", 48_000, std::num::NonZeroU16::new(2), Codec::Ac3, None),
+        10 => ("audio", "eac3", 48_000, std::num::NonZeroU16::new(2), Codec::Eac3, None),
+        _ => (
+            "audio",
+            "mp4a-latm",
+            48_000,
+            std::num::NonZeroU16::new(2),
+            Codec::Aac,
+            Some("cpresent=0;config=400023203fc0"),
         ),
     };
     let clock_rate = std::num::NonZeroU32::new(clock).unwrap_or(std::num::NonZeroU32::MIN);
