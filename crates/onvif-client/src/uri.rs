@@ -3,13 +3,18 @@
 //! The camera chooses this text, and a compromised or mistaken one can aim
 //! oxrtc anywhere: at another host of the LAN, at a cloud metadata address,
 //! at a `file:` path. The rule here is the one [`crate::xaddr`] applies to a
-//! service address, and it is the floor `OVB3` builds on (a name that
-//! resolves to the device's address, `#host=keep`, `#host=<name>`):
+//! service address, with what `OVB3` adds (the addresses the device's name
+//! resolves to, `#host=keep`, `#host=<name>`):
 //!
 //! - only `rtsp`, `rtsps`, `http` and `https` are followed;
-//! - the host must be the host the user wrote; any other is replaced by it,
-//!   the port and the path kept (a camera that streams from another port is
-//!   common, one that streams from another host is a box the user must name);
+//! - the host must be the host the user wrote, or an address the session
+//!   reached the device at ([`Resolved::device_addrs`]: a camera addressed
+//!   by name that answers its own IP is the same camera); any other is
+//!   replaced by the user's, the port and the path kept (a camera that
+//!   streams from another port is common, one that streams from another host
+//!   is a box the user names with `#host=<name>`, or trusts with
+//!   `#host=keep`, the camera's own host followed as go2rtc does for every
+//!   camera);
 //! - the camera's own user information is dropped and the user's credential
 //!   is put in its place, which is what go2rtc's `GetURI` does when the
 //!   address carries none, and only ever for the host the user wrote;
@@ -20,10 +25,13 @@
 //! them (`rawURL[i:]`), except `#profile` and `#resolve`, and `#verify` and
 //! `#insecure` only to a scheme that has a certificate to check.
 
+use std::net::IpAddr;
+
 use oxrtc_core::{SourceError, SourceSpec};
 use url::Url;
 
-use crate::spec::OnvifTarget;
+use crate::source::Resolved;
+use crate::spec::{HostPolicy, OnvifTarget};
 
 /// The longest stream address accepted from a camera, in bytes.
 pub const MAX_URI_LEN: usize = 2048;
@@ -42,13 +50,23 @@ fn refuse(why: &str) -> SourceError {
     SourceError::Protocol(format!("the camera's stream address {why}"))
 }
 
+/// The IP address `host` is, whatever its spelling (an IPv4 address written
+/// as IPv4-mapped IPv6 is the IPv4 one). `rtsp` is not a special scheme to
+/// the url crate, so its host is opaque text: only plain forms are read, and
+/// anything odder (`0x7f.1`, `2130706433`) is not an address here, which is
+/// the conservative answer: it is replaced.
+fn canonical(host: &str) -> Option<IpAddr> {
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    bare.parse::<IpAddr>().ok().map(|ip| ip.to_canonical())
+}
+
 /// Turns the address the camera answered (`GetStreamUri` or `GetSnapshotUri`)
 /// into the source to run for `target`.
 ///
 /// # Errors
 /// [`SourceError::Protocol`] when the address is not one that may be followed.
-pub fn finish(target: &OnvifTarget, answered: &str) -> Result<Finished, SourceError> {
-    let answered = answered.trim();
+pub fn finish(target: &OnvifTarget, answer: &Resolved) -> Result<Finished, SourceError> {
+    let answered = answer.uri.trim();
     if answered.is_empty() {
         return Err(refuse("is empty"));
     }
@@ -65,12 +83,27 @@ pub fn finish(target: &OnvifTarget, answered: &str) -> Result<Finished, SourceEr
     let device = target.device_url();
     let own = device.host_str().filter(|h| !h.is_empty()).ok_or_else(|| refuse("cannot be placed on the device"))?;
     let named = url.host_str().filter(|h| !h.is_empty()).ok_or_else(|| refuse("names no host"))?;
-    // `rtsp` is not a special scheme to the url crate: its host keeps the
-    // case it was written in, where the device's (an `http` host) is lower case.
-    let host_replaced = !named.eq_ignore_ascii_case(own);
-    if host_replaced {
-        url.set_host(Some(own)).map_err(|_| refuse("cannot be placed on the device"))?;
-    }
+    let host_replaced = match &target.host {
+        HostPolicy::Keep => false,
+        HostPolicy::Named(name) => {
+            let replaced = !named.eq_ignore_ascii_case(name);
+            if replaced {
+                url.set_host(Some(name)).map_err(|_| refuse("cannot be placed on the host the source names"))?;
+            }
+            replaced
+        }
+        HostPolicy::Device => {
+            // `rtsp` is not a special scheme to the url crate: its host keeps the
+            // case it was written in, where the device's (an `http` host) is lower case.
+            let same = named.eq_ignore_ascii_case(own)
+                || canonical(named)
+                    .is_some_and(|ip| answer.device_addrs.iter().any(|known| known.to_canonical() == ip));
+            if !same {
+                url.set_host(Some(own)).map_err(|_| refuse("cannot be placed on the device"))?;
+            }
+            !same
+        }
+    };
     // `set_username` and `set_password` fail only for a URL with no host.
     let _ = url.set_username("");
     let _ = url.set_password(None);
@@ -80,6 +113,7 @@ pub fn finish(target: &OnvifTarget, answered: &str) -> Result<Finished, SourceEr
         let _ = url.set_password(Some(credentials.password()));
     }
     let tls = matches!(url.scheme(), "rtsps" | "https");
+    let rtsp = matches!(url.scheme(), "rtsp" | "rtsps");
     let mut text = url.to_string();
     for (key, value) in target.forwarded() {
         if matches!(key.as_str(), "verify" | "insecure") && !tls {
@@ -91,6 +125,10 @@ pub fn finish(target: &OnvifTarget, answered: &str) -> Result<Finished, SourceEr
             text.push('=');
             text.push_str(value);
         }
+    }
+    // A Profile T camera that offers an audio output: what the user wrote wins.
+    if answer.backchannel && rtsp && !target.forwarded().iter().any(|(key, _)| key == "backchannel") {
+        text.push_str("#backchannel");
     }
     let spec = SourceSpec::parse(&text).map_err(|_| refuse("makes a source that is not usable"))?;
     Ok(Finished { spec, host_replaced })

@@ -11368,6 +11368,8 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not done yet (next slices of WP3).** STUN through the session's own socket and the complete-offer wait, TURN relay with
 `ice=relay`, the 8-server bound, the proofs against MediaMTX's trickle and a STUN responder of the tests.
+
+
 ## D198 - The authorization contract lives in `oxrtc-core`, the engine in `oxrtc-auth`; a request is let through by the first user that fits it (F20A1, F20A3, 2026-12-23)
 
 **Decision.** Every listener asks one question, `Authorizer::authorize(&AuthRequest) -> Result<Grant, Denied>`, defined in `crates/core/src/auth.rs` (`Action` with ten names, `Protocol` with seven, `Credentials`, `Grant` with its `Scope`, `Denied` with the pause and the challenge it asks the protocol for, `AllowAll`, `IpNet` and `IpNets`). The engine that decides is `crates/auth` (`oxrtc-auth`): the protocol crates depend on the contract and never on argon2, bcrypt, regex or aws-lc-rs, the API and the binary depend on the engine. `crates/core/src/authz.rs`, the older synchronous question the ingest admission asks (one publish credential, one read credential), is not touched in this step: an adapter over this trait replaces it when the listeners are wired (F20A5, F20P1), so that no listener changes behaviour in the step that introduces the contract. The two never share a name at the crate root (`oxrtc_core::auth::Authorizer` against `oxrtc_core::Authorizer`).
@@ -11388,3 +11390,38 @@ name only the address and the one port allowed; four hostile candidates of an an
 - A bearer `user:password` (what OBS can send) is read as that password; a legacy password (`api.password`, `rtsp.password`) is read as a `plain:` literal, so one that starts with `sha256:` stays a password.
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
+
+## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
+
+**The question.** `GetStreamUri` and `GetSnapshotUri` return text the camera chose, and oxrtc connects to it with the user's credential. A
+compromised or mistaken camera can aim that connection at another host of the LAN, at a cloud metadata address or at the NVR's own ports, and can
+collect the credential there.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| ONVIF client | `onvif://` source, `pkg/onvif/client.go` `GetURI` | none | `onvif://`, `onvifs://` |
+| Scheme and host of the answered address | none checked: the text is parsed and played, the user's credential added when it has no user information (`client.go:77-89`) | - | `rtsp`, `rtsps`, `http`, `https` only; the device's host (default) |
+| Measured: answer `rtsp://127.0.0.1:<closed port>/x` | connected to it (2 `DESCRIBE`), measured 2026-12-23 with a fake device and a listener on the port | - | the device's host is played; the answered port and path are kept |
+| Measured: answer `http://127.0.0.1:<port>/latest/meta-data/` | connected to it (`GET /latest/meta-data/`) | - | same |
+| Choosing a profile | `subtype=<token or index>` over the first 10 tokens (`client.go:101-115`), index 0 default | - | the same two, plus `#profile=main\|sub\|best\|lowest\|h264\|h265\|mjpeg`, `#token=`, `#profiles=all` |
+| SOAP calls to resolve | 3 (`GetCapabilities`, `GetProfiles`, `GetStreamUri`; measured, same run) | - | at most 3 on a healthy camera |
+
+**Chosen.** `uri.rs`. By default the host played is the device's own: the address the user wrote, or any address the session reached the device at
+(what its name resolves to; an IPv4 address written as IPv4-mapped IPv6 is the IPv4 one). Any other host is replaced by the device's, the port and
+the path kept (a camera that serves RTSP on another port than its ONVIF one is the common case; one that serves from another host is a box the user
+names). The log says once per source that it was replaced. `#host=keep` follows the camera's host as go2rtc does for every camera, for a camera
+that streams from a separate encoder box; `#host=<name>` pins one host whatever the camera answers. Both are the user's text, never the camera's.
+The camera's own user information is always replaced by the user's credential, and the credential goes only to the host that was played. An answer
+over 2048 bytes, with a control character, or with another scheme is refused without being quoted; a profile token in an error is cut to printable
+ASCII and 64 characters.
+
+**Why it is the same or better.** Everything go2rtc plays, oxrtc plays on a camera that behaves; what it adds is that a camera cannot choose where
+oxrtc connects. The price is one key (`#host=keep`) for the rare camera that streams from elsewhere, and a camera addressed by name whose answer names
+an address its name does not resolve to is played at the name: both measured by the tests named in `THREAT_MODEL.md`.
+
+**Also chosen here.** A profile choice by kind is a ranked list: when a camera refuses `GetStreamUri` for the first, the resolver goes on to the next
+(a token or an index is one profile and is never replaced by another). `main` and `sub` rank H.265 last (a browser plays the others untranscoded),
+`best` and `lowest` do not. `InvalidAfterConnect=true` or an expired `Timeout` makes `#resolve=once` ask the camera again; `PT0S` means the address lasts.
+
+**Not done here.** The resolver (`Session`, the SOAP calls), so the proof on the real path (go2rtc's server behind oxrtc, a camera restarting on a
+new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s remainder; the stand-in tests hold the policy and the choice.

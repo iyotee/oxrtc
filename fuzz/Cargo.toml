@@ -676,6 +676,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "stream_uri"
+path = "fuzz_targets/stream_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "soap_xml"
 path = "fuzz_targets/soap_xml.rs"
 test = false
