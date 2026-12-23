@@ -64,6 +64,27 @@ pub enum ProfileKind {
     Best,
     /// The lowest resolution.
     Lowest,
+    /// The highest resolution among the H.264 profiles.
+    H264,
+    /// The highest resolution among the H.265 profiles.
+    H265,
+    /// The highest resolution among the Motion JPEG profiles.
+    Mjpeg,
+}
+
+/// Which host the stream address a camera answers is played from (`#host=`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HostPolicy {
+    /// The device's own host, whatever the camera answered, unless the
+    /// answer names an address the device's name resolves to: the default,
+    /// the one that keeps a hostile camera from aiming oxrtc at the LAN.
+    #[default]
+    Device,
+    /// `#host=keep`: the host the camera answered, for a camera that streams
+    /// from a separate encoder box. The user's credential goes there too.
+    Keep,
+    /// `#host=<name>`: always this host, with the port and path the camera answered.
+    Named(String),
 }
 
 /// Whether the camera is asked again at each connection.
@@ -93,6 +114,11 @@ pub struct OnvifTarget {
     pub insecure: bool,
     /// `#timeout=N`, when written.
     pub timeout: Option<Duration>,
+    /// `#host=`: which host the answered stream address is played from.
+    pub host: HostPolicy,
+    /// `#profiles=all`: one source per profile of the camera, made when the
+    /// stream is added ([`crate::choose::expand`]); never a driver's own.
+    pub all_profiles: bool,
     forward: Vec<(String, String)>,
 }
 
@@ -110,6 +136,8 @@ impl fmt::Debug for OnvifTarget {
             .field("verify", &self.verify)
             .field("insecure", &self.insecure)
             .field("timeout", &self.timeout)
+            .field("host", &self.host)
+            .field("all_profiles", &self.all_profiles)
             .field("forward", &self.forward.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>())
             .finish()
     }
@@ -150,9 +178,27 @@ fn profile_of(text: &str) -> Result<Selector, SpecError> {
         "sub" => Selector::Kind(ProfileKind::Sub),
         "best" => Selector::Kind(ProfileKind::Best),
         "lowest" => Selector::Kind(ProfileKind::Lowest),
+        "h264" => Selector::Kind(ProfileKind::H264),
+        "h265" => Selector::Kind(ProfileKind::H265),
+        "mjpeg" | "jpeg" => Selector::Kind(ProfileKind::Mjpeg),
         "" => return Err(invalid("#profile needs a value: main, sub, best, lowest, an index or a token")),
         other => selector_of(other)?,
     })
+}
+
+/// `#token=`: a token whatever it looks like (a camera whose tokens are `1`
+/// and `2` is not asking for the profiles at those indexes), percent-decoded.
+fn token_of(text: &str) -> Result<Selector, SpecError> {
+    let token = decode(text, "profile token")?;
+    if token.is_empty() || token.len() > MAX_TOKEN_LEN {
+        return Err(invalid(format!("#token needs a profile token of 1 to {MAX_TOKEN_LEN} bytes")));
+    }
+    Ok(Selector::Token(token))
+}
+
+/// `#host=<name>`: a host name or address, checked as the URL crate does.
+fn host_of(text: &str) -> Result<String, SpecError> {
+    url::Host::parse(text).map(|host| host.to_string()).map_err(|_| invalid("#host is not a host name or address"))
 }
 
 /// The value of `key` in the query, percent-decoded; the last one wins.
@@ -197,11 +243,30 @@ impl OnvifTarget {
         }
 
         let profile = spec.fragment("profile").map(profile_of).transpose()?;
-        let selector = match (subtype, profile) {
-            (Some(_), Some(_)) => return Err(invalid("?subtype= and #profile= both choose the profile: write one")),
-            (Some(text), None) => selector_of(&text)?,
-            (None, Some(selector)) => selector,
-            (None, None) => Selector::First,
+        let token = spec.fragment("token").map(token_of).transpose()?;
+        let all_profiles = match spec.fragment("profiles") {
+            None => false,
+            Some("all") => true,
+            Some(_) => return Err(invalid("#profiles is all")),
+        };
+        let selector = match (subtype, profile, token) {
+            (None, None, None) => Selector::First,
+            (Some(text), None, None) => selector_of(&text)?,
+            (None, Some(selector), None) | (None, None, Some(selector)) => selector,
+            _ => {
+                return Err(invalid(
+                    "?subtype=, #profile= and #token= each choose the profile, and the source writes both of them: write one",
+                ));
+            }
+        };
+        if all_profiles && selector != Selector::First {
+            return Err(invalid("#profiles=all takes every profile: it cannot also choose one"));
+        }
+        let host = match spec.fragment("host") {
+            None => HostPolicy::Device,
+            Some("keep") => HostPolicy::Keep,
+            Some("") => return Err(invalid("#host needs keep or a host name")),
+            Some(name) => HostPolicy::Named(host_of(name)?),
         };
         let resolve = match spec.fragment("resolve") {
             None | Some("connect") => ResolveMode::Connect,
@@ -219,10 +284,22 @@ impl OnvifTarget {
         // What go2rtc appends to the resolved address, minus what is read here.
         let forward = spec
             .fragments()
-            .filter(|(key, _)| !matches!(*key, "profile" | "resolve"))
+            .filter(|(key, _)| !matches!(*key, "profile" | "profiles" | "token" | "host" | "resolve"))
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
-        Ok(Self { device, credentials, selector, snapshot, resolve, verify, insecure, timeout, forward })
+        Ok(Self {
+            device,
+            credentials,
+            selector,
+            snapshot,
+            resolve,
+            verify,
+            insecure,
+            timeout,
+            host,
+            all_profiles,
+            forward,
+        })
     }
 
     /// The device service's address, without credentials, query or fragment.

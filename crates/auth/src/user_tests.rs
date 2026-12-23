@@ -112,3 +112,9 @@ fn the_fingerprint_changes_with_the_user_and_with_its_roles() {
     let second = spec.build(&roles, &Options::default(), &mut RegexBudget::new(), Origin::Config).unwrap();
     assert_ne!(first.fingerprint(), second.fingerprint(), "a role that changed changes its holders");
 }
+
+#[test]
+fn a_spec_never_prints_its_password() {
+    let text = format!("{:?}", user("alice", Some("hunter2-secret")));
+    assert!(text.contains("alice") && !text.contains("hunter2"), "{text}");
+}
