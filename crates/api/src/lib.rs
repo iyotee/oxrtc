@@ -30,6 +30,7 @@ mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
+mod config_v1;
 mod control;
 mod control_v1;
 mod cors;
@@ -209,6 +210,8 @@ pub struct ApiState {
     logins: Arc<session::Logins>,
     /// The rate of `restart` and `kick` per address (F21C1).
     kicks: Arc<control_v1::rate::Kicks>,
+    /// The history, the tags and the lock of `/api/v1/config` (F21G3).
+    config_v1: Arc<config_v1::Shared>,
     /// The prefix every route is served under (`api.base_path`, D62); empty
     /// for none.
     base_path: Arc<str>,
@@ -288,6 +291,7 @@ impl ApiState {
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
             kicks: Arc::new(control_v1::rate::Kicks::new()),
+            config_v1: Arc::default(),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),

@@ -483,8 +483,16 @@ is the one `POST /api/webrtc?dst=` gives today).
   recurring blackouts where it used to see a lag growing to 10 s, and so can a decoder that needs over 2 s to consume the cached group of pictures a new reader is given first (not measured, D18's review). Any other value, or two different ones, is
   refused with `400`. The reader's `User-Agent` is listed as the consumer's
   `user_agent`.
-- `ANNOUNCE`/`RECORD` (publication) for transcoders only, on one-time path
-  tokens; never open to arbitrary clients.
+- `ANNOUNCE`/`RECORD` (publication): on one-time path tokens for the transcoders (loopback only), and,
+  where `rtsp.publish` is `streams` or `any` (D182), by any client that gives the publish credential, on
+  `rtsp://host/<stream>`, over TCP. `Content-Type: application/sdp` is required (`415` otherwise, as go2rtc);
+  a media the server cannot carry (VP9, MP3, a data track) is set up and its data dropped, the others are
+  published, and an announce with nothing carried is a `415` whose body names what was refused; the stream is
+  taken at `RECORD` (MediaMTX takes its path at `ANNOUNCE`), so an announce that never records costs the
+  previous publisher nothing; `?timeout=N` (1 to 600 s) is go2rtc's read timeout. Statuses: `401` (Digest and
+  Basic, then `250 ms` and a closed connection for a wrong credential), `403` (closed policy or no credential
+  may ever do), `404` (no such stream under `streams`), `400` (bad name, or a publisher kept with
+  `rtsp.override_publisher: false`), `503` (a bound). UDP publication is F13S3.
 - **Authentication** (`rtsp.username`/`rtsp.password`, R28, D24), measured on
   go2rtc 1.9.15 and compared:
 
@@ -496,6 +504,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   | Wrong credential | `401`, then the connection closes | `401` after 250 ms, then the connection closes; one warning per 10 s with a count, never the credential |
   | None given | `401`, the connection stays open for the retry | the same |
   | Publication (`ANNOUNCE` on `_publish/<token>`) | asked like the rest | not asked: the 128-bit token is its credential, and it is taken from loopback only |
+  | Publication by name (`ANNOUNCE` on `/<stream>`, D182) | asked of non-loopback peers only, so any publisher on loopback publishes with no credential or a wrong one (measured) | the publisher's own credential (`rtsp.publish_username`, else `rtsp.username`), asked of loopback too unless `rtsp.local_auth: false` or no credential is configured; never a reader's |
 
   A Digest nonce belongs to the connection that was given it: an answer made
   for another one (a player reusing its last connection's) is a `401` with
@@ -1866,6 +1875,23 @@ Against 0.2-3.1 s on a clip with a key frame every 2 s: a viewer that joins a ca
 - MSE and `stream.mp4`: go2rtc offers none of the three; oxrtc's `MediaSource.isTypeSupported` list gains `vp09.PP.LL.DD`
   and `av01.P.LLT.DD` and the page asks the browser.
 
+### RTSP in: what oxrtc's client does with the three (F30 WEB3, D193)
+
+The references as cameras (measured in WEB1, above): go2rtc relays the camera's packets untouched; MediaMTX re-packetises them (no packet identical, the
+same pictures). Both serve a reader the three codecs. oxrtc's client reads the packets either sends and turns them into frames:
+
+| | oxrtc 0.3.0 reading go2rtc or MediaMTX |
+|---|---|
+| the track | `vp8`, `vp9`, `av1` rows of `codec_table.rs`; the parameters (size, profile, depth, sequence header) from the first key frame |
+| a stream joined mid-GOP | nothing is handed on before a key frame (`own/run.rs`): no consumer is given a picture it cannot decode |
+| a lost packet inside a picture | the picture and every one up to the next key frame are dropped |
+| a resolution switch | the key frame says `new_parameters`: the track list is published again with the new size |
+| the AV1 unit | no delimiter, every OBU sized, the sequence header first on every key frame (D193) |
+
+Measured with FFmpeg 8.0.1's libvpx, libvpx-vp9 and libaom-av1 publishing over RTSP into each server (`crates/rtsp-client/tests/web_video.rs`): the
+client hands on the encoder's own frames, byte for byte, and FFmpeg decodes them (go2rtc: 3 of 3, MediaMTX: 3 of 3). The packets of the three
+sources (42 captures) and FFmpeg's muxer's packets for 31 clips all depacketize with no error.
+
 ## MPEG codecs and data tracks on the references (F30 MPG1, D119)
 
 What go2rtc 1.9.15 and MediaMTX 1.21.3 do with MPEG-4 Visual, MPEG-1/2 video, MPEG audio (MP2, MP3), AC-3, E-AC-3,
@@ -2168,3 +2194,23 @@ and two of them match the same object). Result: no unexplained difference. Route
 | a kind's routes (`/v3/rtsp/sessions`, `/v3/rtsp/conns`, `/v3/rtmp/conns`, `/v3/srt/conns`, `/v3/webrtc/sessions`, `/v3/hls/muxers`, `/v3/hls/sessions`, `/v3/moq/sessions` and their aliases) exist when the server runs | `404` today: a kind is bound when a source of it exists (F21O1's record, F21C2) | listed: `/v3/rtsp/conns/list` and `/sessions/list` are `200` on MediaMTX in the run, `404` here |
 | `POST .../kick/:id`, `/v3/config/*`, `/v3/recordings/*`, `/v3/auth/jwks/refresh`, `/v3/config/internal-users` | not bound (F21C2, F21G4, PA2 to PA4, F19, F20) | listed, each with its lane |
 | `MediaMTX`'s own answer for an M-JPEG track has `codecProps: null`, which its `openapi.yaml` does not allow | the same `null` (golden of PA1) | the reference's defect, kept: a client written against the binary reads `null` |
+
+## Stream configuration objects against MediaMTX's `/v3/config/paths` and go2rtc's `/api/streams` (F21G3, D189)
+
+Measured on go2rtc 1.9.15 and MediaMTX 1.21.3, 2026-12-22 (the table of D189 has the answers). oxrtc keeps go2rtc's `/api/streams` as it is (D48) and
+adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same objects in MediaMTX's own 92-key notation) is F21G4's, built on the same
+`Turn`.
+
+| MediaMTX 1.21.3 | oxrtc | Note |
+|---|---|---|
+| `POST /v3/config/paths/add/{name}` (`400 path already exists`) | `PUT` with `If-None-Match: *` (`412` when it exists) | a plain `PUT` replaces, as go2rtc's does |
+| `POST .../replace/{name}` | `PUT` | `201` when the stream is new, else `200` |
+| `PATCH .../patch/{name}` (a merge over the stored object, `404 path not found`) | `PATCH` (RFC 7386, `404 stream not found`) | `null` removes a key; a body that is not a merge patch's media type is `415` |
+| `DELETE .../delete/{name}` (`404`) | `DELETE` (`404`) | the stream's consumers end, as `DELETE /api/streams` |
+| `GET .../list?page=&itemsPerPage=` (`pageCount`, `itemCount`, `items`) | `GET .../streams?page=&per_page=` (`page_count`, `item_count`, `items`) | snake_case like every v1 route; `per_page` up to 1,000 and refused above, never cut |
+| a path's 92 keys | `sources` and the registered options (`preload`) | the keys a stream does not have yet join through `options::OPTIONS` |
+| no validator, no `If-Match`, no history | `ETag`, `If-Match`, `If-None-Match`, `/history`, `/rollback`, `/validate`, `?dry_run=true` | what neither reference has |
+| an unknown key: `400 json: unknown field "x"` | `400 unknown key "x"` | the key named, never a value |
+
+Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
+`{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
