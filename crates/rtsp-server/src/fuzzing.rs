@@ -242,7 +242,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 /// The depacketizers a publication can use, by index.
-pub const DEPACKETIZERS: usize = 6;
+pub const DEPACKETIZERS: usize = 9;
 
 fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
     let (media, encoding, clock, channels, codec, fmtp) = match which % DEPACKETIZERS {
@@ -251,6 +251,9 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
         2 => ("audio", "opus", 48_000, std::num::NonZeroU16::new(2), Codec::Opus, None),
         3 => ("audio", "pcmu", 8000, None, Codec::Pcmu, None),
         4 => ("audio", "l16", 44_100, std::num::NonZeroU16::new(2), Codec::L16, None),
+        6 => ("video", "vp8", 90_000, None, Codec::Vp8, None),
+        7 => ("video", "vp9", 90_000, None, Codec::Vp9, None),
+        8 => ("video", "av1", 90_000, None, Codec::Av1, None),
         _ => (
             "audio",
             "mpeg4-generic",
@@ -278,15 +281,36 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
 /// over the cap ([`DEPACKETIZE_CAP`], parameter sets put in band included).
 pub fn depacketize(which: usize, packets: &[Vec<u8>]) -> Result<(), String> {
     let (spec, codec) = depacketizer_spec(which);
-    let mut d = TrackDepacketizer::new(spec, codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
-    let mut out = Vec::new();
-    for packet in packets {
-        let _ = d.push(packet, &mut out);
+    let run = || -> Result<Vec<oxrtc_depacketize::Depacketized>, String> {
+        let mut d =
+            TrackDepacketizer::new(spec.clone(), codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
+        let mut out = Vec::new();
+        for packet in packets {
+            let _ = d.push(packet, &mut out);
+        }
+        Ok(out)
+    };
+    let out = run()?;
+    if let Some(frame) = out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
+        return Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len()));
     }
-    match out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
-        Some(frame) => Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len())),
-        None => Ok(()),
+    // The web video depacketizers (F30 WEB3) hand nothing on before a key frame,
+    // never an empty unit, and make the same frames from the same packets.
+    if matches!(codec, Codec::Vp8 | Codec::Vp9 | Codec::Av1) {
+        if out.first().is_some_and(|f| !f.keyframe) {
+            return Err("a frame before the first key frame".to_owned());
+        }
+        if out.iter().any(|f| f.data.is_empty()) {
+            return Err("an empty frame".to_owned());
+        }
+        let again = run()?;
+        let same = again.len() == out.len()
+            && again.iter().zip(&out).all(|(a, b)| (a.pts, a.keyframe, &a.data) == (b.pts, b.keyframe, &b.data));
+        if !same {
+            return Err("two runs over the same packets made different frames".to_owned());
+        }
     }
+    Ok(())
 }
 
 /// [`depacketize`] from bytes: the first selects the depacketizer, then each

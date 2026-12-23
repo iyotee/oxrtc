@@ -134,7 +134,8 @@ class Scenarios(unittest.TestCase):
                "H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "W8", "W8T",
                "PW1", "PW2", "PW3", "PW4", "PW4U", "AA01", "AA02", "AA03", "AA03H", "AA04", "AA05",
                "RM01", "RM01A", "RM01P", "RM02", "RM03",
-               "HA01", "HA01C", "HA03", "HA03M", "HA03H", "HA03S"}
+               "HA01", "HA01C", "HA03", "HA03M", "HA03H", "HA03S",
+               "WR01", "WR01M", "WR02S", "WR02", "WR02L", "WR03", "WR04", "WR05", "WR06", "WR07", "WR07M", "WR08"}
         self.assertEqual(set(scenario.published_ids()), ids)
         self.assertIn("ZREC_SMOKE", set(scenario.all_ids()) - set(scenario.published_ids()))
         for sid in ids:

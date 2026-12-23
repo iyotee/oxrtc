@@ -28,6 +28,9 @@ const ENCODINGS: &[Row] = &[
     Row { media: &["audio"], encoding: "mpeg4-generic", codec: Codec::Aac },
     Row { media: &["audio"], encoding: "opus", codec: Codec::Opus },
     Row { media: &["audio"], encoding: "l16", codec: Codec::L16 },
+    Row { media: &["video"], encoding: "vp8", codec: Codec::Vp8 },
+    Row { media: &["video"], encoding: "vp9", codec: Codec::Vp9 },
+    Row { media: &["video"], encoding: "av1", codec: Codec::Av1 },
 ];
 
 /// Static payload types (RFC 3551 tables 4 and 5) of a codec carried today,
@@ -42,9 +45,6 @@ const STATIC_TYPES: &[(u8, &str, Codec)] = &[
 
 /// Codecs the client does not carry yet, each with the reason (and the lane).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Vp8, "no VP8 depacketizer yet (F30 WEB3)"),
-    (Codec::Vp9, "no VP9 depacketizer yet (F30 WEB3)"),
-    (Codec::Av1, "no AV1 depacketizer yet (F30 WEB3)"),
     (Codec::Mpeg4Video, "no MP4V-ES depacketizer yet (F30 MPG3)"),
     (Codec::Mpeg12Video, "no MPV depacketizer yet (F30 MPG3)"),
     (Codec::G722, "G.722 is not mapped yet (F30 AUD2)"),

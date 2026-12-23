@@ -1,0 +1,18 @@
+id: WR07
+title: Pulled camera from a TCP-only upstream (go2rtc camera server)
+measures: [first_frame, latency, cpu, rss]
+status: ready
+notes: >
+  The camera server's WebRTC accepts TCP only (go2rtc listens `<host>:<port>/tcp`, TCP only), so a contender must connect over ICE-TCP
+  (`upstream_tcp: true`). A contender that cannot says so by name in the session's list of skips or in its run's
+  error, with the cause measured, never as a row lost: go2rtc 1.9.15 and MediaMTX 1.21.3 each have their own limits
+  here, which this scenario reads on their binaries.
+duration_s: 90
+camera_source: whep
+upstream: go2rtc
+upstream_tcp: true
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

@@ -11136,6 +11136,84 @@ of video by up to a second) the clock still never goes back but its references c
 Proof: ROADMAP, TSDMX3. The harness of the comparison is `remux_a_foreign_stream_for_the_comparison` in
 `crates/mpegts/tests/stream_ffmpeg.rs` (ignored; `OXRTC_COMPARE_TS`, `OXRTC_COMPARE_OUT`).
 
+## D193 - VP8, VP9 and AV1 come in over RTP as frames: own depacketizers, one rule for a gap, one form of the AV1 unit (F30 WEB3, 2026-12-22)
+
+F30 WEB3. retina has no depacketizer for the three (`third_party/retina/src/codec/mod.rs` lists none), so `crates/depacketize/src/own/{vp8,vp9,av1}.rs`
+sit behind D154's registry, with `own/run.rs` for what they share. The RTSP client maps `vp8`, `vp9` and `av1` (rtpmap names, media `video`) to the
+codecs in `codec_table.rs`; retina's session accepts a stream whose encoding it cannot depacketize and hands over its raw packets, as it does for
+every encoding (proved on the real servers below). The same code serves oxrtc's RTSP `RECORD` path (`rtsp-server`'s publications go through
+`TrackDepacketizer`), so a publisher of the three codecs needs nothing else.
+
+**What the references do** (measured in WEB1 on go2rtc 1.9.15 and MediaMTX 1.21.3, `COMPATIBILITY.md` "Web video codecs"): go2rtc does not depacketize
+at all (it relays the camera's packets untouched; its RTP-to-frame code exists only for the codecs of its MP4 muxer); MediaMTX depacketizes with
+gortsplib (`rtpvp8`, `rtpvp9`, `rtpav1` decoders) and packetizes again, which is why its VP9 has a scalability structure on key frames and its AV1 a
+fixed `W=1`. oxrtc needs frames, not packets, so it does the MediaMTX half and keeps what go2rtc keeps (every packet of the camera is read, none is
+rewritten on the way to a reader that wants RTP: WEB4).
+
+**The rules, the same for the three.**
+
+- *A picture is the packets of one timestamp up to the marker bit.* A gap of sequence numbers inside a picture drops the picture and everything up to
+  the next key frame (a lost packet breaks what the next pictures refer to, and none of the three codecs tells a receiver which ones survive); a gap
+  before a picture waits for a key frame as well. A picture whose marker never came (it was lost, or the peer sets none) is dropped when the next
+  timestamp shows. A stream that starts or resumes mid-picture ignores that picture (a first packet that is not the start of one), and a stream joined
+  mid-GOP emits nothing until a key frame. RTSP over TCP loses no packet, so none of this runs there; over UDP it does, and the rule is one code
+  (`own/run.rs`) with its own tests, not three.
+- *The frame header decides what a key frame is.* VP8: the frame tag's first bit, read by `oxrtc_codec::vp8::parse_frame`, which also refuses a first
+  partition that runs past the frame. VP9: the first frame of the picture is a `KEY_FRAME` by `oxrtc_codec::vp9::Tracker`; **the descriptor's `P` bit
+  is not used** (FFmpeg's payloader never sets it: WEB1 measured it on every clip, and a VP9 key frame cannot be told from the descriptor alone there).
+  AV1: a shown `KEY_FRAME` in the unit (`av1::analyze`); the aggregation header's `N` bit is a hint the headers overrule. A frame the parser refuses is
+  an error (counted by the source as `rejected`, the depacketizer starts over and waits for the next key frame), never handed on.
+- *Parameters come from the first key frame.* `CodecParams::Vp9` and `Vp8` need the picture size, which no fmtp carries (VP9's `profile-id` and
+  AV1's `profile`, `level-idx` and `tier` name a profile, not a size or a sequence header), so the track list says `CodecParams::None` until the first
+  key frame, which carries `new_parameters = true`; a key frame with another size, profile, depth or sequence header says it again (a resolution switch
+  republishes the track list, as an H.264 SPS change does). The plan's "also from the SDP fmtp" is **not done**: there is nothing the fmtp could fill.
+- *Bounds.* Every picture is cut at `max_frame` on the packets held and on the frame that comes out (the front's cap); at most 4096 packets a picture;
+  VP9 at most 8 layer frames a picture (a superframe holds 8) and a `P_DIFF` list of 3; the scalability structure's groups are one byte's worth (255);
+  AV1 at most 256 OBUs a unit (the parser's bound) and an element that runs past its packet is refused.
+
+**VP8** (RFC 7741): `X R N S R PID`, the `I L T K` flags, a 7 or 15-bit PictureID, `TL0PICIDX`, the `TID Y KEYIDX` byte. A frame starts with `S=1` and
+`PID=0`; a second start inside one timestamp is an error. **Written here, not reusing str0m's `Vp8Depacketizer`**: it is under str0m's `unversioned`
+feature, it would put str0m's whole graph under the RTSP client, and it knows neither the cap nor the loss rule; the descriptor is 30 lines.
+**VP9** (RFC 9628): `I P L F B E V Z`, PictureID of 7 or 15 bits, layer indices (with `TL0PICIDX` in the non-flexible mode), up to three `P_DIFF`, the
+scalability structure (sizes and picture groups). `B` and `E` bound a layer frame; **the unit is the whole picture**: its one layer frame as it came, or,
+for spatial layers, the layer frames in one superframe with its index (a layer frame that is itself a superframe gives its frames to the one index).
+**AV1** (AOMedia RTP payload 1.0): `Z Y W N`, elements with `leb128` lengths (`W=0`) or the last one without (`W=1..3`), fragments across packets by
+`Z` and `Y`.
+
+**The AV1 unit, defined once** (module doc of `own/av1.rs`; WEB4 to WEB6 read from it): every OBU has `obu_has_size_field = 1` (the RTP form has none,
+`Obu::sized()` writes it back, an element that already has one is kept and must fill its element exactly); the temporal delimiter, padding OBUs and
+tile lists are removed; **on every key frame the sequence header is in the unit, first**: the one the unit carries, or the last seen when the sender
+repeated it only at the start (a key frame with none known is dropped: no decoder could start on it). This is what an MP4 sample (`av1C` aside), str0m's
+packetizer and the RTSP egress take; WEB5 and WEB6 adapt at their own boundary and say so.
+
+**Proof, on the real path.**
+
+- *The encoder's files, packetized by FFmpeg's real muxer.* `bench/web_video/rtp_from_es.py` runs `ffmpeg -re -i <clip>.ivf -c copy -strict
+  experimental -f rtp` for the 31 elementary streams of WEB2's corpus (VP8 x6, VP9 x14, AV1 x11: profile 0 to 3, 8 to 12 bits, 4:2:0 to 4:4:4, a
+  resolution switch, hidden alternate-reference frames, two temporal layers, odd sizes), keeps every packet (`rtp/<clip>.rtp`, 1 MB), and
+  `crates/depacketize/tests/web_video_rtp.rs` gives each file back picture by picture **byte for byte** (AV1 without its delimiter), at packet sizes
+  of 200 to 1500 bytes for AV1 in the unit tests, with ffprobe's key frame flags on every clip where it showed as many pictures as there are frames.
+- *The three servers' own packets.* The 42 captures of WEB1 (FFmpeg's muxer, MediaMTX 1.21.3 and go2rtc 1.9.15 serving a TCP reader) depacketize with no
+  error, one frame per marker bit, the first a key frame, the key frames where WEB1's hints saw them, the resolution-switch clips announcing both sizes;
+  cut after their first picture, they wait for the next key frame.
+- *Encoders to servers to this client.* `crates/rtsp-client/tests/web_video.rs`: FFmpeg's libvpx, libvpx-vp9 and libaom-av1 (real time, a key frame a
+  second, 12 s) publish over RTSP into go2rtc 1.9.15 and into MediaMTX 1.21.3 while a `tee` writes the encoder's own IVF; the client's frames are, from
+  the key frame it joined at, **equal to the encoder's frames** (40 to 60 frames compared per run) and FFmpeg decodes them back with no complaint
+  (6 of 6; the go2rtc rows run in CI, the MediaMTX rows are `#[ignore]`d as `peers.rs`'s).
+- *Fuzz.* The `depacketize` target gains three modes (6 VP8, 7 VP9, 8 AV1) with the invariants "nothing before a key frame, never an empty unit, the same
+  frames from the same packets", nine seeds from the corpus (for each codec a key picture, three pictures, and three with a lost packet) and the proptest
+  twin `web_video_clips_damaged_keep_the_bounds` (real clips with packets dropped, repeated, swapped and bytes changed), plus the plausible-packet
+  property that already ranged over every depacketizer.
+
+**Not proven here, and said.** str0m as a second opinion: it exports a depacketizer for VP8 only (under `unversioned`), none for VP9 and AV1; WEB4 and
+WEB5 do the cross-check both ways (ours packetized by str0m, str0m's packets read here) on the packetizing side, where str0m has all three. VP9
+spatial layers on a real stream (FFmpeg's libvpx wrapper cannot make them; the layered path is covered by constructed layer frames and by the
+temporal-layer clip). A VP9 `P_DIFF` flexible-mode stream from a real encoder. UDP loss on a real server (the loss rule is covered by dropped packets
+in the clips and by `Run`'s tests; F13's UDP lanes carry the packets).
+
+**Changes if** a camera is met whose packets lose the marker bit on every picture (the rule drops every picture; the cure is a timestamp-ended
+picture, and `Run` is the one place), or whose VP9 key frames carry the descriptor's `P` bit: the header still decides.
+
 
 ## D194 - The table of path entries: one immutable table, MediaMTX's selection order, a change classified by what it touches (N-PATHS-REGEX PC2, 2026-12-22)
 

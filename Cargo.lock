@@ -1968,9 +1968,11 @@ name = "oxrtc-depacketize"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "proptest",
  "retina",
+ "serde_json",
 ]
 
 [[package]]
