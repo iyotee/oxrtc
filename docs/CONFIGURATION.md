@@ -10,6 +10,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc --schema                  # the JSON Schema of the file (draft-07) on standard output, see "Editor support"
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
     oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
+    oxrtc auth check -c oxrtc.yaml --action read --ip 192.168.1.5 --protocol rtsp --path cam1   # what that request would get
 
 On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
 console, in a process group of its own, and writes no log (`oxrtc service` is the way
@@ -51,6 +52,23 @@ that starts like one of the forms below), `sha256:<base64>`,
 trailing newline trimmed, at most 1 KiB: a Docker or Kubernetes secret). The
 users section that reads these lines arrives with F20A3; until then the
 engine's `oxrtc_auth::Secret` is what the later steps build on.
+
+`oxrtc auth check -c FILE --action ACTION --ip ADDRESS --protocol PROTOCOL
+[--path STREAM] [--user NAME --password-stdin]` (F20A3, D198) asks the
+permission model what one request would get, with the users the file makes: the
+`auth:` section (or MediaMTX's `authMethod`, `authInternalUsers`... at the top
+of the file, which are the keys they name), the legacy keys `api.username` /
+`api.password`, `api.token`, `api.allow_unauthenticated`, `rtsp.username` /
+`rtsp.password` and `rtsp.local_auth: false` read as the users they stand for,
+and the refusals of a start (an anonymous user holding more than `read` and
+`playback` without `auth.allow_anonymous`, a name used twice, no user able to
+do `api`, a regular expression that does not compile, a hash above the memory
+bound). It prints `allow: user NAME permission N` (N counts the roles' entries
+first, from 0) or `deny: ...` and never a secret: exit 0 for allow, 1 for deny,
+2 when the file or the flags are refused (the message names the key, never the
+value). The password is one line of standard input, never an argument. Today
+only this command reads the `auth:` section: the listeners are wired to it in
+F20A5, and the section's keys are documented here when the server reads them.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the

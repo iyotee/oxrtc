@@ -1,0 +1,28 @@
+id: WR01
+title: Pulled camera - cold first frame (10 viewers on a camera nobody reads) and the steady latency
+measures: [first_frame, latency]
+status: ready
+notes: >
+  The cameras are pulled over WebRTC (WHEP) from a go2rtc camera server by each contender (`camera_source: whep`,
+  `upstream: go2rtc`; WR01M is the same against a MediaMTX camera server). Camera 1 is the cold camera, read as L03
+  reads its camera: a viewer cycles ten times, and between viewers it waits `gap_ms` so that the server drops its
+  idle pull (go2rtc closes a producer with no consumer, MediaMTX closes its on-demand source after
+  `sourceOnDemandCloseAfter`, 10 s by default, so the gap is 12 s, not the 8 s of L03, which for MediaMTX is a warm
+  start: a viewer's POST that finds the pull still up measures the viewer's own connection, not the pull). Each offer
+  is also delayed by spread_ms x frac(i x 0.618), one GOP, so that no cycle meets the same phase of the camera's
+  keyframes. Camera 2 has one viewer that stays and decodes the frame code: the steady glass-to-glass latency of a
+  pulled camera, read beside the cold one (a second camera, so that the stay does not keep camera 1's pull warm).
+  The first frame is decomposed from the viewer's side (POST -> answer -> ICE connected -> first track -> first
+  picture): a server that answers only once its upstream is connected shows the pull in the answer, one that answers
+  at once shows it after the first track. The pull's own steps (its POST to the camera server, its ICE, DTLS and
+  first keyframe) are not visible from outside for go2rtc and MediaMTX; oxrtc's are in its own log and in
+  docs/BENCHMARKS.md for the pull.
+duration_s: 270
+camera_source: whep
+upstream: go2rtc
+cameras:
+  count: 2
+  profile: {codec: h264, width: 1920, height: 1080, fps: "100/7", gop: 69}
+webrtc:
+  - {cameras: [1], per_camera: 1, want: copy, decode_first: 0, cycles: 10, hold_ms: 1000, gap_ms: 12000, spread_ms: 4830}
+  - {cameras: [2], per_camera: 1, want: copy, decode_first: 1}

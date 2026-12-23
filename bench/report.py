@@ -32,6 +32,10 @@ METRICS = [
     ("rss_mb_max", "Server tree RSS (max)", "MiB", True),
     ("private_mb", "Server tree private bytes", "MiB", True),
     ("first_frame_ms", "First frame (WHEP POST -> frame)", "ms", True),
+    ("answer_ms", "First frame, decomposed: POST -> answer", "ms", True),
+    ("ice_connected_ms", "First frame, decomposed: POST -> ICE connected", "ms", True),
+    ("track_ms", "First frame, decomposed: POST -> first track", "ms", True),
+    ("after_track_ms", "First frame, decomposed: first track -> first picture", "ms", True),
     ("latency_ms_mean", "Glass-to-glass latency (mean)", "ms", True),
     ("latency_ms_p95", "Glass-to-glass latency (P95)", "ms", True),
     ("presented_fps", "Frames presented", "fps", False),
@@ -77,6 +81,8 @@ def run_metrics(record: dict) -> dict:
     viewers = (record.get("browser") or {}).get("viewers") or []
     stats = [v.get("video_stats_last") or {} for v in viewers]
     first = [f for v in viewers for f in v.get("first_frame_ms") or []]
+    answer, ice, track = ([x for v in viewers for x in v.get(key) or []]
+                          for key in ("answer_ms", "ice_connected_ms", "track_ms"))
     readers = record.get("readers") or []
     recovery = [r for v in viewers for r in v.get("recovery_ms") or [] if r is not None]
     sync = [v.get("lip_sync") or {} for v in viewers]
@@ -107,6 +113,12 @@ def run_metrics(record: dict) -> dict:
         "rss_mb_max": summary.get("rss_mb_max"),
         "private_mb": summary.get("private_mb_mean"),
         "first_frame_ms": _mean(first),
+        "answer_ms": _mean(answer),
+        "ice_connected_ms": _mean(ice),
+        "track_ms": _mean(track),
+        # What is left after the first track: the keyframe's wait and the decode (a pulled camera: the pull's own
+        # wait for its first keyframe shows here when the answer does not wait for it).
+        "after_track_ms": _mean(first) - _mean(track) if first and track else None,
         "latency_ms_mean": _mean([v.get("latency_ms_mean") for v in viewers]),
         "latency_ms_p95": _mean([v.get("latency_ms_p95") for v in viewers]),
         "presented_fps": _mean([v.get("presented_fps") for v in viewers]),

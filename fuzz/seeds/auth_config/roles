@@ -1,0 +1,5 @@
+auth:
+  roles:
+    viewer: [{action: read, except: [secret]}]
+  users:
+    - {user: bob, pass: bobspassword1, roles: [viewer]}

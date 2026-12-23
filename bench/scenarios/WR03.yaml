@@ -1,0 +1,16 @@
+id: WR03
+title: Pulled camera - one pull, twenty viewers
+measures: [cpu, rss, delivery, latency]
+status: ready
+notes: >
+  B06's fan-out with the camera pulled over WebRTC: ONE pulled source, twenty WebRTC viewers. A server that pulls
+  once and fans the stream out costs the pull plus twenty sends; one that opens a pull a viewer costs twenty. The
+  request is the owner's real case's upper end (two to five spectators), with margin: B06's 50 is the stress.
+duration_s: 120
+camera_source: whep
+upstream: go2rtc
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 20, want: copy, decode_first: 2}

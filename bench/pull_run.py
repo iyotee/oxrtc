@@ -37,7 +37,7 @@ def camera_server(data: dict, workdir: Path, count: int, lan: str | None = None)
         raise NoLanAddress("a pulled or hass scenario needs the PC's LAN address (go2rtc cannot pull over 127.0.0.1); "
                            "set OXRTC_BENCH_LAN_ADDRESS")
     cls = MediamtxCameraServer if pull_keys.upstream(data) == "mediamtx" else CameraServer
-    return cls(workdir, count, host=host)
+    return cls(workdir, count, host=host, tcp_only=pull_keys.tcp_only(data))
 
 
 def cameras(data: dict, server_cls, cam_server, count: int) -> list[Camera]:
