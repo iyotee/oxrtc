@@ -180,6 +180,25 @@ class Faults(unittest.TestCase):
         self.assertEqual(run.events[0]["target"], "camera")
 
 
+class Calibration(unittest.TestCase):
+    def seconds(self, name: str) -> float:
+        import tempfile
+
+        from run import Run
+        from servers.go2rtc import Go2rtc
+
+        return Run(scenario.load(name), Go2rtc, 0, Path(tempfile.mkdtemp()), None)._calibration_s()
+
+    def test_a_one_second_gop_keeps_the_eight_seconds_every_scenario_had(self):
+        self.assertEqual(self.seconds("B01"), 8.0)  # 25 pictures at 25 a second
+        self.assertEqual(self.seconds("WR02"), 8.0)
+
+    def test_a_long_gop_is_read_for_twice_what_it_lasts_beyond_a_second_and_a_half(self):
+        # 69 pictures at 100/7 a second = 4.83 s: a reader joins at the next keyframe and read nothing in 8 s.
+        self.assertAlmostEqual(self.seconds("WR01"), 8.0 + 2 * (69 * 70.0 / 1000 - 1.5), places=3)
+        self.assertGreater(self.seconds("WR01"), 14.0)
+
+
 class TcpOnly(unittest.TestCase):
     def test_go2rtc_listens_on_one_tcp_port_and_no_udp_one(self):
         server = CameraServer(Path("w"), 1, host="127.0.0.1", tcp_only=True)
