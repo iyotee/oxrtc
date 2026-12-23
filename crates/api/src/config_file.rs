@@ -304,10 +304,9 @@ pub(crate) fn checked_write(path: &Path, current: &str, new: &str) -> Result<(),
     replace(path, new)
         .map_err(|e| text(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write the configuration: {e}")))
 }
-
-/// Whether `new` may replace the file's `current` text: it parses, it still
-/// authenticates the API and it keeps what the API may not change.
-fn check(current: &str, new: &str) -> Result<(), Fail> {
+/// What a file's text must be whatever file it replaces: small enough, a
+/// configuration the parser accepts, and one that still authenticates the API.
+fn check_text(new: &str) -> Result<Config, Fail> {
     if new.len() > MAX_CONFIG_BYTES {
         return Err(text(StatusCode::PAYLOAD_TOO_LARGE, "configuration too large"));
     }
@@ -315,6 +314,25 @@ fn check(current: &str, new: &str) -> Result<(), Fail> {
     // quote a line, which `text` redacts.
     let (config, _) = config::parse_file_text(new).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?;
     Auth::from_config(&config.api).map_err(|e| text(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(config)
+}
+
+/// Whether `POST /api/config` would take `new` as the file now (F21G3's
+/// `POST /api/v1/config/validate`): [`check`] against the file on disk, or
+/// [`check_text`] alone when the server runs without one. Writes nothing.
+pub(crate) async fn would_accept(state: &ApiState, new: String) -> Result<(), Fail> {
+    let path = state.facts.config_path.clone();
+    blocking(state.config_lock.clone(), move || match path {
+        Some(path) => check(&read(&path)?, &new),
+        None => check_text(&new).map(|_| ()),
+    })
+    .await
+}
+
+/// Whether `new` may replace the file's `current` text: it parses, it still
+/// authenticates the API and it keeps what the API may not change.
+fn check(current: &str, new: &str) -> Result<(), Fail> {
+    let config = check_text(new)?;
     let (before, _) = config::parse_file_text(current)
         .map_err(|_| text(StatusCode::CONFLICT, "the file on disk does not parse: fix it by hand"))?;
     if protected(&before) != protected(&config) {

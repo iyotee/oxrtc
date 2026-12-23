@@ -340,7 +340,7 @@ impl Stream {
     /// The specs of the sources that belong to the stream's own entry, in
     /// order: [`Self::specs`] without the `publisher:` that [`crate::Ingest`]
     /// added for a client that publishes ([`crate::publisher::is_ingest_spec`]).
-    pub(crate) fn persistent_specs(&self) -> Vec<SourceSpec> {
+    pub fn persistent_specs(&self) -> Vec<SourceSpec> {
         self.specs().filter(|spec| !crate::publisher::is_ingest_spec(spec)).collect()
     }
 

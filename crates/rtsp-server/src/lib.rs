@@ -25,6 +25,7 @@
 
 mod accept;
 mod auth;
+mod auth_publish;
 mod conn;
 mod egress;
 mod framing;
@@ -40,6 +41,7 @@ mod publish;
 mod reader;
 mod recode;
 mod recorder;
+mod recorder_named;
 mod sdp;
 mod transport;
 mod udp;
@@ -54,7 +56,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{CancellationToken, Hub, PerIpLimit, Refusals, SilentLedger};
+use oxrtc_core::{CancellationToken, Hub, Ingest, PerIpLimit, Refusals, SilentLedger};
 use oxrtc_net::{ServerTls, TrustedProxies};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -156,6 +158,12 @@ pub struct RtspServerConfig {
     /// `transports` lists `Udp`. If they cannot be bound the server starts
     /// without UDP and says so once.
     pub udp: Option<UdpSettings>,
+    /// Where a client's `ANNOUNCE` on `rtsp://host/<stream>` goes (F13P2, D182):
+    /// the core's registry of publications, with its policy for `rtsp`
+    /// (`rtsp.publish`), its authorizer (the publish credential) and its
+    /// bounds. `None`: only the one-time `_publish/<token>` paths of this
+    /// server's own transcoders publish, from loopback.
+    pub ingest: Option<Arc<Ingest>>,
 }
 
 /// An RTSPS listener: where, and the certificate it serves.
@@ -188,6 +196,7 @@ impl Default for RtspServerConfig {
             proxy_header_timeout: oxrtc_net::proxy_protocol::HEADER_TIMEOUT,
             transports: vec![LowerTransport::Tcp],
             udp: None,
+            ingest: None,
         }
     }
 }
@@ -203,6 +212,8 @@ pub(crate) struct Shared {
     pub(crate) bad_credentials: Refusals,
     /// The shared UDP sockets, when bound (`rtsp.udp_listen`).
     pub(crate) udp: Option<Arc<udp::Mux>>,
+    /// Copy of `config.ingest`, read at every `ANNOUNCE`.
+    pub(crate) ingest: Option<Arc<Ingest>>,
 }
 
 /// A bound RTSP server, ready to [`run`](Self::run).
@@ -253,7 +264,8 @@ impl RtspServer {
             },
             _ => None,
         };
-        let shared = Arc::new(Shared { hub, publishers, config, auth, bad_credentials: Refusals::new(), udp });
+        let ingest = config.ingest.clone();
+        let shared = Arc::new(Shared { hub, publishers, config, auth, bad_credentials: Refusals::new(), udp, ingest });
         Ok(Self { listener, secure, local_addr, tls_addr, shared })
     }
 

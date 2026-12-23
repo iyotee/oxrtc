@@ -32,6 +32,7 @@ tags:
   - name: Media
   - name: HLS
   - name: Control v1
+  - name: Configuration v1
   - name: Paths
   - name: Hooks
   - name: FFmpeg
@@ -164,6 +165,14 @@ components:
     v1Ok:
       description: "Done: {\"status\":\"ok\"}."
       content: { application/json: { schema: { $ref: "#/components/schemas/V1Status" } } }
+    v1Changed:
+      description: 'Applied: {"status":"ok","change":n,"persisted":bool,"unchanged":bool,"dry_run":bool,"stream":{...}} with the object''s ETag; 201 also carries Location.'
+      headers: { ETag: { schema: { type: string } } }
+      content: { application/json: { schema: { type: object, required: [status, persisted], properties: { status: { type: string }, change: { type: [integer, "null"] }, persisted: { type: boolean }, unchanged: { type: boolean }, dry_run: { type: boolean }, stream: { $ref: "#/components/schemas/V1StreamConfig" } } } } }
+    v1Stale:
+      description: The object is not the one If-Match / If-None-Match names; the ETag header is the current tag, or absent when there is no such stream.
+      headers: { ETag: { schema: { type: string } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/V1Error" } } }
   schemas:
     PathItem:
       type: object
@@ -293,6 +302,28 @@ components:
       properties:
         status: { type: string, enum: [error] }
         error: { type: string }
+    V1StreamConfig:
+      type: object
+      description: A stream's configuration. sources are shown redacted; a source sent back as it was read keeps its stored credentials. Every other key is a registered option (GET /api/v1/config/streams lists them).
+      required: [sources]
+      properties:
+        name: { type: string, description: Read-only; a write may repeat the path's name. }
+        sources: { type: array, items: { type: string }, minItems: 1 }
+        preload: { type: string, description: 'The medias held open with no viewer, as a query ("video&audio"; empty: any track).' }
+        etag: { type: string, description: In a list only; a write refuses it (the ETag header is the validator). }
+    V1Change:
+      type: object
+      required: [n, at, who, action, stream, keys, persisted]
+      properties:
+        n: { type: integer, description: Never reused. }
+        at: { type: string, format: date-time }
+        who: { type: string, description: The address and the kind of credential, never the credential. }
+        action: { type: string, enum: [put, patch, delete, rollback] }
+        stream: { type: string }
+        keys: { type: array, items: { type: string } }
+        persisted: { type: boolean }
+        before: { oneOf: [{ $ref: "#/components/schemas/V1StreamConfig" }, { type: "null" }] }
+        after: { oneOf: [{ $ref: "#/components/schemas/V1StreamConfig" }, { type: "null" }] }
     V1Status:
       type: object
       required: [status]
@@ -1410,6 +1441,148 @@ paths:
         "403": { $ref: "#/components/responses/v1Error" }
         "404": { $ref: "#/components/responses/v1Error" }
         "501": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/streams:
+    get:
+      tags: [Configuration v1]
+      summary: Every stream's configuration object, by name, a page at a time, each with its etag
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page_count, item_count, options, items]
+                properties:
+                  page_count: { type: integer }
+                  item_count: { type: integer }
+                  options:
+                    type: object
+                    description: The options an object may carry besides sources, each with its meaning.
+                    additionalProperties: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/V1StreamConfig" } }
+        "400": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/streams/{name}:
+    parameters:
+      - { $ref: "#/components/parameters/v1Name" }
+      - { name: persist, in: query, description: "Also write the file (needs api.allow_config_write).", schema: { type: boolean } }
+      - { name: dry_run, in: query, description: "Validate and answer; change nothing.", schema: { type: boolean } }
+    get:
+      tags: [Configuration v1]
+      summary: One stream's configuration object, with its ETag (If-None-Match answers 304)
+      responses:
+        "200":
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/V1StreamConfig" } } }
+        "304": { description: The tag is current. }
+        "404": { $ref: "#/components/responses/v1Error" }
+    put:
+      tags: [Configuration v1]
+      summary: Create or replace the object (api.allow_stream_changes); If-Match and If-None-Match guard it
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/V1StreamConfig" } } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "201": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "409": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+        "413": { $ref: "#/components/responses/v1Error" }
+        "429": { $ref: "#/components/responses/v1Error" }
+    patch:
+      tags: [Configuration v1]
+      summary: RFC 7386 merge patch of the object (null removes a key; an array replaces whole)
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json: { schema: { type: object } }
+          application/json: { schema: { type: object } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+        "415": { $ref: "#/components/responses/v1Error" }
+    delete:
+      tags: [Configuration v1]
+      summary: Remove the stream; its consumers end
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+
+  /api/v1/config/history:
+    get:
+      tags: [Configuration v1]
+      summary: The last 32 changes to stream configuration, newest first (sources redacted)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keep, item_count, items]
+                properties:
+                  keep: { type: integer }
+                  item_count: { type: integer }
+                  items: { type: array, items: { $ref: "#/components/schemas/V1Change" } }
+        "403": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/rollback:
+    post:
+      tags: [Configuration v1]
+      summary: Put a stream back as it was just before change `to` of the history (api.allow_stream_changes)
+      parameters:
+        - { name: to, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: persist, in: query, schema: { type: boolean } }
+        - { name: dry_run, in: query, schema: { type: boolean } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "201": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+
+  /api/v1/config/validate:
+    post:
+      tags: [Configuration v1]
+      summary: Check a stream object or a configuration file's text; applies nothing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 'Exactly one of {"stream": {name, sources, ...}} or {"config": "<the file text>"}.'
+          application/yaml: { schema: { type: string } }
+      responses:
+        "200":
+          description: Checked; valid says whether it would be accepted, errors say why not.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, valid, errors]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  valid: { type: boolean }
+                  errors:
+                    type: array
+                    items: { type: object, required: [message], properties: { message: { type: string } } }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
 
   /api/v1/listeners:
     get:

@@ -333,6 +333,38 @@ impl Hub {
         Ok(existing)
     }
 
+    /// Whether [`Self::upsert`] would take `sources` for `name` as far as it
+    /// can be known without changing anything: the name, the number of
+    /// sources, each one's parse and driver, and a loop through aliases. The
+    /// one refusal left to the call itself is the stream limit (and a race
+    /// with another call). Nothing is started, held or replaced - the
+    /// configuration API's dry run and validation read it (F21G3).
+    pub fn check<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<(), HubError> {
+        validate_name(name)?;
+        if sources.is_empty() {
+            return Err(HubError::NoSources);
+        }
+        if sources.len() > self.limits.get().max_sources_per_stream {
+            return Err(HubError::TooManySources);
+        }
+        let ctx = FactoryCtx::new(self.me.clone(), name);
+        let mut aliases = Vec::new();
+        let mut origin = Vec::new();
+        for (index, raw) in sources.iter().enumerate() {
+            let spec = SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error })?;
+            let driver = self.drivers.build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
+            if let Some(alias) = driver.alias() {
+                aliases.push(Source::Alias { spec, alias: alias.clone() });
+                origin.push(index);
+            }
+        }
+        if let Some((at, path)) = cycle(&self.read(), name, &aliases) {
+            let index = origin.get(at).copied().unwrap_or(at);
+            return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
+        }
+        Ok(())
+    }
+
     /// Stops every source `name`'s stream runs now and lets the hub start
     /// each again at its next demand (the API's
     /// `POST /api/v1/streams/{name}/restart`, F21C1): a camera that rebooted

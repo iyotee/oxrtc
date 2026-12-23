@@ -1915,11 +1915,15 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "bcrypt",
+ "futures-util",
  "getrandom 0.3.4",
  "md-5",
+ "oxrtc-core",
  "proptest",
+ "regex",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2 0.10.9",
  "subtle",
  "tempfile",
@@ -2192,12 +2196,28 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "proptest",
  "sha2 0.10.9",
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-onvif-server"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-onvif",
+ "proptest",
+ "sha2 0.10.9",
+ "subtle",
+ "tracing",
 ]
 
 [[package]]

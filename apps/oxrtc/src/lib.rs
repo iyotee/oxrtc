@@ -20,10 +20,12 @@ mod diag;
 pub mod ffmpeg_probes;
 pub mod gap;
 pub mod hass;
+mod ingest;
 pub mod listen;
 pub mod logging;
 mod memory;
 pub mod onvif;
+pub mod paths;
 pub mod reload;
 #[cfg(windows)]
 pub mod service;

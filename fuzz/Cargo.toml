@@ -424,6 +424,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "auth_cidr"
+path = "fuzz_targets/auth_cidr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_pattern"
+path = "fuzz_targets/auth_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "jwt_token"
 path = "fuzz_targets/jwt_token.rs"
 test = false
@@ -662,6 +676,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "stream_uri"
+path = "fuzz_targets/stream_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "soap_xml"
 path = "fuzz_targets/soap_xml.rs"
 test = false
@@ -692,6 +713,13 @@ bench = false
 [[bin]]
 name = "path_template"
 path = "fuzz_targets/path_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_table"
+path = "fuzz_targets/path_table.rs"
 test = false
 doc = false
 bench = false
@@ -762,6 +790,13 @@ bench = false
 [[bin]]
 name = "rtp_receiver"
 path = "fuzz_targets/rtp_receiver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_config"
+path = "fuzz_targets/stream_config.rs"
 test = false
 doc = false
 bench = false
