@@ -200,6 +200,97 @@ pub(super) fn section_key(
     Ok(true)
 }
 
+/// The longest key of the file that is quoted back in a warning or an error.
+const MAX_KEY_SHOWN: usize = 64;
+
+fn shown(key: &str) -> String {
+    key.chars().take(MAX_KEY_SHOWN).collect()
+}
+
+/// `record.streams`: a list of entries (each recorded with the section's
+/// settings), or a map of entry to what it changes (`true` or empty: nothing,
+/// `false`: not recorded, a map: the keys of the section for that entry).
+fn streams(section: &mut RecordSection, value: &Value, warnings: &mut Vec<String>) -> Result<(), ConfigError> {
+    let add = |section: &mut RecordSection, entry: &str, choice: Option<RecordOverrides>| {
+        section
+            .streams
+            .insert(entry, choice)
+            .map_err(|e| ConfigError::Invalid(format!("record.streams.{}: {e}", shown(entry))))
+    };
+    match value {
+        Value::Null => {}
+        Value::String(entry) => add(section, entry, Some(RecordOverrides::default()))?,
+        Value::Sequence(items) => {
+            for item in items {
+                let Value::String(entry) = item else {
+                    return Err(invalid("record.streams", "a list of stream names, ~patterns or *"));
+                };
+                add(section, entry, Some(RecordOverrides::default()))?;
+            }
+        }
+        Value::Mapping(map) => {
+            for (key, value) in map {
+                let Some(entry) = key.as_str() else {
+                    warnings.push("non-string key in record.streams ignored".to_owned());
+                    continue;
+                };
+                let path = format!("record.streams.{}", shown(entry));
+                let choice = match value {
+                    Value::Null | Value::Bool(true) => Some(RecordOverrides::default()),
+                    Value::Bool(false) => None,
+                    Value::Mapping(keys) => {
+                        let mut overrides = RecordOverrides::default();
+                        for (key, value) in keys {
+                            let Some(key) = key.as_str() else {
+                                warnings.push(format!("non-string key in {path} ignored"));
+                                continue;
+                            };
+                            if !override_key(&mut overrides, key, value, &format!("{path}.{}", shown(key)))? {
+                                warnings.push(format!("unknown key {path}.{} ignored", shown(key)));
+                            }
+                        }
+                        Some(overrides)
+                    }
+                    _ => return Err(invalid(&path, "true, false or a map of the record keys")),
+                };
+                add(section, entry, choice)?;
+            }
+        }
+        _ => return Err(invalid("record.streams", "a list or a map")),
+    }
+    Ok(())
+}
+
+/// Reads the `record:` section.
+pub(super) fn parse(value: &Value, warnings: &mut Vec<String>) -> Result<RecordSection, ConfigError> {
+    let mut section = RecordSection::default();
+    let map = match value {
+        Value::Null => return Ok(section),
+        Value::Mapping(map) => map,
+        _ => return Err(invalid("record", "a map")),
+    };
+    for (key, value) in map {
+        let Some(name) = key.as_str() else {
+            warnings.push("non-string key in record ignored".to_owned());
+            continue;
+        };
+        let path = format!("record.{}", shown(name));
+        if name == "streams" {
+            streams(&mut section, value, warnings)?;
+        } else if !section_key(&mut section, name, value, &path)? {
+            warnings.push(format!("unknown key record.{} ignored", shown(name)));
+        }
+    }
+    let check = |settings: &RecordSettings, path: &str| {
+        settings.check().map_err(|why| ConfigError::Invalid(format!("{path}: {why}")))
+    };
+    check(&section.settings, "record")?;
+    for entry in section.streams.overrides() {
+        check(&entry.over(&section.settings), "record.streams")?;
+    }
+    Ok(section)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::config::parse;
@@ -256,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_bad_want_names_the_key() {
-        let error = parse("record:\n  want: not+a+query\n").unwrap_err().to_string();
+        let error = parse("record:\n  want: video=nosuchcodec\n").unwrap_err().to_string();
         assert!(error.contains("record.want"), "{error}");
     }
 
@@ -270,5 +361,76 @@ mod tests {
     fn an_unknown_key_is_warned_about() {
         let (_, said) = parse("record:\n  speed: 1\n").unwrap();
         assert_eq!(said, ["unknown key record.speed ignored"]);
+    }
+
+    #[test]
+    fn streams_are_a_name_a_list_or_a_map_with_overrides() {
+        let (config, said) = parse(
+            "record:
+  streams:
+    cam1:
+    ~^door\\d+$:
+      segment_seconds: 60
+      want: video
+    '*': true
+    garage: false
+",
+        )
+        .unwrap();
+        assert!(said.is_empty(), "{said:?}");
+        let (by, entry) = config.record.streams.pick("cam1").unwrap();
+        assert_eq!(by, oxrtc_record::By::Name);
+        assert_eq!(*entry, oxrtc_record::RecordOverrides::default());
+        let (by, entry) = config.record.streams.pick("door7").unwrap();
+        assert_eq!(by, oxrtc_record::By::Pattern);
+        assert_eq!(entry.segment, Some(std::time::Duration::from_secs(60)));
+        assert_eq!(entry.want.as_deref(), Some("video"));
+        assert_eq!(config.record.streams.pick("shed").unwrap().0, oxrtc_record::By::Any);
+        assert!(config.record.streams.pick("garage").is_none());
+        let (list, _) = parse("record:\n  streams: [a, b]\n").unwrap();
+        assert_eq!(list.record.streams.len(), 2);
+        let (one, _) = parse("record:\n  streams: a\n").unwrap();
+        assert_eq!(one.record.streams.len(), 1);
+    }
+
+    #[test]
+    fn a_bad_entry_names_its_place_and_never_its_value() {
+        for (text, place) in [
+            ("record:\n  streams: [\"a b\"]\n", "record.streams.a b"),
+            ("record:\n  streams: {a: 3}\n", "record.streams.a"),
+            ("record:\n  streams: [a, a]\n", "record.streams.a"),
+            ("record:\n  streams: {a: {part_ms: 5}}\n", "record.streams.a.part_ms"),
+            ("record:\n  streams: 3\n", "record.streams"),
+        ] {
+            let error = parse(text).unwrap_err().to_string();
+            assert!(error.contains(place), "{text}: {error}");
+        }
+        let error = parse("record:\n  streams: {'~(': true}\n").unwrap_err().to_string();
+        assert!(error.contains("record.streams") && !error.contains("(("), "{error}");
+    }
+
+    #[test]
+    fn an_entry_with_a_retention_shorter_than_its_segment_is_refused() {
+        let error = parse("record:\n  segment_seconds: 100\n  delete_after_seconds: 120\n  streams:\n    a:\n      segment_seconds: 300\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("record.streams") && error.contains("delete_after_seconds"), "{error}");
+        let (_, said) = parse("record:\n  streams:\n    a:\n      speed: 1\n").unwrap();
+        assert_eq!(said, ["unknown key record.streams.a.speed ignored"]);
+    }
+
+    #[test]
+    fn every_sample_of_the_registry_rows_is_read_or_refused_as_it_says() {
+        for key in crate::config::keys::all().filter(|k| k.section() == "record") {
+            for value in key.kind.valid() {
+                let text = key.document_text(value.clone());
+                let (_, said) = parse(&text).unwrap_or_else(|e| panic!("{}: {value:?}: {e}", key.path));
+                assert!(said.is_empty(), "{}: {said:?}", key.path);
+            }
+            for value in key.kind.refused() {
+                let error = parse(&key.document_text(value)).unwrap_err().to_string();
+                assert!(error.contains(key.path), "{}: {error}", key.path);
+            }
+        }
     }
 }

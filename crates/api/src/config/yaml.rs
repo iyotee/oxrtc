@@ -647,6 +647,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "publish" => config.publish = walker.publish(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
+            "record" => config.record = super::record::parse(value, &mut walker.warnings)?,
             "talk" => config.talk = walker.talk(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
