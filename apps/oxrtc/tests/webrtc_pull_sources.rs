@@ -67,14 +67,19 @@ async fn the_vendor_formats_of_the_readme_name_the_step_that_brings_them() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pulled_source_that_runs_says_what_is_missing_and_is_not_retried() {
+async fn a_pulled_source_whose_server_is_not_there_is_unreachable_and_hides_its_token() {
+    // The WebSocket dialect is built (F29 WS2): nothing listens on port 9, so the run fails on the
+    // connection, in the class every source that cannot be reached has.
     let app = start("  pulled: webrtc:ws://127.0.0.1:9/api/ws?src=camera1#token=secret-bearer\n").await;
     let stream = app.hub().get("pulled").unwrap();
     let _ =
         tokio::time::timeout(Duration::from_secs(10), stream.subscribe(&Want::all(), ConsumerTag::new("test"))).await;
     let source = stream.snapshot().sources[0].clone();
-    let SourceState::Failed { ref error } = source.state else { panic!("{:?}", source.state) };
-    assert!(error.starts_with("unsupported:") && error.contains("WS2"), "{error}");
+    let error = match &source.state {
+        SourceState::Failed { error } | SourceState::Retrying { error, .. } => error.clone(),
+        other => source.last_error.clone().unwrap_or_else(|| format!("{other:?}")),
+    };
+    assert!(error.starts_with("unreachable:"), "{error}");
     assert!(!format!("{source:?}").contains("secret-bearer"), "the token is never listed");
     assert!(app.shutdown().await);
 }

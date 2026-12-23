@@ -861,6 +861,23 @@ oxrtc is the same or stricter where the others follow a server's word
 (`Location`, redirects) and the same or looser where they refuse an answer that
 is plainly an SDP.
 
+### go2rtc's WebSocket as a client: `webrtc:ws(s)://host/api/ws?src=` (F29 WS2, D197)
+
+Measured on go2rtc 1.9.15 on 2026-12-23 (a real hub, the real engine, an FFmpeg camera through MediaMTX's RTSP, 60 pictures decoded by
+FFmpeg with `-xerror`; `crates/webrtc/tests/pull_ws.rs`) and on oxrtc's own `/api/ws` (`apps/oxrtc/tests/pull_ws.rs`). MediaMTX 1.21.3 has no
+WebSocket source.
+
+| What | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| the offer | `webrtc/offer`, the SDP as the value | the same; `webrtc` with `ice_servers` only when `#ice_servers=` is written |
+| the answer | `webrtc/answer`, or `webrtc` (`{type, sdp}`) to a V2 offer | both read, awaited 10 s |
+| trickle | `webrtc/candidate` both ways, no end marker | the same, 64 each way |
+| credentials | Basic from the address | the same, and a bearer from `#token`, `#header=` |
+| a stream it does not have | `error`: `webrtc/offer: stream not found` | `declined: webrtc/offer: stream not found` |
+| a wrong or missing password | the upgrade is refused (`401`) | `authentication refused` |
+| the listing of the consumer | `ws+udp` | the source lists `ws+udp` |
+| the socket after the connection | closed by the client | closed by the client; also on stop, on `error`, on a missing answer |
+
 ### A page's microphone (M6 F12B1, D68)
 
 A page that sends its microphone (go2rtc's `video+audio+microphone` option, the

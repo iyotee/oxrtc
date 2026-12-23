@@ -199,13 +199,12 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 **What is built, and what is not.** The address, every fragment below, the
 credentials' redaction, the driver (one run is one session, closed at the peer
 when the source stops, listed with go2rtc's `protocol` word `http+udp` or
-`ws+udp`), the dialect registry and WHEP over HTTP (`whep://`, `wheps://`,
-`webrtc:http(s)://`, D174) are in this build. The media engine is built
-(`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the other
-dialects are the next steps of the F29 programme ([ROADMAP.md](ROADMAP.md)):
-until then a go2rtc WebSocket source fails when it runs with
-`unsupported: the go2rtc-ws signalling is built by step WS2 of F29 and is not in this build`,
-never played as something else. A `#format=` whose
+`ws+udp`), the dialect registry, WHEP over HTTP (`whep://`, `wheps://`,
+`webrtc:http(s)://`, D174) and go2rtc's WebSocket (`webrtc:ws(s)://`, D197) are
+in this build. The media engine is built
+(`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the vendors'
+dialects are the next steps of the F29 programme ([ROADMAP.md](ROADMAP.md)).
+A `#format=` whose
 dialect is not built is refused when the source is read, naming the step that
 brings it: go2rtc plays an unknown `#format` as the plain dialect.
 
@@ -222,6 +221,27 @@ the source stops. Credentials: `#token` as a bearer, else the address's user and
 password as Basic (`whep://user:pass@host/...`), else `#header=`. The answer is
 read up to 128 KiB, a request takes 5 s, three redirects are followed and stay on
 the host the address names.
+
+**go2rtc's WebSocket, in the order it goes** (D197): the socket is opened
+(`webrtc:ws://host:1984/api/ws?src=hall`; 10 s for the connection, the TLS
+handshake and the upgrade together; no redirect is followed; no `Origin` is
+sent); the address's user and password go as `Basic`, `#token` as a bearer,
+`#header=` as written, and the certificate of `wss://` is verified unless
+`#insecure` or pinned by `#fingerprint=`. The offer goes at once as
+`{"type": "webrtc/offer", "value": <sdp>}` (the form both go2rtc's and this
+server's `/api/ws` read); with `#ice_servers=` it goes as `{"type": "webrtc",
+"value": {"type": "offer", "sdp": ..., "ice_servers": [...]}}`, which go2rtc's
+server builds its own peer connection with (the servers of this server's own
+configuration are never sent). The answer, `webrtc/answer` or `webrtc`, is
+awaited 10 s. Candidates then trickle both ways as `webrtc/candidate`, at most
+64 each way, with no wait for a complete offer. Once the peer connection is up,
+or has failed, the socket is closed: the server keeps the session on the peer
+connection alone, as go2rtc's own client leaves it. A server's
+`{"type": "error"}` becomes `declined` for `stream not found` and `codecs not
+matched`, `busy` for a limit, and `unreachable` with its words for any other
+(its camera not up yet may be on the next try); an upgrade refused with `401` or
+`403` is `authentication refused`. The talk line (go2rtc's `audio, sendonly`
+offer) comes with the speaker of WP5.
 
 | Fragment | Default | What it does |
 |---|---|---|
