@@ -12,14 +12,54 @@
 //! `codec::Depacketizer` and `testutil::DepacketizeBuf`; those are public but
 //! `doc(hidden)`, which is why the dependency is pinned to an exact version.
 
+pub mod jitter;
+pub mod own;
+
+pub use jitter::Jitter;
+
 use std::num::{NonZeroU16, NonZeroU32};
 
 use bytes::Bytes;
 use oxrtc_core::frame::{h264_is_keyframe, h265_is_keyframe};
-use oxrtc_core::{Codec, CodecParams};
+use oxrtc_core::{Carry, Codec, CodecParams};
 use retina::codec::{CodecItem, Depacketizer, FrameFormat, ParameterSetInsertion, ParametersRef, VideoParametersCodec};
 use retina::rtp::{PacketHeader, PacketMeta};
 use retina::testutil::DepacketizeBuf;
+
+/// Codecs retina has a depacketizer for, and the codecs of [`own::REGISTRY`]'s
+/// entries: what [`carries`] answers yes to.
+const RETINA_CODECS: [Codec; 8] =
+    [Codec::H264, Codec::H265, Codec::Jpeg, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::Aac, Codec::L16];
+
+/// Codecs with no depacketizer yet, each with the reason (and the lane).
+const UNSUPPORTED: &[(Codec, &str)] = &[
+    (Codec::Vp8, "no VP8 depacketizer yet (F30 WEB3)"),
+    (Codec::Vp9, "no VP9 depacketizer yet (F30 WEB3)"),
+    (Codec::Av1, "no AV1 depacketizer yet (F30 WEB3)"),
+    (Codec::Mpeg4Video, "no MP4V-ES depacketizer yet (F30 MPG3)"),
+    (Codec::Mpeg12Video, "no MPV depacketizer yet (F30 MPG3)"),
+    (Codec::G722, "retina's G.722 depacketizer is not wired to the codec yet (F30 AUD2)"),
+    (Codec::G726, "retina's G.726 depacketizer is not wired to the codec yet (F30 AUD3)"),
+    (Codec::MpegAudio, "no MPA depacketizer yet (F30 MPG3)"),
+    (Codec::Ac3, "no AC-3 depacketizer yet (F30 MPG3)"),
+    (Codec::Eac3, "no E-AC-3 depacketizer yet (F30 MPG3)"),
+    (Codec::Flac, "FLAC has no RTP payload format; it arrives from files and containers"),
+    (Codec::L8, "L8 is not wired to the codec yet (F30 AUD4)"),
+    (Codec::L24, "no L24 depacketizer yet (F30 AUD4)"),
+    (Codec::Klv, "no KLV depacketizer yet (F30 MPG7)"),
+    (Codec::PassVideo, "pass-through of unknown video is F30 CDC7"),
+    (Codec::PassAudio, "pass-through of unknown sound is F30 CDC7"),
+    (Codec::PassData, "pass-through of unknown metadata is F30 CDC7"),
+];
+
+/// Whether a depacketizer exists for `codec`, or why not.
+pub fn carries(codec: Codec) -> Carry {
+    let own: Vec<Codec> = own::REGISTRY.iter().flat_map(|entry| entry.codecs.iter().copied()).collect();
+    if own.contains(&codec) {
+        return Carry::Yes;
+    }
+    Carry::from_tables(codec, &RETINA_CODECS, UNSUPPORTED)
+}
 
 /// Initial size of the depacketizer's ring buffer; it grows to the largest
 /// frame in progress, which [`TrackDepacketizer`] bounds.
@@ -70,8 +110,7 @@ pub struct Depacketized {
 pub struct TrackDepacketizer {
     spec: DepacketizerSpec,
     codec: Codec,
-    inner: Depacketizer,
-    buf: DepacketizeBuf,
+    engine: Engine,
     start: Option<u32>,
     last_ts: u32,
     extended: i64,
@@ -81,6 +120,13 @@ pub struct TrackDepacketizer {
     /// Losses reported to retina since its last frame (at most
     /// [`MAX_LOSS_RUN`]).
     lost: u16,
+}
+
+/// What turns the packets into frames: retina's depacketizer, or one of
+/// oxrtc's own ([`own`]).
+enum Engine {
+    Retina { inner: Depacketizer, buf: DepacketizeBuf },
+    Own(Box<dyn own::FrameRtp>),
 }
 
 impl std::fmt::Debug for TrackDepacketizer {
@@ -99,12 +145,28 @@ fn build(spec: &DepacketizerSpec) -> Result<Depacketizer, String> {
 impl TrackDepacketizer {
     /// A depacketizer for `codec`, refusing frames over `max_frame` bytes.
     pub fn new(spec: DepacketizerSpec, codec: Codec, max_frame: usize) -> Result<Self, String> {
-        let inner = build(&spec)?;
+        Self::new_in(own::REGISTRY, spec, codec, max_frame)
+    }
+
+    /// As [`TrackDepacketizer::new`], with the own depacketizers of `registry`
+    /// for what retina has none for (the tests give their own).
+    pub(crate) fn new_in(
+        registry: &[own::Entry],
+        spec: DepacketizerSpec,
+        codec: Codec,
+        max_frame: usize,
+    ) -> Result<Self, String> {
+        let engine = match build(&spec) {
+            Ok(inner) => Engine::Retina { inner, buf: DepacketizeBuf::new(RING_START) },
+            Err(refusal) => match own::for_spec_in(registry, &spec) {
+                Some(built) => Engine::Own(built?),
+                None => return Err(refusal),
+            },
+        };
         Ok(Self {
             spec,
             codec,
-            inner,
-            buf: DepacketizeBuf::new(RING_START),
+            engine,
             start: None,
             last_ts: 0,
             extended: 0,
@@ -117,7 +179,11 @@ impl TrackDepacketizer {
 
     /// The codec configuration known so far (from the SDP, or the stream).
     pub fn params(&self) -> CodecParams {
-        match self.inner.parameters() {
+        let inner = match &self.engine {
+            Engine::Retina { inner, .. } => inner,
+            Engine::Own(own) => return own.params(),
+        };
+        match inner.parameters() {
             Some(ParametersRef::Video(video)) => match video.codec_params() {
                 VideoParametersCodec::H264 { sps, pps } => CodecParams::H264 { sps: sps.clone(), pps: pps.clone() },
                 VideoParametersCodec::H265 { vps, sps, pps } => {
@@ -134,10 +200,15 @@ impl TrackDepacketizer {
 
     /// Starts over after an error: the partial frame is lost.
     fn reset(&mut self) {
-        if let Ok(inner) = build(&self.spec) {
-            self.inner = inner;
+        match &mut self.engine {
+            Engine::Retina { inner, buf } => {
+                if let Ok(fresh) = build(&self.spec) {
+                    *inner = fresh;
+                }
+                *buf = DepacketizeBuf::new(RING_START);
+            }
+            Engine::Own(own) => own.reset(),
         }
-        self.buf = DepacketizeBuf::new(RING_START);
         self.pending = 0;
         self.lost = 0;
     }
@@ -180,6 +251,23 @@ impl TrackDepacketizer {
             }
         };
         self.lost = self.lost.saturating_add(loss);
+        if let Engine::Own(own) = &mut self.engine {
+            let packet = own::RtpIn {
+                payload,
+                elapsed: self.extended - i64::from(start),
+                sequence_number: seq,
+                marker: header.mark(),
+                loss,
+            };
+            let before = out.len();
+            let result = Self::push_own(own.as_mut(), packet, self.max_frame, out);
+            if result.is_err() {
+                self.reset();
+            } else if out.len() > before {
+                self.lost = 0;
+            }
+            return result;
+        }
         let timestamp =
             retina::Timestamp::new(self.extended, self.spec.clock_rate, start).ok_or_else(|| "timestamp".to_owned())?;
         // The cap is judged after the packet is pushed: a camera that sets no
@@ -197,12 +285,16 @@ impl TrackDepacketizer {
             mark: header.mark(),
             loss,
         };
-        if let Err(error) = self.buf.push(&mut self.inner, meta, payload) {
+        let Engine::Retina { inner, buf } = &mut self.engine else { return Ok(()) };
+        if let Err(error) = buf.push(inner, meta, payload) {
             self.reset();
             return Err(error);
         }
         let mut failure = None;
-        while let Some(item) = self.inner.pull() {
+        while let Some(item) = match &mut self.engine {
+            Engine::Retina { inner, .. } => inner.pull(),
+            Engine::Own(_) => None,
+        } {
             match item {
                 // The cap also holds for what comes out: AVCC gives every NAL
                 // unit a four-byte length, so tiny NAL units grow up to five
@@ -252,6 +344,26 @@ impl TrackDepacketizer {
         failure.map_or(Ok(()), Err)
     }
 
+    /// The own depacketizers' path: the frames out are cut at `max_frame` as
+    /// retina's are, and so is the frame in progress.
+    fn push_own(
+        own: &mut dyn own::FrameRtp,
+        packet: own::RtpIn<'_>,
+        max_frame: usize,
+        out: &mut Vec<Depacketized>,
+    ) -> Result<(), String> {
+        let before = out.len();
+        own.push(packet, out)?;
+        if out.iter().skip(before).any(|frame| frame.data.len() > max_frame) {
+            out.truncate(before);
+            return Err(format!("frame over {max_frame} bytes"));
+        }
+        if own.pending() > max_frame {
+            return Err(format!("frame over {max_frame} bytes"));
+        }
+        Ok(())
+    }
+
     /// A frame came out: what is pending restarts. A frame of this packet's
     /// timestamp has this packet in it; a frame of an earlier one was ended
     /// by it, and the packet is the first of the next unit.
@@ -263,3 +375,6 @@ impl TrackDepacketizer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod own_tests;

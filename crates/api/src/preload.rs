@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use oxrtc_core::{
-    CancellationToken, ConsumerTag, Event, MediaKind, Stream, SubEnd, SubscribeError, Subscription, TrackInfo, Want,
+    CancellationToken, ConsumerTag, Event, Hub, MediaKind, Stream, SubEnd, SubscribeError, Subscription, TrackInfo,
+    Want,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -43,7 +44,16 @@ pub(crate) enum PreloadError {
     NoTracks,
     #[error("the stream has no {0} track matching the request")]
     Missing(&'static str),
+    #[error("streams: no stream of that name yet")]
+    NoStream,
 }
+
+/// How long after a failed ask of a configured preload the next one comes.
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+/// The longest wait between two asks.
+const RETRY_LAST: Duration = Duration::from_secs(60);
+/// Configured preloads started at once (each waits up to the tracks' bound).
+const CONCURRENT_STARTS: usize = 8;
 
 /// One preload request: the one that holds, or the one starting.
 struct Preload {
@@ -92,6 +102,9 @@ pub(crate) struct Preloads {
     entries: Mutex<HashMap<String, Entry>>,
     next: AtomicU64,
     max: usize,
+    /// The configured preloads still being asked for (`preload:`, retried
+    /// while the camera does not answer), by stream name.
+    configured: Mutex<HashMap<String, (CancellationToken, String)>>,
 }
 
 impl Drop for Preloads {
@@ -125,7 +138,31 @@ impl Drop for Pending {
 impl Preloads {
     /// A registry of at most `max` preloaded streams.
     pub(crate) fn new(max: usize) -> Self {
-        Self { entries: Mutex::new(HashMap::new()), next: AtomicU64::new(1), max }
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            max,
+            configured: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn configured(&self) -> MutexGuard<'_, HashMap<String, (CancellationToken, String)>> {
+        self.configured.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that `name` is being asked for by the configuration, under
+    /// `cancel`; whatever asked for it before is stopped.
+    fn expect(&self, name: &str, query: &str, cancel: &CancellationToken) {
+        if let Some((older, _)) = self.configured().insert(name.to_owned(), (cancel.clone(), query.to_owned())) {
+            older.cancel();
+        }
+    }
+
+    /// Stops the configuration's retries of `name`.
+    fn stop_asking(&self, name: &str) {
+        if let Some((asked, _)) = self.configured().remove(name) {
+            asked.cancel();
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
@@ -161,6 +198,99 @@ impl Preloads {
     /// Then it replaces the stream's earlier hold, which is released only
     /// now. Returns the medias it holds.
     pub(crate) async fn start(
+        self: &Arc<Self>,
+        stream: Arc<Stream>,
+        want: Want,
+        query: String,
+        wait: Duration,
+    ) -> Result<Vec<String>, PreloadError> {
+        // A request supersedes the configuration's own retries of the stream.
+        self.stop_asking(stream.name());
+        self.hold(stream, want, query, wait).await
+    }
+
+    /// Holds the preloads `preload:` names, each in a task of its own: a
+    /// stream that is not there yet or whose camera does not answer is asked
+    /// again, from `RETRY_FIRST` doubling to `RETRY_LAST`, until it holds, the
+    /// request is replaced or released, or `stop` ends. go2rtc asks once, a
+    /// second after its start, and logs the failure.
+    pub(crate) fn keep(
+        self: &Arc<Self>,
+        hub: &Arc<Hub>,
+        items: Vec<(String, String)>,
+        wait: Duration,
+        stop: &CancellationToken,
+    ) {
+        let gate = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_STARTS));
+        for (name, query) in items {
+            let ask = stop.child_token();
+            self.expect(&name, &query, &ask);
+            tokio::spawn(self.clone().keep_one(hub.clone(), name, query, wait, ask, gate.clone()));
+        }
+    }
+
+    async fn keep_one(
+        self: Arc<Self>,
+        hub: Arc<Hub>,
+        name: String,
+        query: String,
+        wait: Duration,
+        ask: CancellationToken,
+        gate: Arc<tokio::sync::Semaphore>,
+    ) {
+        let want = match Want::from_query(&query) {
+            Ok(want) => want,
+            Err(error) => {
+                tracing::warn!(stream = %name, "preload: not held: {error}");
+                return;
+            }
+        };
+        let mut delay = RETRY_FIRST;
+        let mut told = false;
+        loop {
+            let attempt = async {
+                let _turn = gate.acquire().await.ok();
+                match hub.get(&name) {
+                    Some(stream) => self.hold(stream, want.clone(), query.clone(), wait).await,
+                    None => Err(PreloadError::NoStream),
+                }
+            };
+            let outcome = tokio::select! {
+                biased;
+                () = ask.cancelled() => return,
+                outcome = attempt => outcome,
+            };
+            match outcome {
+                Ok(medias) => {
+                    tracing::info!(stream = %name, medias = ?medias, "preload: held");
+                    return;
+                }
+                // Replaced or released by a request: its answer is theirs.
+                Err(PreloadError::Cancelled) => return,
+                Err(PreloadError::TooMany) => {
+                    tracing::warn!(stream = %name, "preload: not held: too many preloads");
+                    return;
+                }
+                Err(error) => {
+                    // Said once at the warning level: the retries are the log's debug.
+                    if told {
+                        tracing::debug!(stream = %name, "preload: not held yet: {error}");
+                    } else {
+                        tracing::warn!(stream = %name, "preload: not held yet, asked again every {RETRY_LAST:?} at most: {error}");
+                        told = true;
+                    }
+                }
+            }
+            tokio::select! {
+                () = ask.cancelled() => return,
+                () = tokio::time::sleep(delay) => {}
+            }
+            delay = (delay * 2).min(RETRY_LAST);
+        }
+    }
+
+    /// [`Self::start`] for a request that supersedes nothing.
+    async fn hold(
         self: &Arc<Self>,
         stream: Arc<Stream>,
         want: Want,
@@ -221,8 +351,10 @@ impl Preloads {
         Ok(medias)
     }
 
-    /// Releases a stream's preload, and the one starting. Whether there was one.
+    /// Releases a stream's preload, and the one starting, and stops the
+    /// configuration's retries of it. Whether there was one.
     pub(crate) fn release(&self, name: &str) -> bool {
+        self.stop_asking(name);
         let removed = self.lock().remove(name);
         removed.map(|e| e.cancel()).is_some()
     }
@@ -251,8 +383,22 @@ impl Preloads {
             .collect()
     }
 
+    /// The query `name` is preloaded with: its hold's, else the request
+    /// starting, else the configured one still being asked for (F21G3).
+    pub(crate) fn query_of(&self, name: &str) -> Option<String> {
+        if let Some(entry) = self.lock().get(name)
+            && let Some(p) = entry.held.as_ref().or(entry.starting.as_ref())
+        {
+            return Some(p.query.clone());
+        }
+        self.configured().get(name).map(|(_, query)| query.clone())
+    }
+
     /// Releases every preload.
     pub(crate) fn clear(&self) {
+        for (_, (ask, _)) in self.configured().drain() {
+            ask.cancel();
+        }
         for (_, entry) in self.lock().drain() {
             entry.cancel();
         }

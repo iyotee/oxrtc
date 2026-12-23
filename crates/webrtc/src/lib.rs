@@ -22,7 +22,10 @@
 
 mod candidates;
 mod client;
+mod codecs;
+mod filters;
 mod hevc;
+mod ingest;
 mod lateness;
 mod mic;
 mod mic_ingest;
@@ -30,6 +33,7 @@ mod mic_offer;
 mod mic_sdp;
 mod mismatch;
 mod msid;
+mod names;
 mod negotiate;
 mod offer;
 mod pace;
@@ -44,6 +48,7 @@ pub mod source;
 mod stun;
 mod tcp;
 mod turn;
+mod turn_rest;
 mod unreached;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
@@ -55,7 +60,14 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use client::WebRtcClient;
+pub use client::codecs::accepts as peer_accepts;
+pub use codecs::carries;
+pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;
+pub use ingest::{
+    DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_PUBLISHERS_PER_IP, DEFAULT_PUBLISH_MAX_MBPS, MAX_PUBLISH_OFFER_BYTES,
+    PublishConfig, PublishOfferError,
+};
 pub use mic::{MicOutcome, MicState};
 pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};
 pub use mic_offer::{MicCodec, MicLine, MicOffer};
@@ -80,8 +92,13 @@ pub struct WebRtcConfig {
     /// The UDP address every session shares, e.g. `0.0.0.0:8555`.
     pub listen: SocketAddr,
     /// Extra host candidates, as `"ip"` (the listen port is used) or
-    /// `"ip:port"` (a port forwarded by a NAT).
+    /// `"ip:port"` (a port forwarded by a NAT), `"name:port"` (resolved at
+    /// start and every five minutes) or go2rtc's `"stun:port"` (the public
+    /// address the STUN servers of `ice_servers` see, with that port).
     pub candidates: Vec<String>,
+    /// go2rtc's `webrtc.filters`: which addresses found are advertised, and
+    /// the range of the UDP port when `listen` has none.
+    pub filters: Filters,
     /// Sessions at once, negotiating ones included.
     pub max_sessions: usize,
     /// Sessions at once requested from one address (the WHEP caller's; an
@@ -109,6 +126,8 @@ pub struct WebRtcConfig {
     /// (`webrtc.allow_microphone`, `api.allow_talk`): the reason a page is
     /// told. `None`: a page that has a speaker to talk to may.
     pub microphone_off: Option<String>,
+    /// Publishers (WHIP): their limits and timings.
+    pub publish: PublishConfig,
 }
 
 /// How a session's sound and picture are sent to be played together (D30).
@@ -186,6 +205,7 @@ impl Default for WebRtcConfig {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8555)),
             candidates: Vec::new(),
+            filters: Filters::default(),
             max_sessions: DEFAULT_MAX_SESSIONS,
             max_sessions_per_ip: DEFAULT_MAX_SESSIONS_PER_IP,
             session_idle_timeout: Duration::from_secs(30),
@@ -195,6 +215,7 @@ impl Default for WebRtcConfig {
             tcp: true,
             playout: Playout::default(),
             microphone_off: None,
+            publish: PublishConfig::default(),
         }
     }
 }

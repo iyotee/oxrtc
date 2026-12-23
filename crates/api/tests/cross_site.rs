@@ -26,6 +26,9 @@ fn allow_all() -> Permissions {
         restart: true,
         exit: true,
         allow_kick: true,
+        reload: true,
+        hooks_test: false,
+        path_changes: false,
     }
 }
 
@@ -50,6 +53,7 @@ async fn a_page_of_another_site_cannot_change_the_server() {
     for (method, uri) in [
         (Method::POST, "/api/restart"),
         (Method::POST, "/api/exit?code=0"),
+        (Method::POST, "/api/reload"),
         (Method::POST, "/api/config"),
         (Method::PATCH, "/api/config"),
         (Method::PUT, "/api/streams?name=cam&src=fake:cam2"),

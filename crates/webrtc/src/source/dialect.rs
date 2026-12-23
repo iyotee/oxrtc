@@ -177,10 +177,9 @@ impl DialectSession for Signalled {
         closer.unwrap_or_else(|| Box::pin(std::future::ready(())))
     }
 
-    /// Pending until the engine reports its end (the contract's `ended` is
-    /// WP1b's): the source's stall timeout ends a session that went quiet.
+    /// The engine's own: why the session is over.
     fn ended(&self) -> BoxFuture<'static, PeerError> {
-        Box::pin(std::future::pending())
+        self.peer.ended()
     }
 }
 
@@ -255,11 +254,11 @@ impl DialectRegistry {
         Self::default()
     }
 
-    /// What this build has: the two plain dialects as [`Pending`] stand-ins.
+    /// What this build has: WHEP, and go2rtc's WebSocket as a [`Pending`] stand-in.
     /// The step that builds a dialect replaces its line here.
     pub fn standard() -> Self {
         let mut registry = Self::empty();
-        registry.register(DialectKey::plain(Signalling::Http), Arc::new(Pending::new("whep", "WH2")));
+        registry.register(DialectKey::plain(Signalling::Http), Arc::new(super::whep::Whep));
         registry.register(DialectKey::plain(Signalling::Ws), Arc::new(Pending::new("go2rtc-ws", "WS2")));
         registry
     }

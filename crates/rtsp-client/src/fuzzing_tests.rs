@@ -14,6 +14,7 @@ fn fragment() -> impl Strategy<Value = String> {
         Just("verify"),
         Just("insecure"),
         Just("timeout"),
+        Just("any_port"),
         Just("raw"),
     ];
     let value = prop_oneof![
@@ -51,6 +52,32 @@ proptest! {
         fragments in proptest::collection::vec(fragment(), 0..6),
     ) {
         prop_assert_eq!(camera_source(fragments.join("#").as_bytes()), Ok(()));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 5_000, ..ProptestConfig::default() })]
+
+    #[test]
+    fn any_datagrams_keep_the_reorder_buffer_bounded_and_in_order(
+        data in proptest::collection::vec(any::<u8>(), 0..600),
+    ) {
+        prop_assert_eq!(udp_stream(&data), Ok(()));
+    }
+
+    /// Sequence numbers that stay close, as a network's do, exercise the
+    /// putting back in order more than random ones do.
+    #[test]
+    fn nearby_sequence_numbers_are_put_in_order(
+        seqs in proptest::collection::vec((0u16..40, 0u8..40, 0u8..4), 1..200),
+        head in (0u8..201, 0u8..64, 0u8..80),
+    ) {
+        let mut data = vec![head.0, head.1, head.2];
+        for (seq, dt, len) in seqs {
+            data.extend_from_slice(&(65_520u16.wrapping_add(seq)).to_be_bytes());
+            data.extend_from_slice(&[dt, len]);
+        }
+        prop_assert_eq!(udp_stream(&data), Ok(()));
     }
 }
 

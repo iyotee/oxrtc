@@ -165,7 +165,7 @@ async fn a_source_that_stalls_is_restarted_and_the_old_session_is_closed() {
 fn driver_of(text: &str, defaults: PeerConfig) -> PullDriver {
     let source = oxrtc_core::SourceSpec::parse(text).unwrap();
     let parsed = spec::parse(&source, &DialectRegistry::standard()).unwrap();
-    PullDriver::new(parsed, Arc::new(FakePeer::new()), defaults, source.redacted())
+    PullDriver::new(parsed, Arc::new(FakePeer::new()), PullDefaults::new(defaults), source.redacted())
 }
 
 #[test]
@@ -190,6 +190,17 @@ fn the_sessions_config_is_the_defaults_with_the_sources_own_over_them() {
         (own.timeouts.stun_gather, own.timeouts.handshake, own.timeouts.tracks_gather),
         (Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(3))
     );
+}
+
+#[test]
+fn servers_replaced_while_the_server_runs_reach_a_source_already_built() {
+    let defaults = PullDefaults::new(PeerConfig::default());
+    let source = oxrtc_core::SourceSpec::parse("whep://cam.example.net/x").unwrap();
+    let parsed = spec::parse(&source, &DialectRegistry::standard()).unwrap();
+    let driver = PullDriver::new(parsed, Arc::new(FakePeer::new()), defaults.clone(), source.redacted());
+    assert!(driver.peer_config().ice_servers.is_empty());
+    defaults.set_ice_servers(vec![IceServer::new(vec!["stun:late.example.net".into()])]);
+    assert_eq!(driver.peer_config().ice_servers, vec![IceServer::new(vec!["stun:late.example.net".into()])]);
 }
 
 #[test]
@@ -230,4 +241,19 @@ fn a_pulled_source_declares_nothing_and_asks_for_the_cheap_retry_cadence() {
     assert!(driver.cheap_attempts());
     assert_eq!(driver.stall_timeout(), Some(Duration::from_secs(40)));
     assert_eq!(driver_of("whep://cam/x", PeerConfig::default()).stall_timeout(), Some(Duration::from_secs(15)));
+}
+
+#[test]
+fn the_admission_rule_starts_from_the_signalling_address_and_the_option() {
+    let config = |url: &str| driver_of(url, PeerConfig::default()).peer_config();
+    assert_eq!(config("whep://127.0.0.1:8889/a").signalling_ip, Some("127.0.0.1".parse().unwrap()));
+    assert_eq!(config("whep://localhost/a").signalling_ip, Some("127.0.0.1".parse().unwrap()));
+    assert_eq!(config("wheps://user:pw@[fd00::5]:8443/a").signalling_ip, Some("fd00::5".parse().unwrap()));
+    assert_eq!(config("whep://192.168.1.20/a").signalling_ip, Some("192.168.1.20".parse().unwrap()));
+    let named = config("whep://cam.example.net:8889/a");
+    assert_eq!((named.signalling_ip, named.signalling_name.as_deref()), (None, Some("cam.example.net")));
+    assert_eq!(config("whep://127.0.0.1/a").signalling_name, None, "a literal needs no lookup");
+    assert!(!config("whep://cam.example.net/a").candidates_any);
+    assert!(config("whep://cam.example.net/a#candidates=any").candidates_any);
+    assert!(!config("whep://cam.example.net/a#candidates=strict").candidates_any);
 }

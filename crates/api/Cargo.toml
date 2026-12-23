@@ -9,6 +9,8 @@ repository = "https://github.com/iyotee/oxrtc"
 
 [dependencies]
 oxrtc-core.workspace = true
+# The profiler the `/debug/pprof` routes serve (F21D2): a capture and its encoders.
+oxrtc-diag.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
@@ -56,9 +58,6 @@ oxrtc-mp4 = { workspace = true, features = ["fuzzing"] }
 # Its test reader of transport streams, to read back HLS's MPEG-TS segments.
 oxrtc-mpegts = { workspace = true, features = ["fuzzing"] }
 proptest.workspace = true
-# The profiler the span sites are read by (F21D1): the proof that the API's
-# outermost layer and the core's hot paths show up in a capture.
-oxrtc-diag.workspace = true
 tempfile = "3"
 # The WebSocket client of the `/api/ws` tests (already in the graph through
 # axum's `ws`).

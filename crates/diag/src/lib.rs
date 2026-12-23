@@ -14,9 +14,9 @@
 //! `tracing` target ([`oxrtc_core::prof::PROF_TARGET`]) both sides agree
 //! on.
 //!
-//! No network I/O, no `unsafe`. A native CPU sampler (Linux and macOS,
-//! behind a feature) is F21D3; the HTTP endpoints that expose a capture
-//! are F21D2.
+//! No network I/O, no `unsafe`. The native CPU sampler (Linux and macOS,
+//! behind the `sampler` feature, F21D3) is [`native`]; the HTTP endpoints
+//! that expose a capture are F21D2.
 
 #![forbid(unsafe_code)]
 
@@ -30,9 +30,14 @@ pub mod fuzzing;
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod fuzzing_tests;
+pub mod heap;
 pub mod intern;
 pub mod layer;
+pub mod native;
+#[cfg(all(unix, feature = "sampler"))]
+mod native_backend;
 pub mod pprof;
+mod proto;
 pub mod table;
 #[cfg(test)]
 mod test_lock {
@@ -51,5 +56,7 @@ pub mod top;
 pub mod wire;
 
 pub use capture::{Busy, CaptureGuard, is_capturing, start};
+pub use heap::{Account, Heap};
 pub use layer::layer;
+pub use native::{DEFAULT_HZ, MAX_HZ, NativeCapture, SamplerError, native_available, start_native, unavailable_reason};
 pub use table::{Entry, MAX_PATHS, OVERFLOW_PATH, Row, SpanTable};

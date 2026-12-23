@@ -110,6 +110,16 @@ fn noisy(target: &str) -> bool {
     NOISY.contains(&krate)
 }
 
+/// Whether the module filter lets `metadata` through: a `log` record (decided
+/// event by event), a span of the profiler (decided by the profiler's own
+/// filter, per capture: refusing it here would disable it for good), or what
+/// the levels allow.
+fn passes(metadata: &Metadata<'_>, levels: &Levels) -> bool {
+    metadata.target() == BRIDGED
+        || metadata.target() == oxrtc_core::prof::PROF_TARGET
+        || levels.allows(metadata.target(), metadata.level())
+}
+
 /// The layer that holds the [`Levels`]; replaced as a whole through the
 /// reload handle when the section changes.
 #[derive(Debug, Clone)]
@@ -127,15 +137,11 @@ impl ModuleFilter {
 impl<S: Subscriber> Layer<S> for ModuleFilter {
     fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
         // A `log` record is decided by its own target, event by event.
-        if metadata.target() == BRIDGED || self.levels.allows(metadata.target(), metadata.level()) {
-            Interest::always()
-        } else {
-            Interest::never()
-        }
+        if passes(metadata, &self.levels) { Interest::always() } else { Interest::never() }
     }
 
     fn enabled(&self, metadata: &Metadata<'_>, _ctx: Context<'_, S>) -> bool {
-        metadata.target() == BRIDGED || self.levels.allows(metadata.target(), metadata.level())
+        passes(metadata, &self.levels)
     }
 
     fn event_enabled(&self, event: &Event<'_>, _ctx: Context<'_, S>) -> bool {

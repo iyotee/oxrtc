@@ -172,6 +172,9 @@ async fn with_any_origin_the_configuration_file_is_never_shared_with_another_ori
         restart: true,
         exit: true,
         allow_kick: true,
+        reload: false,
+        hooks_test: false,
+        path_changes: false,
     };
     let api = Api::build(|s| s.with_ws_origin(OriginPolicy::Any).with_config_path(path.clone()).with_permissions(all));
     let read = api

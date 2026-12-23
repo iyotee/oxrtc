@@ -34,7 +34,8 @@ pub(super) fn picture_lead(playout: Playout, sound: bool) -> std::time::Duration
 pub(super) fn dated(kind: MediaKind, wall: Instant, lead: std::time::Duration) -> Instant {
     match kind {
         MediaKind::Video => wall.checked_sub(lead).unwrap_or(wall),
-        MediaKind::Audio => wall,
+        // A data track is not sent by a WebRTC session yet (MPG7's data channel), and keeps its arrival.
+        MediaKind::Audio | MediaKind::Data => wall,
     }
 }
 

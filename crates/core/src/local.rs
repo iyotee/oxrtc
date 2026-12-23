@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn an_alias_of_itself_or_of_a_bad_name_is_refused() {
         assert_eq!(LocalDriver::build("a", "a", "").err(), Some(SpecError::SelfReference));
-        assert!(matches!(LocalDriver::build("a", "b c", ""), Err(SpecError::Invalid(_))));
-        assert!(matches!(LocalDriver::build("a", "b", "video=vp9"), Err(SpecError::Invalid(_))));
+        assert!(matches!(LocalDriver::build("a", "b#c", ""), Err(SpecError::Invalid(_))));
+        assert!(matches!(LocalDriver::build("a", "b", "video=vp7"), Err(SpecError::Invalid(_))));
     }
 }

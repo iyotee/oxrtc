@@ -1,0 +1,6 @@
+paths:
+  "~^(.+)$":
+    # If path name is a regular expression, $G1, $G2, etc will be replaced
+    # with regular expression groups.
+    source: rtsp://other-server:8554/$G1
+    sourceOnDemand: yes

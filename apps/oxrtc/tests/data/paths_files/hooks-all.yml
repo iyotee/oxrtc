@@ -1,0 +1,20 @@
+paths:
+  a:
+    runOnInit: a
+    runOnInitRestart: yes
+    runOnDemand: b
+    runOnDemandRestart: no
+    runOnDemandStartTimeout: 5s
+    runOnDemandCloseAfter: 5s
+    runOnUnDemand: c
+    runOnAvailable: d
+    runOnAvailableRestart: yes
+    runOnUnavailable: e
+    runOnOnline: f
+    runOnOnlineRestart: no
+    runOnOffline: g
+    runOnRead: h
+    runOnReadRestart: no
+    runOnUnread: i
+    runOnRecordSegmentCreate: j
+    runOnRecordSegmentComplete: k

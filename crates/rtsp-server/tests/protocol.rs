@@ -62,7 +62,10 @@ async fn queries_select_the_described_media() {
 
     let none = describe(&mut c, &server.url("cam?audio=opus")).await;
     assert_eq!(none.status, 404, "no source offers opus");
-    let bad = describe(&mut c, &server.url("cam?video=vp9")).await;
+    // VP9 is a codec oxrtc names (F30 CDC1) that this camera does not offer: a 404, not a bad query.
+    let vp9 = describe(&mut c, &server.url("cam?video=vp9")).await;
+    assert_eq!(vp9.status, 404, "no source offers vp9");
+    let bad = describe(&mut c, &server.url("cam?video=nonsense")).await;
     assert_eq!(bad.status, 400);
     let unknown = describe(&mut c, &server.url("nope")).await;
     assert_eq!(unknown.status, 404);

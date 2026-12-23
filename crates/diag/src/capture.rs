@@ -18,6 +18,28 @@ use tracing::callsite::rebuild_interest_cache;
 use crate::table::SpanTable;
 
 static CAPTURING: AtomicBool = AtomicBool::new(false);
+/// Whether any capture, of spans or of the native sampler, holds the one
+/// slot: `CAPTURING` alone is only the span profiler's flag, and a native
+/// capture must not turn the span call sites on.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// The one capture slot, held while a capture runs and released when it is
+/// dropped.
+#[derive(Debug)]
+pub(crate) struct Slot(());
+
+impl Slot {
+    /// Takes the slot, or [`Busy`] when a capture holds it.
+    pub(crate) fn take() -> Result<Self, Busy> {
+        BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).map(|_| Self(())).map_err(|_| Busy)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release);
+    }
+}
 
 fn registry() -> &'static Mutex<Vec<Arc<Mutex<SpanTable>>>> {
     static REGISTRY: OnceLock<Mutex<Vec<Arc<Mutex<SpanTable>>>>> = OnceLock::new();
@@ -63,6 +85,7 @@ pub struct Busy;
 pub struct CaptureGuard {
     started: Instant,
     ended: bool,
+    _slot: Slot,
 }
 
 impl CaptureGuard {
@@ -104,16 +127,15 @@ impl Drop for CaptureGuard {
 /// ([`Busy`]). Clears every thread's table first, so [`CaptureGuard::stop`]
 /// reports only what happened between the two.
 pub fn start() -> Result<CaptureGuard, Busy> {
-    if CAPTURING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-        return Err(Busy);
-    }
+    let slot = Slot::take()?;
+    CAPTURING.store(true, Ordering::Release);
     for table in registry().lock().unwrap_or_else(PoisonError::into_inner).iter() {
         *table.lock().unwrap_or_else(PoisonError::into_inner) = SpanTable::default();
     }
     // The profiling call sites answered "never" (and `tracing` cached it)
     // while no capture ran: ask every one again now that the flag is up.
     rebuild_interest_cache();
-    Ok(CaptureGuard { started: Instant::now(), ended: false })
+    Ok(CaptureGuard { started: Instant::now(), ended: false, _slot: slot })
 }
 
 #[cfg(test)]

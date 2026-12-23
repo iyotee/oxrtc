@@ -1,0 +1,11 @@
+id: AA04
+title: A flapping camera - up 10 s, down 10 s for three minutes, and a viewer and a reader that never reconnect
+measures: [always-available]
+status: not-implemented
+reason: >
+  needs oxrtc's always_available section (F24 core A4 and the cutover of F24A2/A3); F24B3 writes the faults and
+  flips it to ready.
+notes: >
+  The camera is up for 10 s and down for 10 s, nine cycles. One WebRTC viewer and one RTSP reader never reconnect.
+  Measured: pictures shown twice (a stale keyframe presented again), decoder errors, the sound's offset from the
+  picture at each cutover (the beep and the flash: bench/clients/whep_probe.mjs), the connections lost, the bytes sent.

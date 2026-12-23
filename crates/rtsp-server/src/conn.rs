@@ -12,11 +12,12 @@ use rtsp_types::{Method, Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
 
-use crate::auth::{Gate, Verdict};
+use crate::auth::{Gate, Verdict, publishes};
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::outbox::{self, Outbox, QUEUE_BYTES, QUEUE_ITEMS};
 use crate::reader::Reader;
 use crate::recorder::Recorder;
+use crate::recorder_named::Rejected;
 use crate::wire::{self, bare, reply};
 use crate::{PeerInfo, Shared};
 
@@ -76,7 +77,15 @@ pub(crate) async fn serve<S>(
     let (outbox, inbox) = outbox::outbox(QUEUE_ITEMS, QUEUE_BYTES);
     let writer_done = CancellationToken::new();
     let writer = tokio::spawn(outbox::write_loop(inbox, write, shared.config.session_timeout, writer_done.clone()));
-    let mut conn = Conn { session_id: session_id(), shared, peer, outbox, state: State::Idle, gate: Gate::default() };
+    let mut conn = Conn {
+        session_id: session_id(),
+        shared,
+        peer,
+        outbox,
+        state: State::Idle,
+        gate: Gate::default(),
+        refused: false,
+    };
     let reason = conn.run(&mut read, &cancel, &writer_done, &mut silent).await;
     tracing::debug!(peer = %peer.addr, via = ?peer.via, reason, "rtsp: connection closed");
     drop(conn);
@@ -100,6 +109,9 @@ struct Conn {
     session_id: String,
     state: State,
     gate: Gate,
+    /// Set by a request whose credential was wrong: its answer is held back
+    /// and the connection closes after it.
+    refused: bool,
 }
 
 async fn sleep_until(deadline: Option<Instant>) {
@@ -172,14 +184,24 @@ impl Conn {
             let idle_for = if silent.is_silent() {
                 self.shared.config.first_byte_timeout.min(self.shared.config.session_timeout)
             } else {
-                self.shared.config.session_timeout
+                match &self.state {
+                    // What a publisher asked for with `?timeout=`.
+                    State::Recorder(recorder) if recorder.recording => {
+                        recorder.idle().unwrap_or(self.shared.config.session_timeout)
+                    }
+                    _ => self.shared.config.session_timeout,
+                }
             };
-            let idle = last_activity.checked_add(idle_for);
+            let idle = self.heard(last_activity).checked_add(idle_for);
             let slow = message_since.and_then(|since| since.checked_add(self.shared.config.request_timeout));
             let (deadline, session_end) = match &self.state {
                 State::Idle => (None, None),
                 State::Reader(reader) => (reader.deadline(), None),
                 State::Recorder(recorder) => (recorder.deadline(), Some(recorder.session_token())),
+            };
+            let goodbye = match &self.state {
+                State::Reader(reader) => reader.udp_goodbye(),
+                _ => None,
             };
             let evicted = match &self.state {
                 State::Reader(reader) => Some(reader.eviction()),
@@ -193,8 +215,15 @@ impl Conn {
                 () = writer_done.cancelled() => return "write failed",
                 () = let_go(silent) => return "let go for a newcomer",
                 () = ended(evicted) => return "reader let go for a newcomer",
+                () = ended(goodbye) => return "client said goodbye over RTCP",
                 () = ended(session_end) => return "publication ended",
-                () = sleep_until(idle) => return "session timeout",
+                () = sleep_until(idle) => {
+                    // A UDP reader's report may have come while this slept.
+                    if self.heard(last_activity).checked_add(idle_for).is_some_and(|at| at > Instant::now()) {
+                        continue;
+                    }
+                    return "session timeout";
+                }
                 () = sleep_until(slow) => {
                     let _ = self.outbox.send(bare(StatusCode::RequestTimeout), RESPONSE_WAIT).await;
                     return "request too slow";
@@ -223,17 +252,35 @@ impl Conn {
         }
     }
 
+    /// When the peer was last heard: its last bytes on the connection, or,
+    /// for a reader over UDP, its last receiver report (MediaMTX keeps a
+    /// session alive by either).
+    fn heard(&self, last_activity: Instant) -> Instant {
+        match &self.state {
+            State::Reader(reader) => reader.last_udp_report().map_or(last_activity, |at| at.max(last_activity)),
+            _ => last_activity,
+        }
+    }
+
     async fn handle(&mut self, message: Incoming, cancel: &CancellationToken) -> Result<(), &'static str> {
         match message {
             Incoming::Request(request) => {
                 // A DESCRIBE may wait for a source's tracks: never past shutdown.
                 let mut refused = false;
+                let recording = matches!(self.state, State::Recorder(_));
                 let response = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Err("server shutdown"),
                     response = async {
-                        match self.gate.check(&self.shared, self.peer.addr, &request) {
-                            Verdict::Allowed => self.dispatch(&request).await,
+                        match self.gate.check(&self.shared, self.peer.addr, &request, recording) {
+                            Verdict::Allowed => {
+                                let response = self.dispatch(&request).await;
+                                if std::mem::take(&mut self.refused) {
+                                    refused = true;
+                                    Self::refuse(self.shared.clone(), self.peer.addr).await;
+                                }
+                                response
+                            }
                             Verdict::Challenge(response) => response,
                             Verdict::Refused(response) => {
                                 refused = true;
@@ -270,7 +317,7 @@ impl Conn {
     /// credential), and answered after a pause, so guessing is slow.
     async fn refuse(shared: Arc<Shared>, peer: SocketAddr) {
         if let Some(refused) = shared.bad_credentials.refused() {
-            tracing::warn!(%peer, refused, "rtsp: reader refused, wrong credentials");
+            tracing::warn!(%peer, refused, "rtsp: client refused, wrong credentials");
         }
         tokio::time::sleep(AUTH_FAILURE_DELAY).await;
     }
@@ -309,16 +356,27 @@ impl Conn {
             }
             Method::Announce => {
                 self.state = State::Idle;
-                match Recorder::announce(&self.shared, self.peer.addr, request) {
+                // A name is the ingest's to judge; a one-time token (and every
+                // `ANNOUNCE` where nothing publishes by name) is the registry's.
+                let result = if self.shared.ingest.is_some() && !publishes(request) {
+                    Recorder::announce_named(&self.shared, &mut self.gate, self.peer.addr, request)
+                } else {
+                    Recorder::announce(&self.shared, self.peer.addr, request).map_err(Rejected::Answer)
+                };
+                match result {
                     Ok((recorder, response)) => {
                         self.state = State::Recorder(Box::new(recorder));
                         response
                     }
-                    Err(response) => response,
+                    Err(Rejected::Answer(response)) => response,
+                    Err(Rejected::Refuse(response)) => {
+                        self.refused = true;
+                        response
+                    }
                 }
             }
             Method::Setup => match &mut self.state {
-                State::Reader(reader) => reader.setup(request, &session, &self.shared.config.transports),
+                State::Reader(reader) => reader.setup(request, &session, &self.shared, self.peer.addr.ip()),
                 State::Recorder(recorder) => recorder.setup(request, &session, &self.shared.config.transports),
                 State::Idle => reply(request, StatusCode::MethodNotValidInThisState).build(Vec::new()),
             },

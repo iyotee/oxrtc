@@ -9,7 +9,7 @@
 //! another sound (AAC, Opus) once it is read ([`super::Attempt::NotNative`]).
 
 use oxrtc_audio::transcode::{Output, OutputCodec};
-use oxrtc_core::hub::validate_name;
+use oxrtc_core::paths::is_plain_name;
 use oxrtc_core::{MediaWant, SourceSpec, Want};
 
 use crate::split::quote_split;
@@ -139,12 +139,12 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         let path = target.strip_prefix("rtsp://")?.split_once('/')?.1;
         let (name, query) = path.split_once('?').unwrap_or((path, ""));
         let wish = if query.is_empty() { Want::all() } else { Want::from_query(query).ok()? };
-        if validate_name(name).is_err() || name == owner || !wish.audio.is_wanted() {
+        if !is_plain_name(name) || name == owner || !wish.audio.is_wanted() {
             return None;
         }
         Input::Stream { name: name.to_owned(), audio: wish.audio }
     } else {
-        if input_template.is_some() || validate_name(target).is_err() || target == owner {
+        if input_template.is_some() || !is_plain_name(target) || target == owner {
             return None;
         }
         Input::Stream { name: target.to_owned(), audio: MediaWant::Any }

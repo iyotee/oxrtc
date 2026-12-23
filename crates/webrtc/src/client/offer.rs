@@ -8,7 +8,7 @@ use oxrtc_core::{Codec, PeerDirection, PeerError, PeerMedia};
 use str0m::Candidate;
 use str0m::media::{Direction, MediaKind as RtcKind};
 
-use super::codecs::{ACCEPTED, config_for};
+use super::codecs::{ACCEPTED, Role, config_for};
 use super::frames::MAX_LINES;
 use oxrtc_core::MediaKind;
 
@@ -49,18 +49,20 @@ pub(crate) fn offer_config(media: &[PeerMedia]) -> Result<str0m::RtcConfig, Peer
     if codecs.iter().all(|c| super::codecs::rtc_codec(*c).is_none()) {
         return Err(PeerError::Unsupported("none of the codecs asked for can be received from a WebRTC peer".into()));
     }
-    Ok(config_for(&codecs))
+    Ok(config_for(&codecs, Role::Offer))
 }
 
 /// The config of an answering session: whatever the core carries from a peer.
 pub(crate) fn answer_config() -> str0m::RtcConfig {
-    config_for(&ACCEPTED)
+    config_for(&ACCEPTED, Role::Answer)
 }
 
-pub(crate) fn rtc_kind(kind: MediaKind) -> RtcKind {
+/// str0m's kind of a media line; a data track has none (MPG7 gives it a data channel).
+pub(crate) fn rtc_kind(kind: MediaKind) -> Option<RtcKind> {
     match kind {
-        MediaKind::Video => RtcKind::Video,
-        MediaKind::Audio => RtcKind::Audio,
+        MediaKind::Video => Some(RtcKind::Video),
+        MediaKind::Audio => Some(RtcKind::Audio),
+        MediaKind::Data => None,
     }
 }
 

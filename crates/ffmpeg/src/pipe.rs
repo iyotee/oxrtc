@@ -14,7 +14,6 @@ use tokio::time::Instant;
 
 use super::{FfmpegDriver, LAST_WORDS, exited, stop};
 use crate::process::{Tail, command, drain, spawn};
-use crate::version::reads_framerate;
 
 /// Largest picture read from FFmpeg (the core's own bound for a frame).
 pub(crate) const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
@@ -30,9 +29,7 @@ impl FfmpegDriver {
         // ends with it.
         let lease = self.target.lease(sink.clone());
         let credential = lease.read_credential();
-        let skip_rate_guess = self.plan.local() && reads_framerate(self.version.major(&self.launch).await);
-        let args =
-            self.plan.args_reading_as("", credential.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), skip_rate_guess);
+        let args = self.arguments("", credential.as_ref()).await?;
         tracing::debug!(source = %self.label, "ffmpeg: starting, pictures on its output");
         let mut process = spawn(command(&self.launch, &args, Stdio::null(), Stdio::piped()), &self.launch.bin)
             .await

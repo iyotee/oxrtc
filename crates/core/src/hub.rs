@@ -5,23 +5,23 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Wea
 
 use tokio::time::Instant;
 
-use crate::driver::{Drivers, FactoryCtx};
+use crate::driver::{Drivers, FactoryCtx, SourceDriver};
 use crate::error::{HubError, SpecError};
-use crate::limits::Limits;
+use crate::limits::{Limits, LimitsCell};
 use crate::media::MediaKind;
 use crate::slot::Slot;
 use crate::spec::SourceSpec;
 use crate::stream::{Source, Stream};
 use crate::want::MediaWant;
 
-/// Longest stream name.
-pub const MAX_NAME_LEN: usize = 128;
+/// Longest stream name, in bytes.
+pub const MAX_NAME_LEN: usize = crate::paths::MAX_STREAM_NAME_LEN;
 
 /// All the streams of one server.
 pub struct Hub {
     streams: RwLock<BTreeMap<String, Arc<Stream>>>,
     drivers: Drivers,
-    limits: Limits,
+    limits: LimitsCell,
     /// Where every track's timeline counts from ([`crate::timeline`]): one
     /// time base for every source of the hub.
     epoch: Instant,
@@ -33,6 +33,12 @@ pub struct Hub {
     /// reader that cannot decode the camera's H.265, once the application
     /// set it ([`crate::h264_transcode`]); never set, there is none.
     h264_transcode: std::sync::OnceLock<crate::h264_transcode::TranscodeSource>,
+    /// What makes the slate of a stream whose source is away, once the
+    /// application set it ([`crate::gap`]); never set, there is none.
+    gap: Arc<crate::slot::GapHub>,
+    /// What is asked before a source starts and said after it stopped, once
+    /// the application set it ([`crate::gate`]); never set, there is none.
+    gate: std::sync::OnceLock<Arc<dyn crate::gate::SourceGate>>,
     /// The talk lines open and what turns an input into a speaker's format
     /// ([`crate::talk`]).
     pub(crate) talk: crate::talk_seat::TalkHub,
@@ -49,12 +55,12 @@ impl std::fmt::Debug for Hub {
     }
 }
 
-/// Checks a stream name: 1 to 128 characters of `A-Z a-z 0-9 _ . -`.
+/// Checks a stream name: the rule of [`crate::paths::StreamName`] (1 to 256
+/// bytes of UTF-8, go2rtc's freedom: `a/b`, `a b`, `x:y` and `ü` are names;
+/// no control character, `?`, `#` or `\`, no slash at either end, no `.` or
+/// `..` segment, nothing under `_publish`).
 pub fn validate_name(name: &str) -> Result<(), HubError> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if valid { Ok(()) } else { Err(HubError::BadName) }
+    crate::paths::validate_stream_name(name).map_err(|_| HubError::BadName)
 }
 
 impl Hub {
@@ -63,11 +69,13 @@ impl Hub {
         Arc::new_cyclic(|me| Self {
             streams: RwLock::new(BTreeMap::new()),
             drivers,
-            limits,
+            limits: LimitsCell::new(limits),
             epoch: Instant::now(),
             me: me.clone(),
             output_memory: std::sync::OnceLock::new(),
             h264_transcode: std::sync::OnceLock::new(),
+            gap: Arc::default(),
+            gate: std::sync::OnceLock::new(),
             talk: crate::talk_seat::TalkHub::default(),
             pushers: crate::push_registry::Pushers::default(),
             appeared: tokio::sync::watch::Sender::new(0),
@@ -80,9 +88,75 @@ impl Hub {
         self.h264_transcode.set(source).is_ok()
     }
 
+    /// Sets the gate of the sources, once: a later call is ignored and returns
+    /// `false`. Set it before the streams are made: a source built earlier is
+    /// not gated ([`crate::gate`]).
+    pub fn set_gate(&self, gate: Arc<dyn crate::gate::SourceGate>) -> bool {
+        self.gate.set(gate).is_ok()
+    }
+
+    /// What the gate changes for `stream`, when it has one and the stream is
+    /// gated.
+    pub(crate) fn gate_policy(&self, stream: &str) -> Option<crate::gate::GatePolicy> {
+        self.gate.get().map(|gate| gate.policy(stream)).filter(|policy| policy.gated)
+    }
+
+    /// A slot for source `index` of `stream`, tied to the gate when there is
+    /// one.
+    fn slot(&self, stream: &str, index: usize, spec: SourceSpec, driver: Arc<dyn SourceDriver>) -> Arc<Slot> {
+        let link = self.gate.get().map(|gate| crate::gate::GateLink::new(gate.clone(), stream, index, spec.target()));
+        let slot = Slot::new(spec, driver, &self.limits, self.epoch);
+        if let Some(link) = link {
+            slot.bind_gate(link);
+        }
+        slot.bind_gap(crate::slot::GapLink::new(self.gap.clone(), stream));
+        slot
+    }
+
     /// What makes a stream's H.264 transcode, when one was set.
     pub fn h264_transcode(&self) -> Option<crate::h264_transcode::TranscodeSource> {
         self.h264_transcode.get().copied()
+    }
+
+    /// Sets what makes a stream's slate, once: a later call is ignored and
+    /// returns `false` ([`crate::gap`]).
+    pub fn set_gap_maker(&self, maker: Arc<dyn crate::gap::GapMaker>) -> bool {
+        self.gap.set_maker(maker)
+    }
+
+    /// What makes a stream's slate, when one was set.
+    pub fn gap_maker(&self) -> Option<Arc<dyn crate::gap::GapMaker>> {
+        self.gap.maker()
+    }
+
+    /// Gives `stream` a slate (`Some`) or takes it away (`None`): while a source
+    /// of the stream is away and someone reads it, the application's maker
+    /// ([`Self::set_gap_maker`]) makes the slate its readers see
+    /// ([`crate::gap`]). The same configuration again changes nothing, and a
+    /// reader is never dropped by a change: a slate that lost its configuration
+    /// stops, the stream goes on. The stream need not exist yet.
+    pub fn set_gap(&self, stream: &str, config: Option<crate::gap::GapConfig>) -> Result<(), crate::gap::GapError> {
+        self.gap.set(stream, config)
+    }
+
+    /// Gives every stream no [`Self::set_gap`] named the configuration
+    /// `resolver` returns for its name (the application's `*` and pattern
+    /// selectors), or none (`None` takes it away). It is asked when a slot
+    /// looks, so a stream made after the start (through the API, a reload) is
+    /// covered too; an explicit [`Self::set_gap`] wins, and the answer is
+    /// bound-checked like one.
+    pub fn set_gap_resolver(&self, resolver: Option<crate::gap::GapResolver>) {
+        self.gap.set_resolver(resolver);
+    }
+
+    /// The slate configuration of `stream`, when it has one (set, or resolved).
+    pub fn gap_config(&self, stream: &str) -> Option<Arc<crate::gap::GapConfig>> {
+        self.gap.config(stream)
+    }
+
+    /// Slates running now, over every stream.
+    pub fn gaps_running(&self) -> usize {
+        self.gap.running()
     }
 
     /// Sets the output memory budget, once: a later call is ignored and
@@ -107,8 +181,9 @@ impl Hub {
         self.me.clone()
     }
 
-    /// Changes each time a stream is made.
-    pub(crate) fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
+    /// Changes each time a stream is made: what a task that must do
+    /// something for every new stream (the slate's `hold`) waits on.
+    pub fn appeared(&self) -> tokio::sync::watch::Receiver<u64> {
         self.appeared.subscribe()
     }
 
@@ -122,9 +197,38 @@ impl Hub {
         self.drivers.schemes()
     }
 
-    /// The limits every stream of this hub enforces.
-    pub fn limits(&self) -> &Limits {
+    /// The limits every stream of this hub enforces now: a snapshot, which a
+    /// later [`Hub::set_limits`] does not change.
+    pub fn limits(&self) -> Arc<Limits> {
+        self.limits.get()
+    }
+
+    /// The cell the streams and slots read their limits from.
+    pub(crate) fn limits_cell(&self) -> &LimitsCell {
         &self.limits
+    }
+
+    /// Applies the live part of `wanted` ([`crate::limits::LIVE_LIMITS`]) while
+    /// the hub runs and returns the names of the fields that changed; the rest
+    /// of `wanted` is ignored (those need a restart). Nothing running is cut:
+    /// a lowered `max_streams` or `max_consumers_per_stream` refuses the next
+    /// newcomer and leaves what is there; a changed grace or queue budget is
+    /// read by the next idle check or the next subscription; the keyframe
+    /// cache is resized in place (a cached group that no longer fits is
+    /// dropped, so that no consumer starts from one the setting forbids).
+    pub fn set_limits(&self, wanted: &Limits) -> Vec<&'static str> {
+        let now = self.limits.get();
+        let changed = now.live_changes(wanted);
+        if changed.is_empty() {
+            return changed;
+        }
+        self.limits.set(now.with_live_from(wanted));
+        if changed.contains(&"gop_cache_bytes") {
+            for stream in self.streams() {
+                stream.set_gop_cache_bytes(wanted.gop_cache_bytes);
+            }
+        }
+        changed
     }
 
     fn read(&self) -> RwLockReadGuard<'_, BTreeMap<String, Arc<Stream>>> {
@@ -150,7 +254,7 @@ impl Hub {
         if sources.is_empty() {
             return Err(HubError::NoSources);
         }
-        if sources.len() > self.limits.max_sources_per_stream {
+        if sources.len() > self.limits.get().max_sources_per_stream {
             return Err(HubError::TooManySources);
         }
         let specs = sources
@@ -166,7 +270,7 @@ impl Hub {
         {
             return Ok(existing);
         }
-        let ctx = FactoryCtx { hub: self.me.clone(), stream: name.to_owned() };
+        let ctx = FactoryCtx::new(self.me.clone(), name);
         let built = specs
             .into_iter()
             .enumerate()
@@ -177,7 +281,7 @@ impl Hub {
             .collect::<Result<Vec<_>, HubError>>()?;
         let mut streams = self.write();
         let existing = streams.get(name).cloned();
-        if existing.is_none() && streams.len() >= self.limits.max_streams {
+        if existing.is_none() && streams.len() >= self.limits.get().max_streams {
             return Err(HubError::TooManyStreams);
         }
         // A source the stream already runs is kept as it is (one connection
@@ -186,13 +290,14 @@ impl Hub {
         let mut reusable = existing.as_ref().map(|stream| stream.sources().to_vec()).unwrap_or_default();
         let mut sources: Vec<Source> = built
             .into_iter()
-            .map(|(spec, driver)| match driver.alias() {
+            .enumerate()
+            .map(|(index, (spec, driver))| match driver.alias() {
                 Some(alias) => Source::Alias { spec, alias: alias.clone() },
                 None => {
                     let at = reusable.iter().position(|old| matches!(old, Source::Slot(slot) if slot.spec == spec));
                     match at.map(|at| reusable.remove(at)) {
                         Some(kept @ Source::Slot(_)) => kept,
-                        _ => Source::Slot(Slot::new(spec, driver, &self.limits, self.epoch)),
+                        _ => Source::Slot(self.slot(name, index, spec, driver)),
                     }
                 }
             })
@@ -203,7 +308,7 @@ impl Hub {
                     && !sources
                         .iter()
                         .any(|next| matches!((next, held), (Source::Slot(a), Source::Slot(b)) if Arc::ptr_eq(a, b)));
-                if carried && sources.len() < self.limits.max_sources_per_stream {
+                if carried && sources.len() < self.limits.get().max_sources_per_stream {
                     sources.push(held.clone());
                 }
             }
@@ -228,6 +333,38 @@ impl Hub {
         Ok(existing)
     }
 
+    /// Whether [`Self::upsert`] would take `sources` for `name` as far as it
+    /// can be known without changing anything: the name, the number of
+    /// sources, each one's parse and driver, and a loop through aliases. The
+    /// one refusal left to the call itself is the stream limit (and a race
+    /// with another call). Nothing is started, held or replaced - the
+    /// configuration API's dry run and validation read it (F21G3).
+    pub fn check<S: AsRef<str>>(&self, name: &str, sources: &[S]) -> Result<(), HubError> {
+        validate_name(name)?;
+        if sources.is_empty() {
+            return Err(HubError::NoSources);
+        }
+        if sources.len() > self.limits.get().max_sources_per_stream {
+            return Err(HubError::TooManySources);
+        }
+        let ctx = FactoryCtx::new(self.me.clone(), name);
+        let mut aliases = Vec::new();
+        let mut origin = Vec::new();
+        for (index, raw) in sources.iter().enumerate() {
+            let spec = SourceSpec::parse(raw.as_ref()).map_err(|error| HubError::Spec { index, error })?;
+            let driver = self.drivers.build(&spec, &ctx).map_err(|error| HubError::Spec { index, error })?;
+            if let Some(alias) = driver.alias() {
+                aliases.push(Source::Alias { spec, alias: alias.clone() });
+                origin.push(index);
+            }
+        }
+        if let Some((at, path)) = cycle(&self.read(), name, &aliases) {
+            let index = origin.get(at).copied().unwrap_or(at);
+            return Err(HubError::Spec { index, error: SpecError::Cycle(path) });
+        }
+        Ok(())
+    }
+
     /// Stops every source `name`'s stream runs now and lets the hub start
     /// each again at its next demand (the API's
     /// `POST /api/v1/streams/{name}/restart`, F21C1): a camera that rebooted
@@ -246,10 +383,11 @@ impl Hub {
         let mut restarted = 0usize;
         let next: Vec<Source> = current
             .iter()
-            .map(|source| match source {
+            .enumerate()
+            .map(|(index, source)| match source {
                 Source::Slot(slot) => {
                     restarted += 1;
-                    Source::Slot(Slot::new(slot.spec.clone(), slot.driver(), &self.limits, self.epoch))
+                    Source::Slot(self.slot(name, index, slot.spec.clone(), slot.driver()))
                 }
                 other @ Source::Alias { .. } => other.clone(),
             })

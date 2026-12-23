@@ -1,0 +1,13 @@
+id: AA05
+title: A publisher's life - FFmpeg publishes for 10 s, leaves for 10 s and returns, six times, and the reader never reconnects
+measures: [always-available, ingest]
+status: not-implemented
+reason: >
+  needs the ingest lane (F13P1: an RTSP server that takes a publisher) on origin/main and oxrtc's always_available
+  section; F24B3 flips it to ready when both are there.
+notes: >
+  FFmpeg publishes into oxrtc's and MediaMTX's RTSP servers for 10 s, leaves for 10 s and returns, six times
+  (MediaMTX: a path with alwaysAvailable, declared tracks; its own measurement: one reader stayed connected through a
+  publisher's whole life, the slate before and after it, the longest gap between two pictures 0.04 s). One RTSP reader
+  never reconnects. A publisher whose tracks differ from the declared ones is refused by MediaMTX: oxrtc's slate
+  follows the source's shape instead (PLAN-F24-ALWAYS.md section 6, item 1).

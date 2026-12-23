@@ -12,13 +12,19 @@ use tokio_util::sync::CancellationToken;
 
 use crate::channel::{Channel, ProducerSink};
 use crate::driver::{Declared, SourceDriver, SourceError};
+use crate::gate::{GateLink, GatePolicy, MAX_WAIT, Verdict};
 use crate::info::SourceState;
-use crate::limits::Limits;
+use crate::limits::{Limits, LimitsCell};
 use crate::media::{MediaKind, TrackInfo};
 use crate::publisher::PublisherInfo;
 use crate::retry::{Retry, RunEnd};
 use crate::spec::SourceSpec;
 use crate::want::MediaWant;
+
+#[path = "slot_gap.rs"]
+mod gap;
+
+pub(crate) use gap::{GapHub, GapLink};
 
 const WATCHDOG_TICK: Duration = Duration::from_millis(250);
 
@@ -28,6 +34,9 @@ struct Demand {
     generation: u64,
     next_run: u64,
     running: Option<(CancellationToken, u64)>,
+    /// The task that decides this slot's slate, while demand lasts
+    /// ([`gap::control`]).
+    gap: Option<CancellationToken>,
     closed: bool,
 }
 
@@ -61,7 +70,7 @@ pub(crate) struct Slot {
     /// with no microphone declines its sound transcode for every viewer, and
     /// that is said once, not once per viewer.
     declined_said: Mutex<Option<String>>,
-    limits: Limits,
+    limits: LimitsCell,
     /// The client that publishes into this source, for a passive one
     /// ([`SourceDriver::passive`]): set once, when it is taken; a client that
     /// leaves leaves its slot behind, the stream gets a new one.
@@ -70,14 +79,24 @@ pub(crate) struct Slot {
     /// stream was removed, or its sources were replaced and this one is not
     /// among them. A reader holding the slot resolves its media again.
     retired: CancellationToken,
+    /// Its tie to the gate of its stream, when the hub has one
+    /// ([`crate::gate`]): set once, before the first demand.
+    gate: OnceLock<GateLink>,
+    /// What it keeps for its slate ([`gap`]).
+    gap: gap::SlotGap,
 }
 
 impl Slot {
-    pub(crate) fn new(spec: SourceSpec, driver: Arc<dyn SourceDriver>, limits: &Limits, epoch: Instant) -> Arc<Self> {
+    pub(crate) fn new(
+        spec: SourceSpec,
+        driver: Arc<dyn SourceDriver>,
+        limits: &LimitsCell,
+        epoch: Instant,
+    ) -> Arc<Self> {
         let (state, _) = watch::channel(SourceState::Idle);
         let (failures, _) = watch::channel(0);
         Arc::new(Self {
-            channel: Channel::new(limits, epoch, spec.to_string()),
+            channel: Channel::new(&limits.get(), epoch, spec.to_string()),
             spec,
             driver,
             talk: crate::talk_seat::TalkSeat::default(),
@@ -90,7 +109,42 @@ impl Slot {
             limits: limits.clone(),
             publisher: OnceLock::new(),
             retired: CancellationToken::new(),
+            gate: OnceLock::new(),
+            gap: gap::SlotGap::default(),
         })
+    }
+
+    /// Ties this source to its hub's slates and its stream's name (the hub,
+    /// when it builds it).
+    pub(crate) fn bind_gap(&self, link: GapLink) {
+        let _ = self.gap.link.set(link);
+    }
+
+    /// Tells the slate whether a client holds this passive source: a client
+    /// publishing into it ([`crate::Ingest`]). A passive source with none is
+    /// away.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the ingest lanes call it (F24A5)"))]
+    pub(crate) fn set_present(&self, present: bool) {
+        self.gap.present.send_if_modified(|current| std::mem::replace(current, present) != present);
+    }
+
+    /// The operator's maintenance slate: on, the slate runs whatever the
+    /// source does (`GapCause::Forced`); off, it follows the source again.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the maintenance route calls it (F24A4)"))]
+    pub(crate) fn set_forced(&self, forced: bool) {
+        self.gap.forced.send_if_modified(|current| std::mem::replace(current, forced) != forced);
+    }
+
+    /// Ties this source to its stream's gate (the hub, when it builds it).
+    pub(crate) fn bind_gate(&self, link: GateLink) {
+        let _ = self.gate.set(link);
+    }
+
+    /// The gate's say on this source, when its stream is gated.
+    fn gated(&self) -> Option<(&GateLink, GatePolicy)> {
+        let link = self.gate.get()?;
+        let policy = link.policy();
+        policy.gated.then_some((link, policy))
     }
 
     /// Whether a client publishes into this source and nothing runs it.
@@ -256,7 +310,18 @@ impl Slot {
                     Offer::No
                 }
             }
-            None => Offer::Unknown,
+            // A source nobody has read yet whose stream has a slate of a
+            // shape it is sure of (configured tracks, or what the source
+            // itself last announced) is answered by that slate, not by the
+            // probe deadline.
+            None => match self.gap.configured() {
+                Some((maker, config))
+                    if gap::known_shape(self, &config, maker.as_ref()).is_some_and(|shape| matches(&shape)) =>
+                {
+                    Offer::Yes
+                }
+                _ => Offer::Unknown,
+            },
         }
     }
 
@@ -265,6 +330,16 @@ impl Slot {
         let mut demand = self.lock();
         demand.count += 1;
         demand.generation += 1;
+        if demand.count == 1
+            && demand.gap.is_none()
+            && !demand.closed
+            && self.gap.link.get().is_some()
+            && let Ok(handle) = Handle::try_current()
+        {
+            let cancel = CancellationToken::new();
+            demand.gap = Some(cancel.clone());
+            handle.spawn(gap::control::control(self.clone(), cancel));
+        }
         if demand.running.is_none()
             && !demand.closed
             && !self.passive()
@@ -285,6 +360,12 @@ impl Slot {
     fn release(self: &Arc<Self>) {
         let mut demand = self.lock();
         demand.count = demand.count.saturating_sub(1);
+        if demand.count == 0
+            && let Some(cancel) = demand.gap.take()
+        {
+            // No one reads: the slate ends at once, with no grace.
+            cancel.cancel();
+        }
         if demand.count > 0 || self.passive() {
             return;
         }
@@ -293,8 +374,11 @@ impl Slot {
         match Handle::try_current() {
             Ok(handle) => {
                 let slot = self.clone();
-                let grace =
-                    if self.driver.transcodes() { self.limits.transcode_idle_grace } else { self.limits.idle_grace };
+                let grace = match self.gated().and_then(|(_, policy)| policy.close_after) {
+                    Some(close_after) => close_after,
+                    None if self.driver.transcodes() => self.limits.get().transcode_idle_grace,
+                    None => self.limits.get().idle_grace,
+                };
                 handle.spawn(async move {
                     tokio::time::sleep(grace).await;
                     slot.stop_if_idle(generation);
@@ -319,6 +403,9 @@ impl Slot {
         self.retired.cancel();
         let mut demand = self.lock();
         demand.closed = true;
+        if let Some(cancel) = demand.gap.take() {
+            cancel.cancel();
+        }
         if let Some((cancel, _)) = demand.running.take() {
             cancel.cancel();
         }
@@ -349,7 +436,7 @@ pub(crate) fn failed(state: &SourceState) -> bool {
 }
 
 async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
-    let limits = slot.limits.clone();
+    let limits = slot.limits.get();
     let mut retry = Retry::new(&limits, slot.driver.cheap_attempts());
     // Whether a run delivered a frame since this demand began. A source that
     // did is one that works and dropped: it is retried fast, whatever said no.
@@ -360,22 +447,44 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
     // changes, then at attempts 2, 4, 8...: a camera down for a day is not
     // 17,000 identical lines. The others are debug.
     let mut warned: Option<String> = None;
+    // Whether the gate was asked in this supervisor: it is told when it ends.
+    let mut woken = false;
     loop {
-        slot.set_state(SourceState::Connecting { attempt });
         slot.channel.reset();
         let run_cancel = cancel.child_token();
+        let gate = match slot.gated() {
+            Some((link, _)) => {
+                woken = true;
+                slot.set_state(SourceState::Waking { attempt });
+                wake(link, attempt, &cancel).await
+            }
+            None => Gate::Go,
+        };
+        slot.set_state(SourceState::Connecting { attempt });
         let started = Instant::now();
-        let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
-        let outcome = tokio::select! {
-            biased;
-            () = cancel.cancelled() => None,
-            result = driver_run => Some(result),
-            error = watchdog(&slot, &limits, started) => Some(Err(error)),
+        let outcome = match gate {
+            Gate::Cancelled => None,
+            Gate::Failed(error) => Some(Err(error)),
+            Gate::Go => {
+                let driver_run = slot.driver.clone().run(ProducerSink::new(slot.channel.clone()), run_cancel.clone());
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => None,
+                    result = driver_run => Some(result),
+                    error = watchdog(&slot, &limits, started) => Some(Err(error)),
+                }
+            }
         };
         run_cancel.cancel();
         let Some(outcome) = outcome else { break };
         let ran = started.elapsed();
-        let run_delivered = slot.channel.last_frame().is_some();
+        // Before the next attempt's reset forgets it: what the slate's task
+        // reads of a run that delivered and ended.
+        let last_frame = slot.channel.last_frame();
+        if let Some(at) = last_frame {
+            slot.gap.note_delivery(at);
+        }
+        let run_delivered = last_frame.is_some();
         let healthy = run_delivered && ran >= limits.healthy_after;
         if run_delivered {
             delivered = true;
@@ -390,6 +499,7 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         slot.last_declined.store(declined, Ordering::SeqCst);
         slot.failures.send_modify(|n| *n = n.saturating_add(1));
         slot.set_last_error(Some(error.to_string()));
+        slot.gap.note_error(Some(&error));
         if !error.is_retryable() {
             tracing::warn!(source = %slot.spec, %error, "source failed and will not be retried");
             slot.set_state(SourceState::Failed { error: error.to_string() });
@@ -436,6 +546,32 @@ async fn supervise(slot: Arc<Slot>, cancel: CancellationToken, run: u64) {
         slot.set_state(SourceState::Idle);
     }
     slot.finished(run);
+    if woken && let Some(link) = slot.gate.get() {
+        link.gate.after_stop(link.ctx(attempt));
+    }
+}
+
+/// What the gate said of an attempt.
+enum Gate {
+    Go,
+    Failed(SourceError),
+    /// The demand went or the stream closed while the gate was asked.
+    Cancelled,
+}
+
+/// Asks the gate before an attempt: held, not failed, while it answers; at
+/// most [`MAX_WAIT`]; dropped (and so cancelled) with the demand.
+async fn wake(link: &GateLink, attempt: u32, cancel: &CancellationToken) -> Gate {
+    let asked = tokio::time::timeout(MAX_WAIT, link.gate.before_start(link.ctx(attempt)));
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Gate::Cancelled,
+        answer = asked => match answer {
+            Ok(Verdict::Go) => Gate::Go,
+            Ok(Verdict::Fail(text)) => Gate::Failed(SourceError::Unreachable(text)),
+            Err(_) => Gate::Failed(SourceError::Unreachable("the gate did not answer in time".to_owned())),
+        },
+    }
 }
 
 async fn watchdog(slot: &Slot, limits: &Limits, started: Instant) -> SourceError {
@@ -460,6 +596,7 @@ async fn watchdog(slot: &Slot, limits: &Limits, started: Instant) -> SourceError
                     running = true;
                     slot.set_state(SourceState::Running);
                     slot.set_last_error(None);
+                    slot.gap.note_error(None);
                     *slot.declined_said.lock().unwrap_or_else(PoisonError::into_inner) = None;
                 }
                 let (silence, longest) = if judged {

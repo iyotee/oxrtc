@@ -16,7 +16,7 @@ use crate::conn::target;
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::packetize::{MAX_PAYLOAD, Packetizer};
 use crate::sdp::publishable;
-use crate::sdp::{control, describe, parse_announce};
+use crate::sdp::{Medium, control, describe, parse_announce, parse_announce_report};
 use crate::wire::{encode, reply};
 use oxrtc_depacketize::{DepacketizerSpec, TrackDepacketizer};
 
@@ -138,19 +138,43 @@ pub fn rtsp_stream_bytes(data: &[u8]) -> Result<(), String> {
 }
 
 /// An `ANNOUNCE` body: at most [`MAX_TRACKS`] usable medias, each of a kind
-/// matching its codec, each one a codec this server carries, and each one
-/// accepted or refused by the depacketizer without a panic.
+/// matching its codec, each one a codec this server carries, each one
+/// accepted or refused by the depacketizer without a panic; the medias it does
+/// not carry are kept (to be answered at `SETUP`), a bounded few, and a name
+/// that fits a `415`.
 pub fn sdp_announce(body: &[u8]) -> Result<(), String> {
-    let Ok(announced) = parse_announce(body, MAX_TRACKS) else { return Ok(()) };
-    if announced.len() > MAX_TRACKS {
-        return Err(format!("{} tracks kept, bound {MAX_TRACKS}", announced.len()));
-    }
-    for track in announced {
-        let codec = track.info.codec;
-        if codec.kind() != track.info.kind || !publishable(codec) {
-            return Err(format!("announced track kept against its kind or support: {:?}", track.info));
+    let Ok(report) = parse_announce_report(body, MAX_TRACKS) else {
+        return if parse_announce(body, MAX_TRACKS).is_err() {
+            Ok(())
+        } else {
+            Err("the two readings disagree".into())
+        };
+    };
+    let (mut carried, mut skipped) = (0, 0);
+    for medium in &report.media {
+        match medium {
+            Medium::Carried(track) => {
+                carried += 1;
+                let codec = track.info.codec;
+                if codec.kind() != track.info.kind || !publishable(codec) {
+                    return Err(format!("announced track kept against its kind or support: {:?}", track.info));
+                }
+                let _ = TrackDepacketizer::new(track.spec.clone(), codec, MAX_FRAME);
+            }
+            Medium::Skipped(media) => {
+                skipped += 1;
+                if media.name.len() > 48 || !media.name.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+                    return Err(format!("a skipped media's name is not fit for an answer: {:?}", media.name));
+                }
+            }
         }
-        let _ = TrackDepacketizer::new(track.spec, codec, MAX_FRAME);
+    }
+    if carried > MAX_TRACKS || skipped > 16 {
+        return Err(format!("{carried} tracks and {skipped} skipped kept, bounds {MAX_TRACKS} and 16"));
+    }
+    let carried_only = parse_announce(body, MAX_TRACKS).map_err(|e| e.to_string())?;
+    if carried_only.len() != carried {
+        return Err(format!("{} carried by one reading, {carried} by the other", carried_only.len()));
     }
     Ok(())
 }
@@ -168,6 +192,7 @@ pub fn tracks_from_bytes(data: &[u8]) -> Vec<TrackInfo> {
             Some(match codec.kind() {
                 MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
                 MediaKind::Audio => TrackInfo::audio(codec, clock, u16::from(channels % 9)),
+                MediaKind::Data => TrackInfo { clock_rate: clock, ..TrackInfo::data(codec) },
             })
         })
         .collect()
@@ -335,12 +360,31 @@ pub fn packetize_roundtrip(codec: Codec, bodies: &[Vec<u8>]) -> Result<(), Strin
         }
         // Its own harness, `jpeg_frame`: a frame is a whole file there.
         Codec::Jpeg => return Ok(()),
+        // Named by F30 CDC1, with no payloader yet: each joins this round trip when its payloader lands.
+        Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => return Ok(()),
     };
     let track = match codec.kind() {
         MediaKind::Video => TrackInfo::video(codec),
         MediaKind::Audio => {
             TrackInfo::audio(codec, spec.clock_rate.get(), spec.channels.map_or(1, std::num::NonZeroU16::get))
         }
+        MediaKind::Data => TrackInfo::data(codec),
     };
     let (sent, data) = match codec {
         Codec::H264 | Codec::H265 => {
@@ -451,6 +495,10 @@ pub use jpeg_harness::jpeg_frame;
 #[path = "fuzzing_auth.rs"]
 mod auth_harness;
 pub use auth_harness::authorization;
+
+#[path = "fuzzing_udp.rs"]
+mod udp_harness;
+pub use udp_harness::udp_datagram;
 
 #[path = "fuzzing_transport.rs"]
 mod transport_harness;

@@ -147,7 +147,7 @@ impl Drop for ConsumerQueue {
 fn cost(item: &Item) -> usize {
     match item {
         Item::Frame(frame) => frame.data.len().saturating_add(ITEM_OVERHEAD),
-        Item::Tracks(_) => ITEM_OVERHEAD,
+        Item::Tracks(_) | Item::Discontinuity => ITEM_OVERHEAD,
     }
 }
 
@@ -285,8 +285,9 @@ impl ConsumerQueue {
         }
     }
 
-    #[cfg(test)]
-    fn queued(&self) -> (usize, usize) {
+    /// The frames waiting and their bytes, for the memory accounts
+    /// ([`crate::accounts`]).
+    pub(crate) fn held(&self) -> (usize, usize) {
         let state = self.lock();
         (state.items.len(), state.bytes)
     }

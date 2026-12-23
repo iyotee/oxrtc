@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-14T17:47:44.9075261+01:00","level":"INF","message":"MediaMTX v1.21.3, windows, amd64"}
+{"timestamp":"2026-12-14T17:47:44.9951383+01:00","level":"DEB","message":"[path cam] created"}
+{"timestamp":"2026-12-14T17:47:44.995675+01:00","level":"INF","message":"[path cam] [RTSP source] started"}
+{"timestamp":"2026-12-14T17:47:44.995675+01:00","level":"DEB","message":"[path cam] [RTSP source] connecting"}

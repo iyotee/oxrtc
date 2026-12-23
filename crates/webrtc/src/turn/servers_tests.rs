@@ -72,10 +72,13 @@ fn the_limits_hold_for_a_replacement_as_for_the_configuration() {
 }
 
 #[test]
-fn a_turn_server_without_credentials_and_a_tls_url_are_not_counted() {
+fn a_turn_server_without_credentials_and_a_stuns_url_are_not_counted_and_a_turns_one_is() {
     let ice = servers(&[]);
     let secure =
+        IceServer { urls: vec!["stuns:t.test:5349".into()], username: Some("u".into()), credential: Some("p".into()) };
+    let tls =
         IceServer { urls: vec!["turns:t.test:5349".into()], username: Some("u".into()), credential: Some("p".into()) };
+    assert_eq!(servers(&[tls]).alive().len(), 1, "turns: is a relay, over TLS");
     let bare = IceServer { urls: vec!["turn:t.test".into()], username: None, credential: None };
     let summary = ice.replace(&[secure, bare, turn("ok.test", "u", "p")]);
     assert_eq!((summary.turn, summary.stun), (1, 0));

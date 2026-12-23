@@ -109,11 +109,14 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | L01 | 1 H.264 | 1 browser | glass-to-glass latency, from the frame code; since W1b also the sound the browser holds, how long it holds the picture for the sound, and how far the sound is behind the picture, twice: by the servers' dates (the two tracks' `estimatedPlayoutTimestamp`) and as the viewer meets them (each beep heard, through Web Audio, minus its flash seen; a constant of the measuring path, about 80 ms, is in every contender's figure alike, so it is compared between contenders, not read as an absolute). All three servers name one stream, so the browser synchronises the picture with the sound for each of them (go2rtc, MediaMTX, oxrtc by default); `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, which the browser does not synchronise (D30). oxrtc dates its sound `webrtc.sound_lag_ms` (20 ms) after its picture since W1c, which the second figure shows and the first cannot (it is built from those dates: add the lag to it); `OXRTC_BENCH_SOUND_LAG_MS=<ms>` runs oxrtc with another value, for a comparison (`0`: dated when it arrived), never for an acceptance run |
 | L02 | 1, held by a preload | 1 new viewer, ×20 | time to first frame, warm |
 | L03 | 1, cold | 1 new viewer, ×20 | time to first frame, cold |
+| HA01 | 1 Home Assistant camera (`hass://` source of a stand-in Home Assistant that forwards each offer to the camera server's WHEP), legacy protocol, cold | 1 new viewer, ×20 | time to first frame, cold, for a source that dials Home Assistant: go2rtc against oxrtc on the one protocol go2rtc speaks (`camera/web_rtc_offer`), emulated by the stand-in's `--legacy` and said so in the table: *Home Assistant up to 2024.10 emulated: no current Home Assistant speaks go2rtc's protocol*. go2rtc waits for ICE gathering before it sends its offer; oxrtc sends it at once. CPU and RSS of the server's tree (the stand-in and the camera server are processes of their own). MediaMTX: no run, it has no Home Assistant source |
+| HA01C | the same, current protocol (Home Assistant 2026.11: `camera/webrtc/offer`, trickle both ways) | 1 new viewer, ×20 | HA01 on the protocol a current Home Assistant speaks. oxrtc only: go2rtc 1.9.15's `hass://` fails against every release since 2024.11.0 (D126), MediaMTX has no source: rows without verdict because the references cannot do it, each with its cause |
+| HA03, HA03M, HA03H, HA03S | the same camera, oxrtc's `#mode=webrtc`, `mjpeg`, `hls`, `snapshot` | 1 viewer, 6 cold starts each held 10 s | informational: first frame and glass-to-glass latency of each of oxrtc's own modes of one Home Assistant camera (a JPEG picture reaches the WebRTC viewer through the H.264 transcode). go2rtc 1.9.15 and MediaMTX 1.21.3 have no such modes |
 | W8 | 1 H.264, groups of 160 pictures (6.4 s), every keyframe held 600 ms by `bench/cams/stall_proxy.py` | 4 viewers in one browser | the XM cameras' stall without opening them (D70): frames presented and dropped and freezes per viewer, and the latency a viewer pays for it |
 | W8T | W8's camera and its stall | 4 viewers of its H.264 transcode | the same through an encode, whose own keyframes are not the camera's (D70) |
 | R01 | 1 | 1 | camera killed for 10 s, 60 s, 30 min: time from its return to its first NEW picture in the browser (the frame code read on every viewer: a frozen keyframe a server replays on the frozen browser's keyframe request is not a recovery, `run.recovery_ms`, since 2026-11-18) |
 | R02 | 10 | 10 | all cameras drop together: reconnection storm |
-| R03 | 1 | 1 slow WebRTC viewer (netem 2 % loss, 300 ms) | the other viewers unaffected |
+| R03 | 1 | 4 WebRTC viewers, the first behind netem (2 % loss, 300 ms each way) | the other viewers unaffected; ready on Linux (the WSL2 lab, `bench/netem/run_r03.sh`), smoke-proven 2026-12-22, closing round not run (see "R03, the netem smoke") |
 | S01 | 10 | 10 | 24 h soak: RSS, FDs, tasks, frames dropped |
 | X01 | 1 H.264 | 1 WebRTC + 1 RTSP reader on 127.0.0.1, started with each phase; the misbehaving clients on 127.0.0.2 and up | a load and limits test on loopback, against the bench's own instance of each server: idle and slow connections, 1 MiB requests, bursts of sessions left unfinished; whether the normal viewer and reader are still served, and the server tree's memory, CPU, handles and threads (`bench/scenarios/X01.yaml`) |
 | H01 | 1 H.264 + AAC, a keyframe a second | hls.js 1.7.4 (dash.js 5.3.0 for oxrtc's DASH) in headless Edge, per variant (fMP4 Low-Latency, MPEG-TS, DASH) | HLS latency by frame code (mean, P95), first picture, frames dropped, the server tree's CPU and RSS - go2rtc `&mp4`, MediaMTX Low-Latency HLS, oxrtc |
@@ -131,6 +134,17 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | PW3 | 1 browser camera that leaves for 10 s (session DELETEd) and returns on the same stream | 1 WebRTC, reconnecting as openIVR's live view does | R01's method: from the publisher's new POST to the viewer's next NEW picture |
 | PW4 | 1 browser camera through each server's OWN publish page (go2rtc `webrtc.html`, MediaMTX `/<name>/publish`, oxrtc's go2rtc-compatible page), H.264 pinned | 1 WebRTC | connect time from the page's own offer, first frame, latency, CPU; a contender with no page has no run |
 | PW4U | PW4 with the codec left to the browser and the page | 1 WebRTC | what each server answers (VP8, AV1 or H.264) and what that costs |
+| AA01 | 1 H.264 1080p 25 a second with A-law sound, cut for 10 s then 60 s; `always:` on (MediaMTX `alwaysAvailable`, oxrtc `always_available`; go2rtc has no feature: its freeze is the row) | 1 WebRTC + 1 RTSP reader that never reconnect | from the camera's stop to the first slate picture, from its return to its first new picture, the slate pictures shown, the longest wait for a new picture, decoder errors, connections lost (0 expected) (`bench/scenarios/AA01.yaml`, F24B2; ready: oxrtc's own row is the section once F24P2 wires it into the binary, until then oxrtc runs as it does without it) |
+| AA02 | a camera that never started | 20 WebRTC viewers eight seconds apart | the first picture of a viewer of a dead camera, and the arrivals shown none (F24B2) |
+| AA03 | 25 away streams | 1 WebRTC + 1 RTSP reader each | what a slate costs: tree CPU, RSS, handles and threads per stream and per delivered picture (F24B2) |
+| AA03H | the same 25 away streams, `hold`, nobody reading | none | what a held stream costs with no reader: tree CPU, RSS, handles and threads per stream (F24B2) |
+| AA04 | a flapping camera (up 10 s, down 10 s for 3 minutes) | 1 WebRTC + 1 RTSP reader that never reconnect | pictures shown twice, decoder errors, A/V skew at each cutover, bytes (F24B3) |
+| AA05 | an FFmpeg publisher that comes and goes six times | 1 RTSP reader that never reconnects | the reader's continuity across a publisher's life (F24B3; needs the ingest lane) |
+| RM01 | 1 camera that PUSHES by RTMP (H.264 1080p25, GOP 25, no sound; one FFmpeg `-re -c copy -f flv`, the camera's own picture and frame code) | 1 WebRTC | publisher start to the first keyframe at the server's RTSP output (FFmpeg's own start included, the same for every server), the viewer's first frame, glass-to-glass latency by frame code against the emitter's clock, CPU and RSS of the server tree, CPU per delivered frame (`bench/scenarios/RM01.yaml`) |
+| RM01A | RM01 with AAC sound in the FLV | 1 WebRTC | the same rows, scored on the picture only: neither reference converts AAC to Opus, so the browser receives no sound from them and a sound row would compare a server that drops the sound with one that does not |
+| RM01P | RM01 with A-law sound in the FLV | 1 WebRTC | the same rows; go2rtc's FLV reader takes AAC only and ignores A-law, MediaMTX carries G.711: a sound row is "no verdict because the reference does not carry it", with that cause; oxrtc's native audio (D37) reaches the viewer |
+| RM02 | RM01's publication, no sound | 1 RTSP reader (ffprobe counting packets) | delivery (packets a second, none lost), the harness's first keyframe at the output, CPU and RSS with no browser on the machine |
+| RM03 | 50 cameras that push by RTMP (H.264 1080p25, no sound), `partial: true` | 50 RTSP readers, one a stream | tree RSS and CPU (per publication too), the readers' packets, how many publications the server took before refusing (`publications shown at the output`: a server that refuses some is a result, not an error), publisher restarts; the machine's whole CPU is read beside the server's as B05's notes say |
 
 No browser viewer receives H.265: Edge 157 offers no H.265 in WebRTC, headless
 or not (measured 2026-11-14). An H.265 camera is watched through the H.264
@@ -146,7 +160,9 @@ difference is reported, not hidden.
   children), normalized per core; on Linux also cgroup `cpu.stat`
   (`nr_throttled` first - see the Pi 5 lesson).
 - **Memory**: RSS and private bytes of the tree, sampled each second; growth
-  over the soak.
+  over the soak (S01: the closing hour against a baseline hour, with the
+  handle and thread counts and each viewer's delivery, by `bench/soak.py`;
+  the runbook and the pass criteria are in `bench/README.md`, "The 24 h soak").
 - **First frame**: from the WHEP POST to the first decoded frame
   (`requestVideoFrameCallback`), in a headless Edge/Chromium.
 - **Glass-to-glass**: the frame code read in the browser against the emitter's
@@ -181,8 +197,21 @@ bench/
 Since 2026-12-08 the harness also drives cameras that **publish into** the server
 under test and RTMP and HTTP-FLV readers of it (`bench/README.md`, "Publication
 and RTMP"), and, since 2026-12-13, **browsers that publish by WHIP** (PW1 to PW4U,
-`bench/README.md`, "Browser publishers (WHIP)"). The RTMP scenarios are listed here
+`bench/README.md`, "Browser publishers (WHIP)"). The RTMP ingest scenarios RM01 to RM03 (RM01A and RM01P are RM01 with AAC and A-law
+sound) were each run once for 20 s on go2rtc and MediaMTX on 2026-12-15 to prove that they
+measure (smoke runs, never reported); oxrtc was skipped for want of an RTMP listener (SRV3,
+`servers/oxrtc_probe.py` asks the binary what it serves). RM04 and RM05 (readers) are listed
 when each has run once.
+
+How RM01 to RM03 are scored, by the rules above (six A B B A passes, 60 s windows, the quiet-machine
+hook, each contender's build named in the session): the first-frame, latency, CPU, RSS and
+delivery rows are scored won, tied, tied behind or lost by the bench's own verdict (a tie only
+inside the noise of three or more A B B A passes, and listed); RM03's CPU and RSS belong to the D29
+count as B04's do (fifty publishers are fifty cameras, not a stress row); `publications shown`
+is higher-is-better and a contender that took every publication ties with another that did. A row
+whose reference cannot do the thing (a sound it drops, a feature it lacks) is "no verdict because
+the reference does not carry it", said with its cause, never hidden. The full runs are the closing
+bench's, alone on the machine with every lane's code merged.
 
 It reuses what the live bench of 2026-11-09 proved: one publisher process per
 camera emitting main and substream together (two processes start apart and skew
@@ -210,7 +239,7 @@ go2rtc 1.9.15, oxrtc 0.1.0 (release build of `v0.1.0`) and MediaMTX 1.21.3 on th
 - **Real cameras** (`bench/results/final-real-2026-11-17`): RC1-RC4 on the owner's six cameras with openIVR's exact layout (`bench/scenarios/RC1.yaml` to `RC4.yaml`, source URLs read from openIVR's config at run time, never stored).
 - **Synthetic** (`bench/results/final-synthetic-2026-11-17`): L01, R01, R02, B04, B05, B06. The ten runs scheduled last failed the first time because the session driving them expired (no process could be started); they were run again the same morning and the failed attempts are in `_failed-login-expired/`, not counted.
 
-The two-way tables are generated by `bench/tables.py`. Decision: **option 2, switch to oxrtc**. It wins the reference rows (L01 55 ms against 435 ms for go2rtc and 106 ms for MediaMTX: measured while oxrtc's answer named a stream per track, which left the browser's lip sync off for oxrtc alone; since W1 names one stream the row is a tie with MediaMTX, 102 against 140 ms, and still one since W1b with lip sync on, 82.4 +/- 25.8 against 110.0 +/- 16.3, oxrtc the lower in each repetition; with `webrtc.lip_sync: false` it is won, 8.3 against 117.3 ms; roadmap M4 and D30; warm first frame of the XM cameras 0.2 s against 5.3-5.6 s; the server process 11 % of one core against 98 % with openIVR's full layout) and loses five rows that do not decide an NVR, listed in the roadmap as R46. Not run: S01 (24 h soak, nine days for three servers), R03 (needs Linux), X01 (not implemented).
+The two-way tables are generated by `bench/tables.py`. Decision: **option 2, switch to oxrtc**. It wins the reference rows (L01 55 ms against 435 ms for go2rtc and 106 ms for MediaMTX: measured while oxrtc's answer named a stream per track, which left the browser's lip sync off for oxrtc alone; since W1 names one stream the row is a tie with MediaMTX, 102 against 140 ms, and still one since W1b with lip sync on, 82.4 +/- 25.8 against 110.0 +/- 16.3, oxrtc the lower in each repetition; with `webrtc.lip_sync: false` it is won, 8.3 against 117.3 ms; roadmap M4 and D30; warm first frame of the XM cameras 0.2 s against 5.3-5.6 s; the server process 11 % of one core against 98 % with openIVR's full layout) and loses five rows that do not decide an NVR, listed in the roadmap as R46. Not run: S01 (24 h soak, nine days for three servers), R03 (the netem smoke of 2026-12-22 ran once, no verdict: see "R03, the netem smoke"), X01 (not implemented).
 
 ## Session of 2026-11-23 (round 1, the full bench again)
 
@@ -221,7 +250,7 @@ go2rtc 1.9.15, oxrtc 0.2.0 (release build of `fc106eb`, pinned for the round) an
 - **Live mode** (`OXRTC_BENCH_LIP_SYNC=0`): `real-live-2026-11-23-r1` (RC5) and `synthetic-live-2026-11-23-r1` (L01, B07), for each mode against its peer (`bench/peers.py`).
 - Two crashes (18:57, 22:13) and a reboot (23:40) cut a run each time; the cut scenario was run again whole, the partial runs kept in `_partial-*/`. After the reboots the owner's NVR used about half a core more: the B03 rerun saturated the machine for every contender (latency 9.5-13 s for all three), and the live-mode B07 is not comparable with the default one.
 
-Scoreboard (`bench/scoreboard.py`), the D29 count: **352 rows, 106 won, 185 tied, 4 tied behind, 16 lost, 41 without verdict**; stress rows (B05, B06) 26: 14, 4, 2, 2, 4; the live-mode sessions apart, 106 rows: 27, 57, 2, 5, 15. L01 with lip sync on is won on both rows (79.3 +/- 3.7 ms against MediaMTX's 115.5 +/- 5.6, P95 105.8 against 136.6; go2rtc 480.3), which ticks W1b and W1c. The lost rows: the webcams' and the fan-out's FFmpeg CPU (RC1, RC4; oxrtc's encodes send 2 to 10 times go2rtc's bitrate), RC5's longest gap on camera_1 and frames dropped by the browser (the XM cameras' late keyframes), B03's and B07's FFmpeg memory and B07's tree CPU, B07's frames dropped, and L03's cold first frame; the list with the three values is in [PARITY.md](PARITY.md), "The bench". Not run: S01 (24 h soak, 18 days at six repetitions), R03 (needs Linux), X01 (not implemented).
+Scoreboard (`bench/scoreboard.py`), the D29 count: **352 rows, 106 won, 185 tied, 4 tied behind, 16 lost, 41 without verdict**; stress rows (B05, B06) 26: 14, 4, 2, 2, 4; the live-mode sessions apart, 106 rows: 27, 57, 2, 5, 15. L01 with lip sync on is won on both rows (79.3 +/- 3.7 ms against MediaMTX's 115.5 +/- 5.6, P95 105.8 against 136.6; go2rtc 480.3), which ticks W1b and W1c. The lost rows: the webcams' and the fan-out's FFmpeg CPU (RC1, RC4; oxrtc's encodes send 2 to 10 times go2rtc's bitrate), RC5's longest gap on camera_1 and frames dropped by the browser (the XM cameras' late keyframes), B03's and B07's FFmpeg memory and B07's tree CPU, B07's frames dropped, and L03's cold first frame; the list with the three values is in [PARITY.md](PARITY.md), "The bench". Not run: S01 (24 h soak, 18 days at six repetitions), R03 (the netem smoke of 2026-12-22 ran once, no verdict: see "R03, the netem smoke"), X01 (not implemented).
 
 ## Session of 2026-11-24 to 2026-11-30 (round 2, the full bench at equal bitrate)
 
@@ -232,7 +261,7 @@ go2rtc 1.9.15, oxrtc 0.2.0 (release build of `7ccd91f`, pinned for the round; th
 - **Live mode** (`OXRTC_BENCH_LIP_SYNC=0`): `real-live-2026-11-24-r2` (RC5; camera_4 and camera_12 unreachable) and `synthetic-live-2026-11-24-r2` (L01, B07).
 - Run again whole, the earlier runs kept aside in `_contaminated-*/` or `_partial-*/` and not counted: B04, B05, B06, B07, L01, L03 and R01 (a lane's F6P probes ran beside some runs before the lock was made exclusive on 2026-11-25), then B04, B05, B06, R02 and the live RC5 again on 2026-11-30 (two bench chains had alternated on the lock and a waiter took it after its time limit: the start and end times of every run file found kept runs measured beside another bench run), RC3 (the owner's reboot), the live L01, B07 and R01 (two unexpected stops of the PC, 2026-11-25 and 2026-11-29). The final check over 583 run files finds no counted run beside another.
 
-Scoreboard (`bench/scoreboard.py`), the D29 count: **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict** (round 1: 352, 106, 185, 4, 16, 41); stress rows (B05, B06) 26: 12, 7, 1, 2, 4; the live-mode sessions apart, 90 rows: 36, 31, 2, 6, 15. L01 with lip sync on is won on both rows (70.5 +/- 10.3 ms against MediaMTX's 110.6 +/- 5.5, P95 90.6 against 131.1; go2rtc 605.1). The lost rows: RC4's two fast webcams' FFmpeg CPU (go2rtc's encoder sent 24 and 26 kbit/s of the 1800 and 4000 imposed, oxrtc's 3719 and 7052: not at equal bitrate in fact), RC5's recorder rate of camera_1 and camera_2 (MediaMTX's recorder reads 14.5 and 14.6 pictures a second of cameras that make 14.3), RC5's frames dropped by the browser (the XM cameras' late keyframes), and B03's and B07's memory (tree RSS mean and FFmpeg RSS while every transcode runs; their CPU rows are won). Tied behind: RC4 camera_12's FFmpeg CPU, B04's frames presented and frames dropped. The list with the three values is in [PARITY.md](PARITY.md), "The bench". Not run: S01 (24 h soak, 18 days at six repetitions), R03 (needs Linux), X01 (not implemented).
+Scoreboard (`bench/scoreboard.py`), the D29 count: **343 rows, 129 won, 159 tied, 3 tied behind, 9 lost, 43 without verdict** (round 1: 352, 106, 185, 4, 16, 41); stress rows (B05, B06) 26: 12, 7, 1, 2, 4; the live-mode sessions apart, 90 rows: 36, 31, 2, 6, 15. L01 with lip sync on is won on both rows (70.5 +/- 10.3 ms against MediaMTX's 110.6 +/- 5.5, P95 90.6 against 131.1; go2rtc 605.1). The lost rows: RC4's two fast webcams' FFmpeg CPU (go2rtc's encoder sent 24 and 26 kbit/s of the 1800 and 4000 imposed, oxrtc's 3719 and 7052: not at equal bitrate in fact), RC5's recorder rate of camera_1 and camera_2 (MediaMTX's recorder reads 14.5 and 14.6 pictures a second of cameras that make 14.3), RC5's frames dropped by the browser (the XM cameras' late keyframes), and B03's and B07's memory (tree RSS mean and FFmpeg RSS while every transcode runs; their CPU rows are won). Tied behind: RC4 camera_12's FFmpeg CPU, B04's frames presented and frames dropped. The list with the three values is in [PARITY.md](PARITY.md), "The bench". Not run: S01 (24 h soak, 18 days at six repetitions), R03 (the netem smoke of 2026-12-22 ran once, no verdict: see "R03, the netem smoke"), X01 (not implemented).
 
 ### P1 BENCHFIX (2026-12-01): the rows the bench itself had wrong
 
@@ -324,6 +353,49 @@ a Motion JPEG reader's pictures a second held the pictures a server sends at the
 (25.5 a second of a camera that makes 25), and O03's packets delivered held that burst,
 the extra seconds of the readers that connected first and each server's own way of
 packetising. Both are counted in one window now, and both are ties.
+
+## R03, the netem smoke (2026-12-22, NT3)
+
+R03 is `needs-linux` in its scenario file (it does not run on Windows) and ready on Linux: the WSL2 lab
+([`bench/netem/README.md`](../bench/netem/README.md)) runs it with the real rig, a synthetic H.264 1080p25 camera
+(about 4 Mbit/s) and the browser probe, as root, with `bench/netem/run_r03.sh`. The three contenders are the Linux
+builds (oxrtc 0.3.0 cross-built with zig, go2rtc 1.9.15, MediaMTX 1.21.3), FFmpeg is the static 8.1.4 build (the
+Windows runs used 8.0.1), the browser Chromium 156 of the distribution. Four WebRTC viewers per run (copy, no
+transcode): the first in the namespace behind 300 ms and 2 % loss each way, the other three beside it.
+
+Smoke: one repetition of 45 s per server, in the order go2rtc, oxrtc, MediaMTX, the bench lock held after its 20 minute
+wait with other lanes' compilers still running (so the figures are readings of one pass, not measurements; the
+scenario is 120 s and six A B B A repetitions). Per viewer: first picture, pictures presented, latency to the camera
+(frame code, mean and P95), RTP packets lost and NACKs sent (the browser's counters), freezes.
+
+| Server | Viewer | First picture | Presented | Latency mean / P95 | Lost | NACK | Freezes |
+|---|---|---|---|---|---|---|---|
+| go2rtc 1.9.15 | shaped | 3324 ms | 54 | 909 / 1084 ms | 384 | 1566 | 7 |
+| | other (3) | 352-375 ms | 643-730 | 609-640 / 690-717 ms | 0 | 0 | 0 |
+| oxrtc 0.3.0 | shaped | 4651 ms | 400 | 770 / 931 ms | 411 | 1377 | 41 |
+| | other (3) | 882-896 ms | 582-709 | 171-190 / 291-318 ms | 0 | 0 | 0 |
+| MediaMTX 1.21.3 | shaped | 3930 ms | 396 | 776 / 929 ms | 4 | 1339 | 51 |
+| | other (3) | 917-935 ms | 640-743 | 166-195 / 192-225 ms | 0 | 0 | 0 |
+
+Proven: the lab works on the real path for all three servers (a Chromium in `oxn-viewer` reaches the server's lab
+address through the shaped link and plays; the others play beside it; one record carries both; nothing is left in
+the namespace), the shaping is visible in the browser's own counters (the shaped viewer's first picture 3.3-4.7 s
+against 0.4-0.9 s, hundreds of lost packets and a thousand NACKs against none for the others), and the three servers
+answer differently to a slow viewer: go2rtc's shaped viewer presented 54 pictures in 45 s (1.4 a second) where oxrtc's
+and MediaMTX's presented about 400 (9.7-9.9 a second), and the other viewers of go2rtc sit at 0.6 s of latency (its
+550 ms jitter buffer) against 0.17-0.2 s. Found and fixed on the way: Debian's FFmpeg 7.1 lacks the camera
+publisher's `-readrate_catchup`, and Chromium refused the probe's same-origin fetch to the lab address (a page
+fulfilled by Playwright's router is a public insecure context; the probe lifts the local-network checks when its origin
+is not loopback).
+
+Not proven, and what the closing round needs: (1) the full pass, six A B B A repetitions at 120 s under a bench lock
+that actually keeps the machine quiet; (2) a control, the same run with the link clean, to show the other viewers
+are unaffected by the shaped one (one was tried, `R03C` at 1 ms and no loss, and is void: it ran with the machine
+loaded by other lanes, its unshaped viewers read 1.4-2.2 s of latency); (3) a browser that keeps up with 1080p
+(the unshaped viewers present 13-17 of 25 pictures a second whichever server sends, software decoding in the
+distribution), so that frames presented and dropped can be rows of this scenario; (4) the same figures on the
+Raspberry Pi 5's kernel are out of scope (the lab is the PC's). No verdict is drawn from this smoke and R03 enters no
+scoreboard count until the closing round.
 
 ## The rule (D29, 2026-11-17)
 

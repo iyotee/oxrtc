@@ -1,0 +1,14 @@
+{
+  "id": "val-regex-run-on-init",
+  "schema": 1,
+  "server": "v1.21.3",
+  "facts": [
+    "M2"
+  ],
+  "note": "runOnInit on a pattern is refused.",
+  "file": "paths:\n  ~^cam(\\d+)$:\n    runOnInit: echo\n",
+  "validate": {
+    "accepted": false,
+    "message": "a path with a regular expression (or path 'all_others') does not support option 'runOnInit'; use another path"
+  }
+}

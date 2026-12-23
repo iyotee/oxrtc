@@ -74,3 +74,18 @@ fn a_certificate_that_is_not_even_der_is_taken() {
     assert!(any.verify_server_cert(&cert, &[], &name, &[], UnixTime::now()).is_ok());
     assert!(any.verify_tls12_signature(TRANSCRIPT, &cert, &dss).is_ok());
 }
+
+#[test]
+fn a_pem_file_of_roots_is_read_and_a_bad_one_is_refused_without_quoting_it() {
+    let one = crate::testing::identity(&["localhost"]);
+    let text = crate::testing::pem("CERTIFICATE", &one.cert_der);
+    let two = format!("{text}\n{text}");
+    assert_eq!(pem_roots(text.as_bytes()).unwrap(), vec![one.cert_der.clone()]);
+    assert_eq!(pem_roots(two.as_bytes()).unwrap().len(), 2);
+    for bad in ["", "not pem SECRET", "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"] {
+        let e = pem_roots(bad.as_bytes()).unwrap_err();
+        assert!(!e.contains("SECRET"), "{e}");
+    }
+    let many = text.repeat(MAX_PEM_ROOTS + 1);
+    assert!(pem_roots(many.as_bytes()).unwrap_err().contains("more than"));
+}

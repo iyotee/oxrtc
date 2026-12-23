@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use oxrtc_core::{CancellationToken, PeerError};
+use oxrtc_core::{CancellationToken, KeyframeRequests, PeerError};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
 
@@ -25,6 +25,8 @@ pub(crate) struct Task {
     pub(crate) commands: mpsc::Receiver<Command>,
     pub(crate) socket: UdpSocket,
     pub(crate) hosts: Vec<SocketAddr>,
+    /// Consumers of the pulled stream asking for a picture.
+    pub(crate) requests: KeyframeRequests,
     pub(crate) cancel: CancellationToken,
     pub(crate) ended: watch::Sender<Option<PeerError>>,
 }
@@ -80,8 +82,12 @@ impl Task {
                 biased;
                 () = self.cancel.cancelled() => return PeerError::Unreachable("closed".to_owned()),
                 command = self.commands.recv() => match command {
-                    Some(command) => self.command(command),
+                    Some(command) => self.command(command).await,
                     None => return PeerError::Unreachable("the session was dropped".to_owned()),
+                },
+                Some(()) = self.requests.next() => {
+                    self.engine.want_pictures(Instant::now(), true);
+                    Ok(())
                 },
                 received = self.socket.recv_from(&mut buf) => match received {
                     Ok((len, source)) => {
@@ -108,7 +114,13 @@ impl Task {
 
     /// One command; a refused one is the caller's to hear about, not the
     /// session's end.
-    fn command(&mut self, command: Command) -> Result<(), PeerError> {
+    async fn command(&mut self, command: Command) -> Result<(), PeerError> {
+        if matches!(command, Command::AcceptOffer { .. } | Command::AcceptAnswer { .. })
+            && let Some(name) = self.engine.signalling_name().map(str::to_owned)
+            && let Some(ip) = crate::client::admit::resolve(&name).await
+        {
+            self.engine.set_signalling(ip);
+        }
         let now = Instant::now();
         match command {
             Command::Offer { media, reply } => {

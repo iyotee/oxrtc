@@ -11,12 +11,19 @@ repository.workspace = true
 # The harness of the fuzz target (`fuzz/`): the pprof encoder on an
 # arbitrary table. Never enabled by a build of the server.
 fuzzing = []
+# The native CPU sampler (F21D3, D-number in DECISIONS.md): `pprof`, a
+# signal-based sampler for Linux and macOS. Off in every default and release
+# build; on Windows the feature builds and refuses at start (no safe sampler).
+sampler = ["dep:pprof"]
 
 [dependencies]
 oxrtc-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+pprof = { version = "0.15", default-features = false, features = ["large-depth"], optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -148,6 +148,7 @@ impl SourceDriver for FakeDriver {
                     MediaKind::Video => Bytes::from_static(DELTA),
                     MediaKind::Audio if script.audio_bytes > 0 => Bytes::from(vec![0xd5; script.audio_bytes]),
                     MediaKind::Audio => Bytes::from_static(&[0xd5; 160]),
+                    MediaKind::Data => Bytes::from_static(&[0; 16]),
                 };
                 sink.publish(Frame::new(track as u8, n as i64 * 3600 + stalled, key, data))
                     .map_err(|e| SourceError::Refused(e.to_string()))?;
@@ -230,6 +231,23 @@ pub fn hub(factory: Arc<FakeFactory>) -> Arc<Hub> {
 
 pub fn auth() -> Auth {
     Auth::Credentials { basic: Some((USER.into(), PASS.into())), bearer: Some(TOKEN.into()) }
+}
+
+/// The profiler's own token, for an API built by [`profiled`].
+pub const PROFILER_TOKEN: &str = "prof-tok-1234";
+
+/// An API with the profiler on, its longest capture one second (a route
+/// answered with no `seconds` is a one-second capture, not thirty).
+pub fn profiled() -> Api {
+    Api::build(|s| {
+        s.with_profiling(
+            Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+            1,
+            false,
+            None,
+            oxrtc_core::CancellationToken::new(),
+        )
+    })
 }
 
 pub fn basic(user: &str, pass: &str) -> String {
@@ -442,6 +460,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api"),
     ("GET", "/api/schemes"),
     ("GET", "/api/openapi.yaml"),
+    ("GET", "/api/schema.json"),
+    ("GET", "/schema.json"),
     ("GET", "/api/streams"),
     ("PUT", "/api/streams?name=x&src=fake:x"),
     ("PATCH", "/api/streams?name=x&src=fake:x"),
@@ -456,6 +476,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/log"),
     ("POST", "/api/restart"),
     ("POST", "/api/exit?code=0"),
+    ("POST", "/api/reload"),
+    ("GET", "/api/reload"),
     ("DELETE", "/api/streams?src=x"),
     ("GET", "/api/preload"),
     ("PUT", "/api/preload?src=x"),
@@ -465,8 +487,11 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
     ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.ts?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
+    ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.y4m?src=x"),
     ("GET", "/api/ws?src=x"),
     ("GET", "/api/recordings/list?path=x"),
     ("GET", "/api/recordings/get?path=x"),
@@ -477,6 +502,50 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/streams/x/kick"),
     ("GET", "/api/v1/listeners"),
     ("GET", "/api/v1/limits"),
+    ("GET", "/api/v1/config/streams"),
+    ("GET", "/api/v1/config/streams/x"),
+    ("PUT", "/api/v1/config/streams/x"),
+    ("PATCH", "/api/v1/config/streams/x"),
+    ("DELETE", "/api/v1/config/streams/x"),
+    ("GET", "/api/v1/config/history"),
+    ("POST", "/api/v1/config/rollback?to=1"),
+    ("POST", "/api/v1/config/validate"),
+    // The RTSPtoWeb routes (HASSHM1).
+    ("GET", "/static"),
+    ("GET", "/streams"),
+    ("POST", "/stream/x/add"),
+    ("POST", "/stream/x/edit"),
+    ("GET", "/stream/x/delete"),
+    ("POST", "/stream/x/delete"),
+    ("DELETE", "/stream/x/delete"),
+    ("GET", "/stream/x/reload"),
+    ("GET", "/stream/x/info"),
+    ("POST", "/stream/x/channel/0/add"),
+    ("POST", "/stream/x/channel/0/edit"),
+    ("GET", "/stream/x/channel/0/delete"),
+    ("POST", "/stream/x/channel/0/delete"),
+    ("DELETE", "/stream/x/channel/0/delete"),
+    ("GET", "/stream/x/channel/0/reload"),
+    ("GET", "/stream/x/channel/0/info"),
+    ("GET", "/stream/x/channel/0/codec"),
+    ("POST", "/stream/x/channel/0/webrtc"),
+    // The older RTSPtoWebRTC server's routes, RTSPtoWeb's batch routes and its HLS addresses (HASSHM2).
+    ("POST", "/stream"),
+    ("POST", "/stream/receiver/x"),
+    ("GET", "/stream/codec/x"),
+    ("POST", "/streams/multi/control/add"),
+    ("POST", "/streams/multi/control/delete"),
+    ("GET", "/stream/x/channel/0/hls/live/index.m3u8"),
+    ("GET", "/stream/x/channel/0/hlsll/live/index.m3u8"),
+    ("GET", "/api/hooks"),
+    ("GET", "/api/hooks/deliveries"),
+    ("GET", "/api/hooks/catalog"),
+    ("POST", "/api/hooks/test?endpoint=x"),
+    ("POST", "/api/hooks/flush"),
+    ("GET", "/api/ffmpeg"),
+    ("GET", "/api/ffmpeg/devices"),
+    ("GET", "/api/ffmpeg/hardware"),
+    ("GET", "/api/ffmpeg/files"),
     ("GET", "/no/such/route"),
 ];
 

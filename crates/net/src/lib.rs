@@ -26,6 +26,7 @@ mod udp;
 mod udp_bind;
 mod udp_error;
 mod udp_stats;
+pub mod ws;
 
 pub use connect::connect;
 pub use listeners::{DEFAULT_MAX_LISTENERS, ListenerRegistry, ListenerSlot, MAX_LISTENERS};
@@ -35,7 +36,7 @@ pub use multicast::{
 pub use server_tls::{
     Accept, MAX_CHAIN, MAX_PEM_BYTES, ServerStream, ServerTls, ServerTlsError, TlsAcceptor, pem_text,
 };
-pub use tls::{Tls, TlsStream};
+pub use tls::{MAX_PEM_ROOTS, Tls, TlsStream, pem_roots};
 pub use trusted::{
     Cidr, Forwarding, MAX_HOPS, MAX_TRUSTED_PROXIES, TrustedError, TrustedProxies, client_address, hop_address,
 };

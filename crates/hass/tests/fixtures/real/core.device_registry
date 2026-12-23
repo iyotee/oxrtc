@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "minor_version": 4,
+  "key": "core.device_registry",
+  "data": {
+    "devices": [
+      {"area_id":null,"config_entry_id":"01M8PNN9V21KS572MJV66J9NWY","config_subentry_id":null,"configuration_url":"homeassistant://config/backup","connections":[],"created_at":"2026-11-30T16:47:25.555480+00:00","disabled_by":null,"entry_type":"service","hw_version":null,"id":"bad1faefc0ccf292e8b271aeace63f30","identifiers":[["backup","backup_manager"]],"labels":[],"composite_device_id":null,"composite_primary_config_entry":null,"split_at":null,"manufacturer":"Home Assistant","model":"Home Assistant Backup","model_id":null,"modified_at":"2026-11-30T16:47:25.555552+00:00","name_by_user":null,"name":"Backup","has_composite_identifiers":false,"primary_config_entry":"01M8PNN9V21KS572MJV66J9NWY","serial_number":null,"sw_version":"2026.11.3","via_device_id":null},
+      {"area_id":null,"config_entry_id":"01M8PNNFDX9CNC9SXW2BSM4GH2","config_subentry_id":null,"configuration_url":null,"connections":[],"created_at":"2026-11-30T16:47:31.548229+00:00","disabled_by":null,"entry_type":"service","hw_version":null,"id":"88fc5992149537a3d39dcfe1d597cf7b","identifiers":[["google_translate","01M8PNNFDX9CNC9SXW2BSM4GH2"]],"labels":[],"composite_device_id":null,"composite_primary_config_entry":null,"split_at":null,"manufacturer":"Google","model":"Google Translate TTS","model_id":null,"modified_at":"2026-11-30T16:47:31.548344+00:00","name_by_user":null,"name":"Google Translate en com","has_composite_identifiers":false,"primary_config_entry":"01M8PNNFDX9CNC9SXW2BSM4GH2","serial_number":null,"sw_version":null,"via_device_id":null},
+      {"area_id":null,"config_entry_id":"01M8PNNMQW04A5FSCAR72EAMP6","config_subentry_id":null,"configuration_url":null,"connections":[],"created_at":"2026-11-30T16:47:36.702860+00:00","disabled_by":null,"entry_type":null,"hw_version":null,"id":"5732e574df9d3e8280ac9326317b821b","identifiers":[["generic","01M8PNNMQW04A5FSCAR72EAMP6"]],"labels":[],"composite_device_id":null,"composite_primary_config_entry":null,"split_at":null,"manufacturer":"Generic","model":null,"model_id":null,"modified_at":"2026-11-30T16:47:36.702951+00:00","name_by_user":null,"name":"127_0_0_1","has_composite_identifiers":false,"primary_config_entry":"01M8PNNMQW04A5FSCAR72EAMP6","serial_number":null,"sw_version":null,"via_device_id":null}
+    ],
+    "child_devices": [],
+    "deleted_devices": []
+  }
+}

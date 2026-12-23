@@ -228,3 +228,45 @@ fn check(writer: &Writer, tracks: &[TrackInfo], fragments: &[Fragment], expected
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;
+
+/// An init segment patched as `stream.mp4?rotate=&scale=` patches it (D69):
+/// the bytes are walked as a box tree and nothing panics, whatever they are.
+/// A patch that says it set nothing leaves the bytes as they were; the turn
+/// never changes the length; the pixel aspect grows it by whole `pasp` boxes
+/// (16 bytes), at most one for each video track the walk reads; and a second
+/// patch with the same values is the first.
+pub fn init_patch(data: &[u8]) -> Result<(), String> {
+    let Some((&[turn, x, y], init)) = data.split_first_chunk::<3>() else { return Ok(()) };
+    let degrees: i64 = match turn % 6 {
+        0 => 0,
+        1 => 90,
+        2 => 180,
+        3 => 270,
+        4 => -90,
+        _ => 45,
+    };
+    let mut turned = init.to_vec();
+    let set = crate::rotate(&mut turned, degrees);
+    if turned.len() != init.len() {
+        return Err(format!("a turn of {degrees} changed the length from {} to {}", init.len(), turned.len()));
+    }
+    if !set && turned != init {
+        return Err(format!("a turn of {degrees} said it set nothing and changed the bytes"));
+    }
+    let (x, y) = (u32::from(x) % 17, u32::from(y) % 17);
+    let mut stretched = init.to_vec();
+    let set = crate::pixel_aspect(&mut stretched, x, y);
+    let grown = stretched.len() - init.len();
+    if grown % 16 != 0 || grown > 16 * 256 {
+        return Err(format!("the pixel aspect {x}:{y} grew the segment by {grown} bytes"));
+    }
+    if !set && stretched != init {
+        return Err(format!("the pixel aspect {x}:{y} said it set nothing and changed the bytes"));
+    }
+    let mut again = stretched.clone();
+    let _ = crate::pixel_aspect(&mut again, x, y);
+    if again != stretched {
+        return Err(format!("the pixel aspect {x}:{y} set twice is not set once"));
+    }
+    Ok(())
+}

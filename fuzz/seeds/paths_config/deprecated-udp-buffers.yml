@@ -1,0 +1,5 @@
+paths:
+  a:
+    rtspUDPReadBufferSize: 1000
+    mpegtsUDPReadBufferSize: 1000
+    rtpUDPReadBufferSize: 1000

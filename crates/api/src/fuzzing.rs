@@ -12,13 +12,45 @@ use crate::ws::mse;
 mod control_harness;
 pub use control_harness::control_query;
 
+#[path = "fuzzing_v3.rs"]
+mod v3_harness;
+pub use v3_harness::v3_path;
+
+#[path = "fuzzing_profile.rs"]
+mod profile_harness;
+pub use profile_harness::pprof_query;
+
 #[path = "fuzzing_login.rs"]
 mod login_harness;
 pub use login_harness::login_request;
 
+#[path = "fuzzing_rtsptoweb.rs"]
+mod rtsptoweb_harness;
+pub use rtsptoweb_harness::rtsptoweb_request;
+
 #[path = "fuzzing_origins.rs"]
 mod origins_harness;
 pub use origins_harness::origins;
+
+#[path = "fuzzing_paths.rs"]
+mod paths_harness;
+pub use paths_harness::paths_config;
+
+#[path = "fuzzing_paths_query.rs"]
+mod paths_query_harness;
+pub use paths_query_harness::paths_query;
+
+#[path = "fuzzing_reload.rs"]
+mod reload_harness;
+pub use reload_harness::reload_plan;
+
+#[path = "fuzzing_expand.rs"]
+mod expand_harness;
+pub use expand_harness::config_expand;
+
+#[path = "fuzzing_print.rs"]
+mod print_harness;
+pub use print_harness::config_print;
 
 /// Any text frame through the parser of `/api/ws`'s messages: an offer
 /// carries the value it was sent with, a candidate is a non-empty line with
@@ -30,7 +62,11 @@ pub fn ws_message(data: &[u8]) -> Result<(), String> {
     let Ok(incoming) = message::parse(text) else { return Ok(()) };
     let sent: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("parsed but not JSON: {e}"))?;
     match incoming {
-        Incoming::Offer { sdp, dialect } => {
+        Incoming::Offer { sdp, dialect, ice_servers } => {
+            let carried = sent.get("value").and_then(|v| v.get("ice_servers")).is_some_and(|s| !s.is_null());
+            if ice_servers && (dialect == Dialect::Sdp || !carried) {
+                return Err("ice_servers reported where the message carried none".into());
+            }
             let given = match dialect {
                 Dialect::Sdp => sent.get("value").and_then(serde_json::Value::as_str),
                 Dialect::Object => sent.get("value").and_then(|v| v.get("sdp")).and_then(serde_json::Value::as_str),
@@ -155,6 +191,8 @@ fn mse_wish(codecs: &str) -> Result<(), String> {
         let families: &[&str] = match kind {
             MediaKind::Video => &["avc1", "avc3", "hvc1", "hev1"],
             MediaKind::Audio => &["mp4a.40", "opus", "flac"],
+            // A codec list names no data track.
+            MediaKind::Data => &[],
         };
         let lower = codecs.to_ascii_lowercase();
         if named && !families.iter().any(|f| lower.contains(f)) {
@@ -216,8 +254,13 @@ fn raw_query(query: &str) -> Result<(), String> {
 pub fn mp4_query(data: &[u8]) -> Result<(), String> {
     let Ok(query) = std::str::from_utf8(data) else { return Ok(()) };
     raw_query(query)?;
-    if let Ok(wish) = crate::mp4::stream_wish(query) {
-        let writable = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    // `stream.mp4`'s wish and `stream.ts`'s, each narrowed to what its writer takes.
+    let mp4_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    let ts_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus];
+    for (wish, writable) in
+        [(crate::mp4::stream_wish(query), mp4_codecs.as_slice()), (crate::ts::stream_wish(query), ts_codecs.as_slice())]
+    {
+        let Ok(wish) = wish else { continue };
         for kind in [MediaKind::Video, MediaKind::Audio] {
             match wish.want.get(kind) {
                 MediaWant::Any => return Err(format!("{query:?} asks for any {kind:?}")),
@@ -341,6 +384,9 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
         let mut tree = change.clone();
         crate::config_file::merge(&mut tree, change);
     }
+    if let Ok((config, _)) = &parsed {
+        slates_hold_their_bounds(&config.always_available)?;
+    }
     for (name, sources) in PATCHED {
         let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();
         for set in [Some(sources.as_slice()), None] {
@@ -358,6 +404,23 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
                 _ => {}
             }
         }
+    }
+    Ok(())
+}
+
+/// F24P1: whatever `always_available:` parsed to makes, for every stream it
+/// lists, a slate that passes the contract's own bounds (`GapConfig::check`).
+/// A section that names a file or an image is not loaded here: a fuzz target
+/// reads nothing from the disk.
+fn slates_hold_their_bounds(section: &crate::config::AlwaysSection) -> Result<(), String> {
+    if !section.read_paths().is_empty() {
+        return Ok(());
+    }
+    let loaded = section.load().map_err(|e| format!("a section with no file did not load: {e}"))?;
+    for entry in &section.entries {
+        let crate::config::Selector::Name(name) = &entry.selector else { continue };
+        let Some(config) = loaded.gap_config(name) else { return Err(format!("{name} is listed and has no slate")) };
+        config.check().map_err(|e| format!("{name}: a parsed section broke the contract's bounds: {e}"))?;
     }
     Ok(())
 }
@@ -414,3 +477,7 @@ pub fn web_headers(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[path = "fuzzing_streamcfg.rs"]
+mod streamcfg_harness;
+pub use streamcfg_harness::stream_config;

@@ -1,0 +1,472 @@
+cam	accepted	
+^cam$	accepted	
+^cam1$	accepted	
+cam1	accepted	
+^cam(\d+)$	accepted	
+^cam\d+$	accepted	
+^cam([0-9]+)$	accepted	
+^live/(.+)$	accepted	
+^live/([^/]+)/(.+)$	accepted	
+^(.+)$	accepted	
+^.*$	accepted	
+^.+$	accepted	
+.*	accepted	
+.	accepted	
+^$	accepted	
+	accepted	
+^	accepted	
+$	accepted	
+^a|b$	accepted	
+(a)|(b)	accepted	
+^(cam|door)/(\d+)$	accepted	
+^cam(?:\d+)$	accepted	
+^(?:a|b)+$	accepted	
+^cam-(\w+)$	accepted	
+^[a-z]+/[0-9]+$	accepted	
+^[^/]+$	accepted	
+^[a-zA-Z0-9_.-]+$	accepted	
+^cam\.(\d+)$	accepted	
+\.m3u8$	accepted	
+^a/b/c$	accepted	
+^/a$	accepted	
+^a/$	accepted	
+^\d$	accepted	
+^\D$	accepted	
+^\w$	accepted	
+^\W$	accepted	
+^\s$	accepted	
+^\S$	accepted	
+^\b$	accepted	
+^\B$	accepted	
+^\A$	accepted	
+^\z$	accepted	
+^\n$	accepted	
+^\t$	accepted	
+^\r$	accepted	
+^\f$	accepted	
+^\v$	accepted	
+^\a$	accepted	
+^\x41$	accepted	
+^\x{41}$	accepted	
+^\x{10FFFF}$	accepted	
+^\x{110000}$	refused	ERR: invalid regular expression: ^\x{110000}$
+^\101$	accepted	
+^\0$	accepted	
+^\1$	refused	ERR: invalid regular expression: ^\1$
+^\Q.\E$	accepted	
+^\Qa+b\E$	accepted	
+^\Q$	accepted	
+^\E$	refused	ERR: invalid regular expression: ^\E$
+^\.$	accepted	
+^\*$	accepted	
+^\-$	accepted	
+^\/$	accepted	
+^\_$	accepted	
+^\C$	refused	ERR: invalid regular expression: ^\C$
+^\Z$	refused	ERR: invalid regular expression: ^\Z$
+^\G$	refused	ERR: invalid regular expression: ^\G$
+^\h$	refused	ERR: invalid regular expression: ^\h$
+^\H$	refused	ERR: invalid regular expression: ^\H$
+^\R$	refused	ERR: invalid regular expression: ^\R$
+^\X$	refused	ERR: invalid regular expression: ^\X$
+^\K$	refused	ERR: invalid regular expression: ^\K$
+^\<$	accepted	
+^\>$	accepted	
+^\e$	refused	ERR: invalid regular expression: ^\e$
+^\c$	refused	ERR: invalid regular expression: ^\c$
+^\u0041$	refused	ERR: invalid regular expression: ^\u0041$
+^\U00000041$	refused	ERR: invalid regular expression: ^\U00000041$
+^\N$	refused	ERR: invalid regular expression: ^\N$
+^\o{101}$	refused	ERR: invalid regular expression: ^\o{101}$
+^\y$	refused	ERR: invalid regular expression: ^\y$
+^\i$	refused	ERR: invalid regular expression: ^\i$
+^\j$	refused	ERR: invalid regular expression: ^\j$
+^\k$	refused	ERR: invalid regular expression: ^\k$
+^\l$	refused	ERR: invalid regular expression: ^\l$
+^\m$	refused	ERR: invalid regular expression: ^\m$
+^\q$	refused	ERR: invalid regular expression: ^\q$
+^\g$	refused	ERR: invalid regular expression: ^\g$
+^\p$	refused	ERR: invalid regular expression: ^\p$
+^\P$	refused	ERR: invalid regular expression: ^\P$
+^\8$	refused	ERR: invalid regular expression: ^\8$
+^\9$	refused	ERR: invalid regular expression: ^\9$
+^\ $	accepted	
+^[abc]$	accepted	
+^[^abc]$	accepted	
+^[a-z]$	accepted	
+^[a-z0-9]$	accepted	
+^[]a]$	accepted	
+^[^]a]$	accepted	
+^[a-]$	accepted	
+^[-a]$	accepted	
+^[a\-z]$	accepted	
+^[\d]$	accepted	
+^[\D]$	accepted	
+^[\w-]$	accepted	
+^[\s]$	accepted	
+^[[:alpha:]]$	accepted	
+^[[:^alpha:]]$	accepted	
+^[[:digit:]]$	accepted	
+^[[:alnum:]]$	accepted	
+^[[:word:]]$	accepted	
+^[[:space:]]$	accepted	
+^[[:upper:]]$	accepted	
+^[[:lower:]]$	accepted	
+^[[:punct:]]$	accepted	
+^[[:xdigit:]]$	accepted	
+^[[:ascii:]]$	accepted	
+^[[:blank:]]$	accepted	
+^[[:cntrl:]]$	accepted	
+^[[:graph:]]$	accepted	
+^[[:print:]]$	accepted	
+^[[:foo:]]$	refused	ERR: invalid regular expression: ^[[:foo:]]$
+^[[:alpha:]$	refused	ERR: invalid regular expression: ^[[:alpha:]$
+^[a$	refused	ERR: invalid regular expression: ^[a$
+^a]$	accepted	
+^[]$	refused	ERR: invalid regular expression: ^[]$
+^[^]$	refused	ERR: invalid regular expression: ^[^]$
+^[z-a]$	refused	ERR: invalid regular expression: ^[z-a]$
+^[a-a]$	accepted	
+^[\x41-\x5a]$	accepted	
+^[\pL]$	accepted	
+^[\p{Greek}]$	accepted	
+^[^\pL]$	accepted	
+^[a&&b]$	accepted	
+^[a--b]$	refused	ERR: invalid regular expression: ^[a--b]$
+^[a~~b]$	accepted	
+^[a||b]$	accepted	
+^[[a]]$	accepted	
+^[a[b]]$	accepted	
+^[\Q-\E]$	refused	ERR: invalid regular expression: ^[\Q-\E]$
+^[\b]$	refused	ERR: invalid regular expression: ^[\b]$
+^[\B]$	refused	ERR: invalid regular expression: ^[\B]$
+^[\A]$	refused	ERR: invalid regular expression: ^[\A]$
+^[\z]$	refused	ERR: invalid regular expression: ^[\z]$
+^[.]$	accepted	
+^[*]$	accepted	
+^[$^]$	accepted	
+^[\]]$	accepted	
+^[\[]$	accepted	
+^[a-\d]$	refused	ERR: invalid regular expression: ^[a-\d]$
+^[\d-z]$	accepted	
+^[--a]$	accepted	
+^\pL$	accepted	
+^\PL$	accepted	
+^\p{L}$	accepted	
+^\p{Lu}$	accepted	
+^\p{Ll}$	accepted	
+^\p{N}$	accepted	
+^\p{Nd}$	accepted	
+^\p{P}$	accepted	
+^\p{S}$	accepted	
+^\p{Z}$	accepted	
+^\p{Greek}$	accepted	
+^\p{Latin}$	accepted	
+^\p{Cyrillic}$	accepted	
+^\p{Han}$	accepted	
+^\p{Hiragana}$	accepted	
+^\p{Arabic}$	accepted	
+^\p{^Greek}$	accepted	
+^\P{Greek}$	accepted	
+^\p{Foo}$	refused	ERR: invalid regular expression: ^\p{Foo}$
+^\p{}$	refused	ERR: invalid regular expression: ^\p{}$
+^\p{L$	refused	ERR: invalid regular expression: ^\p{L$
+^\pX$	refused	ERR: invalid regular expression: ^\pX$
+^\p{Any}$	accepted	
+^\p{IsGreek}$	refused	ERR: invalid regular expression: ^\p{IsGreek}$
+^\p{Script=Greek}$	refused	ERR: invalid regular expression: ^\p{Script=Greek}$
+^\p{sc=Greek}$	refused	ERR: invalid regular expression: ^\p{sc=Greek}$
+^\p{Letter}$	accepted	
+^\p{Lowercase_Letter}$	accepted	
+^\p{greek}$	accepted	
+^\p{ASCII}$	accepted	
+^\p{Alphabetic}$	refused	ERR: invalid regular expression: ^\p{Alphabetic}$
+^\p{White_Space}$	refused	ERR: invalid regular expression: ^\p{White_Space}$
+^\p{Emoji}$	refused	ERR: invalid regular expression: ^\p{Emoji}$
+^\p{Cc}$	accepted	
+^\p{C}$	accepted	
+^\p{M}$	accepted	
+^\p{Zs}$	accepted	
+^\p{Sc}$	accepted	
+^\p{Nl}$	accepted	
+^\p{No}$	accepted	
+^\p{Pd}$	accepted	
+^\p{Han}+$	accepted	
+^\p{Common}$	accepted	
+^\p{Inherited}$	accepted	
+(?i)cam	accepted	
+(?i:cam)	accepted	
+(?s).	accepted	
+(?m)^a$	accepted	
+(?U)a+	accepted	
+(?-i)a	accepted	
+(?i-s)a	accepted	
+(?is)a	accepted	
+(?ims)a	accepted	
+(?x)a b	refused	ERR: invalid regular expression: (?x)a b
+(?u)a	refused	ERR: invalid regular expression: (?u)a
+(?imsU)a	accepted	
+(?i	refused	ERR: invalid regular expression: (?i
+(?)	accepted	
+(?:)	accepted	
+(?:a)	accepted	
+(?P<n>a)	accepted	
+(?P<n>a)(?P<n>b)	accepted	
+(?P<n>	refused	ERR: invalid regular expression: (?P<n>
+(?P<>a)	refused	ERR: invalid regular expression: (?P<>a)
+(?P<1a>a)	accepted	
+(?P<a1>a)	accepted	
+(?P<a-b>a)	refused	ERR: invalid regular expression: (?P<a-b>a)
+(?P<a b>a)	refused	ERR: invalid regular expression: (?P<a b>a)
+(?P=n)	refused	ERR: invalid regular expression: (?P=n)
+(?P>n)	refused	ERR: invalid regular expression: (?P>n)
+(?<n>a)	accepted	
+(?<n>a)\k<n>	refused	ERR: invalid regular expression: (?<n>a)\k<n>
+(?'n'a)	refused	ERR: invalid regular expression: (?'n'a)
+(?=a)	refused	ERR: invalid regular expression: (?=a)
+(?!a)	refused	ERR: invalid regular expression: (?!a)
+(?<=a)	refused	ERR: invalid regular expression: (?<=a)
+(?<!a)	refused	ERR: invalid regular expression: (?<!a)
+(?>a)	refused	ERR: invalid regular expression: (?>a)
+(?|a|b)	refused	ERR: invalid regular expression: (?|a|b)
+(?#comment)a	refused	ERR: invalid regular expression: (?#comment)a
+(?R)	refused	ERR: invalid regular expression: (?R)
+(?1)	refused	ERR: invalid regular expression: (?1)
+(?&n)	refused	ERR: invalid regular expression: (?&n)
+(?(1)a|b)	refused	ERR: invalid regular expression: (?(1)a|b)
+(?^)	refused	ERR: invalid regular expression: (?^)
+(?i)(?-i)	accepted	
+(?ii)a	accepted	
+(?--i)a	refused	ERR: invalid regular expression: (?--i)a
+(?-)a	refused	ERR: invalid regular expression: (?-)a
+(?i-)a	refused	ERR: invalid regular expression: (?i-)a
+(?i:a	refused	ERR: invalid regular expression: (?i:a
+()	accepted	
+(	refused	ERR: invalid regular expression: (
+)	refused	ERR: invalid regular expression: )
+(()	refused	ERR: invalid regular expression: (()
+())	refused	ERR: invalid regular expression: ())
+(a	refused	ERR: invalid regular expression: (a
+a)	refused	ERR: invalid regular expression: a)
+((a))	accepted	
+(((a)))	accepted	
+(a)(b)(c)(d)	accepted	
+(?P<a>x)(?P<b>y)	accepted	
+(?P<_a>x)	accepted	
+(?P<A>x)	accepted	
+(?P<é>x)	refused	ERR: invalid regular expression: (?P<Ã©>x)
+(?P<a.b>x)	refused	ERR: invalid regular expression: (?P<a.b>x)
+a*	accepted	
+a+	accepted	
+a?	accepted	
+a*?	accepted	
+a+?	accepted	
+a??	accepted	
+a**	refused	ERR: invalid regular expression: a**
+a++	refused	ERR: invalid regular expression: a++
+a+*	refused	ERR: invalid regular expression: a+*
+a?*	refused	ERR: invalid regular expression: a?*
+a*+	refused	ERR: invalid regular expression: a*+
+a???	refused	ERR: invalid regular expression: a???
+*a	refused	ERR: invalid regular expression: *a
++a	refused	ERR: invalid regular expression: +a
+?a	refused	ERR: invalid regular expression: ?a
+a|*	refused	ERR: invalid regular expression: a|*
+(*)	refused	ERR: invalid regular expression: (*)
+^*	accepted	
+$*	accepted	
+^+	accepted	
+\b+	accepted	
+\b*	accepted	
+a{0}	accepted	
+a{1}	accepted	
+a{2}	accepted	
+a{2,}	accepted	
+a{2,5}	accepted	
+a{,5}	accepted	
+a{2,1}	refused	ERR: invalid regular expression: a{2,1}
+a{0,0}	accepted	
+a{1000}	accepted	
+a{1001}	refused	ERR: invalid regular expression: a{1001}
+a{1000,}	accepted	
+a{1001,}	refused	ERR: invalid regular expression: a{1001,}
+a{0,1000}	accepted	
+a{0,1001}	refused	ERR: invalid regular expression: a{0,1001}
+a{1,1000}	accepted	
+a{999,1000}	accepted	
+a{1000,1001}	refused	ERR: invalid regular expression: a{1000,1001}
+a{100000}	refused	ERR: invalid regular expression: a{100000}
+a{99999999999}	refused	ERR: invalid regular expression: a{99999999999}
+a{1,2,3}	accepted	
+a{	accepted	
+a{1	accepted	
+a{1,	accepted	
+a{1,2	accepted	
+a{}	accepted	
+a{ 1 }	accepted	
+a{1 }	accepted	
+{1}	refused	ERR: invalid regular expression: {1}
+{	accepted	
+a}	accepted	
+a{x}	accepted	
+a{1}{2}	refused	ERR: invalid regular expression: a{1}{2}
+a{1}*	refused	ERR: invalid regular expression: a{1}*
+a{1}?	accepted	
+a{1}+	refused	ERR: invalid regular expression: a{1}+
+(a{3}){3}	accepted	
+(a{30}){30}	accepted	
+(a{100}){100}	refused	ERR: invalid regular expression: (a{100}){100}
+(a{1000}){1000}	refused	ERR: invalid regular expression: (a{1000}){1000}
+(a{2}){501}	refused	ERR: invalid regular expression: (a{2}){501}
+(a{1000}){2}	refused	ERR: invalid regular expression: (a{1000}){2}
+((a{10}){10}){10}	accepted	
+((a{10}){10}){11}	refused	ERR: invalid regular expression: ((a{10}){10}){11}
+(a{500}){2}	accepted	
+(a{501}){2}	refused	ERR: invalid regular expression: (a{501}){2}
+(a{1000}){1000}b	refused	ERR: invalid regular expression: (a{1000}){1000}b
+(?:a{1000}){1000}	refused	ERR: invalid regular expression: (?:a{1000}){1000}
+a{1000}{1000}	refused	ERR: invalid regular expression: a{1000}{1000}
+(((a{10}){10}){10}){10}	refused	ERR: invalid regular expression: (((a{10}){10}){10}){10}
+(?:a{4}){250}	accepted	
+(?:a{4}){251}	refused	ERR: invalid regular expression: (?:a{4}){251}
+[a-z]{1000}	accepted	
+[a-z]{1001}	refused	ERR: invalid regular expression: [a-z]{1001}
+\d{1000}	accepted	
+\d{1001}	refused	ERR: invalid regular expression: \d{1001}
+(\d{100}){10}	accepted	
+(\d{100}){11}	refused	ERR: invalid regular expression: (\d{100}){11}
+.{1000}	accepted	
+.{1001}	refused	ERR: invalid regular expression: .{1001}
+(a*){1000}	accepted	
+(a*)*	accepted	
+(a+)+$	accepted	
+(a|aa)+$	accepted	
+(a*)+	accepted	
+(a?){100}a{100}	accepted	
+(?:a?){1000}	accepted	
+(?:a?){1001}	refused	ERR: invalid regular expression: (?:a?){1001}
+^(a?){25}(a){25}$	accepted	
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	accepted	
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	accepted	
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	accepted	
+^aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$	accepted	
+^aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$	accepted	
+(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)	accepted	
+(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)	accepted	
+(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)	accepted	
+(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)	accepted	
+(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)(?:a)	accepted	
+((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))	accepted	
+((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))((a))	accepted	
+((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))	accepted	
+[[[[[	refused	ERR: invalid regular expression: [[[[[
+(?:a|b|c|d|e|f|g|h|i|j){2}	accepted	
+(((((((((((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))))))))))	accepted	
+\pL{10}{10}	refused	ERR: invalid regular expression: \pL{10}{10}
+\pL{100}	accepted	
+\pL{500}	accepted	
+\pL{1000}	accepted	
+[\pL\pN]{500}	accepted	
+(?i)\pL{100}	accepted	
+(?i)[a-z]{500}	accepted	
+\w{1000}	accepted	
+\w{500}\w{500}	accepted	
+.{500}.{500}	accepted	
+(.{100}){10}	accepted	
+a|b|c	accepted	
+a||b	accepted	
+|a	accepted	
+a|	accepted	
+|	accepted	
+||	accepted	
+(|)	accepted	
+(a|)	accepted	
+(|a)	accepted	
+^|$	accepted	
+^^	accepted	
+$$	accepted	
+^$^$	accepted	
+a^b	accepted	
+a$b	accepted	
+\A\z	accepted	
+\Aa	accepted	
+a\z	accepted	
+(?m)^$	accepted	
+(?s)^.$	accepted	
+a.b	accepted	
+a\.b	accepted	
+.*?	accepted	
+.+?	accepted	
+.??	accepted	
+(.)*	accepted	
+(.*)*	accepted	
+(.*)+	accepted	
+(a|b)*c	accepted	
+(?i)ÀÉ	accepted	
+é	accepted	
+ü	accepted	
+日本	accepted	
+^日本(\d+)$	accepted	
+\x{65E5}	accepted	
+[日本]	accepted	
+[à-ÿ]	accepted	
+(?i)straße	accepted	
+(?i)K	accepted	
+(?i)ſ	accepted	
+(?i)\x{212A}	accepted	
+\	refused	ERR: invalid regular expression: \
+a\	refused	ERR: invalid regular expression: a\
+\\	accepted	
+\\\	refused	ERR: invalid regular expression: \\\
+\/	accepted	
+\ \	refused	ERR: invalid regular expression: \ \
+\#	accepted	
+\!	accepted	
+\@	accepted	
+\%25	accepted	
+\&	accepted	
+\=	accepted	
+\:	accepted	
+\;	accepted	
+\,	accepted	
+\"	accepted	
+\'	accepted	
+\`	accepted	
+\~	accepted	
+\^	accepted	
+\$	accepted	
+\|	accepted	
+\(	accepted	
+\)	accepted	
+\[	accepted	
+\]	accepted	
+\{	accepted	
+\}	accepted	
+\+	accepted	
+\?	accepted	
+\\d	accepted	
+~	accepted	
+^~cam	accepted	
+cam~	accepted	
+all	accepted	
+all_others	accepted	
+^cam(\d{1,3})$	accepted	
+^cam-(\d+)-(\d+)$	accepted	
+^rtsp/([^/]+)/(.*)$	accepted	
+^(?P<site>[a-z]+)/(?P<cam>\d+)$	accepted	
+^(?i)CAM(\d+)$	accepted	
+(?i)^cam(\d+)$	accepted	
+^(front|back)(door)?$	accepted	
+^[a-z0-9]+(?:/[a-z0-9]+)*$	accepted	
+^(?:[^/]+/)*([^/]+)$	accepted	
+^live/(?:hd|sd)/(.+)$	accepted	
+^\w+/\w+$	accepted	
+^cam[0-9]{2}$	accepted	
+^cam[0-9]{2,}$	accepted	
+^c(a)(m)(\d)$	accepted	

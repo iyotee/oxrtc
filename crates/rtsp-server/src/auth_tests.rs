@@ -107,6 +107,8 @@ mod gate {
             config: RtspServerConfig::default(),
             auth,
             bad_credentials: Refusals::new(),
+            udp: None,
+            ingest: None,
         }
     }
 
@@ -118,7 +120,7 @@ mod gate {
     }
 
     fn verdict(shared: &Shared, peer: &str, path: &str) -> &'static str {
-        match Gate::default().check(shared, peer.parse::<SocketAddr>().unwrap(), &describe(path)) {
+        match Gate::default().check(shared, peer.parse::<SocketAddr>().unwrap(), &describe(path), false) {
             Verdict::Allowed => "allowed",
             Verdict::Challenge(_) => "challenge",
             Verdict::Refused(_) => "refused",

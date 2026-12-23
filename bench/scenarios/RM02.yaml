@@ -1,0 +1,17 @@
+id: RM02
+title: One RTMP publisher, an RTSP reader - H.264 1080p25, no sound
+measures: [first-frame, delivery, cpu, rss]
+status: ready
+notes: >
+  The same publication as RM01 read by a plain RTSP reader of the contender's RTSP output (`rtsp:` group:
+  ffprobe counting packets) instead of a browser: delivery (packets a second, none lost) and the server tree's CPU and
+  RSS with no browser on the machine. The harness's own read of the
+  publication at the output (live and first keyframe) gives the first-frame rows, as in RM01.
+duration_s: 60
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: none}
+ingest:
+  - {protocol: rtmp, cameras: all, per_camera: 1, audio: none}
+rtsp:
+  - {cameras: all, per_camera: 1}
