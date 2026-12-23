@@ -11015,6 +11015,68 @@ route's own table cadence (`ts.rs` `Tables`) when it lands; the route's tests st
 
 Measured with the harness of `apps/oxrtc/tests/stream_ts.rs` (a go2rtc camera, H.264 and AAC): `ffmpeg -v warning -xerror` reads 5 s of oxrtc's output with no
 message where go2rtc's gives the PPS messages; the longest gap between two copies of the tables is 120 ms of the program clock over 4 s; a cut of the body
+that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. Not done here: ffplay, VLC and mpegts.js in
+Edge, an H.265 camera derived to H.264 end to end on the real path (the filter is the one of `stream.mp4`), a restarted source, and bench TS05 (TSOUT6).
+
+## D189 - Stream configuration through JSON: an ETag on every object, `If-Match` on every write, a history of 32 changes and a rollback, one validated turn for all of them (F21G3, 2026-12-22)
+
+`/api/v1/config/streams` (list, read, `PUT`, `PATCH`, `DELETE`), `/api/v1/config/history`, `POST /api/v1/config/rollback` and
+`POST /api/v1/config/validate` (`crates/api/src/config_v1/`; the routes are in API.md). What the two references do, **measured on go2rtc 1.9.15 and
+MediaMTX 1.21.3 on 2026-12-22** (each with only its API listening, on a port probed free), and what this does.
+
+| | go2rtc 1.9.15 `PUT/DELETE /api/streams` | MediaMTX 1.21.3 `/v3/config/paths/*` | oxrtc `/api/v1/config/streams/{name}` |
+|---|---|---|---|
+| Validator on a read | none | none (`ETag` absent from the answer) | `ETag`, a hash keyed per server start; `If-None-Match` answers `304` |
+| `If-Match: "bogus"` on a write | ignored: `200`, the change applied | ignored: `PATCH` answered `200` and `sourceOnDemand` became `true` | `412` with the current tag; nothing changed |
+| `If-None-Match: *` (create only) | ignored: `200`, the stream replaced | ignored: `replace` answered `200` | `412` when the stream exists |
+| Two writers | last wins, silently | last wins, silently | exactly one `200`, one `412` (`two_writers_with_the_same_tag_one_wins_one_gets_412`) |
+| Create twice | `200` both times (replaces) | `add` the second time: `400 {"error":"path already exists"}` | `PUT` replaces (`200`, `201` for a creation); `If-None-Match: *` makes it create-only |
+| Remove what is not there | `200` | `404 {"error":"path not found"}` | `404` |
+| An unknown key | not applicable (query) | `400 json: unknown field "nonsense"` | `400 unknown key "..."`, never a value |
+| Changing the sources of a stream with readers | its consumers go on (go2rtc keeps them) | the path is **closed and recreated** (`pathManager.doReloadConf`, `pathConfCanBeUpdated`: a changed source is not hot-reloadable), its readers dropped | `Hub::upsert` keeps the stream and its readers; a source in both lists keeps running |
+| History, rollback, dry run, a check before writing | none | none | the last 32 changes, `POST /rollback?to=n`, `?dry_run=true`, `POST /validate` |
+| Writes the file | `PUT`/`DELETE` write it when go2rtc runs from one | writes nothing (the file is read at start; `PATCH` changes memory) | only with `?persist=true` and `api.allow_config_write`; otherwise memory, and the answer says so |
+
+**The decisions.**
+
+1. **One turn for every change** (`write.rs` `Turn`): the lock, the preconditions, the validation of the whole, the application, the file, the history.
+   The validation is everything that can be known before touching the hub (`Hub::check`: the name, the count, each source's parse **and its driver**,
+   a loop through aliases; each option; the stream limit), so a refusal changes nothing; the application puts the sources first (the one step that can
+   still be refused) and the options after (they cannot); a file that refuses the write undoes the change in memory. MediaMTX validates the whole
+   configuration after the change is applied to its copy and then reloads; go2rtc applies and does not check.
+2. **The ETag is a keyed hash.** A plain hash of the object would be a hash of `rtsp://user:password@camera/`: anyone who can read a tag could try
+   passwords offline. A `RandomState` (SipHash with a key drawn at start) makes the tag a MAC: it changes the moment a password changes (a
+   lost update on the password alone is still caught), shows nothing of it, and is simply stale after a restart (a client reads again).
+3. **Sources are never shown with their credentials, and a source read can be written back.** The view is `SourceSpec::redacted()`, the form
+   `GET /api/streams` already lists; a source sent back exactly as it was read is given its stored credentials (`restore_redacted`, the rule of
+   `PUT /api/streams`' `kept_secrets`, now one function). MediaMTX does the same for its path secrets (`restoreRedactedPathValues`).
+4. **`PUT` is a replacement, `PATCH` an RFC 7386 merge** (a key left out is removed by `PUT`; `null` removes in `PATCH`; arrays replace whole), bounded
+   (a body at most 256 KiB, a patch at most 16 levels and 4,096 keys and items). MediaMTX's `replace` and `patch` are the same two operations over 92 keys.
+5. **Options are registered, not edited in.** A per-stream setting is one `StreamOption` in `options::OPTIONS` (name, validation, read, apply, persist);
+   `preload` is the first. The regex path, always-available, recording, forwarding and hook lanes add theirs there; the routes, the history, the
+   rollback and the file need no change (F24P1's per-stream `always_available` overrides register here). A key that is no option is `400`.
+6. **The history keeps the stored form in memory only.** A rollback must restore a password the change did not touch, so each entry keeps the whole
+   object as it ran; the listing shows it redacted, `who` is an address and a kind of credential (never the credential), and nothing is written to disk:
+   the file is the record that outlives a run, and `?persist=true` is what writes it. A restart empties the history (the same as the tags).
+7. **`to=n` means "as it was just before change n"**, which is what an operator reading the history wants ("that one was the mistake"). Later changes to
+   the same stream are superseded; a rollback is one more change (so a rollback can be undone), applied by one `upsert` (a source in both states is not
+   restarted; the bad source's rollback restarts that source once and the readers stay).
+8. **Permissions are the existing ones, not widened (D48).** The writes ask `api.allow_stream_changes` (`Action::StreamChange` in the one seam),
+   `?persist=true` also `api.allow_config_write` and a file; reading the history needs `api.allow_config_read` or `api.allow_stream_changes`; `validate`
+   asks the permission of what it checks (a stream object: change streams; a file's text: read the configuration). The authorization table has a row for each
+   route (`authz/table.rs`): the per-stream grant of F20 applies to the object by its path segment.
+9. **Preload never waits for a camera.** Setting `preload` goes through the registry's configured retry (the file's `preload:`), not `PUT /api/preload`'s wait
+   (up to 30 s, an error when the camera is down): a stream's configuration must be writable whether or not its camera answers.
+
+**Not done here, and why.** F21G1's whole-configuration view and patch (`classify.rs`, `ConfigApplier`) have not landed, so the history covers stream
+objects only; when G1 lands, its patch adds a `Target` beside the stream in `history::Change` and a rollback of it goes through the same `Turn`. The history
+is not shared between processes or kept across a restart. `validate` of a configuration answers the parser's first error only.
+
+**Measured on the binary** (`apps/oxrtc/tests/config_v1.rs`, go2rtc as the camera, real FFmpeg RTSP readers): two writers holding one tag are one `200` and one
+`412` carrying the winner's tag; a source changed to another of the same codecs and put back by the history leaves the stream's reader going; a change of
+codecs (H.264 to H.265) ends the stream's RTSP readers, whose SDP was fixed at `DESCRIBE`, exactly as `PUT /api/streams` does (kept in D189 so nobody takes it for a
+defect of the new routes: a WebRTC viewer renegotiates, an RTSP reader reconnects).
+
 that starts 20 001 bytes before a keyframe (no packet starts there) is probed as h264 and aac and decodes. An H.265 camera is written as it is, and as the stream's H.264 for `video=h264`: the reader that says nothing of what it decodes
 (`stream.mp4`, `stream.ts`) was given `codecs not matched` for that filter, because only a reader that lists its decoders reached the transcode made on demand
 (D57); `h265_fallback::subscribe` now reaches it for any reader whose own wish leaves the H.265 out and whose subscription found no picture (with the sound alone as
@@ -11228,6 +11290,8 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not done yet (next slices of WP3).** STUN through the session's own socket and the complete-offer wait, TURN relay with
 `ice=relay`, the 8-server bound, the proofs against MediaMTX's trickle and a STUN responder of the tests.
+
+
 ## D198 - The authorization contract lives in `oxrtc-core`, the engine in `oxrtc-auth`; a request is let through by the first user that fits it (F20A1, F20A3, 2026-12-23)
 
 **Decision.** Every listener asks one question, `Authorizer::authorize(&AuthRequest) -> Result<Grant, Denied>`, defined in `crates/core/src/auth.rs` (`Action` with ten names, `Protocol` with seven, `Credentials`, `Grant` with its `Scope`, `Denied` with the pause and the challenge it asks the protocol for, `AllowAll`, `IpNet` and `IpNets`). The engine that decides is `crates/auth` (`oxrtc-auth`): the protocol crates depend on the contract and never on argon2, bcrypt, regex or aws-lc-rs, the API and the binary depend on the engine. `crates/core/src/authz.rs`, the older synchronous question the ingest admission asks (one publish credential, one read credential), is not touched in this step: an adapter over this trait replaces it when the listeners are wired (F20A5, F20P1), so that no listener changes behaviour in the step that introduces the contract. The two never share a name at the crate root (`oxrtc_core::auth::Authorizer` against `oxrtc_core::Authorizer`).
@@ -11246,6 +11310,43 @@ name only the address and the one port allowed; four hostile candidates of an an
 - A regular expression is counted against 1024 for the whole configuration; the compile limit is the paths programme's (1 MiB, 1024 bytes of pattern), not the 256 KiB of the plan, because the dialect is the one compiled there and writing a second would be the duplicate this repository forbids; the pattern text is cut at 256 bytes.
 - Digest reaches a plain or `ha1:` user (RFC 2617 and RFC 7616 vectors pass); a hashed password cannot answer it and Digest is then not offered (MediaMTX refuses to start in that case).
 - A bearer `user:password` (what OBS can send) is read as that password; a legacy password (`api.password`, `rtsp.password`) is read as a `plain:` literal, so one that starts with `sha256:` stays a password.
+
+**Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
+
+## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
+
+**The question.** `GetStreamUri` and `GetSnapshotUri` return text the camera chose, and oxrtc connects to it with the user's credential. A
+compromised or mistaken camera can aim that connection at another host of the LAN, at a cloud metadata address or at the NVR's own ports, and can
+collect the credential there.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| ONVIF client | `onvif://` source, `pkg/onvif/client.go` `GetURI` | none | `onvif://`, `onvifs://` |
+| Scheme and host of the answered address | none checked: the text is parsed and played, the user's credential added when it has no user information (`client.go:77-89`) | - | `rtsp`, `rtsps`, `http`, `https` only; the device's host (default) |
+| Measured: answer `rtsp://127.0.0.1:<closed port>/x` | connected to it (2 `DESCRIBE`), measured 2026-12-23 with a fake device and a listener on the port | - | the device's host is played; the answered port and path are kept |
+| Measured: answer `http://127.0.0.1:<port>/latest/meta-data/` | connected to it (`GET /latest/meta-data/`) | - | same |
+| Choosing a profile | `subtype=<token or index>` over the first 10 tokens (`client.go:101-115`), index 0 default | - | the same two, plus `#profile=main\|sub\|best\|lowest\|h264\|h265\|mjpeg`, `#token=`, `#profiles=all` |
+| SOAP calls to resolve | 3 (`GetCapabilities`, `GetProfiles`, `GetStreamUri`; measured, same run) | - | at most 3 on a healthy camera |
+
+**Chosen.** `uri.rs`. By default the host played is the device's own: the address the user wrote, or any address the session reached the device at
+(what its name resolves to; an IPv4 address written as IPv4-mapped IPv6 is the IPv4 one). Any other host is replaced by the device's, the port and
+the path kept (a camera that serves RTSP on another port than its ONVIF one is the common case; one that serves from another host is a box the user
+names). The log says once per source that it was replaced. `#host=keep` follows the camera's host as go2rtc does for every camera, for a camera
+that streams from a separate encoder box; `#host=<name>` pins one host whatever the camera answers. Both are the user's text, never the camera's.
+The camera's own user information is always replaced by the user's credential, and the credential goes only to the host that was played. An answer
+over 2048 bytes, with a control character, or with another scheme is refused without being quoted; a profile token in an error is cut to printable
+ASCII and 64 characters.
+
+**Why it is the same or better.** Everything go2rtc plays, oxrtc plays on a camera that behaves; what it adds is that a camera cannot choose where
+oxrtc connects. The price is one key (`#host=keep`) for the rare camera that streams from elsewhere, and a camera addressed by name whose answer names
+an address its name does not resolve to is played at the name: both measured by the tests named in `THREAT_MODEL.md`.
+
+**Also chosen here.** A profile choice by kind is a ranked list: when a camera refuses `GetStreamUri` for the first, the resolver goes on to the next
+(a token or an index is one profile and is never replaced by another). `main` and `sub` rank H.265 last (a browser plays the others untranscoded),
+`best` and `lowest` do not. `InvalidAfterConnect=true` or an expired `Timeout` makes `#resolve=once` ask the camera again; `PT0S` means the address lasts.
+
+**Not done here.** The resolver (`Session`, the SOAP calls), so the proof on the real path (go2rtc's server behind oxrtc, a camera restarting on a
+new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s remainder; the stand-in tests hold the policy and the choice.
 
 **The `auth:` section and the dry run.** `crates/auth/src/config.rs` reads the section from a parsed YAML value (every key checked, every error `auth.users[2].pass: ...`: the key, never the value; MediaMTX's top-level `authMethod`, `authInternalUsers`, `authHTTP*` and `authJWT*` spellings are read as the keys they name, both spellings in one file refused), `assemble.rs` builds the users and applies the start-up refusals (an anonymous user holding more than `read` and `playback` without `auth.allow_anonymous`; `any` holding `api` while the API listens beyond loopback; a name used twice; no user able to do `api` when the internal method is alone and `api.allow_unauthenticated` is unset; and those of the pieces), and `oxrtc auth check` runs one request through the engine built from a file (`allow: user alice permission 1` or `deny: ...`, never a secret). MediaMTX's default hands `api`, `metrics` and `pprof` to `any` on localhost: oxrtc's equivalent is the same user with `ips` written out. Only `oxrtc auth check` reads the section today; the server's configuration reader (`crates/api/src/config/auth.rs`, the schema, `docs_configuration.rs` rows) takes it with the wiring of F20A5, so the keys are not yet in CONFIGURATION.md as keys a server honours.
 
