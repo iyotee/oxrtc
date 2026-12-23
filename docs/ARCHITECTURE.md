@@ -142,7 +142,11 @@ unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
 and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
 `rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
 `api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
-keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
+keys), `config.rs` (the `auth:` section read from YAML, MediaMTX's spellings
+included) and `assemble.rs` (users built, the start-up refusals, the legacy keys
+read from the file's root). `oxrtc auth check` (`apps/oxrtc/src/cli_auth_check.rs`)
+runs one request through the engine built from a file. Fuzz targets: `auth_cidr`,
+`auth_pattern`, `auth_config`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a

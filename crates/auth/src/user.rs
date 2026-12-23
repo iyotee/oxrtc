@@ -167,8 +167,8 @@ impl User {
     }
 }
 
-/// A user as the file wrote it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+/// A user as the file wrote it. `Debug` hides `pass`.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct UserSpec {
     /// `user:`.
     pub user: String,
@@ -182,6 +182,19 @@ pub struct UserSpec {
     pub permissions: Vec<PermissionSpec>,
     /// `proxy_only:`.
     pub proxy_only: bool,
+}
+
+impl std::fmt::Debug for UserSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserSpec")
+            .field("user", &self.user)
+            .field("pass", &self.pass.as_ref().map(|_| "***"))
+            .field("ips", &self.ips)
+            .field("roles", &self.roles)
+            .field("permissions", &self.permissions)
+            .field("proxy_only", &self.proxy_only)
+            .finish()
+    }
 }
 
 /// The named permission lists of `roles:`.
