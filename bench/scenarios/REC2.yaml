@@ -1,0 +1,18 @@
+id: REC2
+title: Playback at scale - a 1000-segment tree listed, read from its start and its middle, and read by eight clients at once
+measures: [playback]
+status: ready
+notes: >
+  A tree of 1000 consecutive segments (6 s each, 100 minutes) is built before the server starts from one segment
+  MediaMTX wrote (rec_tree.py), so that every contender reads the same bytes. Asked of each server that serves
+  playback, over its own `/list` and `/get`: the first list after start (cold), twenty more (warm), the time to the
+  first byte of a 10 minute range at the start and at the middle of the tree, and eight clients reading that range at
+  once (bytes a second, and the server's CPU and memory meanwhile). go2rtc has no recorder and no playback route: its
+  cells say so.
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "10", gop: 10, bitrate: 500k, audio: aac}
+playback: true
+record_tree: {segments: 1000, segment_s: 6, stream: camera_1}
+playback_load: {warm_lists: 20, get_s: 600, concurrent: 8, repeats: 3}

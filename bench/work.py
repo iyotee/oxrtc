@@ -183,7 +183,8 @@ def record_first_file_delay_s(run: dict) -> float | None:
     on this run, or if no file ever appeared (a contender that cannot record it: REC1 then
     shows a run error, not this figure)."""
     rec = run.get("record") or {}
-    return rec.get("first_file_delay_s")
+    seen = rec.get("first_seen_delay_s")
+    return seen if seen is not None else rec.get("first_file_delay_s")
 
 
 def record_segment_length_error_s(run: dict) -> dict | None:

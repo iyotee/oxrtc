@@ -44,6 +44,19 @@ pub fn io_threads() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 4)
 }
 
+/// Whether `text` is a usable `record.path`, said with what is wrong with it.
+/// The configuration checks it at load, so that a template that cannot name a
+/// segment is refused before anything records.
+pub fn check_path(text: &str) -> Result<(), String> {
+    PathTemplate::parse(text, Container::Fmp4).map(drop).map_err(|e| e.to_string())
+}
+
+/// What is to be said once when recording by `text`, if anything: a name that
+/// two times can share.
+pub fn path_warning(text: &str) -> Option<&'static str> {
+    PathTemplate::parse(text, Container::Fmp4).ok().and_then(|template| template.warning())
+}
+
 /// Makes the sinks that write files.
 #[derive(Debug, Clone)]
 pub struct FileSinks {

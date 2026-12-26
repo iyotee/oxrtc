@@ -1637,6 +1637,7 @@ dependencies = [
  "getrandom 0.3.4",
  "oxrtc-core",
  "oxrtc-diag",
+ "oxrtc-hooks",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -1773,6 +1774,7 @@ dependencies = [
  "oxrtc-hass",
  "oxrtc-hls-media",
  "oxrtc-hls-playlist",
+ "oxrtc-hooks",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-metrics",
@@ -1824,6 +1826,18 @@ version = "0.3.0"
 dependencies = [
  "oxrtc-core",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-hooks"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "getrandom 0.3.4",
+ "oxrtc-core",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

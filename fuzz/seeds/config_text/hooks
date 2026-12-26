@@ -1,0 +1,18 @@
+api:
+  token: t
+streams:
+  cam1: rtsp://camera/stream
+hooks:
+  keepalive_seconds: 30
+  endpoints:
+    nvr:
+      url: http://127.0.0.1:7998/hooks/oxrtc?token=SECRET
+      events: ["stream.*", "reader.*"]
+      streams: ["cam*", "~^door(\\d+)$"]
+      secret_env: NVR_HOOK_SECRET
+      headers: {X-Site: "{stream}"}
+      batch: {max: 10, wait_ms: 100}
+  streams:
+    cam1:
+      on_read: http://x/webhook?path=$MTX_PATH&reader_type=$MTX_READER_TYPE
+      runOnUnread: [http://x/a, http://x/b]

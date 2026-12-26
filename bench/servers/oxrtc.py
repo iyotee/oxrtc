@@ -164,13 +164,17 @@ class Oxrtc(Go2rtc):
             rec = self.record
             config["record"] = {
                 "enabled": True,
-                "streams": "*",
+                "streams": ([self.stream(c.index) for c in self.cameras] if self.layout == "plain" else "*"),
                 "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
                 "format": rec["format"],
                 "part_ms": rec["part_ms"],
                 "segment_seconds": rec["segment_s"],
                 "delete_after_seconds": rec["delete_after_s"],
             }
+        elif self.playback:
+            # playback of a tree built ahead of the run (REC2): where to read it, and nothing recorded
+            config["record"] = {"enabled": False,
+                                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())}
         if self.always and os.environ.get(ALWAYS_ENV) != "0":
             config["always_available"] = self.always_section()
         if self.record or self.playback:

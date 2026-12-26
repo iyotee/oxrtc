@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import always_rows  # noqa: E402
 import equal_bits  # noqa: E402
 import pull_rows  # noqa: E402
+import rec_rows  # noqa: E402
 import report  # noqa: E402
 import scoreboard  # noqa: E402
 import work  # noqa: E402
@@ -666,8 +667,12 @@ def main(argv: list[str] | None = None) -> int:
     import ingest_rows
 
     real_rows = rows_real(real)
-    syn_rows = rows_synthetic(syn) + family_rows.rows_families(syn) + ingest_rows.rows(syn)
-    unsupported = {**family_rows.unsupported_cells(syn), **ingest_rows.unsupported_cells(syn)}
+    import run as runner
+
+    syn_rows = (rows_synthetic(syn) + family_rows.rows_families(syn) + ingest_rows.rows(syn)
+                + rec_rows.rows(syn, sys.modules[__name__]))
+    unsupported = {**family_rows.unsupported_cells(syn), **ingest_rows.unsupported_cells(syn),
+                   **rec_rows.unsupported_cells(syn, runner.adapter)}
     set_modes(real_rows, real)
     set_modes(syn_rows, syn)
     lines = score_lines(real_rows + syn_rows, unsupported)

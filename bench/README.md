@@ -303,8 +303,35 @@ playback: true    # the playback listener (default: on with record:, off otherwi
   nominal bitrate (`cams.media.Profile.bits_per_second`): near 1 says a straight copy.
 - A scenario may set `smoke_only: true`: proof that a feature path works end to end
   (`--duration 20`, never a published number), left out of `--scenarios all` and of the
-  published-ids test (`scenario.published_ids()`). `scenarios/ZREC_SMOKE.yaml` is F19B1's:
-  REC1 to REC5 and S02, the published recording scenarios, land in F19B2.
+  published-ids test (`scenario.published_ids()`). `scenarios/ZREC_SMOKE.yaml` is F19B1's;
+  `ZREC_CRASH.yaml` and `ZREC_SOAK.yaml` are F19B2's: REC3's kill loop and S02's probes and
+  retention, shortened to a minute or two, to see that each path executes.
+
+### The recording scenarios (F19B2)
+
+| Id | What it asks | Beside the plain run |
+|---|---|---|
+| REC1, REC1T | one and ten H.264 + AAC 1080p25 cameras recorded 120 s in 20 s segments of 1 s parts | the frame-code audit of the files once the server has stopped (`rec_audit.py`: pictures recorded over pictures the camera made) |
+| REC2 | a tree of 1000 segments (`record_tree:`) read through `/list` and `/get` | `playback_load:` (`rec_client.py`): cold and warm list, first byte of a 10 minute range at the start and the middle, eight gets at once; the CPU and RSS of that window |
+| REC3 | the server killed (kill -9) ten times 13 s into a segment, over a 1000-segment store | `crash:` (`rec_crash.py`): what FFmpeg makes of the torn file, the data lost, the time to write again, the time to `/list` the store |
+| REC4 | 3 s segments deleted 12 s after they close, 5 minutes | `DurabilitySampler`'s file count and dated deletions (`record_deleted`): the age of each deleted file against the age asked |
+| REC5 | ten cameras onto a 64 MiB tmpfs (`disk:`; **needs Linux**, as root) | the volume's free space twice a second; the server's log lines and CPU once it is full |
+| S02 | three cameras for 24 h with retention | `probe:` a list and a read of the newest seconds every minute; `python bench/soak.py <run.json>` gives the verdict (`rec_soak.py`: S01's flat memory, handles and threads, every probe answered, files bounded, the disk not creeping up, the retention deleting) |
+
+- The contenders are oxrtc, MediaMTX and `go2rtc_ffmpeg`, which is the go2rtc column of every
+  recording row. A contender with no route to ask (`playback: true`) is skipped with its reason
+  and its cells say so; `playback: if-served` (REC1, REC3, REC4) keeps a contender with no route
+  in the run and leaves only its list figures blank.
+- `rec_fixture.py` makes the tree's fixture once: a short run of MediaMTX recording the
+  scenario's own camera, its first closed segment kept under `results/_fixtures/` and repeated by
+  `rec_tree.py` with the `mtxi` box renumbered. The tree is removed when the run ends.
+- Every contender records the camera's own stream and not its substream (MediaMTX's substream
+  path has `record: false`, oxrtc's `record.streams` lists the main streams, FFmpeg takes one
+  input). MediaMTX's path keeps its source open (`sourceOnDemand: false`): its recorder is not a
+  reader, and a source started on demand never starts for it - the first smoke run wrote no file.
+- REC3 dates a segment's start by the sampler's first sight of its file (within 100 ms), so the
+  data lost at a kill is read to that precision.
+- `rec_rows.py` writes the rows (`tables.py` calls it); a figure no contender produced is no row.
 
 ## How the measurements work
 

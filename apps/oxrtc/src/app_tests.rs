@@ -357,3 +357,14 @@ fn the_publishers_keys_reach_the_webrtc_server_and_default_to_the_documented_val
         assert!(oxrtc_api::config::parse(&format!("webrtc:\n  {bad}\n")).is_err(), "{bad}");
     }
 }
+
+#[tokio::test]
+async fn a_record_path_that_cannot_name_a_segment_stops_the_start_naming_the_key() {
+    let (config, _) = oxrtc_api::config::parse(
+        "api:\n  listen: \"127.0.0.1:0\"\n  username: admin\n  password: s3cret-api\nrtsp:\n  listen: \"127.0.0.1:0\"\nwebrtc:\n  listen: \"127.0.0.1:0\"\n  candidates: []\n\
+         record:\n  enabled: true\n  path: ./recordings/%path/fixed\n",
+    )
+    .unwrap();
+    let error = App::start(&config, None).await.unwrap_err().to_string();
+    assert!(error.contains("record.path"), "{error}");
+}

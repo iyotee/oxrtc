@@ -100,3 +100,30 @@ engine read: the hook, its event, the variables MediaMTX gives it (all path
 hooks also have `MTX_PATH`, `RTSP_PORT` and `G1`...), and the type strings
 (`rtspSession`, `rtmpConn`, `hlsSession`...) a reader, a source or a connection
 has. HLS, WebRTC and MoQ have no connection event in MediaMTX either.
+
+
+## Configuration
+
+The `hooks:` section is documented key by key in `docs/CONFIGURATION.md`
+("`hooks:` - web hooks"); the registry holds each row and the tests hold the
+page to the parser. In short:
+
+- `hooks.endpoints.<name>` is a place events go to: an address (a secret: the
+  log, the API and an error show its scheme, host and port only), the events
+  and the streams it is about, a body (`json`, `form`, `none` or a template),
+  headers (credentials from the environment, never the file), the signing
+  secret (`secret_env`, the next one during a rotation) and the bounds of the
+  delivery (timeouts, retries, concurrency, queue, rate, batch, TLS).
+- `hooks.streams.<stream>.on_read` and the others are MediaMTX's hooks as web
+  addresses; its camelCase names (`runOnRead`) are the same keys. A value that
+  is a command is refused naming the key and the first word, and the two gate
+  hooks (`on_demand`, `on_undemand`) are not notifications.
+- Streams are selected by an exact name, a `*` glob or a `~expression` (the
+  paths programme's linear-time engine, 256 bytes at most), and events by their
+  catalogue name or a glob (`reader.*`). A name no event has is refused.
+- A template names a variable as `{stream}` or MediaMTX's `$MTX_PATH`; in an
+  address the value is percent-encoded and the scheme, host and port cannot
+  hold one, in a header a control character is a space, in JSON a value is
+  escaped, in a form it is form-encoded.
+- The API cannot change the section: a `PUT`, `POST` or `PATCH` on
+  `/api/config` that touches it answers `403`.
