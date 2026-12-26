@@ -17,7 +17,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 oxrtc-api = { path = "../crates/api", features = ["fuzzing"] }
-oxrtc-audio = { path = "../crates/audio", default-features = false, features = ["fuzzing"] }
+oxrtc-audio = { path = "../crates/audio", features = ["fuzzing"] }
 oxrtc-auth = { path = "../crates/auth", features = ["fuzzing"] }
 oxrtc-codec = { path = "../crates/codec", features = ["fuzzing"] }
 oxrtc-core = { path = "../crates/core" }
@@ -825,6 +825,13 @@ bench = false
 [[bin]]
 name = "rtsp_target"
 path = "fuzz_targets/rtsp_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opus_decode"
+path = "fuzz_targets/opus_decode.rs"
 test = false
 doc = false
 bench = false
