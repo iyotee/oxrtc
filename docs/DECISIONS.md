@@ -11597,3 +11597,46 @@ sender's clock is the sender's. MediaMTX reads MP4V-ES, MPV, MPA, AC-3 and LATM 
 
 Proof: ROADMAP, MPG3. Changes if: a captured sender turns out to need a rule the RFC does not give (add it here with the
 capture), or CDC5's browser fallback wants the loss rule per consumer.
+## D203 - ffmpeg: sources touch only what the file allows: files under roots, protocol and demuxer whitelists, device nodes under Landlock (F16 FFIN3, 2026-12-26)
+
+**The question.** go2rtc's `ffmpeg:<anything>` is an argument of an FFmpeg it starts: whoever can write a stream (`PUT /api/streams` with the API's
+credential, or a configuration file that came from somewhere) reads any file of the machine, and a playlist the file names reads more. D5, D6 and
+D28 say oxrtc does not run what a request names. F16 adds files, devices, the screen and network inputs that open a socket; each must be off until
+the operator's own file says otherwise.
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A stream whose source is a file outside every directory the operator named | read: `ffmpeg:<dir>/secret.ts#video=copy` answered an H.264 track over RTSP (measured 2026-12-26, `go2rtc.exe -c`, ffprobe on the stream) | no file source: `source` takes `rtsp(s)`, `rtmp(s)`, `http(s)`, `udp`, `udp+mpegts`, `udp+rtp`, `unix+mpegts`, `srt`, `moqt`, `whep(s)`, `rpiCamera`, `redirect` (`internal/conf/path.go:514-640`); a file is an operator-written `runOnInit: ffmpeg ...` | refused unless the file names a root: `ffmpeg.allow_files` (default none) |
+| A local HLS playlist whose segment is `../secret.ts` or an absolute path | read (measured: `rel.m3u8` in a folder, H.264 answered) | - | refused: a local file is read only with the demuxers of single files, so `hls`, `dash`, `concat`, `image2`, `sdp`, `rtsp`, `lavfi` are not among them |
+| The same playlist under `-protocol_whitelist file,crypto` (FFmpeg 8.0.1, measured) | - | - | still read: the whitelist of protocols cannot hold it, which is why the demuxer list is there |
+| An HTTP playlist naming `file:///...` | refused by FFmpeg's own default list for an HTTP input (measured) | - | refused by an explicit list |
+| An HTTP playlist naming `udp://`, `rtp://`, `data:` | the default list holds `udp`, `rtp`, `data` | - | refused: an HTTP input gets `http,https,tcp,tls,crypto` |
+| An input that opens a listening socket, the screen, a camera | any, as an FFmpeg argument | `source: udp://...` listens (its job) | each behind its own key, default off |
+
+**Chosen.**
+
+1. Four keys, read from the file only (`ffmpeg:` cannot be changed through the API): `ffmpeg.allow_files` (a list of absolute directories or
+   files), `allow_devices`, `allow_screen`, `allow_listen`. The same check answers a source from the file and one from `PUT /api/streams`, so
+   nothing carries "where the source came from".
+2. `crates/ffmpeg/src/paths.rs`: text refused when empty, over 4096 bytes, holding a control character, or starting with `-`; on Windows also
+   `\\?\` and `\\.\` prefixes, UNC shares, NTFS alternate streams (`clip.mp4:x`), reserved names (`CON`, `NUL`, `COM1`...), a name that ends in a
+   dot or a space, 8.3 short names and wildcard characters. Then the path is resolved (links followed, `..` removed) and must be a regular file
+   under one root, compared without regard to case on Windows. FFmpeg is handed `file:<canonical path>`, so no name can parse as an option or a
+   protocol (`-i.mp4`, `100%.mp4`, `%03d.mp4`, `a,b.mp4` play as themselves: tested on the real FFmpeg). The path is resolved again just before
+   each start, so a file swapped for a link after the source was built is refused. The talk player's `talk.media_dirs` resolves through the
+   same function: one implementation of "under that directory", not two.
+3. `crates/ffmpeg/src/protocols.rs`: `-protocol_whitelist` by kind of input: RTSP `rtsp,rtsps,rtp,srtp,udp,tcp,tls,crypto`, HTTP
+   `http,https,tcp,tls,crypto`, a file `file,crypto`; and for a file `-format_whitelist` with the demuxers of single files. An operator's
+   template that names its own `-protocol_whitelist` keeps it.
+4. Confinement (Linux): a source's plan carries the files it reads and the device nodes it opens; `oxrtc-exec` gets `--device PATH` (read, write and
+   `ioctl`: Landlock's `IoctlDev`, ABI 5) beside `--read`. A file is read by its own path, not its directory: a narrower grant than the root the
+   plan first named, since the demuxer list leaves out everything that names a neighbour. A kernel with an older ABI keeps the plan-level check;
+   Windows has no Landlock (D5), the plan-level check is the barrier there and `THREAT_MODEL.md` says so.
+
+**Why it is the same or better.** Everything go2rtc plays from a file, oxrtc plays from a file under a root, with the same containers (the list
+holds MP4/MOV, Matroska/WebM, MPEG-TS and PS, AVI, FLV, ASF, Ogg, FLAC, WAV, MP3, AAC, AC-3/E-AC-3, DTS, raw H.264/H.265, MJPEG, IVF, Y4M, MXF, DV
+and the audio ones). What it does not play is what no operator can tell from an attack: a playlist that names other files. A local HLS VOD
+folder is the one loss against go2rtc: it needs a reader that checks each segment line against the roots (FFIN4's list, ROADMAP).
+
+**Not in this decision.** The `Input::File` variant that calls the check (FFIN4), the listing and the options of devices (FFIN6, FFIN7), the
+scheme table and listen forms (FFIN8). The check, the lists and the confinement are built and proven here so that they plug in.

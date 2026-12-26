@@ -1240,6 +1240,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
+| `crates/ffmpeg/src/access.rs`, `paths.rs`, `protocols.rs` | what an `ffmpeg:` source may touch (F16 FFIN3, D203): `AccessPolicy` (`ffmpeg.allow_files`, `allow_devices`, `allow_screen`, `allow_listen`, all off, file only); `paths.rs` checks a file path (text refusals, Windows forms, canonical path under a root, `file:<path>` for FFmpeg, resolved again before each start, also used by `talk.media_dirs`); `protocols.rs` the `-protocol_whitelist` of each kind of input and the `-format_whitelist` of a local file; a plan carries the files and device nodes it opens, which `confine.rs` hands to `oxrtc-exec` as `--read` and `--device` |
 | `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
@@ -2434,6 +2435,16 @@ write (ABI 3, Linux 6.2), device ioctls (ABI 5, 6.10), and the signal and
 abstract-socket scoping (ABI 6, 6.12) - below 6.12 a compromised FFmpeg can
 signal oxrtc, which runs as the same user. The network is not restricted:
 FFmpeg reads cameras and publishes back to oxrtc.
+
+A source's plan adds to that, for its own run only (F16 FFIN3, D203): the
+files it reads (`--read <file>`: the file by its own path, not its directory)
+and the device nodes it opens (`--device <node>`: read, write and `ioctl`,
+Landlock's `IoctlDev`, ABI 5; below it the plan-level check is all there is).
+Both come from the source's `Plan` after `crates/ffmpeg/src/paths.rs` has
+checked the path against `ffmpeg.allow_files`; a run's launch carries them
+and nothing else of the file system opens. Proven on a Linux kernel with
+Landlock by `oxrtc-exec`'s `a_named_device_...` tests and by a real FFmpeg
+refused a file its plan does not name (`confine_tests.rs`).
 
 `PR_SET_PDEATHSIG` fires when the *thread* that started the process ends,
 not the process (prctl(2)). Every FFmpeg is therefore started from one
