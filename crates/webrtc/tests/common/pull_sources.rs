@@ -22,7 +22,12 @@ pub fn hub() -> Arc<Hub> {
     let factory = PullFactory::new(Arc::new(WebRtcClient::default())).with_defaults(loopback_config());
     let mut drivers = Drivers::new();
     drivers.register(Arc::new(factory));
-    Hub::new(drivers, Limits { idle_grace: Duration::from_millis(300), ..Limits::default() })
+    // The reference servers start cold (go2rtc dials its camera first) on a PC shared with other runs: a source that
+    // declares no codecs gets 40 s to show its tracks here, not the 8 s a deployment is given (a run at 8 s ended
+    // `NoMatchingSource` whenever the machine was busy, on whichever test came first).
+    let limits =
+        Limits { idle_grace: Duration::from_millis(300), probe_timeout: Duration::from_secs(40), ..Limits::default() };
+    Hub::new(drivers, limits)
 }
 
 /// 60 pictures of the pulled stream as Annex B, the subscription still held (the camera may not be publishing
