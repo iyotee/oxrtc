@@ -2076,9 +2076,11 @@ version = "0.3.0"
 dependencies = [
  "fastrand",
  "getrandom 0.3.4",
+ "oxrtc-core",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

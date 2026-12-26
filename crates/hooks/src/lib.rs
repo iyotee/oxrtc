@@ -13,10 +13,18 @@
 
 #![forbid(unsafe_code)]
 
+pub mod config;
 pub mod event;
 pub mod kind;
 pub mod mediamtx;
+pub mod render;
 pub mod rfc3339;
+pub mod secret;
+pub mod section;
+pub mod select;
+pub mod sugar;
+pub mod template;
+pub mod url;
 
 #[cfg(test)]
 mod catalogue_doc_tests;
