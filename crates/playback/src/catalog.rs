@@ -20,6 +20,34 @@ pub struct Span {
     pub duration: Duration,
 }
 
+/// One file of a stream's recordings, as the control API of MediaMTX lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileSegment {
+    /// Its first instant.
+    pub start: WallTime,
+    /// How long it lasts, or `None` when the file does not say (an MPEG-TS
+    /// file, or one whose header cannot be read).
+    pub duration: Option<Duration>,
+}
+
+/// What a catalog keeps of one stream, without its files: read for every
+/// stream of a page, so it is what an index holds already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamSummary {
+    /// The stream's name.
+    pub name: String,
+    /// Whether this server is writing a file of it now.
+    pub recording: bool,
+    /// What its files weigh.
+    pub bytes: u64,
+    /// How many files there are.
+    pub segments: usize,
+    /// The first instant recorded.
+    pub first: Option<WallTime>,
+    /// The end of the last file: the last instant recorded.
+    pub last: Option<WallTime>,
+}
+
 /// The chunks of a `get`'s body. Produced as they are pulled: a catalog
 /// holds no more ahead of its reader than the chunk it is writing.
 pub type Chunks = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>;
@@ -72,6 +100,14 @@ pub trait Catalog: Send + Sync + 'static {
     /// ([`CatalogError::NoSegments`] instead).
     fn list<'a>(&'a self, stream: &'a str, range: Range) -> BoxFuture<'a, Result<Vec<Span>, CatalogError>>;
 
+    /// The streams that have recordings, by name, each with what is known
+    /// of it at no cost: the order of `GET /api/recordings`.
+    fn streams(&self) -> BoxFuture<'_, Result<Vec<StreamSummary>, CatalogError>>;
+
+    /// The files of `stream`, oldest first: [`CatalogError::NoSegments`] is
+    /// not an error here, a stream with nothing kept answers an empty list.
+    fn segments<'a>(&'a self, stream: &'a str) -> BoxFuture<'a, Result<Vec<FileSegment>, CatalogError>>;
+
     /// The media of `cut`, whose duration is more than zero.
     fn get<'a>(&'a self, stream: &'a str, cut: &'a Cut) -> BoxFuture<'a, Result<Media, CatalogError>>;
 }
@@ -87,6 +123,14 @@ impl Catalog for NoRecordings {
 
     fn list<'a>(&'a self, _stream: &'a str, _range: Range) -> BoxFuture<'a, Result<Vec<Span>, CatalogError>> {
         Box::pin(async { Err(CatalogError::NoSegments) })
+    }
+
+    fn streams(&self) -> BoxFuture<'_, Result<Vec<StreamSummary>, CatalogError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn segments<'a>(&'a self, _stream: &'a str) -> BoxFuture<'a, Result<Vec<FileSegment>, CatalogError>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn get<'a>(&'a self, _stream: &'a str, _cut: &'a Cut) -> BoxFuture<'a, Result<Media, CatalogError>> {

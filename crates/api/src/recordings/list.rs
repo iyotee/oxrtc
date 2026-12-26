@@ -1,12 +1,12 @@
 //! `list`: the spans of a stream's recordings, MediaMTX 1.21.3's array.
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use oxrtc_playback::answer::list_json;
 use oxrtc_playback::{Page, Params, Range};
 
-use super::{Origin, answer, came_in, known, named, refused, unanswered};
+use super::{Origin, add_next, answer, came_in, known, named, refused, unanswered};
 use crate::ApiState;
 
 /// `GET /api/recordings/list`.
@@ -42,7 +42,7 @@ pub(crate) async fn write(state: &ApiState, query: Option<&str>, origin: &Origin
     let next = page.offset.saturating_add(shown.len());
     if next < spans.len() {
         // The rest, as RFC 8288 names the next page.
-        let mut link = format!("<{base}/list?path={name}&offset={next}&limit={count}");
+        let mut link = format!("{base}/list?path={name}&offset={next}&limit={count}");
         for (key, time) in [("start", range.start), ("end", range.end)] {
             if let Some(time) = time {
                 // `+` and `:` are what a time holds that a query cannot.
@@ -50,10 +50,7 @@ pub(crate) async fn write(state: &ApiState, query: Option<&str>, origin: &Origin
                 link.push_str(&format!("&{key}={text}"));
             }
         }
-        link.push_str(">; rel=\"next\"");
-        if let Ok(link) = HeaderValue::from_str(&link) {
-            response.headers_mut().insert(header::LINK, link);
-        }
+        add_next(&mut response, &link);
     }
     response
 }

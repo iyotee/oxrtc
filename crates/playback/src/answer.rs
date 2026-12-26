@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use crate::catalog::Span;
 use crate::go;
 
+pub use crate::go::query_escape;
+
 /// `{"status":"error","error":"..."}`.
 pub fn error_json(message: &str) -> String {
     let mut out = String::from("{\"status\":\"error\",\"error\":");

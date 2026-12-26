@@ -222,6 +222,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
         // The recordings (F19), MediaMTX's playback answers: a store is
         // read before the head, a recording sent under its own bounds.
+        .route("/api/recordings", get(crate::recordings::streams))
+        .route("/api/recordings/segments", get(crate::recordings::segments))
         .route("/api/recordings/list", get(crate::recordings::list))
         .route("/api/recordings/get", get(crate::recordings::get))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).

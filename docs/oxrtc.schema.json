@@ -2227,6 +2227,88 @@
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
     },
+    "playback": {
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "description": "MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "max_duration_seconds": {
+          "default": 86400,
+          "description": "the longest `get`: a `duration` past it is cut to it",
+          "maximum": 31536000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_entries": {
+          "default": 10000,
+          "description": "most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together",
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses": {
+          "default": 32,
+          "description": "`get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses_per_ip": {
+          "default": 8,
+          "description": "of them, to one address",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin`"
+        },
+        "tls_cert": {
+          "description": "as `api.tls_cert`",
+          "type": "string"
+        },
+        "tls_key": {
+          "description": "as `api.tls_key`",
+          "type": "string"
+        },
+        "tls_listen": {
+          "description": "the same over HTTPS",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "trusted_proxies": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          ],
+          "description": "the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes"
+        }
+      },
+      "type": "object"
+    },
     "preload": {
       "additionalProperties": {
         "description": "the query of `PUT /api/preload`: `video`, `audio`, `video=h264&audio=opus`; empty is video and audio, any codec",

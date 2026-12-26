@@ -526,6 +526,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/stream.aac?src=x"),
     ("GET", "/api/stream.y4m?src=x"),
     ("GET", "/api/ws?src=x"),
+    ("GET", "/api/recordings"),
+    ("GET", "/api/recordings/segments?path=x"),
     ("GET", "/api/recordings/list?path=x"),
     ("GET", "/api/recordings/get?path=x"),
     ("GET", "/api/v1/info"),

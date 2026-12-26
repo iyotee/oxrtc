@@ -32,7 +32,11 @@ pub fn playback_query(data: &[u8]) -> Result<(), String> {
         }
     };
     if recordable(&name) {
-        ensure(name.len() <= 128 && !name.contains('/'), "a name of no stream would reach the catalog")?;
+        let bad = name.contains(['\\', '?', '#']) || name.chars().any(char::is_control);
+        ensure(
+            (1..=256).contains(&name.len()) && !bad && !name.starts_with('/') && !name.ends_with('/'),
+            "a name of no stream would reach the catalog",
+        )?;
     }
     match params.page() {
         Ok(page) => ensure(page.limit != Some(0), "a page of nothing")?,

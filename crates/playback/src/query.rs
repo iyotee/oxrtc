@@ -147,8 +147,10 @@ impl Params {
     }
 }
 
-/// Whether `name`, one [`Params::name`] took, can be a stream of oxrtc: its
-/// alphabet has no `/` and it is at most 128 bytes.
+/// Whether `name`, one [`Params::name`] took, can be a stream of oxrtc: the
+/// hub's own rule (1 to 256 bytes, go2rtc's freedom, a slash inside it as
+/// MediaMTX's paths have, no `.` or `..` segment), so that what reaches a
+/// catalog is a name the store turns into file names itself, never a path.
 pub fn recordable(name: &str) -> bool {
     oxrtc_core::hub::validate_name(name).is_ok() && name != "." && name != ".."
 }

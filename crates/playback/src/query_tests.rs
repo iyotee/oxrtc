@@ -32,10 +32,10 @@ fn names_are_held_to_mediamtxs_rule_with_its_words() {
 
 #[test]
 fn only_a_stream_name_reaches_a_catalog() {
-    for name in ["cam", "a.b-c_9", "..a", "CON", &"n".repeat(128)] {
+    for name in ["cam", "a.b-c_9", "..a", "CON", "a/b", "a b", "\u{fc}", &"n".repeat(256)] {
         assert!(recordable(name), "{name}");
     }
-    for name in ["", ".", "..", "a/b", "a\\b", "a b", &"n".repeat(129)] {
+    for name in ["", ".", "..", "a/../b", "/a", "a/", "a\\b", "a?b", "a#b", "a\u{0}b", &"n".repeat(257)] {
         assert!(!recordable(name), "{name:?}");
     }
     assert_eq!(not_configured("a/b"), "path 'a/b' is not configured");

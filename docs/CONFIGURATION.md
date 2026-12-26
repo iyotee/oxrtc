@@ -972,9 +972,9 @@ MediaMTX 1.21.3's playback server (`playback`, `playbackAddress`,
 `playbackAllowOrigins`, `playbackTrustedProxies`): the keys read, oxrtc's own
 words. go2rtc 1.9.15 records nothing and has no such section. `/api/recordings/list`
 and `/api/recordings/get` are always served under `api.listen` (API.md); this
-section only adds the recordings' own listener and its bounds, and until F19P2
-wires a store both answer MediaMTX's own words for an empty one
-(`no recording segments found`) for every stream.
+section only adds the recordings' own listener and its bounds (`GET /api/recordings` and `/segments` list what is kept; until a store is wired to the
+routes they answer an empty list, and `list` and `get` MediaMTX's own words
+for an empty one, `no recording segments found`).
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
@@ -986,7 +986,7 @@ wires a store both answer MediaMTX's own words for an empty one
 | `playback.trusted_proxies` | address or list | none | as `api.trusted_proxies` | the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes |
 | `playback.max_responses` | count | `32` | 1 and up | `get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503` |
 | `playback.max_responses_per_ip` | count | `8` | 1 and up | of them, to one address |
-| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` answers; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole) |
+| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole), or for `GET /api/recordings` the stream's newest files with its `segmentCount` |
 | `playback.max_duration_seconds` | seconds | `86400` | 1 to 31536000 | the longest `get`: a `duration` past it is cut to it |
 
 ```yaml

@@ -108,6 +108,9 @@ fn required(check: &Check, pattern: &str, path: &str, query: &Query) -> Option<R
     let subject = match check.name {
         Name::None => Subject::None,
         Name::Query(key) => Subject::Named(query.first(key).unwrap_or_default().to_owned()),
+        Name::QueryEither(first, second) => {
+            Subject::Named(query.first(first).or_else(|| query.first(second)).unwrap_or_default().to_owned())
+        }
         Name::QueryOrListing(key) => match query.first(key) {
             Some(name) => Subject::Named(name.to_owned()),
             None => Subject::Listing,

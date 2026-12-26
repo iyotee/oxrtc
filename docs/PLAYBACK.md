@@ -19,13 +19,25 @@ statuses, and the bounds of `playback.*`. What answers a request is a
 request answers MediaMTX's own `no recording segments found` until F19P2
 wires one over the on-disk format F19S writes.
 
+## What is built since (F19P2, the routes of the whole server)
+
+`GET /api/recordings` (the streams that have recordings, MediaMTX's
+`/v3/recordings/list` with oxrtc's `recording`, `bytes`, `first`, `last`,
+`segmentCount`; `page` and `itemsPerPage` as the paths list) and `GET
+/api/recordings/segments` (a stream's files, MediaMTX's `/v3/recordings/get`;
+`limit`/`offset` and a `Link` header) answer from two new methods of the
+`Catalog` trait, `streams` and `segments`, held by a test over an in-memory
+catalog. The catalog over the store (`oxrtc-recstore`'s `Store`, F19S3) is
+not written yet: until it is, the binary's catalog is `NoRecordings` and
+these routes answer an empty list.
+
 ## What is not built yet
 
 | Step | What it adds |
 |---|---|
 | F19S (`crates/recstore`, `crates/mp4`, `crates/mpegts`) | the on-disk format itself (identical to MediaMTX's, so each reads the other's tree) and the store that lists and opens it |
 | F19W (`crates/record`) | the recorder: `record:` config, `Manager::reconcile`, codec coverage |
-| F19P2 | `oxrtc-playback::Catalog` over the store: `GET /api/recordings`, `/segments`, `/list` |
+| F19P2 (the catalog) | `oxrtc-playback::Catalog` over the store (waits for F19S3's `Store`): the routes above and `/list` answer real files |
 | F19P3, F19P4 | `get` in fMP4 (seek, concatenate) and in progressive MP4 (ranges, `mp4=flac`) |
 | F19P5, F19P6 | MPEG-TS playback; HLS VOD of a range |
 | F19P7 | stills (`frame.jpeg` over a recording), downloads, deletion and `keep` |

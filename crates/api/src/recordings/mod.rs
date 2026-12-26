@@ -22,9 +22,11 @@ use crate::slots::Slots;
 
 mod get;
 mod list;
+mod streams;
 
 pub(crate) use get::get;
 pub(crate) use list::{list, write};
+pub(crate) use streams::{segments, streams};
 
 /// `Content-Type` of every JSON answer of these routes, MediaMTX's.
 const JSON: &str = "application/json; charset=utf-8";
@@ -153,6 +155,14 @@ async fn known(state: &ApiState, name: &str) -> Result<(), Box<Response>> {
         return Ok(());
     }
     Err(Box::new(refused(StatusCode::BAD_REQUEST, &query::not_configured(name))))
+}
+
+/// Names the next page of a long answer, as RFC 8288 does: `target` is an
+/// absolute address.
+fn add_next(response: &mut Response, target: &str) {
+    if let Ok(link) = HeaderValue::from_str(&format!("<{target}>; rel=\"next\"")) {
+        response.headers_mut().insert(header::LINK, link);
+    }
 }
 
 /// The refusal of a range with nothing in it.

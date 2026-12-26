@@ -829,11 +829,36 @@ MediaMTX 1.21.3's playback server, byte for byte (its words, its statuses):
 `list` and `get` of a stream's recordings. go2rtc 1.9.15 records nothing.
 Served here under `api.listen`, and again on `playback.listen` with no
 prefix (`CONFIGURATION.md`) for MediaMTX's own clients: both answer from the
-same catalog, which has nothing until F19P2 wires a store (every request
+same catalog, which has nothing until a store is wired (every request
 answers MediaMTX's own `no recording segments found`). `path` (MediaMTX's
 key) or `src` (oxrtc's own) names the stream; a name past the hub's or the
 store's alphabet is `400 invalid path name: ...`, one with no recordings kept
 and no live stream of that name `400 path '<name>' is not configured`.
+
+### `GET /api/recordings`
+
+The streams that have recordings, name order, a page of them: MediaMTX's
+`/v3/recordings/list` (`{"itemCount", "pageCount", "items": [{"name",
+"segments": [{"start", "duration"}]}]}`, `page` from 0, `itemsPerPage` 100 by
+default, its words for a bad number) with oxrtc's fields in each item:
+`recording` (a file of it is being written now), `bytes`, `first` (the start
+of its oldest file), `last` (the end of its newest, `null` for a stream with
+no file) and `segmentCount`. A file with no duration (MPEG-TS, or a header
+that cannot be read) has `"duration": null`, as MediaMTX's. **oxrtc only**:
+`itemsPerPage` is at most 1000 (refused over it, as `GET /api/paths`), and
+the files shown by one answer are bounded together by `playback.max_entries`:
+past it a stream shows its newest files and `segmentCount` says how many it
+has (MediaMTX writes every file of every stream of the page).
+
+### `GET /api/recordings/segments`
+
+The files of one stream, oldest first: MediaMTX's `/v3/recordings/get/{name}`
+(`{"name", "segments": [{"start", "duration"}]}`) and `segmentCount`. `path`
+or `src` names the stream; one that is neither live nor kept is `400 path
+'<name>' is not configured`, one with nothing recorded `200` with an empty
+list (MediaMTX's). **oxrtc only**: `limit`/`offset` page a long list
+(`playback.max_entries` at most a page, the rest at `Link: <...>;
+rel="next"`).
 
 ### `GET /api/recordings/list`
 
@@ -856,6 +881,17 @@ longer than `playback.max_duration_seconds` is cut to it; a negative or
 `NaN` one is `404 no recording segments found`, MediaMTX's own answer to an
 empty range); `filename=F` adds `Content-Disposition: attachment`. `503`
 past `playback.max_responses` or `playback.max_responses_per_ip`.
+
+### `GET /list`
+
+`GET /api/recordings/list` as MediaMTX's own clients spell it: the same
+handler, answered on `playback.listen` (and `playback.tls_listen`) with no
+prefix, its `url`s addressing that listener, `Host` and `X-Forwarded-Proto`
+(from `playback.trusted_proxies` only) as MediaMTX reads them.
+
+### `GET /get`
+
+`GET /api/recordings/get` on the playback listener, as `GET /list` above.
 
 ## HLS and DASH sessions
 
