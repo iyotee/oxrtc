@@ -10011,6 +10011,37 @@ connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first 
 buffer's age bound), so up to one group of pictures longer.
 
 
+## D166 - The metrics page: its own scrape credential, never open (loopback included), the series cap and the counters that only grow (F21O3, 2026-12-15)
+
+**What go2rtc and MediaMTX do, measured and read.** go2rtc 1.9.15: `GET /metrics` answers `404`; the one reading is
+`/api/streams`. MediaMTX 1.21.3: `metrics: no`, a listener of its own (`metricsAddress :9998`), the page behind the
+`metrics` action, and a default internal user (`conf.go` 236-249) that grants `api`, `metrics` and `pprof` to 127.0.0.1
+and ::1 with no credential; a wrong credential is answered after a delay (`LogAndDelayError`), not limited; `metricsAllowOrigins`
+lists the origins; the page has no `# HELP`, no `# TYPE`, no cap and no cache.
+
+**What oxrtc does.** (1) `metrics.enabled` false by default, on the API's listener at `metrics.path` or on a listener of its
+own (`metrics.listen`, the API's connection limits and deadlines). (2) A credential of its own, `metrics.token` or
+`metrics.username` and `metrics.password`, accepted for `GET` on this route and nothing else; the API's credential reads the
+page too on the API's listener only, and never when the API is open (an open API does not open the page). The rule is
+`config::own_auth`, shared with `profiling:` (D152), so the two sections cannot drift. (3) Never open by default, loopback
+included: `allow_unauthenticated: true` is the explicit opt-in, said in the log at every start, and a section on with no
+credential and no opt-in refuses the start. (4) A wrong credential is `401` and, from one address group, a sixth in a
+minute is `429`: the web login's limiter, so a scrape token is guessed no faster than the API's. (5) The MediaMTX families
+under `metrics.compat` with its names and labels (D121), oxrtc's own in `oxrtc_`, written first so that `metrics.max_series`
+cuts per-session rows before it cuts the numbers that say the server is in trouble. (6) Counters only grow: a consumer's byte
+count leaves with the consumer, so the binary sums what the consumers present at each scrape delivered (`Tally`); a reader that
+connects and leaves between two scrapes is not counted, which is said in `docs/API.md`. (7) API requests are labelled by the
+route template the router matched, never the path a client sent, at most 512 (route, class) pairs and the rest under `<other>`.
+
+**Why this is the same or better.** The same page and filters as MediaMTX for a dashboard written for it, plus HELP/TYPE,
+OpenMetrics, gzip, a cap and a shared render it lacks; and a default that does not hand the server's numbers (the names of
+the streams, how many people watch each) to any local process, which MediaMTX does. Proven on the real path (go2rtc and
+FFmpeg as the camera, three RTSP and one HTTP FFmpeg reader, `apps/oxrtc/tests/metrics.rs`): the page names the stream, its
+readers by type and its sessions; the counters grow and one reader leaving does not make one fall; scraping ten times a
+second for five seconds leaves the readers' frame rate within 10% of five quiet seconds. Not done: the Prometheus server run
+against oxrtc and MediaMTX side by side, `promtool check metrics` on the live page, a WHEP browser viewer, the log counter by
+level and the per-address refusal counters (F21O1's `ListenerSource`).
+
 ## D161 - RTP over UDP to the RTSP server's readers: one shared socket pair, a session told apart by where its client listens, a report believed only about the stream it was sent (2026-12-15)
 
 F13S2. The RTSP server answered `461` to a UDP offer (D78), so FFmpeg's
@@ -11758,6 +11789,18 @@ on the way (PF1 stopped at `T`).
 
 **What would change it.** A client the table cannot reach with `app/key`, `app`, `key` (then the candidate list grows); a client that needs `StreamIsRecorded` or a status transaction number (then it is sent).
 
+## D211 - oxrtc's RTSP server is a camera for talkers: the ONVIF back channel, by the standard header and by go2rtc's query, one line at a time (F12D2, 2026-12-26)
+
+**Decision.** A client that sends `DESCRIBE` with `Require: www.onvif.org/ver20/backchannel` (ONVIF Streaming Specification 5.3.1, the standard way) or with go2rtc's `?backchannel=1` gets, after the stream's own tracks, one `m=audio 0 RTP/AVP <pt>` line with `a=sendonly` for each format the stream's speakers take (`Stream::talk_formats`, the sources in the stream's order, each format once, at most four; the formats the hub's talk adapter can turn into one of them follow when one is installed: Opus 48000/2, PCMA and PCMU at 8000). The payload type is RFC 3551's where the format has one (PCMU 0, PCMA 8, G.722 9, L16 mono and stereo at 44100 11 and 10) and 96 and up where not; `a=ptime` and `a=maxptime` are the speaker's. `SETUP` of a line (TCP interleaved; UDP alone is `461`, as go2rtc, until the server's UDP receives) names its channels; one line at a time, a second is `453` (as Dahua and Amcrest cameras answer a second back channel), a repeat is `400`. `PLAY` is `200` with no `RTP-Info` when only the back channel was set up. The client's RTP on the line's channel is read (version 2, CSRC, extension and padding skipped; a packet of another payload type or of another channel is dropped; RTCP is ignored), its 32-bit timestamp is made the line's 64-bit clock, and the payload goes as a `TalkFrame` into `Stream::open_talk`, which is opened by the FIRST packet and not by `PLAY` (a client that says nothing opens no session on the camera). Packets that arrive while the camera answers are kept (50 at most, the oldest dropped and counted). A client may send twice the real time and a second ahead; past it its packets are dropped and counted. The line ends with the connection and the connection ends with the line: a newer talker that took the speaker (`talk.takeover: replace`), a speaker that hung up, a line that ran its duration or one that could not be opened close the client's connection. `rtsp.allow_talk` (default `true`) turns the whole back channel off; so does `talk.max_lines: 0`. The same credential as reading (the gate runs before any of this), the per-address connection limits, the request timeouts and `talk.*` are what bound a talker.
+
+`Require` is read for the first time: its tags are matched without regard to case (RFC 2326 section 12.32), bounded (512 bytes, 16 tags), and a tag this server does not serve answers `551 Option not supported` with `Unsupported:` naming it (cleaned to what an option tag is made of, 64 long, four at most), on `DESCRIBE`, `SETUP` and `PLAY`.
+
+**What the references do.** go2rtc 1.9.15 (`pkg/rtsp/server.go`, `internal/rtsp/rtsp.go`, read; its client sends the header, its server never reads `Require`): the back channel only by `?backchannel=1`, TCP only, `461` otherwise; no `Require` of any kind is refused. MediaMTX 1.21.3 (measured on `mediamtx.exe` with a real FFmpeg publisher and a raw `DESCRIBE` on a path, 2026-12-26): `Require: www.onvif.org/ver20/backchannel` and `Require: foo.bar` both get `200` with the plain description; it has no back channel and no `551`.
+
+**Why this is the same or better.** Every client that talks to go2rtc's server talks to oxrtc's (the query, TCP interleaved), and the standard header that ONVIF clients, retina and go2rtc's own RTSP client send is served, which neither reference does. The one place oxrtc is stricter than both is a `Require` tag nobody serves: RFC 2326 11.1 says `551`, and the plan's decision (a client that needs a feature must not be told it works) is kept, at the price that a client that sends an unknown tag and plays anyway against go2rtc or MediaMTX gets `551` here; the clients this repository's tests read through (FFmpeg, go2rtc and MediaMTX pulling a stream, retina) send none. `rtsp.allow_talk: false` makes the standard tag one of those too.
+
+**Not in this decision.** Talk over UDP (the server's UDP receives nothing yet: F13), several back channel lines at once (one is what a camera takes), the SDP's `a=rtcp-mux`, an ONVIF device's audio outputs (F18).
+
 ## D205 - An RTSP request URI is read by one function, percent-decoded once, and a bad escape is a 400 (N-PATHS-REGEX PE2, 2026-12-26)
 
 **Decision.** `oxrtc_core::paths::rtsp_target(path, query)` is the only reading of what an RTSP request URI asks for. The path is percent-decoded once and loses the slashes at its edges; the query is kept as written; a `%` not followed by two hexadecimal digits, or decoded bytes that are not UTF-8, make no target and the request is answered `400`. The reader (`DESCRIBE`), the publisher's `_publish/<token>` path and the credential check all go through it, so what is checked is what is looked up. The name is then a stream name under `validate_stream_name` wherever it becomes a stream (no `..` segment, no control character, 256 bytes at most). The control a `SETUP` URL appends (`/trackID=N`, `/streamid=N`, one to three digits) is dropped only by the caller that asks for it, after the whole path found no stream, so a stream may be called `cam/trackID=0` as on go2rtc.
@@ -11915,6 +11958,69 @@ framing, and a swap under 200 requests in flight, each answered by exactly the o
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
 
+## D207 - Two-way audio's sound side is a helper crate, `oxrtc-talk`: any input to any speaker format, in process, with the loss handled where the sound is (F12A2, 2026-12-26)
+
+D66 fixed the contract: the core knows no codec, a hub-level `TalkAdapter` turns an input into the speaker's format
+when they differ. This is the adapter. What the two references do with the sound (read in `refs/go2rtc` and
+`refs/mediamtx`):
+
+- **go2rtc 1.9.15 converts nothing.** The browser must send the camera's own codec (README.md:444, "multi-source
+  two-way codec negotiation": it picks, among the sources of a stream, the one whose codec the browser has, and
+  suggests setting the camera to PCMA or PCMU). Its only audio processing on this path is `RepackG711`
+  (`pkg/pcm/handlers.go`): it collects the payloads until 1,024 bytes, sends them as one packet with the marker
+  always set (and a zero timestamp for a Reolink doorbell). That is 128 ms of A-law held back before anything is
+  sent, the packet size is not the camera's own, a lost or late packet is simply absent from what it concatenates
+  (the speaker hears the clock jump), and nothing is paced: a file is sent as fast as it is decoded.
+- **MediaMTX 1.21.3 has no two-way audio** (D66), so nothing is compared.
+
+Here a line's sound takes this chain, all in process and with no FFmpeg for any format the audio crate has
+(`crates/talk`): a reorder buffer (5 frames or 100 ms, adding nothing when the sound arrives in order), a gap in the
+timestamps made up (libopus' packet-loss concealment for Opus, silence for the codecs that have none, a gap past 2 s
+taken for a pause: the clock jumps, the next packet has the marker, nothing is invented), the decode to one channel
+(a stereo packet is mixed down by libopus itself), the gain, the level meter (peak and RMS per 100 ms), the resampler
+of D37 (86 dB), packets cut to the speaker's own `ptime` (held to its `maxptime`; 20 ms when it states none or one the
+encoder cannot take; Opus always 20 ms), the encoder of the speaker's format, and a pacer that lets a packet go no
+more than `talk.max_lead_ms` (200) before its time. The inputs are A-law, mu-law, L16 (one or two channels), Opus
+(2.5 to 120 ms, mono or stereo), G.722 and G.726; the speakers are the same, one channel (G.726 in either packing
+the camera's SDP names). AAC-LC, which has no in-process encoder, stays with F12C4's FFmpeg encoder.
+
+Why it is better than go2rtc's rule on every point that can be measured: no 128 ms of repacking (an in-order live
+line adds nothing of its own beyond the resampler: a test asserts that a push gives its packet in the same call or the
+next); any microphone codec reaches any camera (go2rtc: "codecs not matched"); a lost Opus packet is concealed by
+the codec and the speaker's clock keeps going (the plan's retina note: a packet stream that stops advancing is a
+speaker that clicks); a file is paced, so that a minute of speech takes a minute and not a burst the camera's buffer
+drops; the volume, the meter and the counters (frames in and out, dropped, late, concealed, discontinuities, queue
+depth) exist at all.
+
+Choices, with the reason:
+
+- **A helper crate, like `oxrtc-mp4` and `oxrtc-depacketize`**, depending on the core and `oxrtc-audio` and doing no
+  network I/O; the protocol crates reach it only through `Hub::set_talk_adapter`, so "protocol crates depend on the
+  core alone" still holds. `talk.enabled: false` leaves no adapter, and the core then accepts only an input already in
+  the speaker's format, as go2rtc does.
+- **The chain is a synchronous state machine with the clock passed in** (`Feeder::push/pop/wake_at`), the converter
+  of the core a thin async wrapper: every behaviour (loss, reorder, pause, pacing, bounds) is tested with a chosen
+  clock, and `next()` is cancel-safe because all state changes happen in the synchronous calls.
+- **Opus is decoded straight at the speaker's rate** (libopus decodes to 8, 12, 16, 24 and 48 kHz), so a microphone
+  to a G.711 speaker has no resampler; Opus speakers are fed at 16 kHz (wideband, mono packets, 20 ms).
+- **The quirk profiles are split by where they act.** The packet size a speaker wants is its `ptime` (a 1,024-byte
+  Reolink packet is `ptime` 128 for A-law at 8 kHz) and is the feeder's; a zero timestamp and a marker on every
+  packet are written on the wire and are the RTSP talker's (F12A3, F12A5), which overrides the frame's `pts` and
+  `marker` that the feeder keeps truthful.
+- **Bounds:** a frame is at most 64 KiB, the reorder buffer holds 5 frames and 128 KiB, the output queue 4 s (the
+  oldest go, counted), an Opus packet at most 120 ms by its TOC checked before libopus is asked for the samples.
+  `talk.volume_percent` is 0 to 400, saturating.
+
+Proof, on the real path: `crates/talk/tests/ffmpeg.rs` has FFmpeg 8.0.1 make a 1 kHz tone as 20 ms libopus packets
+and as raw A-law, mu-law, L16, G.722 and G.726, feeds each to every speaker format and has FFmpeg decode what comes
+out: 30 combinations, the level at 1 kHz within 1 dB of FFmpeg's own and a signal-to-noise ratio above 18 dB;
+`tests/chain.rs`: all 36 pairs of the six formats (no click at a packet join, the speaker's clock exact), a lost
+packet concealed and counted for every input, reorder bit-exact against in-order, a pause, `ptime` and `maxptime`,
+volume, a file paced to real time, a minute of sound sent in one instant held in 32 KB, and a minute with 5 % loss
+and local reordering for each input (bounded, loss counted, no panic); `tests/adapter.rs`: through the core's own fake
+speaker; `crates/audio/src/opus_decode.rs`; fuzz targets `talk_feed` and `opus_decode` with proptest twins.
+Not measured here: the CPU a line costs (bench scenario TW04, F12D3), a real camera (F12A3), and a Reolink-style
+wire profile (F12A5).
 ## D208 - The page is told about its microphone over /api/ws, `api.allow_talk` and `talk.max_per_ip` bound it (F12B2, 2026-12-26)
 
 F12B1 (D68) answers a page's microphone line and follows it in the WebRTC
@@ -11970,3 +12076,134 @@ operator can bound it.
    for F12A3 (the core's fake speaker proves the chain until then, in
    `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
    of the path (loss, drift, DTX, takeover messages) F12B4.
+
+## D212 - The slate's text changes as small pictures: the elapsed clock, a new cause, the group's own IDR, and what it costs (F24 G3, 2026-12-26)
+
+D171's slate drew its text once and, when the text changed, sent a whole new IDR picture. `H264Slate` now keeps the picture the
+decoder holds (a `Canvas`, which D171's lossless text makes exact) and sends a change as a P picture.
+
+What go2rtc 1.9.15 does: no slate. What MediaMTX 1.21.3 does (measured on the binary, 2026-12-26): a fixed 1920x1080 picture
+looped at 30 pictures a second with a keyframe each second, about 147 kbit/s (18 KB a second), no text, so no clock and no cause.
+What oxrtc does and why it is the same or better:
+
+- **The text of each picture is the text of its moment.** Every picture is expanded for the time it stands for (`open time +
+  n / fps`), so `%elapsed` reads `42 s`, `43 s`... and `%time` ticks, and a new cause (`update`) shows on the next picture
+  (at most 100 ms later at 10 pictures a second). `clock: true` (the default) adds a last line `%elapsed` to a text that has no
+  `%elapsed` of its own (`text::slate_text`); `clock: false` or a text that places `%elapsed` itself leaves the text alone.
+- **A change is a P picture of the macroblocks that differ** (`h264/update.rs`): `mb_skip_run` over the unchanged ones and an
+  `I_PCM` macroblock (`mb_type` 30 in a P slice) for each changed one, 385 bytes each, lossless, so the decoder's picture is again
+  the canvas exactly. Deblocking is off, so a skipped macroblock beside a coded one keeps its samples; a skipped macroblock
+  predicts a zero vector whatever its neighbours (an intra neighbour counts as a zero vector, 8.4.1.1 and 8.4.1.3). A
+  digit that ticks is 4 macroblocks, about 1.5 KB at 1080p and 640x360 alike; no picture is half-drawn, because the whole
+  change is one picture.
+- **The next IDR carries the current text.** An IDR is remade at the group boundary when the text moved since the last one
+  (and sent again unchanged when it did not), so a consumer that joins late is given an IDR and the few small pictures that
+  follow it, never the text of a minute ago. **The group is bounded:** a change is sent as a P picture only when it costs
+  less than the IDR picture and fits `GROUP_BUDGET` (256 KiB, or twice the IDR when that is larger); otherwise it is an IDR
+  picture at once and a new group (a whole new text, such as a cause with other words, is cheaper that way: the P picture
+  would carry the old and the new text). The cached group of a one-hour clock is bounded by construction and a test runs an
+  hour of pictures to hold it (640x360); the 1080p figure is below.
+- **Pacing:** unchanged from D171 (the pts are `n * 90000 / fps`, never summed; a timer that stalls skips to the picture now
+  due beyond 3 behind, one picture and not a burst; the first poll is the IDR). A proptest drives 40 to 400 irregular polls over
+  24 simulated hours at 1 to 30 pictures a second and holds the pts strictly increasing, on the grid and never ahead of the poll.
+- **CPU is kept where the text is.** A canvas remembers the macroblock rows it was painted on (`inked_macroblock_rows`): the
+  redraw clears only that band, the comparison with the previous picture reads only that band, the map of background
+  macroblocks only that band, and the canvas of the picture before last is reused (no allocation of three megabytes a tick).
+  A macroblock that is background beside background is one byte of the IDR (`0x27`), written without the syntax. These came
+  from measuring: the first version cost 0.5 % of a core at 1080p.
+
+Measured (release build, `crates/slate/tests/h264_figures.rs`, simulated 60 s at 10 pictures a second, best of three; the PC
+was shared with other lanes):
+
+| | bytes a second | the generator's CPU | first IDR | largest group |
+|---|---|---|---|---|
+| 640x360, clock on | 10,739 | 0.015 % of a core | 18,688 | 26,600 |
+| 640x360, clock off | 8,284 | 0.0006 % | 16,377 | 16,567 |
+| 1920x1080, clock on | 65,618 | 0.069 % | 117,205 | 164,515 |
+| 1920x1080, clock off | 41,762 | 0.0007 % | 83,316 | 83,525 |
+
+MediaMTX 1.21.3's slate for the same minute (`mtx_slate_cpu.py`: one process, `alwaysAvailable` with an H.264 track, RTSP over
+TCP, A B B A three times through `lane-run.sh`, 60 s a phase, the server process's CPU): **no reader 0.43 % of a core** (mean of
+six phases, 0.34 to 0.55) and **one reader 1.11 %** (mean of six, 0.39 to 1.41; one phase read 0.39 and the others 1.0 to 1.4: the
+reader had stopped receiving, so 1.25 % over the five that streamed). Its slate runs whether or not anyone reads it (it is
+always connected, D29); oxrtc's is generated only while someone reads (`always_available.hold`), and costs the 0.07 % above with
+a clock at 1080p (0.015 % at 640x360, nothing at all with the clock off) and no cost with no reader. The bench's AA03 therefore
+expects oxrtc's CPU under MediaMTX's with a reader and far under it without. **Bytes are where oxrtc is behind at 1080p:** 42
+to 66 KB a second against MediaMTX's 18 KB, because the text is lossless `I_PCM` and the IDR is repeated every 2 s (MediaMTX's
+keyframe each second is 10.5 KB of coded intra picture without any text). At 640x360 the slate is 8 to 11 KB a second. This is
+listed in ROADMAP for the owner (a lossy or transform-coded text, or a longer group for a slate, would close it; neither is
+decided here).
+
+Proof (real path): FFmpeg 8.0.1 `-xerror` decodes 14 s of the generator's own pictures at 640x360 and at the camera's 1920x1080
+(an x264 SPS) with the clock ticking from 59 min 55 s across the hour (a longer line), a cause change to another text and back,
+and every decoded picture is equal, byte for byte, to the canvas the generator drew for that picture (140 pictures each, 7 or
+more distinct texts); the same test with `clock: false` still decodes to one identical picture. Unit tests: a cause that changes a digit
+is a P picture under 1.2 KB, a whole new text is an IDR, the group budget forces an IDR, a one-hour clock stays under 256 KiB
+a group, a changed last macroblock has no trailing skip run, the row-wise comparison and the background map equal the
+macroblock-by-macroblock rules, `Canvas::block` equals `put` on each pixel.
+
+## D210 - A listening MPEG-TS source locks to the first sender of whole transport-stream packets, queues under a byte bound and reads the datagrams as one stream (F14 RAWNET3, 2026-12-26)
+
+`udp://` and `udp+mpegts://` (`crates/rawnet`) listen: an encoder pushes
+MPEG-TS at a port. MediaMTX 1.21.3 (`internal/staticsources/mpegts`, read, not
+copied) binds the socket, filters by `?source=` and feeds every datagram it gets
+to one demuxer; the track list is fixed once the first frames of the program are
+seen. go2rtc 1.9.15 has no such source: its users write
+`ffmpeg:udp://127.0.0.1:P#video=copy#audio=copy`, which starts an FFmpeg
+that listens when the first viewer asks and publishes into go2rtc's own RTSP
+server (command measured with `log: exec: debug`: `ffmpeg -hide_banner -v error
+-i udp://127.0.0.1:P -c:v copy -c:a copy -f rtsp rtsp://127.0.0.1:R/<hash>`).
+
+What oxrtc does, and why it is the same or better:
+
+- **The same**: the address as `udp+mpegts://ip:port`, `?source=` and
+  `?interface=` (the two spellings of the scheme), one socket a source, the
+  first transport-stream bytes start the stream.
+- **Better, the sender is locked.** The first sender of whole transport-stream
+  packets (a datagram of 188, 192 or 204 bytes times n, each with its sync
+  byte) holds the source; another address and port is counted and ignored until
+  the first has been silent for 2 s, when the next valid sender takes over (an
+  encoder restarted from another source port is carried on). Measured on a
+  looped H.264+AAC stream with a second FFmpeg pushing the same material 2 s
+  out of step for 7 s, a viewer reading 10 s: oxrtc 249 frames, **0** decode
+  errors; MediaMTX 286 frames, **85** decode-error lines (the two streams are
+  interleaved in one demuxer). One pass, one machine, not A B B A.
+- **Better, the tracks are discovered and may change**: `#program=N` follows a
+  program, a stream that appears later is added (go2rtc and MediaMTX fix the
+  list at the start), and a raw bitstream may be pushed instead (`#format=h264`,
+  `hevc`, `adts`, `mjpeg`...) through the same pump.
+- **Better, bounded**: the datagrams wait for the reader in a queue of 4 MiB
+  and what does not fit is shed and counted (`rtp_dropped`); `#max_pps` (50000)
+  sheds a flood before it reaches the demuxer; the sockets are counted by
+  `sources.max_listeners`.
+- **Datagram boundaries mean nothing**: the datagrams are one byte stream read
+  by `TsSource` (D168) through the one raw-format pump; the same frames come
+  whether a stream is cut in 1, 7, 188, 1316, 1317 or 4000 bytes (unit test,
+  and the fuzz target `udp_source` with its proptest twin cut a real stream where the
+  input says).
+- First picture after the viewer asks, camera already pushing (looped
+  640x360 H.264+AAC, one keyframe a second, 5 viewers one after the other, one
+  pass): oxrtc 1250 to 2703 ms (mean 1762), MediaMTX 1828 to 2687 ms (mean
+  2228). go2rtc's `ffmpeg:udp://` produced **no picture in 5 of 5 viewers, even
+  with 45 s allowed**: its FFmpeg is started by the viewer, probes a stream it
+  joins mid-GOP and is stopped by go2rtc at about 7 s with only decoder
+  messages in its error (`non-existing PPS 0 referenced`); a plain `ffmpeg -i udp://`
+  on the same stream does decode, so the cause is go2rtc's start and not the
+  stream; not further analysed, and not claimed for other encoders.
+- One viewer reading for 10 s, tree CPU and RSS (one pass): oxrtc 0.3 % and
+  18 MB, MediaMTX 0.9 % and 41 MB (go2rtc not measured: no picture).
+
+**Not better, and said.** Through a relay that drops 1 % of the datagrams (22
+of 1818), a viewer reading 10 s received **91 frames from oxrtc with no decode
+error and 211 from MediaMTX with 7 decode-error lines**. `TsSource` (D168) drops
+what a lost packet broke and a picture track waits for its next keyframe, so at
+a keyframe a second and two losses a second most of the time is a frozen
+picture instead of MediaMTX's damaged one. That is a policy of TSDMX2, not of
+this source; the owner decides whether a UDP source should pass the damaged
+pictures on after a loss (an option) or keep waiting for the keyframe (the
+default today). Listed in the roadmap.
+
+Not measured: the browser read (WebRTC in headless Edge), the encoders other
+than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
+`sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
+(1000 ms, 100 to 30000).

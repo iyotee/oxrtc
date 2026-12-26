@@ -108,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 22, "{sections:?}");
+    assert_eq!(sections.len(), 23, "{sections:?}");
 }
 
 #[test]
@@ -134,6 +134,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let sound = oxrtc_talk::Settings::default();
     let onvif = oxrtc_api::config::OnvifSection::default();
     let playback_limits = PlaybackSection::default().limits();
     let hass = oxrtc_hass::settings::Settings::default();
@@ -180,6 +181,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.username", None),
         ("rtsp.password", None),
         ("rtsp.local_auth", s(&rtsp.local_auth)),
+        ("rtsp.allow_talk", s(&rtsp.allow_talk)),
         ("rtsp.max_connections", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS)),
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
         ("rtsp.transports", s(&rtsp.transports)),
@@ -287,6 +289,9 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
         ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
         ("talk.takeover", s(&talk.takeover.as_str())),
+        ("talk.enabled", s(&true)),
+        ("talk.max_lead_ms", s(&sound.max_lead.as_millis())),
+        ("talk.volume_percent", s(&((sound.volume * 100.0).round() as u32))),
         ("talk.max_per_ip", s(&oxrtc_api::config::DEFAULT_TALK_PER_IP)),
         ("onvif.enabled", s(&true)),
         ("onvif.listen", None),

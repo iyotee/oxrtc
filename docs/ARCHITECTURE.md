@@ -75,10 +75,12 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
 `crates/rawnet` (`oxrtc-rawnet`, F14, RAWNET2) is another: sources that
-**listen**. `rtp://` and `udp+rtp://` are the first (RAWNET3 to RAWNET5 add
-MPEG-TS over UDP, RTP carrying MPEG-TS, Unix and TCP sockets). It depends on the
-core, on `oxrtc-net` (the UDP socket and the listener registry of RAWNET1) and
-on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
+**listen**. `rtp://` and `udp+rtp://` are the first, `udp://` and `udp+mpegts://`
+(MPEG-TS over UDP, RAWNET3) the second (RAWNET4 and RAWNET5 add RTP carrying
+MPEG-TS, Unix and TCP sockets). It depends on the core, on `oxrtc-net` (the UDP
+socket and the listener registry of RAWNET1), on `oxrtc-depacketize` (the one RTP
+path), on `oxrtc-rawfmt` (the pump and the raw-format readers) and on `oxrtc-mpegts`
+(the transport-stream source), never on another protocol crate.
 `sdp.rs` is a bounded SDP reader (media, `rtpmap`, `fmtp`, `c=`, `source-filter`),
 `spec.rs` the plan of a source (the URL, `?source=` and `?interface=`, the
 `#sdp=` or the `#video=`/`#audio=` shorthands, `#audio_port=`, the options),
@@ -87,10 +89,18 @@ on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
 demultiplexing, the sender lock, the reorder window, counts, the
 packets-a-second ceiling, the jitter; no clock and no socket in it), and
 `source.rs` the run: bind through `ListenerRegistry`, read datagrams, hand them
-to the receiver, depacketize what comes out in order and publish. The
-`RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
-buffer of `sources:`. The fuzz targets are `rtp_sdp` and `rtp_receiver` (`fuzzing.rs`,
-`fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
+to the receiver, depacketize what comes out in order and publish. The MPEG-TS source (RAWNET3) is `udp_spec.rs` (the plan: address,
+`?source=`/`#source=`, `#program=`, `#probe=`, `#format=`, the bounds), `sender.rs`
+(the lock on the first sender that sends whole transport-stream packets, released after
+2 s of silence, and the packets-a-second ceiling; no clock and no socket in it),
+`queue.rs` (the datagrams between the socket and the pump, bounded in bytes, read back as
+one byte stream several datagrams a read), `ts_reader.rs` (`TsSource` under the `RawReader`
+contract the pump reads, with the demuxer's numbers shared for `GET /api/streams`) and
+`udp_source.rs` (the run: bind, lock, queue, and `Pump::run` with the format forced to
+MPEG-TS, so that the frames reach the sink through the one path every raw source takes).
+The `RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
+buffer of `sources:`. The fuzz targets are `rtp_sdp`, `rtp_receiver` and `udp_source`
+(`fuzzing.rs`, `fuzzing_udp.rs`, `fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
 `crates/depacketize/src/jitter.rs` so that both read it from one place.
 
 `crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication
@@ -298,8 +308,8 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 `h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
 its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
-and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group, pts from the picture count); `text.rs` is what a slate says
-for each cause. The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
+`update.rs` writes the P picture that changes the text (the macroblocks that differ as `I_PCM`, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
+for each cause (and the clock line). The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
@@ -2113,6 +2123,26 @@ third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
 
+### The sound side: `crates/talk` (`oxrtc-talk`, F12A2, D207)
+
+The adapter the binary installs in the hub (`talk.enabled`, default true): `AudioAdapter` implements the core's
+`TalkAdapter` and builds one `Feeder` per line, wrapped as a `TalkConverter`. It depends on the core and on
+`oxrtc-audio`, does no network I/O, and runs no FFmpeg for any format the audio crate has.
+
+| File | What it holds |
+|---|---|
+| `codec.rs` | the formats a line reads (A-law, mu-law, L16 mono or stereo, Opus 48000 with one or two channels, G.722, G.726) and writes (the same, one channel), `input_spec` / `output_spec`, the decoder and encoder of each |
+| `jitter.rs` | the reorder buffer: 5 frames or 100 ms behind a gap, 128 KiB, a duplicate dropped; adds nothing to sound that arrives in order |
+| `feeder.rs` | the chain of one line, a synchronous state machine with the clock passed in: reorder, gap (concealed up to 2 s, a pause past it), decode, gain, level meter, resample, cut to the speaker's `ptime`, encode, queue (4 s, oldest dropped and counted), `FeederStats` |
+| `pace.rs` | the pacer: a packet leaves no earlier than `talk.max_lead_ms` before its time; a stall re-sets the clock instead of releasing a burst |
+| `levels.rs` | peak and RMS per 100 ms of what the speaker is given |
+| `converter.rs` | `AudioAdapter` and `LineConverter`: the async `next()`, cancel-safe because every state change is in the synchronous calls |
+| `fuzzing.rs` | the harness of the fuzz target `talk_feed` and its proptest twins |
+
+The Opus decoder is in `crates/audio/src/opus_decode.rs` (`oxrtc_audio::opus::Decoder`): decode at any of libopus' rates,
+a packet's duration read from its TOC and held to 120 ms before any sample is asked for, packet-loss concealment in spans
+of at most 120 ms rounded to 2.5 ms, DTX packets counted; its fuzz target is `opus_decode`.
+
 ## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
 
 A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a
@@ -2833,7 +2863,12 @@ Where the servers listen beyond a plain port, and who a peer really is.
   `PeerInfo` of `peer.rs` - the client's address, the address it reached,
   what carried it (TCP, TLS, later a WebSocket or an HTTP tunnel) and whether
   that is encrypted - so a wrapper of the socket touches no session) is the
-  same for both. `transport.rs` reads a `SETUP`'s `Transport` header whole into
+  same for both. `talk.rs`, `talk_sdp.rs` and `talk_rtp.rs` are the back channel of a
+  reading session (F12D2, D211): `talk_sdp.rs` reads `Require` (bounded, case-folded) and writes the
+  `a=sendonly` audio lines of the speaker formats `Stream::talk_formats` found, `talk.rs` is the session's
+  talk half (it sets one line up over TCP interleaved, opens `Stream::open_talk` at the first packet in a task
+  of its own, keeps what arrives meanwhile, and ends the connection when the line ends), `talk_rtp.rs` reads
+  the client's RTP, lengthens its clock and caps what is sent ahead of real time. `transport.rs` reads a `SETUP`'s `Transport` header whole into
   typed offers (its own parser, D78), takes the first offer in the client's
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and
@@ -3132,6 +3167,32 @@ a service runs is the console program's: `apps/oxrtc/src/supervisor.rs`'s
 a log in a file (`logsink::file::FileSink`: 10 MiB, one predecessor) since a service has no
 console. The systemd unit is a file (`packaging/systemd/oxrtc.service`), held
 to what PACKAGING.md says by `scripts/tests/test_systemd_unit.py`.
+
+## The metrics page (F21O3, D166)
+
+`crates/api/src/metrics_route.rs` serves `GET /metrics` (and
+`metrics_router` for a listener of its own); the page is built from three
+places and written by `oxrtc-metrics` (below):
+
+| Source | Where | What |
+|---|---|---|
+| The hub | `apps/oxrtc/src/observe.rs` (`HubSource`, the `MetricsSource` the API takes) | streams, sources, consumers, limits, the output memory budget; MediaMTX's paths and sessions as a `compat::Input` |
+| The API | `crates/api/src/metrics_api.rs` (`ApiState::collect_api`) | requests by route template and status class, a latency histogram per template, in flight, the slots of sockets and responses, web sessions |
+| The writer | `crates/metrics` | the families, the cap, the formats, the cache |
+
+The credential is `config::own_auth`, the one rule `profiling:` follows too:
+a token, a user name and password, or neither with `allow_unauthenticated`.
+The page's credential is checked by the route itself, outside the API's
+authentication, and a wrong one is counted in a `Logins` limiter of its own
+(5 a minute per address group, then `429`). `cors::apply` is the one
+cross-origin rule of the API and of this page, with the page's own list
+(`metrics.origin`). oxrtc's own families are written first, so that when the
+series cap cuts, it cuts the per-session rows a client creates and not the
+numbers that say the server is in trouble. The API's request counters are one
+layer outside everything but the profiler's span; it does nothing while the
+page is off. Not yet: the sessions of F21O1's contract (the consumers are
+listed as they are in the hub), the process and runtime numbers (F21O4), the
+protocol collectors (F21O5), the log counter by level.
 
 ## Metrics exposition (`crates/metrics`, F21O2, D121, D122)
 

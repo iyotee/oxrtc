@@ -1841,6 +1841,7 @@ dependencies = [
  "oxrtc-hooks",
  "oxrtc-http-client",
  "oxrtc-logsink",
+ "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -1851,6 +1852,7 @@ dependencies = [
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-slate",
+ "oxrtc-talk",
  "oxrtc-webrtc",
  "proptest",
  "rpassword",
@@ -1882,6 +1884,7 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-diag",
  "oxrtc-hooks",
+ "oxrtc-metrics",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -2262,7 +2265,9 @@ dependencies = [
  "bytes",
  "oxrtc-core",
  "oxrtc-depacketize",
+ "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-rawfmt",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
@@ -2373,6 +2378,7 @@ dependencies = [
  "oxrtc-depacketize",
  "oxrtc-net",
  "proptest",
+ "retina",
  "rtsp-types",
  "rustls",
  "sdp-types",
@@ -2385,6 +2391,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -2411,6 +2418,18 @@ dependencies = [
  "proptest",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "oxrtc-talk"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "proptest",
  "tokio",
 ]
 

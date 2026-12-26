@@ -8,6 +8,7 @@
 
 use crate::font::{self, CELL_H, CELL_W};
 use crate::template::MAX_TEXT;
+use std::ops::Range;
 
 /// Widest canvas, in pixels (8K).
 pub const MAX_WIDTH: usize = 8192;
@@ -180,6 +181,9 @@ pub struct Canvas {
     u: Vec<u8>,
     v: Vec<u8>,
     background: Yuv,
+    /// The luma rows that anything but the background was painted on: outside them every sample is the
+    /// background, which lets a redraw clear and compare only the band of the text.
+    inked: Range<usize>,
 }
 
 impl Canvas {
@@ -201,6 +205,7 @@ impl Canvas {
             u: vec![bg.u; chroma],
             v: vec![bg.v; chroma],
             background: bg,
+            inked: 0..0,
         })
     }
 
@@ -250,6 +255,7 @@ impl Canvas {
         if x >= self.coded_width || y >= self.coded_height {
             return;
         }
+        self.mark(y, y + 1);
         if let Some(luma) = self.y.get_mut(y * self.coded_width + x) {
             *luma = colour.y;
         }
@@ -304,21 +310,120 @@ impl Canvas {
         }
     }
 
-    /// A `size` x `size` square of ink, clipped to the visible picture.
+    /// A `size` x `size` square of ink, clipped to the visible picture: what
+    /// `put` on each of its pixels does, a row at a time (the chroma samples
+    /// the square touches are the ones at half its coordinates).
     fn block(&mut self, x: usize, y: usize, size: usize, ink: Yuv) {
-        for dy in 0..size {
-            for dx in 0..size {
-                if x + dx < self.width && y + dy < self.height {
-                    self.put(x + dx, y + dy, ink);
-                }
+        let (x1, y1) = (x.saturating_add(size).min(self.width), y.saturating_add(size).min(self.height));
+        if x >= x1 || y >= y1 {
+            return;
+        }
+        self.mark(y, y1);
+        for row in y..y1 {
+            if let Some(span) = self.y.get_mut(row * self.coded_width + x..row * self.coded_width + x1) {
+                span.fill(ink.y);
             }
         }
+        let stride = self.coded_width / 2;
+        for row in y / 2..=(y1 - 1) / 2 {
+            let span = row * stride + x / 2..row * stride + (x1 - 1) / 2 + 1;
+            if let Some(cb) = self.u.get_mut(span.clone()) {
+                cb.fill(ink.u);
+            }
+            if let Some(cr) = self.v.get_mut(span) {
+                cr.fill(ink.v);
+            }
+        }
+    }
+
+    /// Records that the luma rows `from..to` were painted.
+    fn mark(&mut self, from: usize, to: usize) {
+        self.inked = if self.inked.is_empty() { from..to } else { self.inked.start.min(from)..self.inked.end.max(to) };
+    }
+
+    /// The macroblock rows that anything but the background was painted on (empty: none). Every
+    /// sample outside them is the background.
+    pub fn inked_macroblock_rows(&self) -> Range<usize> {
+        if self.inked.is_empty() { 0..0 } else { self.inked.start / 16..self.inked.end.div_ceil(16) }
+    }
+
+    /// Paints the whole canvas with the background again, keeping its buffers (only the rows that
+    /// were painted on are written).
+    pub fn clear(&mut self) {
+        let (bg, rows) = (self.background, self.inked_macroblock_rows());
+        let wide = self.coded_width;
+        for (plane, stride, rows_per_mb, value) in
+            [(&mut self.y, wide, 16, bg.y), (&mut self.u, wide / 2, 8, bg.u), (&mut self.v, wide / 2, 8, bg.v)]
+        {
+            let span = rows.start * rows_per_mb * stride..rows.end * rows_per_mb * stride;
+            if let Some(band) = plane.get_mut(span) {
+                band.fill(value);
+            }
+        }
+        self.inked = 0..0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_paints_what_put_paints_on_each_of_its_pixels() {
+        for (width, height) in [(64, 48), (33, 17), (16, 16)] {
+            for (x, y, size) in [(0, 0, 1), (3, 5, 4), (7, 7, 9), (30, 14, 16), (63, 47, 3), (1, 1, 2), (500, 2, 4)] {
+                let ink = Rgb(0xF0, 0x20, 0x30).to_yuv();
+                let (mut fast, mut slow) = (
+                    Canvas::new(width, height, Rgb(9, 9, 9)).unwrap(),
+                    Canvas::new(width, height, Rgb(9, 9, 9)).unwrap(),
+                );
+                fast.block(x, y, size, ink);
+                for dy in 0..size {
+                    for dx in 0..size {
+                        if x + dx < width && y + dy < height {
+                            slow.put(x + dx, y + dy, ink);
+                        }
+                    }
+                }
+                assert!(
+                    fast.y == slow.y && fast.u == slow.u && fast.v == slow.v,
+                    "{width}x{height} at {x},{y} size {size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_but_the_background_lies_outside_the_inked_rows() {
+        let mut canvas = Canvas::new(200, 150, Rgb(0x20, 0x20, 0x20)).unwrap();
+        assert!(canvas.inked_macroblock_rows().is_empty());
+        canvas.fill_rect(5, 40, 30, 3, Rgb(0xFF, 0, 0));
+        canvas.draw_text("HELLO\nWORLD", Rgb(0xFF, 0xFF, 0xFF));
+        let rows = canvas.inked_macroblock_rows();
+        let bg = canvas.background();
+        let fresh = Canvas::new(200, 150, Rgb(0x20, 0x20, 0x20)).unwrap();
+        let stride = canvas.coded_width();
+        for (y, (a, b)) in canvas.y.chunks(stride).zip(fresh.y.chunks(stride)).enumerate() {
+            assert!((rows.start * 16..rows.end * 16).contains(&y) || a == b, "luma row {y}");
+        }
+        for (plane, value) in [(&canvas.u, bg.u), (&canvas.v, bg.v)] {
+            for (y, row) in plane.chunks(stride / 2).enumerate() {
+                assert!(
+                    (rows.start * 8..rows.end * 8).contains(&y) || row.iter().all(|&s| s == value),
+                    "chroma row {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clear_is_a_new_canvas() {
+        let mut canvas = Canvas::new(40, 30, Rgb(0x20, 0x20, 0x20)).unwrap();
+        canvas.draw_text("X", Rgb(0xFF, 0xFF, 0xFF));
+        canvas.clear();
+        let fresh = Canvas::new(40, 30, Rgb(0x20, 0x20, 0x20)).unwrap();
+        assert!(canvas.y == fresh.y && canvas.u == fresh.u && canvas.v == fresh.v);
+    }
 
     #[test]
     fn colours_convert_to_limited_range_bt709() {

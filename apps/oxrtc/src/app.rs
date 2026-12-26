@@ -72,6 +72,8 @@ pub struct Addresses {
     pub webrtc: SocketAddr,
     /// The profiler's listener of its own (`profiling.listen`), when it has one.
     pub profiling: Option<SocketAddr>,
+    /// The metrics page's listener of its own (`metrics.listen`), when it has one.
+    pub metrics: Option<SocketAddr>,
 }
 
 /// What a start knows besides the configuration.
@@ -192,6 +194,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // What the transcodes' FFmpeg waits on its input: a transcode's
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
+        allow_talk: config.rtsp.allow_talk,
         request_timeout: seconds(config.rtsp.request_timeout_seconds, defaults.request_timeout),
         session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
         setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),
@@ -319,6 +322,16 @@ fn queue_budget(configured: QueueLimits, default: QueueBudget) -> QueueBudget {
 
 /// The hub's limits: the oxrtc-only keys of `api:` (D16) and the queue
 /// budgets of `rtsp:` and `webrtc:` (D15), each over its default.
+/// The sound adapter's settings: each key of `talk:` over its default.
+pub(crate) fn talk_settings(talk: &oxrtc_api::config::TalkSection) -> oxrtc_talk::Settings {
+    let defaults = oxrtc_talk::Settings::default();
+    oxrtc_talk::Settings {
+        max_lead: talk.max_lead_ms.map_or(defaults.max_lead, |ms| std::time::Duration::from_millis(ms as u64)),
+        volume: talk.volume_percent.map_or(defaults.volume, |percent| percent as f32 / 100.0),
+        ..defaults
+    }
+}
+
 pub(crate) fn hub_limits(config: &Config) -> Limits {
     let defaults = Limits::default();
     let streams = config.api.streams;
@@ -448,6 +461,11 @@ impl App {
         if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
             hub.set_h264_transcode(h264_transcode_source);
         }
+        // What a microphone or a file sends to a speaker, turned into what the
+        // speaker takes, in process (F12A2, D207), unless the file turns it off.
+        if config.talk.enabled.unwrap_or(true) {
+            hub.set_talk_adapter(Arc::new(oxrtc_talk::AudioAdapter::new(talk_settings(&config.talk))));
+        }
 
         // The slates of `always_available:` (F24P2): the section's files are
         // read here, bounded, and what a stream shows while its source is away
@@ -493,6 +511,7 @@ impl App {
         let playback_listeners = crate::recordings::bind(config).await?;
         let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let profiling_listener = crate::diag::bind(config).await?;
+        let metrics_listener = crate::observe::bind(config).await?;
         let onvif_listener = crate::onvif_device::bind(config, onvif_device.as_ref()).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
@@ -512,6 +531,7 @@ impl App {
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
+            metrics: metrics_listener.as_ref().map(|(_, addr)| *addr),
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
@@ -595,6 +615,7 @@ impl App {
             api = api.with_config_path(path);
         }
         api = crate::diag::apply(config, api, &cancel)?;
+        api = crate::observe::apply(config, api, &hub, VERSION, launch.logs.clone())?;
         if let Some(logs) = launch.logs {
             api = api.with_logs(logs);
         }
@@ -654,6 +675,10 @@ impl App {
         if let Some((listener, addr)) = profiling_listener {
             crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
             tracing::info!(%addr, "profiling: listen");
+        }
+        if let Some((listener, addr)) = metrics_listener {
+            crate::observe::serve(listener, &api, cancel.child_token(), &tasks);
+            tracing::info!(%addr, "metrics: listen");
         }
         if let (Some((listener, addr)), Some(device)) = (onvif_listener, &onvif_device) {
             crate::onvif_device::serve(listener, device.clone(), cancel.child_token(), &tasks);

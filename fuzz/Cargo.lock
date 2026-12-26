@@ -1795,6 +1795,7 @@ dependencies = [
  "oxrtc-rtsp-server",
  "oxrtc-rtsp-tunnel",
  "oxrtc-slate",
+ "oxrtc-talk",
  "oxrtc-tplink",
  "oxrtc-webrtc",
  "oxrtc-wsd",
@@ -1990,7 +1991,9 @@ dependencies = [
  "bytes",
  "oxrtc-core",
  "oxrtc-depacketize",
+ "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-rawfmt",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2112,6 +2115,16 @@ dependencies = [
  "oxrtc-core",
  "oxrtc-mp4",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-talk"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "tokio",
 ]
 
 [[package]]

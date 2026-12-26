@@ -1,4 +1,4 @@
-//! The Opus encoder: libopus 1.6 through the `opus` crate (D28, D37).
+//! The Opus encoder (and, in [`Decoder`], decoder): libopus 1.6 through the `opus` crate (D28, D37).
 //!
 //! Set as FFmpeg's `libopus` is set by go2rtc's `opus` template
 //! (`-c:a libopus -application:a lowdelay`): the restricted low-delay
@@ -6,7 +6,9 @@
 //! for one channel (64 kbit/s) and complexity (10), 20 ms a packet, one
 //! channel. RTP always carries Opus at a clock of 48000 (RFC 7587).
 
-/// Why the encoder failed.
+pub use super::opus_decode::{Decoder, DecoderStats, MAX_FRAME_MS};
+
+/// Why the encoder or the decoder failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpusError(pub String);
 

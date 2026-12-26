@@ -26,6 +26,7 @@ mod ingest;
 pub mod listen;
 pub mod logging;
 mod memory;
+mod observe;
 pub mod onvif;
 mod onvif_device;
 pub mod paths;

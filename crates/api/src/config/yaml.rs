@@ -358,6 +358,14 @@ impl Walker {
                         _ => return Err(invalid("rtsp.local_auth", "true or false")),
                     }
                 }
+                // oxrtc only (F12D2): ONVIF's back channel, go2rtc's `?backchannel=1`.
+                "allow_talk" => {
+                    rtsp.allow_talk = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid("rtsp.allow_talk", "true or false")),
+                    }
+                }
                 "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
                 other if super::timeouts::rtsp_key(&mut rtsp, other, value, &format!("rtsp.{other}"))? => {}
@@ -655,6 +663,16 @@ impl Walker {
         Ok(profiling)
     }
 
+    fn metrics(&mut self, value: &Value) -> Result<super::MetricsSection, ConfigError> {
+        let mut metrics = super::MetricsSection::default();
+        for (key, value) in self.entries(mapping(value, "metrics")?, "metrics") {
+            if !super::metrics::key(&mut metrics, key, value, &format!("metrics.{key}"))? {
+                self.warn_unknown("metrics.", key);
+            }
+        }
+        Ok(metrics)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -695,6 +713,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "profiling" => config.profiling = walker.profiling(value)?,
+            "metrics" => config.metrics = walker.metrics(value)?,
             "app" => config.app = walker.app(value)?,
             "paths" => config.paths.entries = super::paths::entries(value, &mut walker.warnings)?,
             "pathDefaults" => {
