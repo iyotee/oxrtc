@@ -59,9 +59,18 @@ pub fn prefix_for(uri: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether XML 1.0 lets `c` appear in a document at all (section 2.2).
+pub(crate) fn is_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+}
+
 /// `text`, with `&`, `<` and `>` escaped (character data; `>` is not
 /// strictly required by XML but is escaped for the same reason the ONVIF
-/// examples this crate is proven against do).
+/// examples this crate is proven against do). A carriage return is written
+/// as `&#13;` (a parser turns a literal one into a line feed), and a
+/// character XML 1.0 forbids (NUL, U+0001 to U+001F but tab, line feed and
+/// carriage return, U+FFFE, U+FFFF) as U+FFFD: written raw it makes the whole
+/// document ill-formed, and the peer's parser then reads none of it.
 pub fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -69,14 +78,18 @@ pub fn escape_text(text: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            _ => out.push(c),
+            '\r' => out.push_str("&#13;"),
+            c if is_xml_char(c) => out.push(c),
+            _ => out.push('\u{FFFD}'),
         }
     }
     out
 }
 
 /// `value`, with `&`, `<` and `"` escaped (an attribute value written in
-/// double quotes).
+/// double quotes), a tab, line feed and carriage return as references (a
+/// parser normalises a literal one to a space) and a forbidden character as
+/// U+FFFD, as [`escape_text`] does.
 pub fn escape_attr(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
@@ -84,7 +97,11 @@ pub fn escape_attr(value: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '"' => out.push_str("&quot;"),
-            _ => out.push(c),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            c if is_xml_char(c) => out.push(c),
+            _ => out.push('\u{FFFD}'),
         }
     }
     out
@@ -168,3 +185,7 @@ impl Writer {
         self.out
     }
 }
+
+#[cfg(test)]
+#[path = "writer_tests.rs"]
+mod tests;

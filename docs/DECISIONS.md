@@ -11445,6 +11445,59 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
 
+## D199 - The ONVIF device authenticates its callers itself, outside the API's credential (F18 OVC1, OVC3, 2026-12-23)
+
+**Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
+on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
+(`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
+300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
+and `api.password`.
+
+**What go2rtc 1.9.15 does** (measured on the reference binary, plan section 1.2): its `/onvif/` has no authentication of its own
+and sits behind the API's middleware, which trusts loopback; with `api.username` and `api.password` set, a SOAP call with no
+credential from 127.0.0.1 is answered `200`, and a remote one needs the API's Basic or Bearer, which no ONVIF client
+sends - so with a credential configured a real ONVIF client (Home Assistant, ONVIF Device Manager, an NVR) cannot use it at all.
+It answers `GetProfiles` to anyone with every stream's name, a 2 MiB body is accepted, an unknown operation is `400 text/plain`
+`unsupported operation`, a `SystemReboot` with no credential exits the process, and its serial number is the request's `Host`.
+**MediaMTX 1.21.3** has no ONVIF.
+
+**Where it is better, and why.**
+- A real ONVIF client works with a credential set; the API's own credential is never asked of it.
+- Only the operations ONVIF's Core specification calls `PRE_AUTH` answer without a credential (`GetSystemDateAndTime`,
+  `GetServices`, `GetCapabilities`, `GetWsdlUrl`, each service's `GetServiceCapabilities`); the stream list is behind it.
+- A wrong WS-Security token is the same SOAP fault whichever part was wrong; ten failures from one address (an IPv6 peer by its
+  /64) in 60 s are `429` for 60 s, the right password included; nonces are never forgotten to make room (a full cache refuses a new
+  nonce), so a recorded header cannot be replayed by filling it.
+- A device with no credential behind an API that has one is never served open: `onvif.enabled: true` stops the start, an unset key
+  serves nothing and says why (the plan said "refused at start"; for an unset key a quiet refusal would have broken every existing
+  token-only configuration the day this lands).
+- The body is bounded (64 KiB), the answer is in the SOAP version the request came in, the `Host` is written into an answer only
+  as a plain `host[:port]`, the serial follows the host's name and the configuration path and not the address.
+
+**Choices, and what is not proven yet.** The own listener is the API's own `serve_with_limits` (one accept loop, one set of
+connection limits) with the device's bounds (64 connections, 16 per address, 5 s head, 20 s request, 60 s keep-alive), not a second
+server. The `PRE_AUTH` list is the one the plan names; the access-class table of the Core specification was not available offline and
+the list has to be checked against it. Not in this decision: TLS on the own listener (F26's seam), the Media, Events and PTZ
+services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters.
+
+**Measured on the live listener (2026-12-26).** Three defects only a real client showed, each fixed with a test that failed
+before. (1) `curl --digest` probes with an empty POST: the device answered `400 not a SOAP envelope` before it looked at the
+credential, so curl never learnt how to sign; a body that is no envelope names no operation, so nothing is open to the caller and
+the answer is now the `401` with its challenges (a signed caller gets the `400`). (2) The challenge listed SHA-256 first: the
+Windows build of curl (SSPI) signs with the first challenge it reads and fails with "an authentication function returned an error"
+on `algorithm=SHA-256` (measured against a throwaway server: SHA-256 alone and SHA-256 first fail, MD5 alone and MD5 first sign),
+so the order is MD5 first, SHA-256 second, one nonce; a client that scans for the strongest still finds it, and go2rtc offers MD5
+alone. (3) A fault's subcode (`ter:NotAuthorized`, `wsse:FailedAuthentication`) is a QName in text whose prefix nothing declared:
+onvif-zeep-async, which Home Assistant uses, failed the whole answer with "No namespace defined for 'ter'" instead of raising the
+fault; the Fault element now declares the prefix it uses. Then, on the live listener: `curl` Digest and Basic (right and wrong),
+httpx's `DigestAuth`, onvif-zeep-async 4.3.0 through `update_xaddrs`, `GetSystemDateAndTime`, `GetDeviceInformation` (a wrong
+password is a `Fault`), go2rtc 1.9.15 as the client (`GetCapabilities` 200 pre-auth, `GetDeviceInformation` 200 with its
+nanosecond-precision `Created`, 400 with a wrong password; its `GetProfiles` is 400 until OVC2 serves Media), a replayed nonce, a
+`Created` ten minutes old, 10 failures then `429` with `Retry-After` while the pre-auth clock still answers, a head that trickles
+closed at 5 s, and 70 silent connections from one address (the per-address bound let go of all but a handful).
+
 ## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
 
 **The question.** `GetStreamUri` and `GetSnapshotUri` return text the camera chose, and oxrtc connects to it with the user's credential. A
@@ -11479,6 +11532,47 @@ an address its name does not resolve to is played at the name: both measured by 
 
 **Not done here.** The resolver (`Session`, the SOAP calls), so the proof on the real path (go2rtc's server behind oxrtc, a camera restarting on a
 new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s remainder; the stand-in tests hold the policy and the choice.
+
+## D197 - go2rtc's WebSocket as a source client: the V1 offer at once, candidates both ways, the socket closed once the peer connection is up, a server's error classed by whether waiting helps (F29 WS2, 2026-12-23)
+
+**The question.** `webrtc:ws://host:1984/api/ws?src=cam` pulls a stream from a go2rtc (or, now, from another oxrtc) over its
+WebSocket API. Which offer does it send, what does it do with the socket, and how is a server's `error` told apart?
+
+| | go2rtc 1.9.15 (`internal/webrtc/client.go` `go2rtcClient`, `webrtc.go` `asyncHandler`, run 2026-12-23) | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A WebSocket source | `webrtc:ws://` and `wss://` | none: a WebRTC source is WHEP only (`whep://`, `wheps://`) | `webrtc:ws://` and `wss://` |
+| The offer | V1: `{"type": "webrtc/offer", "value": <sdp>}`; its server also reads V2 (`webrtc`, `{type, sdp, ice_servers}`) and answers in the form it was asked | n/a | V1 by default (both go2rtc's and oxrtc's servers read it); V2 only when `#ice_servers=` is written for that source, with those servers and no other |
+| The media lines | video recvonly, audio recvonly, audio sendonly (always) | n/a | video and audio recvonly as `#media=` and `#codecs=` allow; the sendonly line comes with the speaker (WP5) |
+| Candidates | trickled both ways as `webrtc/candidate`, the offer sent before any is found; no end marker is sent | n/a | the same, 64 each way, none already in the offer; no end marker is sent; the peer's go through D188's admission |
+| The socket | `defer conn.Close()`: closed once the peer connection is up or has failed; the server keeps the session | n/a | the same, and also when the source is stopped (within a second), when the server writes an `error`, or when the answer does not come in 10 s; a server that hangs up after answering does not fail a session that still connects |
+| The answer wait | none (the read blocks until the socket dies) | n/a | 10 s |
+| Credentials | Basic from the address's user and password (`Dial`) | n/a | the same; `#token` as a bearer and `#header=` as written; none are in the request line or an error |
+| The certificate of `wss://` | verified by Go's default dialer; no pin | n/a | verified; `#fingerprint=` pins it; `#insecure` skips |
+| Redirects on the upgrade | Go's dialer follows none for a WebSocket, an error | n/a | refused, named by status, no request repeated elsewhere |
+| A refusal | `{"type": "error", "value": "webrtc/offer: stream not found"}` | n/a | classed (below) |
+| Listing | its consumer is `webrtc`, `protocol: "ws+udp"` (measured) | n/a | the source lists `ws+udp` as go2rtc's own word |
+
+**Chosen.** `crates/webrtc/src/source/go2rtc_ws.rs` and `signal/go2rtc.rs`. V1 is sent unless the operator wrote `#ice_servers=` for the
+source, because the only servers a V2 offer can carry that matter are the ones this peer should open its own connection with, and
+this server's own list (its TURN credentials) is configuration, not something to hand to whichever upstream a source names. oxrtc's own
+`/api/ws` reads V2 and ignores the servers (D173); go2rtc's builds its peer connection with them.
+
+A server's `error` is classed by whether waiting can help, because the hub does not make a viewer wait for a source that declined:
+`stream not found` and `codecs not matched` are `declined` (nothing will change), a limit (`too many`, `limit`, `busy`) is `busy`, and
+anything else is `unreachable` with the server's words cut at 200 printable characters (go2rtc answers the same `error` for a camera it has
+not connected yet, which is up on the next try). The first draft classed every `error` as declined: a viewer who subscribed before the camera
+had published was refused at once with `NoMatchingSource`, which two tests on the real path showed.
+
+A socket that ends without a close frame is a transport failure (`Io`), not a breach of the framing (`Protocol`): `oxrtc-net::ws` maps
+tungstenite's `ResetWithoutClosingHandshake` accordingly, and the source is retried as an unreachable one is.
+
+**Measured.** 20 tests of the dialect on real sockets with the contract's `FakePeer`; `crates/webrtc/tests/pull_ws.rs` against go2rtc 1.9.15
+(60 pictures decoded by FFmpeg with `-xerror`, the consumer listed by go2rtc as `ws+udp` and gone after the pull, the password through the
+address, a wrong or missing one refused, an unknown stream declined with `stream not found`); `apps/oxrtc/tests/pull_ws.rs`, a chain of two
+oxrtc over `/api/ws`.
+
+**Not done here.** The sendonly audio line (WP5), a ping and pong on the signalling socket (it lives for the length of ICE), Kinesis' and
+OpenIPC's envelopes (WS3, WS5), a headless Edge reading the chain's downstream, and bench WR06.
 
 **The `auth:` section and the dry run.** `crates/auth/src/config.rs` reads the section from a parsed YAML value (every key checked, every error `auth.users[2].pass: ...`: the key, never the value; MediaMTX's top-level `authMethod`, `authInternalUsers`, `authHTTP*` and `authJWT*` spellings are read as the keys they name, both spellings in one file refused), `assemble.rs` builds the users and applies the start-up refusals (an anonymous user holding more than `read` and `playback` without `auth.allow_anonymous`; `any` holding `api` while the API listens beyond loopback; a name used twice; no user able to do `api` when the internal method is alone and `api.allow_unauthenticated` is unset; and those of the pieces), and `oxrtc auth check` runs one request through the engine built from a file (`allow: user alice permission 1` or `deny: ...`, never a secret). MediaMTX's default hands `api`, `metrics` and `pprof` to `any` on localhost: oxrtc's equivalent is the same user with `ips` written out. Only `oxrtc auth check` reads the section today; the server's configuration reader (`crates/api/src/config/auth.rs`, the schema, `docs_configuration.rs` rows) takes it with the wiring of F20A5, so the keys are not yet in CONFIGURATION.md as keys a server honours.
 
@@ -11763,3 +11857,59 @@ login, the permissions both ways, the origin policy refused then allowed then re
 framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
+
+## D208 - The page is told about its microphone over /api/ws, `api.allow_talk` and `talk.max_per_ip` bound it (F12B2, 2026-12-26)
+
+F12B1 (D68) answers a page's microphone line and follows it in the WebRTC
+server (`MicState`). F12B2 puts that where a page can read it and where an
+operator can bound it.
+
+1. *The `talk` message.* After the answer and its candidates, `/api/ws`
+   writes `{"type":"talk","value":{"state":...}}` for an offer that had a
+   microphone line, and again at every change of the line. `state` is
+   `idle`, `opening`, `active` (`speaker`: `pcma/8000`), `ended` or
+   `unavailable` (`reason`). It is an object and not the one-line string
+   F12B1 sketched (`unavailable: <reason>`): a page branches on `state`
+   without parsing text, and a later field (a level, a queue depth) does not
+   change what a client reads. go2rtc 1.9.15's own player and Home Assistant's
+   card ignore it: `www/video-rtc.js` hands every message to each mode's
+   `onmessage`, and the `webrtc` handler is a `switch` on `msg.type` with no
+   default (`webrtc/candidate`, `webrtc/answer`, `error`), the `mse`, `hls`
+   and `mjpeg` handlers return on any other type (read in the reference's
+   source, lines 349-360 and 533-550). The type is not `error` on purpose:
+   go2rtc's player closes its peer connection on an `error` whose text names
+   `webrtc/offer`. MediaMTX has no such socket. An offer with no microphone
+   line hears nothing new, so go2rtc's clients see exactly what they saw.
+2. *The texts are the server's.* `TalkState::value` redacts a reason (a
+   camera's refusal may quote its URL), removes control characters and cuts it
+   to 200 characters; a state name comes from a closed list; nothing the page
+   sent is echoed (`talk_state.rs`, a proptest over any text).
+3. *`api.allow_talk`* (default `true`, a permission like the others of `api:`,
+   `Reload::Live`): read at every offer from the API's settings snapshot and
+   handed to the answerer as the reason the line is refused
+   (`WebRtcAnswerer::answer(.., talk_off)`, every route that answers an offer
+   passes it: `POST /api/webrtc`, `/api/ws`, the RTSPtoWeb shim). It is the
+   API-side twin of `webrtc.allow_microphone` (restart): either refuses the
+   line, naming its key. go2rtc has no switch (a page may talk to any camera
+   with a speaker); the default is on because go2rtc's page and the WebRTC
+   Camera card talk unasked and a page with no speaker to reach holds nothing.
+   `GET /api` shows it in `allow.talk` so that the web interface offers a
+   Talk button only where it answers (F12B3).
+4. *`talk.max_per_ip`* (default 2, 1 to 16): lines one address's pages hold
+   open at once with their microphones, an IPv6 address counted for its `/64`
+   (`PerIpLimit`, the same grouping as sessions and connections). The place is
+   taken with the page's FIRST packet, not at the answer: a page that opens a
+   microphone and never speaks takes none (D68, point 4) and a page that
+   speaks past the bound is told `unavailable: too many microphones from your
+   address (talk.max_per_ip 2)` and its sound is dropped and drained, never
+   queued. Two pages of one household on a camera is the common case; the
+   bound is for the page that opens many tabs. The listing as a consumer is
+   the core's (`talk/webrtc`, with the page's `remote_addr` and `user_agent`,
+   not counted against `max_consumers_per_stream`); the bound sits in the
+   WebRTC crate because the core has no address for a line but the tag's text.
+   The other ways to start a line (the audio player, F12C) are bounded by their
+   own routes and by `talk.max_lines`.
+5. *What is not here.* The end-to-end proof with the real RTSP speaker waits
+   for F12A3 (the core's fake speaker proves the chain until then, in
+   `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
+   of the path (loss, drift, DTX, takeover messages) F12B4.

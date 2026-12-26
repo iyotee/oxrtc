@@ -84,13 +84,23 @@ async fn the_profiler_on_its_own_listener_profiles_a_running_server_and_names_wh
     }
 
     // Who holds the memory.
-    let heap = ask("/debug/pprof/heap?debug=1").await;
-    assert_eq!(heap.status, 200, "{}", heap.text());
-    let body = heap.text();
     // The readers keep up, so their queues are empty and listed by no row
-    // (the API's tests hold one back); the group of pictures is the owner.
-    for owner in ["stream cam;gop cache", "process;unattributed"] {
-        assert!(body.contains(owner), "{owner} is not in the heap profile: {body}");
+    // (the API's tests hold one back); the group of pictures is the owner. A
+    // stream is `ready` from its first description of the tracks, before its
+    // first keyframe opens the cache: the profile is read until the cache is
+    // there (CI's Windows runner read it once at 1.7 s, and one run in six
+    // here), never once.
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let heap = ask("/debug/pprof/heap?debug=1").await;
+        assert_eq!(heap.status, 200, "{}", heap.text());
+        let body = heap.text();
+        if body.contains("stream cam;gop cache") {
+            assert!(body.contains("process;unattributed"), "the remainder is not in the heap profile: {body}");
+            break;
+        }
+        assert!(tokio::time::Instant::now() < until, "stream cam;gop cache is not in the heap profile: {body}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 
     // Where the time goes: two captures, the second refused while the first runs.

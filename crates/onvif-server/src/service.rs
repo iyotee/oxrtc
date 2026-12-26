@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use oxrtc_onvif::device_sys::DiscoveryMode;
 use oxrtc_onvif::fault::{Fault, Side, subcode};
 use oxrtc_onvif::soap::{Envelope, EnvelopeBuilder, Version};
+use oxrtc_onvif::xml::QName;
 
 use crate::auth::{Attempt, AuthConfig, Authenticator, Denied, Verdict};
 use crate::limits::Limits;
@@ -212,6 +213,22 @@ impl DeviceService {
         let envelope = match Envelope::parse(&request.body, self.settings.limits.xml) {
             Ok(e) => e,
             Err(_) => {
+                // No operation to name, so nothing is open to this caller: an
+                // unsigned request (curl's `--digest` probes with an empty
+                // body) is told how to sign, not that its body is wrong.
+                let none = QName { ns: None, local: String::new() };
+                let attempt = Attempt {
+                    operation: &none,
+                    header: &[],
+                    authorization: request.header("authorization"),
+                    method: &request.method,
+                    target: &request.target,
+                    peer: request.peer,
+                    now: self.clock.now(),
+                };
+                if let Verdict::Denied(denied) = self.auth.check(&attempt) {
+                    return denied_response(guess, &denied);
+                }
                 return fault_response(
                     guess,
                     400,

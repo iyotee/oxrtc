@@ -169,7 +169,11 @@ macro_rules! single_op {
 
             fn parse_response(b: &Node) -> Result<$ty, Error> {
                 expect_response::<Self>(b)?;
-                b.kid("Configuration").map($parse).ok_or(Error::Missing("Configuration"))
+                // The WSDL names the element `Configuration`; go2rtc 1.9.15 answers
+                // `GetVideoEncoderConfiguration` with the type's own name
+                // (`tt:VideoEncoderConfiguration`), so both are read.
+                let own = Self::NAME.strip_prefix("Get").unwrap_or(Self::NAME);
+                b.kid("Configuration").or_else(|| b.kid(own)).map($parse).ok_or(Error::Missing("Configuration"))
             }
         }
     };

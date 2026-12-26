@@ -251,11 +251,22 @@ pub fn auth() -> Auth {
 /// The profiler's own token, for an API built by [`profiled`].
 pub const PROFILER_TOKEN: &str = "prof-tok-1234";
 
+/// An ONVIF device that answers `200` to anything: the routes it serves are
+/// outside the API's credential, and the pages' examples are answered by it.
+#[derive(Debug)]
+pub struct NullOnvif;
+
+impl oxrtc_api::OnvifDevice for NullOnvif {
+    fn handle(&self, _: oxrtc_api::OnvifRequest) -> oxrtc_api::OnvifResponse {
+        oxrtc_api::OnvifResponse { status: 200, headers: Vec::new(), body: Bytes::from_static(b"ok") }
+    }
+}
+
 /// An API with the profiler on, its longest capture one second (a route
 /// answered with no `seconds` is a one-second capture, not thirty).
 pub fn profiled() -> Api {
     Api::build(|s| {
-        s.with_profiling(
+        s.with_onvif(Arc::new(NullOnvif)).with_profiling(
             Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
             1,
             false,
@@ -287,6 +298,11 @@ pub struct FakeAnswerer {
     pub patched: Mutex<Vec<(String, String)>>,
     /// Each `DELETE` that reached it.
     pub closed: Mutex<Vec<String>>,
+    /// The reason the API gave for refusing the microphone of each offer
+    /// (`api.allow_talk`), in the same order as `seen`.
+    pub talk_offs: Mutex<Vec<Option<String>>>,
+    /// What the next answers say of the offer's microphone line.
+    pub mic: Mutex<Option<oxrtc_api::MicAnswer>>,
 }
 
 /// The resource id the fake answers name.
@@ -307,6 +323,8 @@ impl FakeAnswerer {
             refusal: Mutex::new(None),
             patched: Mutex::new(Vec::new()),
             closed: Mutex::new(Vec::new()),
+            talk_offs: Mutex::new(Vec::new()),
+            mic: Mutex::new(None),
         })
     }
 
@@ -333,15 +351,18 @@ impl WebRtcAnswerer for FakeAnswerer {
         offer_sdp: String,
         remote: Option<SocketAddr>,
         user_agent: Option<String>,
+        talk_off: Option<String>,
     ) -> BoxFuture<'static, Result<Answered, AnswerError>> {
         self.seen.lock().unwrap().push((stream.name().to_owned(), offer_sdp, remote));
         self.agents.lock().unwrap().push(user_agent);
+        self.talk_offs.lock().unwrap().push(talk_off);
+        let mic = self.mic.lock().unwrap().clone();
         let result = self.result.clone();
         let delay = self.delay;
         let resource = self.resource.clone();
         Box::pin(async move {
             tokio::time::sleep(delay).await;
-            result.map(|sdp| Answered { sdp, resource })
+            result.map(|sdp| Answered { sdp, resource, mic })
         })
     }
 

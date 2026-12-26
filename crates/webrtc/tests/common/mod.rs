@@ -21,6 +21,7 @@ mod client;
 mod mic_client;
 pub mod paths;
 pub mod publisher;
+pub mod pull_sources;
 pub mod pulled;
 pub mod refs;
 pub mod turn_server;
@@ -264,6 +265,7 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
         tcp: true,
         playout: oxrtc_webrtc::Playout::default(),
         microphone_off: None,
+        microphone_max_per_ip: 2,
         ..WebRtcConfig::default()
     };
     WebRtcServer::bind(config, CancellationToken::new()).await.unwrap()

@@ -277,6 +277,9 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // The ONVIF device authenticates its callers itself: WS-Security or
+        // HTTP Digest, never the API's Bearer or Basic (D199).
+        .merge(state.onvif.clone().map_or_else(Router::new, |device| crate::onvif::routes(device, None)))
         // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
         .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
             crate::debug_routes::pprof(&state)
@@ -439,7 +442,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, remote, user_agent).await {
+    match answerer.answer(stream, offer, remote, user_agent, state.talk_off()).await {
         Ok(answer) => Ok(form.answer(answer, &prefix)),
         Err(error) => Err(refused_offer(&state, &name, &error)),
     }

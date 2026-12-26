@@ -569,6 +569,17 @@ impl Walker {
         Ok(hls)
     }
 
+    fn onvif(&mut self, value: &Value) -> Result<super::OnvifSection, ConfigError> {
+        let mut onvif = super::OnvifSection::default();
+        for (key, value) in self.entries(mapping(value, "onvif")?, "onvif") {
+            if !super::onvif::key(&mut onvif, key, value, &format!("onvif.{key}"))? {
+                self.warn_unknown("onvif.", key);
+            }
+        }
+        onvif.check()?;
+        Ok(onvif)
+    }
+
     fn talk(&mut self, value: &Value) -> Result<super::TalkSection, ConfigError> {
         let mut talk = super::TalkSection::default();
         for (key, value) in self.entries(mapping(value, "talk")?, "talk") {
@@ -675,6 +686,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "hls" => config.hls = walker.hls(value)?,
             "record" => config.record = super::record::parse(value, &mut walker.warnings)?,
             "talk" => config.talk = walker.talk(value)?,
+            "onvif" => config.onvif = walker.onvif(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
             "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,

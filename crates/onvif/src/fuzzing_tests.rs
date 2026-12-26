@@ -39,6 +39,84 @@ fn wsse_token_on_empty_garbage_and_a_real_header_never_panics() {
     assert!(wsse_roundtrip("admin", "pw", [2; 16], 1_700_000_000, -50_000, true).is_ok());
 }
 
+#[test]
+fn every_fixture_goes_through_the_typed_harness_and_back_out_of_every_builder() {
+    // The harness writes back what each typed parser read and reads that again
+    // (`rebuilt!`): over every real and built answer of the crate, so that a
+    // builder which writes what its own parser refuses is found here, with the
+    // answer of a camera, and not only by a fuzzer's luck.
+    fn walk_dir(dir: &std::path::Path, count: &mut usize) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk_dir(&path, count);
+            } else if path.extension().is_some_and(|e| e == "xml") {
+                let data = std::fs::read(&path).unwrap();
+                if let Err(why) = onvif_response(&picked(0x20, &data)) {
+                    panic!("{}: {why}", path.display());
+                }
+                *count += 1;
+            }
+        }
+    }
+    let mut count = 0;
+    walk_dir(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"), &mut count);
+    assert!(count >= 150, "{count} fixtures read");
+}
+
+#[test]
+fn mutated_fixtures_never_make_a_builder_write_what_its_parser_refuses() {
+    // A deterministic stand-in for the fuzzer on structured input (bytes from
+    // the proptest twin almost never form an answer): each fixture is cut,
+    // doubled, flipped or given a control character at pseudo-random places,
+    // and the harness must still hold - nothing panics, every parsed message
+    // is written as XML its parser reads, and the writing settles.
+    fn collect(dir: &std::path::Path, out: &mut Vec<Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, out);
+            } else if path.extension().is_some_and(|e| e == "xml") {
+                out.push(std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"), &mut files);
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state >> 33).unwrap()
+    };
+    for file in &files {
+        for _ in 0..12 {
+            let mut data = file.clone();
+            for _ in 0..=next() % 3 {
+                let at = next() % data.len();
+                let len = 1 + next() % 40;
+                match next() % 5 {
+                    0 => data[at] ^= 1 << (next() % 8),
+                    1 => drop(data.drain(at..(at + len).min(data.len()))),
+                    2 => {
+                        let chunk: Vec<u8> = data[at..(at + len).min(data.len())].to_vec();
+                        data.splice(at..at, chunk);
+                    }
+                    3 => data.insert(at, [0, 1, 8, 11, 13, 31][next() % 6]),
+                    _ => data.truncate(at.max(1)),
+                }
+                if data.is_empty() {
+                    data.push(b'<');
+                }
+            }
+            if let Err(why) = onvif_response(&picked(0x20 + u8::try_from(next() % 40).unwrap(), &data)) {
+                panic!("{why}\n{}", String::from_utf8_lossy(&data));
+            }
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn any_bytes_as_a_wsse_token_never_panic(data: Vec<u8>) {

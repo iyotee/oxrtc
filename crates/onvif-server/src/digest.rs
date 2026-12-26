@@ -158,9 +158,12 @@ impl DigestTable {
         self.len() == 0
     }
 
-    /// The `WWW-Authenticate` values of a `401` to `peer`: SHA-256 first,
-    /// MD5 second, one nonce shared by both. Empty when no nonce could be
-    /// made.
+    /// The `WWW-Authenticate` values of a `401` to `peer`: MD5 first, SHA-256
+    /// second, one nonce shared by both. A client signs with the first it
+    /// reads, and the Windows build of curl (SSPI) answers a SHA-256 first
+    /// with "an authentication function returned an error" and never signs,
+    /// measured; one that scans for the strongest still finds it. Empty when
+    /// no nonce could be made.
     pub fn challenge(&self, peer: Option<IpAddr>, now: i64, stale: bool) -> Vec<String> {
         let nonce = new_nonce();
         if nonce.is_empty() {
@@ -190,7 +193,7 @@ impl DigestTable {
             table.insert(nonce.clone(), Issued { at: now, group: g, last_nc: 0 });
         }
         let stale = if stale { ", stale=true" } else { "" };
-        [Algorithm::Sha256, Algorithm::Md5]
+        [Algorithm::Md5, Algorithm::Sha256]
             .into_iter()
             .map(|a| {
                 format!(

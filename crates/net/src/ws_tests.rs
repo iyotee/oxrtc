@@ -235,3 +235,35 @@ async fn wss_checks_the_certificate_and_an_unverified_one_is_a_choice() {
     let options = WsOptions { verify: false, ..WsOptions::default() };
     assert!(connect(&url, &options, &Tls::new(Vec::new())).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_pinned_certificate_opens_the_socket_whoever_signed_it_and_another_is_refused() {
+    let identity = crate::testing::identity(&["localhost"]);
+    let server = crate::ServerTls::from_pem(identity.cert_pem.as_bytes(), identity.key_pem.as_bytes(), &[]).unwrap();
+    let (l, port) = listener().await;
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = l.accept().await else { return };
+            let acceptor = server.acceptor();
+            tokio::spawn(async move {
+                let Ok(secured) = acceptor.accept(tcp).await else { return };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(secured).await else { return };
+                while let Some(Ok(m)) = ws.next().await {
+                    if m.is_text() {
+                        let _ = ws.send(m).await;
+                    }
+                }
+            });
+        }
+    });
+    let url = format!("wss://localhost:{port}/api/ws");
+    let pin = crate::pin::digest(&identity.cert_der).unwrap();
+    // No root trusts it, and the pin is enough.
+    let mut ws = connect_pinned(&url, &WsOptions::default(), pin, &Tls::new(Vec::new())).await.unwrap();
+    ws.send_text("pinned".into()).await.unwrap();
+    assert_eq!(ws.recv().await.unwrap(), Some(WsMessage::Text("pinned".into())));
+    // Another digest: refused, naming the one the server presented.
+    let e = connect_pinned(&url, &WsOptions::default(), [7; 32], &Tls::new(Vec::new())).await.unwrap_err();
+    let WsError::Tls(why) = e else { panic!("{e:?}") };
+    assert!(why.contains("#fingerprint"), "{why}");
+}

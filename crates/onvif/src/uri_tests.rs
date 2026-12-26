@@ -42,3 +42,35 @@ fn unreachable_and_private_hosts_are_told_apart() {
     assert!(!is_private_host("8.8.8.8"));
     assert_eq!(host_of("rtsp://a:b@h:1/x"), Some("h"));
 }
+
+#[test]
+fn every_spelling_of_this_machine_is_unreachable() {
+    // The C library's resolver reads all of these as an address of this machine
+    // (inet_aton: fewer than four parts, octal, hexadecimal, one 32-bit number)
+    // and an IPv4-mapped IPv6 literal reaches the IPv4 address it wraps; a
+    // camera that announces one is asking this server to call itself.
+    for h in [
+        "::ffff:127.0.0.1",
+        "::ffff:0.0.0.0",
+        "[::1]",
+        "127.1",
+        "127.0.1",
+        "0x7f.0.0.1",
+        "0x7f000001",
+        "2130706433",
+        "017700000001",
+        "0177.0.0.1",
+        "127.255.255.254",
+        "0",
+        "0.1.2.3",
+        "localhost.",
+        "LocalHost.",
+        "api.localhost",
+        "a.b.localhost.",
+    ] {
+        assert!(is_unreachable_host(h), "{h}");
+    }
+    for h in ["::ffff:192.168.1.9", "128.0.0.1", "126.255.255.255", "notlocalhost", "localhost.example", "fe80::1"] {
+        assert!(!is_unreachable_host(h), "{h}");
+    }
+}

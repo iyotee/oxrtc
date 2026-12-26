@@ -6,7 +6,7 @@
 //! and any credentials; the policy of when to do so (OVB3) is the caller's,
 //! the parts are here.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// A URI cut at its authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,13 +87,63 @@ pub fn host_of(uri: &str) -> Option<&str> {
     split(uri).map(|p| p.host)
 }
 
-/// Whether `host` is an address no other machine can reach: unspecified
-/// (`0.0.0.0`, `::`), loopback, or `localhost`.
+/// Whether `host` is an address no other machine can reach: this machine
+/// under any spelling the C library's resolver reads (`127.1`, `0x7f.0.0.1`,
+/// `2130706433`, `::ffff:127.0.0.1`, `localhost.`, `x.localhost`), the
+/// unspecified address, or the `0.0.0.0/8` block. A name that is not one of
+/// these is not unreachable by this test; a caller that must keep a camera
+/// from steering the server to a local service rebases every host but the one
+/// the user wrote (`oxrtc-onvif-client`'s `xaddr::rebase` does).
 pub fn is_unreachable_host(host: &str) -> bool {
-    if host.eq_ignore_ascii_case("localhost") {
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let name = bare.trim_end_matches('.').to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") {
         return true;
     }
-    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified() || ip.is_loopback())
+    if let Ok(v6) = name.parse::<Ipv6Addr>() {
+        return match v6.to_ipv4_mapped() {
+            Some(v4) => is_this_machine(v4),
+            None => v6.is_unspecified() || v6.is_loopback(),
+        };
+    }
+    inet_aton(&name).is_some_and(is_this_machine)
+}
+
+/// Loopback, the unspecified address and the rest of `0.0.0.0/8`.
+fn is_this_machine(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.octets().first() == Some(&0)
+}
+
+/// An IPv4 address as the C library's `inet_aton` reads it: one to four
+/// parts, each decimal, octal (leading 0) or hexadecimal (0x), the last
+/// filling the bytes left.
+fn inet_aton(text: &str) -> Option<Ipv4Addr> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = Vec::with_capacity(parts.len());
+    for part in &parts {
+        let (digits, radix) = match part.strip_prefix("0x") {
+            Some(hex) => (hex, 16),
+            None if part.len() > 1 && part.starts_with('0') => (part.get(1..)?, 8),
+            None => (*part, 10),
+        };
+        if digits.is_empty() && radix == 16 {
+            return None;
+        }
+        numbers.push(u64::from_str_radix(digits, radix).ok()?);
+    }
+    let (last, leading) = numbers.split_last()?;
+    let room = 8 * (5 - u32::try_from(numbers.len()).ok()?);
+    if leading.iter().any(|n| *n > 255) || *last >= 1u64 << room {
+        return None;
+    }
+    let mut value = *last;
+    for (i, n) in leading.iter().enumerate() {
+        value |= n << (24 - 8 * u32::try_from(i).ok()?);
+    }
+    u32::try_from(value).ok().map(Ipv4Addr::from)
 }
 
 /// Whether `host` is a private IPv4 address (RFC 1918) or link-local.

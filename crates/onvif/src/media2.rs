@@ -8,7 +8,7 @@ use crate::op::{Operation, expect_request, expect_response, open_root};
 use crate::profile::{parse_profile, write_profile};
 use crate::svc_caps::service_capabilities_op;
 use crate::tree::Node;
-use crate::value::{Error, MAX_PROFILES, NodeExt, clean_uri, limited};
+use crate::value::{Error, MAX_ENTRIES, MAX_PROFILES, NodeExt, clean_uri, limited};
 use crate::writer::{Writer, ns};
 
 /// The request of `GetProfiles`: one profile by token and/or the
@@ -124,9 +124,13 @@ impl Operation for GetProfiles {
     fn parse_request(body: &Node) -> Result<ProfilesRequest, Error> {
         expect_request::<Self>(body)?;
         // `Type` is repeated, and each may itself be a list (`xs:list`).
+        // A client sends at most a few (`All`, `VideoSource`...); a hostile one
+        // may pack tens of thousands of words into a document, so the list is
+        // cut like every other list this crate reads.
         let types = body
             .kids("Type")
-            .flat_map(|t| t.text_of().split_whitespace().map(str::to_string).collect::<Vec<_>>())
+            .flat_map(|t| t.text_of().split_whitespace().map(str::to_string))
+            .take(MAX_ENTRIES)
             .collect();
         Ok(ProfilesRequest { token: body.kid_text("Token").map(str::to_string), types })
     }

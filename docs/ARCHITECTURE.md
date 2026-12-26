@@ -817,6 +817,24 @@ drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
 
+**oxrtc as an ONVIF device** (`crates/onvif-server`, GAP F18 stream C, `OVC1`
+and `OVC3`, D199) is a sans-socket service core: `DeviceService::handle` takes
+one `Request` (method, target, headers, body, peer, time) and returns one
+`Response`, so the same code serves the API's `/onvif` routes and the own
+listener (`onvif.listen`) and is fuzzed with no network. `auth.rs` decides
+before any operation runs: the ONVIF `PRE_AUTH` operations answer anyone,
+everything else needs one of WS-Security (`PasswordDigest`, or `PasswordText`
+while `onvif.allow_password_text`), HTTP Digest (`digest.rs`, RFC 7616, MD5
+and SHA-256) or Basic, and `limits.rs` counts failures by address (the /64 of
+an IPv6 peer) and answers 429 once 10 fall in 60 s. The crate does not know
+axum: `crates/api/src/onvif.rs` defines the `OnvifDevice` trait with its own
+`OnvifRequest` and `OnvifResponse` (the API depends on no protocol crate),
+registers `/onvif*` outside the API's credential middleware (the device has
+its own credential, `onvif.username`/`password` else the API's) and serves the
+own listener on the API's `serve_with_limits`; `apps/oxrtc/src/onvif_device.rs`
+adapts the two and builds the device from the configuration. The Media
+services (OVC2) are not written: `GetServices` lists the Device service only.
+
 **ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
 in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
 services: `SoapTransport` reuses one connection per device, sends one
@@ -979,6 +997,19 @@ speaker at the first packet (`Stream::open_talk`) and feeds its
 `TalkHandle`; the task ends, and the speaker is let go, with the session. A
 session with no subscription (a microphone alone) is a session whose
 `Subscription` is absent.
+
+The protocol surface (F12B2, D208). `answer_resource_with` takes the reason a
+caller refuses the line for one offer (`api.allow_talk`, read at every request
+by the API and handed down through `WebRtcAnswerer::answer`'s `talk_off`);
+the page's place among its address's pages (`talk.max_per_ip`, a
+`PerIpLimit`) is taken with the first packet and held until the line ends. The
+API's `Answered::mic` (`MicAnswer`) is the line's outcome in the API's own
+words: `apps/oxrtc/src/backends_talk.rs` turns the WebRTC server's `MicOutcome`
+into it, with a task that carries each `MicState` across as a `TalkState`.
+`/api/ws` (`ws/conn.rs`) keeps the receiver beside the socket's other work and
+writes each state as a `talk` message (`ws/message.rs`); the line's listing as
+a consumer (`talk/webrtc`, the page's `remote_addr` and `user_agent`) is the
+core's.
 
 **A publisher's session** (`ingest/`, F11 WHIPE2, D179). `WebRtcServer::accept_publisher(&Ingest,
 &PublishRequest, offer, user_agent)` answers a WHIP offer on the server's shared socket, the ICE-TCP listener and
@@ -2129,6 +2160,7 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `ice.rs` | `#ice_servers=<json>`, bounded, never quoting a value |
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
 | `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
+| `go2rtc_ws.rs`, `go2rtc_ws_session.rs`, `signal/go2rtc.rs` | go2rtc's WebSocket as a client (F29 WS2, D197): `Go2rtcWs` (the socket of `oxrtc-net::ws`, the offer, the answer, candidates both ways, the socket closed once the peer connection is up), `WsSession` (the driver's session: the engine's reasons and the server's `error` after the answer) and the envelope codec of go2rtc's `{type, value}` (bounded decoder, encoders, the class of a server's `error`); the fuzz target `ws_signal` reads the decoder |
 
 ## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
 
