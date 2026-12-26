@@ -13,8 +13,10 @@ const MAX_INPUT: usize = 96 * 1024;
 const MAX_HELD: usize = 4096 + 192_000 / 50 * 16 + 64;
 
 type Frames = Vec<(i64, usize)>;
+/// (clock rate, channels, codec) of each announced track.
+type Tracks = Vec<(u32, u16, Codec)>;
 
-fn run(format: &Format, data: &[u8], step: usize) -> Result<(Vec<(u32, u16, Codec)>, Frames, Vec<u8>), String> {
+fn run(format: &Format, data: &[u8], step: usize) -> Result<(Tracks, Frames, Vec<u8>), String> {
     let mut reader = Registry::builtin().build(format, &ReaderOptions::default()).map_err(|e| e.to_string())?;
     let mut units = Vec::new();
     for piece in data.chunks(step) {
@@ -47,11 +49,12 @@ fn run(format: &Format, data: &[u8], step: usize) -> Result<(Vec<(u32, u16, Code
 
 /// The format the first byte names: a WAV, or a raw form with its rate and channels.
 fn format_of(mode: u8) -> Format {
-    let rates = [8000, 16_000, 44_100, 48_000, 11_025, 192_000, 1000, 22_050];
-    let kind = [PcmKind::Alaw, PcmKind::Mulaw, PcmKind::L16][usize::from(mode >> 3) % 3];
-    match mode & 7 {
-        7 => Format::Wav,
-        n => Format::RawPcm { kind, rate: rates[usize::from(n)], channels: (mode >> 5) % 8 + 1 },
+    let rates = [8000, 16_000, 44_100, 48_000, 11_025, 192_000, 1000];
+    let kinds = [PcmKind::Alaw, PcmKind::Mulaw, PcmKind::L16];
+    let kind = kinds.get(usize::from(mode >> 3) % 3).copied().unwrap_or(PcmKind::L16);
+    match rates.get(usize::from(mode & 7)) {
+        None => Format::Wav,
+        Some(rate) => Format::RawPcm { kind, rate: *rate, channels: (mode >> 5) % 8 + 1 },
     }
 }
 

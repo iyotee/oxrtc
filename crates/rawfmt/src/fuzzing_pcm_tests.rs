@@ -69,7 +69,7 @@ fn seeds() -> Vec<(&'static str, Vec<u8>)> {
         ("wav_mulaw_unknown_size", [vec![0x17], wav(7, 8, 8000, 1, 0xFFFF_FFFF, &tone)].concat()),
         ("wav_8bit_refused", [vec![7u8], wav(1, 8, 8000, 1, 4000, &tone)].concat()),
         ("raw_alaw", [vec![0u8], tone.clone()].concat()),
-        ("raw_l16_stereo_48k", [vec![0x70 | 0x18 | 3], tone].concat()),
+        ("raw_l16_stereo_48k", [vec![0x2b], tone].concat()),
     ]
 }
 
