@@ -13,7 +13,7 @@ use rtsp_types::headers::{CONTENT_BASE, CONTENT_TYPE, RANGE, RTP_INFO, SESSION, 
 use tokio::time::Instant;
 
 use crate::Shared;
-use crate::conn::{Reply, Req, target};
+use crate::conn::{Reply, Req, request_target};
 use crate::egress::Egress;
 use crate::outbox::Outbox;
 use crate::pace::{pace_wait, pace_within, reads_for_a_transcode};
@@ -69,11 +69,18 @@ impl Reader {
     pub(crate) async fn describe(shared: &Shared, peer: SocketAddr, request: &Req) -> Result<(Self, Reply), Reply> {
         let fail = |status| reply(request, status).build(Vec::new());
         let asked = Instant::now();
-        let (name, query) = target(request).ok_or_else(|| fail(StatusCode::BadRequest))?;
+        let asked_for = request_target(request).ok_or_else(|| fail(StatusCode::BadRequest))?;
+        let (name, query) = (asked_for.path().to_owned(), asked_for.query().to_owned());
         if name.starts_with(PUBLISH_PREFIX) {
             return Err(fail(StatusCode::Forbidden));
         }
-        let stream = shared.hub.get(&name).ok_or_else(|| fail(StatusCode::NotFound))?;
+        // The whole path first (a stream may be called `a/trackID=0`), then the path
+        // without the control a SETUP URL appends to a name.
+        let stream = shared
+            .hub
+            .get(&name)
+            .or_else(|| asked_for.without_control().and_then(|bare| shared.hub.get(bare)))
+            .ok_or_else(|| fail(StatusCode::NotFound))?;
         let want = Want::from_query(&query).map_err(|_| fail(StatusCode::BadRequest))?;
         // A reader writes what it reads (the NVR's segmenter, a sound
         // transcode): the deep queue by default, so a pause of a few seconds
