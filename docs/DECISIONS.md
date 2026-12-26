@@ -11455,6 +11455,15 @@ as it writes them, held to goldens recorded from the binary). Three choices that
 3. **Off unless the file allows it** (`api.allow_path_changes`, default `false`, as `allow_config_write` and `allow_reload`): a caller who changes a path
    decides which hosts the server connects to. `Content-Type: application/json` is required (a cross-site form can send any bytes with the other types),
    a body is 64 KiB at most, 20 changes a minute per address, 1024 entries.
+4. **The keys that run a command or write a file are the file's alone, and every source passes the hub's check** (`paths_guard.rs`). MediaMTX's
+   `Path` struct gives the API every key with a JSON tag, hooks included (`conf/path.go`, no filter in `internal/api`: read in the source, not run), so
+   its credential holder can have the server run a command (`runOnInit`) or write a file. Here a change through the API may keep the hooks (`runOn*`),
+   `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and the `forward` destinations as they are in force and may not give them another value:
+   `403`, naming the key, never the value (a round trip of a whole entry as read passes; clearing a hook does not; deleting an entry does, it only takes a
+   command away). The rule compares the value in force, so it needs no list of "files that allow it" until F19, F23 and F25 bring their own keys; those lanes
+   add the permission where the family is served. Every source the new table gives is built with a sample name and sample captures (a `$G2` the key has no
+   group for is refused, as the file's reading does) and handed to `Hub::check`, the check `PUT /api/streams` ends in: an unsupported scheme (`exec:`,
+   `echo:`, `expr:`, `file:`), a URL that does not parse or a loop of aliases is `400` with the source redacted. Tests: `crates/api/tests/paths_guard.rs`.
 
 **Done and not.** The table behind the routes is the file's, kept in memory (`MemoryPaths`); the `PathsBackend` trait is the seam where
 `Hub::apply_paths` (PC4) applies a new table to the streams and PF5 writes the file. Until they land a change is validated, counted and read back

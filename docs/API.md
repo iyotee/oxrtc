@@ -1227,6 +1227,10 @@ An answer to a change is `{"status":"ok"}` or `{"status":"error","error":"..."}`
   then read by the file's own parser, which names the key and never quotes the value. `null` and `name` give nothing. The
   durations are written as Go prints them with a day unit (`10s`, `1h0m0s`, `2d`, zero is the empty string) and the sizes as
   MediaMTX does (`50M`, `1.5G`, `0B`).
+- **What a change may not do.** The hooks (`runOn*`), `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and the `forward`
+  destinations are the file's: a change that gives one another value than the one in force is `403` naming the key (sending an
+  entry back as it was read passes; deleting an entry passes). Every source of the result goes through the check of `PUT /api/streams`
+  (an unsupported scheme, a URL that does not parse, a `$G3` the pattern has no group for: `400`, the source redacted).
 - **Names.** An entry is a name (`cam1`, `live/cam1`) or a pattern (`~^cam(\d+)$`); `all`, `all_others` and `~^.*$` are one
   entry, listed as `all_others`. A bad name is `400 invalid path name 'a b': ...` in MediaMTX's words; at most 1024 entries.
 - **Checked as the file is.** The result of a change is checked with every rule of the file (`source` with

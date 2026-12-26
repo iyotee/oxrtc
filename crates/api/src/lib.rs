@@ -62,6 +62,7 @@ mod outputs;
 mod paths_build;
 mod paths_conf_json;
 mod paths_config_routes;
+mod paths_guard;
 pub mod paths_json;
 mod paths_query;
 mod paths_routes;
@@ -122,8 +123,8 @@ pub use listener::{
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
-pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
 pub use outputs::{Output, serves};
+pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use reload_routes::{

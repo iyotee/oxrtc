@@ -19,7 +19,7 @@ const JSON: (HeaderName, &[u8]) = (header::CONTENT_TYPE, b"application/json");
 fn api_with(allowed: bool, section: PathsSection) -> (Api, Arc<MemoryPaths>) {
     let table = Arc::new(MemoryPaths::new(section));
     let kept = table.clone();
-    let api = Api::build(move |s| {
+    let api = Api::build_accepting(&["rtsp"], move |s| {
         s.with_permissions(Permissions { path_changes: allowed, ..Permissions::default() }).with_paths(table)
     });
     (api, kept)

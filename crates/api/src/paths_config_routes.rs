@@ -30,6 +30,7 @@ use crate::config::PathsSection;
 use crate::control_v1::authz::{self, Action};
 use crate::control_v1::{V1Error, fail, ok, ok_status};
 use crate::paths_conf_json::{MAX_BODY_BYTES, conf_json};
+use crate::paths_guard::guard;
 use crate::paths_query::PathsQuery;
 use crate::paths_store::{Change, PathsBackend, PathsFailure, apply, canonical};
 use crate::routes::Query;
@@ -229,7 +230,7 @@ async fn change(State(state): State<ApiState>, request: Request, verb: Verb) -> 
 pub(crate) fn submit(state: &ApiState, verb: Verb, name: &str, body: &[u8]) -> Result<(), V1Error> {
     let table = backend(state)?;
     let which = |section: &PathsSection| {
-        apply(
+        let next = apply(
             section,
             match verb {
                 Verb::Add => Change::Add(name, body),
@@ -238,7 +239,9 @@ pub(crate) fn submit(state: &ApiState, verb: Verb, name: &str, body: &[u8]) -> R
                 Verb::Remove => Change::Remove(name),
                 Verb::Defaults => Change::PatchDefaults(body),
             },
-        )
+        )?;
+        guard(state, section, &next)?;
+        Ok(next)
     };
     table.update(&mut |section| which(section)).map_err(failure)?;
     tracing::warn!(change = ?verb, "api: the path configuration was changed through the API");

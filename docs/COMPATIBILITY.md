@@ -1804,6 +1804,8 @@ Measured on MediaMTX 1.21.3 (`GET /v3/config/paths/get/<name>` and `/v3/config/p
 | a patch that fails stays in the running configuration; every later change fails with its error | a failed change changes nothing | **better** (measured: a `source` of `<redacted>` poisons MediaMTX until restart) |
 | passphrases, bearer tokens and credentials returned as they are | `<redacted>`; sent back as shown, kept | **better** |
 | any `Content-Type`, no switch, no bound beyond Go's | `application/json` (`415`), `api.allow_path_changes` (`403`), 64 KiB, 20 changes a minute per address (`429`), 1024 entries | stricter, on purpose |
+| every key of the path struct settable, hooks and `recordPath` included (a command runs as the server's user) | the hooks, `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and `forward` keep the file's value: `403` naming the key | **better**, on purpose (D191) |
+| a `source` is checked as the file's rules do, an unsupported scheme at start | each source is also handed to the hub's check (`exec:`, `file:`, a bad URL, a `$Gn` past the groups: `400`, source redacted) | same or better |
 | the sizes `K` to `E` | the same (`P` and `E` added to the file's parser) | same |
 | a size past 2^63 wraps | refused | D141 |
 | the change reaches the running paths | **not yet**: the table is kept in memory (PC4 applies it) | missing until PC4 |

@@ -211,6 +211,21 @@ impl SourceFactory for FakeFactory {
     }
 }
 
+/// Sources of the named schemes whatever follows them: a quiet source with no
+/// track, for a test that only needs the hub to accept the scheme (`rtsp:`
+/// without a camera behind it).
+pub struct AnyFactory(pub &'static [&'static str]);
+
+impl SourceFactory for AnyFactory {
+    fn schemes(&self) -> &[&'static str] {
+        self.0
+    }
+
+    fn build(&self, _spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        Ok(Arc::new(FakeDriver(Script::tracks(Vec::new(), 0))))
+    }
+}
+
 pub fn limits() -> Limits {
     Limits {
         idle_grace: Duration::from_millis(300),
@@ -396,8 +411,19 @@ impl Api {
     }
 
     pub fn build(configure: impl FnOnce(ApiState) -> ApiState) -> Self {
+        Self::build_accepting(&[], configure)
+    }
+
+    /// [`Self::build`] with a hub that also accepts sources of `schemes`
+    /// (see [`AnyFactory`]).
+    pub fn build_accepting(schemes: &'static [&'static str], configure: impl FnOnce(ApiState) -> ApiState) -> Self {
         let factory = Arc::new(FakeFactory::default());
-        let hub = hub(factory.clone());
+        let mut drivers = Drivers::new();
+        drivers.register(factory.clone());
+        if !schemes.is_empty() {
+            drivers.register(Arc::new(AnyFactory(schemes)));
+        }
+        let hub = Hub::new(drivers, limits());
         let state = configure(ApiState::new(hub.clone(), "1.2.3-test", auth()));
         Self { router: oxrtc_api::router(state), hub, factory }
     }
