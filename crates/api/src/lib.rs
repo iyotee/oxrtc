@@ -30,6 +30,7 @@ mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
+mod config_v1;
 mod control;
 mod control_v1;
 mod cors;
@@ -60,9 +61,13 @@ pub mod onvif;
 pub mod origins;
 mod outputs;
 mod paths_build;
+mod paths_conf_json;
+mod paths_config_routes;
+mod paths_guard;
 pub mod paths_json;
 mod paths_query;
 mod paths_routes;
+mod paths_store;
 mod paths_tracks;
 mod playback;
 mod preload;
@@ -121,6 +126,7 @@ pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use onvif::{MAX_ONVIF_BODY, OnvifContext, OnvifDevice, OnvifRequest, OnvifResponse};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use outputs::{Output, serves};
+pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use reload_routes::{
@@ -203,6 +209,10 @@ pub struct ApiState {
     web_ui: bool,
     /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
     v3: bool,
+    /// The table of path entries the path API reads and changes (PA2).
+    paths: Option<Arc<dyn PathsBackend>>,
+    /// The changes it has taken, per address and minute.
+    path_changes: Arc<paths_config_routes::Changes>,
     /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
     timeouts: config::ApiTimeouts,
     /// Which sites may frame them (`api.frame_ancestors`, D59).
@@ -213,6 +223,8 @@ pub struct ApiState {
     logins: Arc<session::Logins>,
     /// The rate of `restart` and `kick` per address (F21C1).
     kicks: Arc<control_v1::rate::Kicks>,
+    /// The history, the tags and the lock of `/api/v1/config` (F21G3).
+    config_v1: Arc<config_v1::Shared>,
     /// The prefix every route is served under (`api.base_path`, D62); empty
     /// for none.
     base_path: Arc<str>,
@@ -288,11 +300,14 @@ impl ApiState {
             config_lock: Arc::default(),
             web_ui: true,
             v3: true,
+            paths: None,
+            path_changes: Arc::new(paths_config_routes::Changes::new()),
             timeouts: config::ApiTimeouts::default(),
             framing: Framing::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
             kicks: Arc::new(control_v1::rate::Kicks::new()),
+            config_v1: Arc::default(),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),
@@ -488,6 +503,13 @@ impl ApiState {
     /// Enables the `/api/hooks` routes over the hooks engine.
     pub fn with_hooks(mut self, hooks: Arc<dyn HooksBackend>) -> Self {
         self.hooks = Some(hooks);
+        self
+    }
+
+    /// Gives the path routes (`/api/paths/config`, `/api/paths/defaults`) the
+    /// table they read and change; without one they answer `501`.
+    pub fn with_paths(mut self, paths: Arc<dyn PathsBackend>) -> Self {
+        self.paths = Some(paths);
         self
     }
 

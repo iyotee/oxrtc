@@ -30,6 +30,7 @@ mod paths;
 mod preload;
 mod profiling;
 mod publish;
+mod record;
 mod rtsp;
 mod samples;
 mod sources;
@@ -190,6 +191,7 @@ pub const SECTIONS: [&[Key]; 19] = [
     preload::KEYS,
     ffmpeg::KEYS,
     hls::KEYS,
+    record::KEYS,
     talk::KEYS,
     onvif::KEYS,
     always::KEYS,

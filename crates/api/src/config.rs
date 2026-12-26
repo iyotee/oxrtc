@@ -37,6 +37,7 @@ mod print;
 mod profiling;
 mod provenance;
 mod publish;
+mod record;
 mod rtsp_client;
 mod rtsp_publish;
 pub mod schema;
@@ -85,7 +86,8 @@ pub use paths::{
 pub use paths_keys::{
     Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
 };
-pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
+pub use paths_rules::check as check_paths;
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED, parse_value as parse_path_value};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
@@ -187,6 +189,8 @@ pub struct Config {
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
     pub hls: HlsSection,
+    /// `record:` (oxrtc only, F19): which streams are recorded to disk, and how.
+    pub record: oxrtc_record::RecordSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
     /// `onvif:` (oxrtc only, F18, D199).
@@ -713,6 +717,7 @@ impl fmt::Debug for Config {
             .field("publish", &self.publish)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
+            .field("record", &self.record)
             .field("talk", &self.talk)
             .field("onvif", &self.onvif)
             .field("always_available", &self.always_available)

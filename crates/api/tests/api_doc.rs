@@ -98,6 +98,9 @@ async fn described(api: &Api) -> BTreeSet<(String, String)> {
 /// A `ROUTES` entry of the native v1 API (`/api/v1/streams/x/restart`) as the
 /// page spells it (`/api/v1/streams/{name}/restart`).
 fn v1_template(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/api/v1/config/streams/") {
+        return format!("/api/v1/config/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest));
+    }
     match path.strip_prefix("/api/v1/streams/") {
         Some(rest) => format!("/api/v1/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest)),
         None => path.to_owned(),

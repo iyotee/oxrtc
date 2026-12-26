@@ -939,6 +939,113 @@ server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
 
+### `GET /api/v1/config/streams`
+
+Stream configuration through JSON (F21G3, D189), a stream at a time: the
+object of `PUT /api/streams` made readable and guarded. An **object** is
+`{"name": ..., "sources": [...]}` plus one key per *option* a stream carries;
+today one: `preload`, the medias held open with no viewer, as go2rtc's query
+(`"video&audio"`; an empty string holds any track; set, it is asked again until
+the camera answers, as the file's `preload:` is, and never waits for it). The
+list answers `options` (every key an object may carry, with its meaning) and a
+page of objects by name (`page`, `per_page` as `GET /api/v1/streams`), each
+with its `etag`. Sources are shown redacted like everywhere (`rtsp://***@host/x`);
+a source sent back exactly as it was read keeps its stored credentials, so an
+editor that reads, changes one source and writes loses no password. Open to
+anyone who is authenticated, as `GET /api/streams` is.
+
+### `GET /api/v1/config/streams/{name}`
+
+The object, with its `ETag` (a strong validator, keyed per server start so that
+it shows nothing of a password inside the object, and different the moment a
+password changes); `If-None-Match` with the current tag answers `304`. `404` for
+a name that is no stream.
+
+### `PUT /api/v1/config/streams/{name}`
+
+**`api.allow_stream_changes`** (default `true`). Makes the object exactly the
+body: a key left out is removed (the preload released). `201` with a `Location`
+when the stream is new, else `200`; the same body again changes nothing
+(`unchanged: true`, no history entry). Answers
+`{"status":"ok","change":n,"persisted":bool,"unchanged":bool,"dry_run":bool,"stream":{...}}`
+and the new `ETag`. The whole object is checked before anything is touched
+(name, source count and each source's scheme and driver, a loop through
+`stream:` aliases, each option, the stream limit); a refusal is `400` naming the
+key (`source 1: ...`, `preload may only name video, audio and microphone`),
+never the value, and changes nothing. Sources of a stream that the hub already
+runs and the body keeps are not restarted. Unknown keys are `400`; `etag` is not
+a key of a write (the header is the validator). Body at most 256 KiB, `413`
+past it; `429` past 30 writes a second from one address.
+
+- **`If-Match: "<tag>"`** (or `*`, any existing stream): `412` when the object
+  is not the one the tag names, with the **current** tag in the `ETag` header to
+  read again with. Two writers holding the same tag: exactly one `200`, one `412`.
+  A missing stream never matches, `*` included.
+- **`If-None-Match: *`** creates only: `412` when the stream exists.
+- Without either the write is last-wins and the answer carries the new tag
+  (go2rtc and MediaMTX are always last-wins).
+- **`?dry_run=true`**: validates and answers what would result; changes nothing,
+  records nothing.
+- **`?persist=true`**: also writes the file, as `PUT /api/streams` does when
+  `api.allow_config_write` holds (`403` naming the key when it does not, `409`
+  when the server runs without a file); the stream and its preload appear in the
+  `streams:` and `preload:` sections, every other line and comment kept. A file
+  that refuses the write undoes the change in memory and answers the error.
+  Without it the change lives in the running server only, and the answer says
+  `"persisted": false`.
+
+### `PATCH /api/v1/config/streams/{name}`
+
+An RFC 7386 merge patch of the object (`application/merge-patch+json` or
+`application/json`; another type is `415`): a key set replaces, `null` removes
+(`{"preload": null}` releases it), `sources` is an array and replaces whole. A
+patch nests at most 16 levels and holds at most 4,096 keys and items. `404` for
+a stream that does not exist (a `PATCH` never creates). Everything else is the
+`PUT`'s: preconditions, `dry_run`, `persist`, the answer.
+
+### `DELETE /api/v1/config/streams/{name}`
+
+The stream ends with its consumers, its preload is released, and with
+`?persist=true` its entry leaves the file. `404` when there is none; `If-Match`
+as above.
+
+### `GET /api/v1/config/history`
+
+The last 32 changes made through these routes (a rollback included), newest
+first: `n` (never reused), `at`, `who` (the address and the kind of credential,
+`basic`, `bearer`, `session` or `none`, never the credential), `action`
+(`put`, `patch`, `delete`, `rollback`), `stream`, `keys` (what changed:
+`sources`, `preload`), `persisted`, and the object `before` and `after`
+(`null` for none), sources redacted. The server keeps the stored form in memory
+only, for a rollback; a restart empties the history. For who may read the
+configuration (`api.allow_config_read`) or change a stream.
+
+### `POST /api/v1/config/rollback`
+
+`?to=<n>` (`400` without it): the stream that change `n` touched is put back as
+it was **just before** that change - a deleted stream is made again with its
+sources and preload, a created one removed. Later changes to the same stream are
+superseded. It is one more change: validated whole, applied in one turn (a
+source that is in both states keeps running, so a bad source's rollback restarts
+it once and the stream's readers stay), recorded as a `rollback` (which a later
+rollback can undo), and written to the file with `?persist=true`. `?dry_run=true`
+and `If-Match` (against the stream's current tag) as the `PUT`'s. `404` names the
+bound when `n` is no longer kept; `201` when the rollback makes a stream again.
+**`api.allow_stream_changes`**.
+
+### `POST /api/v1/config/validate`
+
+Checks and applies nothing. The body is `{"stream": {"name": ..., "sources":
+[...], ...}}` (what a `PUT` would take, for who may change streams) or
+`{"config": "<the file's text>"}`, or the file's text itself as
+`application/yaml`, `text/yaml` or `text/plain` (held to what `POST /api/config`
+would accept now: the parser, an API that still authenticates, the keys the API
+may not change; for who may read the configuration). A well-formed request is
+`200 {"status":"ok","valid":bool,"errors":[{"message":...}]}`: a form shows the
+errors without reading a status. A message names a key, never a value. `400`
+for a body that is neither shape. go2rtc's editor checks the YAML in its page;
+MediaMTX has no check.
+
 ### `GET /api/v1/profile`
 
 oxrtc only; the route exists when `profiling.enabled` is true (`404`
@@ -1070,6 +1177,74 @@ or a publisher that holds the path; so a camera nobody watches is `online: true,
 `mjpegSession`). The server's own readers (a probe, a preload, a keep-alive, a talk line) are hidden, as MediaMTX hides
 its `hidden` type. A reader's id is a version 4 UUID, the same for the same reader. A source's URL is in no part of the
 answer: nothing here carries a credential.
+
+## Path configuration in MediaMTX's notation
+
+`/api/paths/config` and `/api/paths/defaults` read and change the entries of the file's `paths:` and `pathDefaults:`
+with the semantics and the words of MediaMTX 1.21.3's `/v3/config/paths/*` and `/v3/config/pathdefaults/*` (N-PATHS-REGEX
+PA2), measured on the binary: the same keys (camelCase, the notation of the file), the same JSON types, the same status
+codes, the same error words where both servers have the rule. The same credential, cross-site guard and 10 s deadline
+as every route, `Cache-Control: no-store`.
+
+### `GET /api/paths/config`
+
+`{"itemCount", "pageCount", "items"}` (`?itemsPerPage=` 1 to 1,000 and `?page=` as `GET /api/paths`): the entries by name, every key with its value in force
+(the entry's, else `pathDefaults:`'s, else MediaMTX's default). `?name=N` answers that one entry by its literal name (`~^cam(\d+)$` as written), `404
+path configuration not found` for a name that is not an entry. MediaMTX: `GET /v3/config/paths/list` and `get/<name>`.
+
+### `POST /api/paths/config`
+
+`?name=N`: add an entry; the body holds the keys given, the rest comes from `pathDefaults:`; `400 path already exists`. MediaMTX: `POST /v3/config/paths/add/<name>`.
+
+### `PATCH /api/paths/config`
+
+`?name=N`: merge the keys given into the entry; `404 path not found`. MediaMTX: `PATCH /v3/config/paths/patch/<name>`.
+
+### `PUT /api/paths/config`
+
+`?name=N`: replace the entry with the keys given and the defaults for the rest; creates it when it is not there. MediaMTX: `POST /v3/config/paths/replace/<name>`.
+
+### `DELETE /api/paths/config`
+
+`?name=N`: remove the entry; a second delete is `404 path not found`. MediaMTX: `DELETE /v3/config/paths/delete/<name>`.
+
+### `GET /api/paths/defaults`
+
+`pathDefaults:` with MediaMTX's own for what the file leaves out. MediaMTX: `GET /v3/config/pathdefaults/get`.
+
+### `PATCH /api/paths/defaults`
+
+Merge the keys given into `pathDefaults:`; every entry is checked against the new defaults. MediaMTX: `PATCH /v3/config/pathdefaults/patch`.
+
+An answer to a change is `{"status":"ok"}` or `{"status":"error","error":"..."}`.
+
+- **Switch.** A change answers `403` unless the file sets `api.allow_path_changes: true` (default `false`); a read never needs it.
+  The body must be sent as `Content-Type: application/json` (`415` otherwise: MediaMTX does not ask, a cross-site form
+  could send the same bytes), is at most 64 KiB, and a caller makes at most 20 changes a minute (`429`).
+  `501` where the build holds no path table.
+- **Keys.** The body is a JSON object of keys of the table in [PATHS.md](PATHS.md). An unknown key is `400 json: unknown field "x"`
+  and a value of another JSON type is Go's words (`json: cannot unmarshal string into Go value of type bool`); the value is
+  then read by the file's own parser, which names the key and never quotes the value. `null` and `name` give nothing. The
+  durations are written as Go prints them with a day unit (`10s`, `1h0m0s`, `2d`, zero is the empty string) and the sizes as
+  MediaMTX does (`50M`, `1.5G`, `0B`).
+- **What a change may not do.** The hooks (`runOn*`), `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and the `forward`
+  destinations are the file's: a change that gives one another value than the one in force is `403` naming the key (sending an
+  entry back as it was read passes; deleting an entry passes). Every source of the result goes through the check of `PUT /api/streams`
+  (an unsupported scheme, a URL that does not parse, a `$G3` the pattern has no group for: `400`, the source redacted).
+- **Names.** An entry is a name (`cam1`, `live/cam1`) or a pattern (`~^cam(\d+)$`); `all`, `all_others` and `~^.*$` are one
+  entry, listed as `all_others`. A bad name is `400 invalid path name 'a b': ...` in MediaMTX's words; at most 1024 entries.
+- **Checked as the file is.** The result of a change is checked with every rule of the file (`source` with
+  `sourceRedirect`, `sourceOnDemand` against a publisher, `recordPath`, ...), for every entry (a change of the defaults can
+  break an entry), and **a change that fails changes nothing**: MediaMTX 1.21.3 keeps a failed patch in its running
+  configuration and refuses every later change with the same error (measured), oxrtc answers the next one.
+- **Secrets.** A passphrase, a bearer token and a credential read `<redacted>`; a `source`, a forward destination and a
+  list of sources read as the rest of the API shows them (`***` for the user information and secret query values). MediaMTX
+  1.21.3 returns all of these as they are (measured), so this is a difference on purpose. A `PATCH` or `PUT` that sends a
+  value back as it was shown keeps the old secret, so an editor can read, change one key and write back the whole object;
+  the word `<redacted>` with no secret behind it is refused.
+- **What it changes today.** The table is the file's, kept in memory: a change is read back, validated and counted, and
+  is lost at the next start. **It is not yet applied to the streams** (the table meets the hub in PC4) **and is not
+  written to the file** (PF5), which the section's own pages say too.
 
 ## MediaMTX's control API under /v3
 

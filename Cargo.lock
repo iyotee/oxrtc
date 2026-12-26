@@ -1846,6 +1846,7 @@ dependencies = [
  "oxrtc-onvif-client",
  "oxrtc-onvif-server",
  "oxrtc-rawnet",
+ "oxrtc-record",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-slate",
@@ -1882,6 +1883,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-record",
  "proptest",
  "rustls",
  "serde",
@@ -1967,9 +1969,11 @@ name = "oxrtc-depacketize"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "proptest",
  "retina",
+ "serde_json",
 ]
 
 [[package]]
@@ -2197,6 +2201,7 @@ dependencies = [
  "md-5",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "proptest",
  "sha2 0.10.9",
@@ -2262,6 +2267,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2418,6 +2424,7 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rest",
  "percent-encoding",

@@ -7,7 +7,7 @@
 
 use crate::credential::{Options, Secret, SecretKind};
 
-pub use crate::fuzzing_names::{cidr, pattern};
+pub use crate::fuzzing_names::{cidr, config, pattern};
 pub use crate::jwt::fuzzing::token as jwt_token;
 
 /// The bounds of the harness.

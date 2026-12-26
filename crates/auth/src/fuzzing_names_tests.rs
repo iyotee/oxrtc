@@ -22,6 +22,20 @@ proptest! {
     }
 
     #[test]
+    fn config_random_bytes(data in prop::collection::vec(any::<u8>(), 0..600)) {
+        prop_assert_eq!(config(&data), Ok(()));
+    }
+
+    #[test]
+    fn config_as_written(
+        user in "[a-z]{1,8}", pass in "[a-zA-Z0-9]{9,20}", action in "[a-z]{3,9}", path in "[a-z~*^$()|]{0,12}",
+        ips in "[0-9./:a-f]{0,18}",
+    ) {
+        let text = format!("auth:\n  users:\n    - {{user: {user}, pass: {pass}, ips: [\"{ips}\"], permissions: [{{action: {action}, path: \"{path}\"}}]}}\n");
+        prop_assert_eq!(config(text.as_bytes()), Ok(()));
+    }
+
+    #[test]
     fn pattern_random_bytes(data in prop::collection::vec(any::<u8>(), 0..400)) {
         prop_assert_eq!(pattern(&data), Ok(()));
     }
@@ -47,4 +61,5 @@ fn replay(target: &str, run: fn(&[u8]) -> Result<(), String>) -> usize {
 fn the_committed_seeds_pass() {
     assert!(replay("auth_cidr", cidr) >= 6);
     assert!(replay("auth_pattern", pattern) >= 8);
+    assert!(replay("auth_config", config) >= 6);
 }

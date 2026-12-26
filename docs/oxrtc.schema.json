@@ -2447,6 +2447,105 @@
       },
       "type": "object"
     },
+    "record": {
+      "additionalProperties": false,
+      "properties": {
+        "delete_after_seconds": {
+          "default": 0,
+          "description": "how long a recording is kept, measured from the END of a segment; `0` keeps it, otherwise at least `record.segment_seconds`",
+          "maximum": 31536000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": false,
+          "description": "master switch: nothing is recorded to disk unless it is `true`",
+          "type": "boolean"
+        },
+        "format": {
+          "default": "fmp4",
+          "description": "the container of the segments: fragmented MP4 or MPEG-TS",
+          "enum": [
+            "fmp4",
+            "mpegts"
+          ]
+        },
+        "fsync": {
+          "default": "none",
+          "description": "durability beyond the operating system's: flushed to the disk after every part, after every segment, or left to the system",
+          "enum": [
+            "none",
+            "part",
+            "segment"
+          ]
+        },
+        "max_part_mib": {
+          "default": 32,
+          "description": "the most memory one recorder's open part takes; a part is closed before it would pass it",
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_stream_mib": {
+          "default": 0,
+          "description": "what one stream's recordings may take, oldest first; `0` for no bound",
+          "maximum": 16777216,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_streams": {
+          "default": 64,
+          "description": "recorders at once; a stream past it is not recorded and its state says so",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_total_mib": {
+          "default": 0,
+          "description": "what every stream's recordings may take together, oldest first; `0` for no bound",
+          "maximum": 16777216,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_free_mib": {
+          "default": 2048,
+          "description": "the free space the volume of the recordings keeps: the oldest segments go first, and the recorders pause when nothing is left to delete",
+          "maximum": 1048576,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part_ms": {
+          "default": 1000,
+          "description": "how often a part is closed and appended to the file: what a crash can lose",
+          "maximum": 10000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "path": {
+          "default": "./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z",
+          "description": "where a segment goes, MediaMTX's template (`%path` is the stream, the rest is strftime's, `%f` microseconds, `%s` seconds since 1970) with `.mp4` or `.ts` added, so that either server reads the other's tree",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "segment_seconds": {
+          "default": 600,
+          "description": "how long a segment is: it is cut at the first keyframe once it holds this much",
+          "maximum": 86400,
+          "minimum": 10,
+          "type": "integer"
+        },
+        "streams": {
+          "description": "which streams are recorded: a list, or a map that gives an entry its own keys (`false` leaves a stream out of `*`); an entry is a stream name, a `~regular expression` (MediaMTX's, unanchored) or `*`"
+        },
+        "want": {
+          "description": "the tracks recorded, as go2rtc's `video&audio` query reads them (empty: all of them); what the camera sends is written, never transcoded"
+        }
+      },
+      "type": "object"
+    },
     "ring": {
       "description": "go2rtc's `ring:` section, accepted and not read: a cloud vendor's settings are `vendors.ring`.",
       "type": [

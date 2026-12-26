@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import always_rows  # noqa: E402
 import equal_bits  # noqa: E402
+import pull_rows  # noqa: E402
 import report  # noqa: E402
 import scoreboard  # noqa: E402
 import work  # noqa: E402
@@ -394,6 +395,7 @@ def rows_synthetic(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         metric(sid, "cpu_pct_core", "server tree CPU", "% of one core", LOW, 2)
         metric(sid, "rss_mb", "server tree RSS (mean)", "MiB", LOW, 1)
     always_rows.add_rows(metric, syn)
+    pull_rows.add_rows(metric, add, work.cpu_per_frame, synthetic_recovery, syn)
     for sid in ("B04", "B05", "B06"):
         if sid not in syn:
             continue

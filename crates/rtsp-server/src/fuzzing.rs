@@ -242,7 +242,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 /// The depacketizers a publication can use, by index.
-pub const DEPACKETIZERS: usize = 6;
+pub const DEPACKETIZERS: usize = 15;
 
 fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
     let (media, encoding, clock, channels, codec, fmtp) = match which % DEPACKETIZERS {
@@ -251,7 +251,10 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
         2 => ("audio", "opus", 48_000, std::num::NonZeroU16::new(2), Codec::Opus, None),
         3 => ("audio", "pcmu", 8000, None, Codec::Pcmu, None),
         4 => ("audio", "l16", 44_100, std::num::NonZeroU16::new(2), Codec::L16, None),
-        _ => (
+        6 => ("video", "vp8", 90_000, None, Codec::Vp8, None),
+        7 => ("video", "vp9", 90_000, None, Codec::Vp9, None),
+        8 => ("video", "av1", 90_000, None, Codec::Av1, None),
+        5 => (
             "audio",
             "mpeg4-generic",
             16_000,
@@ -260,6 +263,29 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
             Some(
                 "streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408",
             ),
+        ),
+        // F30 MPG3: the encodings oxrtc's own depacketizers read.
+        9 => (
+            "video",
+            "mp4v-es",
+            90_000,
+            None,
+            Codec::Mpeg4Video,
+            Some(
+                "profile-level-id=1; config=000001B0F1000001B5A913000001000000012008D48D0800CD0B042414103F000001B24C61766336322E31312E313030",
+            ),
+        ),
+        10 => ("video", "mpv", 90_000, None, Codec::Mpeg12Video, None),
+        11 => ("audio", "mpa", 90_000, None, Codec::MpegAudio, None),
+        12 => ("audio", "ac3", 48_000, std::num::NonZeroU16::new(2), Codec::Ac3, None),
+        13 => ("audio", "eac3", 48_000, std::num::NonZeroU16::new(2), Codec::Eac3, None),
+        _ => (
+            "audio",
+            "mp4a-latm",
+            48_000,
+            std::num::NonZeroU16::new(2),
+            Codec::Aac,
+            Some("cpresent=0;config=400023203fc0"),
         ),
     };
     let clock_rate = std::num::NonZeroU32::new(clock).unwrap_or(std::num::NonZeroU32::MIN);
@@ -278,15 +304,36 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
 /// over the cap ([`DEPACKETIZE_CAP`], parameter sets put in band included).
 pub fn depacketize(which: usize, packets: &[Vec<u8>]) -> Result<(), String> {
     let (spec, codec) = depacketizer_spec(which);
-    let mut d = TrackDepacketizer::new(spec, codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
-    let mut out = Vec::new();
-    for packet in packets {
-        let _ = d.push(packet, &mut out);
+    let run = || -> Result<Vec<oxrtc_depacketize::Depacketized>, String> {
+        let mut d =
+            TrackDepacketizer::new(spec.clone(), codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
+        let mut out = Vec::new();
+        for packet in packets {
+            let _ = d.push(packet, &mut out);
+        }
+        Ok(out)
+    };
+    let out = run()?;
+    if let Some(frame) = out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
+        return Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len()));
     }
-    match out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
-        Some(frame) => Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len())),
-        None => Ok(()),
+    // The web video depacketizers (F30 WEB3) hand nothing on before a key frame,
+    // never an empty unit, and make the same frames from the same packets.
+    if matches!(codec, Codec::Vp8 | Codec::Vp9 | Codec::Av1) {
+        if out.first().is_some_and(|f| !f.keyframe) {
+            return Err("a frame before the first key frame".to_owned());
+        }
+        if out.iter().any(|f| f.data.is_empty()) {
+            return Err("an empty frame".to_owned());
+        }
+        let again = run()?;
+        let same = again.len() == out.len()
+            && again.iter().zip(&out).all(|(a, b)| (a.pts, a.keyframe, &a.data) == (b.pts, b.keyframe, &b.data));
+        if !same {
+            return Err("two runs over the same packets made different frames".to_owned());
+        }
     }
+    Ok(())
 }
 
 /// [`depacketize`] from bytes: the first selects the depacketizer, then each

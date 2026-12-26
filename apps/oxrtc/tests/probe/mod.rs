@@ -59,6 +59,7 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
             "rtsp",
             "webrtc",
             "hls",
+            "record",
             "talk",
             "onvif",
             "always_available",

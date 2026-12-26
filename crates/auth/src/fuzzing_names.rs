@@ -4,6 +4,7 @@
 
 use oxrtc_core::auth::{IpNet, IpNets};
 
+use crate::assemble::{self, Environment};
 use crate::pattern::{Pattern, RegexBudget};
 
 /// Reads `data` as a list of networks, one entry a line (at most 70 lines,
@@ -67,6 +68,38 @@ pub fn pattern(data: &[u8]) -> Result<(), String> {
                 return Err(format!("a refusal quotes the pattern: {message}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// Reads `data` as the text of a configuration file (at most 64 KiB) and
+/// builds the users it describes. Never opens a file (`file:` secrets and
+/// `users_file` are skipped), never panics, never quotes a password in a
+/// refusal or in the `Debug` of what it built.
+pub fn config(data: &[u8]) -> Result<(), String> {
+    let Ok(text) = std::str::from_utf8(data.get(..data.len().min(65536)).unwrap_or_default()) else { return Ok(()) };
+    if text.contains("file:") || text.contains("file\"") {
+        return Ok(());
+    }
+    let Ok(root) = serde_norway::from_str::<serde_norway::Value>(text) else { return Ok(()) };
+    let passwords: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            line.split_once("pass:").map(|(_, rest)| rest.trim().trim_matches(['"', '\'', '}', ',', ' ']).to_owned())
+        })
+        .filter(|pass| pass.len() > 8)
+        .collect();
+    let shown = match assemble::from_root(&root, &Environment::default()) {
+        Ok(built) => {
+            if built.users.len() > crate::user::MAX_USERS + 4 {
+                return Err("more users than the bound".into());
+            }
+            format!("{built:?}")
+        }
+        Err(error) => error.to_string(),
+    };
+    if let Some(leak) = passwords.iter().find(|pass| shown.contains(pass.as_str())) {
+        return Err(format!("a password of {} bytes is in {shown}", leak.len()));
     }
     Ok(())
 }

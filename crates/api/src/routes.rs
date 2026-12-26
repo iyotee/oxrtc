@@ -184,8 +184,12 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // The configuration through JSON, stream by stream (F21G3, D148).
+        .merge(crate::config_v1::router())
         // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
         .merge(crate::paths_routes::router())
+        // The configuration of the paths, MediaMTX's semantics (PA2).
+        .merge(crate::paths_config_routes::router())
         // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
         .merge(if state.v3 { crate::v3::router() } else { Router::new() })
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
