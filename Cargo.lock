@@ -2245,6 +2245,7 @@ name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-audio",
  "oxrtc-core",
  "proptest",
  "tempfile",

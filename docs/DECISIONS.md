@@ -10627,6 +10627,60 @@ secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 aga
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
 
+## D209 - ADTS, WAV and raw PCM as a source: frames confirmed by the next header, dated by their samples, the header's own format used (F14 RAWF3, 2026-12-26)
+
+`crates/rawfmt` now reads `ffmpeg -f adts`, `-f wav`, `-f mulaw` and any encoder that writes them to a socket, a file or a
+pipe (`Registry::builtin` holds the `adts`, `wav` and `pcm` families; RAWNET5's `tcp://`, the HTTP body of RAWNET6 and the
+FFmpeg pipes are what feed them). go2rtc's `pkg/aac`, `pkg/wav` and `pkg/pcm` are the reference; MediaMTX 1.21.3 has no
+such source (D77).
+
+**What go2rtc 1.9.15 does, measured** (2026-12-26, `oxrtc-lanes/tsrawf-work/go2rtc_audio.py`: a 4 s sine written by FFmpeg
+8.0.1, served on 127.0.0.1:0, `streams: t: tcp://127.0.0.1:PORT`, read back over RTSP with ffprobe `-show_packets`):
+
+| Case | go2rtc 1.9.15 | oxrtc (this change) |
+|---|---|---|
+| ADTS AAC-LC 44.1 kHz stereo, at network speed and at its own pace | one `aac,44100,2` track, every packet dated 23.2 ms from the last (1024 samples), the source re-dialled at its end (216 packets in 5 s from a 172-frame file) | the same track and the same step exactly, from the samples; a frame is published when the header after it confirms it, garbage in front or between is skipped and counted |
+| WAV 8 kHz mono, 16-bit | a `pcm_s16be,8000,1` track, packets of 320 bytes dated 40 ms apart (a 320-byte packet is 20 ms of this sound: the time runs at the byte rate, twice too slow) | `L16` 8000/1, frames of 160 samples (320 bytes) 160 ticks (20 ms) apart |
+| WAV 48 kHz stereo, 16-bit | a `pcm_s16be,48000,2` track, packets of 320 bytes dated 6.7 ms apart (80 sample frames are 1.7 ms: four times too slow) | `L16` 48000/2, frames of 960 samples (3840 bytes) 960 ticks apart |
+| WAV mu-law (tag 7) | no stream at all (ffprobe waits for 25 s) | `Pcmu` at the header's rate, bytes unchanged |
+| raw mu-law, with or without `#audio=pcmu` | `magic: unsupported header`, DESCRIBE 404 | `#format=pcmu` (or `pcma`, `l16/rate/channels`) reads it; 20 ms frames |
+
+**What is decided, and why it is the same or better.**
+
+- **ADTS framing.** A header is a syncword, layer 0, a rate index of the table, a frame at least as long as its header; it
+  is believed when the header where its length points agrees on the fixed fields (MPEG version, profile, rate, layout):
+  three in a row at the start (the sniffer's rule), one afterwards, and a last whole frame at the end of a file. The cost
+  is that the frame before garbage, with no header to confirm it, goes with the garbage (counted as skipped), and one
+  frame at a change of fields. go2rtc reads the first header and cuts frames by their length without confirming any.
+  At most 64 KiB of garbage before the first frame, then `Protocol` with no byte in the text. The config is
+  `config_of_adts(profile + 1, rate index, layout)`, validated by `AudioConfig::parse` (the MPEG-TS reader used its own
+  copy of these three lines; it calls the core now).
+- **Time.** An ADTS frame is `AudioConfig::frame_duration` ticks (1024, or 960) of the rate's clock, counted from the first
+  frame: exact whatever bursts the network delivered. `Dating::Stream` places them on the wall clock; the pump paces
+  them, so a file plays at its own speed. A change of the header's rate or layout announces the track again with a
+  discontinuity, the clock restarting at 0.
+- **Refused, with the reason.** Several raw data blocks in a frame (`number_of_raw_data_blocks` over 0: one access unit
+  cannot be cut from it without decoding) and a channel layout in a program config element (`channel_configuration` 0).
+  HE-AAC cannot be told apart: ADTS's profile is two bits, so explicit SBR signalling does not exist in it and an
+  implicit one is read as AAC-LC at its core rate (what go2rtc does).
+- **WAV and PCM.** The header is `oxrtc_audio::wav::Reader`'s (bounded, unknown or 0xFFFFFFFF length, extensible, A-law
+  and mu-law); 16-bit samples are swapped to the core's big-endian L16, G.711 goes through, stereo is kept, and 8-bit,
+  24-bit, float and ADPCM are refused with the reader's numbers. Frames are 20 ms (`rate / 50` samples; 11.025 kHz gives
+  220 samples, dated exactly by count), the last shorter one is kept. Raw PCM has no header: the hint names it
+  (`pcmu`, `pcma`, `l16`, each `/rate/channels`, 8000 and mono by default); `audio/basic` is `pcmu` for RAWNET6.
+- **Not here.** Little-endian raw PCM (`s16le`) has no hint yet; MP3, Ogg and FLAC are named by the sniffer and refused
+  (F30 adds MP3); the source schemes that use these readers are RAWNET5's and the FFmpeg lane's.
+
+**Proof.** 23 unit tests (framing, every cut, garbage, CRC, rate change, refusals, 20 ms dating, byte swap); fuzz targets
+`adts_stream` (any bytes; real frames with flipped bytes; a good start then garbage; each frame's length is its header's
+in any cut; 30000 cases each) and `pcm_stream` (any bytes; WAVs of any coding; raw streams back byte for byte), seeds
+committed; `tests/audio.rs` on FFmpeg 8.0.1: ADTS frames equal ffprobe's packet count at 44.1, 16 and 48 kHz in cuts of 7,
+1500 and 65536 bytes and serve back as the byte-identical ADTS stream, WAV samples equal what FFmpeg writes raw for 8, 16
+and 48 kHz, mono and stereo, PCM16, A-law and mu-law, FFmpeg decodes what the reader gives to the source's samples
+(mu-law, A-law, L16), and a pump on a socket FFmpeg serves plays ADTS, WAV and raw mu-law in 1.8 to 2.4 s for two seconds
+of sound (the pump publishes the first second at once; a consumer attaching after the tracks misses part of that burst, never a
+frame after it).
+
 ## D178 - Bare H.264 and H.265 as a source: pictures cut by the first-slice rule, started at a keyframe, dated by a rate or by the pace of arrival, and bounded (F14 RAWF2, 2026-12-22)
 
 `crates/rawfmt` now reads `ffmpeg -f h264`, `-f hevc` and any camera or encoder that writes the bare stream

@@ -9,7 +9,7 @@ use axum::http::{Method, StatusCode, header};
 use common::*;
 
 /// The pages, at go2rtc's names (and `/`).
-const PAGES: [&str; 10] = [
+const PAGES: [&str; 11] = [
     "/",
     "/index.html",
     "/stream.html",
@@ -18,6 +18,7 @@ const PAGES: [&str; 10] = [
     "/config.html",
     "/log.html",
     "/net.html",
+    "/hooks.html",
     "/publish.html",
     "/webrtc.html",
 ];
