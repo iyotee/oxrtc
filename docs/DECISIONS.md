@@ -11429,3 +11429,39 @@ new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s rem
 **The `auth:` section and the dry run.** `crates/auth/src/config.rs` reads the section from a parsed YAML value (every key checked, every error `auth.users[2].pass: ...`: the key, never the value; MediaMTX's top-level `authMethod`, `authInternalUsers`, `authHTTP*` and `authJWT*` spellings are read as the keys they name, both spellings in one file refused), `assemble.rs` builds the users and applies the start-up refusals (an anonymous user holding more than `read` and `playback` without `auth.allow_anonymous`; `any` holding `api` while the API listens beyond loopback; a name used twice; no user able to do `api` when the internal method is alone and `api.allow_unauthenticated` is unset; and those of the pieces), and `oxrtc auth check` runs one request through the engine built from a file (`allow: user alice permission 1` or `deny: ...`, never a secret). MediaMTX's default hands `api`, `metrics` and `pprof` to `any` on localhost: oxrtc's equivalent is the same user with `ips` written out. Only `oxrtc auth check` reads the section today; the server's configuration reader (`crates/api/src/config/auth.rs`, the schema, `docs_configuration.rs` rows) takes it with the wiring of F20A5, so the keys are not yet in CONFIGURATION.md as keys a server honours.
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the golden table against MediaMTX's real ports (`scripts/auth_golden_mtx.py`: not written; the semantics above are those measured in the plan's section 2.1 and are held by unit tests, not yet by a replay of 80 cases through MediaMTX).
+
+## D202 - A publisher's media is dated by its sender reports, bounded in size and listed with what was received (F11 WHIPE3, 2026-12-26)
+
+WHIPE3 closes the media side of `accept_publisher` (D179). What the references do, read in their sources
+(`refs/mediamtx/internal/protocols/webrtc/inbound_track.go`, `to_stream.go`) and on the binaries where a figure is
+given; what oxrtc does and why it is the same or better:
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| Sound and picture of one publisher on one clock | RTP forwarded untouched: no alignment (the plan's reading of its source) | RTCP sender reports of each track (`PacketNTP`), `useAbsoluteTimestamp` to keep the NTP time | the sender reports of each line through `client/timing.rs` (shared with the pulled source, F29 WP2): a line moves toward its NTP date a tenth of the time elapsed at a time, a report that would move it more than 2 s is not believed and counted |
+| Empty RTP packets (Chrome sends some) | forwarded | ignored (`len(pkt.Payload) == 0`) | dropped, counted (`Published::empty`), their sequence numbers still count as received |
+| A picture over the size bound | not read | not read | dropped before conversion, counted (`oversize`), and the line waits for a keyframe, which is asked for within the rate bound |
+| A camera or a screen share that changes its SPS | not measured | not measured | the track list is announced again with the keyframe that carries the new sets; readers keep their subscription |
+| Rate told to the publisher | none | `b=TIAS` from its own page's `videoBitrate` only | `b=AS:<publish_max_mbps*1000>` in each picture section when the key is not `0` |
+| What the operator sees | not read for this item | `/v3/webrtcsessions` with packets, bytes, lost, jitter (the plan's reading of its source) | `WebRtcServer::publishers()`: those, plus the NACK, PLI and keyframe counts, the picture's size and rate and a record per media line; the HTTP form is WHIPR4's |
+
+**One implementation of the reception counters.** Jitter, round trip and the requests sent are str0m's receive
+statistics read by `client::stats::Reception`, the pulled source's code: `ingest/feed.rs` feeds it the same event and the
+same `client::session::Shared` counters, so the two directions cannot drift. The picture's size is read by
+`oxrtc_mp4::picture_size` (the API's own reader of an SPS): a new dependency edge `webrtc -> mp4`, no new crate.
+
+**The reordering window and the repair stay str0m's.** A 240 kB keyframe (about 200 packets) crosses the default
+window whole (`tests/whip_media.rs`), 5 % of the datagrams lost are repaired by retransmission with the picture going
+on, and a blackout longer than the camera's retransmission buffer is a gap that asks for a keyframe and resumes on the
+next one: no window of ours is added. str0m asks for a packet at most five times.
+
+**The alignment guard is 2 s, not 1 s.** The plan asked for 1 s; the guard is the pulled source's, measured on cameras
+whose sender reports are up to a second off their arrival dates, and a second implementation with another bound would
+make a publisher and a pulled source of the same camera disagree. A hostile report moves a line by at most 2 s, once
+per report, slewed.
+
+**Not here.** `publisher:#timestamps=absolute` (MediaMTX's `useAbsoluteTimestamp`): a `Frame` has no wall-clock field
+and 165 constructions of it are other lanes' code; the NTP anchor is kept by `Reference` and the key waits for the
+recording lane (F19) that would read it. The audio-to-picture offset through a browser publisher and a browser
+viewer (the 45 ms bound of D30) is not measured by this decision; see the ROADMAP line.
+

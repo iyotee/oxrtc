@@ -2169,6 +2169,14 @@ yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publ
 `webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
 go2rtc and MediaMTX cap none of them.
 
+**What the answer says of the rate and what is listed (F11 WHIPE3, D202).** Each picture section of the answer
+carries `b=AS:<webrtc.publish_max_mbps * 1000>` (none when the key is `0`): a browser or a camera that honours the remote
+description's ceiling sends no more than the server takes; MediaMTX 1.21.3 writes `b=TIAS` only from its own page's
+`videoBitrate`, go2rtc 1.9.15 none. Transport-wide feedback is negotiated (`transport-cc` and its header extension) and
+`goog-remb` is not (this side sends no estimate). A keyframe whose SPS or PPS differ from the track's re-announces the
+track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
+MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
+
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 
 `/v3` of oxrtc against `/v3` of MediaMTX 1.21.3, asked the same 33 routes by `scripts/v3_diff.py` (FFmpeg publishing

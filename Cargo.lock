@@ -2423,6 +2423,7 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rest",
  "percent-encoding",
