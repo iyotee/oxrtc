@@ -11426,9 +11426,23 @@ It answers `GetProfiles` to anyone with every stream's name, a 2 MiB body is acc
 connection limits) with the device's bounds (64 connections, 16 per address, 5 s head, 20 s request, 60 s keep-alive), not a second
 server. The `PRE_AUTH` list is the one the plan names; the access-class table of the Core specification was not available offline and
 the list has to be checked against it. Not in this decision: TLS on the own listener (F26's seam), the Media, Events and PTZ
-services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters, and the real
-clients (onvif-zeep-async, `curl --digest`, go2rtc as a client) run against the live listener: the first three steps of the proof
-are `crates/onvif-server` and `crates/api/tests/onvif.rs` on in-process requests; the live ones are listed in the ROADMAP.
+services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters.
+
+**Measured on the live listener (2026-12-26).** Three defects only a real client showed, each fixed with a test that failed
+before. (1) `curl --digest` probes with an empty POST: the device answered `400 not a SOAP envelope` before it looked at the
+credential, so curl never learnt how to sign; a body that is no envelope names no operation, so nothing is open to the caller and
+the answer is now the `401` with its challenges (a signed caller gets the `400`). (2) The challenge listed SHA-256 first: the
+Windows build of curl (SSPI) signs with the first challenge it reads and fails with "an authentication function returned an error"
+on `algorithm=SHA-256` (measured against a throwaway server: SHA-256 alone and SHA-256 first fail, MD5 alone and MD5 first sign),
+so the order is MD5 first, SHA-256 second, one nonce; a client that scans for the strongest still finds it, and go2rtc offers MD5
+alone. (3) A fault's subcode (`ter:NotAuthorized`, `wsse:FailedAuthentication`) is a QName in text whose prefix nothing declared:
+onvif-zeep-async, which Home Assistant uses, failed the whole answer with "No namespace defined for 'ter'" instead of raising the
+fault; the Fault element now declares the prefix it uses. Then, on the live listener: `curl` Digest and Basic (right and wrong),
+httpx's `DigestAuth`, onvif-zeep-async 4.3.0 through `update_xaddrs`, `GetSystemDateAndTime`, `GetDeviceInformation` (a wrong
+password is a `Fault`), go2rtc 1.9.15 as the client (`GetCapabilities` 200 pre-auth, `GetDeviceInformation` 200 with its
+nanosecond-precision `Created`, 400 with a wrong password; its `GetProfiles` is 400 until OVC2 serves Media), a replayed nonce, a
+`Created` ten minutes old, 10 failures then `429` with `Retry-After` while the pre-auth clock still answers, a head that trickles
+closed at 5 s, and 70 silent connections from one address (the per-address bound let go of all but a handful).
 
 ## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
 

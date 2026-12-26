@@ -92,6 +92,28 @@ fn every_named_subcode_round_trips_through_build_and_parse_in_both_versions() {
 }
 
 #[test]
+fn the_prefix_of_a_subcode_is_declared_where_a_client_resolving_it_looks() {
+    // onvif-zeep-async resolves the QName in the subcode and fails the whole
+    // answer with "No namespace defined for 'ter'" when nothing declares it.
+    for (code, attr) in [
+        (subcode::NOT_AUTHORIZED, "xmlns:ter=\"http://www.onvif.org/ver10/error\""),
+        (
+            subcode::FAILED_AUTHENTICATION,
+            "xmlns:wsse=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\"",
+        ),
+    ] {
+        for version in [Version::V11, Version::V12] {
+            let fault =
+                Fault { side: Side::Sender, subcode: Some(code.to_string()), reason: "r".to_string(), detail: None };
+            let built = fault.build(version);
+            assert!(built.contains(attr), "{version:?} {code}: {built}");
+        }
+    }
+    let plain = Fault { side: Side::Sender, subcode: None, reason: "r".to_string(), detail: None };
+    assert!(!plain.build(Version::V12).contains("xmlns:ter"));
+}
+
+#[test]
 fn a_fault_with_detail_text_round_trips() {
     for version in [Version::V11, Version::V12] {
         let fault = Fault {
