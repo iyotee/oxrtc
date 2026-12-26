@@ -426,6 +426,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   (`413` and the connection closes beyond), however slowly it arrives, and
   must arrive within 10 s of its first byte (`408` and the connection closes
   beyond; go2rtc has no such deadline). A connection silent for 60 s closes.
+- A stream is asked for by the path of the URI, percent-decoded once, with the slashes at its edges dropped (D205): `rtsp://host/live/cam1`, `a/b` (go2rtc's names), `a%20b` and `x%3Ay` for `a b` and `x:y`, `caf%C3%A9`, a 256-byte name. A path that does not decode (`%zz`, a lone `%`, bytes that are not UTF-8) is answered `400` where go2rtc 1.9.15 closes the connection without a word (measured). A name no stream has is `404`. The control a `SETUP` URL appends to a name (`/trackID=N`, `/streamid=N`) is dropped only when the whole path is no stream: a stream called `cam/trackID=0` is read as that, and `rtsp://host/live/cam1/trackID=0` is `live/cam1`. Proven by FFmpeg's ffprobe in `apps/oxrtc/tests/paths_rtsp.rs`.
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is served when `rtsp.udp_listen` is set (D161, below).
@@ -2065,6 +2066,20 @@ tables above; `n/a` = the server has no such output:
 | E-AC-3 | no / no (RTMP `unsupported fourCC`) | no / no | no / n/a | no / no | no / no | no / no |
 | AAC in LATM | relayed, SDP unreadable / relayed, decodes | no / no | no / n/a | no / plays | n/a / aac | none / fMP4, TS |
 | KLV (ST 336) | track dropped / kept (`SMPTE336M/90000`) | no / data channel `KLV` (source) | no / n/a | no / MPEG-TS variant only | n/a / skipped | none / TS |
+
+## MPEG codecs read over RTSP: what the senders put on the wire (F30 MPG3, D195)
+
+The six depacketizers of D195 read the MPG1 captures of FFmpeg 8.0.1's RTP muxer (the camera), MediaMTX 1.21.3 and go2rtc
+1.9.15 (`crates/depacketize/tests/mpeg_rtp.rs`). What each sender does, as the packets say:
+
+| Codec | FFmpeg as a camera | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc reads |
+|---|---|---|---|---|
+| MP4V-ES | dynamic type, `config=` and `profile-level-id=1`, a VOP ends at the marker | the same, `config=` first | the same, empty media type (`m= 0`) | all three: frames equal the packets cut at the markers; the layer ahead of every intra VOP |
+| MPV | static type 32, no rtpmap, 4-byte header, a sequence header in the first GOP | static type 32; **no sequence header in the first GOP** (18 pictures) | `rtpmap:96 32/0`: not read (retina refuses a clock rate of 0), see ROADMAP | camera and MediaMTX; the first pictures of MediaMTX's stream are left out until a sequence header comes |
+| MPA | static type 14, no rtpmap, fragmentation offset 0, dated to the tick | static type 14; frames aggregated, dated by its own increment (14976 over three on a VBR MP3), 22.05 and 24 kHz stamped in samples | `MPA/90000`; the same low-rate stamps, its own clock otherwise | all three: frames equal the payload bytes split by the parser |
+| AC-3 | no payloader | `AC3/48000/2`; type 1 with `NF` 2 carrying three frames cut at 1448 bytes (not RFC 4184's frame boundaries) | `AC3/48000/2`, the same cut | the bytes held, every whole frame out, 1536 ticks apart |
+| E-AC-3 | no payloader | not carried | not carried | RFC 4598 read on packets cut from FFmpeg's encoder output (no server sends it) |
+| MP4A-LATM | `cpresent=0;config=`, one element a packet | `config=; cpresent=0; object=2; profile-level-id=41` | the same | all three: access units equal the payloads without their length, the ASC from `config=` |
 
 ## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
 

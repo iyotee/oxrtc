@@ -140,10 +140,10 @@ it; reopened on the first request).
 | H.264, H.265 | yes | yes | done (RTSP, WebRTC) | - |
 | M-JPEG | yes | RTSP, recording | done (HTTP in, RTP/JPEG out) | - |
 | AV1, VP9, VP8 | no | yes | no | M8 |
-| MPEG-4 Video, MPEG-1/2 Video | no | yes | no | M8 (pass-through only) |
+| MPEG-4 Video, MPEG-1/2 Video | no | yes | RTSP in done (F30 MPG3, D195: MP4V-ES, MPV, the layer or sequence header put ahead of every intra picture, a loss waits for the next one); out, containers and the browser fallback still open (MPG4 to MPG8) | M8 (out) |
 | Opus, G.711 (PCMA, PCMU) | yes | yes | done | - |
 | AAC (MPEG-4 audio) | yes | yes | partial: carried over RTSP, and in MP4 over MSE (F3) and HTTP (F4) | M5 (HLS), M6 (RTMP) |
-| G.722, G.726, MP3, AC-3, LPCM, FLAC | MP3, PCM | yes | L16 carried; a G.722 encoder and decoder and a G.726 one (four rates, both packings) in `oxrtc-audio` (bit for bit FFmpeg's), no G.722 or G.726 track yet (F30 AUD2, AUD3) | M8 |
+| G.722, G.726, MP3, AC-3, LPCM, FLAC | MP3, PCM | yes | MPEG audio, AC-3, E-AC-3 and AAC in LATM read over RTSP (F30 MPG3, D195; MediaMTX has no E-AC-3); L16 carried; a G.722 encoder and decoder and a G.726 one (four rates, both packings) in `oxrtc-audio` (bit for bit FFmpeg's), no G.722 or G.726 track yet (F30 AUD2, AUD3) | M8 |
 | PCM family packed as FLAC for MP4/MSE/HLS | yes | FLAC in MoQ, RTMP, HLS | partial: MSE and MP4 over HTTP (F1, F3, F4) | M5 (HLS) |
 | G.711 resampled to 8 kHz for WebRTC, PCM to PCMA | yes, in process | no | done (W5, D37): G.711 and L16 to Opus, G.711 or L16 in process, no FFmpeg; AAC and other inputs still through FFmpeg | - |
 | KLV and other data tracks | no | yes | no | M8 |
