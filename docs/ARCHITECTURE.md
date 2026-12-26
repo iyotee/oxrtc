@@ -1410,6 +1410,7 @@ report (`ReloadReport`) is the whole interface.
 | `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
 | `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
+| `reload/api_settings.rs` | `ApiSettingsComponent`: the credential, the `api.allow_*` permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui`, `api.reported_version` through `oxrtc_api::SettingsHandle` (D187): one swap, a changed credential ends the web login sessions; `crates/api/src/live.rs` holds `Live<T>` and `Settings`, which every handler reads once at its top (`ApiState::settings()`) |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
 | `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
 | `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |

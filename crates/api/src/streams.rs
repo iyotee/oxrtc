@@ -33,7 +33,7 @@ pub(crate) fn forbidden(key: &str) -> Fail {
 }
 
 fn may_change(state: &ApiState) -> Result<(), Fail> {
-    if state.permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
+    if state.settings().permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
 }
 
 fn info_of(state: &ApiState, stream: &Arc<Stream>) -> crate::info::StreamInfo {
@@ -227,7 +227,7 @@ pub(crate) fn get_or_patch(state: &ApiState, src: &str, name: Option<&str>) -> O
     if let Some(stream) = state.hub.get(src) {
         return Some(stream);
     }
-    if !state.permissions.stream_changes || !src.contains(':') {
+    if !state.settings().permissions.stream_changes || !src.contains(':') {
         return None;
     }
     let linked = own_stream(state, src);

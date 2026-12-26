@@ -620,6 +620,12 @@ impl App {
         self.reload.clone()
     }
 
+    /// What the reload component of the API's own settings applies a new
+    /// `api:` section through (F22RL3).
+    pub fn api_settings(&self) -> oxrtc_api::SettingsHandle {
+        self.api.settings_handle()
+    }
+
     /// The connector of pulled WebRTC sessions, for the factories of the
     /// sources that read over WebRTC.
     pub fn peers(&self) -> Arc<dyn oxrtc_core::PeerConnector> {

@@ -76,7 +76,7 @@ async fn blocking<T: Send + 'static>(
 /// (`***`, even to a reader who may read the file), each value followed by
 /// its source; `format=json` gives the tree with its provenance.
 pub(crate) async fn get(State(state): State<ApiState>, uri: axum::http::Uri) -> Reply {
-    if !state.permissions.reads_config() {
+    if !state.settings().permissions.reads_config() {
         return Err(forbidden("allow_config_read"));
     }
     let query = crate::routes::Query::of(&uri)?;
@@ -102,7 +102,7 @@ pub(crate) async fn get(State(state): State<ApiState>, uri: axum::http::Uri) -> 
 /// write would check it and nothing is written: what the web interface's
 /// editor asks before it saves.
 pub(crate) async fn post(State(state): State<ApiState>, uri: axum::http::Uri, body: Bytes) -> Reply {
-    if !state.permissions.config_write {
+    if !state.settings().permissions.config_write {
         return Err(forbidden("allow_config_write"));
     }
     let path = path_of(&state)?;
@@ -126,7 +126,7 @@ pub(crate) async fn post(State(state): State<ApiState>, uri: axum::http::Uri, bo
 /// written again from the merged tree, so its comments are lost, as go2rtc
 /// loses them.
 pub(crate) async fn patch(State(state): State<ApiState>, body: Bytes) -> Reply {
-    if !state.permissions.config_write {
+    if !state.settings().permissions.config_write {
         return Err(forbidden("allow_config_write"));
     }
     let path = path_of(&state)?;
@@ -181,7 +181,7 @@ async fn persist_entry(
     name: &str,
     value: Option<Entry<'_>>,
 ) -> Result<(), Fail> {
-    let Some(path) = state.facts.config_path.clone().filter(|_| state.permissions.config_write) else {
+    let Some(path) = state.facts.config_path.clone().filter(|_| state.settings().permissions.config_write) else {
         return Ok(());
     };
     let name = name.to_owned();

@@ -10,17 +10,16 @@
 //! (`crate::auth`, `crate::cross_site`), and every answer carries a strict
 //! Content-Security-Policy (scripts and styles of this server only, no inline
 //! script or style, no plug-in, no other site's frame), `nosniff`, a
-//! same-origin frame rule and an `ETag`. `api.web_ui: false` leaves them out
-//! of the router (D50).
-
-use std::sync::Arc;
+//! same-origin frame rule and an `ETag`. `api.web_ui: false` answers `404` for each
+//! (D50), read at every request so that a reload moves it (F22RL3).
 
 use axum::Router;
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use crate::origins::Framing;
+use crate::ApiState;
 
 /// One embedded file.
 #[derive(Debug, Clone, Copy)]
@@ -89,13 +88,29 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
 /// The interface's routes behind the credential (`public` false) or
 /// without it (`public` true: the login page, its script, the style sheet,
 /// the icon and the logo): `GET` (and so `HEAD`) of each file.
-/// `framing` names the sites that may frame them (`api.frame_ancestors`).
-pub(crate) fn router<S: Clone + Send + Sync + 'static>(public: bool, framing: &Framing) -> Router<S> {
-    let frame_ancestors: Arc<str> = framing.directive().into();
+/// The sites that may frame them (`api.frame_ancestors`) and whether they
+/// are served at all (`api.web_ui`) are read from the settings of each
+/// request, so that a reload moves both (F22RL3); with the interface off a
+/// file answers as any path that is not one does.
+pub(crate) fn router(public: bool) -> Router<ApiState> {
     ASSETS.iter().filter(|asset| asset.public == public).fold(Router::new(), |router, asset| {
         let asset = *asset;
-        let frame_ancestors = frame_ancestors.clone();
-        router.route(asset.path, get(move |headers: HeaderMap| async move { serve(asset, &headers, &frame_ancestors) }))
+        router.route(
+            asset.path,
+            get(move |State(state): State<ApiState>, headers: HeaderMap| async move {
+                let settings = state.settings();
+                if !settings.web_ui {
+                    // As any path that is not a page answers behind the
+                    // credential: `401` without it, `404` with it.
+                    return if crate::auth::passes(&state, &settings, &headers) {
+                        crate::routes::text(StatusCode::NOT_FOUND, "not found").into_response()
+                    } else {
+                        crate::auth::unauthorized(&settings, &headers)
+                    };
+                }
+                serve(asset, &headers, &settings.framing.directive())
+            }),
+        )
     })
 }
 

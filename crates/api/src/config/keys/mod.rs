@@ -111,6 +111,9 @@ pub enum Kind {
 pub enum Reload {
     /// The change takes effect at the next start.
     Restart,
+    /// A reload applies the change to the running server at once, whatever
+    /// the file's other changes are (F22RL3: the API's own settings).
+    Live,
 }
 
 /// One key of the configuration.

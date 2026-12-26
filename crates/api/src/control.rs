@@ -40,8 +40,6 @@ pub(crate) struct AppFacts {
     pub(crate) config_path: Option<std::path::PathBuf>,
     /// The RTSP server's address, as `rtsp.listen` gave it.
     pub(crate) rtsp_listen: Option<String>,
-    /// What `version` says (`api.reported_version`).
-    pub(crate) reported: crate::config::ReportedVersion,
 }
 
 /// When this process first built an API: what `GET /api`'s `uptime_seconds`
@@ -74,7 +72,8 @@ pub(crate) async fn info(
     headers: HeaderMap,
 ) -> Response {
     let mut out = serde_json::Map::new();
-    let version = match state.facts.reported {
+    let settings = state.settings();
+    let version = match settings.reported {
         crate::config::ReportedVersion::Go2rtc => reported_version(&state.version),
         crate::config::ReportedVersion::Oxrtc => state.version.to_string(),
     };
@@ -108,7 +107,7 @@ pub(crate) async fn info(
     // client change (the web interface shows a button only where it
     // answers), and whether the log and the web interface are there.
     out.insert("uptime_seconds".into(), started().elapsed().as_secs().into());
-    let allowed = state.permissions;
+    let allowed = settings.permissions;
     out.insert(
         "allow".into(),
         serde_json::json!({
@@ -127,7 +126,7 @@ pub(crate) async fn info(
         out.insert("reload".into(), serde_json::to_value(reloader.last()).unwrap_or_default());
     }
     out.insert("log".into(), state.logs.is_some().into());
-    out.insert("web_ui".into(), state.web_ui.into());
+    out.insert("web_ui".into(), settings.web_ui.into());
     // oxrtc only (D58): whether this request was the web interface's login
     // session, which the pages then offer to end.
     out.insert("session".into(), session.is_some().into());
@@ -209,7 +208,7 @@ fn then(state: &ApiState, command: Command) -> Result<Response, crate::routes::F
 /// cannot start (a port another program holds) is found by the binary,
 /// which starts again from the configuration that ran before.
 pub(crate) async fn restart(State(state): State<ApiState>) -> Reply {
-    if !state.permissions.restart {
+    if !state.settings().permissions.restart {
         return Err(forbidden("allow_restart"));
     }
     if let Some(path) = state.facts.config_path.clone() {
@@ -236,7 +235,7 @@ pub(crate) async fn restart(State(state): State<ApiState>) -> Reply {
 /// `N`, 0 to 125 as go2rtc takes it - once the answer is written (go2rtc
 /// ends at once and the client's connection is reset).
 pub(crate) async fn exit(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.exit {
+    if !state.settings().permissions.exit {
         return Err(forbidden("allow_exit"));
     }
     let query = Query::of(&uri)?;

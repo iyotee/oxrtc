@@ -10707,3 +10707,46 @@ Proof (real path): `scripts/v3_diff.py` runs MediaMTX 1.21.3 and oxrtc side by s
 an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON types of every answer, and the words of
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
+
+## D187 - The API's settings are one swappable value, read once per request (F22RL3, 2026-12-26)
+
+F22 RL3: the credential, the permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui` and `api.reported_version`
+change while the server runs. What the references do. go2rtc 1.9.15 reads its file once. MediaMTX 1.21.3
+(`internal/core/core.go closeResources`, read): a changed `authInternalUsers` goes to `authManager.ReloadInternalUsers`
+and closes nothing (the one thing it applies live), a changed `authMethod` or JWT key recreates the auth manager, and a
+changed `apiAllowOrigins` closes and recreates the API listener.
+
+**Chosen.**
+
+- **One value, one snapshot.** `crates/api/src/live.rs`: `Live<T>` is an `Arc<RwLock<Arc<T>>>` (poison tolerant, like the
+  rest of the crate) holding `Settings { auth, permissions, ws_origin, framing, web_ui, reported_version }`. A handler
+  takes ONE `Arc<Settings>` at the top (`state.settings()`), so a request reads its credential, its permissions and its
+  origin policy from the same configuration even when a reload swaps them meanwhile, and the lock is held for the clone of
+  one `Arc`, never across an `await`. Fields that were read one by one from `ApiState` (`auth`, `permissions`, `ws_origin`,
+  `framing`, `web_ui`) now live in it, so a later key added there is live without another line.
+- **Every key of the group is live.** Component `api-settings` claims `api.username`, `api.password`, `api.token`,
+  `api.allow_*`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` and `api.local_auth`; their
+  registry class is `Live`. `api.local_auth` has no effect to move (oxrtc authenticates loopback callers always, D7).
+- **A candidate that weakens the server is refused, not applied.** `Settings::from_config` runs `Auth::from_config`: no
+  credential without `api.allow_unauthenticated`, or half of a Basic pair, is a failed prepare, the old settings stay and
+  D7 holds through a reload as at start. A reload that keeps `allow_unauthenticated: true` warns again.
+- **A changed credential ends the web login sessions** (`Sessions::clear`): a cookie granted by the old credential is not
+  carried over and the next request answers `401`; the login page takes the new one. A WebSocket or WHEP session that is
+  open keeps playing: it was granted when it began and is bounded by its own limits (said in CONFIGURATION).
+- **The API cannot widen itself through a reload.** The protected keys of `config_file.rs` stay refused from
+  `POST /api/config` (the check is on the text the API writes), and a reload applies the operator's file plus what the API
+  wrote under that check.
+
+Measured on `mediamtx.exe` 1.21.3 (2026-12-26: `authInternalUsers` with one user, a real FFmpeg publisher and a real FFmpeg RTSP
+reader on a path, the file saved with another password): the log says `reloading configuration (file changed)` and nothing
+is closed (no `closing`, no `destroyed`), the running publisher and reader go on (the reader had counted 217 frames when it was
+stopped), a new reader with the old password is `401 Unauthorized` (its connection answered after about 4 s, MediaMTX's pause
+after a failed login) and one with the new password plays. So the two servers agree on what an open media session keeps; oxrtc
+adds the web interface's login sessions ending with the credential, and no `401` pause is added by this work.
+
+Difference from MediaMTX: it applies only the user list live and closes the API listener for the origins; oxrtc applies
+all of them without touching a connection. Proof: `crates/api/tests/live_settings.rs` (a token, a credential and the
+login, the permissions both ways, the origin policy refused then allowed then refused, the web interface off and on,
+framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
+`apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
+name changed by a real reload, the old one `401`, a file with no credential refused).
