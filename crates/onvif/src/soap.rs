@@ -10,10 +10,15 @@ use crate::writer::{self, Writer};
 use crate::xml::{self, Limits, QName};
 use thiserror::Error;
 
-/// A tree of this many elements is more than one SOAP envelope (header and
-/// body together) is ever expected to hold; `Error::TooManyNodes` is a
-/// malformed-or-hostile document, not a real one, well before this bound.
-const MAX_NODES: usize = 16_384;
+/// The most elements one SOAP envelope (header and body together) may hold.
+/// An NVR answers `GetProfiles` for every channel: a profile is about sixty
+/// elements here and more than a hundred on a camera with PTZ and analytics,
+/// so 64 channels with three streams each (192 profiles) are 12,000 to 20,000
+/// of them inside one MiB. The old bound of 16,384 refused such an answer
+/// whole, where the typed list would have kept 64 profiles and said it cut.
+/// The reader's 100,000 events (two for an element, one more for its text)
+/// bound a tree to about 50,000 elements, a few MiB, whatever this says.
+const MAX_NODES: usize = 50_000;
 
 /// Which SOAP envelope namespace a document uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
