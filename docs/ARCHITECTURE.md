@@ -968,6 +968,20 @@ byte budget (`rate.rs`) and ends on a DELETE, the publication taken away (`Publi
 timeout, silence, or too long over the rate; the lease is dropped first so the stream's readers are told at once.
 The fuzz target `whip_offer` (`fuzzing_whip.rs`) reads any bytes as an offer.
 
+**What a publisher's media is worth** (`ingest/feed.rs`, `ingest/stats.rs`, F11 WHIPE3, D202). `session.rs` keeps the
+loop and the end; `feed.rs` is what the `Rtc` gives the session (the reassembled units, str0m's statistics event once a
+second, the keyframe requests) and `stats.rs` is what the listing reads of it. `WebRtcServer::publishers() ->
+Vec<PublisherStats>` lists every publisher's session (id, created, remote, user agent, stream, state
+`connecting|connected|publishing`, bytes, packets, lost, jitter, round trip, requests sent, keyframes, the picture's
+size read from its SPS by `oxrtc_mp4::picture_size`, its rate, the codecs, and a `TrackStats` per media line); the
+counters are `client::session::Shared`'s, read through `client::stats::Reception` (str0m's receive statistics): one
+implementation of jitter, round trip and requests for the pulled source and the publisher. Sound and picture are dated
+on one timeline by `client/timing.rs` (the sender reports of each line, believed up to 2 s, slewed a tenth at a time:
+the pulled source's rule, D12); `client/frames.rs::Publisher` also drops an empty unit (counted, no gap), drops a unit
+over `Limits::max_frame_bytes` (a picture of them waits for a keyframe), and announces the track list again when a
+keyframe carries other parameter sets (a camera switched, a screen share resized: the readers are told). The answer
+carries `b=AS:<publish_max_mbps * 1000>` in each picture section (`rewrite::cap_video`).
+
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
 answered and read once ICE and DTLS are up. The picture that waited is sent
@@ -1226,6 +1240,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
+| `crates/ffmpeg/src/access.rs`, `paths.rs`, `protocols.rs` | what an `ffmpeg:` source may touch (F16 FFIN3, D203): `AccessPolicy` (`ffmpeg.allow_files`, `allow_devices`, `allow_screen`, `allow_listen`, all off, file only); `paths.rs` checks a file path (text refusals, Windows forms, canonical path under a root, `file:<path>` for FFmpeg, resolved again before each start, also used by `talk.media_dirs`); `protocols.rs` the `-protocol_whitelist` of each kind of input and the `-format_whitelist` of a local file; a plan carries the files and device nodes it opens, which `confine.rs` hands to `oxrtc-exec` as `--read` and `--device` |
 | `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
@@ -1591,6 +1606,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
 | `web/publish.html`, `publish.js`, `whip.js`, `whip_parts.js` | the browser as a camera (D106): `publish.js` the sources (camera, microphone, screen, screen sound mixed with the microphone by an `AudioContext`), the device lists (`enumerateDevices`, refreshed on `devicechange`), the settings, the state and the numbers each second, the explanation of an insecure page; `whip.js` `OXWhip.WhipPublisher`: one offer after ICE gathering (2 s at most), `POST` as `application/sdp`, `Location` resolved and kept only for the endpoint's origin, `PATCH` of late candidates when `Accept-Patch` is said, `DELETE` on stop, failure and `pagehide`, redialled after 1, 2, 4, 8, 16, 30 s on a failure that is not a refusal; `whip_parts.js` the pure part (the codec order, `rejectedKinds`, the hints for each refusal, the RFC 8840 fragment, `summarise` of `getStats()`). The endpoint is fixed to this server's `api/webrtc?dst=` in `publish.js`. `web.rs` serves `publish.html` with its own `Permissions-Policy` and `media-src ... mediastream:` |
+| `web/webrtc.html`, `webrtc.js`, `webrtc_parts.js`, `webrtc.css` | go2rtc's page names (F11 WHIPW2, D201): `webrtc.js` the page (one `RTCPeerConnection`, the camera, microphone or screen the `media` query names added `sendonly`, `video` and `audio` added `recvonly`, the WebSocket of `/api/ws` with the page's own query, candidates held until the offer has gone, a notice over the video, Try again); `webrtc_parts.js` (`OXMagic`) the pure part (`plan` of the `media` value, `pageLink` of `links.html`, `captureError`, `socketUrl`, `role`); the secure-page explanation is `OXWhip.secureNotice` of `whip_parts.js`, shared with `publish.js`. `links.js` adds the "WebRTC Magic" radio group and, for a stream with a `publisher:` source, the publish links; `streams.js` a Publish button on such a stream; `index.html` a "Camera from this browser" button; `add.js` a "Publisher stream" button. `web.rs` gives both `publish.html` and `webrtc.html` the capture `Permissions-Policy` (`CAPTURE_PAGES`) |
 | `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
 
 `GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
@@ -2420,6 +2436,16 @@ write (ABI 3, Linux 6.2), device ioctls (ABI 5, 6.10), and the signal and
 abstract-socket scoping (ABI 6, 6.12) - below 6.12 a compromised FFmpeg can
 signal oxrtc, which runs as the same user. The network is not restricted:
 FFmpeg reads cameras and publishes back to oxrtc.
+
+A source's plan adds to that, for its own run only (F16 FFIN3, D203): the
+files it reads (`--read <file>`: the file by its own path, not its directory)
+and the device nodes it opens (`--device <node>`: read, write and `ioctl`,
+Landlock's `IoctlDev`, ABI 5; below it the plan-level check is all there is).
+Both come from the source's `Plan` after `crates/ffmpeg/src/paths.rs` has
+checked the path against `ffmpeg.allow_files`; a run's launch carries them
+and nothing else of the file system opens. Proven on a Linux kernel with
+Landlock by `oxrtc-exec`'s `a_named_device_...` tests and by a real FFmpeg
+refused a file its plan does not name (`confine_tests.rs`).
 
 `PR_SET_PDEATHSIG` fires when the *thread* that started the process ends,
 not the process (prctl(2)). Every FFmpeg is therefore started from one

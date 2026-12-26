@@ -629,6 +629,13 @@ pub struct FfmpegSection {
     /// open the machine's cameras and microphones and
     /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
     pub allow_devices: Option<bool>,
+    /// `ffmpeg.allow_screen` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// capture the screen; `None` is the default (off). File only.
+    pub allow_screen: Option<bool>,
+    /// `ffmpeg.allow_listen` (oxrtc only, F16 FFIN3): whether an `ffmpeg:`
+    /// input may open a listening socket (a UDP or multicast receiver, a
+    /// TCP, SRT or RTMP server); `None` is the default (off). File only.
+    pub allow_listen: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -692,6 +699,8 @@ impl fmt::Debug for FfmpegSection {
             .field("h265_to_h264", &self.h265_to_h264)
             .field("allow_files", &self.allow_files)
             .field("allow_devices", &self.allow_devices)
+            .field("allow_screen", &self.allow_screen)
+            .field("allow_listen", &self.allow_listen)
             .field("templates", &templates)
             .finish()
     }
