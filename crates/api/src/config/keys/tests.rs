@@ -25,6 +25,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "ffmpeg",
         "hls",
         "talk",
+        "onvif",
         "always_available",
         "hass",
         "sources",

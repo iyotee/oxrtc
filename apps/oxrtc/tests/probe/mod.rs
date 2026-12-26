@@ -54,9 +54,20 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         if warnings(&format!("{literal}:\n")).is_empty() {
             sections.insert(literal.clone());
         }
-        for section in
-            ["api", "rtsp", "webrtc", "hls", "talk", "always_available", "hass", "sources", "log", "app", "profiling"]
-        {
+        for section in [
+            "api",
+            "rtsp",
+            "webrtc",
+            "hls",
+            "talk",
+            "onvif",
+            "always_available",
+            "hass",
+            "sources",
+            "log",
+            "app",
+            "profiling",
+        ] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.
             // (A key with a number of its own refuses the word, and is not a module.)

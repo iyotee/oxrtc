@@ -27,7 +27,10 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some(heading) = line.strip_prefix("### `") else { continue };
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
-        assert!(path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path), "{line}");
+        assert!(
+            path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path) || is_onvif(path),
+            "{line}"
+        );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
     }
     assert!(found.len() >= 37, "{} operations on the page", found.len());
@@ -38,6 +41,12 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
 /// not in the OpenAPI file (a debugging tool on its own credential).
 fn is_profiler(path: &str) -> bool {
     path.starts_with("/debug/pprof")
+}
+
+/// A route of the ONVIF device (F18 OVC3, D199): SOAP over POST with a
+/// credential of its own, not in the OpenAPI file.
+fn is_onvif(path: &str) -> bool {
+    path == "/onvif" || path.starts_with("/onvif/")
 }
 
 /// A route of MediaMTX's control API (F21C3): outside `/api`, MediaMTX's own
@@ -131,8 +140,10 @@ fn routed() -> BTreeSet<(String, String)> {
 #[tokio::test]
 async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
-    let page: BTreeSet<_> =
-        documented(&page()).into_iter().filter(|(_, path)| !is_profiler(path) && !is_v3(path)).collect();
+    let page: BTreeSet<_> = documented(&page())
+        .into_iter()
+        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_onvif(path))
+        .collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();
     let extra: Vec<_> = page.difference(&described).collect();

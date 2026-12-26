@@ -24,6 +24,7 @@ pub mod key_paths;
 pub mod keys;
 mod layers;
 mod log_section;
+mod onvif;
 mod origins;
 mod output_memory;
 mod paths;
@@ -75,6 +76,7 @@ pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
 };
+pub use onvif::{MAX_ONVIF_SCOPES, MAX_ONVIF_TEXT, ONVIF_KEYS, OnvifSection};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
@@ -187,6 +189,8 @@ pub struct Config {
     pub hls: HlsSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `onvif:` (oxrtc only, F18, D199).
+    pub onvif: OnvifSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
@@ -710,6 +714,7 @@ impl fmt::Debug for Config {
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
             .field("talk", &self.talk)
+            .field("onvif", &self.onvif)
             .field("always_available", &self.always_available)
             .field("hass", &self.hass)
             .field("sources", &self.sources)

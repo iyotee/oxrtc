@@ -1248,6 +1248,61 @@ hardware ones that are present; `allow.files` is the number of roots;
 give them keys. FFmpeg that did not answer is `version: null` with empty lists.
 Deadline 30 s.
 
+## ONVIF device
+
+oxrtc is an ONVIF device on `/onvif/` (F18, D199): the Device service in this
+release, Media, Events and PTZ in the steps that follow. The routes are **outside
+the API's credential**: an ONVIF client (Home Assistant, ONVIF Device Manager, an
+NVR) sends WS-Security or HTTP Digest, never the API's Bearer or Basic, so the
+device carries a credential of its own (`onvif.username` and `onvif.password`,
+else `api.username` and `api.password`) and checks it itself. go2rtc's `/onvif/`
+sits behind the API's middleware and, with `api.username` set, is out of reach of
+every real ONVIF client except from loopback, where it trusts anyone (measured on
+1.9.15).
+
+Any ONE of these is accepted: WS-Security `UsernameToken` with `PasswordDigest`
+(nonce cache, `Created` within 300 s of the device's clock), `PasswordText` when
+`onvif.allow_password_text` is on (the default), HTTP Digest (RFC 7616: MD5 and
+SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, `nc`
+checked) or HTTP Basic. The operations ONVIF's Core specification lets a client
+call before it has authenticated answer with no credential: `GetSystemDateAndTime`,
+`GetServices`, `GetCapabilities`, `GetWsdlUrl` and every service's
+`GetServiceCapabilities`. Everything else - `GetDeviceInformation`, `GetScopes`,
+`GetUsers`, and later `GetProfiles`, which go2rtc answers to anyone with every
+stream's name - needs it.
+
+A request with no credential is `401` with `WWW-Authenticate` offering Digest
+(SHA-256, then MD5) and, with Basic on, Basic, and a `ter:NotAuthorized` SOAP fault.
+A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, the
+SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
+is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s
+are answered `429` with `Retry-After` for 60 s, the right credential included. A
+request is answered in the SOAP version it came in (1.1 `text/xml`, 1.2
+`application/soap+xml`); the body is at most 64 KiB (`413`); an unknown operation or
+service is a `ter:ActionNotSupported` SOAP fault; a `GET` says what the endpoint is
+and any other method but `HEAD` and `POST` is `405`. The operation is chosen by the
+body, not the path: every sub-URL of `/onvif/` answers, and the services are
+advertised at `/onvif/device_service`. The addresses in an answer use the `Host` the
+caller used when it is a plain `host[:port]` (anything else is not written into the
+XML), or `onvif.host`.
+
+`onvif.listen` serves the same routes on a port of their own (64 connections, 16 per
+address, 5 s for a request's head, 20 s for a request, 60 s of keep-alive), so that
+a camera network can reach the device and not the API.
+
+### `POST /onvif`
+
+The device's SOAP endpoint, as above.
+
+### `POST /onvif/`
+
+The same, with the trailing slash go2rtc's address has.
+
+### `POST /onvif/{*name}`
+
+The same under any path: `/onvif/device_service`, `/onvif/media_service`,
+`/onvif/x/y/z`.
+
 ## Web interface
 
 oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the

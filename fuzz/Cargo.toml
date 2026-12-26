@@ -46,6 +46,7 @@ oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
+oxrtc-onvif-server = { path = "../crates/onvif-server", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -776,6 +777,20 @@ bench = false
 [[bin]]
 name = "rtp_receiver"
 path = "fuzz_targets/rtp_receiver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "soap_request"
+path = "fuzz_targets/soap_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_auth_header"
+path = "fuzz_targets/onvif_auth_header.rs"
 test = false
 doc = false
 bench = false

@@ -757,6 +757,43 @@ talk:
   takeover: refuse
 ```
 
+## `onvif:` - oxrtc as an ONVIF device
+
+oxrtc answers ONVIF on `/onvif/` (F18, D199): the Device service in this release, Media, Events and PTZ in the
+steps that follow ([API.md](API.md), "ONVIF device"). The routes are **outside the API's credential** - an ONVIF
+client sends WS-Security or HTTP Digest, never the API's Bearer or Basic - and carry their own: `onvif.username` and
+`onvif.password`, else `api.username` and `api.password`. go2rtc's `/onvif/` sits behind the API's middleware (an
+ONVIF client cannot reach it once `api.username` is set, except from loopback, which it trusts) and answers its
+`Host` header as its serial number; MediaMTX has no ONVIF. The camera side (`onvif://` sources) is
+`onvif.client.*`, added by its own step.
+
+With no credential at all the device is served only when the API is open (`api.allow_unauthenticated`); behind an
+API that has a credential it is never served open: `onvif.enabled: true` then stops the start, and an unset key
+serves nothing and says why.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `onvif.enabled` | true/false | `true` |  | the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback) |
+| `onvif.listen` | address | none | an address | the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none |
+| `onvif.username` | string | none | with `onvif.password`; both or neither, no `:` | the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username` |
+| `onvif.password` | string | none | with `onvif.username` | the device's password; unset: `api.password` |
+| `onvif.allow_password_text` | true/false | `true` |  | WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's |
+| `onvif.manufacturer` | string | `oxrtc` | up to 256 characters | what `GetDeviceInformation` says is the maker |
+| `onvif.model` | string | `oxrtc` | up to 256 characters | its model |
+| `onvif.serial` | string | none | up to 256 characters | its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it) |
+| `onvif.name` | string | `oxrtc` | up to 256 characters | the `onvif://www.onvif.org/name/` scope and the hostname |
+| `onvif.location` | string | none | up to 256 characters | the `onvif://www.onvif.org/location/` scope |
+| `onvif.host` | string | none | up to 256 characters | the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows) |
+| `onvif.scopes` | list of strings | none | 32 at most, 256 characters each | scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters) |
+
+```yaml
+onvif:
+  username: cameras
+  password: change-me
+  listen: ":8081"       # the cameras' network reaches the device, not the API
+  name: Front door
+```
+
 ## `always_available:` - a slate for a stream whose source is away
 
 A stream listed here never goes dark: while its source is connecting for the first reader,

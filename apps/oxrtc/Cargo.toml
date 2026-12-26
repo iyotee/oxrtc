@@ -33,6 +33,8 @@ oxrtc-logsink = { path = "../../crates/logsink" }
 oxrtc-mp4.workspace = true
 # The `onvif://` source: asks a camera where its stream is (F18, OVB2).
 oxrtc-onvif-client = { path = "../../crates/onvif-client" }
+# oxrtc as an ONVIF device on `/onvif/` (F18 stream C, D199).
+oxrtc-onvif-server = { path = "../../crates/onvif-server" }
 oxrtc-rawnet = { path = "../../crates/rawnet" }
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }

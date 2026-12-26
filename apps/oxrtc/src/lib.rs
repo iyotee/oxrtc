@@ -25,6 +25,7 @@ pub mod listen;
 pub mod logging;
 mod memory;
 pub mod onvif;
+mod onvif_device;
 pub mod paths;
 pub mod reload;
 #[cfg(windows)]
