@@ -233,7 +233,7 @@ fn web_video_clips_depacketize_whole() {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 9] = [
+    let harnesses: [(&str, Harness); 10] = [
         ("rtsp_request", rtsp_stream_bytes),
         ("sdp_announce", sdp_announce),
         ("sdp_describe", |data| sdp_roundtrip(&tracks_from_bytes(data))),
@@ -243,6 +243,7 @@ fn fuzz_seeds_replay() {
         ("authorization", authorization),
         ("transport_header", transport_header),
         ("udp_datagram", udp_datagram),
+        ("rtsp_talk", rtsp_talk),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {
@@ -550,6 +551,48 @@ proptest! {
             })
             .collect();
         prop_assert_eq!(authorization(text.join(", ").as_bytes()), Ok(()));
+    }
+
+    /// A talker's session as random bytes (`rtsp_talk`).
+    #[test]
+    fn rtsp_talk_random_bytes(data in prop::collection::vec(any::<u8>(), 0..1500)) {
+        prop_assert_eq!(rtsp_talk(&data), Ok(()));
+    }
+
+    /// A `Require` value of tags that are and are not known, and packets that
+    /// are RTP of every shape (CSRCs, extension, padding, a timestamp that wraps).
+    #[test]
+    fn rtsp_talk_plausible_sessions(
+        tags in prop::collection::vec(
+            prop::sample::select(vec![
+                "www.onvif.org/ver20/backchannel", "WWW.ONVIF.ORG/VER20/BACKCHANNEL", "implicit-play", "x", "a\"b", "",
+                "play.basic", "caf\u{e9}",
+            ]),
+            0..20,
+        ),
+        packets in prop::collection::vec(
+            (0u8..8, 0u8..4, any::<u32>(), prop::collection::vec(any::<u8>(), 0..200)),
+            0..30,
+        ),
+        formats in prop::collection::vec(any::<u8>(), 0..25),
+    ) {
+        let mut data = tags.join(", ").into_bytes();
+        data.push(0);
+        data.push(0);
+        for (channel, extras, timestamp, payload) in packets {
+            let mut packet = vec![0x80 | (extras & 1) << 5, 8, 0, 1];
+            packet.extend_from_slice(&timestamp.to_be_bytes());
+            packet.extend_from_slice(&[0, 0, 0, 7]);
+            packet.extend_from_slice(&payload);
+            if extras & 1 == 1 {
+                packet.push(1);
+            }
+            data.push(channel);
+            data.extend_from_slice(&u16::try_from(packet.len()).unwrap_or(0).to_be_bytes());
+            data.extend_from_slice(&packet);
+        }
+        data.extend_from_slice(&formats);
+        prop_assert_eq!(rtsp_talk(&data), Ok(()));
     }
 
     /// Random bytes as a `Transport` value.

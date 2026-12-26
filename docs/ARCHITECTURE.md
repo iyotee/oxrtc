@@ -2856,7 +2856,12 @@ Where the servers listen beyond a plain port, and who a peer really is.
   `PeerInfo` of `peer.rs` - the client's address, the address it reached,
   what carried it (TCP, TLS, later a WebSocket or an HTTP tunnel) and whether
   that is encrypted - so a wrapper of the socket touches no session) is the
-  same for both. `transport.rs` reads a `SETUP`'s `Transport` header whole into
+  same for both. `talk.rs`, `talk_sdp.rs` and `talk_rtp.rs` are the back channel of a
+  reading session (F12D2, D211): `talk_sdp.rs` reads `Require` (bounded, case-folded) and writes the
+  `a=sendonly` audio lines of the speaker formats `Stream::talk_formats` found, `talk.rs` is the session's
+  talk half (it sets one line up over TCP interleaved, opens `Stream::open_talk` at the first packet in a task
+  of its own, keeps what arrives meanwhile, and ends the connection when the line ends), `talk_rtp.rs` reads
+  the client's RTP, lengthens its clock and caps what is sent ahead of real time. `transport.rs` reads a `SETUP`'s `Transport` header whole into
   typed offers (its own parser, D78), takes the first offer in the client's
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and

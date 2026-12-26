@@ -2378,6 +2378,7 @@ dependencies = [
  "oxrtc-depacketize",
  "oxrtc-net",
  "proptest",
+ "retina",
  "rtsp-types",
  "rustls",
  "sdp-types",
@@ -2390,6 +2391,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

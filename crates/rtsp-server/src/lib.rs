@@ -43,6 +43,9 @@ mod recode;
 mod recorder;
 mod recorder_named;
 mod sdp;
+mod talk;
+mod talk_rtp;
+mod talk_sdp;
 mod transport;
 mod udp;
 mod wire;
@@ -164,6 +167,11 @@ pub struct RtspServerConfig {
     /// bounds. `None`: only the one-time `_publish/<token>` paths of this
     /// server's own transcoders publish, from loopback.
     pub ingest: Option<Arc<Ingest>>,
+    /// `rtsp.allow_talk` (default `true`): whether a client that asks for ONVIF's
+    /// back channel (`Require: www.onvif.org/ver20/backchannel`, or go2rtc's
+    /// `?backchannel=1`) is offered the stream's speakers and may talk to
+    /// them. Off, the tag is one this server does not know (`551`).
+    pub allow_talk: bool,
 }
 
 /// An RTSPS listener: where, and the certificate it serves.
@@ -197,6 +205,7 @@ impl Default for RtspServerConfig {
             transports: vec![LowerTransport::Tcp],
             udp: None,
             ingest: None,
+            allow_talk: true,
         }
     }
 }

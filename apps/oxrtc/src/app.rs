@@ -194,6 +194,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // What the transcodes' FFmpeg waits on its input: a transcode's
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
+        allow_talk: config.rtsp.allow_talk,
         request_timeout: seconds(config.rtsp.request_timeout_seconds, defaults.request_timeout),
         session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
         setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),

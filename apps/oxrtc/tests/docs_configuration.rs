@@ -181,6 +181,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("rtsp.username", None),
         ("rtsp.password", None),
         ("rtsp.local_auth", s(&rtsp.local_auth)),
+        ("rtsp.allow_talk", s(&rtsp.allow_talk)),
         ("rtsp.max_connections", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS)),
         ("rtsp.max_connections_per_ip", s(&oxrtc_rtsp_server::DEFAULT_MAX_CONNECTIONS_PER_IP)),
         ("rtsp.transports", s(&rtsp.transports)),
