@@ -28,6 +28,15 @@ const ENCODINGS: &[Row] = &[
     Row { media: &["audio"], encoding: "mpeg4-generic", codec: Codec::Aac },
     Row { media: &["audio"], encoding: "opus", codec: Codec::Opus },
     Row { media: &["audio"], encoding: "l16", codec: Codec::L16 },
+    // F30 MPG3. go2rtc 1.9.15 writes an empty media type for what it does not know
+    // (`m= 0 RTP/AVP 96`): the encoding name alone says what these are.
+    Row { media: &["video", ""], encoding: "mp4v-es", codec: Codec::Mpeg4Video },
+    Row { media: &["video", ""], encoding: "mpv", codec: Codec::Mpeg12Video },
+    Row { media: &["audio", ""], encoding: "mpa", codec: Codec::MpegAudio },
+    Row { media: &["audio", ""], encoding: "ac3", codec: Codec::Ac3 },
+    Row { media: &["audio", ""], encoding: "eac3", codec: Codec::Eac3 },
+    // RFC 3016 section 6: converted to raw AAC access units, carried as AAC.
+    Row { media: &["audio", ""], encoding: "mp4a-latm", codec: Codec::Aac },
     Row { media: &["video"], encoding: "vp8", codec: Codec::Vp8 },
     Row { media: &["video"], encoding: "vp9", codec: Codec::Vp9 },
     Row { media: &["video"], encoding: "av1", codec: Codec::Av1 },
@@ -39,19 +48,16 @@ const STATIC_TYPES: &[(u8, &str, Codec)] = &[
     (0, "audio", Codec::Pcmu),
     (8, "audio", Codec::Pcma),
     (10, "audio", Codec::L16),
+    (14, "audio", Codec::MpegAudio),
     (11, "audio", Codec::L16),
     (26, "video", Codec::Jpeg),
+    (32, "video", Codec::Mpeg12Video),
 ];
 
 /// Codecs the client does not carry yet, each with the reason (and the lane).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Mpeg4Video, "no MP4V-ES depacketizer yet (F30 MPG3)"),
-    (Codec::Mpeg12Video, "no MPV depacketizer yet (F30 MPG3)"),
     (Codec::G722, "G.722 is not mapped yet (F30 AUD2)"),
     (Codec::G726, "G.726 is not mapped yet (F30 AUD3)"),
-    (Codec::MpegAudio, "no MPA depacketizer yet (F30 MPG3)"),
-    (Codec::Ac3, "no AC-3 depacketizer yet (F30 MPG3)"),
-    (Codec::Eac3, "no E-AC-3 depacketizer yet (F30 MPG3)"),
     (Codec::Flac, "FLAC has no RTP payload format; it arrives from files and containers"),
     (Codec::L8, "L8 is not mapped yet (F30 AUD4)"),
     (Codec::L24, "L24 is not mapped yet (F30 AUD4)"),
