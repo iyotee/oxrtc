@@ -83,7 +83,10 @@ pub fn roundtrip(local: &str, text: &str) -> Result<(), String> {
     if !text.is_empty() {
         let next = reader.next().map_err(|e| format!("{built:?}: {e}"))?;
         let Some(Event::Text(read_text)) = next else { return Err(format!("{built:?}: no text event for {text:?}")) };
-        if read_text != text {
+        // A character XML 1.0 forbids is written as U+FFFD, everything else as it was.
+        let expected: String =
+            text.chars().map(|c| if crate::writer::is_xml_char(c) { c } else { '\u{FFFD}' }).collect();
+        if read_text != expected {
             return Err(format!("wrote text {text:?}, read back {read_text:?}"));
         }
     }
@@ -172,7 +175,97 @@ macro_rules! feed_all {
     };
 }
 
+/// What an answer or request that was read is written back as: well-formed
+/// XML (a camera client's parser refuses the whole document otherwise), that
+/// the parser reads again, and that writing and reading once more changes
+/// nothing. A parser may be lenient and lossy on its first read (a ver10
+/// answer given to the ver20 reader), a builder never writes what the parser
+/// would not read and settles after one round.
+macro_rules! rebuilt {
+    ($node:expr, $($op:ty),* $(,)?) => {{
+        $(
+            if let Ok(read) = <$op as Operation>::parse_response($node) {
+                let text = <$op as Operation>::build_response(&read);
+                match tree::tree(text.as_bytes(), Limits::DEFAULT, 100_000) {
+                    Err(e) => return Err(format!("{} wrote ill-formed XML ({e}): {text:?}", <$op as Operation>::NAME)),
+                    Ok(back) => match <$op as Operation>::parse_response(&back) {
+                        Err(e) => return Err(format!("{} wrote what it cannot read ({e}): {text:?}", <$op as Operation>::NAME)),
+                        Ok(once) => {
+                            let again = <$op as Operation>::build_response(&once);
+                            let twice = tree::tree(again.as_bytes(), Limits::DEFAULT, 100_000)
+                                .ok()
+                                .and_then(|t| <$op as Operation>::parse_response(&t).ok());
+                            if twice.as_ref() != Some(&once) {
+                                return Err(format!("{} is not stable once written: {again:?}", <$op as Operation>::NAME));
+                            }
+                        }
+                    },
+                }
+            }
+            if let Ok(read) = <$op as Operation>::parse_request($node) {
+                let text = <$op as Operation>::build_request(&read);
+                match tree::tree(text.as_bytes(), Limits::DEFAULT, 100_000) {
+                    Err(e) => return Err(format!("{} request is ill-formed XML ({e}): {text:?}", <$op as Operation>::NAME)),
+                    Ok(back) => match <$op as Operation>::parse_request(&back) {
+                        Err(e) => return Err(format!("{} request cannot be read back ({e}): {text:?}", <$op as Operation>::NAME)),
+                        Ok(once) => {
+                            let again = <$op as Operation>::build_request(&once);
+                            let twice = tree::tree(again.as_bytes(), Limits::DEFAULT, 100_000)
+                                .ok()
+                                .and_then(|t| <$op as Operation>::parse_request(&t).ok());
+                            if twice.as_ref() != Some(&once) {
+                                return Err(format!("{} request is not stable once written: {again:?}", <$op as Operation>::NAME));
+                            }
+                        }
+                    },
+                }
+            }
+        )*
+    }};
+}
+
 fn typed(node: &Node) -> Result<(), String> {
+    rebuilt!(
+        node,
+        device::GetDeviceInformation,
+        device::GetServices,
+        device::GetCapabilities,
+        device_net::GetHostname,
+        device_net::GetDns,
+        device_net::GetNtp,
+        device_net::GetNetworkInterfaces,
+        device_net::GetNetworkProtocols,
+        device_net::GetNetworkDefaultGateway,
+        device_sys::GetScopes,
+        device_sys::AddScopes,
+        device_sys::SetScopes,
+        device_sys::RemoveScopes,
+        device_sys::GetDiscoveryMode,
+        device_sys::SetDiscoveryMode,
+        device_sys::GetEndpointReference,
+        device_sys::GetWsdlUrl,
+        device_sys::GetUsers,
+        device_time::GetSystemDateAndTime,
+        device_time::SetSystemDateAndTime,
+        media::GetProfile,
+        media::GetStreamUri,
+        media::GetSnapshotUri,
+        media2::GetProfiles,
+        media2::GetStreamUri,
+        media2::GetSnapshotUri,
+        media_cfg::GetVideoSources,
+        media_cfg::GetAudioSources,
+        media_cfg::GetVideoSourceConfigurations,
+        media_cfg::GetAudioSourceConfigurations,
+        media_cfg::GetVideoEncoderConfigurations,
+        media_cfg::GetAudioEncoderConfigurations,
+        media_cfg::GetMetadataConfigurations,
+        media_cfg::GetVideoEncoderConfiguration,
+        media_opt::GetVideoEncoderConfigurationOptions,
+        media_opt::GetAudioEncoderConfigurationOptions,
+        media_opt::v20::GetVideoEncoderConfigurationOptions,
+        media2_cfg::GetVideoEncoderConfigurations,
+    );
     feed_all!(
         node,
         device::GetDeviceInformation,
