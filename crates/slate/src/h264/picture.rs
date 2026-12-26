@@ -67,6 +67,7 @@ impl Plane<'_> {
     }
 
     /// Whether the `size` x `size` block at (`x`, `y`) is all `value`.
+    #[cfg(test)]
     fn is_flat(&self, x: usize, y: usize, size: usize, value: u8) -> bool {
         (0..size).all(|row| {
             let samples = self.row(x, y + row, size);
@@ -140,14 +141,73 @@ fn corrections(canvas: &Canvas, mx: usize, my: usize) -> Option<(i32, i32, i32)>
     Some((delta_luma, one(&cb, bg.u)?, one(&cr, bg.v)?))
 }
 
-fn classify(canvas: &Canvas, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
+/// Whether every sample of the macroblock at (`mx`, `my`) is the background (the slow rule that
+/// `background_map` is held to).
+#[cfg(test)]
+fn is_background(canvas: &Canvas, mx: usize, my: usize) -> bool {
     let bg = canvas.background();
     let luma = Plane { data: canvas.luma(), stride: canvas.coded_width() };
     let cb = Plane { data: canvas.cb(), stride: canvas.coded_width() / 2 };
     let cr = Plane { data: canvas.cr(), stride: canvas.coded_width() / 2 };
-    let flat = luma.is_flat(mx * 16, my * 16, 16, bg.y)
+    luma.is_flat(mx * 16, my * 16, 16, bg.y)
         && cb.is_flat(mx * 8, my * 8, 8, bg.u)
-        && cr.is_flat(mx * 8, my * 8, 8, bg.v);
+        && cr.is_flat(mx * 8, my * 8, 8, bg.v)
+}
+
+/// Which macroblocks are all background, raster order (`coded_width / 16` to a row): the rows of each
+/// plane are checked whole, and only a row with ink in it is cut into macroblock widths.
+fn background_map(canvas: &Canvas) -> Vec<bool> {
+    let (mbw, mbh) = (canvas.coded_width() / 16, canvas.coded_height() / 16);
+    let bg = canvas.background();
+    let mut flat = vec![true; mbw * mbh];
+    let planes = [
+        (canvas.luma(), canvas.coded_width(), 16, bg.y),
+        (canvas.cb(), canvas.coded_width() / 2, 8, bg.u),
+        (canvas.cr(), canvas.coded_width() / 2, 8, bg.v),
+    ];
+    for (samples, stride, size, background) in planes {
+        // A row of background to compare with: slice equality is a memcmp, a loop over the samples is not.
+        let plain = vec![background; stride];
+        let band = canvas.inked_macroblock_rows();
+        let pairs = samples.chunks(stride).enumerate().skip(band.start * size).take((band.end - band.start) * size);
+        for (y, row) in pairs {
+            if row == plain.get(..row.len()).unwrap_or_default() {
+                continue;
+            }
+            for (column, chunk) in row.chunks(size).enumerate() {
+                if chunk != plain.get(..chunk.len()).unwrap_or_default()
+                    && let Some(mark) = flat.get_mut(y / size * mbw + column)
+                {
+                    *mark = false;
+                }
+            }
+        }
+    }
+    flat
+}
+
+/// What macroblock (`mx`, `my`) is, given which macroblocks of the picture are all background (`flat`,
+/// raster order, `mbw` to a row). A background macroblock whose left and top neighbours are background
+/// too predicts the background from both and needs no correction (the first macroblock, which predicts
+/// 128, is the one exception), which spares the sums of the general case: most of a picture.
+fn classify_in(canvas: &Canvas, flat: &[bool], mbw: usize, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
+    let at = my * mbw + mx;
+    if !flat.get(at).copied().unwrap_or(false) {
+        return (Kind::Pcm, (0, 0, 0));
+    }
+    let around = |none: bool, other: usize| none || flat.get(other).copied().unwrap_or(false);
+    if (mx, my) != (0, 0) && around(mx == 0, at.wrapping_sub(1)) && around(my == 0, at.wrapping_sub(mbw)) {
+        return (Kind::Flat, (0, 0, 0));
+    }
+    match corrections(canvas, mx, my) {
+        Some(deltas) => (Kind::Flat, deltas),
+        None => (Kind::Pcm, (0, 0, 0)),
+    }
+}
+
+#[cfg(test)]
+fn classify(canvas: &Canvas, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
+    let flat = is_background(canvas, mx, my);
     match flat.then(|| corrections(canvas, mx, my)).flatten() {
         Some(deltas) => (Kind::Flat, deltas),
         None => (Kind::Pcm, (0, 0, 0)),
@@ -156,6 +216,11 @@ fn classify(canvas: &Canvas, mx: usize, my: usize) -> (Kind, (i32, i32, i32)) {
 
 fn pcm_macroblock(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
     w.ue(25); // I_PCM
+    pcm_samples(w, canvas, mx, my);
+}
+
+/// The alignment bits and the 384 samples of an `I_PCM` macroblock whose `mb_type` is written.
+pub(super) fn pcm_samples(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
     w.align_zero();
     let luma = Plane { data: canvas.luma(), stride: canvas.coded_width() };
     for row in 0..16 {
@@ -169,7 +234,16 @@ fn pcm_macroblock(w: &mut BitWriter, canvas: &Canvas, mx: usize, my: usize) {
     }
 }
 
+/// `mb_type` (I_16x16_2_0_0, `00100`), `intra_chroma_pred_mode` (`1`), `mb_qp_delta` (`1`) and an
+/// empty luma DC block with `nC` 0 or 1 (`1`): a macroblock that is the background beside the
+/// background is these eight bits, so a plain row of them is a row of one byte each.
+const PLAIN_MACROBLOCK: u32 = 0b0010_0111;
+
 fn flat_macroblock(w: &mut BitWriter, nc: u32, (luma, cb, cr): (i32, i32, i32)) {
+    if (luma, cb, cr) == (0, 0, 0) && nc <= 1 {
+        w.bits(PLAIN_MACROBLOCK, 8);
+        return;
+    }
     let chroma = u32::from(cb != 0 || cr != 0);
     w.ue(3 + 4 * chroma); // I_16x16_2_<chroma>_0: DC prediction
     w.ue(0); // intra_chroma_pred_mode: DC
@@ -200,9 +274,10 @@ pub fn encode_idr(params: &Params, canvas: &Canvas, idr_pic_id: u32, limit: usiz
     w.se(0); // slice_qp_delta
     w.ue(1); // disable_deblocking_filter_idc
     let mut coefficients = vec![0u32; mbw * mbh];
+    let flat = background_map(canvas);
     for my in 0..mbh {
         for mx in 0..mbw {
-            let (kind, deltas) = classify(canvas, mx, my);
+            let (kind, deltas) = classify_in(canvas, &flat, mbw, mx, my);
             let at = my * mbw + mx;
             match kind {
                 Kind::Pcm => {
@@ -269,6 +344,39 @@ mod tests {
             let (pcm, plain, corrected) = census(&canvas);
             assert_eq!((pcm, plain + corrected), (0, 300));
             assert_eq!(corrected, 1, "only the first macroblock predicts 128: {background:?}");
+        }
+    }
+
+    #[test]
+    fn the_shortcut_classifies_every_macroblock_as_the_general_rule_does() {
+        for (w, h, bg) in [(640, 360, Rgb(0x10, 0x30, 0xA0)), (320, 240, Rgb(0, 0, 0)), (48, 48, Rgb(0xFF, 0xFF, 0xFF))]
+        {
+            let mut canvas = Canvas::new(w, h, bg).unwrap();
+            canvas.fill_rect(10, 3, 118, 40, Rgb(0xE0, 0x80, 0x10));
+            canvas.draw_text("CAMERA OFFLINE\n3 min 05 s", Rgb(0xF0, 0xF0, 0xF0));
+            let (mbw, mbh) = (canvas.coded_width() / 16, canvas.coded_height() / 16);
+            let flat = background_map(&canvas);
+            let slow: Vec<bool> = (0..mbw * mbh).map(|at| is_background(&canvas, at % mbw, at / mbw)).collect();
+            assert_eq!(flat, slow, "{w}x{h}: the row-wise map");
+            for my in 0..mbh {
+                for mx in 0..mbw {
+                    let (a, b) = (classify(&canvas, mx, my), classify_in(&canvas, &flat, mbw, mx, my));
+                    assert!(a.0 == b.0 && a.1 == b.1, "{w}x{h} macroblock ({mx}, {my})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_plain_macroblock_byte_is_what_the_syntax_writes() {
+        for nc in [0, 1] {
+            let (mut long, mut short) = (BitWriter::new(), BitWriter::new());
+            long.ue(3);
+            long.ue(0);
+            long.se(0);
+            cavlc::write_dc_block(&mut long, Table::Luma(nc), 0);
+            short.bits(PLAIN_MACROBLOCK, 8);
+            assert_eq!(long.finish(), short.finish(), "nC {nc}");
         }
     }
 

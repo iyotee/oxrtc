@@ -29,6 +29,10 @@ pub const MAX_MEDIA_DIRS: usize = 64;
 /// The longest `talk.open_timeout_seconds`: a minute.
 pub const MAX_TALK_OPEN_SECONDS: usize = 60;
 
+/// The most `talk.max_lead_ms` allows: two seconds.
+pub const MAX_TALK_LEAD_MS: usize = 2000;
+/// The largest `talk.volume_percent`: four times the sound.
+pub const MAX_TALK_VOLUME_PERCENT: usize = 400;
 /// The most `talk.max_per_ip` allows.
 pub const MAX_TALK_PER_IP: usize = 16;
 /// Lines one address's pages may hold open at once with their microphones
@@ -74,6 +78,15 @@ pub struct TalkSection {
     /// `talk.go2rtc_input_policy`: read any local path as go2rtc does
     /// (default `false`, unsafe: every credential holder reads the host's files).
     pub go2rtc_input_policy: Option<bool>,
+    /// `talk.enabled`: whether the sound adapter is installed. Off, a line
+    /// opens only when the input is already in the speaker's own format.
+    pub enabled: Option<bool>,
+    /// `talk.max_lead_ms`: how far ahead of real time sound is sent to a
+    /// speaker, in milliseconds (0 to [`MAX_TALK_LEAD_MS`]).
+    pub max_lead_ms: Option<usize>,
+    /// `talk.volume_percent`: the gain applied to the sound sent, in percent
+    /// (0 to [`MAX_TALK_VOLUME_PERCENT`]).
+    pub volume_percent: Option<usize>,
     /// `talk.max_per_ip`: lines one address's pages hold open at once with
     /// their microphones (an IPv6 address counts for its `/64`).
     pub max_per_ip: Option<usize>,
@@ -108,7 +121,7 @@ impl TalkSection {
 }
 
 /// Every key of `talk:`, in the order the documents list them.
-pub const TALK_KEYS: [&str; 15] = [
+pub const TALK_KEYS: [&str; 18] = [
     "max_lines",
     "queue_kib",
     "queue_ms",
@@ -123,6 +136,9 @@ pub const TALK_KEYS: [&str; 15] = [
     "allow_urls",
     "allow_private_urls",
     "go2rtc_input_policy",
+    "enabled",
+    "max_lead_ms",
+    "volume_percent",
     "max_per_ip",
 ];
 
@@ -139,6 +155,28 @@ fn lines(value: &Value, path: &str) -> Result<Option<usize>, ConfigError> {
     }
 }
 
+/// A whole number from 0 to `max`, or `None` for an empty value.
+fn upto(value: &Value, path: &str, max: usize) -> Result<Option<usize>, ConfigError> {
+    let expected = || ConfigError::Invalid(format!("{path}: expected a whole number from 0 to {max}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => match n.as_u64().and_then(|n| usize::try_from(n).ok()) {
+            Some(n) if n <= max => Ok(Some(n)),
+            _ => Err(expected()),
+        },
+        _ => Err(expected()),
+    }
+}
+
+/// A boolean (`talk.enabled`, `talk.allow_urls`...), or `None` for an empty value.
+fn flag(value: &Value, path: &str) -> Result<Option<bool>, ConfigError> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Bool(b) => Ok(Some(*b)),
+        _ => Err(ConfigError::Invalid(format!("{path}: expected true or false"))),
+    }
+}
+
 /// `talk.takeover`: `replace` or `refuse`, or `None` for an empty value.
 fn takeover(value: &Value, path: &str) -> Result<Option<TalkTakeover>, ConfigError> {
     match value {
@@ -148,15 +186,6 @@ fn takeover(value: &Value, path: &str) -> Result<Option<TalkTakeover>, ConfigErr
             None => Err(ConfigError::Invalid(format!("{path}: expected replace or refuse"))),
         },
         _ => Err(ConfigError::Invalid(format!("{path}: expected replace or refuse"))),
-    }
-}
-
-/// `true` or `false`, or `None` for an empty value.
-fn flag(value: &Value, path: &str) -> Result<Option<bool>, ConfigError> {
-    match value {
-        Value::Null => Ok(None),
-        Value::Bool(b) => Ok(Some(*b)),
-        _ => Err(ConfigError::Invalid(format!("{path}: expected true or false"))),
     }
 }
 
@@ -195,6 +224,9 @@ pub(super) fn key(talk: &mut TalkSection, key: &str, value: &Value, path: &str) 
         "allow_urls" => talk.allow_urls = flag(value, path)?,
         "allow_private_urls" => talk.allow_private_urls = flag(value, path)?,
         "go2rtc_input_policy" => talk.go2rtc_input_policy = flag(value, path)?,
+        "enabled" => talk.enabled = flag(value, path)?,
+        "max_lead_ms" => talk.max_lead_ms = upto(value, path, MAX_TALK_LEAD_MS)?,
+        "volume_percent" => talk.volume_percent = upto(value, path, MAX_TALK_VOLUME_PERCENT)?,
         "max_per_ip" => talk.max_per_ip = bounded(value, path, MAX_TALK_PER_IP)?,
         _ => return Ok(false),
     }
@@ -289,9 +321,27 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_keys_are_read_and_bounded() {
+        let section = parsed("talk:\n  enabled: false\n  max_lead_ms: 0\n  volume_percent: 250\n").unwrap();
+        assert_eq!((section.enabled, section.max_lead_ms, section.volume_percent), (Some(false), Some(0), Some(250)));
+        assert_eq!(parsed("talk:\n  volume_percent: 0\n").unwrap().volume_percent, Some(0), "muted is allowed");
+        for yaml in [
+            "talk:\n  enabled: yes please\n",
+            "talk:\n  enabled: 1\n",
+            "talk:\n  max_lead_ms: 2001\n",
+            "talk:\n  max_lead_ms: -5\n",
+            "talk:\n  volume_percent: 401\n",
+            "talk:\n  volume_percent: loud\n",
+        ] {
+            let error = parsed(yaml).unwrap_err().to_string();
+            assert!(error.contains("talk."), "{yaml}: {error}");
+        }
+    }
+
+    #[test]
     fn an_unknown_key_is_warned_about() {
-        let (_, said) = super::super::parse("talk:\n  volume: 3\n").unwrap();
-        assert_eq!(said, vec!["unknown key talk.volume ignored".to_owned()]);
+        let (_, said) = super::super::parse("talk:\n  gain: 3\n").unwrap();
+        assert_eq!(said, vec!["unknown key talk.gain ignored".to_owned()]);
     }
 
     #[test]
@@ -302,6 +352,7 @@ mod tests {
                 "takeover" => Value::String("refuse".into()),
                 "media_dirs" => Value::String("/media".into()),
                 "allow_urls" | "allow_private_urls" | "go2rtc_input_policy" => Value::Bool(true),
+                "enabled" => Value::Bool(true),
                 _ => Value::Number(1.into()),
             };
             assert!(key(&mut section, name, &value, name).unwrap(), "{name}");

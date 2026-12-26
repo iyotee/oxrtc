@@ -19,13 +19,23 @@ use crate::outbox::Outbox;
 use crate::pace::{pace_wait, pace_within, reads_for_a_transcode};
 use crate::packetize::{Packetizer, payload_type};
 use crate::publish::PUBLISH_PREFIX;
-use crate::sdp::describe;
+use crate::sdp::describe_with;
+use crate::talk::{self, Talk};
+use crate::talk_sdp;
 use crate::transport::{self, LowerTransport, Role};
 use crate::udp_leg::UdpLeg;
 use crate::wire::reply;
 
 /// Longest wait for a stream's tracks on `DESCRIBE`.
 pub(crate) const DESCRIBE_WAIT: Duration = Duration::from_secs(29);
+
+/// What a session waited for.
+pub(crate) enum Next {
+    /// An event of its subscription.
+    Media(Result<Event, SubEnd>),
+    /// Its back channel ended: why, for the connection's last words.
+    Talk(&'static str),
+}
 
 /// A reading session.
 pub(crate) struct Reader {
@@ -39,6 +49,8 @@ pub(crate) struct Reader {
     over_udp: Option<bool>,
     /// The UDP half, from the first `SETUP` that chose it.
     udp: Option<UdpLeg>,
+    /// The back channel, when `DESCRIBE` asked for it and a speaker takes sound.
+    talk: Option<Talk>,
 }
 
 impl Drop for Reader {
@@ -88,6 +100,7 @@ impl Reader {
         // transcode: the `ffmpeg:` driver says it for one) says `queue=live`,
         // and is cut to a keyframe rather than left seconds behind.
         let class = ConsumerClass::from_query(&query).map_err(|_| fail(StatusCode::BadRequest))?;
+        let asks_to_talk = talk_sdp::requires(request).backchannel || talk_sdp::query_asks(&query);
         let mut tag = ConsumerTag::new("rtsp")
             .with_remote(peer.to_string())
             .with_class(class.unwrap_or(ConsumerClass::Recorder))
@@ -101,6 +114,7 @@ impl Reader {
         if reads_for_a_transcode(&query) {
             tag = tag.feeding_a_transcode();
         }
+        let talk_tag = tag.clone();
         let wait = async {
             let mut sub = stream.subscribe(&want, tag).await.map_err(|e| status_of(&e))?;
             loop {
@@ -131,14 +145,27 @@ impl Reader {
             Duration::ZERO
         };
         let interval = pace_within(&mut sub, wait, &tracks).await;
-        let sdp = describe(&tracks, interval, sub.picture_rate_interval(), sub.picture_grid());
+        // The back channel: the speaker formats of the stream, as extra lines of the description.
+        let lines = if asks_to_talk && talk::enabled(shared) {
+            talk::offered(sub.stream(), &shared.hub).await
+        } else {
+            Vec::new()
+        };
+        let sdp = describe_with(
+            &tracks,
+            interval,
+            sub.picture_rate_interval(),
+            sub.picture_grid(),
+            talk_sdp::medias(&lines, tracks.len()),
+        );
+        let talk = (!lines.is_empty()).then(|| Talk::new(sub.stream().clone(), talk_tag, lines, tracks.len()));
         let response = reply(request, StatusCode::Ok)
             .header(CONTENT_TYPE, "application/sdp")
             .header(CONTENT_BASE, base.as_str())
             .build(sdp);
         let deadline = Instant::now().checked_add(shared.config.setup_play_timeout);
         let egress = Egress::new(tracks).with_max_payload(shared.config.max_payload);
-        Ok((Self { sub, base, egress, playing: false, deadline, over_udp: None, udp: None }, response))
+        Ok((Self { sub, base, egress, playing: false, deadline, over_udp: None, udp: None, talk }, response))
     }
 
     /// When the session is dropped for not reaching `PLAY`.
@@ -162,16 +189,36 @@ impl Reader {
         self.udp.as_ref().map(UdpLeg::goodbye)
     }
 
-    pub(crate) fn playing(&self) -> bool {
-        self.playing
+    /// What happens next to a session: a frame of the stream (only while it
+    /// plays and `room` is left in the write queue), or the end of its back
+    /// channel's line.
+    pub(crate) async fn next(&mut self, room: bool) -> Next {
+        let playing = self.playing && room;
+        let Self { sub, talk, .. } = self;
+        tokio::select! {
+            event = sub.recv(), if playing => Next::Media(event),
+            reason = async {
+                match talk {
+                    Some(talk) => talk.ended().await,
+                    None => std::future::pending().await,
+                }
+            } => Next::Talk(reason),
+        }
     }
 
-    pub(crate) async fn recv(&mut self) -> Result<Event, SubEnd> {
-        self.sub.recv().await
+    /// One interleaved packet from the client: its back channel's, if it set one up.
+    pub(crate) fn on_data(&mut self, channel: u8, packet: &[u8]) {
+        if let Some(talk) = &mut self.talk {
+            talk.on_data(channel, packet, std::time::Instant::now());
+        }
     }
 
     pub(crate) fn setup(&mut self, request: &Req, session: &str, shared: &Shared, ip: IpAddr) -> Reply {
         let fail = |status| reply(request, status).build(Vec::new());
+        let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
+        if let Some(reply) = self.setup_talk(request, session, &uri, shared) {
+            return reply;
+        }
         let offers = match transport::offers(request) {
             Ok(Some(offers)) => offers,
             Ok(None) => return fail(StatusCode::UnsupportedTransport),
@@ -192,7 +239,6 @@ impl Reader {
         if self.over_udp.is_some_and(|first| first != over_udp) {
             return fail(StatusCode::BadRequest);
         }
-        let uri = request.request_uri().map(|u| u.as_str().to_owned()).unwrap_or_default();
         let index = match track_of(&uri) {
             Some(index) => index,
             // No control in the URL: the first track not yet set up.
@@ -246,7 +292,8 @@ impl Reader {
     }
 
     pub(crate) fn play(&mut self, request: &Req, session: &str) -> Reply {
-        if self.egress.packetizers.iter().all(Option::is_none) {
+        let talks = self.talk.as_ref().is_some_and(Talk::is_set_up);
+        if self.egress.packetizers.iter().all(Option::is_none) && !talks {
             return reply(request, StatusCode::MethodNotValidInThisState).build(Vec::new());
         }
         let rtp_info: Vec<String> = self
@@ -263,11 +310,21 @@ impl Reader {
             leg.start();
         }
         self.deadline = None;
-        reply(request, StatusCode::Ok)
-            .header(SESSION, session)
-            .header(RANGE, "npt=0.000-")
-            .header(RTP_INFO, rtp_info.join(","))
-            .build(Vec::new())
+        if let Some(talk) = &mut self.talk {
+            talk.play();
+        }
+        let response = reply(request, StatusCode::Ok).header(SESSION, session).header(RANGE, "npt=0.000-");
+        let response = if rtp_info.is_empty() { response } else { response.header(RTP_INFO, rtp_info.join(",")) };
+        response.build(Vec::new())
+    }
+
+    /// `SETUP` of a back channel line: the answer, when the URL names one.
+    fn setup_talk(&mut self, request: &Req, session: &str, uri: &str, shared: &Shared) -> Option<Reply> {
+        let talk = self.talk.as_mut()?;
+        let line = talk.line_of(track_of(uri)?)?;
+        let taken: Vec<(u8, u8)> =
+            self.egress.packetizers.iter().flatten().map(|p| (p.channel(), p.rtcp_channel())).collect();
+        Some(talk.setup(request, session, shared, line, &taken))
     }
 
     /// Handles one subscription event. An error ends the connection.

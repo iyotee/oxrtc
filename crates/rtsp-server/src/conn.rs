@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use oxrtc_core::paths::{RtspTarget, rtsp_target};
 use oxrtc_core::{CancellationToken, SilentEntry};
-use rtsp_types::headers::{PUBLIC, SESSION};
+use rtsp_types::headers::{PUBLIC, SESSION, UNSUPPORTED};
 use rtsp_types::{Method, Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
@@ -16,11 +16,12 @@ use tokio::time::Instant;
 use crate::auth::{Gate, Verdict, publishes};
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::outbox::{self, Outbox, QUEUE_BYTES, QUEUE_ITEMS};
-use crate::reader::Reader;
+use crate::reader::{Next, Reader};
 use crate::recorder::Recorder;
 use crate::recorder_named::Rejected;
 use crate::wire::{self, bare, reply};
 use crate::{PeerInfo, Shared};
+use crate::{talk, talk_sdp};
 
 /// A response.
 pub(crate) type Reply = Response<Vec<u8>>;
@@ -250,13 +251,16 @@ impl Conn {
                 // frames wait in its subscription's queue (the recorder's
                 // budget), not here.
                 () = self.outbox.written(), if !self.outbox.has_room() => {}
-                event = next_event(&mut self.state), if self.outbox.has_room() => {
-                    if let State::Reader(reader) = &mut self.state
-                        && let Err(reason) = reader.on_event(event, &self.outbox)
-                    {
-                        return reason;
+                next = next_event(&mut self.state, self.outbox.has_room()) => match next {
+                    Next::Media(event) => {
+                        if let State::Reader(reader) = &mut self.state
+                            && let Err(reason) = reader.on_event(event, &self.outbox)
+                        {
+                            return reason;
+                        }
                     }
-                }
+                    Next::Talk(reason) => return reason,
+                },
             }
         }
     }
@@ -313,8 +317,10 @@ impl Conn {
                 if close { Err("forbidden") } else { Ok(()) }
             }
             Incoming::Data { channel, payload } => {
-                if let State::Recorder(recorder) = &mut self.state {
-                    recorder.on_data(channel, &payload);
+                match &mut self.state {
+                    State::Recorder(recorder) => recorder.on_data(channel, &payload),
+                    State::Reader(reader) => reader.on_data(channel, &payload),
+                    State::Idle => {}
                 }
                 Ok(())
             }
@@ -342,11 +348,28 @@ impl Conn {
         !matches!(self.state, State::Idle) && id != self.session_id
     }
 
+    /// `551 Option not supported`, naming what is not (RFC 2326 section 11.1).
+    fn unsupported(&self, request: &Req, requires: &talk_sdp::Requires) -> Reply {
+        let mut names = requires.unsupported(talk::enabled(&self.shared));
+        if names.is_empty() {
+            // More tags than were read: they are all unknown, and none is named.
+            names.push("unknown".to_owned());
+        }
+        tracing::debug!(peer = %self.peer.addr, tags = names.len(), "rtsp: Require refused");
+        reply(request, StatusCode::OptionNotSupported).header(UNSUPPORTED, names.join(",")).build(Vec::new())
+    }
+
     async fn dispatch(&mut self, request: &Req) -> Reply {
         if self.foreign_session(request) {
             return reply(request, StatusCode::SessionNotFound).build(Vec::new());
         }
         let session = self.session_header();
+        if matches!(request.method(), Method::Describe | Method::Setup | Method::Play) {
+            let requires = talk_sdp::requires(request);
+            if !requires.is_served(talk::enabled(&self.shared)) {
+                return self.unsupported(request, &requires);
+            }
+        }
         match request.method() {
             Method::Options => reply(request, StatusCode::Ok).header(PUBLIC, PUBLIC_METHODS).build(Vec::new()),
             Method::GetParameter | Method::SetParameter => {
@@ -406,10 +429,12 @@ impl Conn {
     }
 }
 
-/// The next event of a playing reader; pending otherwise.
-async fn next_event(state: &mut State) -> Result<oxrtc_core::Event, oxrtc_core::SubEnd> {
+/// What a reader waits for next: a frame of its stream while it plays and the
+/// write queue has room, the end of its back channel's line always; pending
+/// for any other state.
+async fn next_event(state: &mut State, room: bool) -> Next {
     match state {
-        State::Reader(reader) if reader.playing() => reader.recv().await,
+        State::Reader(reader) => reader.next(room).await,
         _ => std::future::pending().await,
     }
 }

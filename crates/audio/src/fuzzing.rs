@@ -9,6 +9,13 @@ use crate::wav::{Format, MAX_HEADER_BYTES, Reader};
 mod adpcm;
 pub use adpcm::{adpcm_bytes, g722};
 
+/// The Opus decoder's harness.
+#[cfg(feature = "opus")]
+#[path = "fuzzing_opus.rs"]
+mod opus_decode;
+#[cfg(feature = "opus")]
+pub use opus_decode::{Step, opus_bytes, script as opus_script};
+
 /// What the reader gives for `stream` fed in pieces of `chunk` bytes: the
 /// format, the samples, and whether it refused the stream.
 fn read(chunk: usize, stream: &[u8]) -> Result<(Option<Format>, Vec<u8>, bool), String> {

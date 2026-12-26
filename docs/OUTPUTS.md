@@ -79,6 +79,11 @@ track of the stream is described, video first:
     ffplay -rtsp_transport tcp "rtsp://127.0.0.1:8554/garden?video"
     ffmpeg -rtsp_transport tcp -i "rtsp://127.0.0.1:8554/garden" -c copy -f segment -segment_time 60 -reset_timestamps 1 garden_%03d.mp4
 
+A client that talks (an NVR, go2rtc's own RTSP source, retina) sends
+`Require: www.onvif.org/ver20/backchannel` on `DESCRIBE` (or `?backchannel=1`, go2rtc's spelling) and finds the
+stream's speakers as `a=sendonly` audio lines after the tracks; it sets up the one it sends in over TCP interleaved
+and its RTP is played on the camera behind the stream (`rtsp.allow_talk`, `talk:`; D211).
+
 With `rtsp.username` and `rtsp.password`, every reader gives them, as Digest
 or Basic, loopback included (`rtsp://recorder:pass@127.0.0.1:8554/garden`).
 RTP times do not jump when the camera reconnects, and each track's first

@@ -40,6 +40,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does"##,
     },
     Key {
+        path: "rtsp.allow_talk",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"(oxrtc only, F12D2) whether a client that asks for ONVIF's back channel (`Require: www.onvif.org/ver20/backchannel`, or go2rtc's `?backchannel=1`) is offered the stream's speakers and may talk to them; `false` makes the tag one this server does not know (`551`)"##,
+    },
+    Key {
         path: "rtsp.max_connections",
         kind: Kind::Int { min: 1, max: None, unit: Unit::Count },
         default: Some(r##"256"##),

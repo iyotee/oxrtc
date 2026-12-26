@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 pub mod reference;
+pub mod speakers;
 pub mod tools;
 
 use std::collections::HashMap;
