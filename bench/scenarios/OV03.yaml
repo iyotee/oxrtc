@@ -1,0 +1,24 @@
+id: OV03
+title: ONVIF discovery - 1, 10 and 50 devices found by WS-Discovery, how long it takes, how right it is, and oxrtc's responder under a Probe flood
+measures: [discovery_time, devices_found, wrong_urls, responder_cpu]
+status: ready
+notes: >
+  PLAN-F18-ONVIF.md OVD3. 1, 10 and 50 fixture devices answer a WS-Discovery Probe on the Hyper-V interface only
+  (bench/cams/onvif_wsd.py: some with two XAddrs, one with 0.0.0.0, one with a link-local IPv6 address, names and hardware
+  scopes): the owner's cameras are on his LAN, so nothing of this scenario is probed there and the answers of anything that
+  is not the fixture are counted, never printed. The server is asked `GET /api/onvif`: the time to the answer (go2rtc
+  listens for a fixed 5 s, oxrtc answers when the devices have stopped answering), the devices found at an address a client
+  can reach, the entries with a wrong address, the devices missing, the duplicates. oxrtc's discovery is pinned to the
+  fixture's interface by `wsd.interfaces`: a tree without that key is skipped, so that no run can probe a LAN. The responder
+  row is oxrtc's alone (go2rtc holds no socket on port 3702, MediaMTX has no ONVIF): Probes at 200 a second for 10 s, the
+  answers counted by the message they relate to, the server tree's CPU over it.
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: onvif_discovery
+  calibrate: []
+onvif:
+  devices: [1, 10, 50]
+  flood: {seconds: 10, rate: 200}

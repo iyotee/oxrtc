@@ -1640,6 +1640,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-record",
  "serde",
  "serde_json",
  "serde_norway",
@@ -1955,6 +1956,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-record"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "oxrtc-recstore",
+ "regex",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-recstore"
 version = "0.3.0"
 dependencies = [
@@ -2084,6 +2100,7 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rest",
  "percent-encoding",

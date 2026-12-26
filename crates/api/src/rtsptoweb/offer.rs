@@ -170,7 +170,7 @@ fn stream_of(state: &ApiState, url: &str) -> Result<Arc<Stream>, (StatusCode, St
     let stream = match reading {
         Some(stream) => stream,
         None => {
-            if !state.permissions.stream_changes {
+            if !state.settings().permissions.stream_changes {
                 return Err((
                     StatusCode::FORBIDDEN,
                     crate::streams::forbidden("allow_stream_changes").message().to_owned(),

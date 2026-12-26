@@ -2,13 +2,12 @@
 //! hardware probe and the capability probe of `oxrtc-ffmpeg`, the walk of the
 //! media roots, and the file's access policy, behind [`FfmpegProbes`].
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use oxrtc_api::{FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, Listing, ProbeError};
 use oxrtc_core::BoxFuture;
 use oxrtc_ffmpeg::hardware::{HardwareProbe, ProbeRow};
-use oxrtc_ffmpeg::{Caps, FfmpegFactory, list_media_files};
+use oxrtc_ffmpeg::{AccessPolicy, Caps, FfmpegFactory, list_media_files};
 
 /// The encoders `GET /api/ffmpeg` names when FFmpeg has them: the ones a
 /// `#video=` or `#audio=` source, a hardware engine or the native sound path
@@ -44,26 +43,17 @@ const ENCODERS: &[&str] = &[
     "pcm_mulaw",
 ];
 
-/// What the file allows `ffmpeg:` sources to touch (`ffmpeg.allow_*`).
-#[derive(Debug, Clone, Default)]
-pub struct Policy {
-    /// `ffmpeg.allow_files`.
-    pub files: Vec<PathBuf>,
-    /// `ffmpeg.allow_devices`.
-    pub devices: bool,
-}
-
 /// The binary's FFmpeg probes.
 pub struct Probes {
     factory: Arc<FfmpegFactory>,
     hardware: HardwareProbe,
-    policy: Policy,
+    policy: AccessPolicy,
 }
 
 impl Probes {
     /// The probes of `factory`'s FFmpeg under `policy`.
     #[must_use]
-    pub fn new(factory: Arc<FfmpegFactory>, hardware: HardwareProbe, policy: Policy) -> Self {
+    pub fn new(factory: Arc<FfmpegFactory>, hardware: HardwareProbe, policy: AccessPolicy) -> Self {
         Self { factory, hardware, policy }
     }
 }
@@ -81,9 +71,14 @@ fn hardware_row(row: &ProbeRow) -> Listing {
 }
 
 /// What this FFmpeg is, from what its probe read.
-fn summary(caps: Option<&Caps>, policy: &Policy, processes: (usize, usize)) -> FfmpegSummary {
+fn summary(caps: Option<&Caps>, policy: &AccessPolicy, processes: (usize, usize)) -> FfmpegSummary {
     let (running, max) = processes;
-    let allow = FfmpegAllow { files: policy.files.len(), devices: policy.devices, screen: false, listen: false };
+    let allow = FfmpegAllow {
+        files: policy.files.len(),
+        devices: policy.devices,
+        screen: policy.screen,
+        listen: policy.listen,
+    };
     let processes = FfmpegProcesses { running, max };
     let Some(caps) = caps else {
         return FfmpegSummary { allow, processes, hardware: "off".to_owned(), ..FfmpegSummary::default() };
@@ -146,6 +141,8 @@ impl FfmpegProbes for Probes {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn caps() -> Caps {
@@ -161,7 +158,12 @@ mod tests {
 
     #[test]
     fn the_summary_names_the_relevant_encoders_the_filters_and_the_policy() {
-        let policy = Policy { files: vec![PathBuf::from("/media"), PathBuf::from("/more")], devices: true };
+        let policy = AccessPolicy {
+            files: vec![PathBuf::from("/media"), PathBuf::from("/more")],
+            devices: true,
+            screen: true,
+            ..AccessPolicy::default()
+        };
         let summary = summary(Some(&caps()), &policy, (3, 64));
         assert_eq!(summary.version.as_deref(), Some("8.0.1-essentials"));
         assert_eq!(summary.libavformat.as_deref(), Some("62.3"));
@@ -172,14 +174,14 @@ mod tests {
         );
         assert!(summary.filters.drawtext && summary.filters.lavfi && !summary.filters.flite);
         assert_eq!(summary.indevs, ["dshow", "lavfi"]);
-        assert_eq!(summary.allow, FfmpegAllow { files: 2, devices: true, screen: false, listen: false });
+        assert_eq!(summary.allow, FfmpegAllow { files: 2, devices: true, screen: true, listen: false });
         assert_eq!(summary.processes, FfmpegProcesses { running: 3, max: 64 });
         assert_eq!(summary.hardware, "off");
     }
 
     #[test]
     fn an_ffmpeg_that_did_not_answer_still_reports_the_policy_and_the_cap() {
-        let summary = summary(None, &Policy::default(), (0, 64));
+        let summary = summary(None, &AccessPolicy::default(), (0, 64));
         assert_eq!(summary.version, None);
         assert!(summary.encoders.is_empty() && summary.indevs.is_empty());
         assert_eq!(summary.processes.max, 64);

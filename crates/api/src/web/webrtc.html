@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="same-origin">
+<title>WebRTC - oxrtc</title>
+<link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="ui/webrtc.css">
+<script src="ui/whip_parts.js" defer></script>
+<script src="ui/webrtc_parts.js" defer></script>
+<script src="ui/webrtc.js" defer></script>
+</head>
+<body data-state="starting">
+<video id="video" autoplay controls playsinline muted></video>
+<div id="notice" role="status" aria-live="polite" hidden>
+<p id="message"></p>
+<p id="actions"><button type="button" id="again" hidden>Try again</button> <a id="back" href="index.html">All streams</a></p>
+</div>
+</body>
+</html>
