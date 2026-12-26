@@ -1,0 +1,17 @@
+id: REC1
+title: Recording cost - one H.264 + AAC camera recorded for 120 s (oxrtc, MediaMTX, go2rtc + FFmpeg segment muxer)
+measures: [record]
+status: ready
+notes: >
+  Each contender writes the camera's own stream as 20 s segments of 1 s parts: oxrtc and MediaMTX with their own
+  recorders, go2rtc (which has no recorder) with the FFmpeg segment muxer on its RTSP output, the form its operators
+  use. The figures are the whole process tree's (the muxer's FFmpeg included): CPU, memory, handles, threads, bytes and
+  operations written a second, bytes on disk per source bit, the first file's delay, the segments' length error, the
+  share of the camera's pictures that are in the files (the frame code decoded back from them) and how far behind the
+  camera the newest durable byte runs. REC1T is the same with ten cameras.
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: aac}
+record: {format: fmp4, segment_s: 20, part_ms: 1000}
+playback: if-served

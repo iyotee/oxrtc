@@ -27,7 +27,10 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some(heading) = line.strip_prefix("### `") else { continue };
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
-        assert!(path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path), "{line}");
+        assert!(
+            path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path) || is_playback(path),
+            "{line}"
+        );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
     }
     assert!(found.len() >= 37, "{} operations on the page", found.len());
@@ -38,6 +41,13 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
 /// not in the OpenAPI file (a debugging tool on its own credential).
 fn is_profiler(path: &str) -> bool {
     path.starts_with("/debug/pprof")
+}
+
+/// A route of the playback listener (F19): MediaMTX's own `/list` and `/get`
+/// with no prefix, the API's `/api/recordings/list` and `get` under another
+/// spelling, so the OpenAPI file of the API does not repeat them.
+fn is_playback(path: &str) -> bool {
+    matches!(path, "/list" | "/get")
 }
 
 /// A route of MediaMTX's control API (F21C3): outside `/api`, MediaMTX's own
@@ -134,8 +144,10 @@ fn routed() -> BTreeSet<(String, String)> {
 #[tokio::test]
 async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
-    let page: BTreeSet<_> =
-        documented(&page()).into_iter().filter(|(_, path)| !is_profiler(path) && !is_v3(path)).collect();
+    let page: BTreeSet<_> = documented(&page())
+        .into_iter()
+        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_playback(path))
+        .collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();
     let extra: Vec<_> = page.difference(&described).collect();
@@ -156,6 +168,10 @@ async fn every_operation_on_the_page_is_answered() {
     for (method, path) in documented(&page()) {
         let path =
             path.replace("{id}", "abc").replace("{*name}", "abc").replace("{name}", "abc").replace("{channel}", "0");
+        // The playback listener's routes are not the API router's.
+        if is_playback(&path) {
+            continue;
+        }
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         // The profiler has a credential of its own.
         let credential = if is_profiler(&path) { format!("Bearer {PROFILER_TOKEN}") } else { basic(USER, PASS) };

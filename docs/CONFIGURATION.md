@@ -762,8 +762,16 @@ recorded unless `record.enabled` is `true`, and then only the streams
 and a stream made only from other streams of this server is left out of `*`
 (it would be recorded twice). A recorder that falls behind loses frames,
 counted, and resumes at a keyframe; it never costs memory without bound.
-The section is read and checked now; the recorders are wired to the server and
-write their segments to disk in the next steps of F19.
+The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
+a segment is one file, named by `record.path` at the wall time of its first
+sample, made when its first part is written and never overwriting a file of the
+same name (the name moves on by a microsecond, or a second where the template
+has no `%f`); its header carries the run and the segment's number as MediaMTX's
+does and the duration once the segment is complete. A bad `record.path`
+(no `%path`, no time, a root that is not a directory) stops the server at start,
+naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
+a recorder with that format reports the failure and retries. The `record.*`
+keys are read at start: a change in the file is reported as pending a restart.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
@@ -936,6 +944,85 @@ streams:
   porch: hass:camera.porch
 ```
 
+## `hooks:` - web hooks
+
+go2rtc has no such section. MediaMTX runs a command per event (`runOnRead` and twelve others); oxrtc never runs a command, so a hook is a web request, signed, retried and bounded (`docs/HOOKS.md` is the page for the events, the envelope and the delivery). A file with no `hooks:` section sends nothing, and the API cannot change the section (a `PUT /api/config` that does is refused `403`, as for `ffmpeg:`).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `hooks.server_name` | text | `oxrtc` | 1 to 64 printable characters | what the envelope's `server.name` says |
+| `hooks.keepalive_seconds` | seconds | `0` | 0 (off), or 5 to 86400 | a `server.keepalive` event every this many seconds, so that a receiver can tell the sender is alive |
+| `hooks.unwatched_seconds` | seconds | `0` | 0 to 86400 | a stream nobody has read for this long sends `stream.unwatched`; 0 turns it off |
+| `hooks.source_failed_after` | count | `3` | 1 to 100 | consecutive failed connection attempts of a source before it sends `source.failed` |
+| `hooks.reader_kinds` | list | absent | a list of the kinds | which kinds of consumer are readers (`reader.started` and `reader.stopped`); by default every kind |
+| `hooks.shutdown_flush_ms` | milliseconds | `2000` | 0 to 10000 | how long a stop waits for the queued events to be sent; what is left is dropped and counted |
+| `hooks.max_in_flight` | count | `32` | 1 to 1024 | requests in flight at once, every endpoint together |
+| `hooks.allow_self` | boolean | `false` | `true` or `false` | lets an endpoint call one of this server's own listeners; refused by default because its events would cause themselves |
+| `hooks.endpoints` | map | absent | at most 32 endpoints | the places events are sent to, by name (letters, digits, `-` and `_`, at most 64 bytes); the name is what the API and the log show |
+| `hooks.endpoints.<name>.url` | address | absent | an `http` or `https` address | where the request goes: an `http://` or `https://` address, a secret whatever it holds (the log and the API show its scheme, host and port only); `{name}` variables are allowed after the host, never in the scheme, host or port |
+| `hooks.endpoints.<name>.method` | word | `POST` | POST, PUT, PATCH or GET | the request's verb; a `GET` carries no body, the event is in the template's variables |
+| `hooks.endpoints.<name>.events` | list of names | absent | up to 64 entries | the events the endpoint receives: catalogue names or globs (`reader.*`, `*`); a name no event has is refused; by default every event but `server.keepalive` and `stream.unwatched` |
+| `hooks.endpoints.<name>.streams` | list of names | absent | up to 64 entries, an expression of at most 256 bytes | the streams the endpoint is about: an exact name, a `*` glob or a `~expression` (the same patterns as everywhere, its groups are `{g1}` to `{g9}`); by default any |
+| `hooks.endpoints.<name>.body` | word | absent | json, form, none or template | the body: `json` (the signed envelope), `form` (its fields), `none`, or `template` with `body_template`; `none` for a `GET`, `json` otherwise |
+| `hooks.endpoints.<name>.body_template` | text | absent | at most 4096 bytes | the body as the operator writes it, with `{event}`, `{stream}` and the other variables, escaped for the `content_type` (JSON, form or text) |
+| `hooks.endpoints.<name>.content_type` | media type | absent | `type/subtype` | the body's `Content-Type`; by default the one of the body |
+| `hooks.endpoints.<name>.headers` | map | absent | at most 16 headers, with `headers_env` | extra headers by name; a value is a template and holds no credential (a credential comes from `headers_env`) |
+| `hooks.endpoints.<name>.headers.<header>` | text | absent | 1 to 1024 bytes | the value of one header, a template of at most 1024 bytes with no control character |
+| `hooks.endpoints.<name>.headers_env` | map | absent | at most 16 headers, with `headers` | headers whose value is read from an environment variable at load, so that the file holds none |
+| `hooks.endpoints.<name>.headers_env.<header>` | text | absent | letters, digits and `_` | the name of the environment variable that holds one header's value; a missing or empty variable is refused at load, naming the variable |
+| `hooks.endpoints.<name>.secret_env` | text | absent | letters, digits and `_` | the name of the environment variable that holds the signing secret (`whsec_` and base64, or any text of 16 bytes or more); the request carries the Standard Webhooks signature headers |
+| `hooks.endpoints.<name>.secret_env_next` | text | absent | letters, digits and `_` | the next secret during a rotation: the request is signed with both, so that a receiver can switch when it likes |
+| `hooks.endpoints.<name>.timeout_ms` | milliseconds | `5000` | 100 to 60000 | the whole request's deadline, from the connection to the last byte of the answer |
+| `hooks.endpoints.<name>.connect_timeout_ms` | milliseconds | `2000` | 100 to 30000 | the connection's deadline; at most `timeout_ms` |
+| `hooks.endpoints.<name>.retries` | count | `4` | 0 to 10 | attempts after the first, with a growing wait between them |
+| `hooks.endpoints.<name>.retry_max_ms` | milliseconds | `60000` | 100 to 600000 | the longest wait between two attempts |
+| `hooks.endpoints.<name>.retry_window_seconds` | seconds | `300` | 1 to 86400 | an event still undelivered after this long is dropped as expired, whatever retries are left |
+| `hooks.endpoints.<name>.concurrency` | count | `4` | 1 to 64 | requests of this endpoint in flight at once |
+| `hooks.endpoints.<name>.ordered` | boolean | `true` | `true` or `false` | the events of one stream are delivered in order, one request at a time |
+| `hooks.endpoints.<name>.queue` | count | `256` | 1 to 65536 | events waiting for this endpoint at most |
+| `hooks.endpoints.<name>.on_full` | word | `drop_oldest` | drop_oldest or drop_new | what a full queue does: drop the oldest event (the newest state matters) or the new one |
+| `hooks.endpoints.<name>.rate_per_second` | count | `50` | 1 to 10000 | requests per second to this endpoint, with a burst of twice that |
+| `hooks.endpoints.<name>.batch` | map | absent | `max`, `wait_ms` | several events in one request, as a JSON array of envelopes; needs `body: json` |
+| `hooks.endpoints.<name>.batch.max` | count | `50` | 1 to 1000 | events in one request at most |
+| `hooks.endpoints.<name>.batch.wait_ms` | milliseconds | `200` | 10 to 60000 | how long the first event of a request waits for company |
+| `hooks.endpoints.<name>.tls` | map | absent | `ca_file`, `pin_sha256`, `insecure` | how an `https` address is verified; by default against the system's roots |
+| `hooks.endpoints.<name>.tls.ca_file` | path | absent | an existing file | a private authority's certificate, in PEM, trusted in addition to the system's roots |
+| `hooks.endpoints.<name>.tls.pin_sha256` | hex | absent | 32 bytes | the SHA-256 of the server's certificate, in hex with or without colons; any other certificate is refused |
+| `hooks.endpoints.<name>.tls.insecure` | boolean | `false` | `true` or `false` | no verification at all, which a warning at start says; excludes `ca_file` and `pin_sha256` |
+| `hooks.streams` | map | absent | at most 256 rules with the endpoints | MediaMTX's per-stream hooks as web hooks: under a stream's name, a hook's name and the address (or a list of addresses) it calls |
+| `hooks.streams.<name>.on_init` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream is configured, at start or by a change of the file, with `stream.created` as the event |
+| `hooks.streams.<name>.on_available` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream has a source delivering (MediaMTX's `runOnAvailable`, once `runOnReady`), with `stream.available` as the event |
+| `hooks.streams.<name>.on_ready` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called MediaMTX's deprecated name of `on_available`, with `stream.available` as the event |
+| `hooks.streams.<name>.on_unavailable` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream's source is gone (MediaMTX's `runOnUnavailable`, once `runOnNotReady`), with `stream.unavailable` as the event |
+| `hooks.streams.<name>.on_not_ready` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called MediaMTX's deprecated name of `on_unavailable`, with `stream.unavailable` as the event |
+| `hooks.streams.<name>.on_online` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream goes online, with `stream.online` as the event |
+| `hooks.streams.<name>.on_offline` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream goes offline, with `stream.offline` as the event |
+| `hooks.streams.<name>.on_read` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a reader starts reading the stream, with `reader.started` as the event |
+| `hooks.streams.<name>.on_unread` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a reader stops reading it, with `reader.stopped` as the event |
+| `hooks.streams.<name>.on_record_segment_create` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a recording segment of the stream is created, with `record.segment.created` as the event |
+| `hooks.streams.<name>.on_record_segment_complete` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a recording segment of the stream is complete, with `record.segment.completed` as the event |
+
+```yaml
+hooks:
+  keepalive_seconds: 60
+  endpoints:
+    nvr:
+      url: http://nvr.lan:7998/hooks/oxrtc        # a secret: never shown in full
+      events: ["stream.*", "reader.*", "record.segment.completed"]
+      streams: ["cam*", "~^door(\\d+)$"]
+      secret_env: NVR_HOOK_SECRET                 # whsec_<base64>, from the environment
+      headers_env: {Authorization: NVR_HOOK_AUTH}
+      retries: 6
+      batch: {max: 20, wait_ms: 500}
+  streams:                                        # MediaMTX's hooks, as web addresses
+    cam1:
+      on_available: http://hass.lan:8123/api/webhook/cam1-up
+      runOnUnavailable: http://hass.lan:8123/api/webhook/cam1-down
+      on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
+```
+
+Every error names the key and never the value: the address, a header and a secret are credentials. A command (`runOnRead: curl ...`) is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
+
 ## `sources:` - sockets of the sources that listen
 
 Sources that wait for a sender to push at a port (the raw UDP and RTP sources
@@ -967,6 +1054,37 @@ port, as with MediaMTX: name the address the sender uses where that matters.
 sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
+```
+
+## `playback:` - recordings over HTTP (F19)
+
+MediaMTX 1.21.3's playback server (`playback`, `playbackAddress`,
+`playbackEncryption`/`playbackServerCert`/`playbackServerKey`,
+`playbackAllowOrigins`, `playbackTrustedProxies`): the keys read, oxrtc's own
+words. go2rtc 1.9.15 records nothing and has no such section. `/api/recordings/list`
+and `/api/recordings/get` are always served under `api.listen` (API.md); this
+section only adds the recordings' own listener and its bounds (`GET /api/recordings` and `/segments` list what is kept; until a store is wired to the
+routes they answer an empty list, and `list` and `get` MediaMTX's own words
+for an empty one, `no recording segments found`).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `playback.listen` | address | none | an address | MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone. Needs a credential (`api.username`/`api.password` or `api.token`): the start is refused otherwise, recordings never served to everyone |
+| `playback.tls_listen` | address | none | with `playback.tls_cert`/`playback.tls_key` | the same over HTTPS |
+| `playback.tls_cert` | PEM or path | none | with `playback.tls_listen` | as `api.tls_cert` |
+| `playback.tls_key` | PEM or path | none | with `playback.tls_listen` | as `api.tls_key` |
+| `playback.origin` | string or list | none (same host) | as `api.origin` (D59) | the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin` |
+| `playback.trusted_proxies` | address or list | none | as `api.trusted_proxies` | the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes |
+| `playback.max_responses` | count | `32` | 1 and up | `get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503` |
+| `playback.max_responses_per_ip` | count | `8` | 1 and up | of them, to one address |
+| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole), or for `GET /api/recordings` the stream's newest files with its `segmentCount` |
+| `playback.max_duration_seconds` | seconds | `86400` | 1 to 31536000 | the longest `get`: a `duration` past it is cut to it |
+
+```yaml
+playback:
+  listen: ":9996"                # MediaMTX's own clients, unchanged
+  origin: ["http://ha.lan:8123"]
+  max_responses: 8
 ```
 
 ## `vendors:` - a cloud vendor's API base URL
