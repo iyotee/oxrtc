@@ -60,6 +60,11 @@ pub(crate) struct V1Error {
 }
 
 impl V1Error {
+    /// The message, redacted.
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
     /// What it answers with (the unit tests and the fuzz harness read it).
     #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn status(&self) -> StatusCode {
@@ -97,7 +102,7 @@ pub(crate) fn ok_status() -> Response {
     written(StatusCode::OK, br#"{"status":"ok"}"#.to_vec())
 }
 
-fn written(status: StatusCode, body: Vec<u8>) -> Response {
+pub(crate) fn written(status: StatusCode, body: Vec<u8>) -> Response {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "application/json")

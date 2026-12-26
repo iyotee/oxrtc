@@ -19,6 +19,7 @@ fn shared() -> Shared {
         auth: None,
         bad_credentials: Refusals::new(),
         udp: None,
+        ingest: None,
     }
 }
 

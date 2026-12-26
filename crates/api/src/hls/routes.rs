@@ -12,7 +12,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::{Bytes, BytesMut};
-use oxrtc_core::{CancellationToken, Codec, ConsumerClass, Stream, Want};
+use oxrtc_core::{CancellationToken, ConsumerClass, Stream, Want};
 use oxrtc_mp4::HevcEntry;
 
 use super::open::{Asked, open};
@@ -61,7 +61,7 @@ pub(crate) fn wish_of(raw: &str) -> Result<(Kind, Wish), String> {
     if named {
         return Ok((Kind::Fmp4, crate::mp4::stream_wish(raw)?));
     }
-    let want = Want::preferred(&[Codec::H264, Codec::H265, Codec::Aac]);
+    let want = Want::preferred(crate::outputs::HLS_TS);
     Ok((Kind::Ts, Wish { want, hevc: HevcEntry::Hvc1, receivers: None }))
 }
 

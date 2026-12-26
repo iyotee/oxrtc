@@ -15,6 +15,7 @@
     ['ffmpeg:camera1#video=h264', 'another stream transcoded to H.264 by FFmpeg'],
     ['ffmpeg:camera1#audio=opus', 'another stream\'s sound as Opus'],
     ['stream:camera1', 'the same media as another stream'],
+    ['publisher:', 'a place for a client to publish into: this browser (Publish), FFmpeg, OBS or GStreamer over WHIP; go2rtc\'s camera1: with no source'],
   ];
 
   function sourceRow(list, value) {
@@ -24,6 +25,12 @@
       el('button', { type: 'button', class: 'small', 'aria-label': 'Remove source ' + index, onclick: () => { row.remove(); relabel(list); } }, 'Remove'));
     list.append(row);
     return input;
+  }
+
+  /** One click: the stream's one source is `publisher:`, a place for a client to publish into. */
+  function publisherStream(list) {
+    list.replaceChildren();
+    sourceRow(list, 'publisher:').focus();
   }
 
   function relabel(list) {
@@ -75,7 +82,9 @@
       el('div', { class: 'field' },
         el('span', { class: 'label', id: 'sources-label' }, 'Sources'),
         list,
-        el('div', {}, el('button', { type: 'button', class: 'small', onclick: () => sourceRow(list, '').focus() }, 'Add a source')),
+        el('div', { class: 'row' },
+          el('button', { type: 'button', class: 'small', onclick: () => sourceRow(list, '').focus() }, 'Add a source'),
+          el('button', { type: 'button', class: 'small', title: 'The stream takes its picture from a client that publishes into it: this browser, FFmpeg, OBS', onclick: () => publisherStream(list) }, 'Publisher stream')),
         el('span', { id: 'sources-hint', class: 'hint' },
           'Tried in order: the first that has what a viewer asks for serves it. ',
           editing ? 'A source shown with *** keeps its password while it is left as it is. ' : '',
@@ -127,6 +136,7 @@
           el('p', {}, 'Stream ', el('strong', { text: wanted }), ' saved. '),
           el('p', { class: 'toolbar' },
             el('a', { class: 'button primary', href: 'stream.html?src=' + q(wanted) }, 'Play it'),
+            given.some(s => s.startsWith('publisher:')) ? el('a', { class: 'button primary', href: 'publish.html?dst=' + q(wanted) }, 'Publish from this browser') : null,
             el('a', { class: 'button', href: 'links.html?src=' + q(wanted) }, 'Its links'),
             el('button', { type: 'button', onclick: () => check(wanted, result) }, 'Check its sources'),
             el('a', { class: 'button', href: 'index.html' }, 'All streams'))));

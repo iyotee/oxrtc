@@ -24,7 +24,7 @@ use tracing::{debug, info};
 use super::PullDefaults;
 use super::detail::detail_of;
 use super::dialect::{CLOSE_BOUND, DialectRequest, DialectSession};
-use super::spec::Parsed;
+use super::spec::{Admission, Parsed};
 
 /// A [`SourceDriver`] for one `webrtc:`, `whep://` or `wheps://` source.
 pub struct PullDriver {
@@ -68,6 +68,11 @@ impl PullDriver {
             config.timeouts.tracks_gather = tracks;
         }
         config.address_filters.allow_loopback |= host_is_loopback(&self.parsed.url);
+        config.signalling_ip = literal_host(&self.parsed.url);
+        if config.signalling_ip.is_none() {
+            config.signalling_name = Some(url_host(&self.parsed.url).to_owned()).filter(|name| !name.is_empty());
+        }
+        config.candidates_any = options.admission == Admission::Any;
         config
     }
 
@@ -76,17 +81,32 @@ impl PullDriver {
     }
 }
 
-/// Whether the address of a signalling URL names this machine.
-fn host_is_loopback(url: &str) -> bool {
+/// The host of a signalling URL, with no user information, port or brackets.
+fn url_host(url: &str) -> &str {
     let authority = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?']).next().unwrap_or_default();
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    let host = match host.strip_prefix('[') {
+    match host.strip_prefix('[') {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
         None => host
             .rsplit_once(':')
             .map_or(host, |(name, port)| if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }),
-    };
+    }
+}
+
+/// Whether the address of a signalling URL names this machine.
+fn host_is_loopback(url: &str) -> bool {
+    let host = url_host(url);
     host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The address a signalling URL names when it needs no lookup: an address
+/// written out, or `localhost`.
+fn literal_host(url: &str) -> Option<IpAddr> {
+    let host = url_host(url);
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    }
+    host.parse().ok()
 }
 
 /// Ends a session at the peer, never for longer than [`CLOSE_BOUND`].

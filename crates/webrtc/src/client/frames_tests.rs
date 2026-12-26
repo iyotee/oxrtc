@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
-use crate::client::test_support::capture;
+use crate::client::test_support::{capture, capture_with};
+use oxrtc_core::Limits;
 
 const START: [u8; 4] = [0, 0, 0, 1];
 const GATHER: Duration = Duration::from_secs(2);
@@ -196,4 +197,63 @@ async fn a_codec_that_is_no_track_and_a_ninth_line_are_dropped() {
         publisher.push(&unit(&format!("{n}"), now, 0, false, &[1]), now);
     }
     assert_eq!(publisher.lines.len(), MAX_LINES);
+}
+
+/// An IDR access unit whose sets are `sps_byte`'s (a camera of another size).
+fn video_with_sets(sps_byte: u8) -> Vec<u8> {
+    let sps = [&START[..], &[0x67], &[sps_byte; 9]].concat();
+    [sps, nal(0x68, 3), nal(0x65, 40)].concat()
+}
+
+#[tokio::test]
+async fn a_keyframe_with_other_sets_announces_the_list_again_and_the_same_sets_do_not() {
+    let cap = capture("h").await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(1);
+    let now = Instant::now();
+    publisher.push(&unit("v", now, 0, true, &video_with_sets(0x11)), now);
+    let first = cap.sink.tracks().unwrap();
+    publisher.push(&unit("v", now, 3600, true, &video_with_sets(0x11)), now);
+    assert_eq!(publisher.stats().reannounced, 0, "the same sets, the same list");
+    publisher.push(&unit("v", now, 7200, true, &video_with_sets(0x22)), now);
+    assert_eq!(publisher.stats().reannounced, 1);
+    let second = cap.sink.tracks().unwrap();
+    assert_ne!(first[0].params, second[0].params, "the readers' list carries the new sets");
+    assert_eq!(publisher.stats().frames, 3, "the keyframe that changed the sets is published, after the list");
+    assert_eq!(publisher.stats().keyframes, 3);
+}
+
+#[tokio::test]
+async fn a_picture_over_the_frame_bound_is_dropped_counted_and_asks_for_a_keyframe() {
+    let limits = Limits { max_frame_bytes: 4096, ..Limits::default() };
+    let cap = capture_with("i", limits).await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(1);
+    let now = Instant::now();
+    publisher.push(&unit("v", now, 0, true, &video(true)), now);
+    let big = nal(0x41, 5000);
+    assert!(publisher.push(&unit("v", now, 3600, false, &big), now).keyframe_wanted);
+    assert_eq!(publisher.stats().oversize, 1);
+    let small = nal(0x41, 40);
+    assert!(publisher.push(&unit("v", now, 7200, false, &small), now).keyframe_wanted, "waits for a keyframe");
+    assert_eq!(publisher.stats().frames, 1);
+    let huge_sound = vec![1u8; 5000];
+    assert!(!publisher.push(&unit("a", now, 0, false, &huge_sound), now).keyframe_wanted, "sound has none to ask");
+    assert_eq!(publisher.stats().oversize, 2);
+    assert!(!publisher.push(&unit("v", now, 10_800, true, &video(true)), now).keyframe_wanted);
+    assert_eq!(publisher.stats().frames, 2);
+}
+
+#[tokio::test]
+async fn an_empty_unit_is_dropped_and_neither_breaks_the_picture_nor_asks_for_a_keyframe() {
+    let cap = capture("j").await;
+    let mut publisher = Publisher::new(cap.sink.clone(), GATHER);
+    publisher.expect(1);
+    let now = Instant::now();
+    publisher.push(&unit("v", now, 0, true, &video(true)), now);
+    let pushed = publisher.push(&unit("v", now, 3600, false, &[]), now);
+    assert!(!pushed.keyframe_wanted);
+    assert_eq!((publisher.stats().empty, publisher.stats().dropped), (1, 0));
+    publisher.push(&unit("v", now, 7200, false, &video(false)), now);
+    assert_eq!(publisher.stats().frames, 2, "the picture goes on");
 }

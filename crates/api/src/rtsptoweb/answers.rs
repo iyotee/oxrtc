@@ -23,6 +23,18 @@ pub fn fail(status: StatusCode, reason: &str) -> Response {
     reply(status, &json!({"status": 0, "payload": reason}))
 }
 
+/// A refusal of the older RTSPtoWebRTC server's routes: `{"error": "<reason>"}`
+/// (the one field its client library reads), the reason redacted.
+pub fn error(status: StatusCode, reason: &str) -> Response {
+    let reason = oxrtc_core::spec::redact(reason);
+    reply(status, &json!({"error": reason}))
+}
+
+/// A bare JSON value, as the older server's `codec` answers.
+pub fn json(status: StatusCode, body: &Value) -> Response {
+    reply(status, body)
+}
+
 fn reply(status: StatusCode, body: &Value) -> Response {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
     (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()

@@ -80,6 +80,16 @@ pub(crate) struct Published {
     /// Sender reports that moved a line's dates, and those not believed.
     pub(crate) aligned: u64,
     pub(crate) unbelieved: u64,
+    /// Units over the stream's frame bound, dropped (a picture among them asks for a keyframe).
+    pub(crate) oversize: u64,
+    /// Empty units (Chrome sends some: padding, a silent frame without a payload), dropped
+    /// and not counted among the units lost: their sequence numbers were received.
+    pub(crate) empty: u64,
+    /// The track list announced again because a keyframe carried other parameter sets.
+    pub(crate) reannounced: u64,
+    /// Pictures and keyframes published, for the frame rate and the keyframe count.
+    pub(crate) pictures: u64,
+    pub(crate) keyframes: u64,
 }
 
 struct Line {
@@ -103,12 +113,15 @@ struct Gate {
     /// The unit is not published (a picture that cannot be started from).
     skip: bool,
     keyframe_wanted: bool,
+    /// The keyframe carries parameter sets other than the track's (a camera
+    /// switched, a screen share resized): the track list is announced again.
+    params_changed: bool,
 }
 
 impl Line {
     /// The keyframe rule of a video line; sound always passes.
     fn gate(&mut self, unit: &Incoming<'_>) -> Gate {
-        let mut gate = Gate { skip: false, keyframe_wanted: false };
+        let mut gate = Gate { skip: false, keyframe_wanted: false, params_changed: false };
         if self.kind != MediaKind::Video {
             return gate;
         }
@@ -117,15 +130,23 @@ impl Line {
             gate.keyframe_wanted = true;
         }
         if self.need_keyframe && !unit.keyframe {
-            return Gate { skip: true, keyframe_wanted: true };
+            return Gate { skip: true, keyframe_wanted: true, ..gate };
         }
         if unit.keyframe {
-            if self.params.is_none() {
-                self.params = parameter_sets(self.codec, unit.data);
+            let sets = parameter_sets(self.codec, unit.data);
+            match (&self.params, sets) {
+                (None, sets) => self.params = sets,
+                // A keyframe that carries sets other than the track's: the
+                // picture changed shape, the readers are told.
+                (Some(known), Some(sets)) if *known != sets => {
+                    self.params = Some(sets);
+                    gate.params_changed = true;
+                }
+                _ => {}
             }
             if self.params.is_none() {
                 // A keyframe with no sets cannot start a track.
-                return Gate { skip: true, keyframe_wanted: true };
+                return Gate { skip: true, keyframe_wanted: true, ..gate };
             }
             self.need_keyframe = false;
         }
@@ -154,6 +175,8 @@ pub(crate) struct Publisher {
     waiting: VecDeque<Waiting>,
     waiting_bytes: usize,
     stats: Published,
+    /// The track list as last announced, for the listings.
+    listed: Vec<TrackInfo>,
 }
 
 impl Publisher {
@@ -170,6 +193,7 @@ impl Publisher {
             waiting: VecDeque::new(),
             waiting_bytes: 0,
             stats: Published::default(),
+            listed: Vec::new(),
         }
     }
 
@@ -180,6 +204,11 @@ impl Publisher {
 
     pub(crate) fn stats(&self) -> Published {
         self.stats
+    }
+
+    /// The tracks announced to the stream's readers, empty before the first list.
+    pub(crate) fn listed(&self) -> &[TrackInfo] {
+        &self.listed
     }
 
     /// When the track list must be announced with what has come, if lines are
@@ -207,6 +236,10 @@ impl Publisher {
 
     /// Takes one unit from the peer.
     pub(crate) fn push(&mut self, unit: &Incoming<'_>, now: Instant) -> Pushed {
+        if unit.data.is_empty() {
+            self.stats.empty += 1;
+            return Pushed::default();
+        }
         let Some((codec, kind)) = track_codec(unit.codec) else {
             self.stats.dropped += 1;
             return Pushed::default();
@@ -216,6 +249,9 @@ impl Publisher {
             return Pushed::default();
         }
         self.align(unit);
+        if unit.data.len() > self.sink.max_frame_bytes() {
+            return self.oversize(unit, codec, kind);
+        }
         let Some(line) = self.line(unit, codec, kind) else { return Pushed::default() };
         let gate = line.gate(unit);
         let (mid, index, ready, pts) = (line.mid, line.index, line.params.is_some(), line.timing.date(unit.time));
@@ -239,6 +275,10 @@ impl Publisher {
         if ready && self.first_ready.is_none() {
             self.first_ready = Some(now);
         }
+        if gate.params_changed && index.is_some() {
+            self.stats.reannounced += 1;
+            self.announce();
+        }
         if index.is_some() && self.waiting.is_empty() {
             self.send(waiting);
         } else if ready {
@@ -248,6 +288,21 @@ impl Publisher {
             self.stats.dropped += 1;
         }
         pushed
+    }
+
+    /// A unit past the stream's frame bound: dropped and counted, and a
+    /// picture that is lost makes its line wait for the next keyframe.
+    fn oversize(&mut self, unit: &Incoming<'_>, codec: Codec, kind: MediaKind) -> Pushed {
+        self.stats.dropped += 1;
+        self.stats.oversize += 1;
+        let line = self.line(unit, codec, kind);
+        match line {
+            Some(line) if kind == MediaKind::Video => {
+                line.need_keyframe = true;
+                Pushed { keyframe_wanted: true }
+            }
+            _ => Pushed::default(),
+        }
     }
 
     /// Takes the sender report that came with `unit`, once.
@@ -333,10 +388,11 @@ impl Publisher {
             info.clock_rate = line.clock_rate;
             list.push(info.with_params(params));
         }
-        if list.is_empty() || self.sink.set_tracks(list).is_err() {
+        if list.is_empty() || self.sink.set_tracks(list.clone()).is_err() {
             self.stats.refused += 1;
             return;
         }
+        self.listed = list;
         while let Some(unit) = self.waiting.pop_front() {
             self.waiting_bytes = self.waiting_bytes.saturating_sub(unit.data.len());
             self.send(unit);
@@ -349,10 +405,14 @@ impl Publisher {
             return;
         };
         let size = unit.data.len() as u64;
+        let video = self.lines.iter().any(|l| l.mid == unit.mid && l.kind == MediaKind::Video);
+        let keyframe = unit.keyframe && video;
         match self.sink.publish(Frame::new(index, unit.pts, unit.keyframe, unit.data)) {
             Ok(()) => {
                 self.stats.frames += 1;
                 self.stats.bytes += size;
+                self.stats.pictures += u64::from(video);
+                self.stats.keyframes += u64::from(keyframe);
             }
             Err(_) => self.stats.refused += 1,
         }

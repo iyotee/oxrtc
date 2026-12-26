@@ -63,6 +63,12 @@ pub(crate) struct Plan {
     remakes: Option<String>,
     /// The output is Motion JPEG on FFmpeg's standard output ([`Plan::pipes`]).
     pipe: bool,
+    /// The local files the input reads, checked against `roots` (F16 FFIN3).
+    files: Vec<crate::paths::ReadFile>,
+    /// `ffmpeg.allow_files`, to resolve `files` again before each run.
+    roots: Vec<std::path::PathBuf>,
+    /// The device nodes the input opens ([`Plan::devices`]).
+    devices: Vec<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for Plan {
@@ -78,9 +84,22 @@ impl std::fmt::Debug for Plan {
 
 impl Plan {
     /// The arguments (after the binary), publishing to `output`, reading with no
-    /// credential of the run's: what the tests compare to go2rtc's.
+    /// credential of the run's: what the tests compare to go2rtc's. go2rtc
+    /// writes no `-protocol_whitelist`; oxrtc's (F16 FFIN3, D203) is taken out
+    /// here so the comparison stays word for word, and has tests of its own
+    /// (`crate::protocols`, `args_tests`).
     #[cfg(test)]
     pub(crate) fn args(&self, output: &str) -> Vec<String> {
+        let mut args = self.args_with_whitelist(output);
+        if let Some(at) = args.iter().position(|a| a == "-protocol_whitelist") {
+            args.drain(at..at + 2);
+        }
+        args
+    }
+
+    /// [`args`](Self::args) as a run gets them, the protocol whitelist included.
+    #[cfg(test)]
+    pub(crate) fn args_with_whitelist(&self, output: &str) -> Vec<String> {
         self.args_reading_as(output, None, &Caps::modern())
     }
 
@@ -154,6 +173,23 @@ impl Plan {
     pub(crate) fn pipes(&self) -> bool {
         self.pipe
     }
+
+    /// The files FFmpeg reads, which a confined FFmpeg is allowed to open and
+    /// nothing else of the file system (F16 FFIN3).
+    pub(crate) fn reads(&self) -> Vec<std::path::PathBuf> {
+        self.files.iter().map(|file| file.path().to_owned()).collect()
+    }
+
+    /// The device nodes FFmpeg opens: read, written and `ioctl`ed under Landlock.
+    pub(crate) fn devices(&self) -> &[std::path::PathBuf] {
+        &self.devices
+    }
+
+    /// Resolves every file again against the roots, just before FFmpeg starts:
+    /// a link swapped for another file since the source was built is caught here.
+    pub(crate) fn recheck(&self) -> Result<(), crate::paths::PathError> {
+        self.files.iter().try_for_each(|file| file.recheck(&self.roots))
+    }
 }
 
 fn invalid(message: impl Into<String>) -> SpecError {
@@ -210,6 +246,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     let timeout = given_timeout.unwrap_or_else(|| templates.timeout_secs());
 
     let (mut input, input_url) = build_input(spec, &query, templates, relay, owner, timeout, &videos, &audios)?;
+    if let Some(kind) = crate::protocols::InputKind::of_url(&input_url) {
+        input = crate::protocols::guard(kind, &input);
+    }
     let local = crate::relay::reads_relay(&input_url, relay);
     if query.has("async") {
         input.insert_str(0, "-use_wallclock_as_timestamps 1 -async 1 ");
@@ -318,6 +357,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         transcodes,
         remakes,
         pipe,
+        files: Vec::new(),
+        roots: Vec::new(),
+        devices: Vec::new(),
     })
 }
 
@@ -511,6 +553,10 @@ pub(crate) fn query_escape(text: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "args_access_tests.rs"]
+mod access_tests;
 
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]

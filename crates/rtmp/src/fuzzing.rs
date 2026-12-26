@@ -1,6 +1,8 @@
 //! The invariants the fuzz targets `rtmp_handshake` and `rtmp_chunks` check,
 //! each as an error naming what broke.
 
+pub use crate::fuzzing_commands::commands_bytes;
+
 use bytes::{Bytes, BytesMut};
 
 use crate::chunk::{CHUNK_STREAM_IDS, ChunkError, ChunkLimits, ChunkReader, ChunkWriter, MAX_HEADER};

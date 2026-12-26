@@ -9,6 +9,7 @@ use subtle::ConstantTimeEq;
 
 use crate::ApiState;
 use crate::config::{ApiConfig, ConfigError};
+use crate::live::Settings;
 
 /// Longest `Authorization` header looked at.
 const MAX_AUTHORIZATION_LEN: usize = 1024;
@@ -145,7 +146,8 @@ fn token_matches(bearer: Option<&str>, given: &[u8]) -> bool {
 /// page the browser navigates to is sent to the login page and anything
 /// else is `401`.
 pub(crate) async fn require(State(state): State<ApiState>, mut request: Request, next: Next) -> Response {
-    if state.auth.allows(request.headers()) {
+    let settings = state.settings();
+    if settings.auth.allows(request.headers()) {
         return next.run(request).await;
     }
     let presented = !crate::session::presented(request.headers()).is_empty();
@@ -154,17 +156,31 @@ pub(crate) async fn require(State(state): State<ApiState>, mut request: Request,
         return next.run(request).await;
     }
     tracing::debug!(path = crate::resource::loggable(request.uri().path()), "api: unauthorized request");
-    if let Some(login) = crate::login::login_page_for(&state, &request) {
+    if let Some(login) = crate::login::login_page_for(&settings, &request) {
         return login;
     }
+    unauthorized(&settings, request.headers())
+}
+
+/// Whether the request's credential, or the web session its cookie names,
+/// passes (what [`require`] lets through).
+pub(crate) fn passes(state: &ApiState, settings: &Settings, headers: &HeaderMap) -> bool {
+    settings.auth.allows(headers)
+        || (!crate::session::presented(headers).is_empty() && crate::login::session_of(state, headers))
+}
+
+/// The `401` of a request that is not let through, challenged as the
+/// credential and the request's fetch metadata say.
+pub(crate) fn unauthorized(settings: &Settings, headers: &HeaderMap) -> Response {
+    let presented = !crate::session::presented(headers).is_empty();
     let mut response = (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     // A page's own request (a script's, an image's: fetch metadata other
     // than a navigation) or one whose session ended is not challenged with
     // Basic: the browser would open its own credential prompt over the page,
     // which sends the operator to the login page instead (D58).
-    let mode = request.headers().get("sec-fetch-mode").map(|v| v.as_bytes());
+    let mode = headers.get("sec-fetch-mode").map(|v| v.as_bytes());
     let prompts = matches!(mode, None | Some(b"navigate"));
-    let challenge = if state.auth.has_basic() && !presented && prompts { BASIC_CHALLENGE } else { BEARER_CHALLENGE };
+    let challenge = if settings.auth.has_basic() && !presented && prompts { BASIC_CHALLENGE } else { BEARER_CHALLENGE };
     response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
     response
 }

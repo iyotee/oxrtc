@@ -139,7 +139,7 @@ pub(crate) struct Shutdown(pub(crate) CancellationToken);
 /// `GET /api/ws`.
 pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> Reply {
     let (mut parts, _body) = request.into_parts();
-    if !state.ws_origin.allows(&parts.headers) {
+    if !state.settings().ws_origin.allows(&parts.headers) {
         let refusal = origin_refusal(&parts.headers);
         if let Some(refused) = state.ws_refused_origins.refused() {
             tracing::warn!(refused, "api: websocket refused: {refusal}");

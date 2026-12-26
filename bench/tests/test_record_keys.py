@@ -117,11 +117,29 @@ class MediamtxConfig(unittest.TestCase):
         self.assertTrue(config["playback"])
         self.assertIn("playbackAddress", config)
 
-    def test_playback_alone_turns_on_the_listener_but_writes_no_pathdefaults(self):
+    def test_playback_alone_turns_on_the_listener_and_says_only_where_to_read(self):
         server = adapter(mediamtx.ADAPTER, playback=True)
         config = server.config({"copy"})
-        self.assertNotIn("pathDefaults", config)
+        self.assertEqual(list(config["pathDefaults"]), ["recordPath"], "nothing is recorded: only the read path")
         self.assertTrue(config["playback"])
+
+    def test_a_recorded_path_keeps_its_source_open_and_an_unrecorded_one_does_not(self):
+        recorded = adapter(mediamtx.ADAPTER, record=record_keys.DEFAULTS).config({"copy"})["paths"]["camera_1"]
+        self.assertFalse(recorded["sourceOnDemand"], "the recorder is not a reader: on demand it records nothing")
+        plain = adapter(mediamtx.ADAPTER).config({"copy"})["paths"]["camera_1"]
+        self.assertTrue(plain["sourceOnDemand"])
+
+    def test_only_the_cameras_own_stream_is_recorded_not_its_substream(self):
+        paths = adapter(mediamtx.ADAPTER, record=record_keys.DEFAULTS).config({"copy"})["paths"]
+        self.assertNotIn("record", paths["camera_1"])
+        self.assertIs(paths["camera_1_sub"]["record"], False)
+        config = adapter(oxrtc.ADAPTER, record=record_keys.DEFAULTS).config({"copy"})
+        self.assertEqual(config["record"]["streams"], ["camera_1"])
+
+    def test_the_playback_permission_is_granted_to_the_bench_user(self):
+        config = adapter(mediamtx.ADAPTER, playback=True).config({"copy"})
+        actions = [p["action"] for p in config["authInternalUsers"][0]["permissions"]]
+        self.assertIn("playback", actions)
 
 
 class OxrtcConfig(unittest.TestCase):
@@ -130,6 +148,18 @@ class OxrtcConfig(unittest.TestCase):
         config = server.config({"copy"})
         self.assertNotIn("record", config)
         self.assertNotIn("playback", config)
+
+    def test_playback_alone_gives_the_read_path_and_records_nothing(self):
+        config = adapter(oxrtc.ADAPTER, playback=True).config({"copy"})
+        self.assertFalse(config["record"]["enabled"])
+        self.assertIn("rec", config["record"]["path"])
+        self.assertIn("listen", config["playback"])
+
+    def test_the_record_probe_publishes_over_rtsp_and_records_every_stream(self):
+        server = oxrtc.ADAPTER(Path("x"), [], options={"rtsp_publish": "any"}, record=record_keys.DEFAULTS)
+        config = server.config({"copy"})
+        self.assertEqual(config["rtsp"]["publish"], "any")
+        self.assertEqual(config["record"]["streams"], "*", "a probe has no camera to name")
 
     def test_record_writes_the_record_section(self):
         server = adapter(oxrtc.ADAPTER, record=record_keys.DEFAULTS)

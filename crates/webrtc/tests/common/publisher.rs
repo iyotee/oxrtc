@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use oxrtc_core::{Ingest, PublishRequest};
@@ -37,6 +37,17 @@ pub struct Seen {
     pub connected: AtomicBool,
     /// RTCP picture-loss and full-intra requests the server sent.
     pub keyframe_requests: AtomicU64,
+    /// What the network between the camera and the server does to the datagrams the camera sends:
+    /// a share of them lost (a percent, drawn from a fixed sequence so a run repeats), or all of
+    /// them while `blackout` is set.
+    pub loss_percent: AtomicU32,
+    pub blackout: AtomicBool,
+    /// Datagrams the camera sent, and those the network above lost.
+    pub sent: AtomicU64,
+    pub lost: AtomicU64,
+    /// How late, in milliseconds, each line's units leave the camera after they were captured
+    /// (the sender reports say when they were captured): index 0 is the first line.
+    pub lag_ms: [AtomicU64; 4],
 }
 
 pub struct PublisherClient {
@@ -113,6 +124,20 @@ async fn drive(
     let local = socket.local_addr().unwrap();
     let mut buf = vec![0u8; 2048];
     let mut queue: VecDeque<Scheduled> = VecDeque::new();
+    let mut draw = 0x2545_f491_4f6c_dd1du64;
+    // Whether the network loses this datagram.
+    let mut loses = |seen: &Seen| {
+        draw ^= draw << 13;
+        draw ^= draw >> 7;
+        draw ^= draw << 17;
+        seen.sent.fetch_add(1, Ordering::Relaxed);
+        let lost =
+            seen.blackout.load(Ordering::Relaxed) || draw % 100 < u64::from(seen.loss_percent.load(Ordering::Relaxed));
+        if lost {
+            seen.lost.fetch_add(1, Ordering::Relaxed);
+        }
+        lost
+    };
     loop {
         while let Some(next) = queue.front() {
             if next.due > Instant::now() {
@@ -130,14 +155,18 @@ async fn drive(
                 } else {
                     Frequency::EIGHT_KHZ
                 };
-                let _ = writer.write(pt, Instant::now(), MediaTime::new(unit.time, freq), unit.data);
+                let lag = Duration::from_millis(seen.lag_ms.get(unit.line).map_or(0, |ms| ms.load(Ordering::Relaxed)));
+                let captured = Instant::now().checked_sub(lag).unwrap_or_else(Instant::now);
+                let _ = writer.write(pt, captured, MediaTime::new(unit.time, freq), unit.data);
             }
         }
         let mut timeout = loop {
             match rtc.poll_output() {
                 Ok(Output::Timeout(t)) => break t,
                 Ok(Output::Transmit(t)) => {
-                    let _ = socket.send_to(&t.contents, t.destination).await;
+                    if !loses(&seen) {
+                        let _ = socket.send_to(&t.contents, t.destination).await;
+                    }
                 }
                 Ok(Output::Event(Event::Connected)) => seen.connected.store(true, Ordering::SeqCst),
                 Ok(Output::Event(Event::KeyframeRequest(_))) => {

@@ -246,12 +246,59 @@ proptest! {
     }
 }
 
+/// Candidate lines of every shape against a signalling address of every class.
+fn candidate_lines() -> impl Strategy<Value = String> {
+    let address = prop_oneof![
+        Just("127.0.0.1".to_owned()),
+        Just("::1".to_owned()),
+        Just("::ffff:127.0.0.1".to_owned()),
+        Just("169.254.169.254".to_owned()),
+        Just("fe80::1".to_owned()),
+        Just("0.0.0.0".to_owned()),
+        Just("224.0.0.251".to_owned()),
+        Just("abc.local".to_owned()),
+        "(10|172|192|100|93)\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}",
+        "[0-9a-f:]{2,20}",
+    ];
+    let signalling = prop_oneof![
+        Just(String::new()),
+        Just("127.0.0.1".to_owned()),
+        Just("192.168.1.9".to_owned()),
+        Just("93.184.216.34".to_owned()),
+        Just("fd00::1".to_owned())
+    ];
+    (
+        signalling,
+        address,
+        0u32..70000,
+        prop::sample::select(vec!["host", "srflx", "relay", "prflx"]),
+        prop::sample::select(vec!["UDP", "TCP", "udp"]),
+    )
+        .prop_map(|(signalling, address, port, kind, transport)| {
+            format!("{signalling}\0candidate:1 1 {transport} 2130706431 {address} {port} typ {kind}")
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    #[test]
+    fn any_bytes_keep_the_candidate_admission_invariants(data in prop::collection::vec(any::<u8>(), 0..160)) {
+        prop_assert_eq!(ice_candidate_line(&data), Ok(()));
+    }
+
+    #[test]
+    fn candidate_lines_near_real_ones_keep_the_admission_invariants(text in candidate_lines()) {
+        prop_assert_eq!(ice_candidate_line(text.as_bytes()), Ok(()));
+    }
+}
+
 /// Every seed of `fuzz/seeds/<target>/` through its harness.
 #[test]
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 9] = [
+    let harnesses: [(&str, Harness); 10] = [
         ("candidate_text", candidate_text),
         ("turn_datagrams", turn_datagrams),
         ("turn_stream", turn_stream),
@@ -261,6 +308,7 @@ fn fuzz_seeds_replay() {
         ("whep_offer", whep_offer),
         ("mic_rtp", mic_rtp),
         ("pull_datagrams", pull_datagrams),
+        ("ice_candidate_line", ice_candidate_line),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {

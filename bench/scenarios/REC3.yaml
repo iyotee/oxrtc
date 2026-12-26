@@ -1,0 +1,18 @@
+id: REC3
+title: Crash - the server and its recording helpers killed ten times in the middle of a recording
+measures: [record]
+status: ready
+notes: >
+  Ten times: record for `after_s` seconds into a 20 s segment, kill -9 the server (and the FFmpeg writer of the go2rtc
+  contender), read what the file holds (its playable length against the moment of the kill: the data lost, which the
+  part length bounds), whether FFmpeg opens it, restart, and time how long until a new byte is written and until
+  `/list` answers over a store that already holds 1000 segments. The list is blank for the contender that has no
+  route (go2rtc + FFmpeg).
+duration_s: 300
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "10", gop: 10, bitrate: 500k, audio: aac}
+record: {format: fmp4, segment_s: 20, part_ms: 500}
+playback: if-served
+record_tree: {segments: 1000, segment_s: 6, stream: camera_1}
+crash: {kills: 10, after_s: 13, resume_wait_s: 60}

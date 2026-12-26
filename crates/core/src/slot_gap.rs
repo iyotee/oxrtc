@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use tokio::sync::watch;
 
 use crate::driver::SourceError;
-use crate::gap::{GapCause, GapConfig, GapMaker, Shape};
+use crate::gap::{GapCause, GapConfig, GapMaker, GapResolver, Shape};
 use crate::media::{Codec, CodecParams, MediaKind, TrackInfo};
 use crate::slot::Slot;
 
@@ -27,6 +27,8 @@ pub const MAX_CONFIGURED: usize = 4096;
 pub(crate) struct GapHub {
     maker: OnceLock<Arc<dyn GapMaker>>,
     configs: RwLock<HashMap<String, Arc<GapConfig>>>,
+    /// Asked for a name `configs` does not hold.
+    resolver: RwLock<Option<GapResolver>>,
     /// Generators running, over every stream.
     active: AtomicUsize,
     /// Grows at each [`GapHub::set`], so a controller looks again.
@@ -72,8 +74,21 @@ impl GapHub {
         Ok(())
     }
 
+    /// What gives a stream without a configuration of its own one, or nothing
+    /// (`None`); a controller looks again, as after [`GapHub::set`].
+    pub(crate) fn set_resolver(&self, resolver: Option<GapResolver>) {
+        *self.resolver.write().unwrap_or_else(PoisonError::into_inner) = resolver;
+        self.version.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// The configuration set for `stream`, else what the resolver says of it. A
+    /// resolved one that breaks a bound ([`GapConfig::check`]) is no one.
     pub(crate) fn config(&self, stream: &str) -> Option<Arc<GapConfig>> {
-        self.configs.read().unwrap_or_else(PoisonError::into_inner).get(stream).cloned()
+        if let Some(own) = self.configs.read().unwrap_or_else(PoisonError::into_inner).get(stream) {
+            return Some(own.clone());
+        }
+        let resolver = self.resolver.read().unwrap_or_else(PoisonError::into_inner).clone()?;
+        resolver(stream).filter(|config| config.check().is_ok())
     }
 
     /// Generators running now.

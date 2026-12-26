@@ -1,0 +1,17 @@
+id: WR02S
+title: Cost of pulling - 1 pulled camera, one viewer each
+measures: [cpu, rss, delivery]
+status: ready
+notes: >
+  1 cameras pulled over WebRTC (WHEP) from a go2rtc camera server, one browser viewer on each: the server tree's
+  CPU, memory, the pictures delivered and the freezes, and the CPU per delivered picture (work.py). WR02S, WR02 and
+  WR02L are 1, 4 and 16 cameras of the same profile: the slope between them is the cost of one more pull. Only the
+  first viewer decodes the frame code (the browser's own CPU would otherwise be the machine's).
+duration_s: 90
+camera_source: whep
+upstream: go2rtc
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

@@ -152,9 +152,7 @@ pub(crate) fn transport(spec: &SourceSpec, default: ClientTransport) -> Result<T
             ))),
             None => Ok(choice),
         },
-        Transport::WebSocket(_) => Err(SpecError::Unsupported(
-            "#transport=ws:// is not done yet (step F13T2); this client reads over TCP".into(),
-        )),
+        Transport::WebSocket(_) => Ok(choice),
     }
 }
 
@@ -210,14 +208,9 @@ mod tests {
 
     #[test]
     fn what_is_not_done_yet_says_which_step_brings_it() {
-        for (raw, step) in [
-            ("rtsp://c/x#transport=multicast", "F13C4"),
-            ("rtsp://c/x#transport=ws://h/p", "F13T2"),
-            ("rtsp://c/x#transport=wss://h/p?k=1", "F13T2"),
-        ] {
-            let Err(SpecError::Unsupported(why)) = transport(&spec(raw), ClientTransport::Tcp) else { panic!("{raw}") };
-            assert!(why.contains(step), "{raw}: {why}");
-        }
+        let raw = "rtsp://c/x#transport=multicast";
+        let Err(SpecError::Unsupported(why)) = transport(&spec(raw), ClientTransport::Tcp) else { panic!("{raw}") };
+        assert!(why.contains("F13C4"), "{raw}: {why}");
         // The file's default is held to the same: it may not play on another.
         let Err(SpecError::Unsupported(why)) = transport(&spec("rtsp://c/x"), ClientTransport::Multicast) else {
             panic!()
@@ -236,6 +229,13 @@ mod tests {
         assert_eq!(transport(&spec("rtsp://c/x"), ClientTransport::Auto).unwrap().name(), "auto");
         let udp_fragment = any_port(&spec("rtsp://c/x#any_port"), &Transport::Rtp(ClientTransport::Auto));
         assert_eq!(udp_fragment, Ok(true), "the UDP attempt of an auto source may ask for any_port");
+    }
+
+    #[test]
+    fn a_websocket_address_is_a_transport() {
+        for good in ["rtsp://c/x#transport=ws://h/p", "rtsp://c/x#transport=wss://u:p@h:8443/p?k=1"] {
+            assert_eq!(transport(&spec(good), ClientTransport::Tcp).unwrap().name(), "ws", "{good}");
+        }
     }
 
     #[test]

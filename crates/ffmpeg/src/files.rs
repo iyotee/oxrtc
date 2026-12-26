@@ -80,7 +80,7 @@ impl Walk {
             // A link counts only when its target is under the root.
             let target = match entry.file_type() {
                 Ok(kind) if kind.is_symlink() => match fs::canonicalize(&path) {
-                    Ok(target) if target.starts_with(root) => target,
+                    Ok(target) if crate::paths::contains(root, &target, cfg!(windows)) => target,
                     _ => continue,
                 },
                 Ok(_) => path.clone(),
@@ -133,7 +133,7 @@ fn source_of(path: &Path) -> Option<String> {
 
 /// A path with `/` between its parts and without Windows' `\\?\` prefix.
 fn plain(path: &Path) -> String {
-    crate::play_input::plain(path.to_path_buf()).to_string_lossy().replace('\\', "/")
+    crate::paths::plain(path.to_path_buf()).to_string_lossy().replace('\\', "/")
 }
 
 /// `512 B`, `3.4 KiB`, `12.3 MiB`, `1.5 GiB`.

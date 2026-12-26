@@ -108,6 +108,7 @@ mod tests {
             gop_cache_mib: Some(3),
             // not live: read at start by every channel
             max_frame_mib: Some(1),
+            max_dynamic_streams: None,
         };
         moved.webrtc.queue = QueueLimits { max_mib: Some(2), max_seconds: Some(4) };
         moved.rtsp.queue = QueueLimits { max_mib: Some(5), max_seconds: Some(6) };

@@ -12,6 +12,9 @@ RTSP and every contender pulls it. These two keys change what the contenders pul
     upstream        go2rtc (default) | mediamtx: the camera server the pull is made from, so that the rows are not
                     go2rtc-to-go2rtc alone. Both are reported apart (the key is part of the scenario). `ws` needs a
                     go2rtc upstream: MediaMTX serves WHEP only
+    upstream_tcp    false (default) | true: the camera server's WebRTC listens on TCP only (go2rtc `listen:
+                    "<host>:<port>/tcp"`, MediaMTX `webrtcLocalUDPAddress: ""` with `webrtcLocalTCPAddress`), so that a
+                    contender must connect over ICE-TCP (WR07)
 
 The media crosses the PC's LAN address, never the loopback one: go2rtc 1.9.15's WebRTC client does not connect
 over 127.0.0.1 (measured 2026-12-01: its producer started, delivered nothing and was retried 30 s later), so the
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 SOURCES = ("rtsp", "whep", "ws")
 UPSTREAMS = ("go2rtc", "mediamtx")
-KEYS = frozenset({"camera_source", "upstream"})
+KEYS = frozenset({"camera_source", "upstream", "upstream_tcp"})
 #: The camera servers that answer each dialect.
 SERVES = {"whep": frozenset(UPSTREAMS), "ws": frozenset({"go2rtc"})}
 #: The feature a contender needs for a pulled scenario (servers/base.py `lacks`: oxrtc's own is probed).
@@ -40,6 +43,11 @@ def source(data: dict) -> str:
 def upstream(data: dict) -> str:
     """The camera server a pulled scenario reads from (always `go2rtc` when the cameras are read over RTSP)."""
     return data.get("upstream", "go2rtc")
+
+
+def tcp_only(data: dict) -> bool:
+    """True when the camera server's WebRTC listens on TCP only (`upstream_tcp`)."""
+    return bool(data.get("upstream_tcp", False))
 
 
 def pulled(data: dict) -> bool:
@@ -57,9 +65,12 @@ def validate(data: dict, layout: str, error) -> None:
     if upstream(data) not in UPSTREAMS:
         raise error(f"upstream must be one of {list(UPSTREAMS)}")
     if not pulled(data):
-        if "upstream" in data:
-            raise error("upstream belongs to camera_source: whep or ws (the cameras are read over RTSP)")
+        for key in ("upstream", "upstream_tcp"):
+            if key in data:
+                raise error(f"{key} belongs to camera_source: whep or ws (the cameras are read over RTSP)")
         return
+    if not isinstance(data.get("upstream_tcp", False), bool):
+        raise error("upstream_tcp is true or false")
     if layout != "plain":
         raise error("a pulled scenario has the plain layout (the real cameras and openIVR's streams are RTSP)")
     for key in ("family", "ingest", "stall", "rtmp", "flv", "push", "record", "playback"):
@@ -88,6 +99,7 @@ def facts(data: dict, lan: str | None, camera_server: str | None) -> dict:
     return {
         "camera_source": source(data),
         "upstream": upstream(data),
+        "upstream_tcp": tcp_only(data),
         "camera_server": camera_server,
         "lan": lan_label(lan) if lan else None,
         "signalling": "127.0.0.1",

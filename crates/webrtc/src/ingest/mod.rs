@@ -24,11 +24,13 @@
 //! [`crate::client::frames::Publisher`] (shared with the pulled WebRTC
 //! source) turns them into the core's frames and announces the tracks.
 
+mod feed;
 mod limits;
 pub(crate) mod offer;
 mod rate;
 pub(crate) mod rewrite;
 mod session;
+mod stats;
 
 use std::sync::Arc;
 
@@ -39,6 +41,8 @@ use tracing::info;
 pub(crate) use limits::Publishers;
 pub use limits::{DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_PUBLISHERS_PER_IP, DEFAULT_PUBLISH_MAX_MBPS, PublishConfig};
 pub use offer::MAX_PUBLISH_OFFER_BYTES;
+pub(crate) use stats::Publication;
+pub use stats::{PublisherState, PublisherStats, TrackStats};
 
 use crate::candidates::offer_addresses;
 use crate::client::codecs::config_for;
@@ -126,6 +130,7 @@ impl WebRtcServer {
         shared.ice.settle(ICE_SETTLE.min(shared.config.answer_timeout)).await;
         let local = shared.local_candidates();
         let config = config_for(&crate::client::codecs::ACCEPTED, crate::client::codecs::Role::Answer)
+            .set_stats_interval(Some(crate::client::stats::INTERVAL))
             .set_ice_lite(local.host_only())
             .set_crypto_provider(shared.crypto.clone())
             .set_dtls_cert(shared.cert.clone());
@@ -138,10 +143,11 @@ impl WebRtcServer {
         let lease = ingest.claim(admission).map_err(PublishOfferError::Refused)?;
         let publisher = Publisher::new(lease.sink().clone(), shared.config.publish.track_gather_timeout);
         let id = shared.next_session_id();
+        let publication = Arc::new(Publication::new(id, Some(request.peer), user_agent, lease.stream_name()));
         let session = Arc::new(
             Session::new(id, rtc, shared.cancel.child_token(), local.host.clone(), local.tcp.clone())
                 .with_resource(resource.clone(), offer_ufrag(offer_sdp))
-                .publishing(),
+                .publishing(publication.clone()),
         );
         shared.register_publisher(session.clone());
         if !local.relayed.is_empty() {
@@ -165,14 +171,22 @@ impl WebRtcServer {
             videos: read.videos(),
             lines: read.lines.len(),
             rate,
+            publication,
             place,
         };
         tokio::spawn(session::run(run));
-        Ok(Answered { sdp: answer.to_sdp_string(), resource, mic: None })
+        let sdp = rewrite::cap_video(&answer.to_sdp_string(), shared.config.publish.max_mbps);
+        Ok(Answered { sdp, resource, mic: None })
     }
 
     /// Publishers connected or connecting now.
     pub fn publisher_count(&self) -> usize {
         self.shared.publishers.live()
+    }
+
+    /// Every publisher's session with what it has received, oldest first: the
+    /// listing of the API, the sessions of the control API and the metrics.
+    pub fn publishers(&self) -> Vec<PublisherStats> {
+        self.shared.registry().publications().iter().map(|p| p.snapshot()).collect()
     }
 }

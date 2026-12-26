@@ -13,14 +13,13 @@ repository.workspace = true
 fuzzing = []
 
 [dependencies]
+bytes.workspace = true
 oxrtc-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["io-util", "time", "macros"] }
 
 [dev-dependencies]
-# The frames of the pump tests' stub reader.
-bytes.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["io-util", "time", "macros", "rt", "rt-multi-thread", "net", "process", "test-util", "fs"] }
 # The FFmpeg-encoded files of the real-path tests, run through the RTSP

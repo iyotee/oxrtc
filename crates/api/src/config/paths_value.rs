@@ -224,7 +224,7 @@ pub fn parse_duration(value: &Value, path: &str) -> Result<i64, ConfigError> {
 }
 
 /// MediaMTX's size (`bytefmt.ToBytes`): a non-negative decimal number
-/// directly followed by `B`, `K`, `M`, `G` or `T` with an optional `B` or
+/// directly followed by `B`, `K`, `M`, `G`, `T`, `P` or `E` with an optional `B` or
 /// `iB`, in any case; surrounding blanks are trimmed. A size past 2^63 is
 /// refused (MediaMTX wraps it: D(D)).
 pub fn parse_size(value: &Value, path: &str) -> Result<u64, ConfigError> {
@@ -239,6 +239,8 @@ pub fn parse_size(value: &Value, path: &str) -> Result<u64, ConfigError> {
         "M" | "MB" | "MIB" => 1024.0 * 1024.0,
         "G" | "GB" | "GIB" => 1024.0 * 1024.0 * 1024.0,
         "T" | "TB" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "P" | "PB" | "PIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "E" | "EB" | "EIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
         _ => return Err(bad(path, expected)),
     };
     let well_formed = !number.is_empty()

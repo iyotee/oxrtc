@@ -121,5 +121,46 @@ class TreeSummary(unittest.TestCase):
             self.assertEqual(summary["segment_lengths_s"], [])
 
 
+class Retention(unittest.TestCase):
+    """REC4: the sampler counts the files on disk and dates every deletion it sees."""
+
+    def test_a_sample_counts_the_files_and_their_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "camera_1").mkdir()
+            (root / "camera_1" / "a.mp4").write_bytes(b"xx")
+            (root / "camera_1" / "b.mp4").write_bytes(b"yyy")
+            sample = durability.DurabilitySampler(root).sample_once()
+            self.assertEqual((sample["files"], sample["bytes"]), (2, 5))
+
+    def test_a_file_that_disappears_is_dated_by_the_first_poll_that_misses_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "old.mp4"
+            old.write_bytes(b"abcd")
+            sampler = durability.DurabilitySampler(root)
+            sampler.sample_once()
+            self.assertEqual(sampler.deleted, [])
+            old.unlink()
+            before = time.time()
+            sampler.sample_once()
+            self.assertEqual(len(sampler.deleted), 1)
+            gone = sampler.deleted[0]
+            self.assertEqual((gone["name"], gone["size"]), ("old.mp4", 4))
+            self.assertGreaterEqual(gone["deleted_at"], before)
+            sampler.sample_once()
+            self.assertEqual(len(sampler.deleted), 1, "a deletion is reported once")
+
+    def test_a_file_that_never_existed_in_a_poll_is_not_a_deletion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sampler = durability.DurabilitySampler(root)
+            sampler.sample_once()
+            (root / "new.mp4").write_bytes(b"x")
+            (root / "new.mp4").unlink()
+            sampler.sample_once()
+            self.assertEqual(sampler.deleted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

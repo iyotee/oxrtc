@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 mod probe;
 
-use oxrtc_api::config::{self, ApiConfig, Permissions, RtspSection, WebRtcSection, parse};
+use oxrtc_api::config::{self, ApiConfig, Permissions, PlaybackSection, RtspSection, WebRtcSection, parse};
 use probe::accepted;
 
 const MIB: usize = 1024 * 1024;
@@ -76,7 +76,7 @@ fn documented(page: &str) -> BTreeMap<String, Vec<String>> {
 }
 
 /// The rows that stand for any name: a stream, a preload, a template, a module, a variable, a path.
-const ANY_NAME: [&str; 7] = [
+const ANY_NAME: [&str; 9] = [
     "streams.<name>",
     "preload.<name>",
     "publish.<name>",
@@ -84,6 +84,8 @@ const ANY_NAME: [&str; 7] = [
     "log.<module>",
     "env.<NAME>",
     "paths.<name>",
+    "hooks.endpoints.<name>.headers.<header>",
+    "hooks.endpoints.<name>.headers_env.<header>",
 ];
 
 #[test]
@@ -106,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 18, "{sections:?}");
+    assert_eq!(sections.len(), 22, "{sections:?}");
 }
 
 #[test]
@@ -125,12 +127,15 @@ fn millis(d: std::time::Duration) -> String {
 fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let limits = oxrtc_core::Limits::default();
     let hls = oxrtc_api::HlsLimits::default();
+    let record = oxrtc_record::RecordSection::default();
     let ffmpeg = oxrtc_ffmpeg::FfmpegConfig::default();
     let api = ApiConfig::default();
     let rtsp = RtspSection::default();
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let onvif = oxrtc_api::config::OnvifSection::default();
+    let playback_limits = PlaybackSection::default().limits();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let gap = oxrtc_core::GapConfig::default();
@@ -148,6 +153,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.max_connections", s(&oxrtc_api::MAX_CONNECTIONS)),
         ("api.max_connections_per_ip", s(&oxrtc_api::MAX_CONNECTIONS_PER_IP)),
         ("api.max_streams", s(&limits.max_streams)),
+        ("api.max_dynamic_streams", s(&api.streams.dynamic_streams())),
         ("api.max_consumers_per_stream", s(&limits.max_consumers_per_stream)),
         ("api.max_frame_mib", s(&(limits.max_frame_bytes / MIB))),
         ("api.gop_cache_mib", s(&(limits.gop_cache_bytes / MIB))),
@@ -161,6 +167,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_exit", s(&allow.exit)),
         ("api.allow_reload", s(&allow.reload)),
         ("api.allow_hooks_test", s(&allow.hooks_test)),
+        ("api.allow_path_changes", s(&allow.path_changes)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
         ("api.rtsp_to_web", s(&api.rtsp_to_web.enabled)),
@@ -206,6 +213,11 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("webrtc.pull_stun_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().stun_gather))),
         ("webrtc.pull_handshake_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().handshake))),
         ("webrtc.pull_tracks_timeout_ms", Some(millis(oxrtc_core::PeerTimeouts::default().tracks_gather))),
+        ("webrtc.pull_interfaces", None),
+        ("webrtc.pull_ips", None),
+        ("webrtc.pull_networks", None),
+        ("webrtc.pull_loopback", None),
+        ("webrtc.pull_udp_ports", None),
         ("webrtc.queue_max_mib", s(&(limits.live_queue.max_bytes / MIB))),
         ("webrtc.queue_max_seconds", s(&limits.live_queue.max_age.as_secs())),
         ("webrtc.lip_sync", s(&webrtc.lip_sync)),
@@ -220,6 +232,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("ffmpeg.h265_to_h264", s(&oxrtc_ffmpeg::DEFAULT_H265_TO_H264)),
         ("ffmpeg.allow_files", None),
         ("ffmpeg.allow_devices", Some("false".to_owned())),
+        ("ffmpeg.allow_screen", Some("false".to_owned())),
+        ("ffmpeg.allow_listen", Some("false".to_owned())),
         ("hls.max_sessions", s(&hls.max_sessions)),
         ("hls.max_sessions_per_ip", s(&hls.max_sessions_per_ip)),
         ("hls.max_waiting", s(&hls.max_waiting)),
@@ -237,6 +251,20 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("hls.segment_ms", s(&hls.segment.as_millis())),
         ("hls.part_ms", s(&hls.part.as_millis())),
         ("hls.segment_count", s(&hls.segments)),
+        ("record.enabled", s(&oxrtc_record::RecordSection::default().enabled)),
+        ("record.streams", None),
+        ("record.path", s(&oxrtc_record::DEFAULT_PATH)),
+        ("record.format", s(&oxrtc_record::Format::default().as_str())),
+        ("record.part_ms", s(&oxrtc_record::DEFAULT_PART.as_millis())),
+        ("record.max_part_mib", s(&oxrtc_record::MAX_PART_MIB)),
+        ("record.segment_seconds", s(&oxrtc_record::DEFAULT_SEGMENT.as_secs())),
+        ("record.delete_after_seconds", s(&record.settings.delete_after.as_secs())),
+        ("record.max_stream_mib", s(&(record.settings.max_stream_bytes / MIB as u64))),
+        ("record.max_total_mib", s(&(record.max_total_bytes / MIB as u64))),
+        ("record.min_free_mib", s(&oxrtc_record::DEFAULT_MIN_FREE_MIB)),
+        ("record.max_streams", s(&oxrtc_record::DEFAULT_MAX_STREAMS)),
+        ("record.fsync", s(&record.settings.fsync.as_str())),
+        ("record.want", None),
         ("hass.verify", s(&hass.verify)),
         ("hass.mode", Some("auto".to_owned())),
         ("hass.refresh_s", s(&oxrtc_hass::settings::DEFAULT_REFRESH.as_secs())),
@@ -258,6 +286,18 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
         ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
         ("talk.takeover", s(&talk.takeover.as_str())),
+        ("onvif.enabled", s(&true)),
+        ("onvif.listen", None),
+        ("onvif.username", None),
+        ("onvif.password", None),
+        ("onvif.allow_password_text", s(&onvif.allow_password_text)),
+        ("onvif.manufacturer", s(&oxrtc_onvif_server::Identity::default().manufacturer)),
+        ("onvif.model", s(&oxrtc_onvif_server::Identity::default().model)),
+        ("onvif.serial", None),
+        ("onvif.name", s(&oxrtc_onvif_server::Identity::default().name)),
+        ("onvif.location", None),
+        ("onvif.host", None),
+        ("onvif.scopes", None),
         ("always_available.streams", None),
         ("always_available.max_active", s(&gap.max_active)),
         ("always_available.after_ms", Some(millis(gap.after))),
@@ -285,6 +325,33 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("playback.listen", None),
+        ("playback.tls_listen", None),
+        ("playback.tls_cert", None),
+        ("playback.tls_key", None),
+        ("playback.origin", None),
+        ("playback.trusted_proxies", None),
+        ("playback.max_responses", s(&playback_limits.max_responses)),
+        ("playback.max_responses_per_ip", s(&playback_limits.max_responses_per_ip)),
+        ("playback.max_entries", s(&playback_limits.max_entries)),
+        ("playback.max_duration_seconds", s(&playback_limits.max_duration.as_secs())),
+        ("hooks.server_name", s(&oxrtc_hooks::section::DEFAULT_SERVER_NAME)),
+        ("hooks.keepalive_seconds", s(&oxrtc_hooks::config::limits::KEEPALIVE_SECONDS.0)),
+        ("hooks.unwatched_seconds", s(&oxrtc_hooks::config::limits::UNWATCHED_SECONDS.0)),
+        ("hooks.source_failed_after", s(&oxrtc_hooks::config::limits::SOURCE_FAILED_AFTER.0)),
+        ("hooks.shutdown_flush_ms", s(&oxrtc_hooks::config::limits::SHUTDOWN_FLUSH_MS.0)),
+        ("hooks.max_in_flight", s(&oxrtc_hooks::config::limits::MAX_IN_FLIGHT.0)),
+        ("hooks.allow_self", s(&false)),
+        ("hooks.endpoints.<name>.timeout_ms", s(&oxrtc_hooks::config::limits::TIMEOUT_MS.0)),
+        ("hooks.endpoints.<name>.connect_timeout_ms", s(&oxrtc_hooks::config::limits::CONNECT_TIMEOUT_MS.0)),
+        ("hooks.endpoints.<name>.retries", s(&oxrtc_hooks::config::limits::RETRIES.0)),
+        ("hooks.endpoints.<name>.retry_max_ms", s(&oxrtc_hooks::config::limits::RETRY_MAX_MS.0)),
+        ("hooks.endpoints.<name>.retry_window_seconds", s(&oxrtc_hooks::config::limits::RETRY_WINDOW_SECONDS.0)),
+        ("hooks.endpoints.<name>.concurrency", s(&oxrtc_hooks::config::limits::CONCURRENCY.0)),
+        ("hooks.endpoints.<name>.queue", s(&oxrtc_hooks::config::limits::QUEUE.0)),
+        ("hooks.endpoints.<name>.rate_per_second", s(&oxrtc_hooks::config::limits::RATE_PER_SECOND.0)),
+        ("hooks.endpoints.<name>.batch.max", s(&oxrtc_hooks::config::limits::BATCH_MAX.0)),
+        ("hooks.endpoints.<name>.batch.wait_ms", s(&oxrtc_hooks::config::limits::BATCH_WAIT_MS.0)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
         ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
         ("app.watch", s(&config::DEFAULT_WATCH)),

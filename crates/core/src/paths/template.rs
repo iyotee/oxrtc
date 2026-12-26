@@ -86,9 +86,17 @@ impl PathContext {
 }
 
 /// A text with placeholders, checked once and expanded as often as needed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Template {
     text: String,
+}
+
+/// A template is a source URL as often as not, and a source holds a user name
+/// and a password: `Debug` shows its size, never its text.
+impl std::fmt::Debug for Template {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Template(<{} bytes>)", self.text.len())
+    }
 }
 
 /// One piece of a template.
@@ -137,6 +145,26 @@ impl Template {
             })
             .max()
             .unwrap_or(0)
+    }
+
+    /// Whether the text names a group a pattern of `groups` groups does not
+    /// have and that [`Self::expand`] would leave as written (`$G7` for a
+    /// pattern of three groups; `$G12` for two is group 1 and a `2`, as
+    /// MediaMTX replaces, and is not one): a mistake a table refuses.
+    pub fn names_missing_group(&self, groups: usize) -> bool {
+        pieces(&self.text, MAX_CAPTURES).any(|(_, _, piece)| match piece {
+            Piece::Group(n) => {
+                let digits = n.to_string();
+                n > groups
+                    && !(1..=digits.len()).any(|k| {
+                        digits
+                            .get(..k)
+                            .and_then(|prefix| prefix.parse::<usize>().ok())
+                            .is_some_and(|v| (1..=groups).contains(&v))
+                    })
+            }
+            _ => false,
+        })
     }
 
     /// Whether a placeholder stands in the scheme or the authority of a URL

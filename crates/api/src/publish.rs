@@ -95,7 +95,7 @@ fn required<'a>(query: &'a Query, key: &str) -> Result<&'a str, Fail> {
 /// shows several pushes of the stream the same way (two keys of one service)
 /// none is stopped, `409`, and `id` names one.
 pub(crate) async fn delete(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.stream_changes {
+    if !state.settings().permissions.stream_changes {
         return Err(crate::streams::forbidden("allow_stream_changes"));
     }
     let query = Query::of(&uri)?;

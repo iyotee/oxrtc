@@ -2,6 +2,7 @@
 //! tests: any bytes into the sniffer, cut at any size. It returns an error
 //! naming the invariant that broke; a panic is a defect by itself.
 
+pub use crate::fuzzing_annexb::annexb_stream;
 use crate::sniff::{MAX_SNIFF, Sniff, sniff, sniff_at_end};
 
 /// Any bytes, cut every `n` bytes (`n` from the first byte): the verdict at

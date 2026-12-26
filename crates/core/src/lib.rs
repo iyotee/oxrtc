@@ -21,6 +21,7 @@
 
 pub mod aac;
 pub mod accounts;
+pub mod auth;
 pub mod authz;
 pub mod backoff;
 pub mod bits;
@@ -101,7 +102,8 @@ pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, Subscribe
 pub use eviction::Unheard;
 pub use frame::Frame;
 pub use gap::{
-    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapRun, GapText, NoGapMaker, Shape,
+    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapResolver, GapRun, GapText, NoGapMaker,
+    Shape,
 };
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;

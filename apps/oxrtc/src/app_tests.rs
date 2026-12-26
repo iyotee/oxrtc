@@ -304,7 +304,7 @@ publish:
     let mut drivers = Drivers::new();
     drivers.register_push(Arc::new(Holds));
     let hub = Hub::new(drivers, hub_limits(&config));
-    add_streams(&hub, &config);
+    add_streams(&hub, &config, &crate::paths::plan(&config).unwrap());
     add_pushes(&hub, &config);
     let pushes = hub.pushes();
     let listed: Vec<(&str, &str, bool)> =
@@ -356,4 +356,15 @@ fn the_publishers_keys_reach_the_webrtc_server_and_default_to_the_documented_val
     for bad in ["publish_max_mbps: -1", "publish_max_mbps: lots", "max_publishers: 0", "handshake_timeout_ms: 0"] {
         assert!(oxrtc_api::config::parse(&format!("webrtc:\n  {bad}\n")).is_err(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_record_path_that_cannot_name_a_segment_stops_the_start_naming_the_key() {
+    let (config, _) = oxrtc_api::config::parse(
+        "api:\n  listen: \"127.0.0.1:0\"\n  username: admin\n  password: s3cret-api\nrtsp:\n  listen: \"127.0.0.1:0\"\nwebrtc:\n  listen: \"127.0.0.1:0\"\n  candidates: []\n\
+         record:\n  enabled: true\n  path: ./recordings/%path/fixed\n",
+    )
+    .unwrap();
+    let error = App::start(&config, None).await.unwrap_err().to_string();
+    assert!(error.contains("record.path"), "{error}");
 }

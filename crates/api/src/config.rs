@@ -20,10 +20,12 @@ mod expand_yaml;
 mod filters;
 mod hass;
 mod hls;
+mod hooks;
 pub mod key_paths;
 pub mod keys;
 mod layers;
 mod log_section;
+mod onvif;
 mod origins;
 mod output_memory;
 pub mod overrides;
@@ -34,12 +36,15 @@ mod paths_keys;
 mod paths_rules;
 mod paths_value;
 mod permissions;
+mod playback;
 mod preload;
 mod print;
 mod profiling;
 mod provenance;
 mod publish;
+mod record;
 mod rtsp_client;
+mod rtsp_publish;
 pub mod schema;
 mod schema_kind;
 mod schema_paths;
@@ -72,6 +77,7 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
+pub use hooks::HOOKS_KEYS;
 pub use layers::{
     Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree,
     load_layers_tree_with,
@@ -80,6 +86,7 @@ pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
 };
+pub use onvif::{MAX_ONVIF_SCOPES, MAX_ONVIF_TEXT, ONVIF_KEYS, OnvifSection};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
@@ -88,8 +95,10 @@ pub use paths::{
 pub use paths_keys::{
     Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
 };
-pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
+pub use paths_rules::check as check_paths;
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED, parse_value as parse_path_value};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use playback::{MAX_PLAYBACK_DURATION_SECONDS, MAX_PLAYBACK_ENTRIES, PlaybackSection};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
 pub use profiling::{
@@ -101,6 +110,7 @@ pub use rtsp_client::{
     DEFAULT_UDP_PORTS, DEFAULT_UDP_READ_BUFFER_KIB, DEFAULT_UDP_REORDER_MS, MAX_UDP_READ_BUFFER_KIB,
     MAX_UDP_REORDER_MS, RTSP_CLIENT_TRANSPORTS, RtspClientSection,
 };
+pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
@@ -189,14 +199,22 @@ pub struct Config {
     pub ffmpeg: FfmpegSection,
     /// `hls:` (oxrtc only, D47).
     pub hls: HlsSection,
+    /// `record:` (oxrtc only, F19): which streams are recorded to disk, and how.
+    pub record: oxrtc_record::RecordSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `onvif:` (oxrtc only, F18, D199).
+    pub onvif: OnvifSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
+    /// `hooks:` (oxrtc only, F23): the events sent to web addresses.
+    pub hooks: oxrtc_hooks::section::HooksConfig,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `playback:` (F19): the recordings' listener and routes.
+    pub playback: PlaybackSection,
     /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
     /// (C-ENDPOINT).
     pub vendors: VendorsSection,
@@ -293,6 +311,24 @@ pub struct StreamLimits {
     /// `api.transcode_idle_grace_ms`: the same for an `ffmpeg:` source that
     /// encodes; one that only copies keeps `idle_grace_ms` (D36).
     pub transcode_idle_grace_ms: Option<u64>,
+    /// `api.max_dynamic_streams`: streams a `paths:` pattern may create from
+    /// clients' requests at once (N-PATHS-REGEX PF2); `None` is
+    /// [`DEFAULT_MAX_DYNAMIC_STREAMS`], and `Some(0)` serves no name the file
+    /// does not write.
+    pub max_dynamic_streams: Option<usize>,
+}
+
+/// The streams `paths:` patterns may create at once when
+/// `api.max_dynamic_streams` is not given.
+pub const DEFAULT_MAX_DYNAMIC_STREAMS: usize = 256;
+/// The most `api.max_dynamic_streams` takes.
+pub const MAX_DYNAMIC_STREAMS: usize = 65536;
+
+impl StreamLimits {
+    /// `api.max_dynamic_streams` with its default applied.
+    pub fn dynamic_streams(&self) -> usize {
+        self.max_dynamic_streams.unwrap_or(DEFAULT_MAX_DYNAMIC_STREAMS)
+    }
 }
 
 /// A consumer queue's budget (oxrtc only, D15): `rtsp.queue_*` for the RTSP
@@ -394,6 +430,10 @@ pub struct RtspSection {
     /// `rtsp.client:` (oxrtc only, F13C1): what a camera source does when
     /// its URL says nothing.
     pub client: RtspClientSection,
+    /// `rtsp.publish`, `publish_username`, `publish_password`,
+    /// `max_publishers`, `max_publishers_per_ip`, `override_publisher`
+    /// (F13P2, D182): who may publish into a stream by its name.
+    pub publish: RtspPublish,
 }
 
 impl Default for RtspSection {
@@ -417,6 +457,7 @@ impl Default for RtspSection {
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
             transports: RtspTransports::default(),
             client: RtspClientSection::default(),
+            publish: RtspPublish::default(),
         }
     }
 }
@@ -442,6 +483,7 @@ impl fmt::Debug for RtspSection {
             .field("trusted_proxies", &self.trusted_proxies)
             .field("transports", &self.transports)
             .field("client", &self.client)
+            .field("publish", &self.publish)
             .finish()
     }
 }
@@ -483,6 +525,11 @@ pub struct WebRtcSection {
     /// waits for its tracks; `None` is 2000 (MediaMTX's
     /// `whepTrackGatherTimeout`). A source's `#tracks_timeout=` overrides it.
     pub pull_tracks_timeout_ms: Option<u64>,
+    /// `webrtc.pull_interfaces`, `pull_ips`, `pull_networks`, `pull_loopback`,
+    /// `pull_udp_ports` (oxrtc only, F29 WP3): go2rtc's filter vocabulary for
+    /// the sockets of a pulled session, kept in the shape of `filters` (its
+    /// `candidates` is never set here). Empty filters nothing.
+    pub pull_filters: WebRtcFilters,
     /// `webrtc.max_publishers` (oxrtc only): publishers (WHIP) at once, counted
     /// apart from the viewers; `None` is the server's default (16).
     pub max_publishers: Option<usize>,
@@ -542,6 +589,7 @@ impl Default for WebRtcSection {
             pull_stun_timeout_ms: None,
             pull_handshake_timeout_ms: None,
             pull_tracks_timeout_ms: None,
+            pull_filters: WebRtcFilters::default(),
             max_publishers: None,
             max_publishers_per_ip: None,
             publish_max_mbps: None,
@@ -599,6 +647,13 @@ pub struct FfmpegSection {
     /// open the machine's cameras and microphones and
     /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
     pub allow_devices: Option<bool>,
+    /// `ffmpeg.allow_screen` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// capture the screen; `None` is the default (off). File only.
+    pub allow_screen: Option<bool>,
+    /// `ffmpeg.allow_listen` (oxrtc only, F16 FFIN3): whether an `ffmpeg:`
+    /// input may open a listening socket (a UDP or multicast receiver, a
+    /// TCP, SRT or RTMP server); `None` is the default (off). File only.
+    pub allow_listen: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -662,6 +717,8 @@ impl fmt::Debug for FfmpegSection {
             .field("h265_to_h264", &self.h265_to_h264)
             .field("allow_files", &self.allow_files)
             .field("allow_devices", &self.allow_devices)
+            .field("allow_screen", &self.allow_screen)
+            .field("allow_listen", &self.allow_listen)
             .field("templates", &templates)
             .finish()
     }
@@ -683,10 +740,14 @@ impl fmt::Debug for Config {
             .field("publish", &self.publish)
             .field("ffmpeg", &self.ffmpeg)
             .field("hls", &self.hls)
+            .field("record", &self.record)
             .field("talk", &self.talk)
+            .field("onvif", &self.onvif)
             .field("always_available", &self.always_available)
+            .field("hooks", &self.hooks)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
+            .field("playback", &self.playback)
             .field("vendors", &self.vendors)
             .field("log", &self.log)
             .field("app", &self.app)

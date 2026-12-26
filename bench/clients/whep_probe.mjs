@@ -3,7 +3,7 @@
 // Usage: node whep_probe.mjs <job.json> <out.json>
 //
 // job.json: { origin, channel, seconds, viewers: [{ label, url, headers, referenceWidth,
-//             decode, classify, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
+//             decode, classify, startDelayMs, cycles, holdAfterFirstFrameMs, gapMs, cycleDelaysMs, reconnect }],
 //       maxFramesPerViewer, tileWidth?, noSandbox? }
 //
 // Per viewer: a recvonly RTCPeerConnection (video + audio), its offer POSTed to
@@ -290,6 +290,8 @@ const pageMain = async job => {
     result.viewers.push(record)
     const cycles = spec.cycles || 0
     try {
+      // arrives late (AA02: `stagger_ms`): the viewers of a group come one after the other
+      if (spec.startDelayMs) await new Promise(r => setTimeout(r, spec.startDelayMs))
       if (cycles > 0) {
         for (let i = 0; i < cycles; i++) {
           // spread over the camera's GOP (browser.py cycle_delays): without it
@@ -379,6 +381,15 @@ const channel = isFirefox || job.channel === 'chromium' ? undefined : job.channe
 // switches let it offer real host candidates, loopback included. Firefox has
 // the same two as preferences (media.peerconnection.ice.loopback, and its
 // address obfuscation off) and plays media with no gesture by its own pref.
+// R03's lab (netem_lab.py) points the page at the lab's address (10.77.0.1), not at loopback. The page is
+// fulfilled by Playwright's router, so Chromium counts it as a public, insecure context and its local-network
+// checks refuse the same-origin fetch to a private address ("Failed to fetch", a CORS error naming the more
+// private address space): the checks are switched off for a probe whose origin is not loopback. On loopback
+// (every other scenario) the arguments are unchanged.
+const hostName = new URL(job.origin).hostname
+const loopbackOrigin = hostName === 'localhost' || hostName === '127.0.0.1' || hostName === '[::1]'
+const disabledFeatures = ['WebRtcHideLocalIpsWithMdns',
+  ...(loopbackOrigin ? [] : ['LocalNetworkAccessChecks', 'BlockInsecurePrivateNetworkRequests', 'PrivateNetworkAccessSendPreflights'])]
 const browser = isFirefox
   ? await firefox.launch({
     headless: true,
@@ -395,7 +406,7 @@ const browser = isFirefox
     args: [
       '--autoplay-policy=no-user-gesture-required',
       '--allow-loopback-in-peer-connection',
-      '--disable-features=WebRtcHideLocalIpsWithMdns',
+      `--disable-features=${disabledFeatures.join(',')}`,
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
       // a probe run as root, in the netem lab's namespace (R03), as Chromium refuses without it

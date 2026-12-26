@@ -7,7 +7,7 @@ use bytes::Bytes;
 use proptest::prelude::*;
 
 use crate::chunk::ChunkWriter;
-use crate::fuzzing::{chunk_bytes, handshake_bytes};
+use crate::fuzzing::{chunk_bytes, commands_bytes, handshake_bytes};
 use crate::handshake::{ClientHandshake, Scheme};
 use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
 
@@ -65,6 +65,29 @@ proptest! {
     }
 
     #[test]
+    fn commands_of_any_bytes(data in prop::collection::vec(any::<u8>(), 0..1500)) {
+        prop_assert_eq!(commands_bytes(&data), Ok(()));
+    }
+
+    /// Records the way a client writes a session: commands of the handlers'
+    /// names with small arguments, media after them.
+    #[test]
+    fn commands_of_plausible_scripts(
+        first in any::<u8>(),
+        records in prop::collection::vec(
+            (0u8..9, 0u8..6, prop::collection::vec(any::<u8>(), 0..12), any::<u8>()),
+            1..80,
+        ),
+    ) {
+        let mut data = vec![first];
+        for (kind, stream, body, choice) in records {
+            data.extend_from_slice(&[kind, stream, body.len() as u8, choice]);
+            data.extend_from_slice(&body);
+        }
+        prop_assert_eq!(commands_bytes(&data), Ok(()));
+    }
+
+    #[test]
     fn chunks_written_are_read_back(data in prop::collection::vec(any::<u8>(), 0..400)) {
         let data = [&[1u8][..], &data].concat();
         prop_assert_eq!(chunk_bytes(&data), Ok(()));
@@ -114,7 +137,22 @@ fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     let reading = [&[0u8, 255, 255][..], &session()].concat();
     let script: Vec<u8> = (0..120u32).map(|i| (i * 37 % 251) as u8).collect();
     let writing = [&[1u8, 16][..], &script].concat();
+    // A session: connect, createStream, publish (every answer "started"),
+    // then media, metadata and an aggregate on message stream 1.
+    let mut commands = vec![14u8];
+    let record = |out: &mut Vec<u8>, kind: u8, stream: u8, choice: u8, body: &[u8]| {
+        out.extend_from_slice(&[kind, stream, body.len() as u8, choice]);
+        out.extend_from_slice(body);
+    };
+    record(&mut commands, 0, 0, 0, &[0, 1, 5, 0]);
+    record(&mut commands, 0, 0, 0, &[4, 2, 0, 0]);
+    record(&mut commands, 0, 1, 0, &[5, 3, 0, 3, 0, 4, 0]);
+    for n in 0..20u8 {
+        record(&mut commands, 5, 1, n % 5, &[0x17, 1, 0, 0, 0, n]);
+    }
+    record(&mut commands, 0, 0, 0, &[7, 9, 0, 1]);
     vec![
+        ("rtmp_commands", "session", commands),
         ("rtmp_handshake", "plain", plain),
         ("rtmp_handshake", "digest", digest),
         ("rtmp_handshake", "server", server),
@@ -126,9 +164,11 @@ fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
 
 #[test]
 fn the_committed_seeds_pass() {
-    for (target, harness) in
-        [("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>), ("rtmp_chunks", chunk_bytes)]
-    {
+    for (target, harness) in [
+        ("rtmp_handshake", handshake_bytes as fn(&[u8]) -> Result<(), String>),
+        ("rtmp_chunks", chunk_bytes),
+        ("rtmp_commands", commands_bytes),
+    ] {
         let dir = seed_dir(target);
         let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         assert!(!found.is_empty(), "no seed in {}", dir.display());

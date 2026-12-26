@@ -38,6 +38,10 @@ pub const USAGE: &str = "usage of oxrtc:
                  Print the pass: line to paste into auth.users for a password typed twice
                  at the terminal (or read from standard input), never from an argument
 
+  auth check -c <file> --action <a> --ip <address> --protocol <p> [--path <stream>] [--user <name> --password-stdin]
+                 Ask the permission model what a request would get, with the users of the
+                 file the listeners will use: prints allow or deny and the rule, exit 0 or 1
+
   service install|uninstall|start|stop -c <file> [-name <service>]
           [-account localservice|networkservice|localsystem] [-log <file>]
                  Run oxrtc as a Windows service (from an administrator's prompt)";
@@ -155,7 +159,7 @@ pub enum CliError {
     #[error("the service name {0:?} is not 1 to 64 letters, digits, - . or _")]
     BadName(String),
     /// `auth` with no verb.
-    #[error("auth needs a verb: hash")]
+    #[error("auth needs a verb: hash or check")]
     NoAuthVerb,
     /// A word of `auth hash` that is no flag: never quoted, it may be a password.
     #[error("auth hash takes flags only: the password is typed at the terminal or piped in, never an argument")]
@@ -166,6 +170,12 @@ pub enum CliError {
     /// `--algo` is none of argon2id, bcrypt, sha256, ha1, ha1-sha256.
     #[error("--algo is none of argon2id, bcrypt, sha256, ha1, ha1-sha256")]
     BadAlgorithm,
+    /// `auth check` lacks a flag it needs.
+    #[error("auth check needs {0}")]
+    AuthCheckNeeds(&'static str),
+    /// A flag of `auth check` whose value is not one of its words or an address.
+    #[error("{0} is not given a valid value")]
+    BadChoice(String),
     /// `-account` is none of the three.
     #[error("the account {0:?} is none of localservice, networkservice, localsystem")]
     BadAccount(String),

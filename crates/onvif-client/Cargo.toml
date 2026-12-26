@@ -10,6 +10,7 @@ repository = "https://github.com/iyotee/oxrtc"
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-net.workspace = true
+oxrtc-onvif.workspace = true
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net", "sync"] }
 url = "2.5"

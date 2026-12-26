@@ -180,6 +180,30 @@ async fn a_reader_that_says_nothing_or_takes_any_picture_is_not_transcoded_for()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_reader_that_says_nothing_but_asks_for_h264_gets_the_transcode() {
+    // stream.mp4 and stream.ts name no decoder; their own video=h264 leaves out the H.265.
+    let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, true);
+    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    let taken = h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.unwrap();
+    assert_eq!(codecs(&taken)[0], (MediaKind::Video, Codec::H264));
+    assert!(taken.transcoded);
+    assert_eq!(transcode.runs(), 1);
+    // With the camera's sound wanted too, the picture still comes (not the sound alone).
+    let with_sound = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Any };
+    let taken = h265_fallback::subscribe(&stream, &with_sound, None, ConsumerTag::new("ts")).await.unwrap();
+    assert_eq!(codecs(&taken), vec![(MediaKind::Video, Codec::H264), (MediaKind::Audio, Codec::Pcma)]);
+    assert_eq!(transcode.runs(), 1, "one transcode for both");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_that_says_nothing_gets_no_transcode_when_it_is_off() {
+    let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, false);
+    let picture_alone = Want { video: MediaWant::OneOf(vec![Codec::H264]), audio: MediaWant::Skip };
+    assert!(h265_fallback::subscribe(&stream, &picture_alone, None, ConsumerTag::new("ts")).await.is_err());
+    assert_eq!(transcode.runs(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_transcode_that_fails_leaves_the_reader_the_sound() {
     let ((_hub, stream), _, transcode) = camera(MAIN_L4, true, true);
     transcode.set_down(true);

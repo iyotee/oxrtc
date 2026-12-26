@@ -11,7 +11,10 @@
 //! stream it did not make instead of replacing it ([`registry`]).
 
 mod answers;
+mod batch;
 pub(crate) mod forms;
+mod offer;
+mod playback;
 mod registry;
 mod routes;
 

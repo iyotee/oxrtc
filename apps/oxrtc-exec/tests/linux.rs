@@ -147,3 +147,59 @@ fn a_missing_program_says_so() {
     assert_eq!(output.status.code(), Some(i32::from(oxrtc_exec::NOT_FOUND)));
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run /nonexistent/ffmpeg"));
 }
+
+/// What `sh -c script` printed and said, confined with `extra` plan words.
+fn confined(extra: &[&str], script: &str) -> (String, String) {
+    let output = Command::new(EXEC)
+        .args(plan_args(std::process::id()))
+        .args(extra)
+        .args(["--", "/bin/sh", "-c", script])
+        .output()
+        .unwrap();
+    (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// F16 FFIN3: a device the plan names with `--device` is opened for writing;
+/// one it does not name is refused. `/dev/full` answers a write with
+/// `ENOSPC` when it was let open and the sandbox answers `EACCES` when it
+/// was not, so the two answers tell which wall the write met.
+#[test]
+fn a_named_device_is_opened_for_writing_and_an_unnamed_one_is_not() {
+    if landlock() == Landlock::None {
+        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "no Landlock, and OXRTC_NO_SKIP is set");
+        eprintln!("NOTE: no Landlock on this kernel, the device grant is not checked");
+        return;
+    }
+    let script = "echo x > /dev/full";
+    let (_, refused) = confined(&[], script);
+    assert!(refused.contains("Permission denied"), "an unnamed device was written: {refused:?}");
+    let (_, allowed) = confined(&["--device", "/dev/full"], script);
+    // dash words the `ENOSPC` of the write as an I/O error, bash as "No space left".
+    let wrote = allowed.contains("No space left") || allowed.contains("I/O error");
+    assert!(wrote && !allowed.contains("Permission denied"), "a named device was not opened: {allowed:?}");
+}
+
+/// F16 FFIN3: the `ioctl` of a named device (Landlock ABI 5 and later); one
+/// that is only readable answers `EACCES`, a named one `ENOTTY` (`/dev/zero` is no
+/// terminal, and `TCGETS` is not one of the commands Landlock always allows).
+#[test]
+fn a_named_device_answers_an_ioctl_and_an_unnamed_one_does_not() {
+    let abi = match landlock() {
+        Landlock::Full => u32::MAX,
+        Landlock::Partial { abi } => abi,
+        Landlock::None => 0,
+    };
+    let python = std::path::Path::new("/usr/bin/python3");
+    if abi < 5 || !python.is_file() {
+        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none() || abi >= 5, "no Landlock ABI 5, and OXRTC_NO_SKIP is set");
+        eprintln!("NOTE: no Landlock ABI 5 or no python3 here, the ioctl grant is not checked");
+        return;
+    }
+    let script = "/usr/bin/python3 -c 'import fcntl,sys\n\
+        try:\n fcntl.ioctl(open(\"/dev/zero\",\"rb\"),0x5401,bytes(64))\nexcept OSError as e:\n print(e.errno)'";
+    // Readable but not named as a device: the open works, the `ioctl` is what is refused.
+    let (denied, said) = confined(&["--read", "/dev/zero"], script);
+    assert_eq!(denied.trim(), "13", "an unnamed device took an ioctl: {denied:?} {said:?}");
+    let (named, said) = confined(&["--device", "/dev/zero"], script);
+    assert_eq!(named.trim(), "25", "a named device was refused its ioctl: {named:?} {said:?}");
+}

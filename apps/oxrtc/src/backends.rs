@@ -156,6 +156,15 @@ pub fn pull_defaults(section: &oxrtc_api::config::WebRtcSection) -> oxrtc_core::
         ice_servers: pull_ice_servers(&section.ice_servers),
         ..oxrtc_core::PeerConfig::default()
     };
+    let filters = &section.pull_filters;
+    config.udp_ports = filters.udp_ports;
+    config.address_filters = oxrtc_core::AddressFilters {
+        interfaces: filters.interfaces.clone().unwrap_or_default(),
+        ips: filters.ips.clone().unwrap_or_default(),
+        networks: filters.networks.clone().unwrap_or_default(),
+        loopback: filters.loopback,
+        allow_loopback: false,
+    };
     let timeouts = &mut config.timeouts;
     for (key, slot) in [
         (section.pull_stun_timeout_ms, &mut timeouts.stun_gather),
@@ -513,7 +522,7 @@ mod tests {
 
     #[test]
     fn a_late_factory_refuses_until_set_then_delegates() {
-        let late = LateFactory::new(&["rtsp", "rtsps", "rtspx"]);
+        let late = LateFactory::new(&["rtsp", "rtsps", "rtspx", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http"]);
         let mut drivers = Drivers::new();
         drivers.register(late.clone());
         let hub = Hub::new(drivers, Limits::default());
@@ -522,6 +531,6 @@ mod tests {
         assert!(late.set(Arc::new(real.clone())));
         assert!(!late.set(Arc::new(real)), "set once");
         assert!(hub.upsert("cam", &["rtsp://127.0.0.1:9/x"]).is_ok());
-        assert_eq!(late.schemes(), ["rtsp", "rtsps", "rtspx"]);
+        assert_eq!(late.schemes(), ["rtsp", "rtsps", "rtspx", "rtsp+ws", "rtsps+ws", "rtsp+http", "rtsps+http"]);
     }
 }

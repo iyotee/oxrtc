@@ -79,6 +79,17 @@ class Keys(unittest.TestCase):
         self.assertIn("always track", self.refused(always={"tracks": [{"sampleRate": 8000}]}))
         self.assertIn("cameras must be", self.refused(always={"cameras": [9]}))
 
+    def test_a_camera_that_never_starts(self):
+        never = data(always={"camera": "never"})
+        del never["faults"]
+        scenario.validate(never)
+        self.assertTrue(always_keys.never_started(never))
+        self.assertFalse(always_keys.never_started(data()))
+        self.assertEqual(scenario.always(never)["camera"], "never")
+        self.assertEqual(always_keys.facts(scenario.always(never), Profile())["camera"], "never")
+        self.assertIn("no faults", self.refused(always={"camera": "never"}))  # data() has a fault
+        self.assertIn("always.camera", self.refused(always={"camera": "late"}))
+
     def test_a_file_excludes_tracks_as_mediamtx_does(self):
         message = self.refused(always={"file": "grey", "tracks": [{"codec": "H264"}]},
                                cameras={"count": 1, "profile": {"audio": "aac"}})
@@ -94,19 +105,74 @@ class Keys(unittest.TestCase):
         for key, value in (("record", {}), ("playback", True), ("stall", {"keyframe_ms": 500}), ("family", {"kind": "hls"})):
             self.assertIn(key, self.refused(**{key: value}))
 
-    def test_the_ids_written_for_the_plan_exist_and_the_first_is_complete(self):
-        for sid in ("AA01", "AA02", "AA03", "AA04", "AA05"):
+    def test_the_ids_of_the_plan_exist_and_the_ones_written_by_F24B2_are_ready(self):
+        for sid in ("AA01", "AA02", "AA03", "AA03H"):
+            ready = scenario.load(sid)
+            self.assertEqual(ready["status"], "ready", sid)
+            self.assertIn("always", ready, sid)
+        for sid in ("AA04", "AA05"):
             self.assertEqual(scenario.load(sid)["status"], "not-implemented", sid)
             self.assertTrue(scenario.load(sid)["reason"], sid)
-        flipped = dict(scenario.load("AA01"), status="ready")
-        flipped.pop("reason")
-        scenario.validate(flipped)  # what F24B2 flips: it must already be valid
-        self.assertEqual(flipped["faults"], [{"at_s": 15, "cameras": "all", "down_s": 10},
-                                             {"at_s": 50, "cameras": "all", "down_s": 60}])
-        self.assertFalse(flipped["webrtc"][0]["reconnect"])
+        first = scenario.load("AA01")
+        self.assertEqual(first["faults"], [{"at_s": 15, "cameras": "all", "down_s": 10},
+                                           {"at_s": 50, "cameras": "all", "down_s": 60}])
+        self.assertFalse(first["webrtc"][0]["reconnect"])
+
+    def test_aa02_to_aa03h_never_start_their_cameras_and_say_what_they_read(self):
+        for sid in ("AA02", "AA03", "AA03H"):
+            self.assertTrue(always_keys.never_started(scenario.load(sid)), sid)
+        aa02 = scenario.load("AA02")["webrtc"][0]
+        self.assertEqual((aa02["per_camera"], aa02["cycles"], aa02["stagger_ms"]), (20, 1, 8000))
+        self.assertEqual(scenario.load("AA02")["duration_s"], 200)  # 19 arrivals x 8 s, and the last one's 30 s
+        aa03 = scenario.load("AA03")
+        self.assertEqual((aa03["cameras"]["count"], aa03["duration_s"]), (25, 180))
+        self.assertEqual((aa03["webrtc"][0]["per_camera"], aa03["rtsp"][0]["per_camera"]), (1, 1))
+        held = scenario.load("AA03H")
+        self.assertTrue(held["always"]["hold"])
+        self.assertFalse(held.get("webrtc") or held.get("rtsp"))  # nobody reads
+
+    def test_viewers_arrive_one_after_the_other(self):
+        from run import Run
+
+        d = data(always={"camera": "never"}, webrtc=[{"cameras": [1], "per_camera": 3, "decode_first": 3, "cycles": 1,
+                                                       "stagger_ms": 8000}])
+        del d["faults"]
+        with tempfile.TemporaryDirectory() as tmp:
+            asked = Run(d, go2rtc.Go2rtc, 0, Path(tmp), None)._viewers(go2rtc.Go2rtc(Path("unused"), CAMERAS))
+        self.assertEqual([v.start_ms for v in asked], [0, 8000, 16000])
+        self.assertEqual([v.job()["startDelayMs"] for v in asked], [0, 8000, 16000])
+        with self.assertRaises(scenario.ScenarioError):
+            scenario.validate(data(webrtc=[{"cameras": "all", "stagger_ms": -1}]))
 
 
 class Tracks(unittest.TestCase):
+    def test_the_tracks_follow_the_order_of_the_camera_as_mediamtx_compares_them_by_position(self):
+        told = always_keys.tracks_of(Profile(audio="pcma"))  # video, then sound
+        sound_first = always_keys.in_order(told, ["audio", "video"])
+        self.assertEqual([t["codec"] for t in sound_first], ["G711", "H264"])
+        self.assertEqual(always_keys.in_order(told, ["video", "audio"]), told)
+        self.assertEqual(always_keys.in_order(told, None), told)
+        self.assertEqual(always_keys.in_order(told, ["video"]), told)  # a different count: as given
+        self.assertEqual(always_keys.in_order(told[:1], ["audio"]), told[:1])
+        picked = always_keys.tracks(scenario.always(data()), Profile(audio="pcma"), ["audio", "video"])
+        self.assertEqual([t["codec"] for t in picked], ["G711", "H264"])
+
+    def test_the_setup_says_the_order_it_followed(self):
+        facts = always_keys.facts(scenario.always(data()), Profile(), [{"codec": "G711"}], ["audio"])
+        self.assertEqual((facts["mediamtx_tracks"], facts["camera_order"]), ([{"codec": "G711"}], ["audio"]))
+
+    def test_the_camera_order_is_read_with_ffprobe_and_none_when_it_cannot_be(self):
+        import subprocess
+        from unittest import mock
+
+        done = subprocess.CompletedProcess([], 0, stdout="audio\nvideo\n", stderr="")
+        with mock.patch("subprocess.run", return_value=done):
+            self.assertEqual(always_run.camera_order("rtsp://x/y"), ["audio", "video"])
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ffprobe", 1)):
+            self.assertIsNone(always_run.camera_order("rtsp://x/y"))
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="x")):
+            self.assertIsNone(always_run.camera_order("rtsp://x/y"))
+
     def test_the_tracks_of_a_camera_profile(self):
         self.assertEqual(always_keys.tracks_of(Profile(audio="pcma")),
                          [{"codec": "H264"}, {"codec": "G711", "sampleRate": 8000, "channelCount": 1, "muLaw": False}])
@@ -317,9 +383,29 @@ class Record(unittest.TestCase):
 
     def test_the_rows_are_added_for_the_AA_scenarios_only(self):
         asked = []
-        always_rows.add_rows(lambda sid, key, *rest: asked.append((sid, key)), {"AA01": {}, "R01": {}, "AA05": {}})
-        self.assertEqual({sid for sid, _ in asked}, {"AA01", "AA05"})
-        self.assertEqual([k for s, k in asked if s == "AA01"], always_rows.KEYS)
+        run = {"always": {"run": {key: 1.0 for key in always_rows.KEYS}}}
+        syn = {"AA01": {"oxrtc": [run]}, "R01": {"oxrtc": [run]}, "AA03": {"oxrtc": [run]}, "AA05": {}}
+        always_rows.add_rows(lambda sid, key, *rest: asked.append((sid, key)), syn)
+        self.assertEqual({sid for sid, _ in asked}, {"AA01", "AA03"})
+        outages = [r[0] for r in always_rows.ROWS if r[0] not in always_rows.ARRIVAL_KEYS]
+        self.assertEqual([k for s, k in asked if s == "AA01"], outages)
+        cost = [k for s, k in asked if s == "AA03"]
+        self.assertEqual(cost, outages + ["cpu_pct_core", "rss_mb"]
+                         + [r[0] for r in always_rows.COST_ROWS])
+
+    def test_the_first_picture_rows_are_ranked_for_aa02_only(self):
+        asked = []
+        run = {"always": {"run": {"first_picture_ms": 1.0, "first_picture_max_ms": 2.0, "no_picture": 3}}}
+        always_rows.add_rows(lambda sid, key, *rest: asked.append((sid, key)),
+                             {"AA02": {"oxrtc": [run]}, "AA03": {"oxrtc": [run]}})
+        self.assertEqual([k for s, k in asked if s == "AA02"], ["first_picture_ms", "first_picture_max_ms", "no_picture"])
+        self.assertEqual([k for s, k in asked if s == "AA03"][:1], ["no_picture"])
+
+    def test_a_figure_no_contender_made_is_no_row(self):
+        asked = []
+        only = {"always": {"run": {"first_picture_ms": 1400.0}}}
+        always_rows.add_rows(lambda sid, key, *rest: asked.append(key), {"AA02": {"mediamtx": [only], "go2rtc": [{}]}})
+        self.assertEqual(asked, ["first_picture_ms"])
 
 
 class Viewers(unittest.TestCase):

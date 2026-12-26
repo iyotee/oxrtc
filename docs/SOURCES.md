@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `publisher`, `rtp`, `rtsp`, `rtsps`, `rtspx`, `stream`, `udp+rtp`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
+`https`, `publisher`, `rtp`, `rtsp`, `rtsp+http`, `rtsp+ws`, `rtsps`, `rtsps+http`, `rtsps+ws`, `rtspx`, `stream`, `udp+rtp`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -22,9 +22,10 @@ media path of each scheme is proven by the tests the table names.
 |---|---|---|
 | `rtsp://` | an IP camera over RTSP (TCP) | `crates/rtsp-client/tests/go2rtc.rs` (go2rtc 1.9.15 as the camera), `fake_camera.rs`, `apps/oxrtc/tests/real_cameras.rs` |
 | `rtsps://`, `rtspx://` | RTSP inside TLS; `rtspx` is go2rtc's spelling for TLS that is never checked | `crates/rtsp-client/tests/rtsps.rs` |
+| `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` | RTSP inside a WebSocket or an HTTP tunnel (MediaMTX's schemes; go2rtc's "RTSP over WebSocket" is `rtsp://...#transport=ws://...`, below), over TLS where the name says so (F13T2, D134) | `crates/rtsp-client/tests/tunnels.rs`, `peers.rs` (MediaMTX 1.21.3 and go2rtc 1.9.15 as peers) |
 | `http://`, `https://` | a webcam's Motion JPEG (a multipart stream, or a picture per request) | `crates/http-client/tests/webcam.rs`, `https.rs`, `apps/oxrtc/tests/webcam.rs` |
 | `stream:`, `rtsp://127.0.0.1:<rtsp port>/<name>` | another stream of this server, with no network hop | `crates/core/tests/aliases.rs`, `apps/oxrtc/tests/openivr_layout.rs` |
-| `publisher:` | no source at all: a client publishes into the stream (D80; no protocol is wired to it yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
+| `publisher:` | no source at all: a client publishes into the stream (D80; RTSP's `ANNOUNCE` is wired to it, D182: `rtsp.publish`; RTMP, WHIP and SRT are not yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
 | `rtp://`, `udp+rtp://` | a source that **listens**: an encoder (FFmpeg `-f rtp`, GStreamer, an IPTV head-end) pushes RTP over UDP or multicast at a port of this server (F14 RAWNET2, D172); MediaMTX's `udp+rtp://` with its `rtpSDP`, see [below](#rtp-and-udprtp---an-encoder-pushes-rtp) | `crates/rawnet/tests/ffmpeg_rtp.rs`, `crates/rawnet/src/receiver_tests.rs` |
 | `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar, the driver and WHEP are built, the other dialects are not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
@@ -43,7 +44,7 @@ A source's options follow it as `#key=value` fragments, go2rtc's notation
 | `#timeout=N` | 15 | the stall timeout in seconds, 1 to 3600: a ceiling, since a camera that has shown its cadence is restarted after four times its longest gap between two frames (at least 10 s) |
 | `#verify` | off | `rtsps` only: checks the camera's certificate against the system's roots and the host the URL names. Without it nothing about the certificate is checked, as go2rtc does (a camera with its own self-signed certificate plays); the password is protected from a passive observer, not from someone who can answer in the camera's place |
 | `#insecure` | | accepted and changes nothing (it is what `rtsps` already does); refused beside `#verify` |
-| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp` (UDP unicast, D140: ports from `rtsp.client.udp_ports`, packets put back in order within `rtsp.client.udp_reorder_ms`, receiver reports sent, the loss and the repeats counted on the source in `/api/streams`). `auto` (D144: MediaMTX's `automatic`, UDP first and TCP when the camera answers 461 to UDP or sends nothing over it, a TCP session being opened beside a silent UDP one after `rtsp.client.udp_grace_ms`; the source remembers the fallback for a minute, doubling to an hour, and says it in `/api/streams` as `transport_fallback`; `#transport=udp` never falls back). `multicast` and a WebSocket tunnel (`ws://host/path`, `wss://...`, go2rtc's "RTSP over WebSocket") are read as options and refused with `unsupported source option`, naming the step that brings each, until they land: a source never plays on another transport than the one it names. `#any_port` (MediaMTX's `rtspAnyPort`, with `#transport=udp` or `auto`, where it applies to the UDP attempt) takes the camera's datagrams from any port of its address, for cameras that omit `server_port` or send from another port than they announce. Any other value is refused naming the choices |
+| `#transport=` | `rtsp.client.transport` (`tcp`) | how the camera's media reaches oxrtc: `tcp` (interleaved in the RTSP connection, go2rtc's default). `udp` (UDP unicast, D140: ports from `rtsp.client.udp_ports`, packets put back in order within `rtsp.client.udp_reorder_ms`, receiver reports sent, the loss and the repeats counted on the source in `/api/streams`). `auto` (D144: MediaMTX's `automatic`, UDP first and TCP when the camera answers 461 to UDP or sends nothing over it, a TCP session being opened beside a silent UDP one after `rtsp.client.udp_grace_ms`; the source remembers the fallback for a minute, doubling to an hour, and says it in `/api/streams` as `transport_fallback`; `#transport=udp` never falls back). `ws://[user:pass@]host[:port]/path` and `wss://...` (go2rtc's "RTSP over WebSocket", below) carry the whole RTSP connection through a WebSocket, as the tunnel schemes do (F13T2). `multicast` is read as an option and refused with `unsupported source option`, naming the step that brings it, until it lands: a source never plays on another transport than the one it names. `#any_port` (MediaMTX's `rtspAnyPort`, with `#transport=udp` or `auto`, where it applies to the UDP attempt) takes the camera's datagrams from any port of its address, for cameras that omit `server_port` or send from another port than they announce. Any other value is refused naming the choices |
 | `#backchannel=` | `0` | `0` (or `false`) is accepted and changes nothing: go2rtc files carry it for doorbells (Dahua, Amcrest) that choke on the request for their speaker, and oxrtc never makes it. `1` is refused naming the step that brings the camera's speaker (F12) |
 | `#fingerprint=sha256:<hex>` | none | `rtsps` only (D67): the one certificate the camera may present, named by the SHA-256 digest of its DER (what `openssl x509 -noout -fingerprint -sha256` prints, with or without `sha256:`, upper or lower case, with or without the colons). The chain and the name are not looked at, so a camera's self-signed certificate is pinned, and the handshake's signatures are checked (the pin names a certificate anyone can read; a camera whose key rustls will not verify, a 1024-bit RSA one, is still read with no option at all). Another certificate ends the connection before a request is sent, and `sources[].error` says the digest it sent. Refused beside `#verify` or `#insecure`, and on `rtsp`. MediaMTX's `sourceFingerprint` is the same pin; go2rtc has none |
 | `#media=video\|audio\|video,audio` | `video,audio` | the tracks of the camera this source takes (D67, go2rtc's option): `#media=audio` sets up the camera's sound and never asks for its picture, `#media=video` the reverse. A camera with none of the kind named is a source that fails with the reason (`no audio stream in a codec oxrtc carries (#media=audio)`). On a stream of this server (`rtsp://127.0.0.1:8554/name#media=audio`) it is the query `?audio`; written beside a query it is refused |
@@ -61,6 +62,42 @@ streams:
   porch_checked: "rtsps://admin:secret@camera.example.net:322/stream1#verify"
   porch_x: "rtspx://admin:secret@192.168.1.102:8322/stream1"
   doorbell: "rtsp://admin:secret@192.168.1.103/ch0#backchannel=0#transport=tcp#media=video"
+```
+
+### Tunnels: `rtsp+ws://`, `rtsp+http://` and `#transport=ws://`
+
+Some cameras and gateways can be reached only through port 80 or 443, or
+through a proxy that lets HTTP through and nothing else. RTSP then travels inside
+another protocol, the whole connection (the interleaved RTP included) as the
+tunnel's payload:
+
+| Written | The tunnel | Asks for |
+|---|---|---|
+| `rtsp+ws://host[:port]/path`, `rtsps+ws://...` | a WebSocket (RFC 6455), subprotocol `rtsp.onvif.org` as MediaMTX's and the ONVIF streaming specification's | `GET /`, as gortsplib asks |
+| `rtsp+http://host[:port]/path`, `rtsps+http://...` | Apple's QuickTime tunnel (FFmpeg's `-rtsp_transport http`): a `GET` carries the camera's bytes, a `POST` with the same `x-sessioncookie` ours in base64 | `GET` and `POST` of the URL's path |
+| `rtsp://host/path#transport=ws://[user:pass@]host[:port]/path`, `wss://...` | go2rtc's: the WebSocket is at an address of its own (an Axis or Dahua camera's `/rtspoverwebsocket`), the RTSP URL is what is spoken inside it; subprotocol `binary`, as Axis asks | the address as written |
+
+The default port of `rtsp+ws` and `rtsp+http` is 554 and of `rtsps+...` 322, as the
+URL schemes they carry; the one of `ws://` is 80 and of `wss://` 443. `rtsps+...` and
+`wss://` put TLS under the tunnel: `#verify`, `#insecure` and `#fingerprint=` mean what they do for
+`rtsps://` (`wss://` to a name checks the certificate unless `#insecure` says no, as
+go2rtc's `https`; to an address it does not). The media goes over TCP inside the
+tunnel, so `#transport` can say only `tcp` on the four schemes; `#transport=ws://`
+is for a plain `rtsp://` source, since the tunnel's own scheme says whether it is TLS.
+
+Credentials: a URL's user information is the RTSP login and also what the tunnel's own
+HTTP answers a `401` with (Digest when the server offers it, Basic otherwise); in `#transport=ws://user:pass@...`
+it is the WebSocket's alone, separate from the RTSP URL's. A password is **never sent before the server
+asks for it**, and nothing but a challenge makes it leave. A redirect is never followed: the
+tunnel goes to the host the source names and to no other. A tunnel that breaks is a reconnection like any
+source's. Every place a source is shown (`/api/streams`, logs, errors) hides both logins.
+
+```yaml
+streams:
+  gateway: "rtsp+ws://admin:secret@192.168.1.110:8554/cam1"
+  gateway_tls: "rtsps+ws://admin:secret@gateway.example.net/cam1"
+  fridge: "rtsp+http://192.168.1.111:8080/cam2#timeout=20"
+  axis: "rtsp://root:pass@192.168.1.112/axis-media/media.amp#transport=ws://root:pass@192.168.1.112/rtspoverwebsocket"
 ```
 
 What a source says of itself: `GET /api/streams` lists, for a source that is
@@ -127,7 +164,7 @@ that publishes into a stream that has no `publisher:` source is given one, shown
 `publisher:#ingest` and marked `derived`, after the stream's sources; it goes with
 the client. Who may publish, into which names and how many is decided by
 each protocol's publish policy (D80); nothing is open until the file opens it,
-and no protocol has its keys yet (RTSP's come with F13P2).
+and RTSP has its keys (`rtsp.publish*`, D182); the other protocols' come with their servers.
 
 ## `stream:` - another stream of this server
 
@@ -497,7 +534,7 @@ streams:
     - "ffmpeg:drive_src#audio=opus"               # for WebRTC
 ```
 
-## `hass:` - Home Assistant's own files (HASIMP1: the readers; the scheme comes with HASIMP2)
+## `hass:` - Home Assistant's own files (HASIMP1: the readers; HASIMP2: the names)
 
 The cameras an operator set up in Home Assistant are read from its configuration
 directory, never from the network: `.storage/core.config_entries`, and for the names
@@ -521,9 +558,30 @@ an oxrtc source the files give, a camera only the live API can serve, or one not
 A disabled entry or a disabled camera entity is listed and reported unusable. A secret (a
 login in a `stream_source`) lives in a redacting type and never reaches a log, a listing or an
 error. go2rtc reads the `generic` camera's address alone, as it stands, and none of the rest:
-the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet: the `hass:`
-scheme itself and the name resolution (HASIMP2), cameras written in YAML (HASIMP3),
-`homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
+the table of differences measured on 1.9.15 is in [D124](DECISIONS.md). Not yet: cameras
+written in YAML (HASIMP3), `homekit_controller`, `onvif` as a source and `roborock` (HASIMP4).
+
+### Names: `hass:<name>` from the files (HASIMP2, [D184](DECISIONS.md))
+
+With `hass.config` set, `hass:<name>` is the camera of that name in the files, served as the address they
+hold (`rtsp://...`, an `http(s)` snapshot or Motion JPEG URL), and the live API only for what the files cannot
+serve (a camera whose address Home Assistant computes, or a name they do not hold) unless the source says
+`#static` (the files alone) or `#live` (the API alone). The key is tried in this order, each exactly and then
+ignoring case: the entry's **title** (go2rtc's only key), the **entity id** (`camera.front_door`), the **names**
+(the name you gave the entity, the integration's name for it, the device's name), the integration's **unique id**,
+the **entry id**. Two cameras at one rung are refused, naming both and what to type
+(`ambiguous: camera.a (Hall) and camera.b (Hall); use the entity id`): go2rtc keeps whichever entry it read
+last. A name that is nowhere offers up to five near ones. `hass.entities` (a name and a source) is your own table,
+searched first, and works with no `hass.config`.
+
+The options of the `hass:` source reach the address (`hass:Hall#timeout=20` is the camera's `#timeout=20`;
+`#interval=` its snapshot rate) and replace the file's own of that name; `#mode`, `#live`, `#static`, `#tls` and
+`#insecure` are Home Assistant's and stop here. The files are looked at again at every connection (a stat of three
+files, a reading only if one moved) and every `hass.refresh_s`, so an address you change in Home Assistant is the one
+the next connection uses, with neither server restarted and the stream not rebuilt; a file that is deleted or half
+written keeps the last reading and the log says so once. The address is a source like any other: a scheme this build
+has no driver for (`exec:`, which no file can start; `homekit:` before its lane) is declined naming it, and a file
+whose address is itself a `hass:` source is declined. What the stream lists is `hass:<name>`, never the address.
 
 ### The live API (HASAPI1 and 2: the connection, TLS, the Supervisor, the token; the stream modes come with HASAPI3 to 5)
 
@@ -586,6 +644,20 @@ leases the same one, opened with the first and closed 30 s after the last), logs
 and reads `camera/capabilities`; then it ends with the reason "no stream mode yet" (an `Unsupported`:
 asking again does not help) until the modes land. go2rtc opens a new WebSocket for each request and never
 times one out; the tables are in [D128](DECISIONS.md) and [D145](DECISIONS.md).
+
+## A source that is away: `always_available:`
+
+A stream listed in [`always_available:`](CONFIGURATION.md) does not go dark when its source does. The
+binary hands the hub one maker (`apps/oxrtc/src/gap.rs`: the H.264 picture of `oxrtc-slate` and the silence of
+every sound codec it makes, as one run for the whole shape) and the section's answer for a name, asked when a
+stream looks, so a stream made after the start (`PUT /api/streams`, a restart) that matches `*` or a
+`~pattern` has its slate too. A source whose connection goes quiet for `quiet_ms` (2 s at least once its
+rhythm is learned, the stall timeout before), or that ends, shows the slate in the camera's size, profile and
+sound until its next keyframe, and the stream never ends for a reader. `hold: true` reads the source from the
+start, as `preload:` does, so the slate is there for the first viewer of a camera that is down and the source
+is connected when nobody watches. A `file` or `image` slate is read at load but not shown yet (a stream that
+asks for one keeps today's behaviour and the log says so once). Measured on the real path with go2rtc as the
+camera server and FFmpeg `-xerror` as the reader (`apps/oxrtc/tests/always.rs`): [OUTPUTS.md](OUTPUTS.md).
 
 ## What go2rtc or MediaMTX reads that oxrtc does not yet
 
