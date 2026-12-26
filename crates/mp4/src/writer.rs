@@ -96,6 +96,9 @@ pub struct Fragment {
     pub independent: bool,
     /// Where it sits in time.
     pub span: Span,
+    /// Where the latest of its samples ends, whatever its track, on the
+    /// writer's times: what a recording's duration is.
+    pub end: Duration,
     /// Its samples, all tracks.
     pub samples: usize,
     /// The bytes.
@@ -129,6 +132,8 @@ pub struct Writer {
     sequence: u32,
     pending: Vec<Pending>,
     pending_bytes: usize,
+    /// A fragment is closed before a frame would take it past this.
+    max_bytes: usize,
 }
 
 impl Writer {
@@ -154,7 +159,17 @@ impl Writer {
             sequence: 0,
             pending: Vec::new(),
             pending_bytes: 0,
+            max_bytes: MAX_FRAGMENT_BYTES,
         })
+    }
+
+    /// The same writer, whose fragments are closed before a frame would take
+    /// their samples past `bytes` ([`MAX_FRAGMENT_BYTES`] at most). A sample
+    /// larger than that alone makes a fragment of its own.
+    #[must_use]
+    pub fn with_max_fragment_bytes(mut self, bytes: usize) -> Self {
+        self.max_bytes = bytes.min(MAX_FRAGMENT_BYTES);
+        self
     }
 
     /// The init segment: what a player reads before any fragment.
@@ -240,7 +255,7 @@ impl Writer {
 
     /// Whether a frame of `track` starts a new fragment.
     fn cuts_before(&self, track: usize, keyframe: bool, size: usize) -> bool {
-        if self.pending.len() >= MAX_FRAGMENT_SAMPLES || self.pending_bytes.saturating_add(size) > MAX_FRAGMENT_BYTES {
+        if self.pending.len() >= MAX_FRAGMENT_SAMPLES || self.pending_bytes.saturating_add(size) > self.max_bytes {
             return true;
         }
         let lead_keyframe = self.lead == Some(track) && keyframe;
@@ -292,11 +307,20 @@ impl Writer {
             },
             None => return Ok(None),
         };
+        let end = grouped
+            .iter()
+            .map(|(index, placed, samples)| {
+                let held: u64 = samples.iter().map(|s| u64::from(s.duration)).sum();
+                let placed = u64::try_from(*placed).unwrap_or(0).saturating_add(held);
+                ticks(placed, self.tracks.get(*index).map_or(1, |s| s.track.timescale))
+            })
+            .max()
+            .unwrap_or_default();
         self.sequence = sequence;
         let samples = self.pending.len();
         self.pending.clear();
         self.pending_bytes = 0;
-        Ok(Some(Fragment { sequence, independent, span, samples, bytes }))
+        Ok(Some(Fragment { sequence, independent, span, end, samples, bytes }))
     }
 }
 
