@@ -9,10 +9,13 @@
 //! cut into segments, handed to a [`SegmentSink`].
 //!
 //! A feature crate like `oxrtc-mp4`: it reads the core's streams as any
-//! consumer does and writes through `oxrtc-mp4`; it knows no protocol and no
+//! consumer does and writes through `oxrtc-mp4` and the on-disk contract of
+//! `oxrtc-recstore`; it knows no protocol and no
 //! network.
 #![forbid(unsafe_code)]
 
+pub mod events;
+pub mod file;
 mod interleave;
 pub mod manager;
 #[cfg(any(test, feature = "testing"))]
@@ -22,8 +25,11 @@ pub mod section;
 mod segmenter;
 pub mod select;
 pub mod sink;
+mod splice;
 pub mod status;
 
+pub use events::{EVENTS_PENDING, Events, RecordEvent};
+pub use file::{FileSink, FileSinks, check_path, io_threads, path_warning};
 pub use manager::{Manager, RECONCILE_EVERY};
 pub use recorder::CONSUMER_KIND;
 pub use section::{

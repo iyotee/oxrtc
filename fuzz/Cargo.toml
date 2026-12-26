@@ -39,6 +39,7 @@ oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
 oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
+oxrtc-hooks = { path = "../crates/hooks", features = ["fuzzing"] }
 oxrtc-rawnet = { path = "../crates/rawnet", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
@@ -168,6 +169,13 @@ bench = false
 [[bin]]
 name = "turn_datagrams"
 path = "fuzz_targets/turn_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_template"
+path = "fuzz_targets/hook_template.rs"
 test = false
 doc = false
 bench = false
@@ -495,6 +503,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_paths"
+path = "fuzz_targets/ffmpeg_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ffmpeg_caps"
 path = "fuzz_targets/ffmpeg_caps.rs"
 test = false
@@ -581,6 +596,13 @@ bench = false
 [[bin]]
 name = "playback_query"
 path = "fuzz_targets/playback_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_commands"
+path = "fuzz_targets/rtmp_commands.rs"
 test = false
 doc = false
 bench = false

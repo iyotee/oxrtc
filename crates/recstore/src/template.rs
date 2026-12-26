@@ -233,6 +233,13 @@ impl PathTemplate {
         )
     }
 
+    /// The finest difference between two start times this template names
+    /// differently: a microsecond with `%f`, else a second. A recorder that
+    /// finds its segment's name taken moves its start by this much.
+    pub fn resolution(&self) -> std::time::Duration {
+        if self.holds(Var::Micros) { std::time::Duration::from_micros(1) } else { std::time::Duration::from_secs(1) }
+    }
+
     /// The directory every segment is under, absolute.
     pub fn root(&self) -> &Path {
         &self.root

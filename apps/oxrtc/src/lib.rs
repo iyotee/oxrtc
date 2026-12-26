@@ -27,6 +27,7 @@ pub mod logging;
 mod memory;
 pub mod onvif;
 pub mod paths;
+pub mod record;
 mod recordings;
 pub mod reload;
 #[cfg(windows)]

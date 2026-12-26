@@ -535,6 +535,20 @@ impl Walker {
                         _ => return Err(invalid("ffmpeg.allow_devices", "true or false")),
                     }
                 }
+                "allow_screen" => {
+                    ffmpeg.allow_screen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_screen", "true or false")),
+                    }
+                }
+                "allow_listen" => {
+                    ffmpeg.allow_listen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_listen", "true or false")),
+                    }
+                }
                 template => {
                     let text = scalar(value, &path)?.unwrap_or_default();
                     ffmpeg.templates.insert(template.to_owned(), text);
@@ -663,6 +677,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "talk" => config.talk = walker.talk(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
+            "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,
             "sources" => config.sources = walker.sources(value)?,
             "playback" => config.playback = walker.playback(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,

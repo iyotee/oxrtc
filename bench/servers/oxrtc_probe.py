@@ -11,6 +11,9 @@ binary is started and tried as the scenarios will use it:
 - `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
   does, a pulled scenario has no oxrtc run and the session says why;
 - `hass-source`: `/api/schemes` lists `hass`, the source scheme of a Home Assistant camera (N-HASS; hass_keys.py);
+- `onvif-source`: `/api/schemes` lists `onvif`, the source scheme of an ONVIF camera (F18 OVB; onvif_keys.py);
+- `onvif-server`: the OpenAPI description has the route `/onvif/{rest}` (oxrtc as an ONVIF device, OVC3);
+- `onvif-discovery`: the OpenAPI description has `/api/onvif` (the discovery client's route, OVD1/OVB);
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -81,6 +84,12 @@ def lists_scheme(schemes: bytes, scheme: str) -> bool:
     return isinstance(listed, list) and scheme in listed
 
 
+def describes_route(description: bytes, route: str) -> bool:
+    """Whether the OpenAPI description has a path that starts with `route` (a path line is `  /api/x:` at two spaces)."""
+    return any(line.startswith(f"  {route}") and line.rstrip().endswith(":")
+               for line in description.decode("utf-8", "replace").splitlines())
+
+
 def is_publish_page(status: int, body: bytes) -> bool:
     """Whether `GET /webrtc.html` answered with a page that reads the `dst` query (a browser camera's page)."""
     return status == 200 and b"dst" in body
@@ -108,6 +117,12 @@ def missing(server_cls) -> dict[str, str]:
             out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
         if status != 200 or not lists_scheme(schemes, "hass"):
             out["hass-source"] = "this oxrtc binary has no Home Assistant source yet (/api/schemes does not list hass)"
+        if status != 200 or not lists_scheme(schemes, "onvif"):
+            out["onvif-source"] = "this oxrtc binary has no ONVIF source yet (/api/schemes does not list onvif)"
+        if not describes_route(description, "/onvif/"):
+            out["onvif-server"] = "this oxrtc binary is no ONVIF device yet (no /onvif/ route in its OpenAPI description)"
+        if not describes_route(description, "/api/onvif"):
+            out["onvif-discovery"] = "this oxrtc binary has no ONVIF discovery yet (no /api/onvif route in its OpenAPI description)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
             return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
@@ -133,7 +148,7 @@ def missing(server_cls) -> dict[str, str]:
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
         return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
-                              "webrtc-pull", "hass-source"), why)
+                              "webrtc-pull", "hass-source", "onvif-source", "onvif-server", "onvif-discovery"), why)
     finally:
         if publisher is not None:
             publisher.stop()

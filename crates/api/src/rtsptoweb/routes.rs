@@ -72,7 +72,7 @@ fn refuse(refusal: &Refusal) -> Response {
 
 /// Whether the route that changes the server may answer: `api.allow_stream_changes`.
 pub(super) fn may_change(state: &ApiState) -> Result<(), Stop> {
-    if state.permissions.stream_changes {
+    if state.settings().permissions.stream_changes {
         Ok(())
     } else {
         Err(Stop::new(StatusCode::FORBIDDEN, crate::streams::forbidden("allow_stream_changes").message()))

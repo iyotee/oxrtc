@@ -21,7 +21,43 @@
     return [el('h2', { text: title }), el('div', { class: 'links' }, links)];
   }
 
-  function render(src, info) {
+  /** go2rtc's four "WebRTC Magic" choices, with the words its links page gives each. */
+  const MAGIC = [
+    ['video+audio', 'video+audio = simple viewer'],
+    ['video+audio+microphone', 'video+audio+microphone = two way audio from camera'],
+    ['camera+microphone', 'camera+microphone = stream from browser'],
+    ['display+speaker', 'display+speaker = broadcast software'],
+  ];
+  let media = MAGIC[0][0];
+
+  /** The radio buttons and the webrtc.html link of the one chosen (go2rtc's rule for `src` and `dst`). */
+  function magic(src, api) {
+    const out = el('div', { class: 'links' });
+    const draw = () => {
+      const note = OXMagic.plan(media).talkLeftOut
+        ? 'the microphone is left out: two-way audio is not on this server yet'
+        : OXMagic.pageLink('', media).startsWith('webrtc.html?src') ? 'watch the stream over WebRTC, no player of this server' : 'send this browser\'s camera, microphone or screen into the stream';
+      fill(out, link('webrtc.html', note, api(OXMagic.pageLink(q(src), media))));
+    };
+    const radios = el('div', { class: 'toolbar', role: 'radiogroup', 'aria-label': 'What the WebRTC page does' }, MAGIC.map(([value, text]) =>
+      el('label', { class: 'inline' }, el('input', { type: 'radio', name: 'webrtc', value, checked: value === media }), text)));
+    radios.addEventListener('change', ev => { media = ev.target.value; draw(); });
+    draw();
+    return [radios, out];
+  }
+
+  /** What a program that publishes needs: the page, the WHIP address and a command for each client. */
+  function publishing(src, api) {
+    const s = q(src);
+    const endpoint = api('api/webrtc?dst=' + s);
+    return section('Publish into this stream',
+      link('Publish page', 'this browser\'s camera, microphone or screen', api('publish.html?dst=' + s)),
+      link('WHIP address', 'OBS: Service WHIP, this as Server, the API token as Bearer Token; any WHIP client (RFC 9725)', endpoint, false),
+      link('FFmpeg', 'FFmpeg 8 built with the whip muxer', 'ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a libopus -f whip "' + endpoint + '"', false),
+      link('GStreamer', 'whipclientsink (gst-plugin-webrtc); signaller::auth-token carries the API token', 'gst-launch-1.0 -e videotestsrc is-live=true ! videoconvert ! whipclientsink signaller::whip-endpoint="' + endpoint + '"', false));
+  }
+
+  function render(src, info, publisher) {
     const base = new URL('.', location.href).href;
     const api = path => new URL(path, base).href;
     const s = q(src);
@@ -42,6 +78,8 @@
       section('WebRTC',
         link('WHEP', 'POST an SDP offer (application/sdp), answered 201 with the session\'s address (RFC 9725)', api('api/webrtc?src=' + s), false),
         link('WebSocket', 'go2rtc\'s API: webrtc/offer, mse, hls, mjpeg, mp4 (Home Assistant, the WebRTC Camera card)', ws, false)),
+      section('WebRTC Magic', ...magic(src, api)),
+      publisher ? publishing(src, api) : [],
       section('MP4 and HLS',
         link('stream.mp4', 'fragmented MP4: H.264, H.265, AAC', api('api/stream.mp4?src=' + s)),
         link('stream.mp4, any sound', 'H.264, H.265, AAC, Opus, FLAC (G.711 and PCM as FLAC)', api('api/stream.mp4?src=' + s + '&mp4=all')),
@@ -73,6 +111,14 @@
   }
   document.title = 'Links of ' + src + ' - oxrtc';
   document.getElementById('title').textContent = 'Links of ' + src;
-  render(src, null);
-  OX.ready.then(info => render(src, info));
+  render(src, null, false);
+  let server = null;
+  let publisher = false;
+  const again = () => render(src, server, publisher);
+  OX.ready.then(info => { server = info; again(); });
+  // A stream with a place for a publisher gets the links of a client that publishes.
+  OX.json('api/streams?src=' + q(src)).then(stream => {
+    publisher = (stream.sources || []).some(s => String(s.url || '').startsWith('publisher:'));
+    if (publisher) again();
+  }, () => { /* the page reads without it */ });
 })();

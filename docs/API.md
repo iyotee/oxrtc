@@ -1508,15 +1508,16 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 |---|---|
 | `/`, `/index.html` | the streams, each source's state, codecs and error, and each viewer, live |
 | `/stream.html` | the player: `?src=<name>[&mode=webrtc,mse,hls,mjpeg]`, WebRTC, then MSE, then HLS, then MJPEG by what the browser can do, or the mode asked (go2rtc's query) |
-| `/links.html` | every address of a stream (`?src=`), each with a copy button |
-| `/add.html` | add or edit a stream (`PUT /api/streams`), absent when `api.allow_stream_changes` is off |
+| `/links.html` | every address of a stream (`?src=`), each with a copy button; go2rtc's "WebRTC Magic" radio buttons and the `webrtc.html` link each makes; for a stream with a `publisher:` source also the publish page, the WHIP address and the FFmpeg and GStreamer commands |
+| `/add.html` | add or edit a stream (`PUT /api/streams`), absent when `api.allow_stream_changes` is off; a "Publisher stream" button sets the one source `publisher:` |
 | `/config.html` | the configuration file, read and, under `api.allow_config_write`, checked by oxrtc's parser and saved |
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
 | `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
+| `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js` | their scripts |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
 

@@ -64,6 +64,7 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
             "always_available",
             "hass",
             "playback",
+            "hooks",
             "sources",
             "log",
             "app",
@@ -114,6 +115,32 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
         // name (never matched against a literal): probed under a fixed name.
         if warnings(&format!("vendors:\n  x:\n    {literal}:\n")).is_empty() {
             keys.insert(format!("vendors.<name>.{literal}"));
+        }
+    }
+    // `hooks.endpoints.<name>` is a map of its own (with `batch` and `tls` inside),
+    // `hooks.streams.<name>` another, whose keys are MediaMTX's hook names.
+    // A parse that fails is not an accepted key: the endpoint needs its address.
+    let clean = |yaml: &str| parse(yaml).is_ok_and(|(_, said)| said.is_empty());
+    for literal in literals() {
+        let body = if literal == "url" {
+            "      url: http://h/x\n".to_owned()
+        } else {
+            format!("      url: http://h/x\n      {literal}:\n")
+        };
+        if clean(&format!("hooks:\n  endpoints:\n    x:\n{body}")) {
+            keys.insert(format!("hooks.endpoints.<name>.{literal}"));
+        }
+        for inner in ["batch", "tls"] {
+            if clean(&format!(
+                "hooks:\n  endpoints:\n    x:\n      url: http://h/x\n      {inner}:\n        {literal}:\n"
+            )) {
+                keys.insert(format!("hooks.endpoints.<name>.{inner}.{literal}"));
+            }
+        }
+    }
+    for hook in oxrtc_hooks::sugar::notification_keys() {
+        if clean(&format!("hooks:\n  streams:\n    x:\n      {hook}:\n")) {
+            keys.insert(format!("hooks.streams.<name>.{hook}"));
         }
     }
     // `filters` holds keys of its own, each documented: it is no key itself.

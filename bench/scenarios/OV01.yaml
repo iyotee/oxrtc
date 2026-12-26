@@ -1,0 +1,29 @@
+id: OV01
+title: onvif:// source - the first picture of 1, 16 and 64 sources of an ONVIF camera, the SOAP calls it costs, the recovery after the camera restarts
+measures: [first_frame, cpu, rss, soap_calls, recovery]
+status: ready
+notes: >
+  PLAN-F18-ONVIF.md OVD3. A fixture camera (bench/cams/onvif_camera.py: Device, Media and Media2 services, WS-Security
+  digest, a GetStreamUri that points at the camera server's RTSP stream through the fixture's own relay) and the server
+  under test with N streams that are all `onvif://` addresses of it, N = 1, 16 and 64, one server start each. Per size:
+  the idle tree (sources configured, nobody reading); the time from each stream's first request to its first keyframe,
+  all requested at once, and the SOAP calls and connections the CAMERA counted for it; the tree's CPU and RSS while 16
+  readers read; and the time to recover after the camera restarts with another set of profile tokens and its RTSP
+  stream on another port, with the SOAP calls that took. go2rtc 1.9.15 and oxrtc only: MediaMTX has no ONVIF
+  ("unsupported by the reference"), which is neither a row oxrtc loses nor one it has no verdict on. Smoke only in a
+  lane (--duration 20, never reported); the full A B B A runs belong to the closing bench session (OVD6):
+  python bench/run.py --scenarios OV01,OV02,OV03 --servers go2rtc,oxrtc,mediamtx
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, sub_width: 320, sub_height: 180, bitrate: 2M, sub_bitrate: 200k, audio: none}
+family:
+  kind: onvif_source
+  calibrate: []
+onvif:
+  sizes: [1, 16, 64]
+  readers: 16
+  settle_s: 4
+  measure_s: 10
+  auth: wsse
+  recovery: true

@@ -176,20 +176,37 @@ fn every_table_has_a_row_for_every_codec_in_the_order_of_all() {
 #[test]
 fn the_oxrtc_table_is_what_the_crates_answer() {
     let rows = table(&page(), TABLES[0]);
+    // Every disagreement is collected and printed at once: several lanes land in
+    // the same week, and the first panic would hide the cells the others forgot.
+    let mut wrong: Vec<String> = Vec::new();
     for (codec, (name, cells)) in Codec::ALL.into_iter().zip(rows) {
         for ((column, cell), expect) in COLUMNS.iter().zip(&cells).zip(expected(codec)) {
             let at = format!("{name} / {column}: {cell:?}");
             match (expect, cell) {
                 (Expect::Held(Carry::Yes), Cell::Done) | (Expect::Free, _) => {}
-                (Expect::Held(Carry::Yes), _) => panic!("{at}: the crate carries it, the document does not say done"),
-                (Expect::Held(Carry::No(why)), Cell::Done) => panic!("{at}: the crate does not carry it ({why})"),
+                (Expect::Held(Carry::Yes), _) => {
+                    wrong.push(format!("{at}: the crate carries it, the document does not say done"))
+                }
+                (Expect::Held(Carry::No(why)), Cell::Done) => {
+                    wrong.push(format!("{at}: the crate does not carry it ({why})"))
+                }
                 (Expect::Held(Carry::No(_)), _) => {}
-                (Expect::Lane(lane), Cell::Lane(id)) => assert_eq!(*id, lane, "{at}"),
-                (Expect::Lane(_), Cell::Done) => panic!("{at}: no crate answers for this column yet"),
+                (Expect::Lane(lane), Cell::Lane(id)) => {
+                    if *id != lane {
+                        wrong.push(format!("{at}: this column belongs to lane {lane}"));
+                    }
+                }
+                (Expect::Lane(_), Cell::Done) => wrong.push(format!("{at}: no crate answers for this column yet")),
                 (Expect::Lane(_), _) => {}
             }
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "docs/CODECS.md disagrees with the crates in {} cells:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 #[test]

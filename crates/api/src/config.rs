@@ -20,6 +20,7 @@ mod expand_yaml;
 mod filters;
 mod hass;
 mod hls;
+mod hooks;
 pub mod key_paths;
 pub mod keys;
 mod layers;
@@ -72,6 +73,7 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
+pub use hooks::HOOKS_KEYS;
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
@@ -195,6 +197,8 @@ pub struct Config {
     pub talk: TalkSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
+    /// `hooks:` (oxrtc only, F23): the events sent to web addresses.
+    pub hooks: oxrtc_hooks::section::HooksConfig,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
@@ -633,6 +637,13 @@ pub struct FfmpegSection {
     /// open the machine's cameras and microphones and
     /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
     pub allow_devices: Option<bool>,
+    /// `ffmpeg.allow_screen` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// capture the screen; `None` is the default (off). File only.
+    pub allow_screen: Option<bool>,
+    /// `ffmpeg.allow_listen` (oxrtc only, F16 FFIN3): whether an `ffmpeg:`
+    /// input may open a listening socket (a UDP or multicast receiver, a
+    /// TCP, SRT or RTMP server); `None` is the default (off). File only.
+    pub allow_listen: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -696,6 +707,8 @@ impl fmt::Debug for FfmpegSection {
             .field("h265_to_h264", &self.h265_to_h264)
             .field("allow_files", &self.allow_files)
             .field("allow_devices", &self.allow_devices)
+            .field("allow_screen", &self.allow_screen)
+            .field("allow_listen", &self.allow_listen)
             .field("templates", &templates)
             .finish()
     }
@@ -720,6 +733,7 @@ impl fmt::Debug for Config {
             .field("record", &self.record)
             .field("talk", &self.talk)
             .field("always_available", &self.always_available)
+            .field("hooks", &self.hooks)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
             .field("playback", &self.playback)

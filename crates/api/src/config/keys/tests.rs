@@ -29,6 +29,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "talk",
         "always_available",
         "hass",
+        "hooks",
         "sources",
         "vendors",
         "log",

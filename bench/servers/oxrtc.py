@@ -133,6 +133,14 @@ class Oxrtc(Go2rtc):
                                   max_connections_per_ip=int(self.options["rtsp_connections"]))
         if self.rtmp:
             config["rtmp"].update(max_connections=BENCH_MAX_RTMP, max_connections_per_ip=BENCH_MAX_RTMP)
+        if self.options.get("onvif_iface"):
+            # OV03: discovery is pinned to the fixture's interface (the Hyper-V one: nothing is probed on the owner's
+            # LAN), and the responder, when asked, is on it too with its own device listener (OVC1, OVD2).
+            iface = self.options["onvif_iface"]
+            config["wsd"] = {"interfaces": [iface]}
+            if self.options.get("onvif_responder"):
+                config["onvif"] = {"listen": f"{iface}:{self.options['onvif_responder']}",
+                                   "discovery": {"enabled": True, "interfaces": [iface], "hello": False}}
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
@@ -156,13 +164,17 @@ class Oxrtc(Go2rtc):
             rec = self.record
             config["record"] = {
                 "enabled": True,
-                "streams": "*",
+                "streams": ([self.stream(c.index) for c in self.cameras] if self.layout == "plain" else "*"),
                 "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
                 "format": rec["format"],
                 "part_ms": rec["part_ms"],
                 "segment_seconds": rec["segment_s"],
                 "delete_after_seconds": rec["delete_after_s"],
             }
+        elif self.playback:
+            # playback of a tree built ahead of the run (REC2): where to read it, and nothing recorded
+            config["record"] = {"enabled": False,
+                                "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())}
         if self.always and os.environ.get(ALWAYS_ENV) != "0":
             config["always_available"] = self.always_section()
         if self.record or self.playback:
