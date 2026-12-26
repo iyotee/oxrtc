@@ -45,6 +45,7 @@ import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
 import netem_lab  # noqa: E402
+import fault_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import pull_run  # noqa: E402
 import real  # noqa: E402
@@ -352,6 +353,13 @@ class Run:
             return ingest_run.publisher(self._feeds[cam], self._server, cam_server, self.dir / "cams")
         return Publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
 
+    def _calibration_s(self) -> float:
+        """How long the emitter's clock is read: 8 s, and twice what a group of pictures lasts beyond 1.5 s (a reader
+        joins a camera at its next keyframe: with a GOP of 69 pictures at 14.3 a second, 4.8 s, WR01's camera 2 read
+        nothing in 8 s)."""
+        gop_s = self.profile.gop * self.profile.frame_ms / 1000
+        return 8.0 + 2 * max(0.0, gop_s - 1.5)
+
     def _calibrate(self, cam_server: CameraServer) -> dict:
         out: dict = {}
         threads = []
@@ -361,7 +369,7 @@ class Run:
             main, sub = stream_names(cam)
 
             def job(cam=cam, sub=sub):
-                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", 8.0)
+                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", self._calibration_s())
 
             t = threading.Thread(target=job, daemon=True)
             t.start()
@@ -412,18 +420,23 @@ class Run:
                 return
             down = time.time() * 1000
             down_mono = time.monotonic()
+            upstream = fault_keys.target(fault) == "upstream"
             with self._lock:
                 for cam in cams:
                     self.publishers[cam].stop()
+                if upstream:  # the pull's connection is lost, not only its media (fault_keys.py)
+                    cam_server.stop()
             if self._halt.wait(fault["down_s"]):
                 return
             with self._lock:
                 if self._halt.is_set():
                     return
+                if upstream:
+                    cam_server.start()  # the same ports: a contender's source lines name them
                 for cam in cams:
                     self.publishers[cam] = self._publisher(cam, cam_server, media_path).start()
             self.events.append({"cameras": cams, "down_wall_ms": down, "up_wall_ms": time.time() * 1000,
-                                "down_s": fault["down_s"],
+                                "down_s": fault["down_s"], "target": fault_keys.target(fault),
                                 # the same instants on the readers' clock (always_metrics.reader)
                                 "down_mono_s": down_mono, "up_mono_s": time.monotonic()})
 

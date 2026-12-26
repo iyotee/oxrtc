@@ -142,7 +142,11 @@ unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
 and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
 `rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
 `api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
-keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
+keys), `config.rs` (the `auth:` section read from YAML, MediaMTX's spellings
+included) and `assemble.rs` (users built, the start-up refusals, the legacy keys
+read from the file's root). `oxrtc auth check` (`apps/oxrtc/src/cli_auth_check.rs`)
+runs one request through the engine built from a file. Fuzz targets: `auth_cidr`,
+`auth_pattern`, `auth_config`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
@@ -253,7 +257,8 @@ sequence headers and temporal units, `av1C` and the RFC 6381 strings. `fuzzing_w
 **The codec seams (F30 CDC2, D154).** Every place that decides per codec is a table or a registry, one file per
 codec family, so that the codec streams add files and a registration line and never an arm of a shared match: the RTSP
 client's `codec_table.rs` (rtpmap name and static payload type to codec), `crates/depacketize/src/own.rs` (the `FrameRtp`
-trait and an empty `REGISTRY`, asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
+trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193), with `own/run.rs` for the rule they share, a gap
+in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
 `opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),

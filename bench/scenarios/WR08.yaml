@@ -1,0 +1,21 @@
+id: WR08
+title: Soak - 8 pulled cameras, 8 viewers, the upstream restarted every 10 minutes, 24 h
+measures: [rss_growth, handles, threads, delivery, recovery]
+status: ready
+notes: >
+  S01's method (bench/soak.py reads the run) with the cameras pulled over WebRTC and the upstream (the camera server
+  with its cameras) stopped for 3 s and started again every 10 minutes, 143 times: a leak that only a reconnecting
+  pull has (a session, a socket, a task per attempt) shows as growth, which a pull that never reconnects hides.
+  Frame codes are not decoded (decode_first: 0), as S01: the probe keeps at most 200,000 frames per viewer, about
+  2.2 h at 25 fps. The viewers reconnect as openIVR's live view does. Run once in the full session, never in a quick
+  pass (--duration cuts it: a fault that ends past the window is recorded as skipped).
+duration_s: 86400
+camera_source: whep
+upstream: go2rtc
+cameras:
+  count: 8
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 0, reconnect: true}
+faults:
+  - {at_s: 600, cameras: all, down_s: 3, target: upstream, every_s: 600, times: 143}

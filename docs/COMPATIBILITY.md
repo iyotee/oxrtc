@@ -1892,6 +1892,23 @@ Against 0.2-3.1 s on a clip with a key frame every 2 s: a viewer that joins a ca
 - MSE and `stream.mp4`: go2rtc offers none of the three; oxrtc's `MediaSource.isTypeSupported` list gains `vp09.PP.LL.DD`
   and `av01.P.LLT.DD` and the page asks the browser.
 
+### RTSP in: what oxrtc's client does with the three (F30 WEB3, D193)
+
+The references as cameras (measured in WEB1, above): go2rtc relays the camera's packets untouched; MediaMTX re-packetises them (no packet identical, the
+same pictures). Both serve a reader the three codecs. oxrtc's client reads the packets either sends and turns them into frames:
+
+| | oxrtc 0.3.0 reading go2rtc or MediaMTX |
+|---|---|
+| the track | `vp8`, `vp9`, `av1` rows of `codec_table.rs`; the parameters (size, profile, depth, sequence header) from the first key frame |
+| a stream joined mid-GOP | nothing is handed on before a key frame (`own/run.rs`): no consumer is given a picture it cannot decode |
+| a lost packet inside a picture | the picture and every one up to the next key frame are dropped |
+| a resolution switch | the key frame says `new_parameters`: the track list is published again with the new size |
+| the AV1 unit | no delimiter, every OBU sized, the sequence header first on every key frame (D193) |
+
+Measured with FFmpeg 8.0.1's libvpx, libvpx-vp9 and libaom-av1 publishing over RTSP into each server (`crates/rtsp-client/tests/web_video.rs`): the
+client hands on the encoder's own frames, byte for byte, and FFmpeg decodes them (go2rtc: 3 of 3, MediaMTX: 3 of 3). The packets of the three
+sources (42 captures) and FFmpeg's muxer's packets for 31 clips all depacketize with no error.
+
 ## MPEG codecs and data tracks on the references (F30 MPG1, D119)
 
 What go2rtc 1.9.15 and MediaMTX 1.21.3 do with MPEG-4 Visual, MPEG-1/2 video, MPEG audio (MP2, MP3), AC-3, E-AC-3,

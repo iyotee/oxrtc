@@ -47,6 +47,9 @@ class CameraServer:
     #: The address of the WebRTC listener (its candidates): the loopback one, or the PC's LAN address for a
     #: pulled scenario (pull_keys.py says why). The API and the RTSP port stay on 127.0.0.1 either way.
     host: str = "127.0.0.1"
+    #: The WebRTC listener takes TCP only (go2rtc's `<host>:<port>/tcp`): a contender must connect over ICE-TCP (WR07)
+    tcp_only: bool = False
+    webrtc_tcp_port: int = field(default_factory=free_port)
 
     #: What a contender names the camera server as.
     kind = "go2rtc"
@@ -54,6 +57,10 @@ class CameraServer:
     def __post_init__(self) -> None:
         if self.host != "127.0.0.1":
             self.webrtc_port = free_udp_port(self.host)  # the loopback probe of the default says nothing of it
+
+    def webrtc_listen(self) -> str:
+        """go2rtc's `webrtc.listen`: one UDP port, or (`tcp_only`) one TCP port and no UDP one."""
+        return f"{self.host}:{self.webrtc_tcp_port}/tcp" if self.tcp_only else f"{self.host}:{self.webrtc_port}"
 
     @property
     def signalling_port(self) -> int:
@@ -70,7 +77,7 @@ class CameraServer:
             "rtsp": {"listen": f"127.0.0.1:{self.rtsp_port}"},
             # A pulled scenario's camera server is read over WebRTC: no STUN (go2rtc's default list is two public
             # servers, and its answer waits for the reflexive candidate: 5 s measured on every offer, 2026-11-14)
-            "webrtc": {"listen": f"{self.host}:{self.webrtc_port}", **({} if self.host == "127.0.0.1" else {"ice_servers": []})},
+            "webrtc": {"listen": self.webrtc_listen(), **({} if self.host == "127.0.0.1" else {"ice_servers": []})},
             "srtp": {"listen": ""},
             "log": {"level": "warn"},
             "streams": streams,
