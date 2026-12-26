@@ -13,6 +13,8 @@ oxrtc-core.workspace = true
 oxrtc-net.workspace = true
 # WHEP as a client (F29 WH2): the bounded HTTP client with its PATCH, DELETE, pin and redirect policy.
 oxrtc-rest.workspace = true
+# The picture size of a publisher's SPS (`PublisherStats::width`): the one reader of it, not a second one.
+oxrtc-mp4.workspace = true
 url = "2.5"
 base64 = "0.22"
 percent-encoding = "2"

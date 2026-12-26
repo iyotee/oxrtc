@@ -15,6 +15,7 @@ testing = []
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-mp4.workspace = true
+oxrtc-recstore.workspace = true
 bytes.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 fastrand.workspace = true
@@ -33,6 +34,7 @@ regex = { version = "1.12", default-features = false, features = [
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile = "3"
 # The independent reader of fragments the tests check the parts with.
 oxrtc-mp4 = { workspace = true, features = ["fuzzing"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "test-util"] }

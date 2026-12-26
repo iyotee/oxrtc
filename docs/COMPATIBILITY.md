@@ -397,7 +397,15 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 (`304` on `If-None-Match`). `GET` and `HEAD` only (`405` otherwise).
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
-`webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+`hls.html` and `webrtc-sync.html` test pages. Its `webrtc.html` is served under the same name
+and query (F11 WHIPW2, D201), as this project's own page: see below.
+
+`/webrtc.html` (M6 F11 WHIPW2, D201) is go2rtc's "WebRTC Magic" page under its name and query: `?src=<stream>&media=video+audio` watches,
+`?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen,
+over `/api/ws` and its three messages; `links.html` has go2rtc's four radio buttons and makes the same `webrtc.html` link for each (compared by
+script, equal for all four); no STUN server is named; `video+audio+microphone` (two way audio) leaves the microphone out until F12 and says so;
+the page closes its connection when it is closed, where go2rtc's own leaves its producer listed for about 5.5 s. Measured in Edge 158 with both
+pages against both servers (`crates/api/tests/browser/webrtc_page.mjs`; the share link of WebTorrent stays absent).
 
 `/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
 oxrtc's own page, from the WHIP specification and not from the references'
@@ -428,6 +436,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   (`413` and the connection closes beyond), however slowly it arrives, and
   must arrive within 10 s of its first byte (`408` and the connection closes
   beyond; go2rtc has no such deadline). A connection silent for 60 s closes.
+- A stream is asked for by the path of the URI, percent-decoded once, with the slashes at its edges dropped (D205): `rtsp://host/live/cam1`, `a/b` (go2rtc's names), `a%20b` and `x%3Ay` for `a b` and `x:y`, `caf%C3%A9`, a 256-byte name. A path that does not decode (`%zz`, a lone `%`, bytes that are not UTF-8) is answered `400` where go2rtc 1.9.15 closes the connection without a word (measured). A name no stream has is `404`. The control a `SETUP` URL appends to a name (`/trackID=N`, `/streamid=N`) is dropped only when the whole path is no stream: a stream called `cam/trackID=0` is read as that, and `rtsp://host/live/cam1/trackID=0` is `live/cam1`. Proven by FFmpeg's ffprobe in `apps/oxrtc/tests/paths_rtsp.rs`.
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is served when `rtsp.udp_listen` is set (D161, below).
@@ -1792,6 +1801,28 @@ the documentation does not say, measured:
 | `inboundBytes` and the others reset when a source restarts | cumulative since the stream was made (the hub's counters) | |
 | `GET /v3/paths/get/<name>` | `GET /api/paths?name=<name>`; `/v3/...` itself is PA4's | |
 
+## Path configuration: `/api/paths/config` against MediaMTX's `/v3/config/paths` (N-PATHS-REGEX PA2, D191)
+
+Measured on MediaMTX 1.21.3 (`GET /v3/config/paths/get/<name>` and `/v3/config/pathdefaults/get` recorded into
+`crates/api/tests/data/paths_api/config_*.json`; `crates/api/tests/paths_config.rs` replays the sequence of calls).
+
+| MediaMTX | oxrtc | |
+|---|---|---|
+| `GET .../paths/list`, `get/<name>`: every key with its value in force, `name` first | the same keys and JSON types, held to the goldens; the keys of oxrtc's own (`sources`, `allowCaptureInHost`, `captureHosts`, `maxDynamic`) come with them | the legacy per-path credentials (`readUser` ...) are in neither |
+| a duration is `10s`, `1h0m0s`, `2d`, `1d12h0m0s`, `""` for zero; a size `50M`, `1.5G`, `0B` | the same, by the same rules (`bytefmt.ByteSize`, `time.Duration.String` with a day unit) | same |
+| `add`, `replace`, `patch`, `delete`, the defaults: status and words | the same (`path already exists`, `path not found`, `path configuration not found`, `json: unknown field "x"`, `json: cannot unmarshal ...`, `invalid path name '...'`) | same |
+| a value the file's rules refuse: the rule's words, sometimes quoting the value (`time: invalid duration "xx"`) | the rule's words from the file's parser, never quoting the value | differs, on purpose: a value can be a password |
+| a patch that fails stays in the running configuration; every later change fails with its error | a failed change changes nothing | **better** (measured: a `source` of `<redacted>` poisons MediaMTX until restart) |
+| passphrases, bearer tokens and credentials returned as they are | `<redacted>`; sent back as shown, kept | **better** |
+| any `Content-Type`, no switch, no bound beyond Go's | `application/json` (`415`), `api.allow_path_changes` (`403`), 64 KiB, 20 changes a minute per address (`429`), 1024 entries | stricter, on purpose |
+| every key of the path struct settable, hooks and `recordPath` included (a command runs as the server's user) | the hooks, `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and `forward` keep the file's value: `403` naming the key | **better**, on purpose (D191) |
+| a `source` is checked as the file's rules do, an unsupported scheme at start | each source is also handed to the hub's check (`exec:`, `file:`, a bad URL, a `$Gn` past the groups: `400`, source redacted) | same or better |
+| the sizes `K` to `E` | the same (`P` and `E` added to the file's parser) | same |
+| a size past 2^63 wraps | refused | D141 |
+| the change reaches the running paths | **not yet**: the table is kept in memory (PC4 applies it) | missing until PC4 |
+| the file is never written | not yet written either (PF5 writes it when `allow_config_write` holds) | same until PF5 |
+| `/v3/config/paths/...`, `/v3/config/pathdefaults/...` | PA4 mounts the same handlers under `/v3` | PA4 |
+
 ## Web video codecs: VP8, VP9 and AV1 on go2rtc 1.9.15 and MediaMTX 1.21.3 (F30 WEB1, D116)
 
 What each reference does with the three codecs, measured on the binaries on 2026-12-14 (Windows, FFmpeg 8.0.1 as the
@@ -2068,6 +2099,20 @@ tables above; `n/a` = the server has no such output:
 | AAC in LATM | relayed, SDP unreadable / relayed, decodes | no / no | no / n/a | no / plays | n/a / aac | none / fMP4, TS |
 | KLV (ST 336) | track dropped / kept (`SMPTE336M/90000`) | no / data channel `KLV` (source) | no / n/a | no / MPEG-TS variant only | n/a / skipped | none / TS |
 
+## MPEG codecs read over RTSP: what the senders put on the wire (F30 MPG3, D195)
+
+The six depacketizers of D195 read the MPG1 captures of FFmpeg 8.0.1's RTP muxer (the camera), MediaMTX 1.21.3 and go2rtc
+1.9.15 (`crates/depacketize/tests/mpeg_rtp.rs`). What each sender does, as the packets say:
+
+| Codec | FFmpeg as a camera | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc reads |
+|---|---|---|---|---|
+| MP4V-ES | dynamic type, `config=` and `profile-level-id=1`, a VOP ends at the marker | the same, `config=` first | the same, empty media type (`m= 0`) | all three: frames equal the packets cut at the markers; the layer ahead of every intra VOP |
+| MPV | static type 32, no rtpmap, 4-byte header, a sequence header in the first GOP | static type 32; **no sequence header in the first GOP** (18 pictures) | `rtpmap:96 32/0`: not read (retina refuses a clock rate of 0), see ROADMAP | camera and MediaMTX; the first pictures of MediaMTX's stream are left out until a sequence header comes |
+| MPA | static type 14, no rtpmap, fragmentation offset 0, dated to the tick | static type 14; frames aggregated, dated by its own increment (14976 over three on a VBR MP3), 22.05 and 24 kHz stamped in samples | `MPA/90000`; the same low-rate stamps, its own clock otherwise | all three: frames equal the payload bytes split by the parser |
+| AC-3 | no payloader | `AC3/48000/2`; type 1 with `NF` 2 carrying three frames cut at 1448 bytes (not RFC 4184's frame boundaries) | `AC3/48000/2`, the same cut | the bytes held, every whole frame out, 1536 ticks apart |
+| E-AC-3 | no payloader | not carried | not carried | RFC 4598 read on packets cut from FFmpeg's encoder output (no server sends it) |
+| MP4A-LATM | `cpresent=0;config=`, one element a packet | `config=; cpresent=0; object=2; profile-level-id=41` | the same | all three: access units equal the payloads without their length, the ASC from `config=` |
+
 ## Home Assistant as a source: what each release speaks, and what the references do with it (N-HASS HASRIG1, D126)
 
 Measured on 2026-12-14: Home Assistant 2026.11.3 running in the rig (`scripts/hass/`), and the wheels of 30 releases
@@ -2170,6 +2215,14 @@ of both sides (go2rtc's `codecs not matched` form). The HTTP routes that carry t
 yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
 `webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
 go2rtc and MediaMTX cap none of them.
+
+**What the answer says of the rate and what is listed (F11 WHIPE3, D202).** Each picture section of the answer
+carries `b=AS:<webrtc.publish_max_mbps * 1000>` (none when the key is `0`): a browser or a camera that honours the remote
+description's ceiling sends no more than the server takes; MediaMTX 1.21.3 writes `b=TIAS` only from its own page's
+`videoBitrate`, go2rtc 1.9.15 none. Transport-wide feedback is negotiated (`transport-cc` and its header extension) and
+`goog-remb` is not (this side sends no estimate). A keyframe whose SPS or PPS differ from the track's re-announces the
+track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
+MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
 
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 

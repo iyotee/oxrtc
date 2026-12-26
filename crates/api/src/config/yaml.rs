@@ -523,7 +523,8 @@ impl Walker {
                         .into_iter()
                         .map(|root| {
                             let root = PathBuf::from(root);
-                            if root.is_absolute() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
+                            // Rooted, not `is_absolute`: `/media` on Windows has no drive and is still a root.
+                            if root.has_root() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
                         })
                         .collect::<Result<_, _>>()?;
                 }
