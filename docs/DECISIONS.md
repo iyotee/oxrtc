@@ -11944,3 +11944,69 @@ operator can bound it.
    for F12A3 (the core's fake speaker proves the chain until then, in
    `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
    of the path (loss, drift, DTX, takeover messages) F12B4.
+
+## D210 - A listening MPEG-TS source locks to the first sender of whole transport-stream packets, queues under a byte bound and reads the datagrams as one stream (F14 RAWNET3, 2026-12-26)
+
+`udp://` and `udp+mpegts://` (`crates/rawnet`) listen: an encoder pushes
+MPEG-TS at a port. MediaMTX 1.21.3 (`internal/staticsources/mpegts`, read, not
+copied) binds the socket, filters by `?source=` and feeds every datagram it gets
+to one demuxer; the track list is fixed once the first frames of the program are
+seen. go2rtc 1.9.15 has no such source: its users write
+`ffmpeg:udp://127.0.0.1:P#video=copy#audio=copy`, which starts an FFmpeg
+that listens when the first viewer asks and publishes into go2rtc's own RTSP
+server (command measured with `log: exec: debug`: `ffmpeg -hide_banner -v error
+-i udp://127.0.0.1:P -c:v copy -c:a copy -f rtsp rtsp://127.0.0.1:R/<hash>`).
+
+What oxrtc does, and why it is the same or better:
+
+- **The same**: the address as `udp+mpegts://ip:port`, `?source=` and
+  `?interface=` (the two spellings of the scheme), one socket a source, the
+  first transport-stream bytes start the stream.
+- **Better, the sender is locked.** The first sender of whole transport-stream
+  packets (a datagram of 188, 192 or 204 bytes times n, each with its sync
+  byte) holds the source; another address and port is counted and ignored until
+  the first has been silent for 2 s, when the next valid sender takes over (an
+  encoder restarted from another source port is carried on). Measured on a
+  looped H.264+AAC stream with a second FFmpeg pushing the same material 2 s
+  out of step for 7 s, a viewer reading 10 s: oxrtc 249 frames, **0** decode
+  errors; MediaMTX 286 frames, **85** decode-error lines (the two streams are
+  interleaved in one demuxer). One pass, one machine, not A B B A.
+- **Better, the tracks are discovered and may change**: `#program=N` follows a
+  program, a stream that appears later is added (go2rtc and MediaMTX fix the
+  list at the start), and a raw bitstream may be pushed instead (`#format=h264`,
+  `hevc`, `adts`, `mjpeg`...) through the same pump.
+- **Better, bounded**: the datagrams wait for the reader in a queue of 4 MiB
+  and what does not fit is shed and counted (`rtp_dropped`); `#max_pps` (50000)
+  sheds a flood before it reaches the demuxer; the sockets are counted by
+  `sources.max_listeners`.
+- **Datagram boundaries mean nothing**: the datagrams are one byte stream read
+  by `TsSource` (D168) through the one raw-format pump; the same frames come
+  whether a stream is cut in 1, 7, 188, 1316, 1317 or 4000 bytes (unit test,
+  and the fuzz target `udp_source` with its proptest twin cut a real stream where the
+  input says).
+- First picture after the viewer asks, camera already pushing (looped
+  640x360 H.264+AAC, one keyframe a second, 5 viewers one after the other, one
+  pass): oxrtc 1250 to 2703 ms (mean 1762), MediaMTX 1828 to 2687 ms (mean
+  2228). go2rtc's `ffmpeg:udp://` produced **no picture in 5 of 5 viewers, even
+  with 45 s allowed**: its FFmpeg is started by the viewer, probes a stream it
+  joins mid-GOP and is stopped by go2rtc at about 7 s with only decoder
+  messages in its error (`non-existing PPS 0 referenced`); a plain `ffmpeg -i udp://`
+  on the same stream does decode, so the cause is go2rtc's start and not the
+  stream; not further analysed, and not claimed for other encoders.
+- One viewer reading for 10 s, tree CPU and RSS (one pass): oxrtc 0.3 % and
+  18 MB, MediaMTX 0.9 % and 41 MB (go2rtc not measured: no picture).
+
+**Not better, and said.** Through a relay that drops 1 % of the datagrams (22
+of 1818), a viewer reading 10 s received **91 frames from oxrtc with no decode
+error and 211 from MediaMTX with 7 decode-error lines**. `TsSource` (D168) drops
+what a lost packet broke and a picture track waits for its next keyframe, so at
+a keyframe a second and two losses a second most of the time is a frozen
+picture instead of MediaMTX's damaged one. That is a policy of TSDMX2, not of
+this source; the owner decides whether a UDP source should pass the damaged
+pictures on after a loss (an option) or keep waiting for the keyframe (the
+default today). Listed in the roadmap.
+
+Not measured: the browser read (WebRTC in headless Edge), the encoders other
+than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
+`sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
+(1000 ms, 100 to 30000).

@@ -75,10 +75,12 @@ depend on it, as the protocol crates do on `oxrtc-mpegts` and `oxrtc-audio`
 ("Raw byte streams" below).
 
 `crates/rawnet` (`oxrtc-rawnet`, F14, RAWNET2) is another: sources that
-**listen**. `rtp://` and `udp+rtp://` are the first (RAWNET3 to RAWNET5 add
-MPEG-TS over UDP, RTP carrying MPEG-TS, Unix and TCP sockets). It depends on the
-core, on `oxrtc-net` (the UDP socket and the listener registry of RAWNET1) and
-on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
+**listen**. `rtp://` and `udp+rtp://` are the first, `udp://` and `udp+mpegts://`
+(MPEG-TS over UDP, RAWNET3) the second (RAWNET4 and RAWNET5 add RTP carrying
+MPEG-TS, Unix and TCP sockets). It depends on the core, on `oxrtc-net` (the UDP
+socket and the listener registry of RAWNET1), on `oxrtc-depacketize` (the one RTP
+path), on `oxrtc-rawfmt` (the pump and the raw-format readers) and on `oxrtc-mpegts`
+(the transport-stream source), never on another protocol crate.
 `sdp.rs` is a bounded SDP reader (media, `rtpmap`, `fmtp`, `c=`, `source-filter`),
 `spec.rs` the plan of a source (the URL, `?source=` and `?interface=`, the
 `#sdp=` or the `#video=`/`#audio=` shorthands, `#audio_port=`, the options),
@@ -87,10 +89,18 @@ on `oxrtc-depacketize` (the one RTP path), never on another protocol crate.
 demultiplexing, the sender lock, the reorder window, counts, the
 packets-a-second ceiling, the jitter; no clock and no socket in it), and
 `source.rs` the run: bind through `ListenerRegistry`, read datagrams, hand them
-to the receiver, depacketize what comes out in order and publish. The
-`RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
-buffer of `sources:`. The fuzz targets are `rtp_sdp` and `rtp_receiver` (`fuzzing.rs`,
-`fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
+to the receiver, depacketize what comes out in order and publish. The MPEG-TS source (RAWNET3) is `udp_spec.rs` (the plan: address,
+`?source=`/`#source=`, `#program=`, `#probe=`, `#format=`, the bounds), `sender.rs`
+(the lock on the first sender that sends whole transport-stream packets, released after
+2 s of silence, and the packets-a-second ceiling; no clock and no socket in it),
+`queue.rs` (the datagrams between the socket and the pump, bounded in bytes, read back as
+one byte stream several datagrams a read), `ts_reader.rs` (`TsSource` under the `RawReader`
+contract the pump reads, with the demuxer's numbers shared for `GET /api/streams`) and
+`udp_source.rs` (the run: bind, lock, queue, and `Pump::run` with the format forced to
+MPEG-TS, so that the frames reach the sink through the one path every raw source takes).
+The `RawnetFactory` is registered in `apps/oxrtc/src/app.rs` with the registry and
+buffer of `sources:`. The fuzz targets are `rtp_sdp`, `rtp_receiver` and `udp_source`
+(`fuzzing.rs`, `fuzzing_udp.rs`, `fuzzing_tests.rs`). The interarrival jitter moved from `crates/rtsp-client` to
 `crates/depacketize/src/jitter.rs` so that both read it from one place.
 
 `crates/auth` (`oxrtc-auth`, F20, from A2) is a seventh: the authentication

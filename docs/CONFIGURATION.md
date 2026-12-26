@@ -1069,7 +1069,8 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
-`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp));
+`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp)),
+and so do `udp://` and `udp+mpegts://` ([SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts));
 the other sockets of the family follow. The two keys are read, bounded and
 refused out of range, and the listening sources take their buffer and their
 slot from them.
