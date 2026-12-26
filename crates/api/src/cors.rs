@@ -74,13 +74,27 @@ fn varies(response: &mut Response) {
     response.headers_mut().append(header::VARY, HeaderValue::from_static("Origin"));
 }
 
-/// The layer: nothing unless `api.origin` is `*` or a list.
+/// The layer: nothing unless `api.origin` is `*` or a list. The metrics
+/// page, when it is on this listener, has its own list (`metrics.origin`,
+/// F21O3), and the API's does not apply to it.
 pub(crate) async fn headers(State(state): State<ApiState>, request: Request, next: Next) -> Response {
     if request.uri().path() == UNSHARED {
         return next.run(request).await;
     }
     let settings = state.settings();
-    let (allowed, vary) = match &settings.ws_origin {
+    let own = state.metrics.as_ref().filter(|m| !m.dedicated && m.path() == request.uri().path());
+    let policy = own.map_or(&settings.ws_origin, |m| &m.origin);
+    apply(policy, request, next).await
+}
+
+/// The layer of a listener that serves one thing with its own list of
+/// origins (the metrics listener).
+pub(crate) async fn layer(State(policy): State<OriginPolicy>, request: Request, next: Next) -> Response {
+    apply(&policy, request, next).await
+}
+
+async fn apply(policy: &OriginPolicy, request: Request, next: Next) -> Response {
+    let (allowed, vary) = match policy {
         OriginPolicy::Any => (Some(HeaderValue::from_static("*")), false),
         listing @ OriginPolicy::Listed(_) => (listing.listed(request.headers()).cloned(), true),
         OriginPolicy::SameHost | OriginPolicy::SameHostAndPort => return next.run(request).await,

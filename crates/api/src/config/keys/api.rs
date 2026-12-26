@@ -283,15 +283,6 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too"##,
     },
     Key {
-        path: "api.allow_talk",
-        kind: Kind::Bool,
-        default: Some(r##"true"##),
-        secret: false,
-        reload: Reload::Live,
-        with: &[],
-        summary: r##"`POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them `403`; the listing `GET /api/talk` always answers"##,
-    },
-    Key {
         path: "api.allow_hooks_test",
         kind: Kind::Bool,
         default: Some(r##"false"##),
@@ -308,6 +299,15 @@ pub(super) const KEYS: &[Key] = &[
         reload: Reload::Live,
         with: &[],
         summary: r##"the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`)"##,
+    },
+    Key {
+        path: "api.allow_talk",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Live,
+        with: &[],
+        summary: r##"a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`), and `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them, naming this key"##,
     },
     Key {
         path: "api.reported_version",

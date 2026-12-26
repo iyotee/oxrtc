@@ -25,8 +25,11 @@ pub mod key_paths;
 pub mod keys;
 mod layers;
 mod log_section;
+mod metrics;
+mod onvif;
 mod origins;
 mod output_memory;
+mod own_auth;
 mod paths;
 mod paths_keys;
 mod paths_rules;
@@ -79,6 +82,8 @@ pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
 };
+pub use metrics::{DEFAULT_CACHE_MS, DEFAULT_MAX_SERIES, MAX_CACHE_MS, MAX_SERIES, METRICS_KEYS, MetricsSection};
+pub use onvif::{MAX_ONVIF_SCOPES, MAX_ONVIF_TEXT, ONVIF_KEYS, OnvifSection};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
@@ -106,7 +111,10 @@ pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
-pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
+pub use talk::{
+    DEFAULT_TALK_PER_IP, MAX_TALK_LINES, MAX_TALK_PER_IP, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS,
+    TALK_KEYS, TalkSection,
+};
 pub use timeouts::{
     ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
     MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MAX_UDP_BUFFER_KIB, MAX_UDP_MAX_PAYLOAD,
@@ -195,6 +203,8 @@ pub struct Config {
     pub record: oxrtc_record::RecordSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `onvif:` (oxrtc only, F18, D199).
+    pub onvif: OnvifSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
     /// `hooks:` (oxrtc only, F23): the events sent to web addresses.
@@ -212,6 +222,8 @@ pub struct Config {
     pub log: LogSection,
     /// `profiling:` (oxrtc only, D152): the `/debug/pprof` routes.
     pub profiling: ProfilingSection,
+    /// `metrics:` (oxrtc only, D166): the Prometheus page.
+    pub metrics: MetricsSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
     /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).
@@ -732,6 +744,7 @@ impl fmt::Debug for Config {
             .field("hls", &self.hls)
             .field("record", &self.record)
             .field("talk", &self.talk)
+            .field("onvif", &self.onvif)
             .field("always_available", &self.always_available)
             .field("hooks", &self.hooks)
             .field("hass", &self.hass)

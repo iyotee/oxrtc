@@ -1,5 +1,5 @@
 id: REC4
-title: Retention - 3 s segments deleted 12 s after they close, for five minutes
+title: Retention - 10 s segments deleted 30 s after they close, for five minutes
 measures: [record]
 status: ready
 notes: >
@@ -11,5 +11,5 @@ duration_s: 300
 cameras:
   count: 1
   profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2M, audio: aac}
-record: {format: fmp4, segment_s: 3, part_ms: 500, delete_after_s: 12}
+record: {format: fmp4, segment_s: 10, part_ms: 500, delete_after_s: 30}
 playback: if-served

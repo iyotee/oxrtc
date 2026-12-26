@@ -2,6 +2,7 @@
 //! lines, within a byte budget.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The budget go2rtc keeps (16 chunks of 64 KiB).
@@ -29,7 +30,13 @@ pub struct LogEvent<'a> {
 pub struct LogRing {
     lines: Mutex<(VecDeque<Box<str>>, usize)>,
     max_bytes: usize,
+    /// Events seen per level, in the order of [`LOG_LEVELS`]: a counter, so
+    /// neither the ring's budget nor `DELETE /api/log` takes anything from it.
+    counts: [AtomicU64; 5],
 }
+
+/// The level names an event carries, least severe first.
+pub const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 
 impl Default for LogRing {
     fn default() -> Self {
@@ -40,7 +47,19 @@ impl Default for LogRing {
 impl LogRing {
     /// A ring of at most `max_bytes`.
     pub fn new(max_bytes: usize) -> Self {
-        Self { lines: Mutex::new((VecDeque::new(), 0)), max_bytes }
+        Self { lines: Mutex::new((VecDeque::new(), 0)), max_bytes, counts: Default::default() }
+    }
+
+    /// Events handed to [`LogRing::push_event`] since the start, per level,
+    /// in the order of [`LOG_LEVELS`] (what `oxrtc_log_messages_total`
+    /// reads: it counts the events the log's levels let through, not the
+    /// ones they refused).
+    pub fn counts(&self) -> [u64; 5] {
+        let mut out = [0; 5];
+        for (slot, count) in out.iter_mut().zip(&self.counts) {
+            *slot = count.load(Ordering::Relaxed);
+        }
+        out
     }
 
     fn lock(&self) -> MutexGuard<'_, (VecDeque<Box<str>>, usize)> {
@@ -76,6 +95,11 @@ impl LogRing {
     /// (no line here ever carries a camera's credential: a field holding a
     /// URL is redacted again).
     pub fn push_event(&self, event: &LogEvent<'_>) {
+        if let Some(index) = LOG_LEVELS.iter().position(|l| *l == event.level)
+            && let Some(count) = self.counts.get(index)
+        {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
         let mut out = serde_json::Map::new();
         out.insert("level".into(), event.level.into());
         out.insert("time".into(), event.time_ms.into());
@@ -123,6 +147,24 @@ impl LogRing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_counted_by_level_and_a_clear_or_a_full_ring_takes_nothing_from_the_counts() {
+        let ring = LogRing::new(64);
+        let at = |level| LogEvent {
+            level,
+            time_ms: 1,
+            module: "m",
+            message: "a line that is longer than the budget",
+            fields: &[],
+        };
+        for level in ["info", "info", "warn", "error", "nonsense"] {
+            ring.push_event(&at(level));
+        }
+        ring.clear();
+        assert_eq!(ring.counts(), [0, 0, 2, 1, 1], "the ring dropped the lines, the counts stay");
+        assert_eq!(LOG_LEVELS, ["trace", "debug", "info", "warn", "error"]);
+    }
 
     #[test]
     fn an_event_is_go2rtcs_json_line_redacted() {

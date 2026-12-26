@@ -39,7 +39,7 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
     // command channel (restart and exit could not be done).
     assert_eq!(
         shown["allow"],
-        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false, "talk": false})
+        serde_json::json!({"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false, "talk": true})
     );
     assert_eq!(shown["log"], false);
 
@@ -54,7 +54,7 @@ async fn get_api_says_how_long_the_server_has_run_and_what_it_lets_a_client_chan
         reload: false,
         hooks_test: false,
         path_changes: false,
-        talk: true,
+        talk: false,
     };
     let api =
         Api::build(|s| s.with_permissions(everything).with_commands(commands).with_logs(Arc::new(LogRing::default())));

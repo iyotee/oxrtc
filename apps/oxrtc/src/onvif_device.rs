@@ -1,0 +1,140 @@
+//! oxrtc as an ONVIF device, wired (F18 OVC3, D199): the credential it guards
+//! itself with, the identity it gives, the optional listener of its own
+//! (`onvif.listen`), and the seam `oxrtc-api` mounts under `/onvif/`.
+//!
+//! `oxrtc-onvif-server` is the whole device and knows no socket; `oxrtc-api`
+//! knows no protocol crate; this module is the one place that knows both.
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+use oxrtc_api::config::Config;
+use oxrtc_api::{Auth, OnvifDevice, OnvifRequest, OnvifResponse};
+use oxrtc_core::CancellationToken;
+use oxrtc_onvif_server::{
+    AuthConfig, Credential, DeviceService, Identity, Limits, Request, Settings, SystemClock, derived_serial,
+};
+use tokio::net::TcpListener;
+use tokio_util::task::TaskTracker;
+
+use crate::app::{StartError, VERSION};
+use crate::listen;
+
+/// The device behind the API's seam.
+pub(crate) struct Device(DeviceService);
+
+impl OnvifDevice for Device {
+    fn handle(&self, request: OnvifRequest) -> OnvifResponse {
+        let OnvifRequest { method, target, headers, body, context } = request;
+        let answer = self.0.handle(&Request {
+            method,
+            target,
+            headers,
+            body: body.to_vec(),
+            peer: context.peer.map(|p| p.ip()),
+            local: context.local,
+            secure: context.secure,
+        });
+        let mut headers = answer.headers;
+        headers.push(("Content-Type".to_owned(), answer.content_type));
+        OnvifResponse { status: answer.status, headers, body: answer.body.into() }
+    }
+}
+
+/// The host's name, as the system gives it without an operating system call
+/// of our own: what a serial number is derived from.
+fn host_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|t| t.trim().to_owned()))
+        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|t| t.trim().to_owned()))
+        .unwrap_or_else(|| "oxrtc".to_owned())
+}
+
+/// The device `config` asks for, or `None` when it serves none.
+///
+/// The credential is `onvif.username` and `onvif.password`, else the API's
+/// Basic pair. With neither the device is open only when the API is
+/// (`api.allow_unauthenticated`); otherwise `onvif.enabled: true` stops the
+/// start and an unset key serves nothing, with a line that says why - never
+/// an open device behind an API that has a credential.
+pub(crate) fn build(
+    config: &Config,
+    auth: &Auth,
+    config_path: Option<&Path>,
+) -> Result<Option<Arc<Device>>, StartError> {
+    let section = &config.onvif;
+    if section.enabled == Some(false) {
+        return Ok(None);
+    }
+    let pair = |user: &Option<String>, password: &Option<String>| match (user, password) {
+        (Some(u), Some(p)) => Some(Credential { username: u.clone(), password: p.clone() }),
+        _ => None,
+    };
+    let credential =
+        pair(&section.username, &section.password).or_else(|| pair(&config.api.username, &config.api.password));
+    if credential.is_none() && *auth != Auth::Unauthenticated {
+        if section.enabled == Some(true) {
+            return Err(StartError::Config(
+                "onvif.enabled: true needs a credential: set onvif.username and onvif.password (or api.username and api.password), \
+                 or api.allow_unauthenticated"
+                    .to_owned(),
+            ));
+        }
+        tracing::warn!(
+            "onvif: not served, the device has no credential of its own: set onvif.username and onvif.password (or api.username and api.password)"
+        );
+        return Ok(None);
+    }
+    if credential.is_none() {
+        tracing::warn!("onvif: no credentials (api.allow_unauthenticated: true): every caller of /onvif/ is taken");
+    }
+    let seed = format!("{}\0{}", host_name(), config_path.map_or_else(String::new, |p| p.display().to_string()));
+    let defaults = Identity::default();
+    let name = section.name.clone().unwrap_or(defaults.name);
+    let identity = Identity {
+        manufacturer: section.manufacturer.clone().unwrap_or(defaults.manufacturer),
+        model: section.model.clone().unwrap_or(defaults.model),
+        firmware: VERSION.to_owned(),
+        serial: section.serial.clone().unwrap_or_else(|| derived_serial(&seed)),
+        hardware_id: defaults.hardware_id,
+        name,
+        location: section.location.clone(),
+    };
+    let settings = Settings {
+        identity,
+        auth: AuthConfig { credential, allow_password_text: section.allow_password_text, ..AuthConfig::default() },
+        limits: Limits::DEFAULT,
+        host: section.host.clone(),
+        scopes: section.scopes.clone(),
+    };
+    Ok(Some(Arc::new(Device(DeviceService::new(settings, Arc::new(SystemClock))))))
+}
+
+/// Binds `onvif.listen` when the device is served and the key is set.
+pub(crate) async fn bind(
+    config: &Config,
+    device: Option<&Arc<Device>>,
+) -> Result<Option<(TcpListener, SocketAddr)>, StartError> {
+    let (Some(_), Some(listen)) = (device, config.onvif.listen.as_deref()) else { return Ok(None) };
+    let addr = listen::parse("onvif.listen", listen).map_err(StartError::Config)?;
+    let listener =
+        TcpListener::bind(addr).await.map_err(|source| StartError::Bind { what: "onvif.listen", addr, source })?;
+    let bound = listener.local_addr().unwrap_or(addr);
+    Ok(Some((listener, bound)))
+}
+
+/// Serves the device alone on `listener`.
+pub(crate) fn serve(listener: TcpListener, device: Arc<Device>, cancel: CancellationToken, tasks: &TaskTracker) {
+    tasks.spawn(async move {
+        if let Err(error) = oxrtc_api::onvif::serve(listener, device, cancel).await {
+            tracing::error!("onvif: server stopped: {error}");
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "onvif_device_tests.rs"]
+mod tests;

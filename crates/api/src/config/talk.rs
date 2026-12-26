@@ -29,6 +29,12 @@ pub const MAX_MEDIA_DIRS: usize = 64;
 /// The longest `talk.open_timeout_seconds`: a minute.
 pub const MAX_TALK_OPEN_SECONDS: usize = 60;
 
+/// The most `talk.max_per_ip` allows.
+pub const MAX_TALK_PER_IP: usize = 16;
+/// Lines one address's pages may hold open at once with their microphones
+/// when `talk.max_per_ip` says nothing (F12B2).
+pub const DEFAULT_TALK_PER_IP: usize = 2;
+
 /// `talk:`; `None` is the core's default.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TalkSection {
@@ -68,9 +74,17 @@ pub struct TalkSection {
     /// `talk.go2rtc_input_policy`: read any local path as go2rtc does
     /// (default `false`, unsafe: every credential holder reads the host's files).
     pub go2rtc_input_policy: Option<bool>,
+    /// `talk.max_per_ip`: lines one address's pages hold open at once with
+    /// their microphones (an IPv6 address counts for its `/64`).
+    pub max_per_ip: Option<usize>,
 }
 
 impl TalkSection {
+    /// `talk.max_per_ip` over its default ([`DEFAULT_TALK_PER_IP`]).
+    pub fn per_ip(&self) -> usize {
+        self.max_per_ip.unwrap_or(DEFAULT_TALK_PER_IP)
+    }
+
     /// The bounds the hub runs with: each key over its default.
     pub fn limits(&self) -> TalkLimits {
         let defaults = TalkLimits::default();
@@ -94,7 +108,7 @@ impl TalkSection {
 }
 
 /// Every key of `talk:`, in the order the documents list them.
-pub const TALK_KEYS: [&str; 14] = [
+pub const TALK_KEYS: [&str; 15] = [
     "max_lines",
     "queue_kib",
     "queue_ms",
@@ -109,6 +123,7 @@ pub const TALK_KEYS: [&str; 14] = [
     "allow_urls",
     "allow_private_urls",
     "go2rtc_input_policy",
+    "max_per_ip",
 ];
 
 /// `talk.max_lines`: 0 to [`MAX_TALK_LINES`], or `None` for an empty value.
@@ -180,6 +195,7 @@ pub(super) fn key(talk: &mut TalkSection, key: &str, value: &Value, path: &str) 
         "allow_urls" => talk.allow_urls = flag(value, path)?,
         "allow_private_urls" => talk.allow_private_urls = flag(value, path)?,
         "go2rtc_input_policy" => talk.go2rtc_input_policy = flag(value, path)?,
+        "max_per_ip" => talk.max_per_ip = bounded(value, path, MAX_TALK_PER_IP)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -203,7 +219,7 @@ mod tests {
     fn each_key_reaches_its_bound_alone() {
         let section = parsed(
             "talk:\n  max_lines: 3\n  queue_kib: 16\n  queue_ms: 250\n  max_live_seconds: 60\n  max_play_seconds: 120\n  \
-             idle_seconds: 5\n  open_timeout_seconds: 4\n  probe_cache_seconds: 30\n  negative_cache_seconds: 90\n  takeover: refuse\n",
+             idle_seconds: 5\n  open_timeout_seconds: 4\n  probe_cache_seconds: 30\n  negative_cache_seconds: 90\n  takeover: refuse\n  max_per_ip: 3\n",
         )
         .unwrap();
         let limits = section.limits();
@@ -217,6 +233,8 @@ mod tests {
         assert_eq!(limits.probe_cache, Duration::from_secs(30));
         assert_eq!(limits.negative_cache, Duration::from_secs(90));
         assert_eq!(limits.takeover, TalkTakeover::Refuse);
+        assert_eq!(section.per_ip(), 3);
+        assert_eq!(TalkSection::default().per_ip(), DEFAULT_TALK_PER_IP);
     }
 
     #[test]
@@ -224,6 +242,7 @@ mod tests {
         assert_eq!(parsed("talk:\n  max_lines: 0\n").unwrap().limits().max_total, 0);
         assert!(parsed("talk:\n  queue_kib: 0\n").is_err());
         assert!(parsed("talk:\n  idle_seconds: 0\n").is_err());
+        assert!(parsed("talk:\n  max_per_ip: 0\n").is_err());
     }
 
     #[test]
@@ -236,6 +255,8 @@ mod tests {
             "talk:\n  queue_ms: 10001\n",
             "talk:\n  max_live_seconds: 86401\n",
             "talk:\n  open_timeout_seconds: 61\n",
+            "talk:\n  max_per_ip: 17\n",
+            "talk:\n  max_per_ip: two\n",
             "talk:\n  takeover: both\n",
             "talk:\n  takeover: 3\n",
             "talk:\n  takeover: [replace]\n",

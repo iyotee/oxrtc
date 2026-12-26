@@ -20,6 +20,7 @@ until the configuration file says so.
 | HTTPS (`api.tls_listen`), RTSPS (`rtsp.tls_listen`), a Unix socket (`api.unix_listen`) | **off** until the file names them | as the plain listeners | the same credentials, bounds and deadlines as the plain ones; a TLS handshake is cut after 10 s; the Unix socket is the file system's (its directory's permissions), and its connections are bounded in all |
 | WebRTC media (`webrtc.listen`) | `:8555` UDP and TCP, every interface | anyone on the network | only sessions made through the authenticated API use it; media is encrypted (DTLS-SRTP); a TCP connection no session claims within 10 s is closed |
 | HLS and DASH session routes (`/api/hls/...`) | on the API's address | whoever holds a session's id | the id: 128 random bits handed out only by an authenticated request, gone with the session (5 s without a request), never logged |
+| Prometheus page (`metrics.enabled`, `GET /metrics`, or `metrics.listen`) | **off** until the file turns it on | whoever the listener reaches | a scrape credential of its own (`metrics.token`, or `metrics.username` and `metrics.password`) that reads this page and nothing else, or an explicit `metrics.allow_unauthenticated: true` (logged at every start); MediaMTX's default lets loopback read its page with no credential, oxrtc's does not (D166) |
 
 go2rtc 1.9.15, by comparison, listens on `:1984` and `:8554` on every
 interface, asks no credential of a caller on loopback (measured: a wrong

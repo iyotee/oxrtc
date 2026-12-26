@@ -108,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 21, "{sections:?}");
+    assert_eq!(sections.len(), 23, "{sections:?}");
 }
 
 #[test]
@@ -134,6 +134,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let onvif = oxrtc_api::config::OnvifSection::default();
     let playback_limits = PlaybackSection::default().limits();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
@@ -290,6 +291,19 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.allow_urls", s(&true)),
         ("talk.allow_private_urls", s(&true)),
         ("talk.go2rtc_input_policy", s(&false)),
+        ("talk.max_per_ip", s(&oxrtc_api::config::DEFAULT_TALK_PER_IP)),
+        ("onvif.enabled", s(&true)),
+        ("onvif.listen", None),
+        ("onvif.username", None),
+        ("onvif.password", None),
+        ("onvif.allow_password_text", s(&onvif.allow_password_text)),
+        ("onvif.manufacturer", s(&oxrtc_onvif_server::Identity::default().manufacturer)),
+        ("onvif.model", s(&oxrtc_onvif_server::Identity::default().model)),
+        ("onvif.serial", None),
+        ("onvif.name", s(&oxrtc_onvif_server::Identity::default().name)),
+        ("onvif.location", None),
+        ("onvif.host", None),
+        ("onvif.scopes", None),
         ("always_available.streams", None),
         ("always_available.max_active", s(&gap.max_active)),
         ("always_available.after_ms", Some(millis(gap.after))),

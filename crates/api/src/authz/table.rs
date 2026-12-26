@@ -142,6 +142,7 @@ const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const PUT: &[&str] = &["PUT"];
 const GET_POST: &[&str] = &["GET", "POST"];
+const ANY_HTTP: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const GET_DELETE: &[&str] = &["GET", "DELETE"];
 const GET_POST_DELETE: &[&str] = &["GET", "POST", "DELETE"];
 const PATCH_DELETE: &[&str] = &["PATCH", "DELETE"];
@@ -296,6 +297,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/v3/paths/static-sources/get/{*name}", Need::Checks(API), ""),
     row(GET, "/v3/paths/static-sources/get/", Need::Checks(API), ""),
     row(GET, "/api/v1/profile", Need::Checks(PPROF), "present when `profiling:` is on"),
+    row(GET, "/metrics", Need::Own, "the metrics page's own credential, which reads nothing else (D166)"),
     row(GET, "/debug/pprof", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/profile", Need::Own, "the profiler's own credential (D152)"),
@@ -308,6 +310,9 @@ pub const ROWS: &[Row] = &[
     row(GET, "/debug/pprof/block", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/mutex", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/trace", Need::Own, "the profiler's own credential (D152)"),
+    row(ANY_HTTP, "/onvif", Need::Own, "the ONVIF device's own credential: WS-Security, HTTP Digest or Basic (D199)"),
+    row(ANY_HTTP, "/onvif/", Need::Own, "the ONVIF device's own credential (D199)"),
+    row(ANY_HTTP, "/onvif/{*name}", Need::Own, "the ONVIF device's own credential (D199)"),
     row(GET_POST, "/api/login", Need::Public, "checks the credential itself (D58)"),
     row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
     // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).

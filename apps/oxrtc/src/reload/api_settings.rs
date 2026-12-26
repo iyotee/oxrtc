@@ -5,7 +5,7 @@
 //! | key | what reads the new value |
 //! |---|---|
 //! | `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated` | the next request's authentication; a changed credential ends every web login session |
-//! | `api.allow_*` (the nine permissions) | the next request that changes the server |
+//! | `api.allow_*` (the ten permissions) | the next request that changes the server |
 //! | `api.origin` | the next request's cross-site rule and CORS answer, the next `/api/ws` handshake |
 //! | `api.frame_ancestors` | the next page served |
 //! | `api.web_ui` | the next request for a page |

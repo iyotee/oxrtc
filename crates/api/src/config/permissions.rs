@@ -46,11 +46,13 @@ pub struct Permissions {
     /// oxrtc's own). Off because a path entry can name a source and a hook.
     /// `api.allow_config_write` decides whether the change is kept in the file.
     pub path_changes: bool,
-    /// `api.allow_talk` (default `true`, F12C2): the routes that make a
-    /// camera's speaker play a sound - `POST /api/ffmpeg`, `POST
-    /// /api/streams?dst=<stream>&src=` and `DELETE /api/talk` (`GET /api/talk`
-    /// only lists). Behind the API's own credential like every write; off,
-    /// they answer `403`.
+    /// `api.allow_talk` (default `true`, F12B2): a page may talk to a
+    /// stream's speaker through its WebRTC microphone line (`/api/ws` and
+    /// `POST /api/webrtc`). On by default because go2rtc's own page and the
+    /// WebRTC Camera card do it unasked, and a page that has no speaker to
+    /// reach holds nothing; the line is bounded in number, per address and in
+    /// time (`talk:`). `webrtc.allow_microphone` is the same switch on the
+    /// WebRTC side: either `false` refuses the line, with the key named.
     pub talk: bool,
 }
 

@@ -40,6 +40,8 @@ fn registered(dir: &Path, found: &mut BTreeSet<String>) {
 fn routed() -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     registered(&[env!("CARGO_MANIFEST_DIR"), "src"].iter().collect::<PathBuf>(), &mut found);
+    // The metrics page is registered under `metrics.path`, not a literal: its default.
+    found.insert("/metrics".to_owned());
     assert!(found.len() >= 60, "{} routes read from the sources", found.len());
     found
 }
@@ -76,21 +78,29 @@ fn concrete(pattern: &str) -> String {
 }
 
 fn credential(path: &str) -> String {
-    if path.starts_with("/debug/pprof") { format!("Bearer {PROFILER_TOKEN}") } else { basic(USER, PASS) }
+    if path.starts_with("/debug/pprof") {
+        format!("Bearer {PROFILER_TOKEN}")
+    } else if path == "/metrics" {
+        format!("Bearer {METRICS_TOKEN}")
+    } else {
+        basic(USER, PASS)
+    }
 }
 
 /// An API with every optional route group on.
 fn everything() -> Api {
     let profiling = |s: oxrtc_api::ApiState| {
-        s.with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() }).with_profiling(
-            oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
-            1,
-            false,
-            None,
-            oxrtc_core::CancellationToken::new(),
-        )
+        s.with_onvif(std::sync::Arc::new(NullOnvif))
+            .with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() })
+            .with_profiling(
+                oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+                1,
+                false,
+                None,
+                oxrtc_core::CancellationToken::new(),
+            )
     };
-    Api::build(profiling)
+    Api::build(|s| with_metrics_page(profiling(s)))
 }
 
 #[tokio::test]

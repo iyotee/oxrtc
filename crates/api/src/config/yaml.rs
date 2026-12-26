@@ -569,6 +569,17 @@ impl Walker {
         Ok(hls)
     }
 
+    fn onvif(&mut self, value: &Value) -> Result<super::OnvifSection, ConfigError> {
+        let mut onvif = super::OnvifSection::default();
+        for (key, value) in self.entries(mapping(value, "onvif")?, "onvif") {
+            if !super::onvif::key(&mut onvif, key, value, &format!("onvif.{key}"))? {
+                self.warn_unknown("onvif.", key);
+            }
+        }
+        onvif.check()?;
+        Ok(onvif)
+    }
+
     fn talk(&mut self, value: &Value) -> Result<super::TalkSection, ConfigError> {
         let mut talk = super::TalkSection::default();
         for (key, value) in self.entries(mapping(value, "talk")?, "talk") {
@@ -644,6 +655,16 @@ impl Walker {
         Ok(profiling)
     }
 
+    fn metrics(&mut self, value: &Value) -> Result<super::MetricsSection, ConfigError> {
+        let mut metrics = super::MetricsSection::default();
+        for (key, value) in self.entries(mapping(value, "metrics")?, "metrics") {
+            if !super::metrics::key(&mut metrics, key, value, &format!("metrics.{key}"))? {
+                self.warn_unknown("metrics.", key);
+            }
+        }
+        Ok(metrics)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -675,6 +696,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "hls" => config.hls = walker.hls(value)?,
             "record" => config.record = super::record::parse(value, &mut walker.warnings)?,
             "talk" => config.talk = walker.talk(value)?,
+            "onvif" => config.onvif = walker.onvif(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
             "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,
@@ -683,6 +705,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "profiling" => config.profiling = walker.profiling(value)?,
+            "metrics" => config.metrics = walker.metrics(value)?,
             "app" => config.app = walker.app(value)?,
             "paths" => config.paths.entries = super::paths::entries(value, &mut walker.warnings)?,
             "pathDefaults" => {

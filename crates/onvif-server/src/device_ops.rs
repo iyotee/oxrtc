@@ -110,6 +110,17 @@ pub fn uuid_urn(seed: &str) -> String {
     format!("urn:uuid:{}-{}-{}-{}-{}", part(0, 8), part(8, 12), part(12, 16), part(16, 20), part(20, 32))
 }
 
+/// A serial that follows its seed (the host's name and the configuration's
+/// path), not the address the device is reached at: twelve hexadecimal digits
+/// of its SHA-256.
+pub fn derived_serial(seed: &str) -> String {
+    let digest = Sha256::digest(seed.as_bytes());
+    digest.iter().take(6).fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02X}");
+        s
+    })
+}
+
 impl DeviceService {
     /// `scheme://host[:port]` the services are advertised under: `onvif.host`,
     /// else the `Host` the caller used when it is valid, else the address it

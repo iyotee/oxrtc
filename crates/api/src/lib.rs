@@ -55,9 +55,12 @@ mod listener;
 pub mod live;
 mod log_ring;
 mod login;
+mod metrics_api;
+mod metrics_route;
 pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
+pub mod onvif;
 pub mod origins;
 mod outputs;
 mod paths_build;
@@ -87,6 +90,7 @@ mod streams;
 mod talk_play;
 mod talk_routes;
 mod talk_source;
+mod talk_state;
 mod talk_wire;
 mod tls_io;
 mod tls_sniff;
@@ -102,6 +106,9 @@ mod y4m;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+/// The reason a page is told when `api.allow_talk` is off.
+pub const TALK_OFF: &str = "talking is switched off (api.allow_talk)";
 
 pub use auth::Auth;
 pub use backend::{
@@ -128,8 +135,10 @@ pub use listener::{
     ServeLimits, serve, serve_with_limits,
 };
 pub use live::{Live, Settings, SettingsHandle, Swapped};
-pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
+pub use log_ring::{LOG_LEVELS, LOG_RING_BYTES, LogEvent, LogRing};
+pub use metrics_route::{MetricsSource, metrics_router};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
+pub use onvif::{MAX_ONVIF_BODY, OnvifContext, OnvifDevice, OnvifRequest, OnvifResponse};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use outputs::{Output, serves};
 pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
@@ -146,6 +155,7 @@ pub use rtsptoweb::RtspToWebSettings;
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
+pub use talk_state::{MAX_TEXT_CHARS, MicAnswer, TalkState};
 pub use token_store::FileTokenStore;
 pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
@@ -166,6 +176,8 @@ pub struct ApiState {
     snapshotter: Option<Arc<dyn Snapshotter>>,
     /// The hooks engine the `/api/hooks` routes read and drive (F23).
     hooks: Option<Arc<dyn HooksBackend>>,
+    /// oxrtc as an ONVIF device on `/onvif/` (F18 OVC3), with its own credential.
+    onvif: Option<Arc<dyn OnvifDevice>>,
     /// The pace of `POST /api/hooks/test`.
     hooks_test: Arc<hooks::TestPace>,
     /// What `GET /api/ffmpeg*` asks of the binary (F16 FFAPI1, FFAPI2).
@@ -243,6 +255,10 @@ pub struct ApiState {
     /// What `GET /api/config?effective` shows (F22LD3); `None` answers `501`.
     effective: Option<config::EffectiveView>,
     profiling: Option<Arc<debug_routes::Profiler>>,
+    /// The Prometheus page, when `metrics:` is on (F21O3).
+    metrics: Option<Arc<metrics_route::Metrics>>,
+    /// What the API counts of its own requests, for that page.
+    stats: Arc<metrics_api::ApiStats>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -271,6 +287,13 @@ impl ApiState {
         self.live.snapshot()
     }
 
+    /// Why a page's microphone is refused for this request, when
+    /// `api.allow_talk` is off (read now: a reload applies it to the next
+    /// offer), for [`WebRtcAnswerer::answer`].
+    pub(crate) fn talk_off(&self) -> Option<String> {
+        (!self.settings().permissions.talk).then(|| TALK_OFF.to_owned())
+    }
+
     /// What the binary's reload component applies a new `api:` section
     /// through (F22RL3): one swap, a changed credential ending the web login
     /// sessions.
@@ -291,6 +314,7 @@ impl ApiState {
             publisher: None,
             snapshotter: None,
             hooks: None,
+            onvif: None,
             hooks_test: Arc::new(hooks::TestPace::new()),
             ffmpeg: None,
             ffmpeg_pace: Arc::new(ffmpeg_routes::Pace::new()),
@@ -328,6 +352,8 @@ impl ApiState {
             reloader: None,
             effective: None,
             profiling: None,
+            metrics: None,
+            stats: Arc::default(),
         }
     }
 
@@ -521,6 +547,13 @@ impl ApiState {
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
+        self
+    }
+
+    /// Serves `/onvif/` over `device`, outside the API's credential: the device
+    /// authenticates its callers itself (D199).
+    pub fn with_onvif(mut self, device: Arc<dyn OnvifDevice>) -> Self {
+        self.onvif = Some(device);
         self
     }
 

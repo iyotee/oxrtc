@@ -27,6 +27,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "record",
         "playback",
         "talk",
+        "onvif",
         "always_available",
         "hass",
         "hooks",
@@ -35,6 +36,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "log",
         "app",
         "profiling",
+        "metrics",
         "paths",
         "env",
     ];

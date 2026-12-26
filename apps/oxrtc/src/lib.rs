@@ -9,6 +9,7 @@
 pub mod app;
 pub mod backends;
 pub mod backends_publish;
+pub mod backends_talk;
 pub mod check;
 pub mod cli;
 pub mod cli_auth;
@@ -25,7 +26,9 @@ mod ingest;
 pub mod listen;
 pub mod logging;
 mod memory;
+mod observe;
 pub mod onvif;
+mod onvif_device;
 pub mod paths;
 pub mod record;
 mod recordings;

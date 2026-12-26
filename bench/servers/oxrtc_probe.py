@@ -156,6 +156,41 @@ def missing(server_cls) -> dict[str, str]:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def _rtsp_publisher_argv(ffmpeg: str, url: str) -> list[str]:
+    return [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi",
+            "-i", "testsrc2=size=64x64:rate=10", "-t", "30", "-c:v", "libx264", "-preset", "ultrafast",
+            "-g", "10", "-pix_fmt", "yuv420p", "-f", "rtsp", "-rtsp_transport", "tcp", url]
+
+
+@functools.lru_cache(maxsize=4)
+def record_missing(server_cls) -> dict[str, str]:
+    """`record` and `playback` of this binary, asked over RTSP (F19B2): a camera published into the server by FFmpeg
+    must leave a segment on disk (`record`), and `playback.listen` must answer `/list` (`playback`). The RTMP probe
+    above cannot say it for a binary with no RTMP listener, which is a binary that may record all the same."""
+    workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-rec-"))
+    server = server_cls(workdir, [], options={"rtsp_publish": "any"}, record=_PROBE_RECORD)
+    publisher = None
+    try:
+        server.start({"copy"})
+        ffmpeg = binary("ffmpeg") or "ffmpeg"
+        publisher = Child("probe-publisher", _rtsp_publisher_argv(ffmpeg, f"rtsp://127.0.0.1:{server.rtsp_port}/{STREAM}"),
+                          workdir / "publisher.log").start()
+        if not wait_until(lambda: _has_segment(server.record_dir()), WAIT_S):
+            why = "this oxrtc binary writes no recording for a stream published over RTSP (record: not wired, W3)"
+            return {"record": why, "playback": f"{why}, so there is nothing to read back"}
+        if server.request("GET", f"http://127.0.0.1:{server.playback_port}/list?path={STREAM}")[0] == 0:
+            return {"playback": "this oxrtc binary opens no playback.listen yet (P3)"}
+        return {}
+    except (OSError, RuntimeError) as err:
+        why = f"the oxrtc record probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
+        return {"record": why, "playback": why}
+    finally:
+        if publisher is not None:
+            publisher.stop()
+        server.stop()
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def _has_segment(record_dir: Path) -> bool:
     """A recorded segment (any file) exists anywhere under `record_dir` yet."""
     return record_dir.is_dir() and any(record_dir.rglob("*.*"))

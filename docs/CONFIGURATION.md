@@ -274,7 +274,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
-| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -421,7 +421,7 @@ log:
 | `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
 | `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
-| `api.allow_talk` | true/false | `true` | | `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them `403`; the listing `GET /api/talk` always answers |
+| `api.allow_talk` | true/false | `true` | | a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`), and `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them, naming this key; the listing `GET /api/talk` always answers. Sounds (F12C2): `403` naming this key. The reason a page is told (F12B2) is `talking is switched off (api.allow_talk)`: the page's other lines are answered as without it, and `/api/ws` tells the page in a `talk` message. Read at every offer: a reload applies it to the next page, and a page already talking goes on. `webrtc.allow_microphone: false` is the same switch on the WebRTC side (read at the start); either one refuses the line. go2rtc has no such key (a page may always talk to a camera that has a speaker) |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
@@ -828,12 +828,50 @@ MediaMTX has no two-way audio.
 | `talk.allow_urls` | true/false | `true` | | a request may play an `http`, `https`, `rtsp` or `rtsps` address on a camera; no other protocol is ever played (FFmpeg is run with a protocol whitelist); `false` refuses them `403` |
 | `talk.allow_private_urls` | true/false | `true` | | such an address may be a loopback, private, link-local or cloud-metadata one (Home Assistant's text to speech proxy and a NAS are private addresses); `false` refuses them `403`, for an API that anyone reaches |
 | `talk.go2rtc_input_policy` | true/false | `false` | | read any local path a request names, as go2rtc does; unsafe: every credential holder of the API then reads the files of this host through FFmpeg; file only |
+| `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
 
 ```yaml
 talk:
   max_lines: 4
   idle_seconds: 30
   takeover: refuse
+```
+
+## `onvif:` - oxrtc as an ONVIF device
+
+oxrtc answers ONVIF on `/onvif/` (F18, D199): the Device service in this release, Media, Events and PTZ in the
+steps that follow ([API.md](API.md), "ONVIF device"). The routes are **outside the API's credential** - an ONVIF
+client sends WS-Security or HTTP Digest, never the API's Bearer or Basic - and carry their own: `onvif.username` and
+`onvif.password`, else `api.username` and `api.password`. go2rtc's `/onvif/` sits behind the API's middleware (an
+ONVIF client cannot reach it once `api.username` is set, except from loopback, which it trusts) and answers its
+`Host` header as its serial number; MediaMTX has no ONVIF. The camera side (`onvif://` sources) is
+`onvif.client.*`, added by its own step.
+
+With no credential at all the device is served only when the API is open (`api.allow_unauthenticated`); behind an
+API that has a credential it is never served open: `onvif.enabled: true` then stops the start, and an unset key
+serves nothing and says why.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `onvif.enabled` | true/false | `true` |  | the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback) |
+| `onvif.listen` | address | none | an address | the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none |
+| `onvif.username` | string | none | with `onvif.password`; both or neither, no `:` | the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username` |
+| `onvif.password` | string | none | with `onvif.username` | the device's password; unset: `api.password` |
+| `onvif.allow_password_text` | true/false | `true` |  | WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's |
+| `onvif.manufacturer` | string | `oxrtc` | up to 256 characters | what `GetDeviceInformation` says is the maker |
+| `onvif.model` | string | `oxrtc` | up to 256 characters | its model |
+| `onvif.serial` | string | none | up to 256 characters | its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it) |
+| `onvif.name` | string | `oxrtc` | up to 256 characters | the `onvif://www.onvif.org/name/` scope and the hostname |
+| `onvif.location` | string | none | up to 256 characters | the `onvif://www.onvif.org/location/` scope |
+| `onvif.host` | string | none | up to 256 characters | the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows) |
+| `onvif.scopes` | list of strings | none | 32 at most, 256 characters each | scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters) |
+
+```yaml
+onvif:
+  username: cameras
+  password: change-me
+  listen: ":8081"       # the cameras' network reaches the device, not the API
+  name: Front door
 ```
 
 ## `always_available:` - a slate for a stream whose source is away
@@ -1035,7 +1073,8 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
-`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp));
+`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp)),
+and so do `udp://` and `udp+mpegts://` ([SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts));
 the other sockets of the family follow. The two keys are read, bounded and
 refused out of range, and the listening sources take their buffer and their
 slot from them.
@@ -1237,6 +1276,44 @@ profiling:
   max_seconds: 30
   # sampler: native   # a build with --features profiling-sampler (Linux, macOS)
   # hz: 99
+```
+
+## `metrics:` - the Prometheus page
+
+oxrtc only (D166). go2rtc 1.9.15 has no metrics route (`GET /metrics` answers
+`404`). MediaMTX 1.21.3 has `metrics: no`, `metricsAddress` (`:9998`) and
+`metricsAllowOrigins`, and its default internal user lets a loopback caller
+read the page with no credential (read in `conf.go`). oxrtc's section is off,
+has a scrape-only credential of its own, and is never open unless the file
+says `allow_unauthenticated: true`, loopback included.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `metrics.enabled` | boolean | `false` | `true` or `false` | whether the Prometheus page exists; off, it answers `404` (MediaMTX's `metrics: no`). Off, the section costs nothing: no route, no collector, no sampler. Read at start |
+| `metrics.listen` | string | empty | an address (`"127.0.0.1:9998"`) or empty | empty: the page is on the API's own listener at `metrics.path`; an address (`127.0.0.1:9998`), a listener of its own that serves the page and nothing else (MediaMTX's `metricsAddress`), with the per-address and total connection limits and the deadlines of the API's. An address binds that listener at start with the limits of the API's (1,024 connections, 128 per address, the head timeout and the 5 s write deadline); a request there for any other path is `404` |
+| `metrics.path` | string | `/metrics` | a path of letters, digits, `-`, `_`, `.` and `/` | where the page is: a path of letters, digits, `-`, `_`, `.` and `/`, at most 128 bytes, not under `/api`, `/debug`, `/static`, `/v3` or `/login`. Under `api.base_path` when the page is on the API's listener |
+| `metrics.username` | string | none | any text | HTTP Basic user name of the scrape credential (Prometheus `basic_auth`); needs `metrics.password` |
+| `metrics.password` | string | none | any text | its password; needs `metrics.username` |
+| `metrics.token` | string | none | any text | a bearer token that reads the page and nothing else (Prometheus `authorization`): `Authorization: Bearer <token>`; with neither it nor a user name, the page is refused at start unless `allow_unauthenticated` is set. The credential reads the page and nothing else: it opens no API route, and the API's own credential reads the page too only on the API's listener (it can do more). Compared in constant time and never written to a log. A wrong one is `401`, and from one address group at most five a minute before it is `429` with `Retry-After` |
+| `metrics.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a page with no credential, loopback included (MediaMTX's default lets 127.0.0.1 read it), said in the log at every start. `metrics.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+| `metrics.compat` | boolean | `true` | `true` or `false` | MediaMTX 1.21.3's families, name for name with its labels (`paths`, `rtsp_sessions`, `paths_inbound_bytes`...), so that its community dashboards run against oxrtc; `false` leaves oxrtc's own `oxrtc_*` families only. The names, labels, section comments and zero rows are measured on MediaMTX 1.21.3 (`docs/COMPATIBILITY.md`). `?type=` and the thirteen filters of MediaMTX work as there, and a filtered page holds MediaMTX's families alone |
+| `metrics.sessions` | boolean | `true` | `true` or `false` | the per-session series of MediaMTX's families (`rtsp_sessions{id=...}`, one row for each reader), bounded by `max_series`; `false` keeps the paths and the aggregates |
+| `metrics.max_series` | count | `20000` | 1 to 200000 | the most series a page holds: beyond it new series are dropped in a stable order and counted in `oxrtc_metrics_series_dropped`, so streams or sessions an attacker creates cannot make the page grow without bound. oxrtc's own families come first, so that what an attacker creates in thousands is what the cap cuts |
+| `metrics.cache_ms` | milliseconds | `250` | 0 to 60000 | scrapes within this time share one render; `0` renders at every scrape (one at a time all the same). Concurrent scrapes (16 pages at most are kept) share the page made within it, so that ten dashboards cost one render |
+| `metrics.origin` | string or list | none | empty, `*`, an origin `scheme://host[:port]` or a list of origins (as `api.origin`) | which web pages may read the page from another origin (MediaMTX's `metricsAllowOrigins`), with the rules of `api.origin`: `*`, an origin or a list of them, each answered `Access-Control-Allow-Origin` and a preflight `204` without a credential; empty, none. The API's `api.origin` does not apply to this page, nor this one to the API |
+| `metrics.gzip` | boolean | `true` | `true` or `false` | compress the page for a reader that sends `Accept-Encoding: gzip` (Prometheus does); made once for the readers that share a render |
+
+A change of the section waits for a restart. What the page holds is in
+`docs/API.md` ("The metrics page"), how it is built in `docs/ARCHITECTURE.md`
+("Metrics"), and what a MediaMTX dashboard finds in it in
+`docs/COMPATIBILITY.md`.
+
+```yaml
+metrics:
+  enabled: true
+  listen: "127.0.0.1:9998"   # its own listener, loopback only
+  token: ${SCRAPE_TOKEN}
+  max_series: 20000
 ```
 
 ## `paths:` - MediaMTX's path sections
