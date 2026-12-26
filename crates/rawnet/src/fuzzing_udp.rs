@@ -87,7 +87,11 @@ fn hostile(data: &[u8]) -> Result<(), String> {
         let mut sent = vec![(from, datagram.to_vec())];
         match *how & 7 {
             1 => sent.push((from, datagram.to_vec())),
-            2 => sent[0].1.truncate(datagram.len() / 2),
+            2 => {
+                if let Some(first) = sent.first_mut() {
+                    first.1.truncate(datagram.len() / 2);
+                }
+            }
             3 => held_back = held_back.take().or(sent.pop()),
             4 => sent.clear(),
             _ => {}

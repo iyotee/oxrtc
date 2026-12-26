@@ -54,7 +54,7 @@ it; reopened on the first request).
 | RTSP tunnelled (WebSocket, HTTP) | WebSocket (client only) | WebSocket, HTTP (client and server) | client done (F13T2, D134: `rtsp+ws://`, `rtsps+ws://`, `rtsp+http://`, `rtsps+http://` and go2rtc's `#transport=ws://`, read from MediaMTX 1.21.3 and through a front to go2rtc 1.9.15); server: F13T3 | F13T3 |
 | RTSP backchannel (two-way audio, ONVIF Profile T) | yes | no | no | M6 |
 | HTTP MJPEG (multipart), JPEG polled | yes | no (through FFmpeg) | done | - |
-| HTTP/TCP raw streams: FLV, MPEG-TS, H.264/H.265 bitstream, ADTS, WAV, Y4M | yes | MPEG-TS (UDP), RTP (UDP) | no | M6 |
+| HTTP/TCP raw streams: FLV, MPEG-TS, H.264/H.265 bitstream, ADTS, WAV, Y4M | yes | MPEG-TS (UDP), RTP (UDP) | partial: MPEG-TS over UDP (`udp://`, `udp+mpegts://`, F14 RAWNET3, D210) and RTP over UDP (`rtp://`, RAWNET2, D172); TCP, HTTP and Unix sockets follow in F14 | M6 |
 | HLS as a source | yes (poor, by its own word) | yes | no | M6 (through the transcoder first, native later) |
 | RTMP pull | yes | yes | no | M6 |
 | SRT pull | no | yes | no | M6 |

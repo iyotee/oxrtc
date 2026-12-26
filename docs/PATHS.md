@@ -174,7 +174,7 @@ Options of a `rtsp://` source. Read and checked now; the behaviour belongs to F1
 
 ## MPEG-TS source
 
-Options of a `udp+mpegts://` source. Read and checked now; the behaviour belongs to F14.
+Options of a `udp://` or `udp+mpegts://` source (F14 RAWNET3, [SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts)): the key is read and checked, and has no effect, as in MediaMTX.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|

@@ -75,15 +75,15 @@ async fn a_second_sender_is_counted_and_ignored_while_the_first_talks() {
         let stream = stream.clone();
         async move {
             let mut sub = subscribe(&stream, &Want::all()).await;
-            frames(&mut sub, 150).await
+            frames(&mut sub, 500).await
         }
     });
-    let sender = Sender::start(opus_ts(400), port, 1316, Duration::from_millis(3));
+    let sender = Sender::start(opus_ts(800), port, 1316, Duration::from_millis(5));
     tokio::time::sleep(Duration::from_millis(300)).await;
     // A stranger sends whole transport-stream packets of the stream's PIDs
     // with rubbish in them, and bytes that are no transport stream at all.
     let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut forged = opus_ts(40);
+    let mut forged = opus_ts(200);
     for byte in forged.iter_mut().skip(7).step_by(5) {
         *byte ^= 0x5a;
     }
@@ -96,14 +96,14 @@ async fn a_second_sender_is_counted_and_ignored_while_the_first_talks() {
     // The hub copies a driver's detail into its snapshot every so often.
     let mut said = detail(&stream);
     for _ in 0..60 {
-        if said.udp.is_some_and(|u| u.dropped >= 10) {
+        if said.udp.is_some_and(|u| u.dropped >= 20) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
         said = detail(&stream);
     }
     let detail = said;
-    assert!(detail.udp.unwrap().dropped >= 10, "{detail:?}");
+    assert!(detail.udp.unwrap().dropped >= 20, "{detail:?}");
     assert_eq!(detail.lost, 0, "the stranger's packets never reached the demuxer: {detail:?}");
     assert_eq!(detail.peer.as_deref(), Some(&*format!("127.0.0.1:{}", sender.local_port)));
     drop(sender);
