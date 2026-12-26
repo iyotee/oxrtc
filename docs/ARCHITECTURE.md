@@ -142,7 +142,11 @@ unchanged users' generations; `explain` for the dry run), `digest.rs` (RFC 2617
 and 7616) and `legacy.rs` (`api.username`/`api.password`, `api.token`,
 `rtsp.username`/`rtsp.password`, `rtsp.local_auth: false` and
 `api.allow_unauthenticated` as users, and `implicit_user` for the lanes that add
-keys). Fuzz targets: `auth_cidr`, `auth_pattern`.
+keys), `config.rs` (the `auth:` section read from YAML, MediaMTX's spellings
+included) and `assemble.rs` (users built, the start-up refusals, the legacy keys
+read from the file's root). `oxrtc auth check` (`apps/oxrtc/src/cli_auth_check.rs`)
+runs one request through the engine built from a file. Fuzz targets: `auth_cidr`,
+`auth_pattern`, `auth_config`.
 
 `jwt/` (F20X2, D155) is the `jwt` method's verification half: `token.rs` splits a compact JWS under its size bounds,
 `alg.rs` names the algorithms and the key family each needs, `key.rs` builds keys (PEM through `pem.rs` and `der.rs`, a
@@ -253,7 +257,8 @@ sequence headers and temporal units, `av1C` and the RFC 6381 strings. `fuzzing_w
 **The codec seams (F30 CDC2, D154).** Every place that decides per codec is a table or a registry, one file per
 codec family, so that the codec streams add files and a registration line and never an arm of a shared match: the RTSP
 client's `codec_table.rs` (rtpmap name and static payload type to codec), `crates/depacketize/src/own.rs` (the `FrameRtp`
-trait and an empty `REGISTRY`, asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
+trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
+in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
 `opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
 one table between oxrtc's codecs and str0m's: payload chooser, offer reader, answer configuration, WHEP client, microphone),
@@ -814,6 +819,7 @@ redacted. `xaddr.rs` is the host rule for the addresses a camera announces
 (`GetServices`/`GetCapabilities`) are not in this crate yet: they need the
 typed SOAP and WS-Security messages of `OVA1`/`OVA2`/`OVA3`, not landed
 (`docs/ROADMAP.md`, `OVB1`). `OVB2` adds the `onvif://` and `onvifs://` source on top of that: `spec.rs` reads go2rtc's spelling (`onvif://user:pass@host:port?subtype=<token or index>&snapshot`) plus `#profile=`, `#resolve=connect|once`, `#timeout=N`, `#verify` and `#insecure`; `uri.rs` turns the address the camera answers into the source to run (only `rtsp`, `rtsps`, `http` and `https`, the host the user wrote whatever host the camera named, the camera's own user information replaced by the user's, the fragments passed on as go2rtc passes them); `driver.rs` asks the camera at each run (`#resolve=once` keeps the first answer) and runs what `Delegate::build` returns, so the media path and the backoff are those of `rtsp://` and `http://`; `source.rs` holds the two seams, `Resolver` (what the camera is asked: the session of `OVB1`, not yet built) and `Delegate` (`apps/oxrtc/src/onvif.rs`, over the registry's RTSP and HTTP factories). The scheme is not registered in the binary until a `Resolver` exists. Like `http-client` and `rtsp-client`,
+`OVB3` adds what the source does with the camera's answer. `choose.rs` picks the profile from the typed `Profile` of `oxrtc-onvif` (this crate now depends on it, a codec crate with no I/O): a token or an index names one profile, as go2rtc reads `subtype` (an index counts the camera's own list, a profile with no video is a refusal that says so), and `#profile=main|sub|best|lowest|h264|h265|mjpeg` gives a ranked list the resolver walks when a camera refuses `GetStreamUri` for one (`main` and `sub` put H.265 last, since a browser plays the others untranscoded; ties go by bitrate, then the camera's order; a size the camera did not give is never the smallest). `#token=` is always a token, whatever it looks like. `#profiles=all` is not a driver's: `choose::expand` turns it into one `#token=` source per video profile (32 at most) when the stream is added (`OVB4`'s `/api/onvif`). `uri.rs` applies the host policy (D200) to the answered address and `quirks.rs` holds what real cameras do with it (`Timeout` and `InvalidAfterConnect`, which make `#resolve=once` ask again when the camera says the address will not serve a second connection, and the Profile T audio-output hint that turns `#backchannel` on). The resolver itself, which `Resolved` is the answer of, is still `OVB1`/`OVB2`'s remainder.
 this crate depends on `oxrtc-core` and `oxrtc-net` only, never on another
 protocol crate, even where the connection glue duplicates a few lines of
 theirs.
@@ -961,6 +967,20 @@ the pulled source's schedule while the picture has not started (and when a reade
 byte budget (`rate.rs`) and ends on a DELETE, the publication taken away (`PublishLease::closed`), the handshake
 timeout, silence, or too long over the rate; the lease is dropped first so the stream's readers are told at once.
 The fuzz target `whip_offer` (`fuzzing_whip.rs`) reads any bytes as an offer.
+
+**What a publisher's media is worth** (`ingest/feed.rs`, `ingest/stats.rs`, F11 WHIPE3, D202). `session.rs` keeps the
+loop and the end; `feed.rs` is what the `Rtc` gives the session (the reassembled units, str0m's statistics event once a
+second, the keyframe requests) and `stats.rs` is what the listing reads of it. `WebRtcServer::publishers() ->
+Vec<PublisherStats>` lists every publisher's session (id, created, remote, user agent, stream, state
+`connecting|connected|publishing`, bytes, packets, lost, jitter, round trip, requests sent, keyframes, the picture's
+size read from its SPS by `oxrtc_mp4::picture_size`, its rate, the codecs, and a `TrackStats` per media line); the
+counters are `client::session::Shared`'s, read through `client::stats::Reception` (str0m's receive statistics): one
+implementation of jitter, round trip and requests for the pulled source and the publisher. Sound and picture are dated
+on one timeline by `client/timing.rs` (the sender reports of each line, believed up to 2 s, slewed a tenth at a time:
+the pulled source's rule, D12); `client/frames.rs::Publisher` also drops an empty unit (counted, no gap), drops a unit
+over `Limits::max_frame_bytes` (a picture of them waits for a keyframe), and announces the track list again when a
+keyframe carries other parameter sets (a camera switched, a screen share resized: the readers are told). The answer
+carries `b=AS:<publish_max_mbps * 1000>` in each picture section (`rewrite::cap_video`).
 
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
@@ -1457,6 +1477,14 @@ that merge so an entry valid alone is refused if the defaults break it, with
 MediaMTX's words. The corpus of 226 files and MediaMTX's verdict on each
 (`scripts/paths_files.py`) is the contract. Nothing here reaches a stream: PF2
 builds the table from it.
+
+`paths_conf_json.rs`, `paths_store.rs` and `paths_config_routes.rs` (N-PATHS-REGEX PA2, D191) are the path configuration API.
+`paths_conf_json.rs` writes a path's configuration as MediaMTX's JSON (every key with its value in force, the durations as Go prints them with a day
+unit, the sizes as `bytefmt` does, secrets hidden) and reads a request body as Go's decoder reads it, then through the file's own value parser (`paths_value.rs`).
+`paths_store.rs` is `AddPath`, `PatchPath`, `ReplacePath`, `RemovePath` and `PatchPathDefaults` as functions of a `PathsSection`, the whole result checked by
+`paths_rules::check`, and the `PathsBackend` trait: `current()` and `update(next)` under one lock, the seam where `Hub::apply_paths` (PC4) applies the table
+and PF5 writes the file; `MemoryPaths` is the backend until then, and the binary's. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
+bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz target `paths_body`.
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 
@@ -2067,7 +2095,8 @@ resolution (PC3) and the settings in force on a stream (PC4) are the next steps,
 | `capture.rs` | `CaptureHosts`: the machines a source made from a client's name may connect to (names, addresses, networks; never loopback, link-local, unspecified or multicast) |
 | `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
 | `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
-| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template` and `path_table` |
+| `route.rs` | `rtsp_target(path, query)` -> `RtspTarget` (N-PATHS-REGEX PE2, D205): what an RTSP request URI asks for, read by one function for the reader, the publisher and the credential check: the path percent-decoded once (a bad escape or non-UTF-8 bytes is no target), slashes at its edges dropped, the query kept as written; `stream_name()` checks the result as a stream name; `without_control()` is the path minus a trailing `trackID=N` or `streamid=N`, which a caller asks for only after the whole path found no stream |
+| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template`, `path_table` and `rtsp_target` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
 touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to

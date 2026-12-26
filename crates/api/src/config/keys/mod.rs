@@ -29,6 +29,7 @@ mod paths;
 mod preload;
 mod profiling;
 mod publish;
+mod record;
 mod rtsp;
 mod samples;
 mod sources;
@@ -180,7 +181,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 18] = [
+pub const SECTIONS: [&[Key]; 19] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
@@ -189,6 +190,7 @@ pub const SECTIONS: [&[Key]; 18] = [
     preload::KEYS,
     ffmpeg::KEYS,
     hls::KEYS,
+    record::KEYS,
     talk::KEYS,
     always::KEYS,
     hass::KEYS,

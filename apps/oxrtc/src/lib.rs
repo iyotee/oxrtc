@@ -12,6 +12,7 @@ pub mod backends_publish;
 pub mod check;
 pub mod cli;
 pub mod cli_auth;
+pub mod cli_auth_check;
 pub mod cli_service;
 pub mod clock;
 pub mod confine;

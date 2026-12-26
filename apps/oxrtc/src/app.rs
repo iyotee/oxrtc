@@ -560,6 +560,9 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_v3(config.api.v3)
+            // The table `/api/paths/config` reads and changes: the file's own, kept in memory
+            // (nothing applies it to the streams until PC4, so a change answers what it would be).
+            .with_paths(Arc::new(oxrtc_api::MemoryPaths::new(config.paths.clone())))
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))

@@ -78,6 +78,8 @@ pub(crate) struct Session {
     unheard: Option<Unheard>,
     /// Whether it receives a publisher's media (WHIP) rather than sends a viewer's.
     pub(crate) publisher: bool,
+    /// What the publisher listing reads of it (a publisher's session only).
+    pub(crate) publication: Option<Arc<crate::ingest::Publication>>,
     /// Datagrams handed to its `Rtc` to parse, taken or not.
     #[cfg(test)]
     pub(crate) offered: std::sync::atomic::AtomicUsize,
@@ -106,6 +108,7 @@ impl Session {
             ended: CancellationToken::new(),
             unheard: None,
             publisher: false,
+            publication: None,
             #[cfg(test)]
             offered: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -120,8 +123,9 @@ impl Session {
     }
 
     /// The session of a publisher: counted apart from the viewers.
-    pub(crate) fn publishing(mut self) -> Self {
+    pub(crate) fn publishing(mut self, publication: Arc<crate::ingest::Publication>) -> Self {
         self.publisher = true;
+        self.publication = Some(publication);
         self
     }
 
@@ -205,6 +209,13 @@ pub(crate) struct Registry {
 impl Registry {
     pub(crate) fn len(&self) -> usize {
         self.sessions.len()
+    }
+
+    /// The publishers' sessions, oldest first.
+    pub(crate) fn publications(&self) -> Vec<Arc<crate::ingest::Publication>> {
+        let mut found: Vec<_> = self.sessions.values().filter_map(|s| s.publication.clone()).collect();
+        found.sort_by_key(|p| p.id());
+        found
     }
 
     /// The sessions of viewers, publishers apart.

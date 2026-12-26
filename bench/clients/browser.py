@@ -243,6 +243,10 @@ def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: floa
         "reconnect_attempts": len(every) - len(attempts),
         "failed_attempts": sum(1 for a in attempts if a.get("firstFrameMs") is None),
         "first_frame_ms": first,
+        # The first frame decomposed, from the POST (WR01): its answer, ICE connected, the first track, each of the
+        # attempts that showed a picture (a server that pulls on demand answers after its upstream is connected).
+        **{key: [a[src] for a in attempts if a.get("firstFrameMs") is not None and a.get(src) is not None]
+           for key, src in (("answer_ms", "answerMs"), ("ice_connected_ms", "iceConnectedMs"), ("track_ms", "trackMs"))},
         "frames_presented": len(frames),
         "error": viewer.get("error") or next((a.get("error") for a in attempts if a.get("error")), None),
     }

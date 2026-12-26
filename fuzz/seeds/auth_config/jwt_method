@@ -1,0 +1,1 @@
+auth: {method: jwt, jwt: {secret: abcdefghijklmnopqrstuvwxyz012345}}

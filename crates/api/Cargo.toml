@@ -16,6 +16,8 @@ oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
 # What a request of the recordings asks, and what answers it (F19).
 oxrtc-playback.workspace = true
+# The recorder (F19): `record:` reads into its settings and selector types.
+oxrtc-record.workspace = true
 # TLS for the listener (`api.tls_listen`, D62), the proxies it trusts and the
 # client address behind one: the helper crate both sides use.
 oxrtc-net.workspace = true

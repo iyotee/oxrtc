@@ -523,7 +523,8 @@ impl Walker {
                         .into_iter()
                         .map(|root| {
                             let root = PathBuf::from(root);
-                            if root.is_absolute() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
+                            // Rooted, not `is_absolute`: `/media` on Windows has no drive and is still a root.
+                            if root.has_root() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
                         })
                         .collect::<Result<_, _>>()?;
                 }
@@ -658,6 +659,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "publish" => config.publish = walker.publish(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
+            "record" => config.record = super::record::parse(value, &mut walker.warnings)?,
             "talk" => config.talk = walker.talk(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,

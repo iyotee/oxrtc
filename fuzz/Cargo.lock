@@ -1710,6 +1710,7 @@ name = "oxrtc-depacketize"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "retina",
 ]
@@ -1921,6 +1922,7 @@ dependencies = [
  "hyper-util",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "tokio",
  "tracing",

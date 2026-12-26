@@ -289,6 +289,19 @@ impl Stream {
         &self.name
     }
 
+    /// Whether every source of the stream reads this server itself (another
+    /// stream, a relay over the loopback, a transcode of one of its streams,
+    /// [`crate::SourceDriver::local`]): a stream made from others, with no
+    /// camera of its own. What records every stream leaves it out (F19).
+    pub fn reads_only_this_server(&self) -> bool {
+        let sources = self.sources();
+        !sources.is_empty()
+            && sources.iter().all(|source| match source {
+                Source::Slot(slot) => slot.is_local(),
+                Source::Alias { .. } => true,
+            })
+    }
+
     /// Resizes the keyframe cache of every source of this stream and of the
     /// streams derived from it ([`crate::Hub::set_limits`]).
     pub(crate) fn set_gop_cache_bytes(&self, bytes: usize) {
