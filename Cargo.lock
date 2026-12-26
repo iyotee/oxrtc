@@ -2398,6 +2398,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-talk"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "oxrtc-audio",
+ "oxrtc-core",
+ "proptest",
+ "tokio",
+]
+
+[[package]]
 name = "oxrtc-tplink"
 version = "0.3.0"
 dependencies = [
