@@ -28,7 +28,7 @@ async fn a_refused_line_keeps_its_reason() {
     assert_eq!(reason, "no speaker");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn an_accepted_line_is_followed_to_its_end_and_the_task_goes_with_the_session() {
     let (tx, rx) = watch::channel(MicState::Waiting);
     let MicAnswer::Accepted(mut told) = mic_answer(MicOutcome::Accepted { codec: Codec::Pcma, state: rx }) else {
