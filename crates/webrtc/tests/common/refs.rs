@@ -71,7 +71,8 @@ pub fn spawn(mut command: Command, dir: PathBuf) -> Proc {
 }
 
 pub async fn wait_tcp(port: u16) {
-    for _ in 0..200 {
+    // 60 s: MediaMTX took 20 s to read its configuration on this PC while other runs were busy.
+    for _ in 0..1200 {
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
             return;
         }
@@ -142,6 +143,11 @@ pub async fn go2rtc_with(binary: PathBuf, source: &str, api_extra: &str) -> (Pro
     command.arg("-config").arg(&file);
     let proc = spawn(command, dir);
     wait_tcp(api).await;
+    // go2rtc opens its API before its modules have registered their message handlers (measured with its trace
+    // log: the WebRTC module, which lists every network interface first, registers `webrtc/offer` about a
+    // second after the API listens on this PC) and a message that arrives in between is dropped without a word.
+    // Its WebRTC listener is the last thing that module does.
+    wait_tcp(webrtc).await;
     (proc, api)
 }
 

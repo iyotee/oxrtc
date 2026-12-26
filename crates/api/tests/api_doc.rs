@@ -28,7 +28,12 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
         assert!(
-            path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path) || is_playback(path),
+            path.starts_with("/api")
+                || is_shim(path)
+                || is_profiler(path)
+                || is_v3(path)
+                || is_onvif(path)
+                || is_playback(path),
             "{line}"
         );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
@@ -41,6 +46,12 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
 /// not in the OpenAPI file (a debugging tool on its own credential).
 fn is_profiler(path: &str) -> bool {
     path.starts_with("/debug/pprof")
+}
+
+/// A route of the ONVIF device (F18 OVC3, D199): SOAP over POST with a
+/// credential of its own, not in the OpenAPI file.
+fn is_onvif(path: &str) -> bool {
+    path == "/onvif" || path.starts_with("/onvif/")
 }
 
 /// A route of the playback listener (F19): MediaMTX's own `/list` and `/get`
@@ -146,7 +157,7 @@ async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
     let page: BTreeSet<_> = documented(&page())
         .into_iter()
-        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_playback(path))
+        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_onvif(path) && !is_playback(path))
         .collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();

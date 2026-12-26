@@ -82,13 +82,15 @@ fn credential(path: &str) -> String {
 /// An API with every optional route group on.
 fn everything() -> Api {
     let profiling = |s: oxrtc_api::ApiState| {
-        s.with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() }).with_profiling(
-            oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
-            1,
-            false,
-            None,
-            oxrtc_core::CancellationToken::new(),
-        )
+        s.with_onvif(std::sync::Arc::new(NullOnvif))
+            .with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() })
+            .with_profiling(
+                oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+                1,
+                false,
+                None,
+                oxrtc_core::CancellationToken::new(),
+            )
     };
     Api::build(profiling)
 }
