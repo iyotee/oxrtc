@@ -67,6 +67,7 @@ fn path_value(value: &Value, path: &str) -> Result<Option<String>, ConfigError> 
     if text.len() > MAX_PATH_BYTES {
         return Err(invalid(path, &format!("at most {MAX_PATH_BYTES} bytes")));
     }
+    oxrtc_record::check_path(&text).map_err(|why| ConfigError::Invalid(format!("{path}: {why}")))?;
     Ok(Some(text))
 }
 
@@ -343,6 +344,16 @@ mod tests {
     fn a_value_out_of_range_names_the_key_and_never_itself() {
         let error = parse("record:\n  part_ms: 99999\n").unwrap_err().to_string();
         assert!(error.contains("record.part_ms") && error.contains("100 to 10000"), "{error}");
+    }
+
+    #[test]
+    fn a_path_that_cannot_name_a_segment_names_the_key() {
+        for bad in ["./recordings/%Y-%m-%d_%H-%M-%S-%f_%z", "./recordings/%path/fixed", "./r/%path/%Y-%m-%d_%H-%M-%S/"]
+        {
+            let error = parse(&format!("record:\n  path: '{bad}'\n")).unwrap_err().to_string();
+            assert!(error.contains("record.path"), "{bad}: {error}");
+        }
+        assert!(parse("record:\n  path: ./r/%path/%Y-%m-%d_%H-%M-%S-%f_%z\n").is_ok());
     }
 
     #[test]

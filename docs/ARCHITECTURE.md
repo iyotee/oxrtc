@@ -191,7 +191,13 @@ is to write the segments this crate names ("Recording" is to follow).
 
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
-has no socket and no protocol knowledge ("Recording" below).
+has no socket and no protocol knowledge ("Recording" below). Since F19W2 it
+names and writes files through `oxrtc-recstore` (`file.rs`: `FileSinks`, one
+`FileSink` per recorder; `splice.rs`: the `udta/mtxi` box put into `moov`;
+`events.rs`: `RecordEvent` on a broadcast bounded to 256, the oldest dropped).
+`apps/oxrtc/src/record.rs` builds the manager when `record.enabled` and
+`App::shutdown` closes the open segments (durations written) before the hub
+stops.
 
 `crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
 `crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
