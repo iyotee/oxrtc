@@ -20,10 +20,15 @@ pub struct Recording {
 /// Starts recording the streams `record:` selects, or nothing when the section
 /// is not enabled (no task, no timer: a server that records nothing pays
 /// nothing for the feature). Must be called within a tokio runtime.
-pub fn start(config: &Config, hub: &Arc<Hub>) -> Option<Recording> {
+pub fn start(config: &Config, hub: &Arc<Hub>) -> Result<Option<Recording>, crate::app::StartError> {
     if !config.record.enabled {
-        return None;
+        return Ok(None);
     }
+    // A template that cannot name a segment is refused here, before anything
+    // runs, naming the key; the registry's sample of a text key cannot be a
+    // template, so the configuration's own reading leaves it to this.
+    oxrtc_record::check_path(&config.record.settings.path)
+        .map_err(|why| crate::app::StartError::Config(format!("record.path: {why}")))?;
     if let Some(warning) = oxrtc_record::path_warning(&config.record.settings.path) {
         tracing::warn!("record: {warning}");
     }
@@ -42,5 +47,5 @@ pub fn start(config: &Config, hub: &Arc<Hub>) -> Option<Recording> {
         io_threads = oxrtc_record::io_threads(),
         "record: recording"
     );
-    Some(Recording { manager, events })
+    Ok(Some(Recording { manager, events }))
 }

@@ -597,7 +597,7 @@ impl App {
         // client that sees `GET /api` answer can use them at once.
         let held = add_streams(&hub, config, &path_plan);
         add_pushes(&hub, config);
-        let recording = crate::record::start(config, &hub);
+        let recording = crate::record::start(config, &hub)?;
 
         let tasks = TaskTracker::new();
         crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
