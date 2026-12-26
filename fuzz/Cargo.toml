@@ -807,3 +807,10 @@ path = "fuzz_targets/stream_config.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rtsp_target"
+path = "fuzz_targets/rtsp_target.rs"
+test = false
+doc = false
+bench = false

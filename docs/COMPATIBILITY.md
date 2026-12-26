@@ -426,6 +426,7 @@ is the one `POST /api/webrtc?dst=` gives today).
   (`413` and the connection closes beyond), however slowly it arrives, and
   must arrive within 10 s of its first byte (`408` and the connection closes
   beyond; go2rtc has no such deadline). A connection silent for 60 s closes.
+- A stream is asked for by the path of the URI, percent-decoded once, with the slashes at its edges dropped (D205): `rtsp://host/live/cam1`, `a/b` (go2rtc's names), `a%20b` and `x%3Ay` for `a b` and `x:y`, `caf%C3%A9`, a 256-byte name. A path that does not decode (`%zz`, a lone `%`, bytes that are not UTF-8) is answered `400` where go2rtc 1.9.15 closes the connection without a word (measured). A name no stream has is `404`. The control a `SETUP` URL appends to a name (`/trackID=N`, `/streamid=N`) is dropped only when the whole path is no stream: a stream called `cam/trackID=0` is read as that, and `rtsp://host/live/cam1/trackID=0` is `live/cam1`. Proven by FFmpeg's ffprobe in `apps/oxrtc/tests/paths_rtsp.rs`.
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is served when `rtsp.udp_listen` is set (D161, below).

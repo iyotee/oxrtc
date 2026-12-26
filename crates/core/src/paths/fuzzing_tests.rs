@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::fuzzing::{builds, name_bytes, pattern_bytes, table_bytes, template_bytes};
+use super::fuzzing::{builds, name_bytes, pattern_bytes, table_bytes, target_bytes, template_bytes};
 
 fn seeds(target: &str) -> Vec<Vec<u8>> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(target);
@@ -23,6 +23,7 @@ fn the_committed_seeds_pass() {
         ("path_pattern", pattern_bytes as fn(&[u8]) -> Result<(), String>),
         ("path_template", template_bytes),
         ("path_table", table_bytes),
+        ("rtsp_target", target_bytes),
     ] {
         let found = seeds(target);
         assert!(found.len() >= 4, "{target}: seeds missing");
@@ -73,6 +74,20 @@ proptest! {
             data.extend_from_slice(group.as_bytes());
         }
         prop_assert_eq!(template_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn any_bytes_read_as_a_target_keep_the_name_rules(data in proptest::collection::vec(any::<u8>(), 0..96)) {
+        prop_assert_eq!(target_bytes(&data), Ok(()));
+    }
+
+    #[test]
+    fn a_path_of_names_escapes_and_controls_keeps_the_target_rules(
+        path in "(/|[a-c]|%[0-9a-fA-F]{2}|%2[eEfF]|trackID=[0-9]{1,2}|streamid=[0-9]|\\.\\.|_publish){0,16}",
+        query in "[a-z=&%0-9]{0,12}",
+    ) {
+        let data = format!("{path}\0{query}").into_bytes();
+        prop_assert_eq!(target_bytes(&data), Ok(()));
     }
 
     #[test]
