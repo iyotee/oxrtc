@@ -49,11 +49,11 @@ fn the_hashes_match_the_vectors_of_rfc_7616() {
 }
 
 #[test]
-fn a_challenge_offers_sha256_then_md5_over_one_nonce() {
+fn a_challenge_offers_md5_then_sha256_over_one_nonce() {
     let t = table();
     let c = t.challenge(peer(1), 100, false);
     assert_eq!(c.len(), 2);
-    assert!(c[0].contains("algorithm=SHA-256") && c[1].contains("algorithm=MD5"), "{c:?}");
+    assert!(c[0].contains("algorithm=MD5") && c[1].contains("algorithm=SHA-256"), "{c:?}");
     assert_eq!(nonce_of(&c[0]), nonce_of(&c[1]));
     assert!(c.iter().all(|h| h.contains("qop=\"auth\"") && h.contains("realm=\"oxrtc\"") && !h.contains("stale")));
     assert!(t.challenge(peer(1), 100, true)[0].contains("stale=true"));
