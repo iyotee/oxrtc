@@ -24,7 +24,7 @@ fn media_dir() -> Result<&'static Path, String> {
             }
             Ok(())
         })();
-        made.map(|()| crate::play_input::plain(std::fs::canonicalize(&dir).unwrap_or(dir)))
+        made.map(|()| crate::paths::plain(std::fs::canonicalize(&dir).unwrap_or(dir)))
             .map_err(|e| format!("the harness's directory: {e}"))
     })
     .as_ref()
@@ -254,6 +254,18 @@ pub fn drawtext_value(data: &[u8]) -> Result<(), String> {
 /// The invariant that broke.
 pub fn rawargs_text(data: &[u8]) -> Result<(), String> {
     crate::rawargs::fuzz::rawargs_bytes(data)
+}
+
+/// The check of the file an `ffmpeg:` source reads (its first byte the flags:
+/// bit 0 reads the text by Windows' rules): refused, or a regular file under
+/// the root handed over as `file:` and its canonical path, never an option, no
+/// `..` left, the same answer twice, and resolved to itself a second time.
+///
+/// # Errors
+///
+/// The invariant that broke.
+pub fn paths_text(data: &[u8]) -> Result<(), String> {
+    crate::paths_fuzz::paths_bytes(data)
 }
 
 #[cfg(test)]

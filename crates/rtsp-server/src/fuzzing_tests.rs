@@ -117,6 +117,35 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     p
 }
 
+/// Payloads shaped like the MPEG families' packets: a payload header, then pieces of
+/// start codes (`00 00 01 xx`), audio syncwords and random bytes.
+fn mpeg_payload() -> impl Strategy<Value = Vec<u8>> {
+    let piece = prop_oneof![
+        prop::collection::vec(any::<u8>(), 0..40),
+        any::<u8>().prop_map(|code| vec![0, 0, 1, code]),
+        prop::sample::select(vec![
+            vec![0, 0, 1, 0xB6, 0x00],
+            vec![0, 0, 1, 0xB0, 0x01, 0, 0, 1, 0xB5, 0x09, 0, 0, 1, 0x20, 0x08],
+            vec![0, 0, 1, 0xB3, 0x16, 0x01, 0x20, 0x13, 0xFF, 0xFF, 0xE0, 0x18],
+            vec![0, 0, 1, 0x00, 0x00, 0x0F, 0xFF, 0xF8],
+            vec![0xFF, 0xFB, 0x90, 0x64],
+            vec![0x0B, 0x77, 0x00, 0x00, 0x14, 0x40],
+        ]),
+    ];
+    (
+        prop::sample::select(vec![0u8, 1, 3, 4, 0x80]),
+        any::<u8>(),
+        any::<u8>(),
+        any::<u8>(),
+        prop::collection::vec(piece, 0..8),
+    )
+        .prop_map(|(a, b, c, d, pieces)| {
+            let mut payload = vec![a, b, c, d];
+            payload.extend(pieces.into_iter().flatten());
+            payload
+        })
+}
+
 /// Payloads shaped like H.264/H.265 single NALs, aggregates and fragments,
 /// with random bodies.
 fn nal_payload() -> impl Strategy<Value = Vec<u8>> {
@@ -348,6 +377,27 @@ proptest! {
             .into_iter()
             .map(|(jump, ts, marker, payload)| {
                 // Mostly in order, sometimes a gap or a step back.
+                seq = seq.wrapping_add(if jump % 8 == 0 { jump } else { 1 });
+                rtp(seq, ts * 3000, marker, &payload)
+            })
+            .collect();
+        prop_assert_eq!(depacketize(which, &packets), Ok(()));
+    }
+
+    /// The MPEG depacketizers (F30 MPG3) on payloads made of start codes, frame
+    /// syncs and headers: a stream of pieces that look like what each reads.
+    #[test]
+    fn mpeg_depacketizers_take_start_codes_syncs_and_headers(
+        which in 9usize..DEPACKETIZERS,
+        packets in prop::collection::vec(
+            (any::<u16>(), 0u32..4, any::<bool>(), mpeg_payload()),
+            1..60,
+        ),
+    ) {
+        let mut seq = 0u16;
+        let packets: Vec<Vec<u8>> = packets
+            .into_iter()
+            .map(|(jump, ts, marker, payload)| {
                 seq = seq.wrapping_add(if jump % 8 == 0 { jump } else { 1 });
                 rtp(seq, ts * 3000, marker, &payload)
             })

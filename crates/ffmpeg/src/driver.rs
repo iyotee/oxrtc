@@ -213,10 +213,13 @@ impl FfmpegDriver {
         let lease = self.target.lease(sink.clone());
         let credential = lease.read_credential();
         let args = self.arguments(&lease.url(), credential.as_ref()).await?;
+        // A file swapped for a link since the source was built is caught here.
+        self.plan.recheck().map_err(|e| SourceError::Unsupported(format!("ffmpeg: {e}")))?;
+        let launch = self.launch.allowing(&self.plan.reads(), self.plan.devices());
         tracing::debug!(source = %self.label, "ffmpeg: starting");
         // Dropping `process` (the run cancelled or dropped by the core) kills
         // FFmpeg and whatever it started.
-        let mut process = spawn(command(&self.launch, &args, Stdio::null(), Stdio::null()), &self.launch.bin)
+        let mut process = spawn(command(&launch, &args, Stdio::null(), Stdio::null()), &launch.bin)
             .await
             .map_err(|e| SourceError::Unreachable(format!("ffmpeg: {e}")))?;
         let tail = Tail::default();

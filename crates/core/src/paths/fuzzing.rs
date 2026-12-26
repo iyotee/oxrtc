@@ -3,7 +3,10 @@
 //! template and a query may do to the server, whatever the bytes.
 
 pub use super::table_fuzzing::{builds, table_bytes};
-use super::{ClientPathName, MAX_EXPANSION_LEN, PathContext, PathPattern, StreamName, Template, validate_stream_name};
+use super::{
+    ClientPathName, MAX_EXPANSION_LEN, PathContext, PathPattern, StreamName, Template, rtsp_target,
+    validate_stream_name,
+};
 
 /// `pattern NUL name`: the pattern is compiled within its bounds (1024 bytes,
 /// 32 groups), matched against the name with work in the length of the name
@@ -194,6 +197,49 @@ pub fn name_bytes(data: &[u8]) -> Result<(), String> {
     }
     if ClientPathName::parse(text).is_ok() && stream.is_err() {
         return Err("a client path is not a stream name".to_owned());
+    }
+    Ok(())
+}
+
+/// An RTSP request URI's path and query (`path NUL query`) read by
+/// [`rtsp_target`]: no panic; a name that parses is a valid stream name with
+/// no `..` segment and no control character; the same input gives the same
+/// target; the control strip leaves a path that is shorter and is a prefix
+/// of the original, and no trailing control is left when the strip is
+/// applied until it gives nothing (it terminates).
+pub fn target_bytes(data: &[u8]) -> Result<(), String> {
+    let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
+    let (path, query) = text.split_once('\0').map_or((text, None), |(p, q)| (p, Some(q)));
+    let Ok(target) = rtsp_target(path, query) else { return Ok(()) };
+    if rtsp_target(path, query).as_ref() != Ok(&target) {
+        return Err("two readings of the same URI differ".to_owned());
+    }
+    if target.query() != query.unwrap_or_default() {
+        return Err("the query was changed".to_owned());
+    }
+    if target.path().starts_with('/') || target.path().ends_with('/') {
+        return Err("a slash was left at an edge of the path".to_owned());
+    }
+    if let Ok(name) = target.stream_name() {
+        let name = name.as_str();
+        if name.split('/').any(|segment| segment == "..") || name.chars().any(char::is_control) {
+            return Err("a stream name with a `..` segment or a control character".to_owned());
+        }
+        if name != target.path() {
+            return Err("the name differs from the path".to_owned());
+        }
+    }
+    let mut current = target.path().to_owned();
+    let mut steps = 0usize;
+    while let Some(head) = super::route::strip_control(&current).map(str::to_owned) {
+        if head.len() >= current.len() || !current.starts_with(&head) {
+            return Err("a control strip did not take a suffix off".to_owned());
+        }
+        current = head;
+        steps += 1;
+        if steps > current.len() + 1 {
+            return Err("the control strip does not end".to_owned());
+        }
     }
     Ok(())
 }

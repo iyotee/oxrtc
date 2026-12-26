@@ -84,7 +84,8 @@ pub use paths::{
 pub use paths_keys::{
     Deprecated, Family, KEYS as PATH_KEYS, KeySpec, Kind, closest as closest_path_key, spec as path_key,
 };
-pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED};
+pub use paths_rules::check as check_paths;
+pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED, parse_value as parse_path_value};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
@@ -628,6 +629,13 @@ pub struct FfmpegSection {
     /// open the machine's cameras and microphones and
     /// `GET /api/ffmpeg/devices` lists them; `None` is the default (off).
     pub allow_devices: Option<bool>,
+    /// `ffmpeg.allow_screen` (oxrtc only, F16 FFIN3): whether `ffmpeg:` may
+    /// capture the screen; `None` is the default (off). File only.
+    pub allow_screen: Option<bool>,
+    /// `ffmpeg.allow_listen` (oxrtc only, F16 FFIN3): whether an `ffmpeg:`
+    /// input may open a listening socket (a UDP or multicast receiver, a
+    /// TCP, SRT or RTMP server); `None` is the default (off). File only.
+    pub allow_listen: Option<bool>,
     /// Every other key: named argument templates.
     pub templates: BTreeMap<String, String>,
 }
@@ -691,6 +699,8 @@ impl fmt::Debug for FfmpegSection {
             .field("h265_to_h264", &self.h265_to_h264)
             .field("allow_files", &self.allow_files)
             .field("allow_devices", &self.allow_devices)
+            .field("allow_screen", &self.allow_screen)
+            .field("allow_listen", &self.allow_listen)
             .field("templates", &templates)
             .finish()
     }

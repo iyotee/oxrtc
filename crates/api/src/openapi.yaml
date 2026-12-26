@@ -1655,6 +1655,87 @@ paths:
           description: "name names no stream: {\"status\":\"error\",\"error\":\"path not found\"}."
           content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } }
 
+  /api/paths/config:
+    get:
+      tags: [Paths]
+      summary: The configuration of the path entries in MediaMTX's notation (GET /v3/config/paths/list and /get/<name>), secrets hidden
+      parameters:
+        - { $ref: "#/components/parameters/pathsItemsPerPage" }
+        - { $ref: "#/components/parameters/pathsPage" }
+        - { $ref: "#/components/parameters/pathsName" }
+      responses:
+        "200":
+          description: A page of entries (itemCount, pageCount, items), or with name the one entry, every key with its value in force.
+          content: { application/json: { schema: { type: object } } }
+        "400": { description: "A number Go's ParseUint refuses, itemsPerPage 0 or over 1000.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "404": { description: "name is not a configured entry: path configuration not found.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "501": { description: The build holds no path table. }
+    post:
+      tags: [Paths]
+      summary: Add an entry (MediaMTX's POST /v3/config/paths/add/<name>); the body holds the keys given, the rest comes from pathDefaults
+      parameters:
+        - { name: name, in: query, required: true, description: "The entry's name or its pattern (~^cam(\\d+)$); all, all_others and ~^.*$ are one entry.", schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: "path already exists, an invalid name, json: unknown field, a type Go's decoder refuses, or a rule of the file (the words of the refusal).", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    patch:
+      tags: [Paths]
+      summary: Merge the keys given into an entry (PATCH /v3/config/paths/patch/<name>); a secret sent back as shown is kept
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "404": { description: "path not found.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    put:
+      tags: [Paths]
+      summary: Replace an entry, the defaults for the rest, creating it when it is not there (POST /v3/config/paths/replace/<name>)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    delete:
+      tags: [Paths]
+      summary: Remove an entry (DELETE /v3/config/paths/delete/<name>)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "403": { description: api.allow_path_changes is false. }
+        "404": { description: "path not found: a second delete.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "429": { description: More than 20 changes in a minute from one address. }
+
+  /api/paths/defaults:
+    get:
+      tags: [Paths]
+      summary: pathDefaults with MediaMTX's own for what the file leaves out (GET /v3/config/pathdefaults/get)
+      responses:
+        "200": { description: Every key with its default., content: { application/json: { schema: { type: object } } } }
+        "501": { description: The build holds no path table. }
+    patch:
+      tags: [Paths]
+      summary: Merge the keys given into pathDefaults (PATCH /v3/config/pathdefaults/patch)
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add; every entry is checked against the new defaults., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+
   /api/hooks:
     get:
       tags: [Hooks]

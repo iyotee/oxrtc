@@ -523,7 +523,8 @@ impl Walker {
                         .into_iter()
                         .map(|root| {
                             let root = PathBuf::from(root);
-                            if root.is_absolute() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
+                            // Rooted, not `is_absolute`: `/media` on Windows has no drive and is still a root.
+                            if root.has_root() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
                         })
                         .collect::<Result<_, _>>()?;
                 }
@@ -532,6 +533,20 @@ impl Walker {
                         Value::Bool(b) => Some(*b),
                         Value::Null => None,
                         _ => return Err(invalid("ffmpeg.allow_devices", "true or false")),
+                    }
+                }
+                "allow_screen" => {
+                    ffmpeg.allow_screen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_screen", "true or false")),
+                    }
+                }
+                "allow_listen" => {
+                    ffmpeg.allow_listen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_listen", "true or false")),
                     }
                 }
                 template => {

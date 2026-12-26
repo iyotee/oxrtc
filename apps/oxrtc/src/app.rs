@@ -517,6 +517,12 @@ impl App {
         let ffmpeg_defaults = FfmpegConfig::default();
         let bin = ffmpeg_bin(config.ffmpeg.bin.as_deref(), ffmpeg_env);
         let confine = crate::confine::ffmpeg(&bin, config.ffmpeg.max_memory_mib).await;
+        let access = oxrtc_ffmpeg::AccessPolicy {
+            files: config.ffmpeg.allow_files.clone(),
+            devices: config.ffmpeg.allow_devices.unwrap_or(false),
+            screen: config.ffmpeg.allow_screen.unwrap_or(false),
+            listen: config.ffmpeg.allow_listen.unwrap_or(false),
+        };
         let ffmpeg = FfmpegConfig {
             bin,
             confine,
@@ -524,6 +530,8 @@ impl App {
             relay: listen::reachable(addrs.rtsp).to_string(),
             max_processes: config.ffmpeg.max_processes.unwrap_or(ffmpeg_defaults.max_processes),
             native_audio: config.ffmpeg.native_audio.unwrap_or(ffmpeg_defaults.native_audio),
+            // What the file lets a source touch: nothing until it says so (F16 FFIN3).
+            access: access.clone(),
             ..ffmpeg_defaults
         };
         let factory = Arc::new(
@@ -536,10 +544,7 @@ impl App {
         let probes = crate::ffmpeg_probes::Probes::new(
             factory.clone(),
             oxrtc_ffmpeg::hardware::HardwareProbe::new(&ffmpeg),
-            crate::ffmpeg_probes::Policy {
-                files: config.ffmpeg.allow_files.clone(),
-                devices: config.ffmpeg.allow_devices.unwrap_or(false),
-            },
+            access,
         );
         let set = rtsp_factory.set(Arc::new(RtspFactory::new(rtsp_client))) & ffmpeg_factory.set(factory);
         if !set {
@@ -552,6 +557,9 @@ impl App {
             .with_reported_version(config.api.reported_version)
             .with_web_ui(config.api.web_ui)
             .with_v3(config.api.v3)
+            // The table `/api/paths/config` reads and changes: the file's own, kept in memory
+            // (nothing applies it to the streams until PC4, so a change answers what it would be).
+            .with_paths(Arc::new(oxrtc_api::MemoryPaths::new(config.paths.clone())))
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
