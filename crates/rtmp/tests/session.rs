@@ -14,7 +14,7 @@ use common::peers::{go2rtc, mediamtx, start_go2rtc, start_mediamtx};
 use common::{Wire, media_message};
 use oxrtc_flv::amf::{AmfValue, Limits, read_items};
 use oxrtc_rtmp::message::{AUDIO, COMMAND_AMF0, VIDEO};
-use oxrtc_rtmp::{Action, CloseReason, Event, PlayStart, ServerSession, SessionConfig};
+use oxrtc_rtmp::{Action, CloseReason, Event, Message, PlayStart, ServerSession, SessionConfig};
 use tokio::net::TcpListener;
 
 /// A connection served by a `ServerSession` that accepts every publish and
@@ -326,4 +326,64 @@ async fn mediamtx_plays_through_the_session() {
     let names = served.said_names();
     assert_eq!(names[..2], ["_result", "_result"], "{names:?}");
     assert!(names.contains(&"NetStream.Play.Start".to_owned()), "{names:?}");
+}
+
+/// The `onStatus` codes of what a reference server sent a player (the captured
+/// `-server` fixtures of D86).
+fn reference_codes(name: &str) -> Vec<String> {
+    let path = format!("{}/tests/fixtures/{name}.bin", env!("CARGO_MANIFEST_DIR"));
+    let data = std::fs::read(path).unwrap();
+    let mut handshake = oxrtc_rtmp::ClientHandshake::plain(0, &mut Vec::new()).unwrap();
+    let used = handshake.advance(&data, &mut Vec::new()).unwrap();
+    let mut reader = oxrtc_rtmp::ChunkReader::new(oxrtc_rtmp::ChunkLimits::default());
+    let mut input = bytes::BytesMut::from(&data[used..]);
+    let mut codes = Vec::new();
+    while let Some(message) = reader.read(&mut input).unwrap() {
+        if message.type_id != COMMAND_AMF0 {
+            continue;
+        }
+        let values = read_items(&message.payload, &Limits::default()).unwrap();
+        if values[0].as_str() == Some("onStatus") {
+            codes.push(values[3].get("code").and_then(AmfValue::as_str).unwrap().to_owned());
+        }
+    }
+    codes
+}
+
+/// What the session says a player is at least what go2rtc 1.9.15 and MediaMTX
+/// 1.21.3 say, in their order (D204's table): the statuses of both are in ours.
+#[test]
+fn a_player_is_told_every_status_the_references_tell_it() {
+    let mut session = ServerSession::new(SessionConfig::default());
+    let object = AmfValue::object([("app", "cam".into()), ("flashVer", "LNX 9,0,124,2".into())]);
+    let mut said = Vec::new();
+    let ask = |session: &mut ServerSession, stream_id: u32, values: &[AmfValue]| {
+        let payload = oxrtc_flv::amf::write_items(values).unwrap();
+        let message =
+            Message { chunk_stream_id: 3, timestamp: 0, type_id: COMMAND_AMF0, stream_id, payload: payload.into() };
+        session.on_message(message)
+    };
+    ask(&mut session, 0, &["connect".into(), 1.0.into(), object]);
+    ask(&mut session, 0, &["createStream".into(), 2.0.into(), AmfValue::Null]);
+    ask(&mut session, 1, &["play".into(), 3.0.into(), AmfValue::Null, "".into()]);
+    for action in session.play_started(1) {
+        if let Action::Send(message) = action
+            && message.type_id == COMMAND_AMF0
+        {
+            let values = read_items(&message.payload, &Limits::default()).unwrap();
+            if let Some(code) = values.get(3).and_then(|i| i.get("code")).and_then(AmfValue::as_str) {
+                said.push(code.to_owned());
+            }
+        }
+    }
+    for reference in ["go2rtc-1.9.15-server", "mediamtx-1.21.3-server"] {
+        let theirs = reference_codes(reference);
+        assert!(!theirs.is_empty(), "{reference}");
+        let at: Vec<_> = theirs.iter().map(|code| said.iter().position(|ours| ours == code)).collect();
+        assert!(at.iter().all(Option::is_some), "{reference} says {theirs:?}, the session {said:?}");
+        let order: Vec<_> = at.into_iter().flatten().collect();
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(order, sorted, "{reference}'s order is not ours");
+    }
 }
