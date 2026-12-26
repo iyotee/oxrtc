@@ -59,10 +59,11 @@ async fn media(State(state): State<ApiState>, request: Request) -> Response {
 /// The API's credential, in the request's `Authorization`; the refusal is
 /// MediaMTX's body with this server's challenge.
 async fn require(State(state): State<ApiState>, request: Request, next: Next) -> Response {
-    if *state.auth != Auth::Unauthenticated && state.auth.allows(request.headers()) {
+    let settings = state.settings();
+    if *settings.auth != Auth::Unauthenticated && settings.auth.allows(request.headers()) {
         return next.run(request).await;
     }
-    let challenge = if state.auth.has_basic() { BASIC_CHALLENGE } else { BEARER_CHALLENGE };
+    let challenge = if settings.auth.has_basic() { BASIC_CHALLENGE } else { BEARER_CHALLENGE };
     let mut response = recordings::refused(StatusCode::UNAUTHORIZED, "authentication error");
     response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
     response
