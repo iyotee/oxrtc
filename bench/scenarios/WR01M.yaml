@@ -1,0 +1,16 @@
+id: WR01M
+title: Pulled camera - cold first frame and the steady latency, the camera server a MediaMTX
+measures: [first_frame, latency]
+status: ready
+notes: >
+  WR01 against a MediaMTX camera server (`upstream: mediamtx`): the contenders pull `/<path>/whep` of a MediaMTX
+  instead of `/api/webrtc` of a go2rtc, so that the rows are not go2rtc-to-go2rtc alone. Everything else is WR01's.
+duration_s: 270
+camera_source: whep
+upstream: mediamtx
+cameras:
+  count: 2
+  profile: {codec: h264, width: 1920, height: 1080, fps: "100/7", gop: 69}
+webrtc:
+  - {cameras: [1], per_camera: 1, want: copy, decode_first: 0, cycles: 10, hold_ms: 1000, gap_ms: 12000, spread_ms: 4830}
+  - {cameras: [2], per_camera: 1, want: copy, decode_first: 1}

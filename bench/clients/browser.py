@@ -40,6 +40,8 @@ class Viewer:
     # Each presented picture is also read as `camera`, `slate` or `other` (framecode.classify_rgba): scenarios
     # with `always:` (F24B1).
     classify: bool = False
+    # The viewer arrives this long after the run begins (AA02: twenty arrivals eight seconds apart; webrtc `stagger_ms`).
+    start_ms: int = 0
 
     def job(self) -> dict:
         return {
@@ -48,6 +50,7 @@ class Viewer:
             "cycles": self.cycles, "holdAfterFirstFrameMs": self.hold_after_first_frame_ms,
             "gapMs": self.gap_ms, "cycleDelaysMs": cycle_delays(self.cycles, self.spread_ms),
             "reconnect": self.reconnect, "classify": self.classify,
+            "startDelayMs": self.start_ms,
         }
 
 
@@ -240,6 +243,10 @@ def analyze_viewer(viewer: dict, e0: float | None, frame_ms: float, skip_s: floa
         "reconnect_attempts": len(every) - len(attempts),
         "failed_attempts": sum(1 for a in attempts if a.get("firstFrameMs") is None),
         "first_frame_ms": first,
+        # The first frame decomposed, from the POST (WR01): its answer, ICE connected, the first track, each of the
+        # attempts that showed a picture (a server that pulls on demand answers after its upstream is connected).
+        **{key: [a[src] for a in attempts if a.get("firstFrameMs") is not None and a.get(src) is not None]
+           for key, src in (("answer_ms", "answerMs"), ("ice_connected_ms", "iceConnectedMs"), ("track_ms", "trackMs"))},
         "frames_presented": len(frames),
         "error": viewer.get("error") or next((a.get("error") for a in attempts if a.get("error")), None),
     }

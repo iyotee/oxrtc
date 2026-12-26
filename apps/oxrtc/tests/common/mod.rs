@@ -5,6 +5,7 @@
 
 pub mod http;
 pub mod launch;
+pub mod raw;
 pub mod reader;
 pub mod webcam;
 pub mod whep;
@@ -162,6 +163,8 @@ pub async fn remove_dir(dir: &Path) {
 pub struct FakeCamera {
     child: Child,
     publisher: Option<Child>,
+    /// FFmpeg's sound options of the publisher, to start it again ([`FakeCamera::come_back`]).
+    audio: Vec<String>,
     dir: PathBuf,
     pub rtsp_port: u16,
     /// go2rtc's own API, which tests read for what it answers as a peer.
@@ -199,7 +202,7 @@ impl FakeCamera {
             .kill_on_drop(true)
             .spawn()
             .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.go2rtc.display()));
-        let mut me = Self { child, publisher: None, dir, rtsp_port: rtsp, api_port: api };
+        let mut me = Self { child, publisher: None, audio: Vec::new(), dir, rtsp_port: rtsp, api_port: api };
         // 30 s, as the publication below: go2rtc.exe did not listen within 10 s
         // in 3 runs of 20 on this PC with every core busy (its log nearly empty:
         // not started yet, no defect to wait for).
@@ -248,22 +251,8 @@ impl FakeCamera {
     async fn publishing(tools: &Tools, audio: &[&str], sound: &str) -> Self {
         let mut me = Self::start(tools).await;
         let target = me.url("with_sound");
-        let spawn = || {
-            Command::new(&tools.ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-re"])
-                .args(["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25"])
-                .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000"])
-                .args(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "25", "-bf", "0"])
-                .args(["-pix_fmt", "yuv420p"])
-                .args(audio)
-                .args(["-f", "rtsp", "-rtsp_transport", "tcp", &target])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.ffmpeg.display()))
-        };
+        me.audio = audio.iter().map(|a| (*a).to_owned()).collect();
+        let spawn = || publisher_process(tools, &target, audio);
         me.publisher = Some(spawn());
         // Each probe is bounded: before the publication, ffprobe can wait on
         // go2rtc for longer than the whole deadline. A publisher that exited
@@ -301,6 +290,21 @@ impl FakeCamera {
         format!("rtsp://{CAMERA_USER}:{CAMERA_PASS}@127.0.0.1:{}/{path}", self.rtsp_port)
     }
 
+    /// The camera drops: the publisher is killed, go2rtc's `/with_sound` has
+    /// no producer, and what reads it is disconnected.
+    pub async fn go_away(&mut self) {
+        if let Some(mut publisher) = self.publisher.take() {
+            let _ = publisher.kill().await;
+            let _ = publisher.wait().await;
+        }
+    }
+
+    /// The camera returns: the same publisher, the same path, a new clock.
+    pub async fn come_back(&mut self, tools: &Tools) {
+        let audio: Vec<&str> = self.audio.iter().map(String::as_str).collect();
+        self.publisher = Some(publisher_process(tools, &self.url("with_sound"), &audio));
+    }
+
     /// Kills go2rtc through its handle and removes its directory.
     pub async fn stop(mut self) {
         if let Some(mut publisher) = self.publisher.take() {
@@ -309,6 +313,25 @@ impl FakeCamera {
         let _ = self.child.kill().await;
         remove_dir(&self.dir).await;
     }
+}
+
+/// FFmpeg publishing 1280x720 H.264 at 25 fps (a keyframe each second) and the
+/// sound `audio` encodes to `target`, in real time.
+fn publisher_process(tools: &Tools, target: &str, audio: &[&str]) -> Child {
+    Command::new(&tools.ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-re"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "25", "-bf", "0"])
+        .args(["-pix_fmt", "yuv420p"])
+        .args(audio)
+        .args(["-f", "rtsp", "-rtsp_transport", "tcp", target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap_or_else(|e| panic!("{} exists but did not start: {e}", tools.ffmpeg.display()))
 }
 
 // ---------------------------------------------------------------- oxrtc

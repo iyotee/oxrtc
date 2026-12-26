@@ -48,12 +48,20 @@ fn is_v3(path: &str) -> bool {
 
 /// An RTSPtoWeb route (HASSHM1): outside `/api`, RTSPtoWeb's own spelling.
 fn is_shim(path: &str) -> bool {
-    path == "/static" || path == "/streams" || path == "/schema.json" || path.starts_with("/stream/")
+    path == "/static"
+        || path == "/streams"
+        || path == "/stream"
+        || path == "/schema.json"
+        || path.starts_with("/stream/")
+        || path.starts_with("/streams/")
 }
 
 /// A `ROUTES` entry of the RTSPtoWeb routes (`/stream/x/channel/0/add`) as
 /// the page spells it (`/stream/{id}/channel/{channel}/add`).
 fn shim_template(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/stream/receiver/").or_else(|| path.strip_prefix("/stream/codec/")) {
+        return path.replace(rest, "{id}");
+    }
     match path.strip_prefix("/stream/x/") {
         Some(rest) => match rest.strip_prefix("channel/0") {
             Some(tail) => format!("/stream/{{id}}/channel/{{channel}}{tail}"),
@@ -81,6 +89,9 @@ async fn described(api: &Api) -> BTreeSet<(String, String)> {
 /// A `ROUTES` entry of the native v1 API (`/api/v1/streams/x/restart`) as the
 /// page spells it (`/api/v1/streams/{name}/restart`).
 fn v1_template(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/api/v1/config/streams/") {
+        return format!("/api/v1/config/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest));
+    }
     match path.strip_prefix("/api/v1/streams/") {
         Some(rest) => format!("/api/v1/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest)),
         None => path.to_owned(),

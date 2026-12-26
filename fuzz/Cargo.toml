@@ -130,6 +130,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ice_candidate_line"
+path = "fuzz_targets/ice_candidate_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pull_datagrams"
+path = "fuzz_targets/pull_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mic_rtp"
 path = "fuzz_targets/mic_rtp.rs"
 test = false
@@ -361,6 +375,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_body"
+path = "fuzz_targets/paths_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_query"
 path = "fuzz_targets/control_query.rs"
 test = false
@@ -405,6 +426,27 @@ bench = false
 [[bin]]
 name = "auth_credential"
 path = "fuzz_targets/auth_credential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_cidr"
+path = "fuzz_targets/auth_cidr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_config"
+path = "fuzz_targets/auth_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth_pattern"
+path = "fuzz_targets/auth_pattern.rs"
 test = false
 doc = false
 bench = false
@@ -496,6 +538,13 @@ bench = false
 [[bin]]
 name = "raw_sniff"
 path = "fuzz_targets/raw_sniff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "annexb_stream"
+path = "fuzz_targets/annexb_stream.rs"
 test = false
 doc = false
 bench = false
@@ -641,6 +690,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "stream_uri"
+path = "fuzz_targets/stream_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "soap_xml"
 path = "fuzz_targets/soap_xml.rs"
 test = false
@@ -671,6 +727,13 @@ bench = false
 [[bin]]
 name = "path_template"
 path = "fuzz_targets/path_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_table"
+path = "fuzz_targets/path_table.rs"
 test = false
 doc = false
 bench = false
@@ -734,6 +797,20 @@ bench = false
 [[bin]]
 name = "rtp_receiver"
 path = "fuzz_targets/rtp_receiver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_config"
+path = "fuzz_targets/stream_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtsp_target"
+path = "fuzz_targets/rtsp_target.rs"
 test = false
 doc = false
 bench = false

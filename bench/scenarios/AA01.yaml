@@ -1,11 +1,7 @@
 id: AA01
 title: Always-available continuity - the camera is cut for 10 s, then 60 s, and the viewers never reconnect
 measures: [always-available]
-status: not-implemented
-reason: >
-  oxrtc's always_available section is not on origin/main yet (F24 core A4 and the section P1/P2: PLAN-F24-ALWAYS.md);
-  the harness is ready (F24B1) and F24B2 flips this to ready once its smoke run passes. MediaMTX's alwaysAvailable and
-  go2rtc's freeze run today.
+status: ready
 notes: >
   One 1920x1080 H.264 camera at 25 fps, a keyframe a second, with A-law sound. One WebRTC viewer in headless Edge and
   one FFmpeg RTSP reader read it and NEVER reconnect (R01's viewer reconnects as openIVR's live view does: this one
@@ -21,6 +17,13 @@ notes: >
   oxrtc keep it: with `always:` MediaMTX should not close it either, and the figure `connection_resets` says
   whether it did (F24B2 measures it). The slate is not a camera picture: the frame code is not on it, so
   glass-to-glass latency is never read across a slate.
+  Measured in the smoke run of F24B2 (80 s, so the first outage only; a shortened run is never a result), 2026-12-22:
+  MediaMTX 1.21.3 does not show its slate until the cut camera's silence has lasted its `readTimeout` (10 s: `[RTSP
+  source] TCP timeout` in its log), so for a 10 s fault the viewer waits 9.6 s for the slate, and the RTSP reader
+  10 s for a packet; that is what the row measures for a camera whose server keeps the connection open and sends
+  nothing (R01's mechanism). It also compares a source's tracks with the declared ones by POSITION: the bench's
+  camera server lists sound first in some runs and video first in others, so the harness reads the order with
+  ffprobe and tells MediaMTX the tracks in it (`always_keys.in_order`), the record says which (`camera_order`).
 duration_s: 150
 cameras:
   count: 1

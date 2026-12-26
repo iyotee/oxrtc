@@ -141,7 +141,16 @@ fn kept_secrets(state: &ApiState, streams: [Option<&str>; 2], sources: Vec<Strin
         return sources;
     }
     let held: Vec<Arc<Stream>> = streams.into_iter().flatten().filter_map(|name| state.hub.get(name)).collect();
-    let mut existing: Vec<oxrtc_core::SourceSpec> = held.iter().flat_map(|s| s.specs()).collect();
+    restore_redacted(held.iter().flat_map(|s| s.specs()).collect(), sources)
+}
+
+/// [`kept_secrets`]' rule on the sources `existing` stands for: each source
+/// that is exactly the redacted form of an existing one is given back that
+/// one. Shared with `/api/v1/config/streams` (F21G3).
+pub(crate) fn restore_redacted(mut existing: Vec<oxrtc_core::SourceSpec>, sources: Vec<String>) -> Vec<String> {
+    if !sources.iter().any(|s| s.contains("***")) {
+        return sources;
+    }
     sources
         .into_iter()
         .map(|source| {
@@ -278,10 +287,16 @@ fn own_stream(state: &ApiState, src: &str) -> Option<String> {
 /// The name of a stream set from `src` alone: the same for the same source
 /// (FNV-1a, 64 bits).
 pub(crate) fn named_after(src: &str) -> String {
-    let hash = src
+    format!("src_{}", fnv_hex(src))
+}
+
+/// FNV-1a over `text`, 64 bits, as 16 hex digits: the part of a name that
+/// stands for an address (`src_...`, and `rtspw_...` for the RTSPtoWeb shim).
+pub(crate) fn fnv_hex(text: &str) -> String {
+    let hash = text
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
-    format!("src_{hash:016x}")
+    format!("{hash:016x}")
 }
 
 /// `GET /api/streams.dot[?src=a&src=b]`: the streams as a Graphviz graph,

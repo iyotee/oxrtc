@@ -37,6 +37,7 @@ webrtc:
         gop_cache_mib: Some(32),
         idle_grace_ms: Some(2500),
         transcode_idle_grace_ms: Some(0),
+        max_dynamic_streams: None,
     };
     assert_eq!(cfg.api.streams, streams);
     assert_eq!(cfg.rtsp.queue, QueueLimits { max_mib: Some(48), max_seconds: Some(15) });
@@ -182,4 +183,28 @@ fn every_hls_key_is_documented_with_the_others() {
     for key in config::HLS_KEYS {
         assert!(doc.contains(&format!("| `hls.{key}` |")), "hls.{key} is not in COMPATIBILITY.md's table of keys");
     }
+}
+
+#[test]
+fn the_dynamic_stream_bound_and_the_path_permission_are_read_with_their_defaults() {
+    let (cfg, warnings) = config::parse("api:\n  token: t\n").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(cfg.api.streams.max_dynamic_streams, None);
+    assert_eq!(cfg.api.streams.dynamic_streams(), config::DEFAULT_MAX_DYNAMIC_STREAMS);
+    assert_eq!(config::DEFAULT_MAX_DYNAMIC_STREAMS, 256);
+    assert!(!cfg.api.permissions.path_changes, "off by default (D48)");
+
+    for (text, want) in [("0", 0), ("1", 1), ("65536", 65536)] {
+        let (cfg, _) = config::parse(&format!("api:\n  token: t\n  max_dynamic_streams: {text}\n")).unwrap();
+        assert_eq!(cfg.api.streams.dynamic_streams(), want, "{text}");
+    }
+    // An empty value keeps the default.
+    let (cfg, _) = config::parse("api:\n  token: t\n  max_dynamic_streams:\n").unwrap();
+    assert_eq!(cfg.api.streams.dynamic_streams(), 256);
+    for bad in ["65537", "-1", "1.5", "\"many\"", "[1]", "true"] {
+        let error = config::parse(&format!("api:\n  token: t\n  max_dynamic_streams: {bad}\n")).unwrap_err();
+        assert!(error.to_string().contains("api.max_dynamic_streams"), "{bad}: {error}");
+    }
+    let (cfg, _) = config::parse("api:\n  token: t\n  allow_path_changes: true\n").unwrap();
+    assert!(cfg.api.permissions.path_changes);
 }

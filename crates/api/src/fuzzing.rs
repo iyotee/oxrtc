@@ -36,6 +36,10 @@ pub use origins_harness::origins;
 mod paths_harness;
 pub use paths_harness::paths_config;
 
+#[path = "fuzzing_paths_body.rs"]
+mod paths_body_harness;
+pub use paths_body_harness::paths_body;
+
 #[path = "fuzzing_paths_query.rs"]
 mod paths_query_harness;
 pub use paths_query_harness::paths_query;
@@ -254,8 +258,13 @@ fn raw_query(query: &str) -> Result<(), String> {
 pub fn mp4_query(data: &[u8]) -> Result<(), String> {
     let Ok(query) = std::str::from_utf8(data) else { return Ok(()) };
     raw_query(query)?;
-    if let Ok(wish) = crate::mp4::stream_wish(query) {
-        let writable = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    // `stream.mp4`'s wish and `stream.ts`'s, each narrowed to what its writer takes.
+    let mp4_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    let ts_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus];
+    for (wish, writable) in
+        [(crate::mp4::stream_wish(query), mp4_codecs.as_slice()), (crate::ts::stream_wish(query), ts_codecs.as_slice())]
+    {
+        let Ok(wish) = wish else { continue };
         for kind in [MediaKind::Video, MediaKind::Audio] {
             match wish.want.get(kind) {
                 MediaWant::Any => return Err(format!("{query:?} asks for any {kind:?}")),
@@ -472,3 +481,7 @@ pub fn web_headers(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[path = "fuzzing_streamcfg.rs"]
+mod streamcfg_harness;
+pub use streamcfg_harness::stream_config;

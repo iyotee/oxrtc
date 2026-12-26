@@ -4,8 +4,8 @@
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde_json::{Map, Value};
@@ -14,7 +14,6 @@ use super::answers;
 use super::forms::{self, Definition};
 use super::registry::{Refusal, Shown};
 use crate::ApiState;
-use crate::routes::MAX_BODY_BYTES;
 
 /// The routes that answer at once, `/stream/...` management included.
 pub fn quick(state: &ApiState) -> Router<ApiState> {
@@ -26,15 +25,18 @@ pub fn quick(state: &ApiState) -> Router<ApiState> {
         .route("/streams", get(list))
         .route("/stream/{id}/add", post(add))
         .route("/stream/{id}/edit", post(edit))
-        .route("/stream/{id}/delete", get(delete))
+        .route("/stream/{id}/delete", get(delete).post(delete).delete(delete))
         .route("/stream/{id}/reload", get(reload))
         .route("/stream/{id}/info", get(info))
         .route("/stream/{id}/channel/{channel}/add", post(channel_add))
         .route("/stream/{id}/channel/{channel}/edit", post(channel_edit))
-        .route("/stream/{id}/channel/{channel}/delete", get(channel_delete))
+        .route("/stream/{id}/channel/{channel}/delete", get(channel_delete).post(channel_delete).delete(channel_delete))
         .route("/stream/{id}/channel/{channel}/reload", get(channel_reload))
         .route("/stream/{id}/channel/{channel}/info", get(channel_info))
         .route("/stream/{id}/channel/{channel}/codec", get(channel_codec))
+        .merge(super::offer::quick())
+        .merge(super::batch::router())
+        .merge(super::playback::router())
 }
 
 /// The offer route, which waits for the source as `POST /api/webrtc` does.
@@ -42,11 +44,11 @@ pub fn slow(state: &ApiState) -> Router<ApiState> {
     if !state.rtsp_to_web.settings.enabled {
         return Router::new();
     }
-    Router::new().route("/stream/{id}/channel/{channel}/webrtc", post(webrtc))
+    Router::new().route("/stream/{id}/channel/{channel}/webrtc", post(super::offer::webrtc)).merge(super::offer::slow())
 }
 
 /// An early refusal: small to carry in a `Result`, written as RTSPtoWeb's answer.
-struct Stop {
+pub(super) struct Stop {
     status: StatusCode,
     reason: String,
 }
@@ -69,7 +71,7 @@ fn refuse(refusal: &Refusal) -> Response {
 }
 
 /// Whether the route that changes the server may answer: `api.allow_stream_changes`.
-fn may_change(state: &ApiState) -> Result<(), Stop> {
+pub(super) fn may_change(state: &ApiState) -> Result<(), Stop> {
     if state.settings().permissions.stream_changes {
         Ok(())
     } else {
@@ -88,16 +90,12 @@ fn may_change_by_get(state: &ApiState, headers: &HeaderMap) -> Result<(), Stop> 
     Ok(())
 }
 
-fn checked_id(id: &str) -> Result<(), Stop> {
-    if forms::valid_id(id) {
-        Ok(())
-    } else {
-        Err(Stop::new(StatusCode::BAD_REQUEST, "a stream id is 1 to 64 characters of letters, digits, - _ . and :"))
-    }
+pub(super) fn checked_id(id: &str) -> Result<(), Stop> {
+    if forms::valid_id(id) { Ok(()) } else { Err(Stop::new(StatusCode::BAD_REQUEST, forms::ID_RULE)) }
 }
 
 /// The channel of a route: `0` is the only one a stream has.
-fn checked_channel(channel: &str) -> Result<(), Stop> {
+pub(super) fn checked_channel(channel: &str) -> Result<(), Stop> {
     if !forms::valid_channel(channel) {
         return Err(Stop::new(StatusCode::BAD_REQUEST, "a channel is a number"));
     }
@@ -280,6 +278,11 @@ async fn channel_codec(State(state): State<ApiState>, Path((id, channel)): Path<
     let Some(stream) = state.hub.get(&forms::stream_name(&id)) else {
         return answers::fail(StatusCode::NOT_FOUND, "stream not found");
     };
+    answers::ok(Value::Array(codec_list(&stream)))
+}
+
+/// The codecs of a stream's tracks at the moment, as `{"Type": "H264", "kind": "video"}`.
+pub(super) fn codec_list(stream: &oxrtc_core::Stream) -> Vec<Value> {
     let mut codecs: Vec<Value> = Vec::new();
     for source in stream.snapshot().sources {
         for track in source.tracks {
@@ -291,52 +294,5 @@ async fn channel_codec(State(state): State<ApiState>, Path((id, channel)): Path<
             break;
         }
     }
-    answers::ok(Value::Array(codecs))
-}
-
-/// `POST /stream/<id>/channel/<n>/webrtc`: the offer in the form field `data`
-/// (base64), the answer as base64 text. Any stream of the hub may be watched
-/// through it, as `POST /api/webrtc?src=` does for the same credential.
-async fn webrtc(
-    State(state): State<ApiState>,
-    Path((id, channel)): Path<(String, String)>,
-    request: Request,
-) -> Response {
-    if let Err(stop) = checked_id(&id).and_then(|()| checked_channel(&channel)) {
-        return stop.into();
-    }
-    let Some(stream) = state.hub.get(&forms::stream_name(&id)) else {
-        return answers::fail(StatusCode::NOT_FOUND, "stream not found");
-    };
-    let Some(answerer) = state.answerer.clone() else {
-        return answers::fail(StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled");
-    };
-    let remote = crate::mp4::remote(request.extensions());
-    let user_agent = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let prefix = crate::resource::public_prefix(&state, request.headers());
-    let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES).await else {
-        return answers::fail(StatusCode::PAYLOAD_TOO_LARGE, "offer too large");
-    };
-    let offer = match forms::offer(&body) {
-        Ok(offer) => offer,
-        Err(reason) => return answers::fail(StatusCode::BAD_REQUEST, &reason),
-    };
-    state.rtsp_to_web.registry.touch(&id);
-    let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, remote, user_agent).await {
-        Ok(answered) => {
-            let text = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, answered.sdp.as_bytes());
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                .header(header::LOCATION, crate::resource::location(&prefix, &answered.resource))
-                .header("Accept-Patch", crate::resource::TRICKLE_CONTENT_TYPE)
-                .body(axum::body::Body::from(text))
-                .unwrap_or_else(|_| answers::fail(StatusCode::INTERNAL_SERVER_ERROR, "response"))
-        }
-        Err(error) => {
-            let fail = crate::routes::refused_offer(&state, &name, &error);
-            answers::fail(fail.status(), fail.message())
-        }
-    }
+    codecs
 }

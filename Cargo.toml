@@ -25,6 +25,7 @@ oxrtc-recstore = { path = "crates/recstore", version = "0.3.0" }
 oxrtc-rawnet = { path = "crates/rawnet", version = "0.3.0" }
 oxrtc-rawfmt = { path = "crates/rawfmt", version = "0.3.0" }
 oxrtc-rtmp = { path = "crates/rtmp", version = "0.3.0" }
+oxrtc-record = { path = "crates/record", version = "0.3.0" }
 oxrtc-onvif = { path = "crates/onvif", version = "0.3.0" }
 oxrtc-rest = { path = "crates/rest", version = "0.3.0" }
 oxrtc-codec = { path = "crates/codec", version = "0.3.0" }

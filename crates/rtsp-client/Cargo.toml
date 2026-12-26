@@ -16,16 +16,22 @@ fuzzing = []
 oxrtc-core.workspace = true
 oxrtc-net.workspace = true
 oxrtc-depacketize.workspace = true
+oxrtc-rtsp-tunnel = { path = "../rtsp-tunnel", version = "0.3.0", features = ["io"] }
+http-auth = "0.1.10"
+getrandom = "0.3"
 retina = "0.4.22"
 url = "2.5"
 bytes = "1.12"
-tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net"] }
+tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net", "io-util"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tracing = "0.1"
 percent-encoding = "2.3"
 
 [dev-dependencies]
 proptest.workspace = true
+# The tunnel front of the integration tests: the Digest check is written from the RFC.
+md-5 = "0.10"
+base64 = "0.22"
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "rt-multi-thread", "net", "process", "io-util", "test-util"] }
 # The fake RTSPS camera of the integration tests: a certificate of its own
 # (rcgen is dimpl's, on the same aws-lc-rs feature) served by rustls.

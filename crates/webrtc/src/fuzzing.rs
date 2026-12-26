@@ -21,6 +21,8 @@ use crate::turn::url;
 mod mic;
 #[path = "fuzzing_source.rs"]
 mod source;
+pub use crate::client::fuzz::pull_datagrams;
+pub use crate::client::fuzz_admit::ice_candidate_line;
 #[path = "fuzzing_whep.rs"]
 mod whep;
 #[path = "fuzzing_whip.rs"]

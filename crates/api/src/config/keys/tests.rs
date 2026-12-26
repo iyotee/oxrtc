@@ -24,6 +24,7 @@ fn each_section_file_holds_only_its_own_rows() {
         "preload",
         "ffmpeg",
         "hls",
+        "record",
         "talk",
         "always_available",
         "hass",

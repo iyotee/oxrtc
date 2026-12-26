@@ -158,11 +158,15 @@ pub struct AddressFilters {
     /// `udp4`, `udp6`, `tcp4`, `tcp6` or a CIDR, as go2rtc's `networks`
     /// writes them; empty is unrestricted.
     pub networks: Vec<String>,
-    /// Whether a session may gather a loopback host candidate. Only true
-    /// when the signalling host itself is loopback (D104): go2rtc cannot
-    /// pull over loopback at all (measured 2026-12-01, its client API has no
-    /// loopback filter and its producer retries forever); MediaMTX can.
+    /// Whether a session may gather a loopback host candidate when
+    /// `loopback` does not say. Set by the source's driver when the
+    /// signalling host itself is loopback (D104): go2rtc cannot pull over
+    /// loopback at all (measured 2026-12-01, its client API has no loopback
+    /// filter and its producer retries forever); MediaMTX can.
     pub allow_loopback: bool,
+    /// `webrtc.pull_loopback`: `Some` decides, `None` leaves it to
+    /// `allow_loopback`.
+    pub loopback: Option<bool>,
 }
 
 /// What a [`PeerConnector`] is given to open a session.
@@ -181,6 +185,19 @@ pub struct PeerConfig {
     pub udp_ports: Option<(u16, u16)>,
     /// Which local addresses this session may use.
     pub address_filters: AddressFilters,
+    /// The address the signalling went to: the class of the peer's
+    /// candidates a session may dial is bounded by its own (a public peer
+    /// cannot make this server probe a private address). `None` is unknown,
+    /// treated as public, the strictest (F29 WP3, D-admission).
+    pub signalling_ip: Option<IpAddr>,
+    /// The signalling host's name when it is not an address: the session
+    /// resolves it (5 s at most) when the peer's SDP arrives, if
+    /// `signalling_ip` is still unknown then.
+    pub signalling_name: Option<String>,
+    /// `#candidates=any`: the peer's candidates are dialled whatever their
+    /// class (never port 0, an unspecified or multicast address, a name, or
+    /// the cloud metadata address).
+    pub candidates_any: bool,
     /// Caps the bitrate str0m asks a sender to use (REMB/transport-cc), when
     /// the peer can be told; `None` leaves it to str0m's own estimate.
     pub max_bitrate: Option<u32>,
@@ -322,6 +339,9 @@ pub trait PeerDataChannel: Send + Sync + 'static {
 /// is how the whep driver turns this into a listed source's detail).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PeerStats {
+    /// Candidates of the peer this session did not take (a class more
+    /// internal than the signalling host's, a name, port 0, past the bound).
+    pub candidates_refused: u64,
     /// The selected pair's remote address, once ICE has one.
     pub peer: Option<String>,
     /// How the selected pair is carried (`udp`, `tcp`, `relay`).

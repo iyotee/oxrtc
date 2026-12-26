@@ -211,6 +211,21 @@ impl SourceFactory for FakeFactory {
     }
 }
 
+/// Sources of the named schemes whatever follows them: a quiet source with no
+/// track, for a test that only needs the hub to accept the scheme (`rtsp:`
+/// without a camera behind it).
+pub struct AnyFactory(pub &'static [&'static str]);
+
+impl SourceFactory for AnyFactory {
+    fn schemes(&self) -> &[&'static str] {
+        self.0
+    }
+
+    fn build(&self, _spec: &SourceSpec, _ctx: &FactoryCtx) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        Ok(Arc::new(FakeDriver(Script::tracks(Vec::new(), 0))))
+    }
+}
+
 pub fn limits() -> Limits {
     Limits {
         idle_grace: Duration::from_millis(300),
@@ -396,8 +411,19 @@ impl Api {
     }
 
     pub fn build(configure: impl FnOnce(ApiState) -> ApiState) -> Self {
+        Self::build_accepting(&[], configure)
+    }
+
+    /// [`Self::build`] with a hub that also accepts sources of `schemes`
+    /// (see [`AnyFactory`]).
+    pub fn build_accepting(schemes: &'static [&'static str], configure: impl FnOnce(ApiState) -> ApiState) -> Self {
         let factory = Arc::new(FakeFactory::default());
-        let hub = hub(factory.clone());
+        let mut drivers = Drivers::new();
+        drivers.register(factory.clone());
+        if !schemes.is_empty() {
+            drivers.register(Arc::new(AnyFactory(schemes)));
+        }
+        let hub = Hub::new(drivers, limits());
         let state = configure(ApiState::new(hub.clone(), "1.2.3-test", auth()));
         Self { router: oxrtc_api::router(state), hub, factory }
     }
@@ -458,6 +484,13 @@ impl Reply {
 /// Every route of the API, with a method that reaches its handler.
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api"),
+    ("GET", "/api/paths/config"),
+    ("POST", "/api/paths/config?name=x"),
+    ("PATCH", "/api/paths/config?name=x"),
+    ("PUT", "/api/paths/config?name=x"),
+    ("DELETE", "/api/paths/config?name=x"),
+    ("GET", "/api/paths/defaults"),
+    ("PATCH", "/api/paths/defaults"),
     ("GET", "/api/schemes"),
     ("GET", "/api/openapi.yaml"),
     ("GET", "/api/schema.json"),
@@ -487,6 +520,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/frame.jpeg?src=x"),
     ("GET", "/api/stream.mp4?src=x"),
     ("GET", "/api/stream.aac?src=x"),
+    ("GET", "/api/stream.ts?src=x"),
     ("GET", "/api/frame.mp4?src=x"),
     ("GET", "/api/stream.mjpeg?src=x"),
     ("GET", "/api/stream.aac?src=x"),
@@ -499,21 +533,41 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/streams/x/kick"),
     ("GET", "/api/v1/listeners"),
     ("GET", "/api/v1/limits"),
+    ("GET", "/api/v1/config/streams"),
+    ("GET", "/api/v1/config/streams/x"),
+    ("PUT", "/api/v1/config/streams/x"),
+    ("PATCH", "/api/v1/config/streams/x"),
+    ("DELETE", "/api/v1/config/streams/x"),
+    ("GET", "/api/v1/config/history"),
+    ("POST", "/api/v1/config/rollback?to=1"),
+    ("POST", "/api/v1/config/validate"),
     // The RTSPtoWeb routes (HASSHM1).
     ("GET", "/static"),
     ("GET", "/streams"),
     ("POST", "/stream/x/add"),
     ("POST", "/stream/x/edit"),
     ("GET", "/stream/x/delete"),
+    ("POST", "/stream/x/delete"),
+    ("DELETE", "/stream/x/delete"),
     ("GET", "/stream/x/reload"),
     ("GET", "/stream/x/info"),
     ("POST", "/stream/x/channel/0/add"),
     ("POST", "/stream/x/channel/0/edit"),
     ("GET", "/stream/x/channel/0/delete"),
+    ("POST", "/stream/x/channel/0/delete"),
+    ("DELETE", "/stream/x/channel/0/delete"),
     ("GET", "/stream/x/channel/0/reload"),
     ("GET", "/stream/x/channel/0/info"),
     ("GET", "/stream/x/channel/0/codec"),
     ("POST", "/stream/x/channel/0/webrtc"),
+    // The older RTSPtoWebRTC server's routes, RTSPtoWeb's batch routes and its HLS addresses (HASSHM2).
+    ("POST", "/stream"),
+    ("POST", "/stream/receiver/x"),
+    ("GET", "/stream/codec/x"),
+    ("POST", "/streams/multi/control/add"),
+    ("POST", "/streams/multi/control/delete"),
+    ("GET", "/stream/x/channel/0/hls/live/index.m3u8"),
+    ("GET", "/stream/x/channel/0/hlsll/live/index.m3u8"),
     ("GET", "/api/hooks"),
     ("GET", "/api/hooks/deliveries"),
     ("GET", "/api/hooks/catalog"),

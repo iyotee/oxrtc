@@ -27,6 +27,8 @@ use crate::cli::{CliError, flag_name};
 pub enum AuthCommand {
     /// Print a `pass:` line for a password read from the terminal or standard input.
     Hash(HashArgs),
+    /// Ask the permission model what a request would get.
+    Check(crate::cli_auth_check::CheckArgs),
 }
 
 /// The hash to make.
@@ -78,6 +80,7 @@ impl Algorithm {
 pub fn parse<I: Iterator<Item = String>>(mut args: I) -> Result<AuthCommand, CliError> {
     match args.next().as_deref() {
         Some("hash") => {}
+        Some("check") => return crate::cli_auth_check::parse(args),
         Some(other) => return Err(CliError::Unknown(other.to_owned())),
         None => return Err(CliError::NoAuthVerb),
     }
@@ -134,6 +137,9 @@ pub enum AuthError {
     /// The two entries at the terminal differ.
     #[error("the two passwords differ")]
     Mismatch,
+    /// `auth check` could not build its answer (the message names the key, never a value).
+    #[error("{0}")]
+    Check(String),
     /// Nothing was typed or piped.
     #[error("no password was given")]
     NoPassword,

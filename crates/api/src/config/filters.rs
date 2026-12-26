@@ -88,6 +88,86 @@ pub(super) fn check_candidates(list: &[String]) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Reads one key of the vocabulary (`candidates`, `loopback`, `networks`,
+/// `interfaces`, `ips`, `udp_ports`) into `filters`; `false` when `key` is none
+/// of them. `path` names the key in a refusal.
+pub(super) fn set(filters: &mut WebRtcFilters, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
+    match key {
+        "candidates" => filters.candidates = addresses(value, path)?,
+        "ips" => filters.ips = addresses(value, path)?,
+        "loopback" => {
+            filters.loopback = match value {
+                Value::Bool(b) => Some(*b),
+                Value::Null => None,
+                _ => return Err(ConfigError::Invalid(format!("{path}: expected true or false"))),
+            }
+        }
+        "networks" => {
+            filters.networks = strings(value, path)?
+                .map(|list| {
+                    list.iter()
+                        .map(|name| {
+                            let lower = name.to_ascii_lowercase();
+                            matches!(lower.as_str(), "udp4" | "udp6" | "tcp4" | "tcp6").then_some(lower).ok_or_else(
+                                || ConfigError::Invalid(format!("{path}: each is udp4, udp6, tcp4 or tcp6")),
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?;
+        }
+        "interfaces" => {
+            filters.interfaces = strings(value, path)?;
+            if filters
+                .interfaces
+                .as_ref()
+                .is_some_and(|l| l.iter().any(|n| n.is_empty() || n.len() > MAX_INTERFACE_NAME))
+            {
+                return Err(ConfigError::Invalid(format!("{path}: names of 1 to {MAX_INTERFACE_NAME} bytes")));
+            }
+        }
+        "udp_ports" => {
+            let bad = || {
+                ConfigError::Invalid(format!(
+                    "{path}: expected [first, last] or 'first-last', two ports from 1 to 65535"
+                ))
+            };
+            filters.udp_ports = match value {
+                Value::Null => None,
+                Value::Sequence(items) => match items.as_slice() {
+                    [first, last] => {
+                        let port = |v: &Value| v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+                        match (port(first), port(last)) {
+                            (Some(first), Some(last)) if first <= last => Some((first, last)),
+                            _ => return Err(bad()),
+                        }
+                    }
+                    _ => return Err(bad()),
+                },
+                // `"first-last"`, as `rtsp.client.udp_ports` and MediaMTX write a range.
+                Value::String(text) => {
+                    let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p > 0);
+                    match text.split_once('-').map(|(first, last)| (port(first), port(last))) {
+                        Some((Some(first), Some(last))) if first <= last => Some((first, last)),
+                        _ => return Err(bad()),
+                    }
+                }
+                _ => return Err(bad()),
+            };
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Reads one of the five `webrtc.pull_*` keys (`pull_interfaces`, `pull_ips`,
+/// `pull_networks`, `pull_loopback`, `pull_udp_ports`): `name` is the key
+/// without its `pull_` prefix. The vocabulary and the bounds are the server
+/// filters' own.
+pub(super) fn set_pull(filters: &mut WebRtcFilters, name: &str, value: &Value) -> Result<(), ConfigError> {
+    set(filters, name, value, &format!("webrtc.pull_{name}")).map(drop)
+}
+
 /// Reads `webrtc.filters`.
 pub(super) fn parse(value: &Value, warnings: &mut Vec<String>) -> Result<WebRtcFilters, ConfigError> {
     let map = match value {
@@ -102,71 +182,8 @@ pub(super) fn parse(value: &Value, warnings: &mut Vec<String>) -> Result<WebRtcF
             continue;
         };
         let path = format!("webrtc.filters.{}", key.chars().take(64).collect::<String>());
-        match key {
-            "candidates" => filters.candidates = addresses(value, &path)?,
-            "ips" => filters.ips = addresses(value, &path)?,
-            "loopback" => {
-                filters.loopback = match value {
-                    Value::Bool(b) => Some(*b),
-                    Value::Null => None,
-                    _ => return Err(ConfigError::Invalid(format!("{path}: expected true or false"))),
-                }
-            }
-            "networks" => {
-                filters.networks = strings(value, &path)?
-                    .map(|list| {
-                        list.iter()
-                            .map(|name| {
-                                let lower = name.to_ascii_lowercase();
-                                matches!(lower.as_str(), "udp4" | "udp6" | "tcp4" | "tcp6").then_some(lower).ok_or_else(
-                                    || ConfigError::Invalid(format!("{path}: each is udp4, udp6, tcp4 or tcp6")),
-                                )
-                            })
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .transpose()?;
-            }
-            "interfaces" => {
-                filters.interfaces = strings(value, &path)?;
-                if filters
-                    .interfaces
-                    .as_ref()
-                    .is_some_and(|l| l.iter().any(|n| n.is_empty() || n.len() > MAX_INTERFACE_NAME))
-                {
-                    return Err(ConfigError::Invalid(format!("{path}: names of 1 to {MAX_INTERFACE_NAME} bytes")));
-                }
-            }
-            "udp_ports" => {
-                let bad = || {
-                    ConfigError::Invalid(format!(
-                        "{path}: expected [first, last] or 'first-last', two ports from 1 to 65535"
-                    ))
-                };
-                filters.udp_ports = match value {
-                    Value::Null => None,
-                    Value::Sequence(items) => match items.as_slice() {
-                        [first, last] => {
-                            let port = |v: &Value| v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
-                            match (port(first), port(last)) {
-                                (Some(first), Some(last)) if first <= last => Some((first, last)),
-                                _ => return Err(bad()),
-                            }
-                        }
-                        _ => return Err(bad()),
-                    },
-                    // `"first-last"`, as `rtsp.client.udp_ports` and MediaMTX write a range.
-                    Value::String(text) => {
-                        let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p > 0);
-                        match text.split_once('-').map(|(first, last)| (port(first), port(last))) {
-                            Some((Some(first), Some(last))) if first <= last => Some((first, last)),
-                            _ => return Err(bad()),
-                        }
-                    }
-                    _ => return Err(bad()),
-                };
-            }
-            other => warnings
-                .push(format!("unknown key webrtc.filters.{} ignored", other.chars().take(64).collect::<String>())),
+        if !set(&mut filters, key, value, &path)? {
+            warnings.push(format!("unknown key webrtc.filters.{} ignored", key.chars().take(64).collect::<String>()));
         }
     }
     Ok(filters)
