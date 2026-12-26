@@ -262,9 +262,10 @@ every stream path on almost any change - a log level included, measured by
 the plan of this gap). `GET /api/reload` answers the most recent report
 without starting one (`?history`: the last 16); `GET /api` carries it as
 `reload` where the API lets a client reload. The watcher (`app.watch`, below)
-reloads by itself when the file changes; the live settings and listener
-rebinding are later steps of this same gap (`docs/plans/handoff-2026-11-15/
-oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL3` to `F22RL7`).
+reloads by itself when the file changes; the live core, FFmpeg, RTSP and
+WebRTC settings and listener rebinding are later steps of this same gap
+(`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F22-CONFIG.md`,
+`F22RL4` to `F22RL7`).
 
 What a reload applies today, and what waits:
 
@@ -273,6 +274,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -652,6 +654,8 @@ preload:
 | `ffmpeg.h265_to_h264` | true/false | `true` | | an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level. Its cost is **one x264 encoder per watched camera** (FFmpeg with the `h264` template, `ffmpeg:<stream>#video=h264`; about 17 % of a core for 720p at 25 pictures a second, three cores for a noisy 3840x2160 one, x264 given one thread per 1920x1080 of the camera's picture, two at least: `#threads=4` at 3840x2160), shared by every such viewer of the camera, started by the first, stopped after `api.transcode_idle_grace_ms` once the last has gone, counted in `ffmpeg.max_processes`; the sound is the camera's own, as without it. A viewer that decodes the camera's H.265 never starts it, nor does a stream that has an H.264 source of its own. `false`: such a viewer gets the sound alone (go2rtc 1.9.15's answer), or the camera's H.265 when it lists H.265 (D57) |
 | `ffmpeg.allow_files` | list of absolute paths | none | each one absolute | the absolute directories and files an `ffmpeg:` source may read, and `GET /api/ffmpeg/files` lists (media files three levels down, a link only when its target is under the same root); none by default: no file input and a `403` from that route; file only |
 | `ffmpeg.allow_devices` | true/false | `false` | | whether `GET /api/ffmpeg/devices` lists the machine's cameras and microphones (and an `ffmpeg:` source may open one); off by default: a list of the hardware is not for every credential holder; file only |
+| `ffmpeg.allow_screen` | true/false | `false` | | whether an `ffmpeg:` source may capture the screen (`ffmpeg:screen`, F16 FFIN7); off by default: a screen shows more than any camera; file only |
+| `ffmpeg.allow_listen` | true/false | `false` | | whether an `ffmpeg:` input may open a listening socket (`udp://@:port`, a multicast join, `tcp://...?listen=1`, an SRT listener, an RTMP server, F16 FFIN8) instead of connecting out; off by default: a listener takes whatever any host sends it; file only |
 | `ffmpeg.<name>` | string | the built-in table below | | an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one. The arguments are split as a shell would split them and run with no shell; `{input}`, `{output}` and `{timeout}` are filled in |
 
 go2rtc reads oxrtc's `max_processes`, `max_memory_mib` and

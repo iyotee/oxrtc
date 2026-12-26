@@ -123,7 +123,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `ffmpeg.max_processes` | 64 | FFmpeg processes at once, stills included; go2rtc reads it as a template nothing names |
 | `ffmpeg.max_memory_mib` | 4096 | address space of each FFmpeg (`RLIMIT_AS`), Linux only, where FFmpeg runs confined through `oxrtc-exec` (ARCHITECTURE "Processes"); go2rtc reads it as a template nothing names |
 | `ffmpeg.native_audio` | `true` | an `ffmpeg:` sound transcode (`#audio=opus`, `pcma`, `pcmu`, `pcm` and their rates) of a stream of this server, its loopback RTSP URL or an `http(s)` WAV is made in process when the input is G.711 or L16, with no FFmpeg (W5, D37); `false` runs FFmpeg for every source, as before; go2rtc reads it as a template nothing names |
-| `ffmpeg.allow_files` | none | the absolute directories and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files` lists; go2rtc reads any path an API caller names, oxrtc reads none until the file names a root (F16 FFAPI2; the enforcement on the source itself is FFIN3's) |
+| `ffmpeg.allow_files` | none | the absolute directories and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files` lists; go2rtc reads any path an API caller names, oxrtc reads none until the file names a root (F16 FFAPI2, FFIN3: a path outside every root is refused, a local playlist is not read, D203) |
+| `ffmpeg.allow_screen` | `false` | whether an `ffmpeg:` source may capture the screen; go2rtc passes any `-f gdigrab`/`x11grab` through a `#input=`; file only (F16 FFIN3) |
+| `ffmpeg.allow_listen` | `false` | whether an `ffmpeg:` input may open a listening socket (`udp://@:port`, `tcp://...?listen=1`); go2rtc passes any URL to FFmpeg; file only (F16 FFIN3) |
 | `ffmpeg.allow_devices` | `false` | whether `GET /api/ffmpeg/devices` answers (go2rtc lists the machine's cameras and microphones to any credential holder); file only (F16 FFAPI1) |
 | `api.max_streams` | 512 | streams at once, from the file and `PUT /api/streams` together (D16) |
 | `api.max_consumers_per_stream` | 64 | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or a `DESCRIBE`) (D16) |
@@ -395,7 +397,15 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 (`304` on `If-None-Match`). `GET` and `HEAD` only (`405` otherwise).
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
-`webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+`hls.html` and `webrtc-sync.html` test pages. Its `webrtc.html` is served under the same name
+and query (F11 WHIPW2, D201), as this project's own page: see below.
+
+`/webrtc.html` (M6 F11 WHIPW2, D201) is go2rtc's "WebRTC Magic" page under its name and query: `?src=<stream>&media=video+audio` watches,
+`?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen,
+over `/api/ws` and its three messages; `links.html` has go2rtc's four radio buttons and makes the same `webrtc.html` link for each (compared by
+script, equal for all four); no STUN server is named; `video+audio+microphone` (two way audio) leaves the microphone out until F12 and says so;
+the page closes its connection when it is closed, where go2rtc's own leaves its producer listed for about 5.5 s. Measured in Edge 158 with both
+pages against both servers (`crates/api/tests/browser/webrtc_page.mjs`; the share link of WebTorrent stays absent).
 
 `/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
 oxrtc's own page, from the WHIP specification and not from the references'
@@ -1791,6 +1801,28 @@ the documentation does not say, measured:
 | `inboundBytes` and the others reset when a source restarts | cumulative since the stream was made (the hub's counters) | |
 | `GET /v3/paths/get/<name>` | `GET /api/paths?name=<name>`; `/v3/...` itself is PA4's | |
 
+## Path configuration: `/api/paths/config` against MediaMTX's `/v3/config/paths` (N-PATHS-REGEX PA2, D191)
+
+Measured on MediaMTX 1.21.3 (`GET /v3/config/paths/get/<name>` and `/v3/config/pathdefaults/get` recorded into
+`crates/api/tests/data/paths_api/config_*.json`; `crates/api/tests/paths_config.rs` replays the sequence of calls).
+
+| MediaMTX | oxrtc | |
+|---|---|---|
+| `GET .../paths/list`, `get/<name>`: every key with its value in force, `name` first | the same keys and JSON types, held to the goldens; the keys of oxrtc's own (`sources`, `allowCaptureInHost`, `captureHosts`, `maxDynamic`) come with them | the legacy per-path credentials (`readUser` ...) are in neither |
+| a duration is `10s`, `1h0m0s`, `2d`, `1d12h0m0s`, `""` for zero; a size `50M`, `1.5G`, `0B` | the same, by the same rules (`bytefmt.ByteSize`, `time.Duration.String` with a day unit) | same |
+| `add`, `replace`, `patch`, `delete`, the defaults: status and words | the same (`path already exists`, `path not found`, `path configuration not found`, `json: unknown field "x"`, `json: cannot unmarshal ...`, `invalid path name '...'`) | same |
+| a value the file's rules refuse: the rule's words, sometimes quoting the value (`time: invalid duration "xx"`) | the rule's words from the file's parser, never quoting the value | differs, on purpose: a value can be a password |
+| a patch that fails stays in the running configuration; every later change fails with its error | a failed change changes nothing | **better** (measured: a `source` of `<redacted>` poisons MediaMTX until restart) |
+| passphrases, bearer tokens and credentials returned as they are | `<redacted>`; sent back as shown, kept | **better** |
+| any `Content-Type`, no switch, no bound beyond Go's | `application/json` (`415`), `api.allow_path_changes` (`403`), 64 KiB, 20 changes a minute per address (`429`), 1024 entries | stricter, on purpose |
+| every key of the path struct settable, hooks and `recordPath` included (a command runs as the server's user) | the hooks, `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and `forward` keep the file's value: `403` naming the key | **better**, on purpose (D191) |
+| a `source` is checked as the file's rules do, an unsupported scheme at start | each source is also handed to the hub's check (`exec:`, `file:`, a bad URL, a `$Gn` past the groups: `400`, source redacted) | same or better |
+| the sizes `K` to `E` | the same (`P` and `E` added to the file's parser) | same |
+| a size past 2^63 wraps | refused | D141 |
+| the change reaches the running paths | **not yet**: the table is kept in memory (PC4 applies it) | missing until PC4 |
+| the file is never written | not yet written either (PF5 writes it when `allow_config_write` holds) | same until PF5 |
+| `/v3/config/paths/...`, `/v3/config/pathdefaults/...` | PA4 mounts the same handlers under `/v3` | PA4 |
+
 ## Web video codecs: VP8, VP9 and AV1 on go2rtc 1.9.15 and MediaMTX 1.21.3 (F30 WEB1, D116)
 
 What each reference does with the three codecs, measured on the binaries on 2026-12-14 (Windows, FFmpeg 8.0.1 as the
@@ -2183,6 +2215,14 @@ of both sides (go2rtc's `codecs not matched` form). The HTTP routes that carry t
 yet. Keys: `webrtc.max_publishers`, `webrtc.max_publishers_per_ip`, `webrtc.publish_max_mbps`,
 `webrtc.track_gather_timeout_ms`, `webrtc.handshake_timeout_ms` (see CONFIGURATION.md);
 go2rtc and MediaMTX cap none of them.
+
+**What the answer says of the rate and what is listed (F11 WHIPE3, D202).** Each picture section of the answer
+carries `b=AS:<webrtc.publish_max_mbps * 1000>` (none when the key is `0`): a browser or a camera that honours the remote
+description's ceiling sends no more than the server takes; MediaMTX 1.21.3 writes `b=TIAS` only from its own page's
+`videoBitrate`, go2rtc 1.9.15 none. Transport-wide feedback is negotiated (`transport-cc` and its header extension) and
+`goog-remb` is not (this side sends no estimate). A keyframe whose SPS or PPS differ from the track's re-announces the
+track list: the readers of a stream whose publisher switched camera are told and keep their subscriptions (what
+MediaMTX does on a changed SPS is not measured here). The listing of the publishers is `WebRtcServer::publishers()`; its HTTP form is WHIPR4's.
 
 ## MediaMTX control API: route by route, field by field (F21C3, D177)
 

@@ -44,6 +44,7 @@ import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
+import onvif_keys  # noqa: E402
 import netem_lab  # noqa: E402
 import fault_keys  # noqa: E402
 import pull_keys  # noqa: E402
@@ -572,12 +573,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
         probed = (ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
-                  or hass_keys.features(data))
+                  or hass_keys.features(data) or onvif_keys.features(data))
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
                            or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n))
-                           or hass_keys.unsupported(data, adapter(n)))
+                           or hass_keys.unsupported(data, adapter(n)) or onvif_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

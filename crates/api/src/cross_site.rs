@@ -27,7 +27,7 @@ const MAX_QUOTED: usize = 128;
 /// does not let in.
 pub(crate) async fn guard(State(state): State<ApiState>, request: Request, next: Next) -> Response {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    if reads || state.ws_origin.allows(request.headers()) {
+    if reads || state.settings().ws_origin.allows(request.headers()) {
         return next.run(request).await;
     }
     let refusal = refusal(request.headers());
@@ -44,11 +44,13 @@ pub(crate) async fn guard(State(state): State<ApiState>, request: Request, next:
 pub(crate) fn sent_by_another_site(state: &ApiState, headers: &HeaderMap) -> bool {
     // Any page, or a page `api.origin` lists (its `fetch` names its origin;
     // an `<img>` names none and is still held to the rule below).
-    if state.ws_origin == OriginPolicy::Any || state.ws_origin.listed(headers).is_some() {
+    let settings = state.settings();
+    let policy = &settings.ws_origin;
+    if *policy == OriginPolicy::Any || policy.listed(headers).is_some() {
         return false;
     }
     let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
-    matches!(site, Some("cross-site" | "same-site")) || !state.ws_origin.allows(headers)
+    matches!(site, Some("cross-site" | "same-site")) || !policy.allows(headers)
 }
 
 fn refusal(headers: &HeaderMap) -> String {

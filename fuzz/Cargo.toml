@@ -383,6 +383,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_body"
+path = "fuzz_targets/paths_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_query"
 path = "fuzz_targets/control_query.rs"
 test = false
@@ -495,6 +502,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_paths"
+path = "fuzz_targets/ffmpeg_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ffmpeg_caps"
 path = "fuzz_targets/ffmpeg_caps.rs"
 test = false
@@ -574,6 +588,13 @@ bench = false
 [[bin]]
 name = "rtmp_chunks"
 path = "fuzz_targets/rtmp_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_commands"
+path = "fuzz_targets/rtmp_commands.rs"
 test = false
 doc = false
 bench = false

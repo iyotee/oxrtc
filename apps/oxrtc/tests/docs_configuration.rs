@@ -230,6 +230,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("ffmpeg.h265_to_h264", s(&oxrtc_ffmpeg::DEFAULT_H265_TO_H264)),
         ("ffmpeg.allow_files", None),
         ("ffmpeg.allow_devices", Some("false".to_owned())),
+        ("ffmpeg.allow_screen", Some("false".to_owned())),
+        ("ffmpeg.allow_listen", Some("false".to_owned())),
         ("hls.max_sessions", s(&hls.max_sessions)),
         ("hls.max_sessions_per_ip", s(&hls.max_sessions_per_ip)),
         ("hls.max_waiting", s(&hls.max_waiting)),

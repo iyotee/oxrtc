@@ -58,11 +58,18 @@
       el('ul', {}, items))];
   }
 
+  /** Whether the stream has a place for a client that publishes (a `publisher:` source). */
+  function takesPublisher(info) {
+    return (info && info.sources || []).some(s => String(s.url || '').startsWith('publisher:'));
+  }
+
   function actions(name) {
+    const publish = takesPublisher(latest[name]);
     const row = el('div', { class: 'row' },
       el('a', { class: 'button small primary', href: 'stream.html?src=' + q(name) }, 'Play'),
       el('a', { class: 'button small', href: 'links.html?src=' + q(name) }, 'Links'),
       el('a', { class: 'button small', href: 'api/streams?src=' + q(name) }, 'Info'),
+      publish ? el('a', { class: 'button small', href: 'publish.html?dst=' + q(name), title: 'Send this browser\'s camera, microphone or screen into the stream' }, 'Publish') : null,
       el('a', { class: 'button small', href: 'net.html?src=' + q(name) }, 'Connections'));
     if (allow.stream_changes) {
       row.append(
@@ -133,6 +140,7 @@
       const row = rowOf(name);
       update(row, 'sources', [info.sources, info.producers], () => sourceItems(name, info));
       update(row, 'viewers', info.consumers || [], () => viewerItems(info));
+      update(row, 'actions', [takesPublisher(info), !!allow.stream_changes], () => actions(name));
       const visible = matches(name, info, text);
       row.tr.hidden = !visible;
       if (visible) shown++;
@@ -178,6 +186,6 @@
 
   OX.ready.then(info => {
     allow = info.allow || {};
-    for (const row of rows.values()) fill(row.cells.actions, actions(row.tr.dataset.name));
+    render();
   });
 })();

@@ -1977,6 +1977,7 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-recstore",
  "regex",
  "thiserror 2.0.21",
  "tokio",
@@ -2017,6 +2018,8 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
+ "oxrtc-core",
+ "oxrtc-flv",
  "thiserror 2.0.21",
 ]
 
@@ -2111,6 +2114,7 @@ dependencies = [
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "oxrtc-mp4",
  "oxrtc-net",
  "oxrtc-rest",
  "percent-encoding",

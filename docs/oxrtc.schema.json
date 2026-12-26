@@ -1891,6 +1891,16 @@
           },
           "type": "array"
         },
+        "allow_listen": {
+          "default": false,
+          "description": "whether an `ffmpeg:` input may open a listening socket (`udp://@:port`, a multicast join, `tcp://...?listen=1`, an SRT listener, an RTMP server, F16 FFIN8) instead of connecting out; off by default: a listener takes whatever any host sends it; file only",
+          "type": "boolean"
+        },
+        "allow_screen": {
+          "default": false,
+          "description": "whether an `ffmpeg:` source may capture the screen (`ffmpeg:screen`, F16 FFIN7); off by default: a screen shows more than any camera; file only",
+          "type": "boolean"
+        },
         "bin": {
           "default": "ffmpeg",
           "description": "the FFmpeg program; without it `$OXRTC_FFMPEG`, else `ffmpeg` from the `PATH`",

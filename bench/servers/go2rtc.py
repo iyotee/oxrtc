@@ -124,7 +124,17 @@ class Go2rtc(Server):
     @staticmethod
     def source_line(url: str) -> str:
         """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one is written as is."""
-        return url if url.startswith(("webrtc:", "hass:")) else f"{url}#timeout=15"
+        return url if url.startswith(("webrtc:", "hass:", "onvif:")) else f"{url}#timeout=15"
+
+    # -- ONVIF (onvif_keys.py): go2rtc 1.9.15 has the source, the device on its API port and a discovery client; oxrtc
+    # answers the same URLs (D1) and adds a responder.
+    def onvif_device_url(self) -> str:
+        """The device service address: go2rtc answers every sub-URL of /onvif/, oxrtc the standard paths."""
+        return f"http://127.0.0.1:{self.api_port}/onvif/device_service"
+
+    def onvif_discovery_url(self) -> str:
+        """`GET` lists the devices that answered a WS-Discovery Probe: {"sources": [{name, url, info}]}."""
+        return f"http://127.0.0.1:{self.api_port}/api/onvif"
 
     def flv_url(self, stream: str) -> str | None:
         return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"
