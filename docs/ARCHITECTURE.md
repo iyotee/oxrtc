@@ -2051,6 +2051,26 @@ third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
 
+### The sound side: `crates/talk` (`oxrtc-talk`, F12A2, D207)
+
+The adapter the binary installs in the hub (`talk.enabled`, default true): `AudioAdapter` implements the core's
+`TalkAdapter` and builds one `Feeder` per line, wrapped as a `TalkConverter`. It depends on the core and on
+`oxrtc-audio`, does no network I/O, and runs no FFmpeg for any format the audio crate has.
+
+| File | What it holds |
+|---|---|
+| `codec.rs` | the formats a line reads (A-law, mu-law, L16 mono or stereo, Opus 48000 with one or two channels, G.722, G.726) and writes (the same, one channel), `input_spec` / `output_spec`, the decoder and encoder of each |
+| `jitter.rs` | the reorder buffer: 5 frames or 100 ms behind a gap, 128 KiB, a duplicate dropped; adds nothing to sound that arrives in order |
+| `feeder.rs` | the chain of one line, a synchronous state machine with the clock passed in: reorder, gap (concealed up to 2 s, a pause past it), decode, gain, level meter, resample, cut to the speaker's `ptime`, encode, queue (4 s, oldest dropped and counted), `FeederStats` |
+| `pace.rs` | the pacer: a packet leaves no earlier than `talk.max_lead_ms` before its time; a stall re-sets the clock instead of releasing a burst |
+| `levels.rs` | peak and RMS per 100 ms of what the speaker is given |
+| `converter.rs` | `AudioAdapter` and `LineConverter`: the async `next()`, cancel-safe because every state change is in the synchronous calls |
+| `fuzzing.rs` | the harness of the fuzz target `talk_feed` and its proptest twins |
+
+The Opus decoder is in `crates/audio/src/opus_decode.rs` (`oxrtc_audio::opus::Decoder`): decode at any of libopus' rates,
+a packet's duration read from its TOC and held to 120 ms before any sample is asked for, packet-loss concealment in spans
+of at most 120 ms rounded to 2.5 ms, DTX packets counted; its fuzz target is `opus_decode`.
+
 ## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
 
 A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a

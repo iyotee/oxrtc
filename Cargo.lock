@@ -1850,6 +1850,7 @@ dependencies = [
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-slate",
+ "oxrtc-talk",
  "oxrtc-webrtc",
  "proptest",
  "rpassword",

@@ -44,6 +44,7 @@ oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
+oxrtc-talk = { path = "../crates/talk", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
@@ -840,6 +841,13 @@ bench = false
 [[bin]]
 name = "opus_decode"
 path = "fuzz_targets/opus_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "talk_feed"
+path = "fuzz_targets/talk_feed.rs"
 test = false
 doc = false
 bench = false

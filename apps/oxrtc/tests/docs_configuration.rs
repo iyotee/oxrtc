@@ -134,6 +134,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let sound = oxrtc_talk::Settings::default();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let gap = oxrtc_core::GapConfig::default();
@@ -284,6 +285,9 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.probe_cache_seconds", s(&talk.probe_cache.as_secs())),
         ("talk.negative_cache_seconds", s(&talk.negative_cache.as_secs())),
         ("talk.takeover", s(&talk.takeover.as_str())),
+        ("talk.enabled", s(&true)),
+        ("talk.max_lead_ms", s(&sound.max_lead.as_millis())),
+        ("talk.volume_percent", s(&((sound.volume * 100.0).round() as u32))),
         ("always_available.streams", None),
         ("always_available.max_active", s(&gap.max_active)),
         ("always_available.after_ms", Some(millis(gap.after))),
