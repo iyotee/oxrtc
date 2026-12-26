@@ -11570,4 +11570,4 @@ all of them without touching a connection. Proof: `crates/api/tests/live_setting
 login, the permissions both ways, the origin policy refused then allowed then refused, the web interface off and on,
 framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
-name changed by a real reload, the old one `401`, a file with no credential refused).
+name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
