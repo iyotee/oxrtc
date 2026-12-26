@@ -182,7 +182,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 19] = [
+pub const SECTIONS: [&[Key]; 20] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
