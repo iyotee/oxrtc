@@ -14,6 +14,8 @@ oxrtc-diag.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
+# What a request of the recordings asks, and what answers it (F19).
+oxrtc-playback.workspace = true
 # The recorder (F19): `record:` reads into its settings and selector types.
 oxrtc-record.workspace = true
 oxrtc-hooks.workspace = true

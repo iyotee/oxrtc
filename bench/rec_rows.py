@@ -13,7 +13,7 @@ from __future__ import annotations
 import work
 
 LOW, HIGH, INFO = True, False, None
-SCENARIOS = ("REC1", "REC1T", "REC2", "REC3", "REC4", "REC5", "S02")
+SCENARIOS = ("REC1", "REC1T", "REC2", "REC3", "REC4", "REC4S", "REC5", "S02")
 #: The column go2rtc's cells are read from: the FFmpeg-copy contender's runs.
 GO2RTC_RUNS = ("go2rtc_ffmpeg", "go2rtc")
 
@@ -243,7 +243,7 @@ def _worst(run: dict, key: str) -> float | None:
     return 1000 * max(values) if values else None
 
 
-GROUPS = {"REC1": COST, "REC1T": COST, "REC2": PLAYBACK, "REC3": CRASH, "REC4": RETENTION, "REC5": DISK, "S02": SOAK}
+GROUPS = {"REC1": COST, "REC1T": COST, "REC2": PLAYBACK, "REC3": CRASH, "REC4": RETENTION, "REC4S": RETENTION, "REC5": DISK, "S02": SOAK}
 
 def runs_of(syn: dict, sid: str, name: str) -> list[dict]:
     """The runs of a column: go2rtc's is the FFmpeg-copy contender's."""

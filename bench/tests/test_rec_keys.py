@@ -78,7 +78,7 @@ class Sections(unittest.TestCase):
 
 
 class ScenarioFiles(unittest.TestCase):
-    IDS = ("REC1", "REC1T", "REC2", "REC3", "REC4", "REC5", "S02")
+    IDS = ("REC1", "REC1T", "REC2", "REC3", "REC4", "REC4S", "REC5", "S02")
 
     def test_every_scenario_file_loads_and_validates(self):
         for sid in self.IDS:
@@ -111,9 +111,11 @@ class ScenarioFiles(unittest.TestCase):
         self.assertLess(d["record"]["delete_after_s"], 3600)
         self.assertIsNotNone(d.get("probe"))
 
-    def test_retention_is_three_second_segments_deleted_after_twelve_for_five_minutes(self):
-        d = scenario.load("REC4")
-        self.assertEqual((d["record"]["segment_s"], d["record"]["delete_after_s"], d["duration_s"]), (3, 12, 300))
+    def test_retention_is_the_plans_three_second_segments_and_the_shortest_oxrtc_takes(self):
+        plan = scenario.load("REC4S")
+        self.assertEqual((plan["record"]["segment_s"], plan["record"]["delete_after_s"], plan["duration_s"]), (3, 12, 300))
+        own = scenario.load("REC4")
+        self.assertEqual((own["record"]["segment_s"], own["record"]["delete_after_s"], own["duration_s"]), (10, 30, 300))
 
     def test_the_adapters_take_the_scenarios_with_a_tree_and_no_recording(self):
         d = scenario.load("REC2")

@@ -39,6 +39,9 @@ pub const MAX_SYMBOL_BYTES: usize = 200;
 pub const MAX_SYMBOLS: usize = 32_768;
 /// The name a function past [`MAX_SYMBOLS`] is counted under.
 pub const OTHER_SYMBOL: &str = "<other symbols>";
+/// The frame that stands for the callers a stack deeper than
+/// [`MAX_STACK_FRAMES`] lost.
+pub const TRUNCATED: &str = "<truncated callers>";
 
 /// Why a native capture did not start or did not finish.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -111,6 +114,18 @@ pub fn unavailable_reason() -> Option<&'static str> {
             "the native sampler does not exist on Windows (a sampling profiler needs signals or thread suspension, \
              which is unsafe code): use profiling.sampler: spans, or ETW as docs/PROFILING.md describes",
         )
+    } else if cfg!(not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64",
+        target_arch = "loongarch64"
+    ))) {
+        // `pprof` can keep its signal handler out of libc, libgcc, pthread
+        // and the vdso (the frames that can deadlock it) only on these.
+        Some(
+            "the native sampler needs x86_64, aarch64, riscv64 or loongarch64: on this CPU its signal handler \
+             could not be kept out of the C library's frames, which can deadlock the process; use profiling.sampler: spans",
+        )
     } else if cfg!(not(feature = "sampler")) {
         Some(
             "this build has no native sampler: build with --features profiling-sampler, or use profiling.sampler: spans",
@@ -181,9 +196,16 @@ pub fn table_from_stacks(stacks: &[Stack], hz: u32) -> SpanTable {
     let period = 1_000_000_000_u64 / u64::from(hz.clamp(1, MAX_HZ));
     let mut table = SpanTable::with_limit(NATIVE_MAX_PATHS);
     for stack in stacks {
-        let mut path: Vec<&'static str> = Vec::with_capacity(stack.frames.len().min(MAX_STACK_FRAMES) + 1);
+        let mut path: Vec<&'static str> = Vec::with_capacity(stack.frames.len().min(MAX_STACK_FRAMES) + 2);
         path.push(symbol(&thread_label(&stack.thread)));
-        path.extend(stack.frames.iter().take(MAX_STACK_FRAMES).map(|name| symbol(name)));
+        // A stack deeper than the limit loses its ROOT end, never its leaf: the
+        // leaf is the function that was running, and cutting it would put its
+        // time on its caller. The cut is marked.
+        let cut = stack.frames.len().saturating_sub(MAX_STACK_FRAMES);
+        if cut > 0 {
+            path.push(TRUNCATED);
+        }
+        path.extend(stack.frames.iter().skip(cut).map(|name| symbol(name)));
         table.record_stack(&path, stack.samples.saturating_mul(period), stack.samples);
     }
     table
@@ -301,10 +323,15 @@ mod tests {
     }
 
     #[test]
-    fn a_depth_past_the_limit_is_cut_from_the_leaf_side() {
+    fn a_depth_past_the_limit_loses_its_callers_and_keeps_the_running_function() {
         let frames: Vec<String> = (0..MAX_STACK_FRAMES + 40).map(|i| format!("f{i}")).collect();
+        let leaf = format!("f{}", MAX_STACK_FRAMES + 39);
         let table = table_from_stacks(&[Stack { thread: "t".into(), frames, samples: 1 }], 99);
-        assert_eq!(table.len(), MAX_STACK_FRAMES + 1, "the thread and 128 frames");
+        assert_eq!(table.len(), MAX_STACK_FRAMES + 2, "the thread, the cut marker and 128 frames");
+        let rows = table.rows();
+        let busy = rows.iter().find(|r| r.self_nanos > 0).expect("one row holds the sample");
+        assert_eq!(busy.path.last().copied(), Some(leaf.as_str()), "the time is the running function's");
+        assert_eq!(busy.path.get(1).copied(), Some(TRUNCATED));
     }
 
     #[test]

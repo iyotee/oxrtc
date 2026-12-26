@@ -1845,6 +1845,7 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-onvif-client",
+ "oxrtc-onvif-server",
  "oxrtc-rawnet",
  "oxrtc-record",
  "oxrtc-rtsp-client",
@@ -1885,6 +1886,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-playback",
  "oxrtc-record",
  "proptest",
  "rustls",
@@ -2227,6 +2229,16 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "tracing",
+]
+
+[[package]]
+name = "oxrtc-playback"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "oxrtc-core",
+ "proptest",
 ]
 
 [[package]]

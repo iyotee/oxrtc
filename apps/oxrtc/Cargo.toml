@@ -21,7 +21,7 @@ profiling-sampler = ["oxrtc-diag/sampler"]
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-diag.workspace = true
-# `pem_roots`: the certificates of `hass.ca_file`.
+# `pem_roots`: the certificates of `hass.ca_file`, and of `playback.tls_listen` (F19).
 oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
 oxrtc-auth = { path = "../../crates/auth" }
@@ -35,6 +35,8 @@ oxrtc-logsink = { path = "../../crates/logsink" }
 oxrtc-mp4.workspace = true
 # The `onvif://` source: asks a camera where its stream is (F18, OVB2).
 oxrtc-onvif-client = { path = "../../crates/onvif-client" }
+# oxrtc as an ONVIF device on `/onvif/` (F18 stream C, D199).
+oxrtc-onvif-server = { path = "../../crates/onvif-server" }
 oxrtc-rawnet = { path = "../../crates/rawnet" }
 # The sound a microphone or a file sends to a camera's speaker, turned into
 # what the speaker takes: the hub's talk adapter (F12A2, D207).

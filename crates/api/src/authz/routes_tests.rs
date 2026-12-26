@@ -52,6 +52,17 @@ fn a_listing_is_filtered_and_a_named_read_is_checked_on_its_name() {
 }
 
 #[test]
+fn a_recording_is_played_back_under_the_stream_src_or_path_names() {
+    assert_eq!(checks("GET", "/api/recordings"), [need(Action::Playback, Protocol::Http, Subject::Listing)]);
+    for query in ["src=cam1", "path=cam1", "path=other&src=cam1"] {
+        for route in ["list", "get", "segments"] {
+            let uri = format!("/api/recordings/{route}?{query}");
+            assert_eq!(checks("GET", &uri), [need(Action::Playback, Protocol::Http, named("cam1"))], "{uri}");
+        }
+    }
+}
+
+#[test]
 fn a_read_only_grant_cannot_make_the_server_open_a_source() {
     // go2rtc's GetOrPatch: `name=` beside `src=` opens the source as `name`.
     assert_eq!(checks("GET", "/api/frame.jpeg?src=cam1"), [need(Action::Read, Protocol::Http, named("cam1"))]);

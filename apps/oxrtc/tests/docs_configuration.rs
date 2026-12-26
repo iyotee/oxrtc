@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 mod probe;
 
-use oxrtc_api::config::{self, ApiConfig, Permissions, RtspSection, WebRtcSection, parse};
+use oxrtc_api::config::{self, ApiConfig, Permissions, PlaybackSection, RtspSection, WebRtcSection, parse};
 use probe::accepted;
 
 const MIB: usize = 1024 * 1024;
@@ -108,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 20, "{sections:?}");
+    assert_eq!(sections.len(), 22, "{sections:?}");
 }
 
 #[test]
@@ -135,6 +135,8 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
     let sound = oxrtc_talk::Settings::default();
+    let onvif = oxrtc_api::config::OnvifSection::default();
+    let playback_limits = PlaybackSection::default().limits();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let gap = oxrtc_core::GapConfig::default();
@@ -288,6 +290,18 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.enabled", s(&true)),
         ("talk.max_lead_ms", s(&sound.max_lead.as_millis())),
         ("talk.volume_percent", s(&((sound.volume * 100.0).round() as u32))),
+        ("onvif.enabled", s(&true)),
+        ("onvif.listen", None),
+        ("onvif.username", None),
+        ("onvif.password", None),
+        ("onvif.allow_password_text", s(&onvif.allow_password_text)),
+        ("onvif.manufacturer", s(&oxrtc_onvif_server::Identity::default().manufacturer)),
+        ("onvif.model", s(&oxrtc_onvif_server::Identity::default().model)),
+        ("onvif.serial", None),
+        ("onvif.name", s(&oxrtc_onvif_server::Identity::default().name)),
+        ("onvif.location", None),
+        ("onvif.host", None),
+        ("onvif.scopes", None),
         ("always_available.streams", None),
         ("always_available.max_active", s(&gap.max_active)),
         ("always_available.after_ms", Some(millis(gap.after))),
@@ -315,6 +329,16 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("playback.listen", None),
+        ("playback.tls_listen", None),
+        ("playback.tls_cert", None),
+        ("playback.tls_key", None),
+        ("playback.origin", None),
+        ("playback.trusted_proxies", None),
+        ("playback.max_responses", s(&playback_limits.max_responses)),
+        ("playback.max_responses_per_ip", s(&playback_limits.max_responses_per_ip)),
+        ("playback.max_entries", s(&playback_limits.max_entries)),
+        ("playback.max_duration_seconds", s(&playback_limits.max_duration.as_secs())),
         ("hooks.server_name", s(&oxrtc_hooks::section::DEFAULT_SERVER_NAME)),
         ("hooks.keepalive_seconds", s(&oxrtc_hooks::config::limits::KEEPALIVE_SECONDS.0)),
         ("hooks.unwatched_seconds", s(&oxrtc_hooks::config::limits::UNWATCHED_SECONDS.0)),

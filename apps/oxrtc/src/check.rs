@@ -72,6 +72,7 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     if config.rtsp.tls.server("rtsp", &[]).map_err(|e| e.to_string())?.is_some() {
         listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
     }
+    crate::recordings::addresses(config)?;
     Ok(())
 }
 
@@ -97,6 +98,8 @@ mod tests {
     fn the_errors_of_a_start_are_the_errors_of_a_check() {
         for (name, text, wants) in [
             ("noauth", "log: {level: info}\n", "needs api.username"),
+            ("openplayback", "api: {allow_unauthenticated: true}\nplayback: {listen: ':0'}\n", "playback.listen needs"),
+            ("badplayback", "api: {token: t}\nplayback: {listen: 'nope'}\n", "playback.listen"),
             ("badlisten", "api: {token: t, listen: 'nope'}\n", "api.listen"),
             ("badrtsp", "api: {token: t}\nrtsp: {listen: ''}\n", "rtsp.listen"),
             ("badyaml", "api: [unclosed\n", "YAML"),

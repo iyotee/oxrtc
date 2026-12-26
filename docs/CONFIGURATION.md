@@ -834,6 +834,43 @@ talk:
   takeover: refuse
 ```
 
+## `onvif:` - oxrtc as an ONVIF device
+
+oxrtc answers ONVIF on `/onvif/` (F18, D199): the Device service in this release, Media, Events and PTZ in the
+steps that follow ([API.md](API.md), "ONVIF device"). The routes are **outside the API's credential** - an ONVIF
+client sends WS-Security or HTTP Digest, never the API's Bearer or Basic - and carry their own: `onvif.username` and
+`onvif.password`, else `api.username` and `api.password`. go2rtc's `/onvif/` sits behind the API's middleware (an
+ONVIF client cannot reach it once `api.username` is set, except from loopback, which it trusts) and answers its
+`Host` header as its serial number; MediaMTX has no ONVIF. The camera side (`onvif://` sources) is
+`onvif.client.*`, added by its own step.
+
+With no credential at all the device is served only when the API is open (`api.allow_unauthenticated`); behind an
+API that has a credential it is never served open: `onvif.enabled: true` then stops the start, and an unset key
+serves nothing and says why.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `onvif.enabled` | true/false | `true` |  | the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback) |
+| `onvif.listen` | address | none | an address | the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none |
+| `onvif.username` | string | none | with `onvif.password`; both or neither, no `:` | the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username` |
+| `onvif.password` | string | none | with `onvif.username` | the device's password; unset: `api.password` |
+| `onvif.allow_password_text` | true/false | `true` |  | WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's |
+| `onvif.manufacturer` | string | `oxrtc` | up to 256 characters | what `GetDeviceInformation` says is the maker |
+| `onvif.model` | string | `oxrtc` | up to 256 characters | its model |
+| `onvif.serial` | string | none | up to 256 characters | its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it) |
+| `onvif.name` | string | `oxrtc` | up to 256 characters | the `onvif://www.onvif.org/name/` scope and the hostname |
+| `onvif.location` | string | none | up to 256 characters | the `onvif://www.onvif.org/location/` scope |
+| `onvif.host` | string | none | up to 256 characters | the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows) |
+| `onvif.scopes` | list of strings | none | 32 at most, 256 characters each | scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters) |
+
+```yaml
+onvif:
+  username: cameras
+  password: change-me
+  listen: ":8081"       # the cameras' network reaches the device, not the API
+  name: Front door
+```
+
 ## `always_available:` - a slate for a stream whose source is away
 
 A stream listed here never goes dark: while its source is connecting for the first reader,
@@ -1057,6 +1094,37 @@ port, as with MediaMTX: name the address the sender uses where that matters.
 sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
+```
+
+## `playback:` - recordings over HTTP (F19)
+
+MediaMTX 1.21.3's playback server (`playback`, `playbackAddress`,
+`playbackEncryption`/`playbackServerCert`/`playbackServerKey`,
+`playbackAllowOrigins`, `playbackTrustedProxies`): the keys read, oxrtc's own
+words. go2rtc 1.9.15 records nothing and has no such section. `/api/recordings/list`
+and `/api/recordings/get` are always served under `api.listen` (API.md); this
+section only adds the recordings' own listener and its bounds (`GET /api/recordings` and `/segments` list what is kept; until a store is wired to the
+routes they answer an empty list, and `list` and `get` MediaMTX's own words
+for an empty one, `no recording segments found`).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `playback.listen` | address | none | an address | MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone. Needs a credential (`api.username`/`api.password` or `api.token`): the start is refused otherwise, recordings never served to everyone |
+| `playback.tls_listen` | address | none | with `playback.tls_cert`/`playback.tls_key` | the same over HTTPS |
+| `playback.tls_cert` | PEM or path | none | with `playback.tls_listen` | as `api.tls_cert` |
+| `playback.tls_key` | PEM or path | none | with `playback.tls_listen` | as `api.tls_key` |
+| `playback.origin` | string or list | none (same host) | as `api.origin` (D59) | the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin` |
+| `playback.trusted_proxies` | address or list | none | as `api.trusted_proxies` | the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes |
+| `playback.max_responses` | count | `32` | 1 and up | `get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503` |
+| `playback.max_responses_per_ip` | count | `8` | 1 and up | of them, to one address |
+| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole), or for `GET /api/recordings` the stream's newest files with its `segmentCount` |
+| `playback.max_duration_seconds` | seconds | `86400` | 1 to 31536000 | the longest `get`: a `duration` past it is cut to it |
+
+```yaml
+playback:
+  listen: ":9996"                # MediaMTX's own clients, unchanged
+  origin: ["http://ha.lan:8123"]
+  max_responses: 8
 ```
 
 ## `vendors:` - a cloud vendor's API base URL

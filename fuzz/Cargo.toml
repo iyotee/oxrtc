@@ -32,6 +32,7 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-playback = { path = "../crates/playback", features = ["fuzzing"] }
 oxrtc-onvif = { path = "../crates/onvif", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
@@ -48,6 +49,7 @@ oxrtc-talk = { path = "../crates/talk", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
+oxrtc-onvif-server = { path = "../crates/onvif-server", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -594,6 +596,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "playback_query"
+path = "fuzz_targets/playback_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtmp_commands"
 path = "fuzz_targets/rtmp_commands.rs"
 test = false
@@ -825,8 +834,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "soap_request"
+path = "fuzz_targets/soap_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "stream_config"
 path = "fuzz_targets/stream_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_auth_header"
+path = "fuzz_targets/onvif_auth_header.rs"
 test = false
 doc = false
 bench = false

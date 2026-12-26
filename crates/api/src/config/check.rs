@@ -39,6 +39,7 @@ pub(super) const REFUSED: &str = "is refused at a start and skipped";
 pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
     let (config, warnings) = parse_file_text(text)?;
     crate::Auth::from_config(&config.api)?;
+    super::PlaybackSection::check(&config)?;
     config.profiling.auth()?;
     Ok((config, warnings))
 }

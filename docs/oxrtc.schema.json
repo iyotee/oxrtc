@@ -2714,6 +2714,105 @@
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
     },
+    "onvif": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_password_text": {
+          "default": true,
+          "description": "WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback)",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "listen": {
+          "description": "the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "location": {
+          "description": "the `onvif://www.onvif.org/location/` scope",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "manufacturer": {
+          "default": "oxrtc",
+          "description": "what `GetDeviceInformation` says is the maker",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "model": {
+          "default": "oxrtc",
+          "description": "its model",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "name": {
+          "default": "oxrtc",
+          "description": "the `onvif://www.onvif.org/name/` scope and the hostname",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "password": {
+          "description": "the device's password; unset: `api.password`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "scopes": {
+          "description": "scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters)",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array"
+        },
+        "serial": {
+          "description": "its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "username": {
+          "description": "the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "pathDefaults": {
       "allOf": [
         {
@@ -2740,6 +2839,88 @@
     "pinggy": {
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "playback": {
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "description": "MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "max_duration_seconds": {
+          "default": 86400,
+          "description": "the longest `get`: a `duration` past it is cut to it",
+          "maximum": 31536000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_entries": {
+          "default": 10000,
+          "description": "most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together",
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses": {
+          "default": 32,
+          "description": "`get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses_per_ip": {
+          "default": 8,
+          "description": "of them, to one address",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin`"
+        },
+        "tls_cert": {
+          "description": "as `api.tls_cert`",
+          "type": "string"
+        },
+        "tls_key": {
+          "description": "as `api.tls_key`",
+          "type": "string"
+        },
+        "tls_listen": {
+          "description": "the same over HTTPS",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "trusted_proxies": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          ],
+          "description": "the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes"
+        }
+      },
+      "type": "object"
     },
     "preload": {
       "additionalProperties": {
