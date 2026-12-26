@@ -55,7 +55,8 @@ fn the_keys_read_as_go2rtc_writes_them() {
 #[tokio::test]
 async fn a_pending_dialect_refuses_to_connect_naming_its_step() {
     let (sink, _hub, _held) = crate::source::testing::sink().await;
-    let registry = DialectRegistry::standard();
+    let mut registry = DialectRegistry::standard();
+    registry.register(DialectKey::plain(Signalling::Ws), Arc::new(Pending::new("go2rtc-ws", "WS2")));
     let parsed = crate::source::spec::parse(
         &oxrtc_core::SourceSpec::parse("webrtc:ws://user:secret@cam.local/api/ws?src=a").unwrap(),
         &registry,

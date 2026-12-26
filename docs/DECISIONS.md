@@ -10627,6 +10627,60 @@ secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 aga
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
 
+## D209 - ADTS, WAV and raw PCM as a source: frames confirmed by the next header, dated by their samples, the header's own format used (F14 RAWF3, 2026-12-26)
+
+`crates/rawfmt` now reads `ffmpeg -f adts`, `-f wav`, `-f mulaw` and any encoder that writes them to a socket, a file or a
+pipe (`Registry::builtin` holds the `adts`, `wav` and `pcm` families; RAWNET5's `tcp://`, the HTTP body of RAWNET6 and the
+FFmpeg pipes are what feed them). go2rtc's `pkg/aac`, `pkg/wav` and `pkg/pcm` are the reference; MediaMTX 1.21.3 has no
+such source (D77).
+
+**What go2rtc 1.9.15 does, measured** (2026-12-26, `oxrtc-lanes/tsrawf-work/go2rtc_audio.py`: a 4 s sine written by FFmpeg
+8.0.1, served on 127.0.0.1:0, `streams: t: tcp://127.0.0.1:PORT`, read back over RTSP with ffprobe `-show_packets`):
+
+| Case | go2rtc 1.9.15 | oxrtc (this change) |
+|---|---|---|
+| ADTS AAC-LC 44.1 kHz stereo, at network speed and at its own pace | one `aac,44100,2` track, every packet dated 23.2 ms from the last (1024 samples), the source re-dialled at its end (216 packets in 5 s from a 172-frame file) | the same track and the same step exactly, from the samples; a frame is published when the header after it confirms it, garbage in front or between is skipped and counted |
+| WAV 8 kHz mono, 16-bit | a `pcm_s16be,8000,1` track, packets of 320 bytes dated 40 ms apart (a 320-byte packet is 20 ms of this sound: the time runs at the byte rate, twice too slow) | `L16` 8000/1, frames of 160 samples (320 bytes) 160 ticks (20 ms) apart |
+| WAV 48 kHz stereo, 16-bit | a `pcm_s16be,48000,2` track, packets of 320 bytes dated 6.7 ms apart (80 sample frames are 1.7 ms: four times too slow) | `L16` 48000/2, frames of 960 samples (3840 bytes) 960 ticks apart |
+| WAV mu-law (tag 7) | no stream at all (ffprobe waits for 25 s) | `Pcmu` at the header's rate, bytes unchanged |
+| raw mu-law, with or without `#audio=pcmu` | `magic: unsupported header`, DESCRIBE 404 | `#format=pcmu` (or `pcma`, `l16/rate/channels`) reads it; 20 ms frames |
+
+**What is decided, and why it is the same or better.**
+
+- **ADTS framing.** A header is a syncword, layer 0, a rate index of the table, a frame at least as long as its header; it
+  is believed when the header where its length points agrees on the fixed fields (MPEG version, profile, rate, layout):
+  three in a row at the start (the sniffer's rule), one afterwards, and a last whole frame at the end of a file. The cost
+  is that the frame before garbage, with no header to confirm it, goes with the garbage (counted as skipped), and one
+  frame at a change of fields. go2rtc reads the first header and cuts frames by their length without confirming any.
+  At most 64 KiB of garbage before the first frame, then `Protocol` with no byte in the text. The config is
+  `config_of_adts(profile + 1, rate index, layout)`, validated by `AudioConfig::parse` (the MPEG-TS reader used its own
+  copy of these three lines; it calls the core now).
+- **Time.** An ADTS frame is `AudioConfig::frame_duration` ticks (1024, or 960) of the rate's clock, counted from the first
+  frame: exact whatever bursts the network delivered. `Dating::Stream` places them on the wall clock; the pump paces
+  them, so a file plays at its own speed. A change of the header's rate or layout announces the track again with a
+  discontinuity, the clock restarting at 0.
+- **Refused, with the reason.** Several raw data blocks in a frame (`number_of_raw_data_blocks` over 0: one access unit
+  cannot be cut from it without decoding) and a channel layout in a program config element (`channel_configuration` 0).
+  HE-AAC cannot be told apart: ADTS's profile is two bits, so explicit SBR signalling does not exist in it and an
+  implicit one is read as AAC-LC at its core rate (what go2rtc does).
+- **WAV and PCM.** The header is `oxrtc_audio::wav::Reader`'s (bounded, unknown or 0xFFFFFFFF length, extensible, A-law
+  and mu-law); 16-bit samples are swapped to the core's big-endian L16, G.711 goes through, stereo is kept, and 8-bit,
+  24-bit, float and ADPCM are refused with the reader's numbers. Frames are 20 ms (`rate / 50` samples; 11.025 kHz gives
+  220 samples, dated exactly by count), the last shorter one is kept. Raw PCM has no header: the hint names it
+  (`pcmu`, `pcma`, `l16`, each `/rate/channels`, 8000 and mono by default); `audio/basic` is `pcmu` for RAWNET6.
+- **Not here.** Little-endian raw PCM (`s16le`) has no hint yet; MP3, Ogg and FLAC are named by the sniffer and refused
+  (F30 adds MP3); the source schemes that use these readers are RAWNET5's and the FFmpeg lane's.
+
+**Proof.** 23 unit tests (framing, every cut, garbage, CRC, rate change, refusals, 20 ms dating, byte swap); fuzz targets
+`adts_stream` (any bytes; real frames with flipped bytes; a good start then garbage; each frame's length is its header's
+in any cut; 30000 cases each) and `pcm_stream` (any bytes; WAVs of any coding; raw streams back byte for byte), seeds
+committed; `tests/audio.rs` on FFmpeg 8.0.1: ADTS frames equal ffprobe's packet count at 44.1, 16 and 48 kHz in cuts of 7,
+1500 and 65536 bytes and serve back as the byte-identical ADTS stream, WAV samples equal what FFmpeg writes raw for 8, 16
+and 48 kHz, mono and stereo, PCM16, A-law and mu-law, FFmpeg decodes what the reader gives to the source's samples
+(mu-law, A-law, L16), and a pump on a socket FFmpeg serves plays ADTS, WAV and raw mu-law in 1.8 to 2.4 s for two seconds
+of sound (the pump publishes the first second at once; a consumer attaching after the tracks misses part of that burst, never a
+frame after it).
+
 ## D178 - Bare H.264 and H.265 as a source: pictures cut by the first-slice rule, started at a keyframe, dated by a rate or by the pace of arrival, and bounded (F14 RAWF2, 2026-12-22)
 
 `crates/rawfmt` now reads `ffmpeg -f h264`, `-f hevc` and any camera or encoder that writes the bare stream
@@ -11483,9 +11537,23 @@ It answers `GetProfiles` to anyone with every stream's name, a 2 MiB body is acc
 connection limits) with the device's bounds (64 connections, 16 per address, 5 s head, 20 s request, 60 s keep-alive), not a second
 server. The `PRE_AUTH` list is the one the plan names; the access-class table of the Core specification was not available offline and
 the list has to be checked against it. Not in this decision: TLS on the own listener (F26's seam), the Media, Events and PTZ
-services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters, and the real
-clients (onvif-zeep-async, `curl --digest`, go2rtc as a client) run against the live listener: the first three steps of the proof
-are `crates/onvif-server` and `crates/api/tests/onvif.rs` on in-process requests; the live ones are listed in the ROADMAP.
+services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters.
+
+**Measured on the live listener (2026-12-26).** Three defects only a real client showed, each fixed with a test that failed
+before. (1) `curl --digest` probes with an empty POST: the device answered `400 not a SOAP envelope` before it looked at the
+credential, so curl never learnt how to sign; a body that is no envelope names no operation, so nothing is open to the caller and
+the answer is now the `401` with its challenges (a signed caller gets the `400`). (2) The challenge listed SHA-256 first: the
+Windows build of curl (SSPI) signs with the first challenge it reads and fails with "an authentication function returned an error"
+on `algorithm=SHA-256` (measured against a throwaway server: SHA-256 alone and SHA-256 first fail, MD5 alone and MD5 first sign),
+so the order is MD5 first, SHA-256 second, one nonce; a client that scans for the strongest still finds it, and go2rtc offers MD5
+alone. (3) A fault's subcode (`ter:NotAuthorized`, `wsse:FailedAuthentication`) is a QName in text whose prefix nothing declared:
+onvif-zeep-async, which Home Assistant uses, failed the whole answer with "No namespace defined for 'ter'" instead of raising the
+fault; the Fault element now declares the prefix it uses. Then, on the live listener: `curl` Digest and Basic (right and wrong),
+httpx's `DigestAuth`, onvif-zeep-async 4.3.0 through `update_xaddrs`, `GetSystemDateAndTime`, `GetDeviceInformation` (a wrong
+password is a `Fault`), go2rtc 1.9.15 as the client (`GetCapabilities` 200 pre-auth, `GetDeviceInformation` 200 with its
+nanosecond-precision `Created`, 400 with a wrong password; its `GetProfiles` is 400 until OVC2 serves Media), a replayed nonce, a
+`Created` ten minutes old, 10 failures then `429` with `Retry-After` while the pre-auth clock still answers, a head that trickles
+closed at 5 s, and 70 silent connections from one address (the per-address bound let go of all but a handful).
 
 ## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
 
@@ -11521,6 +11589,47 @@ an address its name does not resolve to is played at the name: both measured by 
 
 **Not done here.** The resolver (`Session`, the SOAP calls), so the proof on the real path (go2rtc's server behind oxrtc, a camera restarting on a
 new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s remainder; the stand-in tests hold the policy and the choice.
+
+## D197 - go2rtc's WebSocket as a source client: the V1 offer at once, candidates both ways, the socket closed once the peer connection is up, a server's error classed by whether waiting helps (F29 WS2, 2026-12-23)
+
+**The question.** `webrtc:ws://host:1984/api/ws?src=cam` pulls a stream from a go2rtc (or, now, from another oxrtc) over its
+WebSocket API. Which offer does it send, what does it do with the socket, and how is a server's `error` told apart?
+
+| | go2rtc 1.9.15 (`internal/webrtc/client.go` `go2rtcClient`, `webrtc.go` `asyncHandler`, run 2026-12-23) | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|---|
+| A WebSocket source | `webrtc:ws://` and `wss://` | none: a WebRTC source is WHEP only (`whep://`, `wheps://`) | `webrtc:ws://` and `wss://` |
+| The offer | V1: `{"type": "webrtc/offer", "value": <sdp>}`; its server also reads V2 (`webrtc`, `{type, sdp, ice_servers}`) and answers in the form it was asked | n/a | V1 by default (both go2rtc's and oxrtc's servers read it); V2 only when `#ice_servers=` is written for that source, with those servers and no other |
+| The media lines | video recvonly, audio recvonly, audio sendonly (always) | n/a | video and audio recvonly as `#media=` and `#codecs=` allow; the sendonly line comes with the speaker (WP5) |
+| Candidates | trickled both ways as `webrtc/candidate`, the offer sent before any is found; no end marker is sent | n/a | the same, 64 each way, none already in the offer; no end marker is sent; the peer's go through D188's admission |
+| The socket | `defer conn.Close()`: closed once the peer connection is up or has failed; the server keeps the session | n/a | the same, and also when the source is stopped (within a second), when the server writes an `error`, or when the answer does not come in 10 s; a server that hangs up after answering does not fail a session that still connects |
+| The answer wait | none (the read blocks until the socket dies) | n/a | 10 s |
+| Credentials | Basic from the address's user and password (`Dial`) | n/a | the same; `#token` as a bearer and `#header=` as written; none are in the request line or an error |
+| The certificate of `wss://` | verified by Go's default dialer; no pin | n/a | verified; `#fingerprint=` pins it; `#insecure` skips |
+| Redirects on the upgrade | Go's dialer follows none for a WebSocket, an error | n/a | refused, named by status, no request repeated elsewhere |
+| A refusal | `{"type": "error", "value": "webrtc/offer: stream not found"}` | n/a | classed (below) |
+| Listing | its consumer is `webrtc`, `protocol: "ws+udp"` (measured) | n/a | the source lists `ws+udp` as go2rtc's own word |
+
+**Chosen.** `crates/webrtc/src/source/go2rtc_ws.rs` and `signal/go2rtc.rs`. V1 is sent unless the operator wrote `#ice_servers=` for the
+source, because the only servers a V2 offer can carry that matter are the ones this peer should open its own connection with, and
+this server's own list (its TURN credentials) is configuration, not something to hand to whichever upstream a source names. oxrtc's own
+`/api/ws` reads V2 and ignores the servers (D173); go2rtc's builds its peer connection with them.
+
+A server's `error` is classed by whether waiting can help, because the hub does not make a viewer wait for a source that declined:
+`stream not found` and `codecs not matched` are `declined` (nothing will change), a limit (`too many`, `limit`, `busy`) is `busy`, and
+anything else is `unreachable` with the server's words cut at 200 printable characters (go2rtc answers the same `error` for a camera it has
+not connected yet, which is up on the next try). The first draft classed every `error` as declined: a viewer who subscribed before the camera
+had published was refused at once with `NoMatchingSource`, which two tests on the real path showed.
+
+A socket that ends without a close frame is a transport failure (`Io`), not a breach of the framing (`Protocol`): `oxrtc-net::ws` maps
+tungstenite's `ResetWithoutClosingHandshake` accordingly, and the source is retried as an unreachable one is.
+
+**Measured.** 20 tests of the dialect on real sockets with the contract's `FakePeer`; `crates/webrtc/tests/pull_ws.rs` against go2rtc 1.9.15
+(60 pictures decoded by FFmpeg with `-xerror`, the consumer listed by go2rtc as `ws+udp` and gone after the pull, the password through the
+address, a wrong or missing one refused, an unknown stream declined with `stream not found`); `apps/oxrtc/tests/pull_ws.rs`, a chain of two
+oxrtc over `/api/ws`.
+
+**Not done here.** The sendonly audio line (WP5), a ping and pong on the signalling socket (it lives for the length of ICE), Kinesis' and
+OpenIPC's envelopes (WS3, WS5), a headless Edge reading the chain's downstream, and bench WR06.
 
 **The `auth:` section and the dry run.** `crates/auth/src/config.rs` reads the section from a parsed YAML value (every key checked, every error `auth.users[2].pass: ...`: the key, never the value; MediaMTX's top-level `authMethod`, `authInternalUsers`, `authHTTP*` and `authJWT*` spellings are read as the keys they name, both spellings in one file refused), `assemble.rs` builds the users and applies the start-up refusals (an anonymous user holding more than `read` and `playback` without `auth.allow_anonymous`; `any` holding `api` while the API listens beyond loopback; a name used twice; no user able to do `api` when the internal method is alone and `api.allow_unauthenticated` is unset; and those of the pieces), and `oxrtc auth check` runs one request through the engine built from a file (`allow: user alice permission 1` or `deny: ...`, never a secret). MediaMTX's default hands `api`, `metrics` and `pprof` to `any` on localhost: oxrtc's equivalent is the same user with `ips` written out. Only `oxrtc auth check` reads the section today; the server's configuration reader (`crates/api/src/config/auth.rs`, the schema, `docs_configuration.rs` rows) takes it with the wiring of F20A5, so the keys are not yet in CONFIGURATION.md as keys a server honours.
 
@@ -11805,3 +11914,59 @@ login, the permissions both ways, the origin policy refused then allowed then re
 framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
+
+## D208 - The page is told about its microphone over /api/ws, `api.allow_talk` and `talk.max_per_ip` bound it (F12B2, 2026-12-26)
+
+F12B1 (D68) answers a page's microphone line and follows it in the WebRTC
+server (`MicState`). F12B2 puts that where a page can read it and where an
+operator can bound it.
+
+1. *The `talk` message.* After the answer and its candidates, `/api/ws`
+   writes `{"type":"talk","value":{"state":...}}` for an offer that had a
+   microphone line, and again at every change of the line. `state` is
+   `idle`, `opening`, `active` (`speaker`: `pcma/8000`), `ended` or
+   `unavailable` (`reason`). It is an object and not the one-line string
+   F12B1 sketched (`unavailable: <reason>`): a page branches on `state`
+   without parsing text, and a later field (a level, a queue depth) does not
+   change what a client reads. go2rtc 1.9.15's own player and Home Assistant's
+   card ignore it: `www/video-rtc.js` hands every message to each mode's
+   `onmessage`, and the `webrtc` handler is a `switch` on `msg.type` with no
+   default (`webrtc/candidate`, `webrtc/answer`, `error`), the `mse`, `hls`
+   and `mjpeg` handlers return on any other type (read in the reference's
+   source, lines 349-360 and 533-550). The type is not `error` on purpose:
+   go2rtc's player closes its peer connection on an `error` whose text names
+   `webrtc/offer`. MediaMTX has no such socket. An offer with no microphone
+   line hears nothing new, so go2rtc's clients see exactly what they saw.
+2. *The texts are the server's.* `TalkState::value` redacts a reason (a
+   camera's refusal may quote its URL), removes control characters and cuts it
+   to 200 characters; a state name comes from a closed list; nothing the page
+   sent is echoed (`talk_state.rs`, a proptest over any text).
+3. *`api.allow_talk`* (default `true`, a permission like the others of `api:`,
+   `Reload::Live`): read at every offer from the API's settings snapshot and
+   handed to the answerer as the reason the line is refused
+   (`WebRtcAnswerer::answer(.., talk_off)`, every route that answers an offer
+   passes it: `POST /api/webrtc`, `/api/ws`, the RTSPtoWeb shim). It is the
+   API-side twin of `webrtc.allow_microphone` (restart): either refuses the
+   line, naming its key. go2rtc has no switch (a page may talk to any camera
+   with a speaker); the default is on because go2rtc's page and the WebRTC
+   Camera card talk unasked and a page with no speaker to reach holds nothing.
+   `GET /api` shows it in `allow.talk` so that the web interface offers a
+   Talk button only where it answers (F12B3).
+4. *`talk.max_per_ip`* (default 2, 1 to 16): lines one address's pages hold
+   open at once with their microphones, an IPv6 address counted for its `/64`
+   (`PerIpLimit`, the same grouping as sessions and connections). The place is
+   taken with the page's FIRST packet, not at the answer: a page that opens a
+   microphone and never speaks takes none (D68, point 4) and a page that
+   speaks past the bound is told `unavailable: too many microphones from your
+   address (talk.max_per_ip 2)` and its sound is dropped and drained, never
+   queued. Two pages of one household on a camera is the common case; the
+   bound is for the page that opens many tabs. The listing as a consumer is
+   the core's (`talk/webrtc`, with the page's `remote_addr` and `user_agent`,
+   not counted against `max_consumers_per_stream`); the bound sits in the
+   WebRTC crate because the core has no address for a line but the tag's text.
+   The other ways to start a line (the audio player, F12C) are bounded by their
+   own routes and by `talk.max_lines`.
+5. *What is not here.* The end-to-end proof with the real RTSP speaker waits
+   for F12A3 (the core's fake speaker proves the chain until then, in
+   `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
+   of the path (loss, drift, DTX, takeover messages) F12B4.

@@ -19,6 +19,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsProtocolError, Message};
@@ -236,6 +237,17 @@ impl std::fmt::Debug for WebSocket {
 /// Opens `url` as [`WsUrl::parse`] reads it, within `options.connect_timeout`
 /// in all (connect, TLS and upgrade). `tls` is the trust of a `wss://` URL.
 pub async fn connect(url: &str, options: &WsOptions, tls: &Tls) -> Result<WebSocket, WsError> {
+    open(url, options, tls, None).await
+}
+
+/// [`connect`] for a `wss://` URL whose one allowed certificate has the
+/// SHA-256 digest `pin` (`#fingerprint=`): no root is read and no name is
+/// checked ([`Tls::handshake_pinned`]). `options.verify` plays no part.
+pub async fn connect_pinned(url: &str, options: &WsOptions, pin: [u8; 32], tls: &Tls) -> Result<WebSocket, WsError> {
+    open(url, options, tls, Some(pin)).await
+}
+
+async fn open(url: &str, options: &WsOptions, tls: &Tls, pin: Option<[u8; 32]>) -> Result<WebSocket, WsError> {
     let parsed = WsUrl::parse(url)?;
     let request = build_request(&parsed, options)?;
     let budget = options.connect_timeout;
@@ -244,7 +256,11 @@ pub async fn connect(url: &str, options: &WsOptions, tls: &Tls) -> Result<WebSoc
         let tcp = crate::connect::connect(&parsed.host, parsed.port, budget).await.map_err(WsError::Connect)?;
         let transport = if parsed.tls {
             let left = budget.saturating_sub(started.elapsed());
-            let secured = tls.handshake(&parsed.host, options.verify, tcp, left).await.map_err(WsError::Tls)?;
+            let secured = match pin {
+                Some(pin) => tls.handshake_pinned(&parsed.host, pin, tcp, left).await,
+                None => tls.handshake(&parsed.host, options.verify, tcp, left).await,
+            }
+            .map_err(WsError::Tls)?;
             Transport::Secure(Box::new(secured))
         } else {
             Transport::Plain(tcp)
@@ -295,6 +311,8 @@ fn handshake_error(error: WsProtocolError) -> WsError {
 fn read_error(error: WsProtocolError, max: usize) -> WsError {
     match error {
         WsProtocolError::Capacity(_) => WsError::TooLarge(max),
+        // The peer's connection went away with no close frame: a transport failure, not a breach of the framing.
+        WsProtocolError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => WsError::Io(error.to_string()),
         WsProtocolError::Utf8(_) | WsProtocolError::Protocol(_) | WsProtocolError::Http(_) => {
             WsError::Protocol(error.to_string())
         }

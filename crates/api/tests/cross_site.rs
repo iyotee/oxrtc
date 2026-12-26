@@ -29,6 +29,7 @@ fn allow_all() -> Permissions {
         reload: true,
         hooks_test: false,
         path_changes: false,
+        talk: false,
     }
 }
 

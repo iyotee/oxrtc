@@ -18,8 +18,17 @@ use common::*;
 use oxrtc_api::{ApiState, Auth, LoginLimits, OriginPolicy};
 use tower::ServiceExt;
 
-const PAGES: [&str; 8] =
-    ["/", "/index.html", "/stream.html", "/links.html", "/add.html", "/config.html", "/log.html", "/net.html"];
+const PAGES: [&str; 9] = [
+    "/",
+    "/index.html",
+    "/stream.html",
+    "/links.html",
+    "/add.html",
+    "/config.html",
+    "/log.html",
+    "/net.html",
+    "/hooks.html",
+];
 
 fn token_only() -> Auth {
     Auth::Credentials { basic: None, bearer: Some(TOKEN.into()) }

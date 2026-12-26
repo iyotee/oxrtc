@@ -42,7 +42,8 @@ fn mpeg12(data: &[u8]) -> Result<(), String> {
 fn audio(data: &[u8]) -> Result<(), String> {
     if let Some(header) = mpa::parse_header(data) {
         let len = header.frame_len();
-        check((4..=2048).contains(&len), "mpa: a frame length out of range")?;
+        // The longest the tables allow: MPEG-2.5 Layer II (144 * 160 kbit/s / 8 kHz = 2880 bytes).
+        check((4..=4096).contains(&len), "mpa: a frame length out of range")?;
         check(header.params().is_ok(), "mpa: parameters the core refuses")?;
     }
     if let Some(at) = mpa::find_sync(data) {
@@ -134,6 +135,13 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
+        /// Found by `PROPTEST_CASES=30000`: an MPEG-2.5 Layer II header at 8 kHz is 2880
+        /// bytes long, which the bound of 2048 refused (a flake of the 256-case default).
+        #[test]
+        fn the_longest_header_the_tables_allow_is_in_bounds(_x in 0u8..1) {
+            prop_assert_eq!(mpeg_headers(&[0xFF, 0xE4, 0xD8, 0x00]), Ok(()));
+        }
+
         #[test]
         fn any_bytes_keep_the_parsers_in_bounds(data in proptest::collection::vec(any::<u8>(), 0..512)) {
             prop_assert_eq!(mpeg_headers(&data), Ok(()));

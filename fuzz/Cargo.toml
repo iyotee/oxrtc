@@ -567,6 +567,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "adts_stream"
+path = "fuzz_targets/adts_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcm_stream"
+path = "fuzz_targets/pcm_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "annexb_stream"
 path = "fuzz_targets/annexb_stream.rs"
 test = false
@@ -814,6 +828,13 @@ bench = false
 [[bin]]
 name = "whep_link"
 path = "fuzz_targets/whep_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_signal"
+path = "fuzz_targets/ws_signal.rs"
 test = false
 doc = false
 bench = false
