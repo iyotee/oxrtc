@@ -231,7 +231,9 @@ section: `OXRTC_STREAMS_GARDEN=rtsp://...` is the stream `garden`,
 `mjpeg`, `OXRTC_VENDORS_ACME_BASE_URL=...` the vendor `acme`. **The name is
 lower case** (MediaMTX's rule; the exception is `env:`, whose names keep their
 capitals): a name that holds a capital letter, a `-` or a `.` is given with `-c`
-or a file. A fixed key beats a name (`OXRTC_LOG_LEVEL` is `log.level`, never a
+or a file. A key with a second name inside it (the headers of a hook endpoint,
+`hooks.endpoints.<name>.headers.<header>`: a header's name holds a `-`) has no
+variable either. A fixed key beats a name (`OXRTC_LOG_LEVEL` is `log.level`, never a
 module `level`). A stream's several sources are `OXRTC_STREAMS_GARDEN_0`,
 `OXRTC_STREAMS_GARDEN_1`, up to `_7`; a comma never splits a source (an FFmpeg
 source holds commas). A digit pair or a digit of 8 or more ends a name instead

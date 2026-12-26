@@ -194,6 +194,9 @@ fn patterns() -> Vec<Pattern> {
     let has_children = |key: &Key| rows.iter().any(|other| other.path.starts_with(&format!("{}.", key.path)));
     rows.iter()
         .filter(|key| key.section() != "paths")
+        // A second name inside the path (`hooks.endpoints.<name>.headers.<header>`) is a header's
+        // name: it holds a `-` that a variable's name cannot carry on every shell.
+        .filter(|key| key.path.matches('<').count() < 2)
         .filter_map(|key| match key.kind {
             Kind::Records => None,
             Kind::Section if has_children(key) => None,

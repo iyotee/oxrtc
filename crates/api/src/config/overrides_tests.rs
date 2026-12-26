@@ -178,11 +178,16 @@ fn every_row_of_the_registry_is_reachable_from_its_variable() {
     let table = patterns();
     let mut reached = 0;
     for key in keys::all().filter(|key| key.section() != "paths") {
-        if matches!(key.kind, keys::Kind::Records) {
+        if matches!(key.kind, keys::Kind::Records) || key.path.matches('<').count() > 1 {
             continue;
         }
-        let name = variable_of(key.path).replace("_NAME_", "_X_").replace("_MODULE", "_X").replace("_NAME", "_X");
-        let name = if key.is_any_name() || key.path.contains('<') { name.replace("_X", "_PROBE") } else { name };
+        // Only a row with a placeholder in its path has a name to fill in: `onvif.name` is a key.
+        let name = if key.is_any_name() || key.path.contains('<') {
+            let name = variable_of(key.path).replace("_NAME_", "_X_").replace("_MODULE", "_X").replace("_NAME", "_X");
+            name.replace("_X", "_PROBE")
+        } else {
+            variable_of(key.path)
+        };
         let rest = name.strip_prefix(PREFIX).unwrap_or(&name);
         let Ok(Some(found)) = resolve(&table, rest) else {
             // A section with keys of its own (`rtsp.client`) is not a key.
