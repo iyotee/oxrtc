@@ -317,4 +317,5 @@ try {
   oxrtc.kill()
   await go2rtc.stop()
 }
-console.log(JSON.stringify(rows, null, 1))
+// Leave at once, whatever a failed run left listening (a gateway of a page that threw), once the report is written.
+process.stdout.write(JSON.stringify(rows, null, 1) + '\n', () => process.exit(process.exitCode || 0))
