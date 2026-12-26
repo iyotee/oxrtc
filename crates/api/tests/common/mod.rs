@@ -298,6 +298,11 @@ pub struct FakeAnswerer {
     pub patched: Mutex<Vec<(String, String)>>,
     /// Each `DELETE` that reached it.
     pub closed: Mutex<Vec<String>>,
+    /// The reason the API gave for refusing the microphone of each offer
+    /// (`api.allow_talk`), in the same order as `seen`.
+    pub talk_offs: Mutex<Vec<Option<String>>>,
+    /// What the next answers say of the offer's microphone line.
+    pub mic: Mutex<Option<oxrtc_api::MicAnswer>>,
 }
 
 /// The resource id the fake answers name.
@@ -318,6 +323,8 @@ impl FakeAnswerer {
             refusal: Mutex::new(None),
             patched: Mutex::new(Vec::new()),
             closed: Mutex::new(Vec::new()),
+            talk_offs: Mutex::new(Vec::new()),
+            mic: Mutex::new(None),
         })
     }
 
@@ -344,15 +351,18 @@ impl WebRtcAnswerer for FakeAnswerer {
         offer_sdp: String,
         remote: Option<SocketAddr>,
         user_agent: Option<String>,
+        talk_off: Option<String>,
     ) -> BoxFuture<'static, Result<Answered, AnswerError>> {
         self.seen.lock().unwrap().push((stream.name().to_owned(), offer_sdp, remote));
         self.agents.lock().unwrap().push(user_agent);
+        self.talk_offs.lock().unwrap().push(talk_off);
+        let mic = self.mic.lock().unwrap().clone();
         let result = self.result.clone();
         let delay = self.delay;
         let resource = self.resource.clone();
         Box::pin(async move {
             tokio::time::sleep(delay).await;
-            result.map(|sdp| Answered { sdp, resource })
+            result.map(|sdp| Answered { sdp, resource, mic })
         })
     }
 

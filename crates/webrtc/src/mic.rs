@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
-use oxrtc_core::{CancellationToken, Codec, ConsumerTag, Stream, TalkError, TalkFormat, TalkFrame, TalkWant};
+use oxrtc_core::{
+    CancellationToken, Codec, ConsumerTag, PerIpLimit, PerIpPermit, Stream, TalkError, TalkFormat, TalkFrame, TalkWant,
+};
 use str0m::media::{MediaData, Mid};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info};
@@ -273,13 +275,38 @@ impl MicRx {
 /// Starts the task that owns the speaker's line for one session. It ends
 /// when `cancel` fires or the sink is dropped, and frees the speaker within a
 /// second of either.
-pub fn start(stream: Arc<Stream>, tag: ConsumerTag, cancel: CancellationToken) -> (MicSink, watch::Receiver<MicState>) {
+///
+/// `seat` is the page's place in the per-address bound (`talk.max_per_ip`):
+/// taken with the first packet, kept until the line ends, so a page that
+/// never speaks counts nothing. `None` (an address that is not known) is not
+/// bounded.
+pub fn start(
+    stream: Arc<Stream>,
+    tag: ConsumerTag,
+    cancel: CancellationToken,
+    seat: Option<(PerIpLimit, std::net::IpAddr)>,
+) -> (MicSink, watch::Receiver<MicState>) {
     let (tx, rx) = mpsc::channel(PENDING_PACKETS);
     let (state, watching) = watch::channel(MicState::Waiting);
     let sink = MicSink { tx, state };
     let publisher = sink.state.clone();
-    tokio::spawn(run(stream, tag, rx, publisher, cancel));
+    tokio::spawn(run(stream, tag, rx, publisher, cancel, seat));
     (sink, watching)
+}
+
+/// The page's place among the pages of its address, or why there is none.
+fn take_seat(seat: Option<&(PerIpLimit, std::net::IpAddr)>) -> Result<Option<PerIpPermit>, String> {
+    let Some((limit, ip)) = seat else { return Ok(None) };
+    limit
+        .try_acquire(*ip)
+        .map(Some)
+        .ok_or_else(|| format!("too many microphones from your address (talk.max_per_ip {})", limit.max_per_ip()))
+}
+
+/// Reads and drops what a page keeps sending once its line cannot be
+/// served: the session's own queue never fills.
+async fn drain(rx: &mut mpsc::Receiver<Packet>, cancel: &CancellationToken) {
+    while tokio::select! { () = cancel.cancelled() => None, p = rx.recv() => p }.is_some() {}
 }
 
 async fn run(
@@ -288,6 +315,7 @@ async fn run(
     mut rx: mpsc::Receiver<Packet>,
     state: watch::Sender<MicState>,
     cancel: CancellationToken,
+    seat: Option<(PerIpLimit, std::net::IpAddr)>,
 ) {
     let first = tokio::select! {
         () = cancel.cancelled() => return,
@@ -295,6 +323,15 @@ async fn run(
             Some(packet) => packet,
             None => return,
         },
+    };
+    let _seat = match take_seat(seat.as_ref()) {
+        Ok(seat) => seat,
+        Err(reason) => {
+            info!(stream = stream.name(), %reason, "a page's microphone is refused");
+            state.send_replace(MicState::Unavailable { reason });
+            drain(&mut rx, &cancel).await;
+            return;
+        }
     };
     state.send_replace(MicState::Opening);
     let want = TalkWant::live(vec![first.format.clone()]);
@@ -308,9 +345,7 @@ async fn run(
             let reason = error.to_string();
             info!(stream = stream.name(), %reason, "a page's microphone cannot reach the speaker");
             state.send_replace(MicState::Unavailable { reason });
-            // Whatever the page keeps sending is read and dropped: the
-            // session's own queue never fills.
-            while tokio::select! { () = cancel.cancelled() => None, p = rx.recv() => p }.is_some() {}
+            drain(&mut rx, &cancel).await;
             return;
         }
     };

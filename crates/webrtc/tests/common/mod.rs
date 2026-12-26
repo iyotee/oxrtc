@@ -265,6 +265,7 @@ pub async fn server(max_sessions: usize, idle: Duration, answer_timeout: Duratio
         tcp: true,
         playout: oxrtc_webrtc::Playout::default(),
         microphone_off: None,
+        microphone_max_per_ip: 2,
         ..WebRtcConfig::default()
     };
     WebRtcServer::bind(config, CancellationToken::new()).await.unwrap()

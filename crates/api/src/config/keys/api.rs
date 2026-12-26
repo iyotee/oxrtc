@@ -301,6 +301,15 @@ pub(super) const KEYS: &[Key] = &[
         summary: r##"the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`)"##,
     },
     Key {
+        path: "api.allow_talk",
+        kind: Kind::Bool,
+        default: Some(r##"true"##),
+        secret: false,
+        reload: Reload::Live,
+        with: &[],
+        summary: r##"a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`); `false` refuses the line, naming this key"##,
+    },
+    Key {
         path: "api.reported_version",
         kind: Kind::Enum(&["go2rtc", "oxrtc"]),
         default: Some(r##"go2rtc"##),

@@ -238,6 +238,7 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         publish: publish_config(config, &defaults.publish),
         microphone_off: (!config.webrtc.allow_microphone)
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
+        microphone_max_per_ip: config.talk.per_ip(),
         ..defaults
     }
 }
