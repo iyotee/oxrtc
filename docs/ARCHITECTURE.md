@@ -1703,8 +1703,8 @@ it publishes a frame it may have held back; `Dating::Stream`: `received`
 follows the stream's own clock, from the first frame, never later than now, so
 sound and picture keep the offset they were made with whatever bursts the
 network delivered them in). `Registry` maps a format family to a factory
-(`register`); the formats of RAWF3 to RAWF7 are added to
-`Registry::builtin` as they land (it holds H.264 and H.265 since RAWF2), FLV by
+(`register`); the formats of RAWF4 to RAWF7 are added to
+`Registry::builtin` as they land (it holds H.264 and H.265 since RAWF2, ADTS, WAV and raw PCM since RAWF3), FLV by
 the RTMP lane from `apps/oxrtc`, and a format with no reader is refused as `flv
 is not supported by this build`. A reader also says whether the pump should hold
 its frames to the stream's own pace (`paced`, asked at every frame): a stream
@@ -1742,9 +1742,21 @@ published before a keyframe, and a stream joined mid-way, a picture over the
 bound and a stretch lost all end the same way (wait for the next keyframe, the
 time of what was dropped still counted). B-frames come out in decode order.
 
+**ADTS, WAV and raw PCM (RAWF3, D209).** `adts.rs` cuts frames where the header
+says and believes one only when the header after it agrees (three in a row at the
+start, one once the stream is known, a whole last frame at the end of a file);
+garbage between frames is skipped to the next header that confirms and counted,
+the `AudioSpecificConfig` comes from `oxrtc_core::aac::config_of_adts` (the one
+place that builds it from a header), and every frame is dated by the samples
+before it (`Dating::Stream`). `wav_source.rs` wraps `oxrtc_audio::wav::Reader`
+(the bounded header parser stays the only WAV parser) and `pcm.rs` reads
+headerless G.711 and L16 by hint; both cut 20 ms frames through one `Chunker` dated
+by sample count. All three are paced: a file served over TCP plays at its own speed.
+
 | File | What |
 |---|---|
 | `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
+| `adts.rs`, `wav_source.rs`, `pcm.rs` | the ADTS, WAV and raw PCM readers (RAWF3); each with its `_tests.rs`; `pcm.rs` also holds the 20 ms `Chunker` the WAV reader shares |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |

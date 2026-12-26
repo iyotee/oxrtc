@@ -26,6 +26,8 @@ pub(crate) struct Header {
     pub frame: usize,
     /// The header's own length: 7, or 9 with a CRC.
     pub header: usize,
+    /// `number_of_raw_data_blocks_in_frame`: one less than the blocks a frame holds.
+    pub blocks: u8,
 }
 
 pub(crate) enum Parse {
@@ -43,7 +45,7 @@ pub(crate) fn header(data: &[u8], at: usize) -> Parse {
         let sync = seen.first().is_none_or(|b| *b == 0xff) && seen.get(1).is_none_or(|b| b & 0xf6 == 0xf0);
         return if sync { Parse::Short } else { Parse::Bad };
     };
-    let Ok(&[b0, b1, b2, b3, b4, b5, _]) = <&[u8; 7]>::try_from(bytes) else { return Parse::Bad };
+    let Ok(&[b0, b1, b2, b3, b4, b5, b6]) = <&[u8; 7]>::try_from(bytes) else { return Parse::Bad };
     if b0 != 0xff || b1 & 0xf6 != 0xf0 {
         return Parse::Bad;
     }
@@ -57,7 +59,7 @@ pub(crate) fn header(data: &[u8], at: usize) -> Parse {
         return Parse::Bad;
     }
     let shared = Shared { id: b1 & 0x08, profile: b2 >> 6, sfi, channels: ((b2 & 1) << 2) | (b3 >> 6) };
-    Parse::Ok(Header { shared, frame, header })
+    Parse::Ok(Header { shared, frame, header, blocks: b6 & 3 })
 }
 
 /// Three headers in a row, each where the one before says, sharing their

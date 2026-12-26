@@ -1935,6 +1935,7 @@ name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-audio",
  "oxrtc-core",
  "thiserror 2.0.21",
  "tokio",

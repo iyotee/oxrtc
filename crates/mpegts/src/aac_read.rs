@@ -67,8 +67,7 @@ fn adts_head(buf: &[u8]) -> Head {
 /// The `AudioSpecificConfig` of an ADTS header's fields.
 fn adts_config(fields: [u8; 3]) -> Bytes {
     let [aot, rate, channels] = fields;
-    let bits = (u16::from(aot) << 11) | (u16::from(rate) << 7) | (u16::from(channels) << 3);
-    Bytes::copy_from_slice(&bits.to_be_bytes())
+    Bytes::copy_from_slice(&oxrtc_core::aac::config_of_adts(aot, rate, channels))
 }
 
 /// ADTS.

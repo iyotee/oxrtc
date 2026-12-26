@@ -14,6 +14,7 @@ fuzzing = []
 
 [dependencies]
 bytes.workspace = true
+oxrtc-audio = { workspace = true, default-features = false }
 oxrtc-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

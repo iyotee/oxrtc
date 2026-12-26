@@ -180,9 +180,29 @@ impl Adts {
     }
 }
 
+/// The `AudioSpecificConfig` of the fields an ADTS header carries: the audio
+/// object type (the header's profile plus one), the sampling frequency index
+/// and the channel configuration, the two bytes ISO/IEC 14496-3 1.6.2.1 writes
+/// for them. The one place that builds it from a header (the MPEG-TS reader
+/// and the raw ADTS reader both did).
+pub fn config_of_adts(object_type: u8, rate_index: u8, channel_configuration: u8) -> [u8; 2] {
+    let bits = (u16::from(object_type & 0x1F) << 11)
+        | (u16::from(rate_index & 0x0F) << 7)
+        | (u16::from(channel_configuration & 0x0F) << 3);
+    bits.to_be_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_of_adts_is_what_parse_reads_back() {
+        // AAC-LC, 48 kHz (index 3), stereo: the bytes of the test below.
+        assert_eq!(config_of_adts(2, 3, 2), [0x11, 0x90]);
+        let back = AudioConfig::parse(&config_of_adts(2, 8, 1)).unwrap();
+        assert_eq!((back.object_type, back.core_rate, back.channel_configuration), (2, 16_000, 1));
+    }
 
     #[test]
     fn reads_lc_he_and_explicit_rates() {

@@ -550,6 +550,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "adts_stream"
+path = "fuzz_targets/adts_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcm_stream"
+path = "fuzz_targets/pcm_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "annexb_stream"
 path = "fuzz_targets/annexb_stream.rs"
 test = false

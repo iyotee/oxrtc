@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod access_unit;
+mod adts;
 mod annexb;
 mod bitstream;
 mod counters;
@@ -20,6 +21,7 @@ mod dater;
 mod format;
 mod identify;
 mod pace;
+mod pcm;
 mod pump;
 mod reader;
 mod registry;
@@ -30,7 +32,9 @@ mod sniff_adts;
 mod sniff_multipart;
 mod sniff_video;
 mod sps_timing;
+mod wav_source;
 
+pub use adts::MAX_HELD as MAX_ADTS_HELD;
 pub use bitstream::{MAX_ACCESS_UNIT, MAX_LEAD};
 pub use counters::{PumpCounters, PumpStats};
 pub use format::{DEFAULT_PCM_RATE, Format, HintError, PcmKind};
@@ -45,12 +49,24 @@ pub use sniff::{MAX_SNIFF, Sniff, sniff, sniff_at_end};
 #[doc(hidden)]
 pub mod fuzzing;
 #[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_adts;
+#[cfg(any(test, feature = "fuzzing"))]
 mod fuzzing_annexb;
+#[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_pcm;
 
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod fuzzing_tests;
 
 #[cfg(test)]
+#[path = "fuzzing_adts_tests.rs"]
+mod fuzzing_adts_tests;
+
+#[cfg(test)]
 #[path = "fuzzing_annexb_tests.rs"]
 mod fuzzing_annexb_tests;
+
+#[cfg(test)]
+#[path = "fuzzing_pcm_tests.rs"]
+mod fuzzing_pcm_tests;
