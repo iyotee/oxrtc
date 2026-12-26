@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 68a56f767d774f66c80160739da1856ffba75431138f9d862c0fb99f29a73d9f # shrinks to local = "a", text = ""
+cc 07f1e0aa52cd7f1771b5a09b01a366ee239d85d79859d8bd7589db5644fc9f17 # shrinks to local = "A", text = "\0"

@@ -60,7 +60,8 @@ pub(crate) fn begin(
     match role {
         Role::Viewer => {
             let answerer = context.state.answerer.clone().ok_or("webrtc is not enabled")?;
-            let answer = answerer.answer(stream, sdp, context.remote, context.user_agent.clone());
+            let answer =
+                answerer.answer(stream, sdp, context.remote, context.user_agent.clone(), context.state.talk_off());
             Ok(Box::pin(async move { answer.await.map_err(Refused::Viewer) }))
         }
         Role::Publisher => {

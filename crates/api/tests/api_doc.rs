@@ -42,10 +42,11 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
     found
 }
 
-/// A route of the profiler (F21D2): outside `/api`, Go's own spelling, and
-/// not in the OpenAPI file (a debugging tool on its own credential).
+/// A route of the profiler (F21D2) or the metrics page (F21O3): outside
+/// `/api`, the spelling their tools use, and not in the OpenAPI file (a tool
+/// on its own credential).
 fn is_profiler(path: &str) -> bool {
-    path.starts_with("/debug/pprof")
+    path.starts_with("/debug/pprof") || path == "/metrics"
 }
 
 /// A route of the ONVIF device (F18 OVC3, D199): SOAP over POST with a
@@ -185,7 +186,11 @@ async fn every_operation_on_the_page_is_answered() {
         }
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         // The profiler has a credential of its own.
-        let credential = if is_profiler(&path) { format!("Bearer {PROFILER_TOKEN}") } else { basic(USER, PASS) };
+        let credential = match path.as_str() {
+            "/metrics" => format!("Bearer {METRICS_TOKEN}"),
+            _ if is_profiler(&path) => format!("Bearer {PROFILER_TOKEN}"),
+            _ => basic(USER, PASS),
+        };
         let reply = api.send(method.clone(), &path, Vec::new(), Some(&credential)).await;
         assert_ne!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
         assert!(

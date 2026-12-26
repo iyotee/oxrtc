@@ -99,7 +99,7 @@ fn no_credential_at_all_is_a_401_that_offers_digest_first_then_basic() {
     assert_eq!(d.status, 401);
     assert_eq!(d.challenges.len(), 3);
     assert!(
-        d.challenges[0].contains("SHA-256") && d.challenges[1].contains("MD5") && d.challenges[2].starts_with("Basic")
+        d.challenges[0].contains("MD5") && d.challenges[1].contains("SHA-256") && d.challenges[2].starts_with("Basic")
     );
     assert_eq!(d.fault.subcode.as_deref(), Some("ter:NotAuthorized"));
     assert_eq!(d.retry_after, None);

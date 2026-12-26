@@ -72,6 +72,8 @@ pub struct Addresses {
     pub webrtc: SocketAddr,
     /// The profiler's listener of its own (`profiling.listen`), when it has one.
     pub profiling: Option<SocketAddr>,
+    /// The metrics page's listener of its own (`metrics.listen`), when it has one.
+    pub metrics: Option<SocketAddr>,
 }
 
 /// What a start knows besides the configuration.
@@ -238,6 +240,7 @@ fn webrtc_config(config: &Config, listen: SocketAddr) -> WebRtcConfig {
         publish: publish_config(config, &defaults.publish),
         microphone_off: (!config.webrtc.allow_microphone)
             .then(|| "microphones are switched off (webrtc.allow_microphone)".to_owned()),
+        microphone_max_per_ip: config.talk.per_ip(),
         ..defaults
     }
 }
@@ -507,6 +510,7 @@ impl App {
         let playback_listeners = crate::recordings::bind(config).await?;
         let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let profiling_listener = crate::diag::bind(config).await?;
+        let metrics_listener = crate::observe::bind(config).await?;
         let onvif_listener = crate::onvif_device::bind(config, onvif_device.as_ref()).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
@@ -526,6 +530,7 @@ impl App {
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
+            metrics: metrics_listener.as_ref().map(|(_, addr)| *addr),
         };
 
         // The factories, now that the RTSP server's port and tokens exist.
@@ -609,6 +614,7 @@ impl App {
             api = api.with_config_path(path);
         }
         api = crate::diag::apply(config, api, &cancel)?;
+        api = crate::observe::apply(config, api, &hub, VERSION, launch.logs.clone())?;
         if let Some(logs) = launch.logs {
             api = api.with_logs(logs);
         }
@@ -668,6 +674,10 @@ impl App {
         if let Some((listener, addr)) = profiling_listener {
             crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
             tracing::info!(%addr, "profiling: listen");
+        }
+        if let Some((listener, addr)) = metrics_listener {
+            crate::observe::serve(listener, &api, cancel.child_token(), &tasks);
+            tracing::info!(%addr, "metrics: listen");
         }
         if let (Some((listener, addr)), Some(device)) = (onvif_listener, &onvif_device) {
             crate::onvif_device::serve(listener, device.clone(), cancel.child_token(), &tasks);

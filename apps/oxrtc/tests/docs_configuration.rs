@@ -108,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 22, "{sections:?}");
+    assert_eq!(sections.len(), 23, "{sections:?}");
 }
 
 #[test]
@@ -169,6 +169,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("api.allow_reload", s(&allow.reload)),
         ("api.allow_hooks_test", s(&allow.hooks_test)),
         ("api.allow_path_changes", s(&allow.path_changes)),
+        ("api.allow_talk", s(&allow.talk)),
         ("api.reported_version", s(&"go2rtc")),
         ("api.web_ui", s(&api.web_ui)),
         ("api.rtsp_to_web", s(&api.rtsp_to_web.enabled)),
@@ -290,6 +291,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("talk.enabled", s(&true)),
         ("talk.max_lead_ms", s(&sound.max_lead.as_millis())),
         ("talk.volume_percent", s(&((sound.volume * 100.0).round() as u32))),
+        ("talk.max_per_ip", s(&oxrtc_api::config::DEFAULT_TALK_PER_IP)),
         ("onvif.enabled", s(&true)),
         ("onvif.listen", None),
         ("onvif.username", None),

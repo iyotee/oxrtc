@@ -21,6 +21,7 @@ profiling-sampler = ["oxrtc-diag/sampler"]
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-diag.workspace = true
+oxrtc-metrics.workspace = true
 # `pem_roots`: the certificates of `hass.ca_file`, and of `playback.tls_listen` (F19).
 oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }

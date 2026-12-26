@@ -1545,6 +1545,11 @@
           "description": "`PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's \"get or patch\"), answer; `false` refuses them `403`",
           "type": "boolean"
         },
+        "allow_talk": {
+          "default": true,
+          "description": "a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`); `false` refuses the line, naming this key",
+          "type": "boolean"
+        },
         "allow_unauthenticated": {
           "default": false,
           "description": "without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start",
@@ -2703,6 +2708,107 @@
       },
       "type": "object"
     },
+    "metrics": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_unauthenticated": {
+          "default": false,
+          "description": "the explicit opt-in to a page with no credential, loopback included (MediaMTX's default lets 127.0.0.1 read it), said in the log at every start",
+          "type": "boolean"
+        },
+        "cache_ms": {
+          "default": 250,
+          "description": "scrapes within this time share one render; `0` renders at every scrape (one at a time all the same)",
+          "maximum": 60000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "compat": {
+          "default": true,
+          "description": "MediaMTX 1.21.3's families, name for name with its labels (`paths`, `rtsp_sessions`, `paths_inbound_bytes`...), so that its community dashboards run against oxrtc; `false` leaves oxrtc's own `oxrtc_*` families only",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": false,
+          "description": "whether the Prometheus page exists; off, it answers `404` (MediaMTX's `metrics: no`)",
+          "type": "boolean"
+        },
+        "gzip": {
+          "default": true,
+          "description": "compress the page for a reader that sends `Accept-Encoding: gzip` (Prometheus does); made once for the readers that share a render",
+          "type": "boolean"
+        },
+        "listen": {
+          "description": "empty: the page is on the API's own listener at `metrics.path`; an address (`127.0.0.1:9998`), a listener of its own that serves the page and nothing else (MediaMTX's `metricsAddress`), with the per-address and total connection limits and the deadlines of the API's",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "max_series": {
+          "default": 20000,
+          "description": "the most series a page holds: beyond it new series are dropped in a stable order and counted in `oxrtc_metrics_series_dropped`, so streams or sessions an attacker creates cannot make the page grow without bound",
+          "maximum": 200000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "which web pages may read the page from another origin (MediaMTX's `metricsAllowOrigins`), with the rules of `api.origin`: `*`, an origin or a list of them, each answered `Access-Control-Allow-Origin` and a preflight `204` without a credential; empty, none"
+        },
+        "password": {
+          "description": "its password; needs `metrics.username`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "path": {
+          "default": "/metrics",
+          "description": "where the page is: a path of letters, digits, `-`, `_`, `.` and `/`, at most 128 bytes, not under `/api`, `/debug`, `/static`, `/v3` or `/login`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "sessions": {
+          "default": true,
+          "description": "the per-session series of MediaMTX's families (`rtsp_sessions{id=...}`, one row for each reader), bounded by `max_series`; `false` keeps the paths and the aggregates",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "a bearer token that reads the page and nothing else (Prometheus `authorization`): `Authorization: Bearer <token>`; with neither it nor a user name, the page is refused at start unless `allow_unauthenticated` is set",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "username": {
+          "description": "HTTP Basic user name of the scrape credential (Prometheus `basic_auth`); needs `metrics.password`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "nest": {
       "description": "go2rtc's `nest:` section, accepted and not read: a cloud vendor's settings are `vendors.nest`.",
       "type": [
@@ -3512,6 +3618,13 @@
           "default": 1800,
           "description": "how long a line that someone speaks into (a microphone) lasts",
           "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_per_ip": {
+          "default": 2,
+          "description": "lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped",
+          "maximum": 16,
           "minimum": 1,
           "type": "integer"
         },

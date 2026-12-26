@@ -126,6 +126,9 @@ pub struct WebRtcConfig {
     /// (`webrtc.allow_microphone`, `api.allow_talk`): the reason a page is
     /// told. `None`: a page that has a speaker to talk to may.
     pub microphone_off: Option<String>,
+    /// Lines one address's pages may hold open at once with their
+    /// microphones (`talk.max_per_ip`): taken with a page's first packet.
+    pub microphone_max_per_ip: usize,
     /// Publishers (WHIP): their limits and timings.
     pub publish: PublishConfig,
 }
@@ -215,6 +218,7 @@ impl Default for WebRtcConfig {
             tcp: true,
             playout: Playout::default(),
             microphone_off: None,
+            microphone_max_per_ip: 2,
             publish: PublishConfig::default(),
         }
     }

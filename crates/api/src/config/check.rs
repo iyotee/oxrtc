@@ -41,6 +41,7 @@ pub fn validate(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
     crate::Auth::from_config(&config.api)?;
     super::PlaybackSection::check(&config)?;
     config.profiling.auth()?;
+    config.metrics.auth()?;
     Ok((config, warnings))
 }
 

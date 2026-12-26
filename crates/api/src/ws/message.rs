@@ -186,6 +186,9 @@ pub enum Outgoing {
     /// go2rtc's player plays from a `data:` URL once it has replaced `hls/`
     /// with the server's `/api/hls/`.
     Hls(String),
+    /// What a page's microphone is doing (oxrtc only, F12B2): sent after the
+    /// answer of an offer that had a microphone line, and at every change.
+    Talk(crate::TalkState),
     /// A failure of the message of type `about`.
     Error {
         /// The type of the message that failed.
@@ -210,6 +213,7 @@ impl Outgoing {
             Self::Mse(mime) => serde_json::json!({ "type": "mse", "value": mime }),
             Self::Mjpeg => serde_json::json!({ "type": "mjpeg" }),
             Self::Hls(playlist) => serde_json::json!({ "type": "hls", "value": playlist }),
+            Self::Talk(state) => serde_json::json!({ "type": "talk", "value": state.value() }),
             Self::Error { about, reason } => serde_json::json!({
                 "type": "error",
                 "value": oxrtc_core::spec::redact(&format!("{about}: {reason}")),

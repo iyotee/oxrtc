@@ -562,6 +562,7 @@ is the one `POST /api/webrtc?dst=` gives today).
 | `stream:<name>?<query>` | an alias of stream `<name>`, passing what `<query>` asks (`video`, `audio=opus`...): its consumers read that stream's own source, resolved when they subscribe (D14). A stream that would read itself, directly or through other streams, is refused (`400`, `a stream cannot read itself through b -> a`) |
 | `ffmpeg:<stream name>#video=h264#width=W#height=H` | transcode of a stream of this server; declares `video/h264`. `#threads=N` (oxrtc only, 1 to 64): x264's thread count when the templates say none, in place of the two oxrtc gives it (D49); the H.264 transcode of an H.265 camera made on demand says one per 1920x1080 of the camera's picture (D57). **The stream's own name** is a transcode of its other sources (M5 F7, D48), as go2rtc reads it: Home Assistant writes every camera as `[<camera's source>, ffmpeg:<camera>#audio=opus#query=log_level=debug]` (refused `400 a stream cannot read itself` before, so Home Assistant could set no camera). The transcode reads the stream through the relay like any stream, and a reader that feeds a transcode (its query says `source=ffmpeg:`) is never given a stream's transcode of itself, so it reads the camera, never itself or another such transcode |
 | `ffmpeg:<url>#audio=opus#input=<template>#timeout=N` | transcode of a URL (rtsp, http) with a named input template; declares `audio/opus` |
+| `udp://ip:port`, `udp+mpegts://ip:port` | a **listening** MPEG-TS source: an encoder pushes at the port (MediaMTX's `udp+mpegts://`; go2rtc has none: `ffmpeg:udp://`). `?source=`, `?interface=` and the fragments `#source #interface #buffer #timeout #program #probe #format #fps #max_pps`; the first sender of whole transport-stream packets is locked (neither reference does this, D210); `GET /api/streams` reports `transport=udp`, `rtp_packets`, `rtp_lost` (continuity breaks), `rtp_duplicate`, `rtp_dropped`. Pictures after a loss wait for the next keyframe (D168), where MediaMTX passes damaged ones on |
 | `http://…`, `https://…` | a webcam serving Motion JPEG (below); `#timeout=N` = stall timeout in seconds (a ceiling, as for `rtsp`: D34), `#interval=MS` = pause between two requests of a camera that serves one picture per request (10 to 60000, default 100), `#insecure` = do not check an `https` camera's certificate, `#fingerprint=sha256:<hex>` = pin it by its SHA-256 digest in place of `#insecure` (D67), `#header=Name: value` = a header sent with every request to the source's own origin, several allowed (at most 8, go2rtc's option, D67: CR, LF and every control character refused, the names the client writes itself refused, the value shown as `***` everywhere, dropped on a redirect to another origin); declares `video/jpeg` |
 
 `exec:`, `echo:`, `expr:` and every scheme not listed are refused with `400`.
@@ -881,6 +882,23 @@ oxrtc is the same or stricter where the others follow a server's word
 (`Location`, redirects) and the same or looser where they refuse an answer that
 is plainly an SDP.
 
+### go2rtc's WebSocket as a client: `webrtc:ws(s)://host/api/ws?src=` (F29 WS2, D197)
+
+Measured on go2rtc 1.9.15 on 2026-12-23 (a real hub, the real engine, an FFmpeg camera through MediaMTX's RTSP, 60 pictures decoded by
+FFmpeg with `-xerror`; `crates/webrtc/tests/pull_ws.rs`) and on oxrtc's own `/api/ws` (`apps/oxrtc/tests/pull_ws.rs`). MediaMTX 1.21.3 has no
+WebSocket source.
+
+| What | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| the offer | `webrtc/offer`, the SDP as the value | the same; `webrtc` with `ice_servers` only when `#ice_servers=` is written |
+| the answer | `webrtc/answer`, or `webrtc` (`{type, sdp}`) to a V2 offer | both read, awaited 10 s |
+| trickle | `webrtc/candidate` both ways, no end marker | the same, 64 each way |
+| credentials | Basic from the address | the same, and a bearer from `#token`, `#header=` |
+| a stream it does not have | `error`: `webrtc/offer: stream not found` | `declined: webrtc/offer: stream not found` |
+| a wrong or missing password | the upgrade is refused (`401`) | `authentication refused` |
+| the listing of the consumer | `ws+udp` | the source lists `ws+udp` |
+| the socket after the connection | closed by the client | closed by the client; also on stop, on `error`, on a missing answer |
+
 ### A page's microphone (M6 F12B1, D68)
 
 A page that sends its microphone (go2rtc's `video+audio+microphone` option, the
@@ -894,6 +912,9 @@ alike (one function, D43):
 | a microphone line of Opus, a speaker that takes only another format | "codecs not matched" (the browser must send the speaker's own) | `a=recvonly` with Opus, turned into the speaker's format by the hub's adapter (F12A2); with no adapter, refused with the reason |
 | a microphone line, the stream has **no** speaker | `a=recvonly` with the viewer's codecs, the sound dropped silently | port 0 (refused) and the reason: `no speaker: ...` (the log, `MicOutcome::Refused`, the `talk` message in F12B2) |
 | a microphone line, `webrtc.allow_microphone: false` | not a go2rtc setting | port 0 and `microphones are switched off (webrtc.allow_microphone)` |
+| a microphone line, `api.allow_talk: false` (F12B2, D208) | not a go2rtc setting | port 0 and `talking is switched off (api.allow_talk)`; the key is read at every offer |
+| a fourth page of an address with `talk.max_per_ip` pages already talking (F12B2) | no bound: one line per camera, the newest replaces | the line is answered and the page told `unavailable: too many microphones from your address (talk.max_per_ip 2)` at its first sound; its sound is dropped |
+| what the page is told over `/api/ws` | nothing: its player has no message for it | `{"type":"talk","value":{"state":...}}` (API.md); go2rtc's player and Home Assistant's card ignore an unknown type (go2rtc 1.9.15 `www/video-rtc.js` `onmessage` finds the type in its own table and does nothing otherwise) |
 | a second line that only sends, or a camera's picture | not measured | port 0, out of the `BUNDLE` group; the first microphone is taken |
 | a microphone alone, no line to receive | not measured | answered with the microphone alone when it can talk, refused whole (`streams: <reason>`) when it cannot |
 | an audio line that sends and receives | not measured | the viewer's own line; it carries the microphone when no line only sends |
@@ -2186,6 +2207,25 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 <!-- hls-src-matrix -->
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
+
+## The metrics page against MediaMTX's (F21O3, D166)
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| Switch and address | `metrics: no`, `metricsAddress: :9998` | `metrics.enabled: false`, `metrics.listen` (empty: the API's listener at `metrics.path`) |
+| Default access | the internal user lets 127.0.0.1 and ::1 read it with no credential (`conf.go` 236-249) | none: a credential, or `allow_unauthenticated: true` in the file, loopback included |
+| Credential | any user with the `metrics` action | `metrics.token` or `metrics.username`/`metrics.password`, which read this page only |
+| Wrong credential | `401` after a delay | `401`, and `429` after five a minute from one address group |
+| Other origins | `metricsAllowOrigins` | `metrics.origin` (the rules of `api.origin`), the preflight `204` without a credential |
+| Names | untyped, camelCase labels | the same names and labels under `metrics.compat`, with `# HELP`/`# TYPE` and OpenMetrics added |
+| Filters | `type=`, `path=`, `rtsp_session=`... | the same |
+| Size | unbounded | `metrics.max_series` and the cache |
+
+A MediaMTX dashboard that reads `paths`, `paths_readers`, `paths_inbound_bytes`,
+`paths_outbound_bytes`, `rtsp_sessions` and `webrtc_sessions` finds them; the
+families of servers oxrtc has no session registry for yet (`rtmp_*`,
+`srt_*`, `hls_*`, `moq_*`) are absent, not zero. RTSP counters other than
+bytes and frames sent are 0 until the RTSP lane exposes them (F21O5).
 
 ## The profiler against MediaMTX's `pprofAddress` (F21D2, D152)
 
