@@ -3,8 +3,11 @@
 //! oxrtc's span profiler ([`oxrtc_diag`]) and its memory accounts
 //! ([`crate::debug_heap`]).
 //!
-//! * `profile?seconds=N`: the span profile of N seconds (CPU time is spent
-//!   in spans: the workspace forbids the `unsafe` a sampler needs).
+//! * `profile?seconds=N`: the span profile of N seconds, or, with
+//!   `profiling.sampler: native` in a build that has it (Linux and macOS,
+//!   F21D3), the native sampler's profile of every thread's stack: the
+//!   workspace forbids the `unsafe` a sampler needs, the `pprof` crate holds
+//!   it.
 //! * `heap`: `inuse_space` by owner, the bytes each budget holds.
 //! * `threadcreate`, `cmdline` (the program's name, never its arguments),
 //!   `symbol` (nothing to symbolize); `allocs`, `goroutine`, `block`,
@@ -16,7 +19,7 @@
 //! The routes have their own credential ([`crate::config::ProfilingSection`]),
 //! on the API's listener or a listener of their own.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
@@ -41,6 +44,8 @@ const GRACE: Duration = Duration::from_secs(10);
 pub(crate) struct Profiler {
     auth: Auth,
     max_seconds: u64,
+    /// `Some(hz)`: `profile` samples natively at this rate.
+    native_hz: OnceLock<u32>,
     process: Option<Arc<dyn ProcessProbe>>,
     shutdown: CancellationToken,
     /// Whether the routes are on a listener of their own.
@@ -51,7 +56,11 @@ pub(crate) struct Profiler {
 
 impl std::fmt::Debug for Profiler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Profiler").field("max_seconds", &self.max_seconds).field("dedicated", &self.dedicated).finish()
+        f.debug_struct("Profiler")
+            .field("max_seconds", &self.max_seconds)
+            .field("native_hz", &self.native_hz.get())
+            .field("dedicated", &self.dedicated)
+            .finish()
     }
 }
 
@@ -70,8 +79,26 @@ impl ApiState {
         shutdown: CancellationToken,
     ) -> Self {
         let max_seconds = u64::try_from(max_seconds).unwrap_or(60).clamp(1, 60);
-        self.profiling =
-            Some(Arc::new(Profiler { auth, max_seconds, process, shutdown, dedicated, until: Mutex::new(None) }));
+        self.profiling = Some(Arc::new(Profiler {
+            auth,
+            max_seconds,
+            native_hz: OnceLock::new(),
+            process,
+            shutdown,
+            dedicated,
+            until: Mutex::new(None),
+        }));
+        self
+    }
+
+    /// Makes `profile` sample natively at `hz` (`profiling.sampler: native`,
+    /// F21D3); a no-op without [`Self::with_profiling`]. The caller checks
+    /// [`oxrtc_diag::native_available`] first and refuses the start.
+    #[must_use]
+    pub fn with_native_sampler(self, hz: u32) -> Self {
+        if let Some(profiler) = &self.profiling {
+            let _ = profiler.native_hz.set(hz);
+        }
         self
     }
 }
@@ -160,6 +187,9 @@ fn busy(profiler: &Profiler) -> Fail {
 
 /// Runs one capture of `seconds`, and logs it.
 async fn run(profiler: &Profiler, seconds: u64, who: &str) -> Result<(oxrtc_diag::SpanTable, Duration), Fail> {
+    if let Some(&hz) = profiler.native_hz.get() {
+        return run_native(profiler, hz, seconds, who).await;
+    }
     let guard = oxrtc_diag::start().map_err(|_| busy(profiler))?;
     let _running = Running::new(profiler, seconds);
     tracing::info!(seconds, who, "api: profile capture started");
@@ -170,6 +200,39 @@ async fn run(profiler: &Profiler, seconds: u64, who: &str) -> Result<(oxrtc_diag
     let (table, elapsed) = guard.stop();
     tracing::info!(seconds = elapsed.as_secs_f32(), spans = table.len(), who, "api: profile capture finished");
     Ok((table, elapsed))
+}
+
+/// The native sampler's capture: the same shape as [`run`], with the lookup
+/// of function names on a blocking thread.
+async fn run_native(
+    profiler: &Profiler,
+    hz: u32,
+    seconds: u64,
+    who: &str,
+) -> Result<(oxrtc_diag::SpanTable, Duration), Fail> {
+    let capture = oxrtc_diag::start_native(hz).map_err(|e| native_fail(profiler, &e))?;
+    let _running = Running::new(profiler, seconds);
+    tracing::info!(seconds, hz, who, "api: native profile capture started");
+    tokio::select! {
+        () = tokio::time::sleep(Duration::from_secs(seconds)) => {}
+        () = profiler.shutdown.cancelled() => {}
+    }
+    let stopped = tokio::task::spawn_blocking(move || capture.stop())
+        .await
+        .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "the native sampler's thread failed"))?;
+    let (table, elapsed) = stopped.map_err(|e| native_fail(profiler, &e))?;
+    tracing::info!(seconds = elapsed.as_secs_f32(), stacks = table.len(), who, "api: native profile capture finished");
+    Ok((table, elapsed))
+}
+
+fn native_fail(profiler: &Profiler, error: &oxrtc_diag::SamplerError) -> Fail {
+    match error {
+        oxrtc_diag::SamplerError::Busy => busy(profiler),
+        oxrtc_diag::SamplerError::Unavailable(_) => text(StatusCode::NOT_IMPLEMENTED, error.to_string()),
+        oxrtc_diag::SamplerError::Rate | oxrtc_diag::SamplerError::Backend(_) => {
+            text(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        }
+    }
 }
 
 fn now_nanos() -> i64 {
@@ -282,7 +345,7 @@ async fn without_slash() -> Response {
 async fn index(State(state): State<ApiState>) -> Reply {
     profiler(&state)?;
     let body = "<html><head><title>/debug/pprof/</title></head><body>/debug/pprof/<br><p>Profiles:</p><ul>\
-<li><a href=\"profile?seconds=30\">profile</a>: the span profile, busy time per span path, for N seconds (one capture at a time)</li>\
+<li><a href=\"profile?seconds=30\">profile</a>: the CPU profile for N seconds (one capture at a time): busy time per span path, or the stacks of the native sampler when profiling.sampler is native</li>\
 <li><a href=\"heap?debug=1\">heap</a>: bytes held by each owner (the output memory budget, the group-of-pictures caches, the readers' queues, the log ring, the stills cache), and the process's resident memory</li>\
 <li><a href=\"threadcreate\">threadcreate</a>: the process's threads by name</li>\
 <li><a href=\"cmdline\">cmdline</a>: the program's name</li>\

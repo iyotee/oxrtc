@@ -96,11 +96,13 @@ pub(crate) struct HubSource {
     version: String,
     started: SystemTime,
     tally: Mutex<Tally>,
+    /// The log ring, whose per-level counts are `oxrtc_log_messages_total`.
+    logs: Option<Arc<oxrtc_api::LogRing>>,
 }
 
 impl HubSource {
-    pub(crate) fn new(hub: Arc<Hub>, version: &str) -> Self {
-        Self { hub, version: version.to_owned(), started: SystemTime::now(), tally: Mutex::new(Tally::default()) }
+    pub(crate) fn new(hub: Arc<Hub>, version: &str, logs: Option<Arc<oxrtc_api::LogRing>>) -> Self {
+        Self { hub, version: version.to_owned(), started: SystemTime::now(), tally: Mutex::new(Tally::default()), logs }
     }
 
     /// Every stream's snapshot, with the tally brought up to date.
@@ -133,6 +135,16 @@ impl oxrtc_api::MetricsSource for HubSource {
         let started = self.started.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         out.gauge_f("oxrtc_start_time_seconds", "When the server started, in seconds since the epoch.", &[], started);
         out.gauge("oxrtc_streams", "Streams the hub holds.", &[], snapshots.len() as u64);
+        if let Some(logs) = &self.logs {
+            for (level, count) in oxrtc_api::LOG_LEVELS.iter().zip(logs.counts()) {
+                out.counter(
+                    "oxrtc_log_messages_total",
+                    "Log messages the configured levels let through, by level.",
+                    &[("level", level)],
+                    count,
+                );
+            }
+        }
         let mut by_kind: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
         for snapshot in &snapshots {
             out.gauge(
@@ -331,7 +343,13 @@ pub(crate) async fn bind(config: &Config) -> Result<Option<(TcpListener, SocketA
 }
 
 /// `api` with the metrics page when `metrics.enabled`.
-pub(crate) fn apply(config: &Config, api: ApiState, hub: &Arc<Hub>, version: &str) -> Result<ApiState, StartError> {
+pub(crate) fn apply(
+    config: &Config,
+    api: ApiState,
+    hub: &Arc<Hub>,
+    version: &str,
+    logs: Option<Arc<oxrtc_api::LogRing>>,
+) -> Result<ApiState, StartError> {
     let section = &config.metrics;
     let Some(auth) = section.auth().map_err(|e| StartError::Config(e.to_string()))? else { return Ok(api) };
     if auth == oxrtc_api::Auth::Unauthenticated {
@@ -341,7 +359,7 @@ pub(crate) fn apply(config: &Config, api: ApiState, hub: &Arc<Hub>, version: &st
         );
     }
     let dedicated = !section.listen.is_empty();
-    Ok(api.with_metrics(section, auth, dedicated, Arc::new(HubSource::new(hub.clone(), version))))
+    Ok(api.with_metrics(section, auth, dedicated, Arc::new(HubSource::new(hub.clone(), version, logs))))
 }
 
 /// Serves the page on its own listener.

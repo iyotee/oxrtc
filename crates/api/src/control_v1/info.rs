@@ -39,7 +39,7 @@ struct Features {
     log: bool,
 }
 
-fn started_at() -> String {
+pub(crate) fn started_at() -> String {
     let elapsed = crate::control::started().elapsed();
     let now = std::time::SystemTime::now();
     let started = now.checked_sub(elapsed).unwrap_or(now);
@@ -58,7 +58,7 @@ pub(crate) async fn info(State(state): State<ApiState>) -> Response {
             webrtc: state.answerer.is_some(),
             snapshots: state.snapshotter.is_some(),
             playback: state.playback.is_some(),
-            web_ui: state.web_ui,
+            web_ui: state.settings().web_ui,
             log: state.logs.is_some(),
         },
     };

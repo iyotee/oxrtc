@@ -110,6 +110,8 @@ pub async fn next_frame(sub: &mut Subscription) -> (Arc<Frame>, tokio::time::Ins
 pub struct Stub {
     pub seen: Arc<Mutex<Vec<usize>>>,
     pub dating: Dating,
+    /// What `RawReader::paced` answers.
+    pub paced: bool,
     pub held: usize,
     pub fail_at: Option<usize>,
     pub announced: bool,
@@ -124,6 +126,7 @@ impl Stub {
         Self {
             seen: Arc::default(),
             dating: Dating::Arrival,
+            paced: false,
             held: 0,
             fail_at: None,
             announced: false,
@@ -170,6 +173,10 @@ impl RawReader for Stub {
 
     fn dating(&self) -> Dating {
         self.dating
+    }
+
+    fn paced(&self) -> bool {
+        self.paced
     }
 }
 

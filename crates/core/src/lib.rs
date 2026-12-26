@@ -21,6 +21,7 @@
 
 pub mod aac;
 pub mod accounts;
+pub mod auth;
 pub mod authz;
 pub mod backoff;
 pub mod bits;
@@ -49,6 +50,7 @@ pub mod ingest_names;
 pub mod ingest_types;
 pub mod jpeg;
 mod keyframe_lateness;
+pub mod keyframe_request;
 pub mod limits;
 pub mod local;
 pub mod media;
@@ -95,12 +97,13 @@ pub use accounts::{Holding, StreamMemory};
 pub use authz::{Action, AuthRequest, Authorizer, Credential, Credentials, Secret, StaticAuthorizer, Verdict};
 pub use carry::Carry;
 pub use channel::ProducerSink;
-pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, SourceDriver, SourceError, SourceFactory};
+pub use driver::{BoxFuture, Declared, Drivers, FactoryCtx, MAX_CHILD_DEPTH, SourceDriver, SourceError, SourceFactory};
 pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, SubscribeError, WantError};
 pub use eviction::Unheard;
 pub use frame::Frame;
 pub use gap::{
-    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapRun, GapText, NoGapMaker, Shape,
+    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapResolver, GapRun, GapText, NoGapMaker,
+    Shape,
 };
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;
@@ -111,6 +114,7 @@ pub use ingest_names::{
     ByName, NameRefusal, PathResolver, PublishPolicy, RESERVED_PREFIX, Resolved, validate_publish_name,
 };
 pub use ingest_types::{Admission, IngestConfig, PublishRefusal, PublishRequest};
+pub use keyframe_request::KeyframeRequests;
 pub use limits::{LIVE_LIMITS, Limits, LimitsCell};
 pub use media::{ClockRule, Codec, CodecParams, G726Packing, MediaKind, ParamsError, Subsampling, TrackInfo};
 pub use peer::{

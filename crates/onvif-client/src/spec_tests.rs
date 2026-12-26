@@ -147,3 +147,43 @@ fn the_debug_text_never_shows_the_password() {
     assert!(!debug.contains("hunter2zz"), "{debug}");
     assert!(debug.contains("10.0.0.9"));
 }
+
+#[test]
+fn a_profile_can_be_chosen_by_codec() {
+    assert_eq!(ok("onvif://h#profile=h264").selector, Selector::Kind(ProfileKind::H264));
+    assert_eq!(ok("onvif://h#profile=h265").selector, Selector::Kind(ProfileKind::H265));
+    assert_eq!(ok("onvif://h#profile=mjpeg").selector, Selector::Kind(ProfileKind::Mjpeg));
+}
+
+#[test]
+fn a_token_fragment_is_a_token_even_when_it_is_digits() {
+    assert_eq!(ok("onvif://h#token=1").selector, Selector::Token("1".into()));
+    assert_eq!(ok("onvif://h#token=a%20b%23c").selector, Selector::Token("a b#c".into()));
+    assert!(parse("onvif://h#token=").is_err());
+    assert!(parse("onvif://h?subtype=a#token=b").is_err());
+    assert!(parse("onvif://h#profile=main#token=b").is_err());
+    // It is read here, not passed to the stream it resolves to.
+    assert!(ok("onvif://h#token=a").forwarded().is_empty());
+}
+
+#[test]
+fn all_profiles_takes_every_profile_and_so_chooses_none() {
+    assert!(ok("onvif://h#profiles=all").all_profiles);
+    assert!(!ok("onvif://h").all_profiles);
+    assert!(parse("onvif://h#profiles=some").is_err());
+    assert!(parse("onvif://h#profiles=all#profile=sub").is_err());
+    assert!(parse("onvif://h?subtype=2#profiles=all").is_err());
+    assert!(ok("onvif://h#profiles=all").forwarded().is_empty());
+}
+
+#[test]
+fn the_host_policy_is_the_devices_unless_the_user_says_otherwise() {
+    assert_eq!(ok("onvif://h").host, HostPolicy::Device);
+    assert_eq!(ok("onvif://h#host=keep").host, HostPolicy::Keep);
+    assert_eq!(ok("onvif://h#host=Encoder.Lan").host, HostPolicy::Named("encoder.lan".into()));
+    assert_eq!(ok("onvif://h#host=10.1.2.3").host, HostPolicy::Named("10.1.2.3".into()));
+    for bad in ["onvif://h#host=", "onvif://h#host=a%20b", "onvif://h#host=a/b", "onvif://h#host=u@x"] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+    assert!(ok("onvif://h#host=keep").forwarded().is_empty());
+}

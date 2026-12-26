@@ -27,7 +27,15 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some(heading) = line.strip_prefix("### `") else { continue };
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
-        assert!(path.starts_with("/api") || is_shim(path) || is_profiler(path), "{line}");
+        assert!(
+            path.starts_with("/api")
+                || is_shim(path)
+                || is_profiler(path)
+                || is_v3(path)
+                || is_onvif(path)
+                || is_playback(path),
+            "{line}"
+        );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
     }
     assert!(found.len() >= 37, "{} operations on the page", found.len());
@@ -41,14 +49,41 @@ fn is_profiler(path: &str) -> bool {
     path.starts_with("/debug/pprof") || path == "/metrics"
 }
 
+/// A route of the ONVIF device (F18 OVC3, D199): SOAP over POST with a
+/// credential of its own, not in the OpenAPI file.
+fn is_onvif(path: &str) -> bool {
+    path == "/onvif" || path.starts_with("/onvif/")
+}
+
+/// A route of the playback listener (F19): MediaMTX's own `/list` and `/get`
+/// with no prefix, the API's `/api/recordings/list` and `get` under another
+/// spelling, so the OpenAPI file of the API does not repeat them.
+fn is_playback(path: &str) -> bool {
+    matches!(path, "/list" | "/get")
+}
+
+/// A route of MediaMTX's control API (F21C3): outside `/api`, MediaMTX's own
+/// spelling, described by MediaMTX's `api/openapi.yaml` and not by oxrtc's.
+fn is_v3(path: &str) -> bool {
+    path.starts_with("/v3/")
+}
+
 /// An RTSPtoWeb route (HASSHM1): outside `/api`, RTSPtoWeb's own spelling.
 fn is_shim(path: &str) -> bool {
-    path == "/static" || path == "/streams" || path == "/schema.json" || path.starts_with("/stream/")
+    path == "/static"
+        || path == "/streams"
+        || path == "/stream"
+        || path == "/schema.json"
+        || path.starts_with("/stream/")
+        || path.starts_with("/streams/")
 }
 
 /// A `ROUTES` entry of the RTSPtoWeb routes (`/stream/x/channel/0/add`) as
 /// the page spells it (`/stream/{id}/channel/{channel}/add`).
 fn shim_template(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/stream/receiver/").or_else(|| path.strip_prefix("/stream/codec/")) {
+        return path.replace(rest, "{id}");
+    }
     match path.strip_prefix("/stream/x/") {
         Some(rest) => match rest.strip_prefix("channel/0") {
             Some(tail) => format!("/stream/{{id}}/channel/{{channel}}{tail}"),
@@ -76,6 +111,9 @@ async fn described(api: &Api) -> BTreeSet<(String, String)> {
 /// A `ROUTES` entry of the native v1 API (`/api/v1/streams/x/restart`) as the
 /// page spells it (`/api/v1/streams/{name}/restart`).
 fn v1_template(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/api/v1/config/streams/") {
+        return format!("/api/v1/config/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest));
+    }
     match path.strip_prefix("/api/v1/streams/") {
         Some(rest) => format!("/api/v1/streams/{{name}}{}", rest.strip_prefix("x").unwrap_or(rest)),
         None => path.to_owned(),
@@ -118,7 +156,10 @@ fn routed() -> BTreeSet<(String, String)> {
 #[tokio::test]
 async fn the_page_and_the_openapi_file_name_the_same_operations() {
     let api = Api::new();
-    let page: BTreeSet<_> = documented(&page()).into_iter().filter(|(_, path)| !is_profiler(path)).collect();
+    let page: BTreeSet<_> = documented(&page())
+        .into_iter()
+        .filter(|(_, path)| !is_profiler(path) && !is_v3(path) && !is_onvif(path) && !is_playback(path))
+        .collect();
     let described = described(&api).await;
     let missing: Vec<_> = described.difference(&page).collect();
     let extra: Vec<_> = page.difference(&described).collect();
@@ -137,7 +178,12 @@ async fn every_route_the_router_serves_is_on_the_page() {
 async fn every_operation_on_the_page_is_answered() {
     let api = profiled();
     for (method, path) in documented(&page()) {
-        let path = path.replace("{id}", "abc").replace("{name}", "abc").replace("{channel}", "0");
+        let path =
+            path.replace("{id}", "abc").replace("{*name}", "abc").replace("{name}", "abc").replace("{channel}", "0");
+        // The playback listener's routes are not the API router's.
+        if is_playback(&path) {
+            continue;
+        }
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         // The profiler has a credential of its own.
         let credential = match path.as_str() {

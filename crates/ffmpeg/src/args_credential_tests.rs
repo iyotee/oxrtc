@@ -39,7 +39,7 @@ fn the_relays_own_url_is_read_with_it_too() {
 #[test]
 fn without_a_credential_the_arguments_are_what_they_were() {
     let plan = plan_of("ffmpeg:camera_1_src#video=h264");
-    assert_eq!(plan.args_reading_as(OUTPUT, None, &Caps::modern()), plan.args(OUTPUT));
+    assert_eq!(plan.args_reading_as(OUTPUT, None, &Caps::modern()), plan.args_with_whitelist(OUTPUT));
     assert!(!input_of(&plan.args(OUTPUT)).contains('@'));
 }
 
@@ -49,7 +49,7 @@ fn a_camera_never_gets_it() {
         let plan = plan_of(spec);
         let args = plan.args_reading_as(OUTPUT, Some(("run-1", "pw")), &Caps::modern());
         assert!(!args.iter().any(|a| a.contains("run-1") || a.contains("pw@")), "{spec}: {args:?}");
-        assert_eq!(args, plan.args(OUTPUT));
+        assert_eq!(args, plan.args_with_whitelist(OUTPUT));
     }
 }
 

@@ -11,6 +11,7 @@
 
 mod aac;
 mod annex_b;
+mod g711;
 mod h264;
 mod h265;
 mod opus;
@@ -53,8 +54,14 @@ const FAMILIES: &[Family] = &[h264::FAMILY, h265::FAMILY, aac::FAMILY, opus::FAM
 /// What MPEG-TS does not write, each with the sentence of the error (and the
 /// lane that adds it).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Pcma, "PCM in MPEG-TS"),
-    (Codec::Pcmu, "PCM in MPEG-TS"),
+    (
+        Codec::Pcma,
+        "G.711 in MPEG-TS: no stream type FFmpeg 8.0.1 reads (0x90, 0x91 and 0x06 measured); the streaming writer writes go2rtc's 0x90 and 0x91 when asked",
+    ),
+    (
+        Codec::Pcmu,
+        "G.711 in MPEG-TS: no stream type FFmpeg 8.0.1 reads (0x90, 0x91 and 0x06 measured); the streaming writer writes go2rtc's 0x90 and 0x91 when asked",
+    ),
     (Codec::L16, "PCM in MPEG-TS"),
     (Codec::Jpeg, "Motion JPEG in MPEG-TS"),
     (Codec::Vp8, "VP8, VP9 and AV1 in MPEG-TS: not written yet"),
@@ -105,6 +112,14 @@ impl Es {
                 Err(TsError::Unsupported(why))
             }
         }
+    }
+
+    /// [`Es::of`], and G.711 when `g711` is set: what the streaming writer carries.
+    pub(crate) fn of_stream(track: &TrackInfo, g711: bool) -> Result<Self, TsError> {
+        if g711 && g711::CODECS.contains(&track.codec) && track.kind == oxrtc_core::MediaKind::Audio {
+            return g711::build(track);
+        }
+        Self::of(track)
     }
 
     /// The stream type of the program map table, and the stream's descriptors.

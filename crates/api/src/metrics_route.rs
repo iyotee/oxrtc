@@ -117,8 +117,9 @@ impl ApiState {
     /// Whether `headers` hold the page's credential, or, on the API's own
     /// listener, the API's.
     fn may_scrape(&self, metrics: &Metrics, headers: &HeaderMap) -> bool {
+        let settings = self.settings();
         metrics.auth.allows(headers)
-            || (!metrics.dedicated && *self.auth != Auth::Unauthenticated && self.auth.allows(headers))
+            || (!metrics.dedicated && *settings.auth != Auth::Unauthenticated && settings.auth.allows(headers))
     }
 }
 

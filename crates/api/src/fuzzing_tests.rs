@@ -355,6 +355,33 @@ proptest! {
         );
         prop_assert_eq!(rtsptoweb_request(form.as_bytes()), Ok(()));
     }
+
+    /// The older server's form and the batch bodies, as written and as attacked.
+    #[test]
+    fn rtsptoweb_forms_older_server(
+        url in prop_oneof![
+            Just("rtsp://admin:pw@cam.invalid/live".to_owned()),
+            "[ -~]{0,80}",
+            "[a-z]{1,10}://[ -~]{0,2500}",
+        ],
+        offer in "[ -~\\r\\n]{0,200}",
+        ids in prop::collection::vec("[ -~]{0,20}", 0..6),
+        many in 0usize..300,
+    ) {
+        let form = format!(
+            "/stream\nurl={}&sdp64={}",
+            url.replace('%', "%25").replace('&', "%26"),
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, offer.as_bytes())
+        );
+        prop_assert_eq!(rtsptoweb_request(form.as_bytes()), Ok(()));
+        let streams: serde_json::Map<String, serde_json::Value> = (0..many)
+            .map(|n| (format!("s{n}"), serde_json::json!({"channels": {"0": {"url": url}}})))
+            .collect();
+        let add = format!("/streams/multi/control/add\n{}", serde_json::json!({"streams": streams}));
+        prop_assert_eq!(rtsptoweb_request(add.as_bytes()), Ok(()));
+        let delete = format!("/streams/multi/control/delete\n{}", serde_json::json!(ids));
+        prop_assert_eq!(rtsptoweb_request(delete.as_bytes()), Ok(()));
+    }
 }
 
 /// The committed seeds of the fuzz target pass.

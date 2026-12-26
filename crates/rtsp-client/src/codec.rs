@@ -121,6 +121,15 @@ mod tests {
             ("audio", "mpeg4-generic", Codec::Aac),
             ("audio", "opus", Codec::Opus),
             ("audio", "l16", Codec::L16),
+            ("video", "mp4v-es", Codec::Mpeg4Video),
+            ("video", "mpv", Codec::Mpeg12Video),
+            ("audio", "mpa", Codec::MpegAudio),
+            ("audio", "ac3", Codec::Ac3),
+            ("audio", "eac3", Codec::Eac3),
+            ("audio", "mp4a-latm", Codec::Aac),
+            // go2rtc 1.9.15 leaves the media type of these empty.
+            ("", "mp4v-es", Codec::Mpeg4Video),
+            ("", "ac3", Codec::Ac3),
         ] {
             assert_eq!(map_codec(media, name), Some(codec), "{media}/{name}");
         }
@@ -135,7 +144,8 @@ mod tests {
             ("audio", "g723"),
             ("audio", "h264"),
             ("video", "pcma"),
-            ("video", "mp4v-es"),
+            ("audio", "mp4v-es"),
+            ("video", "ac3"),
             ("text", "t140"),
         ] {
             assert_eq!(map_codec(media, name), None, "{media}/{name}");

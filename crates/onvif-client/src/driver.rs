@@ -9,17 +9,25 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oxrtc_core::{BoxFuture, CancellationToken, FactoryCtx, ProducerSink, SourceDetail, SourceDriver, SourceError};
 
-use crate::source::{Delegate, Resolver};
+use crate::quirks;
+use crate::source::{Delegate, Resolved, Resolver};
 use crate::spec::{OnvifTarget, ResolveMode};
 use crate::uri;
 
 /// The most one resolve may take, the SOAP deadlines of every step of the
 /// ladder included. Past it the run fails and the backoff decides.
 pub const RESOLVE_DEADLINE: Duration = Duration::from_secs(45);
+
+/// The inner driver of the last resolve, and the answer it was made from.
+struct Kept {
+    inner: Arc<dyn SourceDriver>,
+    answer: Resolved,
+    at: Instant,
+}
 
 /// An `onvif://` source.
 pub struct OnvifDriver {
@@ -29,7 +37,7 @@ pub struct OnvifDriver {
     delegate: Arc<dyn Delegate>,
     /// The inner driver of the last resolve: kept for `#resolve=once`, and
     /// asked what the connection is while it runs.
-    current: Mutex<Option<Arc<dyn SourceDriver>>>,
+    current: Mutex<Option<Kept>>,
     said_host: AtomicBool,
 }
 
@@ -41,11 +49,20 @@ impl OnvifDriver {
     }
 
     fn current(&self) -> Option<Arc<dyn SourceDriver>> {
-        self.current.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.current.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|kept| kept.inner.clone())
     }
 
-    fn remember(&self, inner: Arc<dyn SourceDriver>) {
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(inner);
+    /// The inner driver of the last answer, when that answer may be played
+    /// again: not one the camera said holds for a single connection, and not
+    /// past its `Timeout` ([`quirks::reusable`]).
+    fn reusable(&self) -> Option<Arc<dyn SourceDriver>> {
+        let kept = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = kept.as_ref()?;
+        quirks::reusable(&kept.answer, kept.at.elapsed()).then(|| kept.inner.clone())
+    }
+
+    fn remember(&self, inner: Arc<dyn SourceDriver>, answer: Resolved) {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept { inner, answer, at: Instant::now() });
     }
 
     /// The inner driver for this run: the kept one under `#resolve=once`,
@@ -53,7 +70,7 @@ impl OnvifDriver {
     /// `cancel` fired first.
     async fn inner(&self, cancel: &CancellationToken) -> Result<Option<Arc<dyn SourceDriver>>, SourceError> {
         if self.target.resolve == ResolveMode::Once
-            && let Some(kept) = self.current()
+            && let Some(kept) = self.reusable()
         {
             return Ok(Some(kept));
         }
@@ -76,7 +93,7 @@ impl OnvifDriver {
             .delegate
             .build(&finished.spec, &self.ctx)
             .map_err(|e| SourceError::Protocol(format!("the camera's stream address cannot be played: {e}")))?;
-        self.remember(inner.clone());
+        self.remember(inner.clone(), answered);
         Ok(Some(inner))
     }
 }

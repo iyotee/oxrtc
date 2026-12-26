@@ -1,0 +1,3 @@
+auth:
+  users:
+    - {user: carol, pass: "sha256:not-valid-secret-material", permissions: [{action: read, path: "~(["}]}

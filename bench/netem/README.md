@@ -5,8 +5,8 @@ against each contender. Windows has no equivalent of Linux's `netem`, so the
 scenario is `needs-linux` (`bench/scenario.py`) and runs in a WSL2 Debian.
 This folder holds the lab's script, `lab.sh`, and this description of the
 one-time setup and of the teardown. The harness piece that uses it
-is "The harness" below; the first measurements are the next step (see "What is not
-here yet").
+is "The harness" below; the smoke run through it, and what the full round still needs,
+are "Setting the lab up for a run, and running R03" at the end.
 
 ## What was confirmed (2026-12-14)
 
@@ -82,10 +82,9 @@ cannot reach a server on the Windows side without routing through `eth0` and
 Windows' firewall, which would put the owner's network and his firewall rules
 in the measurement. The lab therefore keeps both ends in WSL: the contenders
 (oxrtc, go2rtc, MediaMTX) run as Linux binaries in the root namespace and the
-viewer in `oxn-viewer`. `cargo` and `node` are absent from the reference
-distribution; the Linux build of oxrtc and the Linux binaries of the two
-references are the driver's step (step NT2), installed under the distribution's own
-home, never on a Windows drive and never in the owner's tree.
+viewer in `oxn-viewer`. The Linux builds of oxrtc, go2rtc and MediaMTX, FFmpeg 8, Node and Chromium sit under the
+distribution's own home and system packages (the table under "Setting the lab up for a run"), never on a Windows
+drive and never in the owner's tree.
 
 ## Teardown
 
@@ -165,10 +164,64 @@ lost), 2000 of 2000 from beside; `stop()` leaves no `oxn-` object. While a lab r
 listener is on every address of the distribution (WSL2's NAT does not forward the LAN to it; on a distribution in
 mirrored networking mode, run R03 with the Windows firewall on).
 
-## What is not here yet
+## Setting the lab up for a run, and running R03 (NT3)
 
-NT3 is the R03 smoke run against go2rtc, oxrtc and MediaMTX, and it needs what the reference distribution does not
-have yet: `node`, a Chromium-family browser (`OXRTC_BROWSER_CHANNEL`) with Playwright, FFmpeg's camera
-publisher inputs, and Linux builds of oxrtc, go2rtc and MediaMTX, all under the distribution's own home, never
-on a Windows drive and never in the owner's tree. Until NT3 runs the scenario R03 stays `needs-linux` and the
-scoreboard counts it as a row without verdict, said as such.
+Everything a run needs sits under the distribution's own home, `/root/oxn`, never on a Windows drive and never in
+the owner's tree. What was installed on the reference `Debian` on 2026-12-22 (and what the 2026-12-22 smoke run
+used):
+
+| What | Where | How |
+|---|---|---|
+| oxrtc 0.3.0, `linux/amd64` | `/root/oxn/bin/oxrtc/oxrtc` | cross-built on Windows: `cargo zigbuild --release --locked -p oxrtc --target x86_64-unknown-linux-gnu.2.35` with `CMAKE_GENERATOR=Ninja` and ninja on the `PATH` (libopus is built by CMake, and Visual Studio's generator puts MSVC objects in a Linux binary: `scripts/release_local.py`, `cmake_environment`) |
+| go2rtc 1.9.15 (`7c05066`) | `/root/oxn/bin/go2rtc/go2rtc` | the release asset `go2rtc_linux_amd64` |
+| MediaMTX 1.21.3 | `/root/oxn/bin/mediamtx/mediamtx` | `mediamtx_v1.21.3_linux_amd64.tar.gz` |
+| FFmpeg 8.1.4 and ffprobe | `/root/oxn/bin/ffmpeg/` | a static `n8.1` build; Debian 13 ships 7.1, and the camera publisher needs `-readrate_catchup` (8.0+). The Windows runs used 8.0.1 |
+| Node 20.19 and Chromium 156 | `/usr/bin/node`, `/usr/bin/chromium` | `apt-get install nodejs chromium`; `/opt/google/chrome/chrome` is a link to Chromium, which is what Playwright's `chrome` channel launches (`OXRTC_BROWSER_CHANNEL=chrome`) |
+| Playwright | the openIVR frontend's `node_modules`, read through `/mnt/k` | pure JavaScript: `OXRTC_PLAYWRIGHT_FROM` |
+| `python3-yaml`, `python3-psutil` | the distribution's | `apt-get install` |
+
+Then, from Windows (the machine's bench lock first, for a measured run: `bash oxrtc-lanes/bench-lock.sh acquire <who>`;
+the lock is a Windows-side script, so the runner does not take it):
+
+```powershell
+wsl.exe -d Debian -u root -- bash /mnt/k/LABS/CascadeProjects/oxrtc/bench/netem/run_r03.sh `
+    --servers go2rtc,oxrtc,mediamtx --reps 1 --duration 45 --session nt3-smoke
+```
+
+`run_r03.sh` points the bench at those binaries (every path can be overridden by its `OXRTC_*` variable), runs
+`lab.sh check` and then `bench/run.py --scenarios R03` with the arguments it was given; the harness brings the lab up
+and down around each run. `R03_SCENARIO=<id>` names another scenario file: a control run is `R03.yaml`
+with a 1 ms delay and no loss, copied to `scenarios/R03C.yaml` for the run and not kept.
+
+### What the smoke run proved (2026-12-22)
+
+One repetition of 45 s per server, WSL2 Debian as root, one synthetic H.264 1080p25 camera (about 4 Mbit/s), four WebRTC
+viewers (copy, no transcode) of which the first runs in the lab's namespace behind 300 ms and 2 % loss each way and the other three beside it:
+
+- The chain works on the real path: the servers' WHEP answers carry the lab address as a candidate, a Chromium
+  inside `oxn-viewer` (no sandbox: root) connects to it through the shaped link and presents pictures, the other
+  three connect over the machine's own route, the two answers merge into one record, and the lab leaves no `oxn-`
+  object. The first attempts found two things, both fixed: the Debian FFmpeg is too old for the camera
+  publisher, and Chromium refused the probe's same-origin fetch to 10.77.0.1 (the page is fulfilled by Playwright's
+  router, so it counts as a public insecure context and its local-network checks block a private address): the
+  probe switches those checks off when its origin is not loopback.
+- The shaping is real and visible in the browser's own counters: the shaped viewer's first picture comes after 3.3-4.7 s
+  against 0.4-0.9 s for the others, and it counts 384-411 RTP packets lost, 1339-1566 NACKs, against none for the others.
+- The figures per server are in [BENCHMARKS.md](../../docs/BENCHMARKS.md), "R03".
+
+### What is not proven yet, and what the closing round needs
+
+- The six-repetition A B B A pass at the scenario's 120 s: this was one repetition of 45 s, on a machine the other
+  lanes' compilers were still using (the bench lock was held anyway after its 20 minute wait: lanes were
+  compiling beside it), so no figure of it is a measurement; each is a smoke reading and none is a verdict.
+- The headless Chromium in WSL decodes 1080p in software and presents 13-17 of the 25 pictures a second to the
+  unshaped viewers, whichever server sends them; "frames presented" is therefore not a row of this scenario until
+  the browser is given a decode it can keep up with (a smaller picture, or the Windows Edge as the unshaped viewers' browser).
+- That the unshaped viewers are unaffected by the shaped one: it needs a control, the same run with the link
+  clean. One was made (`R03C`, 1 ms and no loss, 2026-12-22) and is not usable: it ran without the bench lock
+  while other lanes were compiling, and its three unshaped viewers read 1.4-2.2 s of latency with 5-9 pictures a
+  second against 0.17-0.2 s and 13-17 in the smoke run (go2rtc 0.6 s, whose jitter buffer is 550 ms by itself), which
+  shows the size of the machine's noise and nothing about the servers. The comparison has to be made inside
+  A B B A passes under the lock.
+- Who wins the slow-viewer row: the three servers answered differently (see the table), but one repetition cannot
+  say whether the gap is oxrtc's, MediaMTX's or the machine's.

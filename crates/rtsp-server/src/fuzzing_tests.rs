@@ -117,6 +117,35 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     p
 }
 
+/// Payloads shaped like the MPEG families' packets: a payload header, then pieces of
+/// start codes (`00 00 01 xx`), audio syncwords and random bytes.
+fn mpeg_payload() -> impl Strategy<Value = Vec<u8>> {
+    let piece = prop_oneof![
+        prop::collection::vec(any::<u8>(), 0..40),
+        any::<u8>().prop_map(|code| vec![0, 0, 1, code]),
+        prop::sample::select(vec![
+            vec![0, 0, 1, 0xB6, 0x00],
+            vec![0, 0, 1, 0xB0, 0x01, 0, 0, 1, 0xB5, 0x09, 0, 0, 1, 0x20, 0x08],
+            vec![0, 0, 1, 0xB3, 0x16, 0x01, 0x20, 0x13, 0xFF, 0xFF, 0xE0, 0x18],
+            vec![0, 0, 1, 0x00, 0x00, 0x0F, 0xFF, 0xF8],
+            vec![0xFF, 0xFB, 0x90, 0x64],
+            vec![0x0B, 0x77, 0x00, 0x00, 0x14, 0x40],
+        ]),
+    ];
+    (
+        prop::sample::select(vec![0u8, 1, 3, 4, 0x80]),
+        any::<u8>(),
+        any::<u8>(),
+        any::<u8>(),
+        prop::collection::vec(piece, 0..8),
+    )
+        .prop_map(|(a, b, c, d, pieces)| {
+            let mut payload = vec![a, b, c, d];
+            payload.extend(pieces.into_iter().flatten());
+            payload
+        })
+}
+
 /// Payloads shaped like H.264/H.265 single NALs, aggregates and fragments,
 /// with random bodies.
 fn nal_payload() -> impl Strategy<Value = Vec<u8>> {
@@ -172,6 +201,30 @@ fn harnesses_accept_their_own_valid_inputs() {
     let tiny: Vec<Vec<u8>> =
         (0..3001u16).map(|seq| rtp(seq, if seq < 3000 { 0 } else { 3000 }, false, &[0x41])).collect();
     assert_eq!(depacketize(0, &tiny), Ok(()));
+}
+
+/// The whole RTP packets of a clip of the web video corpus, as FFmpeg's muxer wrote them.
+fn web_video_packets(clip: usize) -> Vec<Vec<u8>> {
+    let name = ["vp8_rt_640x360", "vp9_p0_640x360", "av1_640x360"][clip % 3];
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../depacketize/tests/data/web_video/rtp")
+        .join(format!("{name}.rtp"));
+    let bytes = std::fs::read(path).unwrap();
+    let (mut at, mut packets) = (0, Vec::new());
+    while at + 2 <= bytes.len() {
+        let len = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+        packets.push(bytes[at + 2..at + 2 + len].to_vec());
+        at += 2 + len;
+    }
+    packets
+}
+
+/// The corpus clips go through whole: every picture comes out, the first a key frame.
+#[test]
+fn web_video_clips_depacketize_whole() {
+    for clip in 0..3 {
+        assert_eq!(depacketize(6 + clip, &web_video_packets(clip)), Ok(()));
+    }
 }
 
 /// Every seed of `fuzz/seeds/<target>/` (and every crash a fuzzer found,
@@ -329,6 +382,67 @@ proptest! {
             })
             .collect();
         prop_assert_eq!(depacketize(which, &packets), Ok(()));
+    }
+
+    /// The MPEG depacketizers (F30 MPG3) on payloads made of start codes, frame
+    /// syncs and headers: a stream of pieces that look like what each reads.
+    #[test]
+    fn mpeg_depacketizers_take_start_codes_syncs_and_headers(
+        which in 9usize..DEPACKETIZERS,
+        packets in prop::collection::vec(
+            (any::<u16>(), 0u32..4, any::<bool>(), mpeg_payload()),
+            1..60,
+        ),
+    ) {
+        let mut seq = 0u16;
+        let packets: Vec<Vec<u8>> = packets
+            .into_iter()
+            .map(|(jump, ts, marker, payload)| {
+                seq = seq.wrapping_add(if jump % 8 == 0 { jump } else { 1 });
+                rtp(seq, ts * 3000, marker, &payload)
+            })
+            .collect();
+        prop_assert_eq!(depacketize(which, &packets), Ok(()));
+    }
+
+    /// The packets FFmpeg's muxer makes of a real VP8, VP9 and AV1 clip (F30 WEB3),
+    /// with packets dropped, repeated, swapped and bytes changed: the bounds hold.
+    #[test]
+    fn web_video_clips_damaged_keep_the_bounds(
+        clip in 0usize..3,
+        drops in prop::collection::vec(any::<u16>(), 0..6),
+        repeats in prop::collection::vec(any::<u16>(), 0..4),
+        swaps in prop::collection::vec(any::<u16>(), 0..4),
+        flips in prop::collection::vec((any::<u16>(), any::<u16>(), any::<u8>()), 0..8),
+    ) {
+        let mut packets = web_video_packets(clip);
+        for at in drops {
+            if !packets.is_empty() {
+                packets.remove(usize::from(at) % packets.len());
+            }
+        }
+        for at in repeats {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                packets.insert(i, packets[i].clone());
+            }
+        }
+        for at in swaps {
+            if packets.len() > 1 {
+                let i = usize::from(at) % (packets.len() - 1);
+                packets.swap(i, i + 1);
+            }
+        }
+        for (at, offset, value) in flips {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                let n = packets[i].len();
+                if n > 0 {
+                    packets[i][usize::from(offset) % n] = value;
+                }
+            }
+        }
+        prop_assert_eq!(depacketize(6 + clip, &packets), Ok(()));
     }
 
     /// The byte-driven entry point the fuzzer uses.

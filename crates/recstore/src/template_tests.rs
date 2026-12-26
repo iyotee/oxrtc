@@ -116,3 +116,10 @@ fn a_percent_that_starts_no_variable_is_itself() {
     let template = parse("%path/%q_%s_%").unwrap();
     assert_eq!(template.parts[1][0], Token::Text("%q_".to_owned()));
 }
+
+#[test]
+fn the_resolution_is_a_microsecond_with_f_and_a_second_without() {
+    use std::time::Duration;
+    assert_eq!(parse(DEFAULT).unwrap().resolution(), Duration::from_micros(1));
+    assert_eq!(parse("./r/%path/%Y-%m-%d_%H-%M-%S_%z").unwrap().resolution(), Duration::from_secs(1));
+}

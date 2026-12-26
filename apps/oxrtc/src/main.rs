@@ -11,10 +11,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use oxrtc::cli::{self, CliError, Command};
-use oxrtc::cli_auth;
 use oxrtc::daemon::{self, Daemon};
 use oxrtc::logging;
 use oxrtc::{VERSION, supervisor};
+use oxrtc::{cli_auth, cli_auth_check};
 use oxrtc_api::config::Layer;
 use oxrtc_core::CancellationToken;
 
@@ -173,7 +173,21 @@ fn print_config(layers: Vec<Layer>, strict: bool) -> ExitCode {
 /// standard input, the line on standard output, everything else on standard error.
 fn auth(command: cli::AuthCommand) -> ExitCode {
     use std::io::IsTerminal;
-    let cli::AuthCommand::Hash(args) = command;
+    let args = match command {
+        cli::AuthCommand::Hash(args) => args,
+        cli::AuthCommand::Check(args) => {
+            return match cli_auth_check::run(&args, &mut std::io::stdin().lock()) {
+                Ok((allowed, line)) => {
+                    println!("{line}");
+                    if allowed { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+                }
+                Err(error) => {
+                    eprintln!("oxrtc: {error}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+    };
     let stdin = std::io::stdin();
     let terminal = stdin.is_terminal();
     let prompt = |text: &str| rpassword::prompt_password(text);

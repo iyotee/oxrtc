@@ -76,6 +76,10 @@ pub(crate) struct Session {
     /// What its consumer's place on the stream is held under until a packet
     /// of its viewer comes.
     unheard: Option<Unheard>,
+    /// Whether it receives a publisher's media (WHIP) rather than sends a viewer's.
+    pub(crate) publisher: bool,
+    /// What the publisher listing reads of it (a publisher's session only).
+    pub(crate) publication: Option<Arc<crate::ingest::Publication>>,
     /// Datagrams handed to its `Rtc` to parse, taken or not.
     #[cfg(test)]
     pub(crate) offered: std::sync::atomic::AtomicUsize,
@@ -103,6 +107,8 @@ impl Session {
             trickled: AtomicUsize::new(0),
             ended: CancellationToken::new(),
             unheard: None,
+            publisher: false,
+            publication: None,
             #[cfg(test)]
             offered: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -113,6 +119,13 @@ impl Session {
     pub(crate) fn with_resource(mut self, resource: String, remote_ufrag: Option<String>) -> Self {
         self.resource = resource;
         self.remote_ufrag = remote_ufrag;
+        self
+    }
+
+    /// The session of a publisher: counted apart from the viewers.
+    pub(crate) fn publishing(mut self, publication: Arc<crate::ingest::Publication>) -> Self {
+        self.publisher = true;
+        self.publication = Some(publication);
         self
     }
 
@@ -187,6 +200,8 @@ pub(crate) struct Registry {
     /// WHEP resource id -> session.
     pub(crate) by_resource: HashMap<String, u64>,
     pub(crate) reserved: usize,
+    /// Sessions of publishers: they count against `max_publishers`, not `max_sessions`.
+    publishing: usize,
     /// What each session counts against its requester's address.
     addresses: HashMap<u64, PerIpPermit>,
 }
@@ -196,11 +211,24 @@ impl Registry {
         self.sessions.len()
     }
 
+    /// The publishers' sessions, oldest first.
+    pub(crate) fn publications(&self) -> Vec<Arc<crate::ingest::Publication>> {
+        let mut found: Vec<_> = self.sessions.values().filter_map(|s| s.publication.clone()).collect();
+        found.sort_by_key(|p| p.id());
+        found
+    }
+
+    /// The sessions of viewers, publishers apart.
+    fn viewers(&self) -> usize {
+        self.sessions.len().saturating_sub(self.publishing)
+    }
+
     /// Of the sessions whose peer has never been heard and which are at least `min_age` old, the oldest. A
     /// session whose lock is busy is skipped (its driver is working: it is not the one to let go).
     fn oldest_unheard(&self, now: Instant, min_age: Duration) -> Option<Arc<Session>> {
         self.sessions
             .values()
+            .filter(|session| !session.publisher)
             .filter_map(|session| {
                 let peer = session.peer.try_lock().ok()?;
                 (!peer.heard && now.saturating_duration_since(peer.last_rx) >= min_age)
@@ -253,7 +281,7 @@ impl Shared {
     /// A caller that names no address is counted in the total only.
     pub(crate) fn reserve(self: &Arc<Self>, remote: Option<SocketAddr>) -> Result<Reservation, WhepError> {
         let mut registry = self.registry();
-        if registry.sessions.len() + registry.reserved >= self.config.max_sessions {
+        if registry.viewers() + registry.reserved >= self.config.max_sessions {
             // Full: a session whose peer has never been heard (and is not new) gives its place to this offer.
             let Some(victim) = registry.oldest_unheard(Instant::now(), UNHEARD_MIN_AGE) else {
                 return Err(WhepError::TooManySessions);
@@ -263,7 +291,7 @@ impl Shared {
             victim.cancel.cancel();
             self.retire(victim.id);
             registry = self.registry();
-            if registry.sessions.len() + registry.reserved >= self.config.max_sessions {
+            if registry.viewers() + registry.reserved >= self.config.max_sessions {
                 return Err(WhepError::TooManySessions);
             }
         }
@@ -281,6 +309,20 @@ impl Shared {
         };
         registry.reserved += 1;
         Ok(Reservation { shared: self.clone(), held: true, address })
+    }
+
+    /// Registers the session of a publisher: known by its ICE user name and its
+    /// resource like a viewer's, and counted apart from the viewers' places.
+    pub(crate) fn register_publisher(&self, session: Arc<Session>) {
+        let mut registry = self.registry();
+        if let std::collections::hash_map::Entry::Vacant(entry) = registry.by_ufrag.entry(session.ufrag.clone()) {
+            entry.insert(session.id);
+        }
+        if !session.resource.is_empty() {
+            registry.by_resource.insert(session.resource.clone(), session.id);
+        }
+        registry.publishing += 1;
+        registry.sessions.insert(session.id, session);
     }
 
     pub(crate) fn register(&self, mut reservation: Reservation, session: Arc<Session>) {
@@ -315,6 +357,9 @@ impl Shared {
             let mut registry = self.registry();
             let session = registry.sessions.remove(&id);
             if let Some(session) = &session {
+                if session.publisher {
+                    registry.publishing = registry.publishing.saturating_sub(1);
+                }
                 if registry.by_ufrag.get(&session.ufrag) == Some(&id) {
                     registry.by_ufrag.remove(&session.ufrag);
                 }

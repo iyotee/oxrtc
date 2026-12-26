@@ -1,0 +1,10 @@
+201
+application/sdp
+/hall/whep/abc
+"tag-1"
+http://cam.example:8889/hall/whep
+v=0
+m=video 9 UDP/TLS/RTP/SAVPF 96
+a=mid:0
+a=ice-ufrag:abcd
+a=ice-pwd:secretpwd0123456789ab

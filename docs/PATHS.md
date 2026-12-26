@@ -18,9 +18,31 @@ paths:
 
 `pathDefaults:` holds the settings every entry starts from; an entry holds
 only what it changes; an empty entry (`cam1:` with nothing after it) is all
-defaults (with `sourceOnDemand: yes` above, an entry with no source is refused, as MediaMTX refuses it: an on-demand pull of `publisher` is useless). This step reads and checks the sections; `paths:` entries meet the
-streams in the next step (PF2), so for now a path section changes nothing a
-client sees.
+defaults (with `sourceOnDemand: yes` above, an entry with no source is refused, as MediaMTX refuses it: an on-demand pull of `publisher` is useless).
+
+## With `streams:`
+
+go2rtc's `streams:` and the `paths:` of this page may be in one file (decision
+[D196](DECISIONS.md)); `apps/oxrtc/src/paths.rs` is where they meet.
+
+- A literal `paths:` entry that gives a source (`source:` a URL, or `sources:` a
+  list) is a stream, as if `streams:` listed it. An entry with the default
+  `source: publisher` is a stream that waits for a publisher, and `redirect` and
+  `rpiCamera` are read and said not to be served yet.
+- A `streams:` entry and a `paths:` entry of one name are one stream: the sources
+  come from `streams:`, the settings from `paths:`. Both giving a source is
+  refused at load (`streams.cam and paths.cam both give a source`).
+- A `paths:` source is **held from the start** (MediaMTX's `sourceOnDemand: no`);
+  a `streams:` source waits for a reader (go2rtc's). A `sourceOnDemand` written in
+  the entry or in `pathDefaults:` decides for both.
+- A source is a template: `$G1` is the first group of the pattern, `$MTX_PATH` the
+  name, `$MTX_QUERY` the query of the first reader (in a query component only).
+  The file is refused when a template cannot build or names a group its key does
+  not have (MediaMTX accepts that). Patterns and `all_others` are read and
+  checked now; the names they match are served once the hub resolves them.
+- `api.max_dynamic_streams` (256) bounds the streams patterns may create and
+  `api.allow_path_changes` (off) lets the path API change entries; see
+  [CONFIGURATION.md](CONFIGURATION.md).
 
 ## What a value looks like
 
@@ -62,7 +84,7 @@ valid alone is refused if the defaults make it invalid.
 
 ## General
 
-The source of the stream and when it is pulled. Wired to the streams by PF2.
+The source of the stream and when it is pulled. Served for literal entries (see "With `streams:`"); patterns wait for the hub (PC3).
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
@@ -275,7 +297,7 @@ Commands run on events of the path. Read and checked now; the behaviour belongs 
 
 ## Oxrtc
 
-Keys MediaMTX does not have. Wired by PF2.
+Keys MediaMTX does not have. `sources` is served (above); the other three are read and checked and wait for the table (PC2) and the hub (PC3).
 
 | Key | Type | Default | Notes |
 |---|---|---|---|

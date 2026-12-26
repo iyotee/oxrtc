@@ -83,7 +83,10 @@ async fn every_access_unit_the_camera_sends_comes_out_of_the_pull() {
     assert!(sounds > 40, "{sounds} sounds");
     let stats = session.stats();
     assert!(stats.packets > 0 && stats.bytes > 0 && stats.peer.is_some(), "{stats:?}");
-    assert!(stats.pli_sent >= 1, "a picture is asked for at connect");
+    // A picture is asked for as soon as the peer's stream is known; a peer
+    // that sends its keyframe first (this one does) is not asked at all, and
+    // one that is never needs more than a request or two.
+    assert!(stats.pli_sent + stats.fir_sent <= 2, "{stats:?}");
     drop(pull.stream);
 }
 

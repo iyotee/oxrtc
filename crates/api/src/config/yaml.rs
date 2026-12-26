@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde_norway::{Mapping, Value};
 
 use super::{
-    ApiConfig, Config, ConfigError, FfmpegSection, HlsSection, IceServer, LogSection, MAX_MIB,
+    ApiConfig, Config, ConfigError, FfmpegSection, HlsSection, IceServer, LogSection, MAX_DYNAMIC_STREAMS, MAX_MIB,
     MAX_RTSP_CREDENTIAL_BYTES, MAX_SECONDS, MAX_SOUND_LAG_MS, MAX_STALL_HOLD_MS, QueueLimits, RtspSection,
     WebRtcSection,
 };
@@ -92,6 +92,22 @@ pub(super) fn grace(value: &Value, path: &str) -> Result<Option<u64>, ConfigErro
     }
 }
 
+/// `api.max_dynamic_streams`: from 0 (no name that is not written) to
+/// [`MAX_DYNAMIC_STREAMS`], or `None` for an empty value (the default).
+fn dynamic_streams(value: &Value, path: &str) -> Result<Option<usize>, ConfigError> {
+    let expected = || invalid(path, &format!("a whole number from 0 to {MAX_DYNAMIC_STREAMS}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n <= MAX_DYNAMIC_STREAMS)
+            .map(Some)
+            .ok_or_else(expected),
+        _ => Err(expected()),
+    }
+}
+
 /// The longest `webrtc.pull_*_timeout_ms` takes: ten minutes.
 const MAX_PULL_TIMEOUT_MS: u64 = 600_000;
 
@@ -104,6 +120,25 @@ fn pull_timeout(value: &Value, path: &str) -> Result<Option<u64>, ConfigError> {
         Value::Number(n) => {
             n.as_u64().filter(|ms| (1..=MAX_PULL_TIMEOUT_MS).contains(ms)).map(Some).ok_or_else(expected)
         }
+        _ => Err(expected()),
+    }
+}
+
+/// The most `webrtc.publish_max_mbps` takes: 100 Gbit/s, far past any link.
+const MAX_PUBLISH_MBPS: u32 = 100_000;
+
+/// `webrtc.publish_max_mbps`: whole megabits a second, 0 for no limit.
+fn publish_mbps(value: &Value) -> Result<Option<u32>, ConfigError> {
+    let expected =
+        || invalid("webrtc.publish_max_mbps", &format!("a whole number of megabits from 0 to {MAX_PUBLISH_MBPS}"));
+    match value {
+        Value::Null => Ok(None),
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= MAX_PUBLISH_MBPS)
+            .map(Some)
+            .ok_or_else(expected),
         _ => Err(expected()),
     }
 }
@@ -227,6 +262,7 @@ impl Walker {
                 "max_consumers_per_stream" => api.streams.max_consumers_per_stream = count(value, &path)?,
                 "max_frame_mib" => api.streams.max_frame_mib = bounded(value, &path, MAX_MIB)?,
                 "gop_cache_mib" => api.streams.gop_cache_mib = bounded(value, &path, MAX_MIB)?,
+                "max_dynamic_streams" => api.streams.max_dynamic_streams = dynamic_streams(value, &path)?,
                 "output_memory" => api.output_memory = super::output_memory::parse(value, &path)?,
                 "idle_grace_ms" => api.streams.idle_grace_ms = grace(value, &path)?,
                 "transcode_idle_grace_ms" => api.streams.transcode_idle_grace_ms = grace(value, &path)?,
@@ -251,6 +287,14 @@ impl Walker {
                 // The web interface (D50): on unless the file turns it off.
                 "web_ui" => {
                     api.web_ui = match value {
+                        Value::Bool(b) => *b,
+                        Value::Null => true,
+                        _ => return Err(invalid(&path, "true or false")),
+                    }
+                }
+                // MediaMTX's control API under /v3 (F21C3): on unless turned off.
+                "v3" => {
+                    api.v3 = match value {
                         Value::Bool(b) => *b,
                         Value::Null => true,
                         _ => return Err(invalid(&path, "true or false")),
@@ -317,12 +361,14 @@ impl Walker {
                 "client" => rtsp.client = self.rtsp_client(value)?,
                 other if queue_key(&mut rtsp.queue, other, value, &format!("rtsp.{other}"))? => {}
                 other if super::timeouts::rtsp_key(&mut rtsp, other, value, &format!("rtsp.{other}"))? => {}
+                other if super::rtsp_publish::key(&mut rtsp.publish, other, value, &format!("rtsp.{other}"))? => {}
                 other => self.warn_unknown("rtsp.", other),
             }
         }
         rtsp.tls.warnings("rtsp", &mut self.warnings);
         super::transports::udp_agrees(&mut rtsp, transports_given)?;
         rtsp_credential(&rtsp)?;
+        super::rtsp_publish::agrees(&rtsp)?;
         Ok(rtsp)
     }
 
@@ -362,6 +408,22 @@ impl Walker {
                 }
                 "pull_tracks_timeout_ms" => {
                     webrtc.pull_tracks_timeout_ms = pull_timeout(value, "webrtc.pull_tracks_timeout_ms")?;
+                }
+                "pull_interfaces" => super::filters::set_pull(&mut webrtc.pull_filters, "interfaces", value)?,
+                "pull_ips" => super::filters::set_pull(&mut webrtc.pull_filters, "ips", value)?,
+                "pull_networks" => super::filters::set_pull(&mut webrtc.pull_filters, "networks", value)?,
+                "pull_loopback" => super::filters::set_pull(&mut webrtc.pull_filters, "loopback", value)?,
+                "pull_udp_ports" => super::filters::set_pull(&mut webrtc.pull_filters, "udp_ports", value)?,
+                "max_publishers" => webrtc.max_publishers = count(value, "webrtc.max_publishers")?,
+                "max_publishers_per_ip" => {
+                    webrtc.max_publishers_per_ip = count(value, "webrtc.max_publishers_per_ip")?;
+                }
+                "publish_max_mbps" => webrtc.publish_max_mbps = publish_mbps(value)?,
+                "track_gather_timeout_ms" => {
+                    webrtc.track_gather_timeout_ms = pull_timeout(value, "webrtc.track_gather_timeout_ms")?;
+                }
+                "handshake_timeout_ms" => {
+                    webrtc.handshake_timeout_ms = pull_timeout(value, "webrtc.handshake_timeout_ms")?;
                 }
                 "lip_sync" => {
                     webrtc.lip_sync = match value {
@@ -456,6 +518,37 @@ impl Walker {
                         _ => return Err(invalid("ffmpeg.h265_to_h264", "true or false")),
                     }
                 }
+                "allow_files" => {
+                    ffmpeg.allow_files = string_list(value, &path)?
+                        .into_iter()
+                        .map(|root| {
+                            let root = PathBuf::from(root);
+                            // Rooted, not `is_absolute`: `/media` on Windows has no drive and is still a root.
+                            if root.has_root() { Ok(root) } else { Err(invalid(&path, "absolute paths")) }
+                        })
+                        .collect::<Result<_, _>>()?;
+                }
+                "allow_devices" => {
+                    ffmpeg.allow_devices = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_devices", "true or false")),
+                    }
+                }
+                "allow_screen" => {
+                    ffmpeg.allow_screen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_screen", "true or false")),
+                    }
+                }
+                "allow_listen" => {
+                    ffmpeg.allow_listen = match value {
+                        Value::Bool(b) => Some(*b),
+                        Value::Null => None,
+                        _ => return Err(invalid("ffmpeg.allow_listen", "true or false")),
+                    }
+                }
                 template => {
                     let text = scalar(value, &path)?.unwrap_or_default();
                     ffmpeg.templates.insert(template.to_owned(), text);
@@ -474,6 +567,17 @@ impl Walker {
         }
         hls.check()?;
         Ok(hls)
+    }
+
+    fn onvif(&mut self, value: &Value) -> Result<super::OnvifSection, ConfigError> {
+        let mut onvif = super::OnvifSection::default();
+        for (key, value) in self.entries(mapping(value, "onvif")?, "onvif") {
+            if !super::onvif::key(&mut onvif, key, value, &format!("onvif.{key}"))? {
+                self.warn_unknown("onvif.", key);
+            }
+        }
+        onvif.check()?;
+        Ok(onvif)
     }
 
     fn talk(&mut self, value: &Value) -> Result<super::TalkSection, ConfigError> {
@@ -504,6 +608,17 @@ impl Walker {
             }
         }
         Ok(sources)
+    }
+
+    fn playback(&mut self, value: &Value) -> Result<super::PlaybackSection, ConfigError> {
+        let mut playback = super::PlaybackSection::default();
+        for (key, value) in self.entries(mapping(value, "playback")?, "playback") {
+            if !super::playback::key(&mut playback, key, value, &format!("playback.{key}"))? {
+                self.warn_unknown("playback.", key);
+            }
+        }
+        playback.tls.warnings("playback", &mut self.warnings);
+        Ok(playback)
     }
 
     fn app(&mut self, value: &Value) -> Result<super::AppSection, ConfigError> {
@@ -579,10 +694,14 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "publish" => config.publish = walker.publish(value)?,
             "ffmpeg" => config.ffmpeg = walker.ffmpeg(value)?,
             "hls" => config.hls = walker.hls(value)?,
+            "record" => config.record = super::record::parse(value, &mut walker.warnings)?,
             "talk" => config.talk = walker.talk(value)?,
+            "onvif" => config.onvif = walker.onvif(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
+            "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,
             "sources" => config.sources = walker.sources(value)?,
+            "playback" => config.playback = walker.playback(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "profiling" => config.profiling = walker.profiling(value)?,

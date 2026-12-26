@@ -12,6 +12,10 @@ use crate::ws::mse;
 mod control_harness;
 pub use control_harness::control_query;
 
+#[path = "fuzzing_v3.rs"]
+mod v3_harness;
+pub use v3_harness::v3_path;
+
 #[path = "fuzzing_profile.rs"]
 mod profile_harness;
 pub use profile_harness::pprof_query;
@@ -31,6 +35,10 @@ pub use origins_harness::origins;
 #[path = "fuzzing_paths.rs"]
 mod paths_harness;
 pub use paths_harness::paths_config;
+
+#[path = "fuzzing_paths_body.rs"]
+mod paths_body_harness;
+pub use paths_body_harness::paths_body;
 
 #[path = "fuzzing_paths_query.rs"]
 mod paths_query_harness;
@@ -58,7 +66,11 @@ pub fn ws_message(data: &[u8]) -> Result<(), String> {
     let Ok(incoming) = message::parse(text) else { return Ok(()) };
     let sent: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("parsed but not JSON: {e}"))?;
     match incoming {
-        Incoming::Offer { sdp, dialect } => {
+        Incoming::Offer { sdp, dialect, ice_servers } => {
+            let carried = sent.get("value").and_then(|v| v.get("ice_servers")).is_some_and(|s| !s.is_null());
+            if ice_servers && (dialect == Dialect::Sdp || !carried) {
+                return Err("ice_servers reported where the message carried none".into());
+            }
             let given = match dialect {
                 Dialect::Sdp => sent.get("value").and_then(serde_json::Value::as_str),
                 Dialect::Object => sent.get("value").and_then(|v| v.get("sdp")).and_then(serde_json::Value::as_str),
@@ -246,8 +258,13 @@ fn raw_query(query: &str) -> Result<(), String> {
 pub fn mp4_query(data: &[u8]) -> Result<(), String> {
     let Ok(query) = std::str::from_utf8(data) else { return Ok(()) };
     raw_query(query)?;
-    if let Ok(wish) = crate::mp4::stream_wish(query) {
-        let writable = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    // `stream.mp4`'s wish and `stream.ts`'s, each narrowed to what its writer takes.
+    let mp4_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus, Codec::Pcma, Codec::Pcmu, Codec::L16];
+    let ts_codecs = [Codec::H264, Codec::H265, Codec::Aac, Codec::Opus];
+    for (wish, writable) in
+        [(crate::mp4::stream_wish(query), mp4_codecs.as_slice()), (crate::ts::stream_wish(query), ts_codecs.as_slice())]
+    {
+        let Ok(wish) = wish else { continue };
         for kind in [MediaKind::Video, MediaKind::Audio] {
             match wish.want.get(kind) {
                 MediaWant::Any => return Err(format!("{query:?} asks for any {kind:?}")),
@@ -373,6 +390,7 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
     }
     if let Ok((config, _)) = &parsed {
         slates_hold_their_bounds(&config.always_available)?;
+        oxrtc_hooks::fuzzing::endpoints_hold(&config.hooks)?;
     }
     for (name, sources) in PATCHED {
         let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();
@@ -464,3 +482,7 @@ pub fn web_headers(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[path = "fuzzing_streamcfg.rs"]
+mod streamcfg_harness;
+pub use streamcfg_harness::stream_config;

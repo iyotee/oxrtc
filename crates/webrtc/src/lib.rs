@@ -25,6 +25,7 @@ mod client;
 mod codecs;
 mod filters;
 mod hevc;
+mod ingest;
 mod lateness;
 mod mic;
 mod mic_ingest;
@@ -59,9 +60,14 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use client::WebRtcClient;
+pub use client::codecs::accepts as peer_accepts;
 pub use codecs::carries;
 pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;
+pub use ingest::{
+    DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_PUBLISHERS_PER_IP, DEFAULT_PUBLISH_MAX_MBPS, MAX_PUBLISH_OFFER_BYTES,
+    PublishConfig, PublishOfferError, PublisherState, PublisherStats, TrackStats,
+};
 pub use mic::{MicOutcome, MicState};
 pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};
 pub use mic_offer::{MicCodec, MicLine, MicOffer};
@@ -120,6 +126,11 @@ pub struct WebRtcConfig {
     /// (`webrtc.allow_microphone`, `api.allow_talk`): the reason a page is
     /// told. `None`: a page that has a speaker to talk to may.
     pub microphone_off: Option<String>,
+    /// Lines one address's pages may hold open at once with their
+    /// microphones (`talk.max_per_ip`): taken with a page's first packet.
+    pub microphone_max_per_ip: usize,
+    /// Publishers (WHIP): their limits and timings.
+    pub publish: PublishConfig,
 }
 
 /// How a session's sound and picture are sent to be played together (D30).
@@ -207,6 +218,8 @@ impl Default for WebRtcConfig {
             tcp: true,
             playout: Playout::default(),
             microphone_off: None,
+            microphone_max_per_ip: 2,
+            publish: PublishConfig::default(),
         }
     }
 }

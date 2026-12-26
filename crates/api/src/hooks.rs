@@ -230,7 +230,7 @@ async fn catalog(State(state): State<ApiState>) -> Reply {
 
 /// `POST /api/hooks/test?endpoint=&event=&stream=`.
 async fn test(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.hooks_test {
+    if !state.settings().permissions.hooks_test {
         return Err(forbidden("allow_hooks_test"));
     }
     let hooks = backend(&state)?;
@@ -255,7 +255,7 @@ async fn test(State(state): State<ApiState>, uri: Uri) -> Reply {
 
 /// `POST /api/hooks/flush?endpoint=`.
 async fn flush(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.allow_kick {
+    if !state.settings().permissions.allow_kick {
         return Err(forbidden("allow_kick"));
     }
     let hooks = backend(&state)?;

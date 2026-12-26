@@ -156,7 +156,7 @@ impl Query {
 /// The API's router: every route, behind authentication, body limit and
 /// request deadline.
 pub fn router(state: ApiState) -> Router {
-    if *state.auth == crate::Auth::Unauthenticated {
+    if *state.settings().auth == crate::Auth::Unauthenticated {
         tracing::warn!("api: authentication is disabled by configuration; any local process controls the server");
     }
     let (quick_timeout, slow_timeout) = (state.timeouts.request(), state.timeouts.slow());
@@ -184,12 +184,20 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // The configuration through JSON, stream by stream (F21G3, D148).
+        .merge(crate::config_v1::router())
         // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
         .merge(crate::paths_routes::router())
+        // The configuration of the paths, MediaMTX's semantics (PA2).
+        .merge(crate::paths_config_routes::router())
+        // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
+        .merge(if state.v3 { crate::v3::router() } else { Router::new() })
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).
         .merge(crate::rtsptoweb::quick(&state))
         // The hooks engine's surface (F23 HKB1).
         .merge(crate::hooks::router())
+        // What this server's FFmpeg is and what it can read (F16 FFAPI1, FFAPI2).
+        .merge(crate::ffmpeg_routes::router())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
@@ -207,12 +215,21 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/stream.mjpeg", get(crate::mjpeg::stream_mjpeg))
         .route("/api/stream.aac", get(crate::aac::stream_aac))
+        .route("/api/stream.ts", get(crate::ts::stream_ts))
         .route("/api/stream.y4m", get(crate::y4m::stream_y4m))
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
+        // The recordings (F19), MediaMTX's playback answers: a store is
+        // read before the head, a recording sent under its own bounds.
+        .route("/api/recordings", get(crate::recordings::streams))
+        .route("/api/recordings/segments", get(crate::recordings::segments))
+        .route("/api/recordings/list", get(crate::recordings::list))
+        .route("/api/recordings/get", get(crate::recordings::get))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
         .merge(crate::rtsptoweb::slow(&state))
+        // The probes that start FFmpeg: the first call waits for processes (F16 FFAPI1).
+        .merge(crate::ffmpeg_routes::slow())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, slow_timeout));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a
@@ -232,14 +249,12 @@ pub fn router(state: ApiState) -> Router {
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
-    let web = if state.web_ui {
-        crate::web::router(false, &state.framing)
-            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
-    } else {
-        Router::new()
-    };
+    // Always mounted: `api.web_ui` and `api.frame_ancestors` are read at
+    // each request, so that a reload moves them (F22RL3).
+    let web =
+        crate::web::router(false).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     // The login page and what it needs, read without a credential (D58).
-    let public = if state.web_ui { crate::web::router(true, &state.framing) } else { Router::new() };
+    let public = crate::web::router(true);
     // The login and the logout, outside authentication: they check the
     // credential themselves (D58).
     let login = Router::new()
@@ -262,6 +277,9 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // The ONVIF device authenticates its callers itself: WS-Security or
+        // HTTP Digest, never the API's Bearer or Basic (D199).
+        .merge(state.onvif.clone().map_or_else(Router::new, |device| crate::onvif::routes(device, None)))
         // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
         .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
             crate::debug_routes::pprof(&state)
@@ -428,7 +446,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, remote, user_agent).await {
+    match answerer.answer(stream, offer, remote, user_agent, state.talk_off()).await {
         Ok(answer) => Ok(form.answer(answer, &prefix)),
         Err(error) => Err(refused_offer(&state, &name, &error)),
     }

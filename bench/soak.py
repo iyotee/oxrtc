@@ -129,6 +129,10 @@ def viewer_checks(viewers: list[dict], fps: float, duration_s: float) -> list[di
 
 def judge(run: dict) -> list[dict]:
     """Every check of one run's JSON, in the order they are printed."""
+    if (run.get("scenario") or {}).get("id") in ("S02", "ZREC_SOAK"):
+        import rec_soak  # the recording soak has no viewers: its own checks (imported here: it imports this module)
+
+        return rec_soak.judge(run)
     duration = float(run.get("duration_s") or 0)
     checks = [_check("run status", run.get("status") == "ok", f"status {run.get('status')!r}"),
               _check("server alive at the end", run.get("server_alive_at_end") is True,

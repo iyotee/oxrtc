@@ -1,0 +1,34 @@
+[package]
+name = "oxrtc-onvif-server"
+description = "oxrtc as an ONVIF device: the transport-agnostic service core, the device's own authentication (WS-Security, HTTP Digest, Basic) and its limits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harnesses of the fuzz targets (`fuzz/`): any request through the service,
+# any `Authorization` header through the verifiers. Never enabled by a build of
+# the server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-onvif.workspace = true
+# HTTP Digest (RFC 7616): MD5 and SHA-256, the same crates the RTSP server's
+# Digest and the WebRTC stack already pull in; the comparisons are constant-time.
+md-5 = "0.10"
+sha2 = "0.10"
+subtle = "2.6"
+base64 = "0.22"
+# The server nonces of HTTP Digest: 128 bits from the operating system, as the
+# RTSP and HLS session ids are drawn.
+getrandom = "0.3"
+tracing = "0.1"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

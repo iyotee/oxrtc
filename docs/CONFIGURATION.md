@@ -10,6 +10,7 @@ oxrtc reads one YAML file, named on the command line:
     oxrtc --schema                  # the JSON Schema of the file (draft-07) on standard output, see "Editor support"
     oxrtc -d -c oxrtc.yaml          # in the background, prints "Running in daemon mode with PID: N" (Linux and Windows)
     oxrtc auth hash                 # a password typed twice (or read from standard input) in, the pass: line to paste out
+    oxrtc auth check -c oxrtc.yaml --action read --ip 192.168.1.5 --protocol rtsp --path cam1   # what that request would get
 
 On Windows `-d` is oxrtc's own (go2rtc refuses it): the server runs detached from the
 console, in a process group of its own, and writes no log (`oxrtc service` is the way
@@ -51,6 +52,23 @@ that starts like one of the forms below), `sha256:<base64>`,
 trailing newline trimmed, at most 1 KiB: a Docker or Kubernetes secret). The
 users section that reads these lines arrives with F20A3; until then the
 engine's `oxrtc_auth::Secret` is what the later steps build on.
+
+`oxrtc auth check -c FILE --action ACTION --ip ADDRESS --protocol PROTOCOL
+[--path STREAM] [--user NAME --password-stdin]` (F20A3, D198) asks the
+permission model what one request would get, with the users the file makes: the
+`auth:` section (or MediaMTX's `authMethod`, `authInternalUsers`... at the top
+of the file, which are the keys they name), the legacy keys `api.username` /
+`api.password`, `api.token`, `api.allow_unauthenticated`, `rtsp.username` /
+`rtsp.password` and `rtsp.local_auth: false` read as the users they stand for,
+and the refusals of a start (an anonymous user holding more than `read` and
+`playback` without `auth.allow_anonymous`, a name used twice, no user able to
+do `api`, a regular expression that does not compile, a hash above the memory
+bound). It prints `allow: user NAME permission N` (N counts the roles' entries
+first, from 0) or `deny: ...` and never a secret: exit 0 for allow, 1 for deny,
+2 when the file or the flags are refused (the message names the key, never the
+value). The password is one line of standard input, never an argument. Today
+only this command reads the `auth:` section: the listeners are wired to it in
+F20A5, and the section's keys are documented here when the server reads them.
 
 With no `-c` at all, the files are those `OXRTC_CONFIG` names (separated as `PATH`
 is: `;` on Windows, `:` elsewhere; at most 16, an empty entry skipped), else the
@@ -244,9 +262,10 @@ every stream path on almost any change - a log level included, measured by
 the plan of this gap). `GET /api/reload` answers the most recent report
 without starting one (`?history`: the last 16); `GET /api` carries it as
 `reload` where the API lets a client reload. The watcher (`app.watch`, below)
-reloads by itself when the file changes; the live settings and listener
-rebinding are later steps of this same gap (`docs/plans/handoff-2026-11-15/
-oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL3` to `F22RL7`).
+reloads by itself when the file changes; the live core, FFmpeg, RTSP and
+WebRTC settings and listener rebinding are later steps of this same gap
+(`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F22-CONFIG.md`,
+`F22RL4` to `F22RL7`).
 
 What a reload applies today, and what waits:
 
@@ -255,6 +274,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -385,6 +405,7 @@ log:
 | `api.base_path` | path | none | `/`, then segments of letters, digits and `- . _ ~`; 128 bytes at most; a trailing `/` is dropped | every route and page under this prefix (go2rtc's key): `/rtc` serves `/rtc/api/streams`, `/rtc/`, `/rtc/api/webrtc`; a path outside it is `404`; the prefix alone is redirected to itself with a slash. A WHEP answer's `Location` carries it after the proxy's own `X-Forwarded-Prefix` (D62) |
 | `api.trusted_proxies` | address or list | none | an address or a network (`192.168.1.5`, `10.0.0.0/8`, `fd00::/8`); 64 at most | MediaMTX's `apiTrustedProxies`: the peers whose `X-Forwarded-For` (then `Forwarded`, then `X-Real-IP`) names the client behind them. The client is the right-most hop of the chain that is not itself a trusted proxy; the limits (WebRTC, HLS, MP4 and WebSocket slots, failed logins), the consumer listing and the logs then count it, not the proxy. From any other peer the headers are never read: a client cannot pose as another by writing one |
 | `api.max_streams` | count | `512` | 1 and up | streams at once, from the file and the API together; one more is refused |
+| `api.max_dynamic_streams` | count | `256` | 0 to 65536 | streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file |
 | `api.max_consumers_per_stream` | count | `64` | 1 and up | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`) |
 | `api.max_frame_mib` | MiB | `8` | 1 to 4096 | the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there |
 | `api.gop_cache_mib` | MiB | `8` | 1 to 4096 | the current group of pictures kept per source: what a new viewer starts from at once and what a viewer's keyframe request is answered with. A longer group is not cached and the log says so once (8 MiB is a 6 s group at about 10.6 Mbit/s) |
@@ -399,7 +420,10 @@ log:
 | `api.allow_reload` | true/false | `false` | | `POST /api/reload[?check]` and `GET /api/reload` answer ("Reloading" below): the configuration file is read again and applied per component, without stopping anything a change does not touch. `?check` runs everything but commits nothing |
 | `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
+| `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
+| `api.allow_talk` | true/false | `true` | | a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`); `false` refuses the line, naming this key. The reason a page is told (F12B2) is `talking is switched off (api.allow_talk)`: the page's other lines are answered as without it, and `/api/ws` tells the page in a `talk` message. Read at every offer: a reload applies it to the next page, and a page already talking goes on. `webrtc.allow_microphone: false` is the same switch on the WebRTC side (read at the start); either one refuses the line. go2rtc has no such key (a page may always talk to a camera that has a speaker) |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
+| `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
 | `api.rtsp_to_web` | true/false | `true` | | serves RTSPtoWeb's API (`/static`, `/streams`, `/stream/<id>/...`, [API.md](API.md#rtsptoweb-routes)) for the programs written against it (the client library of Home Assistant's `rtsp_to_webrtc`); `false` answers `404` there. go2rtc answers a slice of it always |
 | `api.rtsp_to_web_max` | number | `16` | 1 to 1024 | streams the RTSPtoWeb routes may make at once (they never count a stream of the operator's); one more is refused `429`; every one also counts against `api.max_streams` |
@@ -407,7 +431,7 @@ log:
 | `api.head_timeout_seconds` | seconds | `10` | 1 to 300 | a request's head (its line and headers) must arrive within this long of its first byte, or its connection is closed: a client that trickles bytes cannot hold a connection. MediaMTX's `readTimeout` is 10 s too; go2rtc has none |
 | `api.idle_timeout_seconds` | seconds | `75` | 6 to 3600, and over `api.slow_request_timeout_seconds` | a connection that neither reads nor writes for this long is closed; longer than the slowest request, so that a request waiting for its answer is never cut |
 | `api.request_timeout_seconds` | seconds | `10` | 1 to 300 | the deadline of most requests (`408` past it); `frame.jpeg` takes its own on this one |
-| `api.slow_request_timeout_seconds` | seconds | `60` | 5 to 600, at least `api.request_timeout_seconds`, over `hls.max_wait_seconds` | the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd` and a session's blocking reloads |
+| `api.slow_request_timeout_seconds` | seconds | `60` | 5 to 600, at least `api.request_timeout_seconds`, over `hls.max_wait_seconds` | the deadline of the routes that wait for a source: `/api/webrtc`, `/api/preload`, `stream.mp4`'s head, `frame.mp4`, `stream.mjpeg`, `stream.m3u8`, `stream.mpd`, a session's blocking reloads and the FFmpeg probes (`/api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`) |
 
 ```yaml
 api:
@@ -436,6 +460,12 @@ api:
 | `rtsp.username` | string | none | with `rtsp.password`; no `:`; at most 256 bytes | the credential every RTSP reader must give, as Digest or Basic; both or neither (one alone refuses the file) |
 | `rtsp.password` | string | none | with `rtsp.username`; at most 256 bytes | its password |
 | `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
+| `rtsp.publish` | `off`, `streams` or `any` | `off` | those three | (**oxrtc only**, D182) who may publish into a stream over RTSP, `ANNOUNCE rtsp://host/<stream>`: `off`, nobody (a closed server answers `403` and challenges nothing); `streams`, into a stream the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it. `any` takes a name of 1 to 128 of `A-Z a-z 0-9 _ . -` (within `api.max_streams`), and a stream the file made meanwhile stays when its publisher leaves. MediaMTX publishes under any path its `paths:` allow, go2rtc into a declared stream and with no credential asked of loopback; the transcoders' own `_publish/<token>` paths are not this key's |
+| `rtsp.publish_username` | string | none | with `rtsp.publish_password`; no `:`; at most 256 bytes | (**oxrtc only**) the credential a publisher must give, as Digest or Basic, when it is not the readers'; both or neither. With neither key set a publisher gives `rtsp.username` and `rtsp.password`. A publisher is never asked for a reader's credential, and a reader's credential publishes nothing once this names another. With no credential at all, only a peer on loopback may publish (`403` for the others) |
+| `rtsp.publish_password` | string | none | with `rtsp.publish_username`; at most 256 bytes | its password |
+| `rtsp.max_publishers` | count | `64` | 1 to 4096 | (**oxrtc only**, D80) publications held at once, over every protocol that publishes; the next is `503` (MediaMTX has no bound) |
+| `rtsp.max_publishers_per_ip` | count | `16` | 1 to 4096; at most `rtsp.max_publishers` | (**oxrtc only**, D80) publications one address holds at once (an IPv6 peer counts for its /64). A client that replaces a publication of its own address takes its place over, so a camera that reconnects before its dead session is noticed is not refused |
+| `rtsp.override_publisher` | true/false | `true` | | MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400` at `RECORD`, `path already has a publisher`) |
 | `rtsp.max_connections` | count | `256` | 1 and up | (**oxrtc only**, D83) RTSP connections held at once, every address together; one more takes the place of a connection that has sent nothing, else it is closed. go2rtc and MediaMTX have no such bound: raise it, `rtsp.max_connections_per_ip` and `api.max_consumers_per_stream` for hundreds of readers of one stream |
 | `rtsp.max_connections_per_ip` | count | `128` | 1 and up; effective up to `rtsp.max_connections` | RTSP connections one address holds |
 | `rtsp.transports` | list | `[tcp]`, or `[tcp, udp]` when `rtsp.udp_listen` is set and this key is not | `tcp` and `udp`; `multicast` is refused at start; `udp` needs `rtsp.udp_listen` | how the media of an RTSP session may travel, MediaMTX's `rtspTransports` (D78, D161): a `SETUP` takes the first offer of the client's `Transport` header, in the client's order, that this lists and the server runs, and is answered `461` when none is (FFmpeg's `-rtsp_transport udp` then falls back to TCP). `tcp` always runs; `udp` runs when `rtsp.udp_listen` is set and its sockets bind. A file that names `udp` with no `rtsp.udp_listen`, or sets `rtsp.udp_listen` and a list without `udp`, is refused at start naming both keys; `multicast` (roadmap F13S4) is refused at start. go2rtc answers `461` to everything but TCP |
@@ -496,10 +526,20 @@ rtsp:
 | `webrtc.ice_servers[].credential` | string | none | | the TURN credential, or the shared secret when the user name is `AUTH_SECRET`; neither is ever logged |
 | `webrtc.max_sessions` | count | `64` | 1 and up | WebRTC sessions at once, every caller together; one more offer is answered `503` |
 | `webrtc.max_sessions_per_ip` | count | `32` | 1 and up | sessions one caller address holds |
+| `webrtc.max_publishers` | count | `16` | 1 and up | WHIP publishers at once, counted apart from the viewers' `max_sessions` so that a flood of publishers cannot take a viewer's place; one more offer is answered `503`, naming this key |
+| `webrtc.max_publishers_per_ip` | count | `8` | 1 and up | publishers one caller address holds at once |
+| `webrtc.publish_max_mbps` | count | `60` | 0 to 100000 | megabits a second one publisher may send, `0` for no limit; what is beyond it is dropped and counted, and a publisher that stays over it for 5 s is cut |
+| `webrtc.track_gather_timeout_ms` | milliseconds | `3000` | 1 to 600000 | how long a publisher's track list waits for its other lines once the first is ready; a camera's picture needs its first keyframe, so this is longer than MediaMTX's 2 s |
+| `webrtc.handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a publisher's session may take after its offer is answered (MediaMTX's `webrtcHandshakeTimeout`), then the publication is given back |
 | `webrtc.max_pull_sessions` | count | `16` | 1 and up | WebRTC sessions this server opens as a **client** at once, every pulled source together (a camera, a go2rtc or a vendor read over WebRTC: F29); the 17th is refused as busy, naming this key, and retried on the source's backoff. Each holds a UDP socket of its own. go2rtc and MediaMTX cap nothing (D111) |
 | `webrtc.pull_stun_timeout_ms` | milliseconds | `5000` | 1 to 600000 | how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless. MediaMTX's `whepSTUNGatherTimeout`; go2rtc has none. A source's `#stun_timeout=` (seconds) overrides it |
 | `webrtc.pull_handshake_timeout_ms` | milliseconds | `10000` | 1 to 600000 | how long ICE and DTLS of a pulled session may take once signalling is done, then the attempt fails and is retried on the source's backoff. MediaMTX's `whepHandshakeTimeout`. A source's `#handshake_timeout=` overrides it |
 | `webrtc.pull_tracks_timeout_ms` | milliseconds | `2000` | 1 to 600000 | how long a pulled session waits for its tracks. MediaMTX's `whepTrackGatherTimeout`. A source's `#tracks_timeout=` overrides it |
+| `webrtc.pull_interfaces` | list of names | none | at most 32 names | the interfaces a pulled WebRTC session takes its host candidates from (go2rtc's `filters.interfaces`, which in go2rtc applies to the server only); empty is every one |
+| `webrtc.pull_ips` | list of IP addresses | none | at most 32 | the local addresses a pulled WebRTC session takes its host candidates from (go2rtc's `filters.ips`); empty is every one |
+| `webrtc.pull_networks` | list | none | `udp4`, `udp6`, `tcp4`, `tcp6` | the transports and families a pulled WebRTC session gathers candidates of (go2rtc's `filters.networks`); `udp6` alone binds the session's socket on IPv6, `udp4` and `udp6` together bind IPv4; the `tcp` ones are ICE over TCP |
+| `webrtc.pull_loopback` | true/false | auto | | whether a pulled session gathers a loopback host candidate: by default only when the signalling host is itself loopback (go2rtc cannot pull over loopback at all, measured 2026-12-01; MediaMTX can); `true` always, `false` never |
+| `webrtc.pull_udp_ports` | `[first, last]` or `"first-last"` | none | 1 to 65535 | the range the UDP port of each pulled WebRTC session is taken from, the first free one from a random start (go2rtc's `filters.udp_ports`, MediaMTX's `LocalRandomUDP` and the range of an interface); a range with no free port is a refusal naming this key |
 | `webrtc.queue_max_mib` | MiB | `8` | 1 to 4096 | the queue of a live consumer: a WebRTC viewer, a still, a preload, an RTSP reader that says `queue=live`, a video transcode's own read. One budget for all of them |
 | `webrtc.queue_max_seconds` | seconds | `2` | 1 to 3600 | its age bound; past either bound the consumer resumes at a keyframe |
 | `webrtc.lip_sync` | true/false | `true` | | `true`: the browser holds the picture for the sound, as with go2rtc and MediaMTX. `false`: the picture is sent with the `playout-delay` extension at 0, which Chromium-based browsers read as "show it as soon as it is decoded"; the sound then trails it by its own buffer |
@@ -535,7 +575,7 @@ webrtc:
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `streams.<name>` | string or list of strings | | a name of 1 to 256 bytes (go2rtc's freedom, D136: `a/b`, `a b`, `x:y`, `ü`; no control character, `?`, `#` or `\`, no slash first or last, no `.` or `..` segment, nothing under `_publish`); 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; no protocol takes a client's publication yet, F13P2 adds RTSP's with its keys); a source no driver takes is refused with the reason and the other streams start |
+| `streams.<name>` | string or list of strings | | a name of 1 to 256 bytes (go2rtc's freedom, D136: `a/b`, `a b`, `x:y`, `ü`; no control character, `?`, `#` or `\`, no slash first or last, no `.` or `..` segment, nothing under `_publish`); 1 to 8 sources of at most 4096 bytes each | a stream and its sources, tried by what the reader can take ([SOURCES.md](SOURCES.md)). A stream with no source (go2rtc's `camera1:` with nothing after it, an empty list) is a stream of the one source `publisher:` ([SOURCES.md](SOURCES.md): a client publishes into it, D80; RTSP takes a client's publication, `rtsp.publish`, D182; the others are not wired yet); a source no driver takes is refused with the reason and the other streams start |
 
 A stream's sources are its ways to get media, not a playlist: a reader is
 given the first source whose codecs it takes, so a camera's H.265 and an
@@ -613,6 +653,10 @@ preload:
 | `ffmpeg.max_memory_mib` | MiB | `4096` | 1 and up | the address space of each FFmpeg, on Linux, where FFmpeg runs confined through `oxrtc-exec` |
 | `ffmpeg.native_audio` | true/false | `true` | | a sound transcode of G.711 or L16 to Opus, G.711 or L16 is made inside oxrtc, with no FFmpeg; `false` runs FFmpeg for every `ffmpeg:` source |
 | `ffmpeg.h265_to_h264` | true/false | `true` | | an H.265 camera's picture is encoded in H.264 for a viewer that cannot decode it: a WebRTC browser that offers no H.265 (Edge, Firefox, Home Assistant's own player in them), an MSE page that lists none, or one whose H.265 does not take the camera's profile, tier or level. Its cost is **one x264 encoder per watched camera** (FFmpeg with the `h264` template, `ffmpeg:<stream>#video=h264`; about 17 % of a core for 720p at 25 pictures a second, three cores for a noisy 3840x2160 one, x264 given one thread per 1920x1080 of the camera's picture, two at least: `#threads=4` at 3840x2160), shared by every such viewer of the camera, started by the first, stopped after `api.transcode_idle_grace_ms` once the last has gone, counted in `ffmpeg.max_processes`; the sound is the camera's own, as without it. A viewer that decodes the camera's H.265 never starts it, nor does a stream that has an H.264 source of its own. `false`: such a viewer gets the sound alone (go2rtc 1.9.15's answer), or the camera's H.265 when it lists H.265 (D57) |
+| `ffmpeg.allow_files` | list of absolute paths | none | each one absolute | the absolute directories and files an `ffmpeg:` source may read, and `GET /api/ffmpeg/files` lists (media files three levels down, a link only when its target is under the same root); none by default: no file input and a `403` from that route; file only |
+| `ffmpeg.allow_devices` | true/false | `false` | | whether `GET /api/ffmpeg/devices` lists the machine's cameras and microphones (and an `ffmpeg:` source may open one); off by default: a list of the hardware is not for every credential holder; file only |
+| `ffmpeg.allow_screen` | true/false | `false` | | whether an `ffmpeg:` source may capture the screen (`ffmpeg:screen`, F16 FFIN7); off by default: a screen shows more than any camera; file only |
+| `ffmpeg.allow_listen` | true/false | `false` | | whether an `ffmpeg:` input may open a listening socket (`udp://@:port`, a multicast join, `tcp://...?listen=1`, an SRT listener, an RTMP server, F16 FFIN8) instead of connecting out; off by default: a listener takes whatever any host sends it; file only |
 | `ffmpeg.<name>` | string | the built-in table below | | an argument template a source names (`#video=<name>`, `#audio=<name>`, `#input=<name>`, `#raw=<name>`): a built-in name replaces go2rtc's template, a new name adds one. The arguments are split as a shell would split them and run with no shell; `{input}`, `{output}` and `{timeout}` are filled in |
 
 go2rtc reads oxrtc's `max_processes`, `max_memory_mib` and
@@ -708,6 +752,58 @@ hls:
   segment_count: 5
 ```
 
+## `record:` - recording to disk
+
+go2rtc 1.9.15 has no recorder; MediaMTX 1.21.3 has the same settings on each
+path (`record`, `recordPath`, `recordFormat`, `recordPartDuration`,
+`recordMaxPartSize`, `recordSegmentDuration`, `recordDeleteAfter`). Nothing is
+recorded unless `record.enabled` is `true`, and then only the streams
+`record.streams` names. A recorder is a consumer of its stream (listed in
+`/api/streams` with the remote `record`): it holds an on-demand source open,
+and a stream made only from other streams of this server is left out of `*`
+(it would be recorded twice). A recorder that falls behind loses frames,
+counted, and resumes at a keyframe; it never costs memory without bound.
+The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
+a segment is one file, named by `record.path` at the wall time of its first
+sample, made when its first part is written and never overwriting a file of the
+same name (the name moves on by a microsecond, or a second where the template
+has no `%f`); its header carries the run and the segment's number as MediaMTX's
+does and the duration once the segment is complete. A bad `record.path`
+(no `%path`, no time, a root that is not a directory) stops the server at start,
+naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
+a recorder with that format reports the failure and retries. The `record.*`
+keys are read at start: a change in the file is reported as pending a restart.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `record.enabled` | boolean | `false` | `true` or `false` | master switch: nothing is recorded to disk unless it is `true` |
+| `record.streams` | name, list or map | none | each entry a stream name, a `~regular expression` (at most 64, 1024 bytes each, one MiB compiled) or `*`; 1024 entries at most | which streams are recorded: a list, or a map that gives an entry its own keys (`false` leaves a stream out of `*`); an entry is a stream name, a `~regular expression` (MediaMTX's, unanchored) or `*`. An exact name wins over a pattern and a pattern (tried in the byte order of its text) over `*`; a map entry takes any key below except `enabled`, `max_total_mib`, `min_free_mib` and `max_streams` |
+| `record.path` | text | `./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z` | at most 512 bytes | where a segment goes, MediaMTX's template (`%path` is the stream, the rest is strftime's, `%f` microseconds, `%s` seconds since 1970) with `.mp4` or `.ts` added, so that either server reads the other's tree |
+| `record.format` | `fmp4` or `mpegts` | `fmp4` | `fmp4` or `mpegts` | the container of the segments: fragmented MP4 or MPEG-TS |
+| `record.part_ms` | milliseconds | `1000` | 100 to 10000 | how often a part is closed and appended to the file: what a crash can lose |
+| `record.max_part_mib` | MiB | `32` | 1 to 32 | the most memory one recorder's open part takes; a part is closed before it would pass it |
+| `record.segment_seconds` | seconds | `600` | 10 to 86400 | how long a segment is: it is cut at the first keyframe once it holds this much |
+| `record.delete_after_seconds` | seconds | `0` | 0 to 31536000, 0 or at least `record.segment_seconds` | how long a recording is kept, measured from the END of a segment; `0` keeps it, otherwise at least `record.segment_seconds` (MediaMTX counts from the start of a segment, so footage inside the window can go) |
+| `record.max_stream_mib` | MiB | `0` | 0 to 16777216 | what one stream's recordings may take, oldest first; `0` for no bound |
+| `record.max_total_mib` | MiB | `0` | 0 to 16777216 | what every stream's recordings may take together, oldest first; `0` for no bound |
+| `record.min_free_mib` | MiB | `2048` | 0 to 1048576 | the free space the volume of the recordings keeps: the oldest segments go first, and the recorders pause when nothing is left to delete |
+| `record.max_streams` | count | `64` | 1 to 1024 | recorders at once; a stream past it is not recorded and its state says so |
+| `record.fsync` | `none`, `part` or `segment` | `none` | `none`, `part` or `segment` | durability beyond the operating system's: flushed to the disk after every part, after every segment, or left to the system |
+| `record.want` | query | none | go2rtc's track query: `video`, `audio`, `video=h264&audio=aac` | the tracks recorded, as go2rtc's `video&audio` query reads them (empty: all of them); what the camera sends is written, never transcoded |
+
+```yaml
+record:
+  enabled: true
+  segment_seconds: 300
+  delete_after_seconds: 604800     # a week, counted from the end of a segment
+  streams:
+    front_door:                    # its own settings
+      part_ms: 500
+    '~^yard_\d+$':                 # every stream whose name matches
+    '*':                           # and every other with a camera of its own
+    garage: false                  # except this one
+```
+
 ## `talk:` - two-way audio
 
 Sound sent to a camera's speaker (an RTSP backchannel; the vendor speakers and
@@ -728,12 +824,50 @@ MediaMTX has no two-way audio.
 | `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
 | `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
 | `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+| `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
 
 ```yaml
 talk:
   max_lines: 4
   idle_seconds: 30
   takeover: refuse
+```
+
+## `onvif:` - oxrtc as an ONVIF device
+
+oxrtc answers ONVIF on `/onvif/` (F18, D199): the Device service in this release, Media, Events and PTZ in the
+steps that follow ([API.md](API.md), "ONVIF device"). The routes are **outside the API's credential** - an ONVIF
+client sends WS-Security or HTTP Digest, never the API's Bearer or Basic - and carry their own: `onvif.username` and
+`onvif.password`, else `api.username` and `api.password`. go2rtc's `/onvif/` sits behind the API's middleware (an
+ONVIF client cannot reach it once `api.username` is set, except from loopback, which it trusts) and answers its
+`Host` header as its serial number; MediaMTX has no ONVIF. The camera side (`onvif://` sources) is
+`onvif.client.*`, added by its own step.
+
+With no credential at all the device is served only when the API is open (`api.allow_unauthenticated`); behind an
+API that has a credential it is never served open: `onvif.enabled: true` then stops the start, and an unset key
+serves nothing and says why.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `onvif.enabled` | true/false | `true` |  | the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback) |
+| `onvif.listen` | address | none | an address | the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none |
+| `onvif.username` | string | none | with `onvif.password`; both or neither, no `:` | the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username` |
+| `onvif.password` | string | none | with `onvif.username` | the device's password; unset: `api.password` |
+| `onvif.allow_password_text` | true/false | `true` |  | WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's |
+| `onvif.manufacturer` | string | `oxrtc` | up to 256 characters | what `GetDeviceInformation` says is the maker |
+| `onvif.model` | string | `oxrtc` | up to 256 characters | its model |
+| `onvif.serial` | string | none | up to 256 characters | its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it) |
+| `onvif.name` | string | `oxrtc` | up to 256 characters | the `onvif://www.onvif.org/name/` scope and the hostname |
+| `onvif.location` | string | none | up to 256 characters | the `onvif://www.onvif.org/location/` scope |
+| `onvif.host` | string | none | up to 256 characters | the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows) |
+| `onvif.scopes` | list of strings | none | 32 at most, 256 characters each | scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters) |
+
+```yaml
+onvif:
+  username: cameras
+  password: change-me
+  listen: ":8081"       # the cameras' network reaches the device, not the API
+  name: Front door
 ```
 
 ## `always_available:` - a slate for a stream whose source is away
@@ -818,7 +952,7 @@ never its value; the token is never printed, logged or listed.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
-| `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS) |
+| `hass.config` | path | none | a directory | Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from. `hass:<name>` is served from them first (title, entity id, names, unique id, entry id), the live API only for what they cannot serve; they are read again when one changes, with no restart ([D184](DECISIONS.md)) |
 | `hass.url` | string | none | `http://` or `https://`, no user, query or fragment | the instance a `hass:<camera>` source talks to; `https://` is `wss://` to `/api/websocket` |
 | `hass.token` | string | none | up to 4096 characters | a long-lived access token (Home Assistant profile, "Long-lived access tokens"); sent only to the host of `hass.url`, a `hass://` source of another host brings its own `token=` |
 | `hass.token_file` | path | none | a plain file of at most 4096 bytes | the token read from a file at each connection (a Docker or Kubernetes secret, rotated without a restart), so that the configuration holds none; excludes `hass.token`; on Unix a file readable by group or others is warned about once |
@@ -827,14 +961,14 @@ never its value; the token is never printed, logged or listed.
 | `hass.verify` | bool | `true` | `true`, `false` | check the certificate of an `https://` instance; `false` takes any certificate and warns at every connection; a source's `#insecure` turns the check off for that source alone |
 | `hass.ca_file` | path | none | a PEM file | certificates trusted besides the system's (Home Assistant's own self-signed `http: ssl_certificate`, or a private authority) |
 | `hass.mode` | string | `auto` | `auto`, `webrtc`, `hls`, `mjpeg`, `snapshot` | how a camera is fetched when the source has no `#mode=` |
-| `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often the camera listing is read again |
+| `hass.refresh_s` | seconds | `60` | 1 to 86400 | how often Home Assistant's files (`hass.config`) and the camera listing are looked at again: a stat of three files, a reading only when one changed; a source also looks at each dial, so a changed address never waits for this |
 | `hass.auth_attempts` | count | `3` | 1 to 10 | how many times a token Home Assistant refused (`auth_invalid`, or a 403 from its ban) is sent again before it is held back until the token changes (a rotated `hass.token_file`, an edited source); set it under your `login_attempts_threshold` (1 where Home Assistant bans at the first wrong login) |
 | `hass.max_connections` | count | `4` | 1 to 64 | Home Assistant instances connected at once, one connection each |
 | `hass.max_sessions` | count | `16` | 1 to 256 | WebRTC sessions through Home Assistant at once, every source together |
 | `hass.connect_timeout_ms` | milliseconds | `10000` | 1 to 120000 | the connect, the TLS handshake, the upgrade and the login together |
 | `hass.command_timeout_ms` | milliseconds | `15000` | 1 to 120000 | how long a command waits for its answer |
 | `hass.max_message_mib` | MiB | `16` | 1 to 256 | the largest message taken from Home Assistant; a larger one ends the connection |
-| `hass.entities` | map | empty | up to 512 names | a camera's name and the source that serves it (each a valid source, at most 4096 characters) |
+| `hass.entities` | map | empty | up to 512 names | a camera's name and the source that serves it (each a valid source, at most 4096 characters, never itself a `hass:` source): your own table, searched before Home Assistant's files, so `hass:<name>` works with no `hass.config` at all; a name written twice, or a source that is not valid, stops the start naming the key |
 
 The client also holds bounds that are not keys: 64 commands in flight and 16
 subscriptions on a connection, a ping every 30 seconds on a quiet connection
@@ -849,6 +983,85 @@ streams:
   porch: hass:camera.porch
 ```
 
+## `hooks:` - web hooks
+
+go2rtc has no such section. MediaMTX runs a command per event (`runOnRead` and twelve others); oxrtc never runs a command, so a hook is a web request, signed, retried and bounded (`docs/HOOKS.md` is the page for the events, the envelope and the delivery). A file with no `hooks:` section sends nothing, and the API cannot change the section (a `PUT /api/config` that does is refused `403`, as for `ffmpeg:`).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `hooks.server_name` | text | `oxrtc` | 1 to 64 printable characters | what the envelope's `server.name` says |
+| `hooks.keepalive_seconds` | seconds | `0` | 0 (off), or 5 to 86400 | a `server.keepalive` event every this many seconds, so that a receiver can tell the sender is alive |
+| `hooks.unwatched_seconds` | seconds | `0` | 0 to 86400 | a stream nobody has read for this long sends `stream.unwatched`; 0 turns it off |
+| `hooks.source_failed_after` | count | `3` | 1 to 100 | consecutive failed connection attempts of a source before it sends `source.failed` |
+| `hooks.reader_kinds` | list | absent | a list of the kinds | which kinds of consumer are readers (`reader.started` and `reader.stopped`); by default every kind |
+| `hooks.shutdown_flush_ms` | milliseconds | `2000` | 0 to 10000 | how long a stop waits for the queued events to be sent; what is left is dropped and counted |
+| `hooks.max_in_flight` | count | `32` | 1 to 1024 | requests in flight at once, every endpoint together |
+| `hooks.allow_self` | boolean | `false` | `true` or `false` | lets an endpoint call one of this server's own listeners; refused by default because its events would cause themselves |
+| `hooks.endpoints` | map | absent | at most 32 endpoints | the places events are sent to, by name (letters, digits, `-` and `_`, at most 64 bytes); the name is what the API and the log show |
+| `hooks.endpoints.<name>.url` | address | absent | an `http` or `https` address | where the request goes: an `http://` or `https://` address, a secret whatever it holds (the log and the API show its scheme, host and port only); `{name}` variables are allowed after the host, never in the scheme, host or port |
+| `hooks.endpoints.<name>.method` | word | `POST` | POST, PUT, PATCH or GET | the request's verb; a `GET` carries no body, the event is in the template's variables |
+| `hooks.endpoints.<name>.events` | list of names | absent | up to 64 entries | the events the endpoint receives: catalogue names or globs (`reader.*`, `*`); a name no event has is refused; by default every event but `server.keepalive` and `stream.unwatched` |
+| `hooks.endpoints.<name>.streams` | list of names | absent | up to 64 entries, an expression of at most 256 bytes | the streams the endpoint is about: an exact name, a `*` glob or a `~expression` (the same patterns as everywhere, its groups are `{g1}` to `{g9}`); by default any |
+| `hooks.endpoints.<name>.body` | word | absent | json, form, none or template | the body: `json` (the signed envelope), `form` (its fields), `none`, or `template` with `body_template`; `none` for a `GET`, `json` otherwise |
+| `hooks.endpoints.<name>.body_template` | text | absent | at most 4096 bytes | the body as the operator writes it, with `{event}`, `{stream}` and the other variables, escaped for the `content_type` (JSON, form or text) |
+| `hooks.endpoints.<name>.content_type` | media type | absent | `type/subtype` | the body's `Content-Type`; by default the one of the body |
+| `hooks.endpoints.<name>.headers` | map | absent | at most 16 headers, with `headers_env` | extra headers by name; a value is a template and holds no credential (a credential comes from `headers_env`) |
+| `hooks.endpoints.<name>.headers.<header>` | text | absent | 1 to 1024 bytes | the value of one header, a template of at most 1024 bytes with no control character |
+| `hooks.endpoints.<name>.headers_env` | map | absent | at most 16 headers, with `headers` | headers whose value is read from an environment variable at load, so that the file holds none |
+| `hooks.endpoints.<name>.headers_env.<header>` | text | absent | letters, digits and `_` | the name of the environment variable that holds one header's value; a missing or empty variable is refused at load, naming the variable |
+| `hooks.endpoints.<name>.secret_env` | text | absent | letters, digits and `_` | the name of the environment variable that holds the signing secret (`whsec_` and base64, or any text of 16 bytes or more); the request carries the Standard Webhooks signature headers |
+| `hooks.endpoints.<name>.secret_env_next` | text | absent | letters, digits and `_` | the next secret during a rotation: the request is signed with both, so that a receiver can switch when it likes |
+| `hooks.endpoints.<name>.timeout_ms` | milliseconds | `5000` | 100 to 60000 | the whole request's deadline, from the connection to the last byte of the answer |
+| `hooks.endpoints.<name>.connect_timeout_ms` | milliseconds | `2000` | 100 to 30000 | the connection's deadline; at most `timeout_ms` |
+| `hooks.endpoints.<name>.retries` | count | `4` | 0 to 10 | attempts after the first, with a growing wait between them |
+| `hooks.endpoints.<name>.retry_max_ms` | milliseconds | `60000` | 100 to 600000 | the longest wait between two attempts |
+| `hooks.endpoints.<name>.retry_window_seconds` | seconds | `300` | 1 to 86400 | an event still undelivered after this long is dropped as expired, whatever retries are left |
+| `hooks.endpoints.<name>.concurrency` | count | `4` | 1 to 64 | requests of this endpoint in flight at once |
+| `hooks.endpoints.<name>.ordered` | boolean | `true` | `true` or `false` | the events of one stream are delivered in order, one request at a time |
+| `hooks.endpoints.<name>.queue` | count | `256` | 1 to 65536 | events waiting for this endpoint at most |
+| `hooks.endpoints.<name>.on_full` | word | `drop_oldest` | drop_oldest or drop_new | what a full queue does: drop the oldest event (the newest state matters) or the new one |
+| `hooks.endpoints.<name>.rate_per_second` | count | `50` | 1 to 10000 | requests per second to this endpoint, with a burst of twice that |
+| `hooks.endpoints.<name>.batch` | map | absent | `max`, `wait_ms` | several events in one request, as a JSON array of envelopes; needs `body: json` |
+| `hooks.endpoints.<name>.batch.max` | count | `50` | 1 to 1000 | events in one request at most |
+| `hooks.endpoints.<name>.batch.wait_ms` | milliseconds | `200` | 10 to 60000 | how long the first event of a request waits for company |
+| `hooks.endpoints.<name>.tls` | map | absent | `ca_file`, `pin_sha256`, `insecure` | how an `https` address is verified; by default against the system's roots |
+| `hooks.endpoints.<name>.tls.ca_file` | path | absent | an existing file | a private authority's certificate, in PEM, trusted in addition to the system's roots |
+| `hooks.endpoints.<name>.tls.pin_sha256` | hex | absent | 32 bytes | the SHA-256 of the server's certificate, in hex with or without colons; any other certificate is refused |
+| `hooks.endpoints.<name>.tls.insecure` | boolean | `false` | `true` or `false` | no verification at all, which a warning at start says; excludes `ca_file` and `pin_sha256` |
+| `hooks.streams` | map | absent | at most 256 rules with the endpoints | MediaMTX's per-stream hooks as web hooks: under a stream's name, a hook's name and the address (or a list of addresses) it calls |
+| `hooks.streams.<name>.on_init` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream is configured, at start or by a change of the file, with `stream.created` as the event |
+| `hooks.streams.<name>.on_available` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream has a source delivering (MediaMTX's `runOnAvailable`, once `runOnReady`), with `stream.available` as the event |
+| `hooks.streams.<name>.on_ready` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called MediaMTX's deprecated name of `on_available`, with `stream.available` as the event |
+| `hooks.streams.<name>.on_unavailable` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream's source is gone (MediaMTX's `runOnUnavailable`, once `runOnNotReady`), with `stream.unavailable` as the event |
+| `hooks.streams.<name>.on_not_ready` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called MediaMTX's deprecated name of `on_unavailable`, with `stream.unavailable` as the event |
+| `hooks.streams.<name>.on_online` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream goes online, with `stream.online` as the event |
+| `hooks.streams.<name>.on_offline` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when the stream goes offline, with `stream.offline` as the event |
+| `hooks.streams.<name>.on_read` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a reader starts reading the stream, with `reader.started` as the event |
+| `hooks.streams.<name>.on_unread` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a reader stops reading it, with `reader.stopped` as the event |
+| `hooks.streams.<name>.on_record_segment_create` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a recording segment of the stream is created, with `record.segment.created` as the event |
+| `hooks.streams.<name>.on_record_segment_complete` | address or list | absent | an `http` or `https` address, at most 8 | the address (or a list of addresses) called when a recording segment of the stream is complete, with `record.segment.completed` as the event |
+
+```yaml
+hooks:
+  keepalive_seconds: 60
+  endpoints:
+    nvr:
+      url: http://nvr.lan:7998/hooks/oxrtc        # a secret: never shown in full
+      events: ["stream.*", "reader.*", "record.segment.completed"]
+      streams: ["cam*", "~^door(\\d+)$"]
+      secret_env: NVR_HOOK_SECRET                 # whsec_<base64>, from the environment
+      headers_env: {Authorization: NVR_HOOK_AUTH}
+      retries: 6
+      batch: {max: 20, wait_ms: 500}
+  streams:                                        # MediaMTX's hooks, as web addresses
+    cam1:
+      on_available: http://hass.lan:8123/api/webhook/cam1-up
+      runOnUnavailable: http://hass.lan:8123/api/webhook/cam1-down
+      on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
+```
+
+Every error names the key and never the value: the address, a header and a secret are credentials. A command (`runOnRead: curl ...`) is refused with the first word of it and what to write instead, and `on_demand` and `on_undemand` (which start and stop a source) are not notifications: write an endpoint with `events: [stream.demand]` to be told of the demand. Variables in a template are `{name}` or MediaMTX's `$MTX_NAME`; in an address they are percent-encoded and never allowed in the scheme, host or port.
+
 ## `sources:` - sockets of the sources that listen
 
 Sources that wait for a sender to push at a port (the raw UDP and RTP sources
@@ -856,9 +1069,10 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
-No source scheme of this build listens yet (`docs/ROADMAP.md`, F14 RAWNET2):
-the two keys are read, bounded and refused out of range, and the listening
-sources take their buffer and their slot from them.
+`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp));
+the other sockets of the family follow. The two keys are read, bounded and
+refused out of range, and the listening sources take their buffer and their
+slot from them.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
@@ -879,6 +1093,37 @@ port, as with MediaMTX: name the address the sender uses where that matters.
 sources:
   udp_read_buffer_kib: 16384   # an encoder that bursts
   max_listeners: 16
+```
+
+## `playback:` - recordings over HTTP (F19)
+
+MediaMTX 1.21.3's playback server (`playback`, `playbackAddress`,
+`playbackEncryption`/`playbackServerCert`/`playbackServerKey`,
+`playbackAllowOrigins`, `playbackTrustedProxies`): the keys read, oxrtc's own
+words. go2rtc 1.9.15 records nothing and has no such section. `/api/recordings/list`
+and `/api/recordings/get` are always served under `api.listen` (API.md); this
+section only adds the recordings' own listener and its bounds (`GET /api/recordings` and `/segments` list what is kept; until a store is wired to the
+routes they answer an empty list, and `list` and `get` MediaMTX's own words
+for an empty one, `no recording segments found`).
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `playback.listen` | address | none | an address | MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone. Needs a credential (`api.username`/`api.password` or `api.token`): the start is refused otherwise, recordings never served to everyone |
+| `playback.tls_listen` | address | none | with `playback.tls_cert`/`playback.tls_key` | the same over HTTPS |
+| `playback.tls_cert` | PEM or path | none | with `playback.tls_listen` | as `api.tls_cert` |
+| `playback.tls_key` | PEM or path | none | with `playback.tls_listen` | as `api.tls_key` |
+| `playback.origin` | string or list | none (same host) | as `api.origin` (D59) | the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin` |
+| `playback.trusted_proxies` | address or list | none | as `api.trusted_proxies` | the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes |
+| `playback.max_responses` | count | `32` | 1 and up | `get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503` |
+| `playback.max_responses_per_ip` | count | `8` | 1 and up | of them, to one address |
+| `playback.max_entries` | count | `10000` | 1 to 1000000 | most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together; more is the next page (`Link: ...; rel="next"`, oxrtc only: MediaMTX answers a list whole), or for `GET /api/recordings` the stream's newest files with its `segmentCount` |
+| `playback.max_duration_seconds` | seconds | `86400` | 1 to 31536000 | the longest `get`: a `duration` past it is cut to it |
+
+```yaml
+playback:
+  listen: ":9996"                # MediaMTX's own clients, unchanged
+  origin: ["http://ha.lan:8123"]
+  max_responses: 8
 ```
 
 ## `vendors:` - a cloud vendor's API base URL
@@ -1010,10 +1255,13 @@ opens it.
 | `profiling.password` | string | none | any text | its password; needs `profiling.username` |
 | `profiling.max_seconds` | seconds | `60` | 1 to 60 | the longest capture: `seconds=N` above it is `400`, never a capture of that length (Go's `net/http/pprof`, so MediaMTX, holds a request for any number of seconds). A request without `seconds`, or with `0`, is 30 seconds (`go tool pprof`'s own default), cut to this limit |
 | `profiling.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a profiler with no credential, said in the log at every start. `profiling.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+| `profiling.sampler` | text | `spans` | `spans` or `native` | what `profile?seconds=N` records: `spans`, busy time per `prof_span!` site, on every platform; `native`, a signal-based CPU sampler of every thread's stack (Linux and macOS, a build with the `profiling-sampler` feature: any other start is refused with the reason). `native` (D170) puts code with no span in the profile, and on a build that cannot sample it is refused at the start with the reason and what to set instead (`--check` and a reload say the same); with the section off it asks nothing |
+| `profiling.hz` | number | `99` | 1 to 1000 | the native sampler's rate in samples per second of CPU time; `spans` ignores it |
 
 A change of the section waits for a restart. What the routes answer is in
-`docs/API.md` ("The profiler"), and how a profile is read is in
-`docs/ARCHITECTURE.md` ("Profiling").
+`docs/API.md` ("The profiler"), how a profile is read is in
+`docs/ARCHITECTURE.md` ("Profiling"), and what to build and run for each kind of
+profile, on each system, is in [PROFILING.md](PROFILING.md).
 
 ```yaml
 profiling:
@@ -1021,6 +1269,8 @@ profiling:
   listen: "127.0.0.1:9999"   # its own listener, loopback only
   token: ${PROFILER_TOKEN}
   max_seconds: 30
+  # sampler: native   # a build with --features profiling-sampler (Linux, macOS)
+  # hz: 99
 ```
 
 ## `metrics:` - the Prometheus page
@@ -1066,9 +1316,12 @@ metrics:
 MediaMTX 1.21.3's notation, read with its keys, units and refusals
 ([PATHS.md](PATHS.md) lists every key with its type and default). `pathDefaults:`
 (a map of settings, not a key of its own in the table below) is what every entry
-starts from. This reads and checks the sections; the entries meet `streams:` in
-the next step of the work (PF2), so for now a `paths:` section changes nothing a
-client sees. go2rtc 1.9.15 has no such section.
+starts from. A literal entry that gives a source is a stream beside the file's
+`streams:` (one name in both merges, both giving a source is refused; a `paths:`
+source is held from the start, a `streams:` one waits for a reader; D196, and
+"With `streams:`" in [PATHS.md](PATHS.md)); patterns and `all_others` are read
+and checked and wait for the hub to resolve names. go2rtc 1.9.15 has no such
+section.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|

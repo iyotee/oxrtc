@@ -46,3 +46,11 @@ discarded: its WebRTC listener was bound to 127.0.0.1 and no ICE completed with 
 `mediamtx__<clip>.json` holds the HLS measurements (three variants), the recorder's output and the paths API's track
 list; `go2rtc__<clip>.json` the `/api/streams` producer list, the MSE WebSocket exchange, `stream.mp4`, `stream.m3u8`
 and `frame.jpeg` outcomes; `media/hls/` the playlists and init segments as served.
+
+## Elementary streams and their RTP: `es/` and `rtp/` (WEB2, WEB3)
+
+`es/<clip>.ivf` are 31 short streams of libvpx, libvpx-vp9 and libaom (WEB2's fixtures, `bench/web_video/fixtures.py`); the parsers of `oxrtc-codec`
+are proven on them against ffprobe (`oracle/<clip>.oracle.json`). `rtp/<clip>.rtp` is what FFmpeg 8.0.1's RTP muxer makes of each (`ffmpeg -re -i <clip>.ivf
+-c copy -strict experimental -f rtp`, `python bench/web_video/rtp_from_es.py`): a 16-bit big-endian length, then one whole RTP packet, every packet
+kept in arrival order (a clip with a gap in its sequence numbers is not written). `crates/depacketize/tests/web_video_rtp.rs` depacketizes each and
+compares picture by picture with the IVF; the `depacketize` fuzz seeds and the proptest twin of `rtsp-server` are cut from the same files.

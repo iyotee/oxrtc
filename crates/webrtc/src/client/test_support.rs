@@ -59,10 +59,15 @@ impl Drop for Capture {
 
 /// Starts a stream called `name` and waits for its source to be handed a sink.
 pub(crate) async fn capture(name: &str) -> Capture {
+    capture_with(name, Limits::default()).await
+}
+
+/// [`capture`] with the hub's limits chosen.
+pub(crate) async fn capture_with(name: &str, limits: Limits) -> Capture {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut drivers = Drivers::new();
     drivers.register(Arc::new(Factory(Mutex::new(Some(tx)))));
-    let hub = Hub::new(drivers, Limits::default());
+    let hub = Hub::new(drivers, limits);
     let stream = hub.upsert(name, &["handout:x"]).unwrap();
     let hold = CancellationToken::new();
     {

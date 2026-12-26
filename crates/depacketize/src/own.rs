@@ -14,6 +14,21 @@ use oxrtc_core::{Codec, CodecParams};
 
 use crate::{Depacketized, DepacketizerSpec};
 
+mod ac3;
+mod av1;
+mod clock;
+mod fmtp;
+mod latm;
+mod mpa;
+mod mpeg12v;
+mod mpeg4v;
+mod picture;
+mod run;
+#[cfg(test)]
+mod testing;
+mod vp8;
+mod vp9;
+
 /// One RTP packet, as the shared front of `TrackDepacketizer::push` hands it on.
 #[derive(Debug, Clone, Copy)]
 pub struct RtpIn<'a> {
@@ -62,7 +77,19 @@ pub struct Entry {
 }
 
 /// Every own depacketizer. A lane that writes one adds a file and a line here.
-pub const REGISTRY: &[Entry] = &[];
+///
+/// MPG3 (RFC 3016, 2250, 4184, 4598): MPEG-4 Visual, MPEG-1/2 video, MPEG audio,
+/// AC-3 and E-AC-3, and AAC in LATM (which leaves as [`Codec::Aac`]).
+pub const REGISTRY: &[Entry] = &[
+    Entry { codecs: vp8::CODECS, build: vp8::build },
+    Entry { codecs: vp9::CODECS, build: vp9::build },
+    Entry { codecs: av1::CODECS, build: av1::build },
+    mpeg4v::ENTRY,
+    mpeg12v::ENTRY,
+    mpa::ENTRY,
+    ac3::ENTRY,
+    latm::ENTRY,
+];
 
 /// The own depacketizer for `spec` among `registry`, if one claims it.
 pub fn for_spec_in(registry: &[Entry], spec: &DepacketizerSpec) -> Option<Built> {

@@ -133,7 +133,7 @@ export class Mediamtx extends Server {
     this.http = await freePort()
     this.udp = await freePort()
     this.apiPort = await freePort()
-    const off = ['rtsp', 'rtmp', 'hls', 'srt', 'metrics', 'pprof', 'playback'].map((k) => `${k}: no`).join('\n')
+    const off = ['rtsp', 'rtmp', 'hls', 'srt', 'moq', 'metrics', 'pprof', 'playback'].map((k) => `${k}: no`).join('\n')
     writeFileSync(
       join(this.dir, 'mediamtx.yml'),
       `logLevel: info\n${off}\napi: yes\napiAddress: 127.0.0.1:${this.apiPort}\nwebrtc: yes\nwebrtcAddress: 127.0.0.1:${this.http}\n` +

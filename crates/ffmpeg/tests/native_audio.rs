@@ -102,6 +102,18 @@ async fn frames(
     want: &str,
     wanted: usize,
 ) -> (Vec<oxrtc_core::TrackInfo>, Vec<Arc<oxrtc_core::Frame>>) {
+    let (tracks, got, _held) = frames_holding(stream, want, wanted).await;
+    (tracks, got)
+}
+
+/// [`frames`], the subscription handed back: while it is held the stream has its
+/// reader, so what the test then reads of the camera (the transcode's own consumer)
+/// does not depend on the idle grace of a loaded runner.
+async fn frames_holding(
+    stream: &Arc<oxrtc_core::Stream>,
+    want: &str,
+    wanted: usize,
+) -> (Vec<oxrtc_core::TrackInfo>, Vec<Arc<oxrtc_core::Frame>>, oxrtc_core::Subscription) {
     let mut sub = stream.subscribe(&Want::from_query(want).unwrap(), ConsumerTag::new("test")).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     let (mut tracks, mut got) = (Vec::new(), Vec::new());
@@ -112,7 +124,7 @@ async fn frames(
             Event::Discontinuity => {}
         }
     }
-    (tracks, got)
+    (tracks, got, sub)
 }
 
 /// openIVR's plain sound source (`ffmpeg:rtsp://<relay>/camera_N_src#audio=opus`):
@@ -123,7 +135,7 @@ async fn g711_of_a_relay_url_is_opus_with_no_ffmpeg() {
     h.stream("mic_src", &["clip:mic"]);
     let spec = format!("ffmpeg:rtsp://{}/mic_src#audio=opus#timeout=20", h.addr);
     let mic = h.stream("mic", &[spec.as_str()]);
-    let (tracks, got) = frames(&mic, "audio=opus", 50).await;
+    let (tracks, got, _held) = frames_holding(&mic, "audio=opus", 50).await;
     assert_eq!(
         (tracks[0].kind, tracks[0].codec, tracks[0].clock_rate, tracks[0].channels),
         (MediaKind::Audio, Codec::Opus, 48_000, 2)

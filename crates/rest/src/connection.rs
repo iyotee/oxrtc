@@ -1,6 +1,7 @@
-//! One request answered on one connection: TCP (and TLS, always verified,
-//! for `https` — a vendor's cloud API is never taken on an unverified
-//! certificate, unlike a camera's `#insecure`), HTTP/1.1 over `hyper`, the
+//! One request answered on one connection: TCP (and TLS for `https`, verified
+//! unless the client was built with another [`TlsMode`]: a vendor's cloud API
+//! is never taken on an unverified certificate, unlike a camera's
+//! `#insecure`), HTTP/1.1 over `hyper`, the
 //! response collected within the body cap.
 
 use std::time::Duration;
@@ -47,6 +48,22 @@ impl Origin {
     }
 }
 
+/// How a connection to an `https` origin trusts the server's certificate.
+/// The vendor clouds always use [`TlsMode::Verified`]; the WHEP source of F29
+/// (`#insecure`, `#fingerprint=`) chooses the other two for a camera box or a
+/// media server on the LAN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TlsMode {
+    /// The system's roots (and the client's extra ones) and the host name.
+    #[default]
+    Verified,
+    /// Any certificate is taken (`#insecure`).
+    Insecure,
+    /// Only the certificate with this SHA-256 digest (`#fingerprint=`), whoever
+    /// signed it.
+    Pinned([u8; 32]),
+}
+
 /// The connection-driving task, aborted once dropped: kept alive only for as
 /// long as the response's body is still being read from it.
 struct ConnTask(JoinHandle<()>);
@@ -64,6 +81,7 @@ impl Drop for ConnTask {
 pub(crate) async fn once(
     origin: &Origin,
     tls: &Tls,
+    mode: TlsMode,
     connect_timeout: Duration,
     deadline: Duration,
     request: Request<Full<Bytes>>,
@@ -72,7 +90,12 @@ pub(crate) async fn once(
     let tcp = oxrtc_net::connect(&origin.host, origin.port, connect_timeout).await.map_err(unreachable)?;
     let _ = tcp.set_nodelay(true);
     if origin.tls {
-        let secured = tls.handshake(&origin.host, true, tcp, connect_timeout).await.map_err(unreachable)?;
+        let secured = match mode {
+            TlsMode::Verified => tls.handshake(&origin.host, true, tcp, connect_timeout).await,
+            TlsMode::Insecure => tls.handshake(&origin.host, false, tcp, connect_timeout).await,
+            TlsMode::Pinned(pin) => tls.handshake_pinned(&origin.host, pin, tcp, connect_timeout).await,
+        }
+        .map_err(unreachable)?;
         exchange(secured, request, deadline, body_cap).await
     } else {
         exchange(tcp, request, deadline, body_cap).await

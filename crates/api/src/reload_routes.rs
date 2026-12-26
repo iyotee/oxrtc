@@ -150,7 +150,7 @@ impl ReloadHandle {
 
 /// `POST /api/reload[?check]`.
 pub(crate) async fn reload(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.reload {
+    if !state.settings().permissions.reload {
         return Err(forbidden("allow_reload"));
     }
     let Some(handle) = state.reloader.clone() else {
@@ -202,7 +202,7 @@ pub(crate) async fn reload(State(state): State<ApiState>, uri: Uri) -> Reply {
 /// reload), or with `?history` the kept ones, oldest first, without starting
 /// anything (go2rtc has no equivalent; MediaMTX keeps no report at all).
 pub(crate) async fn reload_status(State(state): State<ApiState>, uri: Uri) -> Reply {
-    if !state.permissions.reload {
+    if !state.settings().permissions.reload {
         return Err(forbidden("allow_reload"));
     }
     let Some(handle) = state.reloader.clone() else {

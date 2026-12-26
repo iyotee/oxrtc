@@ -254,12 +254,12 @@ impl DialectRegistry {
         Self::default()
     }
 
-    /// What this build has: the two plain dialects as [`Pending`] stand-ins.
-    /// The step that builds a dialect replaces its line here.
+    /// What this build has: WHEP and go2rtc's WebSocket. The step that builds a
+    /// dialect adds its line here.
     pub fn standard() -> Self {
         let mut registry = Self::empty();
-        registry.register(DialectKey::plain(Signalling::Http), Arc::new(Pending::new("whep", "WH2")));
-        registry.register(DialectKey::plain(Signalling::Ws), Arc::new(Pending::new("go2rtc-ws", "WS2")));
+        registry.register(DialectKey::plain(Signalling::Http), Arc::new(super::whep::Whep));
+        registry.register(DialectKey::plain(Signalling::Ws), Arc::new(super::go2rtc_ws::Go2rtcWs));
         registry
     }
 

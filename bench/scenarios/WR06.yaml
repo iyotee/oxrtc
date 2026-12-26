@@ -1,0 +1,17 @@
+id: WR06
+title: Pulled camera over go2rtc's WebSocket dialect
+measures: [first_frame, latency, cpu, rss]
+status: ready
+notes: >
+  The cameras are pulled with go2rtc's own WebSocket dialect (`webrtc:ws://<host>:<port>/api/ws?src=<camera>`: the
+  offer and the answer, then the candidates, as JSON messages of one WebSocket) from a go2rtc camera server. go2rtc and
+  oxrtc pull it; MediaMTX has no such dialect (its WebRTC source is WHEP only: `ws://` and `webrtc:` are refused as an
+  invalid source, measured 2026-12-14) and its run is not made, with that cause in the session's list of skips.
+duration_s: 90
+camera_source: ws
+upstream: go2rtc
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1}

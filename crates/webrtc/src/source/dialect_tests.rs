@@ -55,9 +55,10 @@ fn the_keys_read_as_go2rtc_writes_them() {
 #[tokio::test]
 async fn a_pending_dialect_refuses_to_connect_naming_its_step() {
     let (sink, _hub, _held) = crate::source::testing::sink().await;
-    let registry = DialectRegistry::standard();
+    let mut registry = DialectRegistry::standard();
+    registry.register(DialectKey::plain(Signalling::Ws), Arc::new(Pending::new("go2rtc-ws", "WS2")));
     let parsed = crate::source::spec::parse(
-        &oxrtc_core::SourceSpec::parse("webrtc:http://user:secret@cam.local/api/webrtc?src=a").unwrap(),
+        &oxrtc_core::SourceSpec::parse("webrtc:ws://user:secret@cam.local/api/ws?src=a").unwrap(),
         &registry,
     )
     .unwrap();
@@ -73,7 +74,7 @@ async fn a_pending_dialect_refuses_to_connect_naming_its_step() {
         panic!("a placeholder connected")
     };
     let PeerError::Unsupported(message) = error else { panic!("{error:?}") };
-    assert!(message.contains("WH2") && message.contains("whep"), "{message}");
+    assert!(message.contains("WS2") && message.contains("go2rtc-ws"), "{message}");
 }
 
 #[tokio::test]

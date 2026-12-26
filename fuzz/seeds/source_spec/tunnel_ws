@@ -1,0 +1,1 @@
+rtsp+ws://admin:secret@camera.example:8554/cam#timeout=20

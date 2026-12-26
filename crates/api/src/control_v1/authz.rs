@@ -31,6 +31,10 @@ pub(crate) enum Action {
     /// `api.allow_kick`, no more power than `DELETE /api/streams`, which is
     /// on by default too.
     Kick,
+    /// Setting, replacing or removing a stream through the configuration
+    /// routes (`/api/v1/config/streams`, F21G3): `api.allow_stream_changes`,
+    /// the key `PUT /api/streams` answers to.
+    StreamChange,
     /// Reading the configuration (`api.allow_config_read` or `_write`, either
     /// one: `GET /api/config` already answers on `_write` alone, since an
     /// editor needs to read before it writes).
@@ -50,11 +54,13 @@ pub(crate) enum Action {
 /// it (as [`crate::streams::forbidden`] does for the go2rtc-compatible
 /// routes).
 pub(crate) fn allow(state: &ApiState, action: Action) -> Result<(), super::V1Error> {
+    let permissions = state.settings().permissions;
     let (allowed, key) = match action {
         Action::Read | Action::Metrics | Action::Profile => (true, ""),
-        Action::Kick => (state.permissions.allow_kick, "allow_kick"),
-        Action::ConfigRead => (state.permissions.reads_config(), "allow_config_read"),
-        Action::ConfigWrite => (state.permissions.config_write, "allow_config_write"),
+        Action::Kick => (permissions.allow_kick, "allow_kick"),
+        Action::StreamChange => (permissions.stream_changes, "allow_stream_changes"),
+        Action::ConfigRead => (permissions.reads_config(), "allow_config_read"),
+        Action::ConfigWrite => (permissions.config_write, "allow_config_write"),
     };
     if allowed {
         Ok(())

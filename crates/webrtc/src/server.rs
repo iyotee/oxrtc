@@ -38,7 +38,7 @@ use crate::{WebRtcConfig, WhepError};
 
 /// How long an offer answered right after startup waits for the ICE
 /// servers' first answers (a TURN allocation takes two round trips).
-const ICE_SETTLE: Duration = Duration::from_secs(2);
+pub(crate) const ICE_SETTLE: Duration = Duration::from_secs(2);
 
 /// How long the answer waits for the speaker's formats before it refuses a
 /// page's microphone (the viewer's own subscription runs meanwhile).
@@ -59,9 +59,13 @@ pub(crate) struct Shared {
     pub(crate) config: WebRtcConfig,
     pub(crate) registry: Mutex<Registry>,
     pub(crate) per_ip: PerIpLimit,
+    /// The microphones of one address's pages (`talk.max_per_ip`).
+    pub(crate) mic_per_ip: PerIpLimit,
     next_id: AtomicU64,
-    crypto: Arc<CryptoProvider>,
-    cert: DtlsCert,
+    pub(crate) crypto: Arc<CryptoProvider>,
+    pub(crate) cert: DtlsCert,
+    /// Publishers (WHIP), counted apart from the viewers' sessions.
+    pub(crate) publishers: crate::ingest::Publishers,
     pub(crate) cancel: CancellationToken,
     pub(crate) ice: IceServers,
     pub(crate) tcp: Option<Arc<TcpEgress>>,
@@ -72,8 +76,13 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// The next session id.
+    pub(crate) fn next_session_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// The candidates an answer offers now.
-    fn local_candidates(&self) -> LocalCandidates {
+    pub(crate) fn local_candidates(&self) -> LocalCandidates {
         let mapped = self.ice.reflexive();
         let mut written = self.extras.addresses.clone();
         written.extend(self.resolved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned());
@@ -108,7 +117,7 @@ impl Shared {
 
 /// The WebRTC egress: one UDP socket, any number of sessions up to the limit.
 pub struct WebRtcServer {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 impl Drop for WebRtcServer {
@@ -152,6 +161,9 @@ impl WebRtcServer {
             false => None,
         };
         let per_ip = PerIpLimit::new(config.max_sessions_per_ip);
+        let mic_per_ip = PerIpLimit::new(config.microphone_max_per_ip);
+        let publishers =
+            crate::ingest::Publishers::new(config.publish.max_publishers, config.publish.max_publishers_per_ip);
         // A child: dropping the server stops it without cancelling the caller.
         let stop = cancel.child_token();
         let ice = IceServers::new(&config.ice_servers, &stop);
@@ -165,9 +177,11 @@ impl WebRtcServer {
             config,
             registry: Mutex::new(Registry::default()),
             per_ip,
+            mic_per_ip,
             next_id: AtomicU64::new(1),
             crypto,
             cert,
+            publishers,
             cancel: stop,
             ice,
             tcp: tcp.as_ref().map(|(egress, _)| egress.clone()),
@@ -286,6 +300,21 @@ impl WebRtcServer {
         remote: Option<SocketAddr>,
         user_agent: Option<&str>,
     ) -> Result<Answered, WhepError> {
+        self.answer_resource_with(stream, offer_sdp, remote, user_agent, None).await
+    }
+
+    /// [`Self::answer_resource`] with a reason the page's microphone is not
+    /// taken that the caller knows and the file's `webrtc.allow_microphone`
+    /// does not (`api.allow_talk`, read at every request): the line is
+    /// refused with it, and everything else is answered as without the line.
+    pub async fn answer_resource_with(
+        &self,
+        stream: Arc<Stream>,
+        offer_sdp: &str,
+        remote: Option<SocketAddr>,
+        user_agent: Option<&str>,
+        mic_off: Option<&str>,
+    ) -> Result<Answered, WhepError> {
         let shared = &self.shared;
         if shared.cancel.is_cancelled() {
             return Err(WhepError::Internal("server stopped".into()));
@@ -325,7 +354,7 @@ impl WebRtcServer {
         };
         let decided = async {
             let (line, shared_line) = microphone.as_ref()?;
-            let off = shared.config.microphone_off.as_deref();
+            let off = mic_off.or(shared.config.microphone_off.as_deref());
             let decision = tokio::time::timeout(
                 MIC_DECIDE,
                 crate::mic::decide(&stream, line, *shared_line, off, shared.cancel.child_token()),
@@ -398,7 +427,12 @@ impl WebRtcServer {
         );
         let (mic, outcome) = match accepted {
             Some(a) => {
-                let (sink, state) = crate::mic::start(stream.clone(), mic_tag, session.cancel.clone());
+                let (sink, state) = crate::mic::start(
+                    stream.clone(),
+                    mic_tag,
+                    session.cancel.clone(),
+                    remote.map(|r| (shared.mic_per_ip.clone(), r.ip())),
+                );
                 let outcome = MicOutcome::Accepted { codec: a.codec.codec, state };
                 (Some(MicRx::new(a.mid, sink)), Some(outcome))
             }

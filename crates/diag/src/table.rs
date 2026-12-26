@@ -56,9 +56,22 @@ pub struct Row<'a> {
 pub struct SpanTable {
     paths: HashMap<Vec<&'static str>, Entry>,
     overflow: Entry,
+    /// The most distinct paths this table keeps: [`MAX_PATHS`] unless made
+    /// by [`Self::with_limit`].
+    limit: Option<usize>,
 }
 
 impl SpanTable {
+    /// An empty table that keeps at most `limit` distinct paths (a native
+    /// sampler's stacks are many more than the span sites of the source).
+    pub fn with_limit(limit: usize) -> Self {
+        Self { limit: Some(limit), ..Self::default() }
+    }
+
+    fn max_paths(&self) -> usize {
+        self.limit.unwrap_or(MAX_PATHS)
+    }
+
     /// Adds one closed span of `busy_nanos` under `path` (root first, leaf
     /// last).
     pub fn record(&mut self, path: &[&'static str], busy_nanos: u64) {
@@ -66,12 +79,38 @@ impl SpanTable {
             entry.add_busy(busy_nanos);
             return;
         }
-        if self.paths.len() < MAX_PATHS {
+        if self.paths.len() < self.max_paths() {
             let mut entry = Entry::default();
             entry.add_busy(busy_nanos);
             self.paths.insert(path.to_vec(), entry);
         } else {
             self.overflow.add_busy(busy_nanos);
+        }
+    }
+
+    /// Adds `samples` samples of `busy_nanos` in all, taken with `stack`
+    /// (root first, leaf last) as the whole stack, to the stack and to every
+    /// one of its prefixes: an entry is inclusive of its children (see
+    /// [`Self::rows`]), and a sampler only knows the leaf. A stack whose
+    /// deeper prefixes no longer fit a full table is cut at the deepest one
+    /// that fits (its time shows as that path's own); one that fits not even
+    /// its first frame counts under the overflow bucket.
+    pub fn record_stack(&mut self, stack: &[&'static str], busy_nanos: u64, samples: u64) {
+        let add = Entry { busy_nanos, count: samples };
+        let mut kept = false;
+        for depth in 1..=stack.len() {
+            let Some(prefix) = stack.get(..depth) else { break };
+            if let Some(entry) = self.paths.get_mut(prefix) {
+                entry.add(add);
+            } else if self.paths.len() < self.max_paths() {
+                self.paths.insert(prefix.to_vec(), add);
+            } else {
+                break;
+            }
+            kept = true;
+        }
+        if !kept {
+            self.overflow.add(add);
         }
     }
 
@@ -82,7 +121,7 @@ impl SpanTable {
         for (path, entry) in other.paths {
             if let Some(existing) = self.paths.get_mut(&path) {
                 existing.add(entry);
-            } else if self.paths.len() < MAX_PATHS {
+            } else if self.paths.len() < self.max_paths() {
                 self.paths.insert(path, entry);
             } else {
                 self.overflow.add(entry);
@@ -202,6 +241,27 @@ mod tests {
         assert_eq!(table.overflow().count, 0);
         table.record(&["one-more-distinct-path"], 7);
         assert_eq!(table.len(), MAX_PATHS, "the cap is never exceeded");
+        assert_eq!(table.overflow(), Entry { busy_nanos: 7, count: 1 });
+    }
+
+    #[test]
+    fn a_stack_is_recorded_on_every_prefix_so_that_rows_give_each_its_own_time() {
+        let mut table = SpanTable::with_limit(8);
+        table.record_stack(&["t", "a", "b"], 30, 3);
+        table.record_stack(&["t", "a"], 10, 1);
+        let got: Vec<(String, u64, u64)> =
+            table.rows().iter().map(|r| (r.path.join(";"), r.self_nanos, r.total_nanos)).collect();
+        assert_eq!(got, vec![("t".to_string(), 0, 40), ("t;a".to_string(), 10, 40), ("t;a;b".to_string(), 30, 30)]);
+    }
+
+    #[test]
+    fn a_stack_that_no_longer_fits_is_cut_at_its_deepest_prefix_or_overflows() {
+        let mut table = SpanTable::with_limit(2);
+        table.record_stack(&["t", "a", "b"], 5, 1);
+        assert_eq!(table.len(), 2, "the limit holds");
+        let rows = table.rows();
+        assert_eq!(rows.iter().find(|r| r.path == ["t", "a"]).map(|r| r.self_nanos), Some(5));
+        table.record_stack(&["other"], 7, 1);
         assert_eq!(table.overflow(), Entry { busy_nanos: 7, count: 1 });
     }
 

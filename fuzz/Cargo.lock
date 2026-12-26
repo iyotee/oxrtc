@@ -1637,10 +1637,11 @@ dependencies = [
  "getrandom 0.3.4",
  "oxrtc-core",
  "oxrtc-diag",
- "oxrtc-metrics",
+ "oxrtc-hooks",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-record",
  "serde",
  "serde_json",
  "serde_norway",
@@ -1668,10 +1669,13 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "bcrypt",
+ "futures-util",
  "getrandom 0.3.4",
  "md-5",
+ "oxrtc-core",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
@@ -1708,6 +1712,7 @@ name = "oxrtc-depacketize"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "retina",
 ]
@@ -1769,6 +1774,7 @@ dependencies = [
  "oxrtc-hass",
  "oxrtc-hls-media",
  "oxrtc-hls-playlist",
+ "oxrtc-hooks",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-metrics",
@@ -1777,7 +1783,9 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-onvif",
  "oxrtc-onvif-client",
+ "oxrtc-onvif-server",
  "oxrtc-rawfmt",
+ "oxrtc-rawnet",
  "oxrtc-recstore",
  "oxrtc-rest",
  "oxrtc-rtmp",
@@ -1819,6 +1827,18 @@ version = "0.3.0"
 dependencies = [
  "oxrtc-core",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-hooks"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "getrandom 0.3.4",
+ "oxrtc-core",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -1874,6 +1894,7 @@ name = "oxrtc-mpegts"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-codec",
  "oxrtc-core",
  "thiserror 2.0.21",
 ]
@@ -1917,6 +1938,7 @@ dependencies = [
  "hyper-util",
  "oxrtc-core",
  "oxrtc-net",
+ "oxrtc-onvif",
  "percent-encoding",
  "tokio",
  "tracing",
@@ -1924,10 +1946,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-server"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-onvif",
+ "sha2 0.10.9",
+ "subtle",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
+ "bytes",
  "oxrtc-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-rawnet"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "oxrtc-core",
+ "oxrtc-depacketize",
+ "oxrtc-net",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "oxrtc-record"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "oxrtc-core",
+ "oxrtc-mp4",
+ "oxrtc-recstore",
+ "regex",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1967,6 +2033,8 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
+ "oxrtc-core",
+ "oxrtc-flv",
  "thiserror 2.0.21",
 ]
 
@@ -1976,9 +2044,12 @@ version = "0.3.0"
 dependencies = [
  "bytes",
  "futures-util",
+ "getrandom 0.3.4",
+ "http-auth",
  "oxrtc-core",
  "oxrtc-depacketize",
  "oxrtc-net",
+ "oxrtc-rtsp-tunnel",
  "percent-encoding",
  "retina",
  "tokio",
@@ -2014,8 +2085,10 @@ name = "oxrtc-rtsp-tunnel"
 version = "0.3.0"
 dependencies = [
  "base64",
+ "getrandom 0.3.4",
  "sha1 0.10.7",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2049,19 +2122,24 @@ dependencies = [
 name = "oxrtc-webrtc"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "bytes",
  "crc",
  "getrandom 0.3.4",
  "if-addrs",
  "md-5",
  "oxrtc-core",
+ "oxrtc-mp4",
  "oxrtc-net",
+ "oxrtc-rest",
+ "percent-encoding",
  "serde_json",
  "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

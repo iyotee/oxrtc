@@ -93,6 +93,17 @@ impl DateTime {
     }
 }
 
+impl DateTime {
+    /// The UTC date and time of `unix` seconds: what a device writes in
+    /// `GetSystemDateAndTimeResponse` (OVC1).
+    pub fn from_unix(unix: i64) -> DateTime {
+        let secs = unix.rem_euclid(86_400);
+        let (year, month, day) = civil_from_days(unix.div_euclid(86_400));
+        let part = |n: i64| u32::try_from(n).unwrap_or(0);
+        DateTime { year, month, day, hour: part(secs / 3600), minute: part(secs % 3600 / 60), second: part(secs % 60) }
+    }
+}
+
 /// The days from 1970-01-01 to the given civil date (negative before it).
 pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };

@@ -48,7 +48,7 @@ pub fn module(target: &str) -> &str {
         "oxrtc_record" | "oxrtc_recstore" => "record",
         "oxrtc_rest" => "rest",
         "oxrtc_rtmp" => "rtmp",
-        "oxrtc_wsd" | "oxrtc_onvif_client" => "onvif",
+        "oxrtc_wsd" | "oxrtc_onvif_client" | "oxrtc_onvif_server" => "onvif",
         "oxrtc_tplink" => "tplink",
         "oxrtc" => "app",
         other => other,
@@ -105,6 +105,7 @@ mod tests {
         assert_eq!(module("oxrtc_rawfmt"), "rawfmt");
         assert_eq!(module("oxrtc_record::writer"), "record");
         assert_eq!(module("oxrtc_http_client"), "http");
+        assert_eq!(module("oxrtc_onvif_server::auth"), "onvif");
         assert_eq!(module("oxrtc"), "app");
         assert_eq!(module("oxrtc::app"), "app");
         assert_eq!(module(RETINA_LOG_TARGET), "rtsp");

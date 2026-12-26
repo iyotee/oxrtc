@@ -1,0 +1,3 @@
+<turn:o.example>; rel="ice-server"; username="u"; credential="t"; credential-type="oauth"
+<stun:>; rel=ice-server
+<>; rel="ice-server"

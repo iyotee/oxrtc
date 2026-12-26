@@ -6,6 +6,7 @@
 //! oxrtc-exec [--check] --parent PID [--max-address-space BYTES]
 //!            [--max-file-size BYTES] [--max-open-files N] [--nice N]
 //!            [--read PATH]... [--write PATH]... [--connect PATH]...
+//!            [--device PATH]...
 //!            [-- PROGRAM [ARG]...]
 //! ```
 
@@ -54,6 +55,11 @@ pub struct Plan {
     pub write: Vec<PathBuf>,
     /// Paths it may also connect to as UNIX sockets (a name service).
     pub connect: Vec<PathBuf>,
+    /// Device nodes (or directories of them: `/dev/snd`) it may also read,
+    /// write and `ioctl`: a camera, a microphone, a render node (F16 FFIN3).
+    /// Landlock grants the `ioctl` only from ABI 5 on; an older kernel leaves
+    /// the device as the plan-level check found it.
+    pub devices: Vec<PathBuf>,
     /// The program, run with the plan's own environment; `None` only with
     /// `check`.
     pub program: Option<PathBuf>,
@@ -99,6 +105,7 @@ const NICE: &str = "--nice";
 const READ: &str = "--read";
 const WRITE: &str = "--write";
 const CONNECT: &str = "--connect";
+const DEVICE: &str = "--device";
 const END: &str = "--";
 
 impl Plan {
@@ -126,7 +133,9 @@ impl Plan {
         if self.limits.nice != 0 {
             option(NICE, self.limits.nice.to_string().into());
         }
-        for (name, paths) in [(READ, &self.read), (WRITE, &self.write), (CONNECT, &self.connect)] {
+        for (name, paths) in
+            [(READ, &self.read), (WRITE, &self.write), (CONNECT, &self.connect), (DEVICE, &self.devices)]
+        {
             for path in paths {
                 option(name, path.clone().into_os_string());
             }
@@ -164,6 +173,7 @@ impl Plan {
                 READ => (READ, args.next()),
                 WRITE => (WRITE, args.next()),
                 CONNECT => (CONNECT, args.next()),
+                DEVICE => (DEVICE, args.next()),
                 other => return Err(PlanError::Unknown(other.to_owned())),
             };
             let value = value.ok_or(PlanError::Missing(name))?;
@@ -178,6 +188,7 @@ impl Plan {
                 NICE => plan.limits.nice = number(&value, NICE)?,
                 READ => plan.read.push(value.into()),
                 WRITE => plan.write.push(value.into()),
+                DEVICE => plan.devices.push(value.into()),
                 _ => plan.connect.push(value.into()),
             }
         }

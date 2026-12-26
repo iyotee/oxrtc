@@ -49,6 +49,9 @@ pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
 /// (`F22RL1`: a candidate that a start would refuse changes nothing) run the
 /// same function.
 pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
+    // `streams:` and `paths:` meet: a name given sources twice, a source
+    // template that cannot build, a group a pattern lacks (N-PATHS-REGEX PF2).
+    crate::paths::plan(config)?;
     crate::app::client_transport(config)?;
     // An empty `api.listen` is no plain port when HTTPS or a Unix socket serves the API (D62).
     let served_otherwise = config.api.tls.listen.is_some() || config.api.unix_listen.is_some();
@@ -74,6 +77,7 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     if config.rtsp.tls.server("rtsp", &[]).map_err(|e| e.to_string())?.is_some() {
         listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
     }
+    crate::recordings::addresses(config)?;
     Ok(())
 }
 
@@ -99,6 +103,8 @@ mod tests {
     fn the_errors_of_a_start_are_the_errors_of_a_check() {
         for (name, text, wants) in [
             ("noauth", "log: {level: info}\n", "needs api.username"),
+            ("openplayback", "api: {allow_unauthenticated: true}\nplayback: {listen: ':0'}\n", "playback.listen needs"),
+            ("badplayback", "api: {token: t}\nplayback: {listen: 'nope'}\n", "playback.listen"),
             ("badlisten", "api: {token: t, listen: 'nope'}\n", "api.listen"),
             ("badrtsp", "api: {token: t}\nrtsp: {listen: ''}\n", "rtsp.listen"),
             ("badyaml", "api: [unclosed\n", "YAML"),

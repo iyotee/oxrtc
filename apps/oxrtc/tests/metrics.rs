@@ -59,7 +59,13 @@ async fn the_page_on_its_own_listener_tells_the_truth_about_a_server_with_reader
         tools.ffmpeg.display(),
         camera.url("h264"),
     );
-    let app = App::start(&parse(&text).unwrap().0, None).await.unwrap();
+    // The log's ring: its per-level counts are `oxrtc_log_messages_total`.
+    let ring = std::sync::Arc::new(oxrtc_api::LogRing::default());
+    let launch = oxrtc::app::Launch { logs: Some(ring.clone()), ..Default::default() };
+    let app = App::start_with(&parse(&text).unwrap().0, None, launch).await.unwrap();
+    for _ in 0..3 {
+        ring.push_event(&oxrtc_api::LogEvent { level: "warn", time_ms: 1, module: "test", message: "x", fields: &[] });
+    }
     let addresses = app.addresses();
     let (api, rtsp) = (addresses.api, addresses.rtsp);
     let metrics = addresses.metrics.expect("a listener of its own");
@@ -96,6 +102,8 @@ async fn the_page_on_its_own_listener_tells_the_truth_about_a_server_with_reader
     assert!(sample(&page, "oxrtc_source_frames_total{stream=\"cam\"").is_some_and(|n| n > 0.0));
     assert!(sample(&page, "oxrtc_limit{limit=\"max_streams\"").is_some());
     assert!(page.contains("oxrtc_build_info{version=\""), "{page}");
+    assert!(sample(&page, "oxrtc_log_messages_total{level=\"warn\"").is_some_and(|n| n >= 3.0), "{page}");
+    assert_eq!(sample(&page, "oxrtc_log_messages_total{level=\"trace\""), Some(0.0), "{page}");
     // MediaMTX's: the path, its readers by type, the RTSP sessions of this
     // path, and the bytes in and out.
     assert_eq!(sample(&page, "paths{name=\"cam\",state=\"ready\""), Some(1.0));

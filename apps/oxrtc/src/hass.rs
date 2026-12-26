@@ -11,8 +11,9 @@ use std::time::Duration;
 use oxrtc_api::config::HassSection;
 use oxrtc_core::Secret;
 use oxrtc_hass::driver::HassFactory;
+use oxrtc_hass::index::HassIndex;
 use oxrtc_hass::pool::Pool;
-use oxrtc_hass::settings::{DEFAULT_SUPERVISOR_URL, Instance, Settings, Supervisor};
+use oxrtc_hass::settings::{DEFAULT_REFRESH, DEFAULT_SUPERVISOR_URL, Instance, Settings, Supervisor};
 use oxrtc_hass::token::TokenSource;
 
 /// The most a token or a root file may hold.
@@ -116,13 +117,27 @@ pub fn settings_with(section: &HassSection, env: &dyn Fn(&str) -> Option<String>
     })
 }
 
-/// The factory of the `hass` scheme, over a pool of its own.
+/// The factory of the `hass` scheme, over a pool of its own. With `hass.config`
+/// (or `hass.entities`) the names of Home Assistant's files are served first
+/// from an index that follows the files every `hass.refresh_s` and at each
+/// dial (HASIMP2).
 pub fn factory(section: &HassSection) -> Result<Arc<HassFactory>, String> {
     let settings = settings(section)?;
     if !settings.verify {
         tracing::warn!("hass.verify is false: the certificate of an https Home Assistant is not checked");
     }
-    Ok(Arc::new(HassFactory::new(Pool::new(settings))))
+    let factory = HassFactory::new(Pool::new(settings));
+    if section.config.is_none() && section.entities.is_empty() {
+        return Ok(Arc::new(factory));
+    }
+    let dir = section.config.as_deref().map(Path::new);
+    let index = HassIndex::open(dir, &section.entities)?;
+    let every =
+        section.refresh_s.map_or(DEFAULT_REFRESH, |secs| Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX)));
+    // One task per index; it ends with the index. Outside a runtime (a test of the
+    // wiring) there is none, and each dial reads the files itself.
+    drop(index.follow(every));
+    Ok(Arc::new(factory.with_files(index)))
 }
 
 #[cfg(test)]

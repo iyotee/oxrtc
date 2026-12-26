@@ -33,6 +33,8 @@ DEFAULT_BINARIES = {
     "ffmpeg_whip": ("OXRTC_FFMPEG_WHIP", "ffmpeg-whip-is-not-installed"),
     "ffprobe": ("OXRTC_FFPROBE", "C:/ProgramData/chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffprobe.exe"),
     "go2rtc": ("OXRTC_GO2RTC", str(REPO.parent / "bench-bin" / "go2rtc-1.9.15" / ("go2rtc.exe" if os.name == "nt" else "go2rtc"))),
+    # The stand-in Home Assistant (cargo build --release --examples -p oxrtc-hass --features fake): hass_run.py's Home Assistant.
+    "fake_ha": ("OXRTC_FAKE_HA", str(REPO / "target" / "release" / "examples" / ("fake_ha.exe" if os.name == "nt" else "fake_ha"))),
     "oxrtc": ("OXRTC_BIN", str(REPO / "target" / "release" / ("oxrtc.exe" if os.name == "nt" else "oxrtc"))),
     "mediamtx": ("OXRTC_MEDIAMTX", "mediamtx.exe" if os.name == "nt" else "mediamtx"),
     "rust2rtc_gpl": ("OXRTC_RUST2RTC_GPL", "rust2rtc.exe" if os.name == "nt" else "rust2rtc"),
@@ -266,6 +268,8 @@ class Child:
     popen: subprocess.Popen | None = field(default=None, repr=False)
     #: True when the OS kills the child's whole tree if this process dies (Windows job).
     contained: bool = False
+    #: Keep a pipe on its standard input (a program that serves until its input closes: the stand-in Home Assistant).
+    stdin_pipe: bool = False
 
     def start(self) -> "Child":
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +278,7 @@ class Child:
         try:
             self.popen = subprocess.Popen(  # noqa: S603 - argument vector, no shell
                 self.argv,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if self.stdin_pipe else subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 cwd=self.cwd,
@@ -315,6 +319,11 @@ class Child:
         if self.popen is None or getattr(self, "_stopped", True):
             return
         self._stopped = True
+        if self.stdin_pipe and self.popen.stdin is not None:
+            try:
+                self.popen.stdin.close()  # what a program that serves until its input closes waits for
+            except OSError:
+                pass
         procs: list[psutil.Process] = []
         if self._job is not None:
             self._job.close()

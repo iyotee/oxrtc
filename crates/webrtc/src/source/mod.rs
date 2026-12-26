@@ -18,10 +18,20 @@ mod defaults;
 mod detail;
 pub mod dialect;
 pub mod driver;
+pub mod go2rtc_ws;
+#[cfg(test)]
+mod go2rtc_ws_fake;
+mod go2rtc_ws_session;
 pub mod ice;
+pub mod link;
+pub mod signal;
 pub mod spec;
 #[cfg(test)]
 pub(crate) mod testing;
+pub mod whep;
+#[cfg(test)]
+mod whep_fake;
+pub mod whep_wire;
 
 use std::sync::Arc;
 
@@ -32,7 +42,9 @@ pub use dialect::{
     CLOSE_BOUND, Dialect, DialectKey, DialectRegistry, DialectRequest, DialectSession, Pending, Signalled, Signalling,
 };
 pub use driver::PullDriver;
+pub use go2rtc_ws::Go2rtcWs;
 pub use spec::{Admission, COMMON_FRAGMENTS, PullOptions, Trickle};
+pub use whep::Whep;
 
 /// The schemes of a pulled source.
 pub const SCHEMES: [&str; 3] = ["webrtc", "whep", "wheps"];

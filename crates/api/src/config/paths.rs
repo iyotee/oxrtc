@@ -52,6 +52,24 @@ impl PathPartial {
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
+
+    /// Gives `key` the value `value` (a key given already keeps its place).
+    /// `key` is the table's own spelling: a name that is not in the table is
+    /// not written (the path API reads its keys through the table first).
+    pub fn set(&mut self, key: &str, value: PathValue) {
+        let Some(spec) = paths_keys::spec(key) else { return };
+        match self.values.iter_mut().find(|(k, _)| *k == spec.name) {
+            Some(slot) => slot.1 = value,
+            None => self.values.push((spec.name, value)),
+        }
+    }
+
+    /// Gives every key `other` gives its value there (a patch).
+    pub fn merge(&mut self, other: &Self) {
+        for (key, value) in other.iter() {
+            self.set(key, value.clone());
+        }
+    }
 }
 
 /// `paths:` and `pathDefaults:` together.

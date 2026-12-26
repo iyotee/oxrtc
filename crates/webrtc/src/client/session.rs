@@ -26,6 +26,12 @@ pub(crate) struct Shared {
     pub(crate) bytes: AtomicU64,
     pub(crate) lost: AtomicU64,
     pub(crate) pli_sent: AtomicU64,
+    pub(crate) fir_sent: AtomicU64,
+    pub(crate) nack_sent: AtomicU64,
+    pub(crate) jitter_ms: AtomicU64,
+    pub(crate) rtt_ms: AtomicU64,
+    pub(crate) bitrate_bps: AtomicU64,
+    pub(crate) candidates_refused: AtomicU64,
     pub(crate) peer: Mutex<Option<String>>,
 }
 
@@ -140,7 +146,12 @@ impl PeerSession for ClientSession {
             bytes: shared.bytes.load(Ordering::Relaxed),
             lost: shared.lost.load(Ordering::Relaxed),
             pli_sent: shared.pli_sent.load(Ordering::Relaxed),
-            ..PeerStats::default()
+            fir_sent: shared.fir_sent.load(Ordering::Relaxed),
+            nack_sent: shared.nack_sent.load(Ordering::Relaxed),
+            jitter_ms: shared.jitter_ms.load(Ordering::Relaxed),
+            rtt_ms: shared.rtt_ms.load(Ordering::Relaxed),
+            bitrate_bps: shared.bitrate_bps.load(Ordering::Relaxed),
+            candidates_refused: shared.candidates_refused.load(Ordering::Relaxed),
         }
     }
 }

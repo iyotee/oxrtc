@@ -1,6 +1,8 @@
 // Test code: a failed expectation is a panic by design.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
+use url::Url;
+
 use super::*;
 
 fn target(text: &str) -> OnvifTarget {
@@ -8,11 +10,11 @@ fn target(text: &str) -> OnvifTarget {
 }
 
 fn finished(source: &str, answered: &str) -> Finished {
-    finish(&target(source), answered).unwrap()
+    finish(&target(source), &Resolved::new(answered)).unwrap()
 }
 
 fn refusal(source: &str, answered: &str) -> String {
-    finish(&target(source), answered).unwrap_err().to_string()
+    finish(&target(source), &Resolved::new(answered)).unwrap_err().to_string()
 }
 
 #[test]
@@ -112,4 +114,48 @@ fn a_snapshot_address_over_http_is_followed_like_a_stream() {
 fn the_redacted_form_of_the_result_hides_the_credential() {
     let done = finished("onvif://admin:hunter2zz@h", "rtsp://h/live");
     assert!(!done.spec.redacted().contains("hunter2zz"), "{}", done.spec.redacted());
+}
+
+#[test]
+fn host_keep_trusts_the_cameras_host_for_a_separate_encoder_box() {
+    let done = finished("onvif://u:p@10.0.0.9#host=keep", "rtsp://10.0.0.77:8554/main");
+    assert_eq!(done.spec.expose(), "rtsp://u:p@10.0.0.77:8554/main");
+    assert!(!done.host_replaced);
+    // The scheme rule and the credential rule hold all the same.
+    assert!(refusal("onvif://u:p@10.0.0.9#host=keep", "file:///etc/passwd").contains("not rtsp"));
+    let theirs = finished("onvif://u:p@10.0.0.9#host=keep", "rtsp://other:theirs@10.0.0.77/main");
+    assert_eq!(theirs.spec.expose(), "rtsp://u:p@10.0.0.77/main");
+}
+
+#[test]
+fn a_named_host_is_the_one_played_whatever_the_camera_answered() {
+    for answered in ["rtsp://10.0.0.9:554/main", "rtsp://169.254.169.254:554/main", "rtsp://encoder.lan:554/main"] {
+        let done = finished("onvif://u:p@10.0.0.9#host=Encoder.LAN", answered);
+        assert_eq!(done.spec.expose(), "rtsp://u:p@encoder.lan:554/main", "{answered}");
+    }
+    assert!(!finished("onvif://u:p@10.0.0.9#host=encoder.lan", "rtsp://encoder.lan/x").host_replaced);
+    assert!(finished("onvif://u:p@10.0.0.9#host=encoder.lan", "rtsp://10.0.0.9/x").host_replaced);
+}
+
+#[test]
+fn the_host_options_are_not_passed_on_to_the_stream() {
+    let done = finished("onvif://u:p@h#host=keep#profile=sub#timeout=9", "rtsp://h/x");
+    assert_eq!(done.spec.expose(), "rtsp://u:p@h/x#timeout=9");
+}
+
+#[test]
+fn the_ssrf_targets_of_a_hostile_camera_are_never_followed_by_default() {
+    for hostile in [
+        "rtsp://127.0.0.1:22/",
+        "http://169.254.169.254/latest/meta-data/",
+        "rtsp://[::1]:8554/x",
+        "http://localhost:1984/api/streams",
+        "rtsp://0.0.0.0/x",
+        "rtsp://10.0.0.9.evil.example/x",
+        "rtsp://u:p@evil.example:554@10.0.0.9/x",
+    ] {
+        let done = finish(&target("onvif://u:p@10.0.0.9:80"), &Resolved::new(hostile)).unwrap();
+        let followed = Url::parse(done.spec.base()).unwrap();
+        assert_eq!(followed.host_str(), Some("10.0.0.9"), "{hostile}: {}", done.spec.redacted());
+    }
 }

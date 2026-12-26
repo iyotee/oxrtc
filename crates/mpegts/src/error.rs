@@ -21,6 +21,9 @@ pub enum TsError {
     /// A frame over [`crate::MAX_FRAME_BYTES`], or over what its header can say.
     #[error("a frame of {0} bytes is too large")]
     TooLarge(usize),
+    /// A streaming writer option out of its range.
+    #[error("option: {0}")]
+    Options(&'static str),
     /// A time that cannot be written.
     #[error("time: {0}")]
     Time(&'static str),

@@ -178,3 +178,45 @@ class RunFigures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Arrivals(unittest.TestCase):
+    """AA02: a viewer that comes and goes, and what a camera that never starts shows it; AA03: what away streams cost."""
+
+    ATTEMPTS = [
+        {"postAt": 1000.0, "status": 201, "firstFrameMs": 1400.0},
+        {"postAt": 9000.0, "status": 404, "firstFrameMs": None, "error": "gone"},
+        {"postAt": 17000.0, "status": 201, "firstFrameMs": 8200.0, "reconnect": True},
+    ]
+    FRAMES = [[2400.5, -1, True, "s"], [17000.0, -1, True, "c"]]
+
+    def test_each_arrival_says_its_status_its_first_picture_and_what_it_was(self):
+        got = am.arrivals({"attempts": self.ATTEMPTS, "frames": self.FRAMES})
+        self.assertEqual(got, [{"status": 201, "first_picture_ms": 1400.0, "kind": "slate"},
+                               {"status": 404, "first_picture_ms": None, "kind": None}])
+
+    def test_the_run_counts_the_arrivals_that_got_nothing(self):
+        viewer = {"arrivals": am.arrivals({"attempts": self.ATTEMPTS, "frames": self.FRAMES})}
+        run = am.run_figures([viewer], [])
+        self.assertEqual((run["first_picture_ms"], run["first_picture_max_ms"], run["no_picture"]), (1400.0, 1400.0, 1))
+        self.assertIsNone(am.run_figures([{"outages": []}], [])["no_picture"])
+
+    def test_a_viewer_has_arrivals_only_when_the_camera_never_starts(self):
+        one = {"label": "cam1-copy-1", "attempts": self.ATTEMPTS[:1], "frames": self.FRAMES}
+        self.assertEqual(am.viewer(one, [])["arrivals"], [])
+        self.assertEqual(am.viewer(one, [], arrived=True)["arrivals"][0]["first_picture_ms"], 1400.0)
+
+    def test_the_cost_of_away_streams_is_per_stream_and_per_picture(self):
+        summary = {"cpu_pct_core_mean": 50.0, "rss_mb_mean": 250.0, "handles_max": 500, "threads_max": 100}
+        viewers = [{"frames": [[0, 1, True]] * 300}] * 2
+        readers = [{"count": 400}, {"error": "x"}]
+        got = am.cost(summary, viewers, readers, 25, 100.0)
+        self.assertEqual((got["streams"], got["pictures"]), (25, 1000))
+        self.assertEqual((got["cpu_pct_core_per_stream"], got["rss_mb_per_stream"]), (2.0, 10.0))
+        self.assertEqual((got["handles_per_stream"], got["threads_per_stream"]), (20.0, 4.0))
+        self.assertAlmostEqual(got["cpu_ms_per_picture"], 50.0)  # 50 % of a core for 100 s over 1000 pictures
+
+    def test_a_held_stream_with_no_reader_delivers_no_picture_and_has_no_cost_per_picture(self):
+        got = am.cost({"cpu_pct_core_mean": 3.0}, [], [], 25, 100.0)
+        self.assertIsNone(got["cpu_ms_per_picture"])
+        self.assertIsNone(got["rss_mb_per_stream"])

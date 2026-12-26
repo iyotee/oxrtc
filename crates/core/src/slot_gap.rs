@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use tokio::sync::watch;
 
 use crate::driver::SourceError;
-use crate::gap::{GapCause, GapConfig, GapMaker, Shape};
-use crate::media::{Codec, MediaKind, TrackInfo};
+use crate::gap::{GapCause, GapConfig, GapMaker, GapResolver, Shape};
+use crate::media::{Codec, CodecParams, MediaKind, TrackInfo};
 use crate::slot::Slot;
 
 #[path = "slot_gap_control.rs"]
@@ -27,6 +27,8 @@ pub const MAX_CONFIGURED: usize = 4096;
 pub(crate) struct GapHub {
     maker: OnceLock<Arc<dyn GapMaker>>,
     configs: RwLock<HashMap<String, Arc<GapConfig>>>,
+    /// Asked for a name `configs` does not hold.
+    resolver: RwLock<Option<GapResolver>>,
     /// Generators running, over every stream.
     active: AtomicUsize,
     /// Grows at each [`GapHub::set`], so a controller looks again.
@@ -72,8 +74,21 @@ impl GapHub {
         Ok(())
     }
 
+    /// What gives a stream without a configuration of its own one, or nothing
+    /// (`None`); a controller looks again, as after [`GapHub::set`].
+    pub(crate) fn set_resolver(&self, resolver: Option<GapResolver>) {
+        *self.resolver.write().unwrap_or_else(PoisonError::into_inner) = resolver;
+        self.version.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// The configuration set for `stream`, else what the resolver says of it. A
+    /// resolved one that breaks a bound ([`GapConfig::check`]) is no one.
     pub(crate) fn config(&self, stream: &str) -> Option<Arc<GapConfig>> {
-        self.configs.read().unwrap_or_else(PoisonError::into_inner).get(stream).cloned()
+        if let Some(own) = self.configs.read().unwrap_or_else(PoisonError::into_inner).get(stream) {
+            return Some(own.clone());
+        }
+        let resolver = self.resolver.read().unwrap_or_else(PoisonError::into_inner).clone()?;
+        resolver(stream).filter(|config| config.check().is_ok())
     }
 
     /// Generators running now.
@@ -133,6 +148,9 @@ pub(crate) struct SlotGap {
     delivery: Mutex<Option<tokio::time::Instant>>,
     /// What was said in the log for the current outage, once.
     pub(super) said: AtomicBool,
+    /// The last change of shape told in the log, so that the same change at
+    /// every outage is told once.
+    changed: Mutex<Option<String>>,
 }
 
 impl Default for SlotGap {
@@ -144,6 +162,7 @@ impl Default for SlotGap {
             forced: watch::Sender::new(false),
             delivery: Mutex::new(None),
             said: AtomicBool::new(false),
+            changed: Mutex::new(None),
         }
     }
 }
@@ -165,10 +184,48 @@ impl SlotGap {
         *self.cause.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// What the log says when the source takes over from a slate of another
+    /// shape (`h264 -> h265`), or `None` when the shape is the same or the
+    /// same change was told already: a camera that is H.265 behind an H.264
+    /// slate says it at the first outage, not at every one.
+    pub(super) fn shape_change(&self, slate: &[TrackInfo], live: &[TrackInfo]) -> Option<String> {
+        let key = |tracks: &[TrackInfo]| -> Vec<_> {
+            tracks.iter().map(|t| (t.kind, t.codec, t.clock_rate, t.channels)).collect()
+        };
+        if key(slate) == key(live) {
+            return None;
+        }
+        let text = format!("{} -> {}", describe(slate), describe(live));
+        let mut told = self.changed.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        *told = Some(text.clone());
+        Some(text)
+    }
+
     /// Whether this slot's stream has a slate configured and a maker to make it.
     pub(crate) fn configured(&self) -> Option<(Arc<dyn GapMaker>, Arc<GapConfig>)> {
         self.link.get()?.setup()
     }
+}
+
+/// A track list in the words of a log line: the codecs, with the picture's size
+/// where the parameters carry it.
+fn describe(tracks: &[TrackInfo]) -> String {
+    if tracks.is_empty() {
+        return "no track".to_owned();
+    }
+    let words: Vec<String> = tracks
+        .iter()
+        .map(|track| match &track.params {
+            CodecParams::Vp8 { width, height } | CodecParams::Vp9 { width, height, .. } => {
+                format!("{} {width}x{height}", track.codec.as_str())
+            }
+            _ => track.codec.as_str().to_owned(),
+        })
+        .collect();
+    words.join(" + ")
 }
 
 /// The cause a failed attempt gives a slate: credentials refused, a source the

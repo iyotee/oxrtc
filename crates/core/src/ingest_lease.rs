@@ -124,14 +124,25 @@ impl PublishLease {
     /// Resolves when the publication is over, with why. The protocol's session
     /// selects on it beside its reads and ends its connection.
     pub async fn closed(&self) -> CloseReason {
-        let retired = self.slot.retired_token();
-        let removed = self.stream.closed_token();
-        tokio::select! {
-            () = self.held.cancel.cancelled() => {}
-            () = retired.cancelled() => {}
-            () = removed.cancelled() => {}
+        self.closed_owned().await
+    }
+
+    /// [`Self::closed`] as a future that holds no borrow of the lease: for a
+    /// protocol whose connection keeps the lease in a state it also reads
+    /// while it waits. It holds the lease's shares of the stream, not the
+    /// lease: dropping the lease still ends the publication.
+    pub fn closed_owned(&self) -> impl std::future::Future<Output = CloseReason> + Send + 'static {
+        let (held, slot, stream) = (self.held.clone(), self.slot.clone(), self.stream.clone());
+        async move {
+            let retired = slot.retired_token();
+            let removed = stream.closed_token();
+            tokio::select! {
+                () = held.cancel.cancelled() => {}
+                () = retired.cancelled() => {}
+                () = removed.cancelled() => {}
+            }
+            held.reason.get().copied().unwrap_or(CloseReason::Removed)
         }
-        self.close_reason().unwrap_or(CloseReason::Removed)
     }
 }
 

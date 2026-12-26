@@ -161,5 +161,23 @@
     return out;
   }
 
-  window.OXWhip = { rejectedKinds, mimeOf, backoffMs, orderCodecs, codecChoices, offeredCodecs, hintFor, sdpFragment, icePwd, summarise };
+  /**
+   * Why this page cannot capture, in plain words, or '' when it can. `env` is
+   * what the browser says (`isSecureContext`, `protocol`, `host`, `userMedia`,
+   * `displayMedia`, `peerConnection`), `needs` what the page will ask for
+   * (`user`: a camera or a microphone, `display`: the screen).
+   */
+  function secureNotice(env, needs) {
+    if (!env.isSecureContext) {
+      return 'The browser allows a camera, a microphone or a screen only on a secure page: https, or localhost. This page is served over '
+        + String(env.protocol).replace(':', '') + ' from ' + env.host + '. Two ways out: open it on this machine as localhost:<port>, or serve it over '
+        + 'https - api.tls_listen with api.tls_cert and api.tls_key (a self-signed certificate is accepted once in the browser), or a TLS reverse proxy in front of oxrtc (see SECURITY.md).';
+    }
+    if (needs.user && !env.userMedia) return 'This browser has no camera or microphone interface (getUserMedia).';
+    if (needs.display && !env.displayMedia) return 'This browser cannot share a screen (getDisplayMedia).';
+    if (!env.peerConnection) return 'This browser has no WebRTC.';
+    return '';
+  }
+
+  window.OXWhip = { rejectedKinds, mimeOf, backoffMs, orderCodecs, codecChoices, offeredCodecs, hintFor, sdpFragment, icePwd, summarise, secureNotice };
 })();

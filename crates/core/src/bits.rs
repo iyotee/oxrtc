@@ -91,6 +91,22 @@ impl<'a> BitReader<'a> {
         let code = i64::from(self.ue()?);
         Ok(if code % 2 == 1 { (code + 1) / 2 } else { -(code / 2) })
     }
+
+    /// Passes over a scaling list of `size` entries (16 or 64), the same
+    /// coding in H.264's SPS and PPS (ITU-T H.264, 7.3.2.1.1.1).
+    pub fn skip_scaling_list(&mut self, size: usize) -> Result<(), Exhausted> {
+        let (mut last, mut next) = (8i64, 8i64);
+        for _ in 0..size {
+            if next != 0 {
+                let delta = self.se()?;
+                next = (last + delta).rem_euclid(256);
+            }
+            if next != 0 {
+                last = next;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

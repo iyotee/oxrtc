@@ -108,6 +108,9 @@ fn required(check: &Check, pattern: &str, path: &str, query: &Query) -> Option<R
     let subject = match check.name {
         Name::None => Subject::None,
         Name::Query(key) => Subject::Named(query.first(key).unwrap_or_default().to_owned()),
+        Name::QueryEither(first, second) => {
+            Subject::Named(query.first(first).or_else(|| query.first(second)).unwrap_or_default().to_owned())
+        }
         Name::QueryOrListing(key) => match query.first(key) {
             Some(name) => Subject::Named(name.to_owned()),
             None => Subject::Listing,
@@ -137,6 +140,13 @@ pub fn socket_message(kind: &str, name: &str) -> Option<Required> {
     Some(Required { action: Action::Read, protocol, subject: Subject::Named(name.to_owned()) })
 }
 
+/// What an offer on a socket opened with `?dst=` needs (WHIPR2): `Publish`
+/// on that stream by WebRTC, as `POST /api/webrtc?dst=` does, where a
+/// `?src=` socket's offer needs `Read` ([`socket_message`]).
+pub fn socket_publish(name: &str) -> Required {
+    Required { action: Action::Publish, protocol: Protocol::Webrtc, subject: Subject::Named(name.to_owned()) }
+}
+
 /// Whether `path` is an instance of `pattern`.
 pub fn matches(pattern: &str, path: &str) -> bool {
     let mut pattern = pattern.split('/');
@@ -145,6 +155,10 @@ pub fn matches(pattern: &str, path: &str) -> bool {
         match (pattern.next(), path.next()) {
             (None, None) => return true,
             (Some(want), Some(got)) => {
+                // `{*name}` (MediaMTX's `*name`, F21C3) takes the rest of the path, slashes included.
+                if want.starts_with("{*") && want.ends_with('}') {
+                    return !got.is_empty() || path.next().is_some();
+                }
                 let any = want.starts_with('{') && want.ends_with('}');
                 if any && got.is_empty() || !any && want != got {
                     return false;

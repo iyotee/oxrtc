@@ -10,7 +10,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS)"##,
+        summary: r##"Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from"##,
     },
     Key {
         path: "hass.url",
@@ -91,7 +91,7 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"how often the camera listing is read again"##,
+        summary: r##"how often Home Assistant's files (`hass.config`) and the camera listing are looked at again"##,
     },
     Key {
         path: "hass.auth_attempts",
@@ -154,6 +154,6 @@ pub(super) const KEYS: &[Key] = &[
         secret: false,
         reload: Reload::Restart,
         with: &[],
-        summary: r##"a camera's name and the source that serves it (each a valid source, at most 4096 characters)"##,
+        summary: r##"a camera's name and the source that serves it (each a valid source, at most 4096 characters, never itself a `hass:` source)"##,
     },
 ];

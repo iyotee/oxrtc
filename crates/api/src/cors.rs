@@ -81,8 +81,9 @@ pub(crate) async fn headers(State(state): State<ApiState>, request: Request, nex
     if request.uri().path() == UNSHARED {
         return next.run(request).await;
     }
+    let settings = state.settings();
     let own = state.metrics.as_ref().filter(|m| !m.dedicated && m.path() == request.uri().path());
-    let policy = own.map_or(&state.ws_origin, |m| &m.origin);
+    let policy = own.map_or(&settings.ws_origin, |m| &m.origin);
     apply(policy, request, next).await
 }
 
