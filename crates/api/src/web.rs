@@ -60,6 +60,7 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/log.html", "log.html", HTML),
     asset!("/net.html", "net.html", HTML),
     asset!("/publish.html", "publish.html", HTML),
+    asset!("/webrtc.html", "webrtc.html", HTML),
     asset!(public "/login.html", "login.html", HTML),
     asset!(public "/ui/style.css", "style.css", CSS),
     asset!(public "/ui/login.js", "login.js", JS),
@@ -76,6 +77,9 @@ pub(crate) const ASSETS: &[Asset] = &[
     asset!("/ui/whip_parts.js", "whip_parts.js", JS),
     asset!("/ui/whip.js", "whip.js", JS),
     asset!("/ui/publish.js", "publish.js", JS),
+    asset!("/ui/webrtc_parts.js", "webrtc_parts.js", JS),
+    asset!("/ui/webrtc.js", "webrtc.js", JS),
+    asset!("/ui/webrtc.css", "webrtc.css", CSS),
     asset!(public "/ui/icon.svg", "icon.svg", SVG),
     asset!(public "/ui/logo-light.svg", "logo-light.svg", SVG),
     asset!(public "/ui/logo-dark.svg", "logo-dark.svg", SVG),
@@ -154,26 +158,27 @@ pub(crate) fn not_modified(headers: &HeaderMap, tag: &str) -> bool {
         .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == tag)
 }
 
-/// The page that turns the browser into a camera (`publish.html`): the only
-/// one the policy lets capture, and the only one whose own frame may ask for it.
-const CAPTURE_PAGE: &str = "/publish.html";
+/// The pages that turn the browser into a camera (`publish.html`, and go2rtc's
+/// `webrtc.html` that does so for `?dst=`): the only ones the policy lets capture,
+/// and the only ones whose own frame may ask for it.
+const CAPTURE_PAGES: [&str; 2] = ["/publish.html", "/webrtc.html"];
 
-/// The `Permissions-Policy` of every file but the publish page: no camera, no
+/// The `Permissions-Policy` of every file but the capture pages: no camera, no
 /// microphone, no screen, so a page of another site that frames one of them
 /// cannot ask for any (and an embedding page cannot delegate it).
 const PERMISSIONS: &str =
     "camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=(), fullscreen=(self)";
-/// The publish page's: its own origin may capture, and an embedding page may
+/// The capture pages': their own origin may capture, and an embedding page may
 /// delegate it with `allow="camera; microphone; display-capture"` (the
 /// delegation only reaches a frame the `frame-ancestors` directive let in).
 const CAPTURE_PERMISSIONS: &str =
     "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), fullscreen=(self)";
 
-/// The policy and the permissions of one file: the publish page's policy also
+/// The policy and the permissions of one file: a capture page's policy also
 /// names `mediastream:` for media (the camera's own stream in its preview).
 pub(crate) fn policy_of(path: &str, headers: &HeaderMap, frame_ancestors: &str) -> (String, &'static str) {
     let policy = content_security_policy(headers, frame_ancestors);
-    if path == CAPTURE_PAGE {
+    if CAPTURE_PAGES.contains(&path) {
         (policy.replacen("media-src 'self' blob:", "media-src 'self' blob: mediastream:", 1), CAPTURE_PERMISSIONS)
     } else {
         (policy, PERMISSIONS)
@@ -245,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_publish_page_may_capture_and_its_policy_names_the_camera_stream() {
+    fn only_the_capture_pages_may_capture_and_their_policy_names_the_camera_stream() {
         let headers = HeaderMap::new();
         let (policy, permissions) = policy_of("/publish.html", &headers, SELF);
         assert!(policy.contains("media-src 'self' blob: mediastream:;"), "{policy}");
@@ -254,7 +259,7 @@ mod tests {
         for grant in ["camera=(self)", "microphone=(self)", "display-capture=(self)"] {
             assert!(permissions.contains(grant), "{grant}: {permissions}");
         }
-        for asset in ASSETS.iter().filter(|a| a.path != "/publish.html") {
+        for asset in ASSETS.iter().filter(|a| !CAPTURE_PAGES.contains(&a.path)) {
             let (policy, permissions) = policy_of(asset.path, &headers, SELF);
             assert!(!policy.contains("mediastream:"), "{}: {policy}", asset.path);
             for denied in ["camera=()", "microphone=()", "display-capture=()"] {
