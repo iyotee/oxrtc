@@ -11,6 +11,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -346,6 +347,9 @@ class Discovery(unittest.TestCase):
             pass
         self.assertEqual(seen, {1, 2})
         self.assertGreaterEqual(responder.probes, 1)
+        deadline = time.monotonic() + 2  # the counter is bumped by the answering thread after its send
+        while responder.answers < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
         self.assertEqual(responder.answers, 2)
 
 
