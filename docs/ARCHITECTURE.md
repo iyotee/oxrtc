@@ -817,6 +817,24 @@ drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
 
+**oxrtc as an ONVIF device** (`crates/onvif-server`, GAP F18 stream C, `OVC1`
+and `OVC3`, D199) is a sans-socket service core: `DeviceService::handle` takes
+one `Request` (method, target, headers, body, peer, time) and returns one
+`Response`, so the same code serves the API's `/onvif` routes and the own
+listener (`onvif.listen`) and is fuzzed with no network. `auth.rs` decides
+before any operation runs: the ONVIF `PRE_AUTH` operations answer anyone,
+everything else needs one of WS-Security (`PasswordDigest`, or `PasswordText`
+while `onvif.allow_password_text`), HTTP Digest (`digest.rs`, RFC 7616, MD5
+and SHA-256) or Basic, and `limits.rs` counts failures by address (the /64 of
+an IPv6 peer) and answers 429 once 10 fall in 60 s. The crate does not know
+axum: `crates/api/src/onvif.rs` defines the `OnvifDevice` trait with its own
+`OnvifRequest` and `OnvifResponse` (the API depends on no protocol crate),
+registers `/onvif*` outside the API's credential middleware (the device has
+its own credential, `onvif.username`/`password` else the API's) and serves the
+own listener on the API's `serve_with_limits`; `apps/oxrtc/src/onvif_device.rs`
+adapts the two and builds the device from the configuration. The Media
+services (OVC2) are not written: `GetServices` lists the Device service only.
+
 **ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
 in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
 services: `SoapTransport` reuses one connection per device, sends one

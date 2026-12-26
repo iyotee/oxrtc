@@ -251,11 +251,22 @@ pub fn auth() -> Auth {
 /// The profiler's own token, for an API built by [`profiled`].
 pub const PROFILER_TOKEN: &str = "prof-tok-1234";
 
+/// An ONVIF device that answers `200` to anything: the routes it serves are
+/// outside the API's credential, and the pages' examples are answered by it.
+#[derive(Debug)]
+pub struct NullOnvif;
+
+impl oxrtc_api::OnvifDevice for NullOnvif {
+    fn handle(&self, _: oxrtc_api::OnvifRequest) -> oxrtc_api::OnvifResponse {
+        oxrtc_api::OnvifResponse { status: 200, headers: Vec::new(), body: Bytes::from_static(b"ok") }
+    }
+}
+
 /// An API with the profiler on, its longest capture one second (a route
 /// answered with no `seconds` is a one-second capture, not thirty).
 pub fn profiled() -> Api {
     Api::build(|s| {
-        s.with_profiling(
+        s.with_onvif(Arc::new(NullOnvif)).with_profiling(
             Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
             1,
             false,

@@ -1845,6 +1845,7 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-onvif-client",
+ "oxrtc-onvif-server",
  "oxrtc-rawnet",
  "oxrtc-record",
  "oxrtc-rtsp-client",

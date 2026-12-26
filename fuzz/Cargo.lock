@@ -1783,6 +1783,7 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-onvif",
  "oxrtc-onvif-client",
+ "oxrtc-onvif-server",
  "oxrtc-rawfmt",
  "oxrtc-rawnet",
  "oxrtc-recstore",
@@ -1942,6 +1943,20 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "oxrtc-onvif-server"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-onvif",
+ "sha2 0.10.9",
+ "subtle",
+ "tracing",
 ]
 
 [[package]]

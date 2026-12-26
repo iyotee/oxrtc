@@ -58,6 +58,7 @@ mod login;
 pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
+pub mod onvif;
 pub mod origins;
 mod outputs;
 mod paths_build;
@@ -126,6 +127,7 @@ pub use listener::{
 pub use live::{Live, Settings, SettingsHandle, Swapped};
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
+pub use onvif::{MAX_ONVIF_BODY, OnvifContext, OnvifDevice, OnvifRequest, OnvifResponse};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
 pub use outputs::{Output, serves};
 pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
@@ -162,6 +164,8 @@ pub struct ApiState {
     snapshotter: Option<Arc<dyn Snapshotter>>,
     /// The hooks engine the `/api/hooks` routes read and drive (F23).
     hooks: Option<Arc<dyn HooksBackend>>,
+    /// oxrtc as an ONVIF device on `/onvif/` (F18 OVC3), with its own credential.
+    onvif: Option<Arc<dyn OnvifDevice>>,
     /// The pace of `POST /api/hooks/test`.
     hooks_test: Arc<hooks::TestPace>,
     /// What `GET /api/ffmpeg*` asks of the binary (F16 FFAPI1, FFAPI2).
@@ -285,6 +289,7 @@ impl ApiState {
             publisher: None,
             snapshotter: None,
             hooks: None,
+            onvif: None,
             hooks_test: Arc::new(hooks::TestPace::new()),
             ffmpeg: None,
             ffmpeg_pace: Arc::new(ffmpeg_routes::Pace::new()),
@@ -514,6 +519,13 @@ impl ApiState {
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
+        self
+    }
+
+    /// Serves `/onvif/` over `device`, outside the API's credential: the device
+    /// authenticates its callers itself (D199).
+    pub fn with_onvif(mut self, device: Arc<dyn OnvifDevice>) -> Self {
+        self.onvif = Some(device);
         self
     }
 

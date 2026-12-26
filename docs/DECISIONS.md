@@ -11391,6 +11391,45 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
 
+## D199 - The ONVIF device authenticates its callers itself, outside the API's credential (F18 OVC1, OVC3, 2026-12-23)
+
+**Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
+on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
+(`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
+300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
+and `api.password`.
+
+**What go2rtc 1.9.15 does** (measured on the reference binary, plan section 1.2): its `/onvif/` has no authentication of its own
+and sits behind the API's middleware, which trusts loopback; with `api.username` and `api.password` set, a SOAP call with no
+credential from 127.0.0.1 is answered `200`, and a remote one needs the API's Basic or Bearer, which no ONVIF client
+sends - so with a credential configured a real ONVIF client (Home Assistant, ONVIF Device Manager, an NVR) cannot use it at all.
+It answers `GetProfiles` to anyone with every stream's name, a 2 MiB body is accepted, an unknown operation is `400 text/plain`
+`unsupported operation`, a `SystemReboot` with no credential exits the process, and its serial number is the request's `Host`.
+**MediaMTX 1.21.3** has no ONVIF.
+
+**Where it is better, and why.**
+- A real ONVIF client works with a credential set; the API's own credential is never asked of it.
+- Only the operations ONVIF's Core specification calls `PRE_AUTH` answer without a credential (`GetSystemDateAndTime`,
+  `GetServices`, `GetCapabilities`, `GetWsdlUrl`, each service's `GetServiceCapabilities`); the stream list is behind it.
+- A wrong WS-Security token is the same SOAP fault whichever part was wrong; ten failures from one address (an IPv6 peer by its
+  /64) in 60 s are `429` for 60 s, the right password included; nonces are never forgotten to make room (a full cache refuses a new
+  nonce), so a recorded header cannot be replayed by filling it.
+- A device with no credential behind an API that has one is never served open: `onvif.enabled: true` stops the start, an unset key
+  serves nothing and says why (the plan said "refused at start"; for an unset key a quiet refusal would have broken every existing
+  token-only configuration the day this lands).
+- The body is bounded (64 KiB), the answer is in the SOAP version the request came in, the `Host` is written into an answer only
+  as a plain `host[:port]`, the serial follows the host's name and the configuration path and not the address.
+
+**Choices, and what is not proven yet.** The own listener is the API's own `serve_with_limits` (one accept loop, one set of
+connection limits) with the device's bounds (64 connections, 16 per address, 5 s head, 20 s request, 60 s keep-alive), not a second
+server. The `PRE_AUTH` list is the one the plan names; the access-class table of the Core specification was not available offline and
+the list has to be checked against it. Not in this decision: TLS on the own listener (F26's seam), the Media, Events and PTZ
+services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters, and the real
+clients (onvif-zeep-async, `curl --digest`, go2rtc as a client) run against the live listener: the first three steps of the proof
+are `crates/onvif-server` and `crates/api/tests/onvif.rs` on in-process requests; the live ones are listed in the ROADMAP.
+
 ## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
 
 **The question.** `GetStreamUri` and `GetSnapshotUri` return text the camera chose, and oxrtc connects to it with the user's credential. A
