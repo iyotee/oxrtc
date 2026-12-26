@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use oxrtc_core::paths::{RtspTarget, rtsp_target};
 use oxrtc_core::{CancellationToken, SilentEntry};
 use rtsp_types::headers::{PUBLIC, SESSION};
 use rtsp_types::{Method, Request, Response, StatusCode};
@@ -54,11 +55,19 @@ pub(crate) fn is_loopback(ip: std::net::IpAddr) -> bool {
     ip.to_canonical().is_loopback()
 }
 
-/// The path of the request URI without its slashes, and its query.
-pub(crate) fn target(request: &Req) -> Option<(String, String)> {
+/// What the request URI asks for: its path percent-decoded and without its
+/// slashes, and its query. One reading for every entry point (reader,
+/// publisher, credential check): `oxrtc_core::paths::rtsp_target`. A URI whose
+/// path does not decode is no target.
+pub(crate) fn request_target(request: &Req) -> Option<RtspTarget> {
     let uri = request.request_uri()?;
-    let path = uri.path().trim_matches('/').to_owned();
-    Some((path, uri.query().unwrap_or_default().to_owned()))
+    rtsp_target(uri.path(), uri.query()).ok()
+}
+
+/// The path of the request URI without its slashes (decoded), and its query.
+pub(crate) fn target(request: &Req) -> Option<(String, String)> {
+    let target = request_target(request)?;
+    Some((target.path().to_owned(), target.query().to_owned()))
 }
 
 /// Serves one connection over any stream: a TCP socket, what TLS made of one

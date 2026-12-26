@@ -242,7 +242,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 /// The depacketizers a publication can use, by index.
-pub const DEPACKETIZERS: usize = 9;
+pub const DEPACKETIZERS: usize = 15;
 
 fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
     let (media, encoding, clock, channels, codec, fmtp) = match which % DEPACKETIZERS {
@@ -254,7 +254,7 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
         6 => ("video", "vp8", 90_000, None, Codec::Vp8, None),
         7 => ("video", "vp9", 90_000, None, Codec::Vp9, None),
         8 => ("video", "av1", 90_000, None, Codec::Av1, None),
-        _ => (
+        5 => (
             "audio",
             "mpeg4-generic",
             16_000,
@@ -263,6 +263,29 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
             Some(
                 "streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408",
             ),
+        ),
+        // F30 MPG3: the encodings oxrtc's own depacketizers read.
+        9 => (
+            "video",
+            "mp4v-es",
+            90_000,
+            None,
+            Codec::Mpeg4Video,
+            Some(
+                "profile-level-id=1; config=000001B0F1000001B5A913000001000000012008D48D0800CD0B042414103F000001B24C61766336322E31312E313030",
+            ),
+        ),
+        10 => ("video", "mpv", 90_000, None, Codec::Mpeg12Video, None),
+        11 => ("audio", "mpa", 90_000, None, Codec::MpegAudio, None),
+        12 => ("audio", "ac3", 48_000, std::num::NonZeroU16::new(2), Codec::Ac3, None),
+        13 => ("audio", "eac3", 48_000, std::num::NonZeroU16::new(2), Codec::Eac3, None),
+        _ => (
+            "audio",
+            "mp4a-latm",
+            48_000,
+            std::num::NonZeroU16::new(2),
+            Codec::Aac,
+            Some("cpresent=0;config=400023203fc0"),
         ),
     };
     let clock_rate = std::num::NonZeroU32::new(clock).unwrap_or(std::num::NonZeroU32::MIN);
