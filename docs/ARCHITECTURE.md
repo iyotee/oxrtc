@@ -189,9 +189,26 @@ writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
 tree within bounds, never following a link below the root. F19 W2's `FileSink`
 is to write the segments this crate names ("Recording" is to follow).
 
+`crates/playback` (`oxrtc-playback`, F19P1, P2) is the other end of the same
+tree: what a playback request asks and what answers it, with no HTTP type, no
+socket and no file. `query` reads the query of `list` and `get` as MediaMTX
+1.21.3 reads it (its words for each refusal), `WallTime` and `duration` read
+RFC 3339 and Go durations, `answer` and `answer_streams` write the bodies (the
+`/list` array byte for byte, and the control API v3 shapes of
+`GET /api/recordings` and `/segments` with oxrtc's fields beside them), and
+the `Catalog` trait is what the store (F19S3) implements: `knows`, `list`,
+`get`, `streams` and `segments`. `crates/api/src/recordings/` serves the routes
+over a catalog, `playback_server.rs` the same two routes on `playback.listen`.
+
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
-has no socket and no protocol knowledge ("Recording" below).
+has no socket and no protocol knowledge ("Recording" below). Since F19W2 it
+names and writes files through `oxrtc-recstore` (`file.rs`: `FileSinks`, one
+`FileSink` per recorder; `splice.rs`: the `udta/mtxi` box put into `moov`;
+`events.rs`: `RecordEvent` on a broadcast bounded to 256, the oldest dropped).
+`apps/oxrtc/src/record.rs` builds the manager when `record.enabled` and
+`App::shutdown` closes the open segments (durations written) before the hub
+stops.
 
 `crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
 `crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
@@ -293,9 +310,20 @@ the process's `seq` and `boot_id`, makes 32-hex ids from the operating system's 
 source and caps `data` at 16 KiB, flagging the truncation), `rfc3339.rs` (the timestamps,
 no date crate) and `mediamtx.rs` (MediaMTX 1.21.3's thirteen hooks, their variables and
 type strings mapped onto the catalogue). A test holds `docs/HOOKS.md`'s Events table to
-`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. The selectors, the
-templates, the `hooks:` section, the delivery engine and the transport are the next
-steps; the core's emission waits for F21O1's bus (no second bus is built).
+`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. F23 HKA2 adds the
+configuration side: `select.rs` (`StreamSelector` over the paths programme's `PathPattern`,
+so a `~expression` is the same linear-time regular expression as everywhere, 256 bytes and
+64 entries at most; `EventSelector` over the catalogue, a name no event can match is
+refused), `template.rs` (a template parsed once into segments, in a url, header, json,
+form or text context, with the filters `raw`, `json` and `url` and MediaMTX's `$MTX_*`
+spellings; unknown names are listed in the error), `render.rs` (the values a template
+reads), `url.rs` (`HookUrl`, displayed as scheme, host and port only: the URL is a secret;
+`UrlTemplate`), `secret.rs` (`whsec_` base64 or raw text), `config.rs` (`Endpoint`, every
+limit of a rule checked at load, every error naming a key and never a value), `sugar.rs`
+(the per-stream `on_*` keys compiled into rules) and `section.rs` (`HooksConfig`, the
+section as a whole: environment variables read at load, the self-delivery check). The
+delivery engine and the transport are the next steps; the core's emission waits for
+F21O1's bus (no second bus is built).
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
@@ -1258,6 +1286,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
+| `crates/ffmpeg/src/access.rs`, `paths.rs`, `protocols.rs` | what an `ffmpeg:` source may touch (F16 FFIN3, D203): `AccessPolicy` (`ffmpeg.allow_files`, `allow_devices`, `allow_screen`, `allow_listen`, all off, file only); `paths.rs` checks a file path (text refusals, Windows forms, canonical path under a root, `file:<path>` for FFmpeg, resolved again before each start, also used by `talk.media_dirs`); `protocols.rs` the `-protocol_whitelist` of each kind of input and the `-format_whitelist` of a local file; a plan carries the files and device nodes it opens, which `confine.rs` hands to `oxrtc-exec` as `--read` and `--device` |
 | `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
@@ -1524,6 +1553,7 @@ report (`ReloadReport`) is the whole interface.
 | `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
 | `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
+| `reload/api_settings.rs` | `ApiSettingsComponent`: the credential, the `api.allow_*` permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui`, `api.reported_version` through `oxrtc_api::SettingsHandle` (D187): one swap, a changed credential ends the web login sessions; `crates/api/src/live.rs` holds `Live<T>` and `Settings`, which every handler reads once at its top (`ApiState::settings()`) |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
 | `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
 | `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |
@@ -1622,6 +1652,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
 | `web/publish.html`, `publish.js`, `whip.js`, `whip_parts.js` | the browser as a camera (D106): `publish.js` the sources (camera, microphone, screen, screen sound mixed with the microphone by an `AudioContext`), the device lists (`enumerateDevices`, refreshed on `devicechange`), the settings, the state and the numbers each second, the explanation of an insecure page; `whip.js` `OXWhip.WhipPublisher`: one offer after ICE gathering (2 s at most), `POST` as `application/sdp`, `Location` resolved and kept only for the endpoint's origin, `PATCH` of late candidates when `Accept-Patch` is said, `DELETE` on stop, failure and `pagehide`, redialled after 1, 2, 4, 8, 16, 30 s on a failure that is not a refusal; `whip_parts.js` the pure part (the codec order, `rejectedKinds`, the hints for each refusal, the RFC 8840 fragment, `summarise` of `getStats()`). The endpoint is fixed to this server's `api/webrtc?dst=` in `publish.js`. `web.rs` serves `publish.html` with its own `Permissions-Policy` and `media-src ... mediastream:` |
+| `web/webrtc.html`, `webrtc.js`, `webrtc_parts.js`, `webrtc.css` | go2rtc's page names (F11 WHIPW2, D201): `webrtc.js` the page (one `RTCPeerConnection`, the camera, microphone or screen the `media` query names added `sendonly`, `video` and `audio` added `recvonly`, the WebSocket of `/api/ws` with the page's own query, candidates held until the offer has gone, a notice over the video, Try again); `webrtc_parts.js` (`OXMagic`) the pure part (`plan` of the `media` value, `pageLink` of `links.html`, `captureError`, `socketUrl`, `role`); the secure-page explanation is `OXWhip.secureNotice` of `whip_parts.js`, shared with `publish.js`. `links.js` adds the "WebRTC Magic" radio group and, for a stream with a `publisher:` source, the publish links; `streams.js` a Publish button on such a stream; `index.html` a "Camera from this browser" button; `add.js` a "Publisher stream" button. `web.rs` gives both `publish.html` and `webrtc.html` the capture `Permissions-Policy` (`CAPTURE_PAGES`) |
 | `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
 
 `GET /api` gives what the pages need beside go2rtc's keys (`uptime_seconds`,
@@ -1960,7 +1991,8 @@ never a value.
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
 nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+and no clock; nothing listens yet (SRV3). Its commands are read and answered by
+the server session (SRV2, D204).
 
 | Module | What it does | Bounds |
 |---|---|---|
@@ -1969,7 +2001,17 @@ and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
 | `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
 | `message.rs` | the message types and the control messages 1 to 6 | |
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `command.rs` | a command or data message as a `Command` (name, transaction, arguments) and a `Request` (one variant a command: `connect`, `publish`, `play`, `createStream`...), the `connect` object bounded (`ConnectInfo`, `fourCcList`), where a `play` starts (`PlayStart`, FFmpeg's milliseconds too) | text fields 2048 characters, 32 four-cc codes of 8, AMF within `oxrtc_flv::amf::Limits` |
+| `reply.rs` | `_result`, `_error`, `onStatus`, `onFCPublish`, `\|RtmpSampleAccess` as messages, the status codes as constants, the chunk stream ids | descriptions chosen by the session, never the key |
+| `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
+| `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
+| `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
 | `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+
+`tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
+publishes through it (every tag arrives as an event, in order) and plays from
+it, go2rtc 1.9.15's `publish:` pushes into it, MediaMTX 1.21.3's
+`source: rtmp://` pulls from it.
 
 The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and
@@ -2451,6 +2493,16 @@ write (ABI 3, Linux 6.2), device ioctls (ABI 5, 6.10), and the signal and
 abstract-socket scoping (ABI 6, 6.12) - below 6.12 a compromised FFmpeg can
 signal oxrtc, which runs as the same user. The network is not restricted:
 FFmpeg reads cameras and publishes back to oxrtc.
+
+A source's plan adds to that, for its own run only (F16 FFIN3, D203): the
+files it reads (`--read <file>`: the file by its own path, not its directory)
+and the device nodes it opens (`--device <node>`: read, write and `ioctl`,
+Landlock's `IoctlDev`, ABI 5; below it the plan-level check is all there is).
+Both come from the source's `Plan` after `crates/ffmpeg/src/paths.rs` has
+checked the path against `ffmpeg.allow_files`; a run's launch carries them
+and nothing else of the file system opens. Proven on a Linux kernel with
+Landlock by `oxrtc-exec`'s `a_named_device_...` tests and by a real FFmpeg
+refused a file its plan does not name (`confine_tests.rs`).
 
 `PR_SET_PDEATHSIG` fires when the *thread* that started the process ends,
 not the process (prctl(2)). Every FFmpeg is therefore started from one

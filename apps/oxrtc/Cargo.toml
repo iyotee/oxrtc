@@ -21,13 +21,14 @@ profiling-sampler = ["oxrtc-diag/sampler"]
 [dependencies]
 oxrtc-core.workspace = true
 oxrtc-diag.workspace = true
-# `pem_roots`: the certificates of `hass.ca_file`.
+# `pem_roots`: the certificates of `hass.ca_file`, and of `playback.tls_listen` (F19).
 oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
 oxrtc-auth = { path = "../../crates/auth" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
 oxrtc-hass = { path = "../../crates/hass" }
 oxrtc-record = { path = "../../crates/record" }
+oxrtc-hooks = { path = "../../crates/hooks" }
 oxrtc-http-client = { path = "../../crates/http-client" }
 oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).

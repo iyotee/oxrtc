@@ -44,11 +44,13 @@ import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
+import onvif_keys  # noqa: E402
 import netem_lab  # noqa: E402
 import fault_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import pull_run  # noqa: E402
 import real  # noqa: E402
+import rec_run  # noqa: E402
 import record_keys  # noqa: E402
 import scenario as scenarios  # noqa: E402
 import whip_run  # noqa: E402
@@ -103,12 +105,12 @@ def redact_config(text: str, server) -> str:
     return text.replace(server.password, "***") if server.password else text
 
 
-def record_summary(server, data: dict, profile, count: int, began_at: float) -> dict:
+def record_summary(server, data: dict, profile, count: int, began_at: float, born: dict | None = None) -> dict:
     """What ended up on disk after a recording run, for `work.py`'s recording metrics
     (F19B1): `durability.tree_summary`'s file/byte/length figures, the scenario's own ask
     (`record.segment_s`) and the source's nominal bitrate (so `work.py` stays a pure function
     of the run dict, as every other metric there is, never touching the filesystem itself)."""
-    summary = durability.tree_summary(server.record_dir(), began_at)
+    summary = durability.tree_summary(server.record_dir(), began_at, born)
     rec = scenarios.record(data)
     summary["segment_s_asked"] = rec["segment_s"] if rec else None
     summary["source_bits_per_s"] = profile.bits_per_second() * count
@@ -162,7 +164,7 @@ class Run:
         cam_server = None
         stand_in = None
         server = None
-        sampler = probe = durability_sampler = None
+        sampler = probe = durability_sampler = driver = None
         readers: list[RtspReader] = []
         preloads: list[Preload] = []
         extra: dict[str, list] = {}
@@ -208,6 +210,8 @@ class Run:
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
+            if prepared := rec_run.prepare(self, server):  # F19B2: the tree a scenario reads, the volume it fills
+                record["rec_prepared"] = prepared
             order = None if away or not always_keys.wanted(self.data) else always_run.camera_order(
                 cam_server.url(stream_names(1)[0]))
             server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
@@ -226,7 +230,9 @@ class Run:
             sampler = TreeSampler(server.pid, extra_pids=server.record_pids).start()
             t0 = time.time()
             if server.record:
-                durability_sampler = durability.DurabilitySampler(server.record_dir()).start()
+                durability_sampler = durability.DurabilitySampler(
+                    server.record_dir(), interval=0.1 if self.duration <= 3600 else 1.0).start()
+            driver = rec_run.make(self, server, sampler, durability_sampler, t0, wants)
             for group in self.data.get("rtsp") or []:
                 for cam in scenarios.camera_list(group, self.count):
                     for k in range(int(group.get("per_camera", 1))):
@@ -251,6 +257,8 @@ class Run:
             faults = threading.Thread(target=self._faults, args=(t0, cam_server, media_path), daemon=True)
             faults.start()
             whip_run.go(self.browsers, t0 * 1000)
+            if driver is not None:
+                driver.go()  # REC2's load, REC3's kills: foreground work; S02's probes and REC5's watch start behind it
             raw = probe.wait(grace=150 if self.browsers else 60) if probe else {}
             if not probe:
                 time.sleep(max(0.0, self.duration - (time.time() - t0)))
@@ -264,11 +272,14 @@ class Run:
             record["preloads"] = [p.stop() for p in preloads]
             record["samples"] = sampler.stop()
             sampler = None
+            if driver is not None:
+                record["rec"] = driver.result()
             whip_run.finish(self, record)  # after the samples: its browser's ending is not the server's load
             if durability_sampler is not None:
                 record["record_durability"] = durability_sampler.stop()
+                record["record_deleted"] = durability_sampler.deleted
+                record["record"] = record_summary(server, self.data, self.profile, self.count, t0, durability_sampler.born)
                 durability_sampler = None
-                record["record"] = record_summary(server, self.data, self.profile, self.count, t0)
             record["summary"] = summarize(record["samples"])
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
@@ -299,6 +310,8 @@ class Run:
                 record.setdefault("record_durability", durability_sampler.stop())
             if probe is not None:
                 probe.stop()
+            if driver is not None:
+                driver.stop()
             for r in readers + [r for group in extra.values() for r in group]:
                 if r.child:
                     r.child.stop()
@@ -306,6 +319,7 @@ class Run:
                 p.stop()
             if server is not None:
                 server.stop()
+                rec_run.after_stop(record, self, server)  # audit what was recorded; remove the tree; release the volume
             if self._lab is not None:
                 self._lab.stop()  # after the server and the probes: nothing is left inside the namespace
             with self._lock:
@@ -572,12 +586,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
         probed = (ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
-                  or hass_keys.features(data))
+                  or hass_keys.features(data) or onvif_keys.features(data))
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
                            or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n))
-                           or hass_keys.unsupported(data, adapter(n)))
+                           or hass_keys.unsupported(data, adapter(n)) or onvif_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

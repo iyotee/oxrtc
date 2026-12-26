@@ -1838,6 +1838,7 @@ dependencies = [
  "oxrtc-diag",
  "oxrtc-ffmpeg",
  "oxrtc-hass",
+ "oxrtc-hooks",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-mp4",
@@ -1880,9 +1881,11 @@ dependencies = [
  "getrandom 0.3.4",
  "oxrtc-core",
  "oxrtc-diag",
+ "oxrtc-hooks",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-playback",
  "oxrtc-record",
  "proptest",
  "rustls",
@@ -2077,9 +2080,11 @@ version = "0.3.0"
 dependencies = [
  "fastrand",
  "getrandom 0.3.4",
+ "oxrtc-core",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -2226,6 +2231,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-playback"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "oxrtc-core",
+ "proptest",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
@@ -2262,8 +2277,10 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-recstore",
  "proptest",
  "regex",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2309,6 +2326,7 @@ dependencies = [
  "aws-lc-rs",
  "bytes",
  "oxrtc-core",
+ "oxrtc-flv",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",

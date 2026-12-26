@@ -123,7 +123,9 @@ keys it does not know, still reads a file that carries them. Today:
 | `ffmpeg.max_processes` | 64 | FFmpeg processes at once, stills included; go2rtc reads it as a template nothing names |
 | `ffmpeg.max_memory_mib` | 4096 | address space of each FFmpeg (`RLIMIT_AS`), Linux only, where FFmpeg runs confined through `oxrtc-exec` (ARCHITECTURE "Processes"); go2rtc reads it as a template nothing names |
 | `ffmpeg.native_audio` | `true` | an `ffmpeg:` sound transcode (`#audio=opus`, `pcma`, `pcmu`, `pcm` and their rates) of a stream of this server, its loopback RTSP URL or an `http(s)` WAV is made in process when the input is G.711 or L16, with no FFmpeg (W5, D37); `false` runs FFmpeg for every source, as before; go2rtc reads it as a template nothing names |
-| `ffmpeg.allow_files` | none | the absolute directories and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files` lists; go2rtc reads any path an API caller names, oxrtc reads none until the file names a root (F16 FFAPI2; the enforcement on the source itself is FFIN3's) |
+| `ffmpeg.allow_files` | none | the absolute directories and files an `ffmpeg:` source may read and `GET /api/ffmpeg/files` lists; go2rtc reads any path an API caller names, oxrtc reads none until the file names a root (F16 FFAPI2, FFIN3: a path outside every root is refused, a local playlist is not read, D203) |
+| `ffmpeg.allow_screen` | `false` | whether an `ffmpeg:` source may capture the screen; go2rtc passes any `-f gdigrab`/`x11grab` through a `#input=`; file only (F16 FFIN3) |
+| `ffmpeg.allow_listen` | `false` | whether an `ffmpeg:` input may open a listening socket (`udp://@:port`, `tcp://...?listen=1`); go2rtc passes any URL to FFmpeg; file only (F16 FFIN3) |
 | `ffmpeg.allow_devices` | `false` | whether `GET /api/ffmpeg/devices` answers (go2rtc lists the machine's cameras and microphones to any credential holder); file only (F16 FFAPI1) |
 | `api.max_streams` | 512 | streams at once, from the file and `PUT /api/streams` together (D16) |
 | `api.max_consumers_per_stream` | 64 | viewers, readers and preloads of one stream; one more is refused (`503` to an offer or a `DESCRIBE`) (D16) |
@@ -395,7 +397,15 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 (`304` on `If-None-Match`). `GET` and `HEAD` only (`405` otherwise).
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
-`webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+`hls.html` and `webrtc-sync.html` test pages. Its `webrtc.html` is served under the same name
+and query (F11 WHIPW2, D201), as this project's own page: see below.
+
+`/webrtc.html` (M6 F11 WHIPW2, D201) is go2rtc's "WebRTC Magic" page under its name and query: `?src=<stream>&media=video+audio` watches,
+`?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen,
+over `/api/ws` and its three messages; `links.html` has go2rtc's four radio buttons and makes the same `webrtc.html` link for each (compared by
+script, equal for all four); no STUN server is named; `video+audio+microphone` (two way audio) leaves the microphone out until F12 and says so;
+the page closes its connection when it is closed, where go2rtc's own leaves its producer listed for about 5.5 s. Measured in Edge 158 with both
+pages against both servers (`crates/api/tests/browser/webrtc_page.mjs`; the share link of WebTorrent stays absent).
 
 `/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
 oxrtc's own page, from the WHIP specification and not from the references'

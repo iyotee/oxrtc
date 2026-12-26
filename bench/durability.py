@@ -17,30 +17,35 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-def newest_mtime(root: Path, *, max_files: int = 100_000) -> float | None:
-    """The latest `st_mtime` of any regular file under `root` (a bounded walk, as the recording
-    store's own walker is bounded, 3.1 of PLAN-F19-REC.md; symlinks never followed - a sampler
-    that followed one out of the tree would time a file that is not the recording's own); None
-    when `root` does not exist yet or holds nothing (a run whose first segment has not closed)."""
+def scan(root: Path, *, max_files: int = 100_000) -> dict[str, tuple[float, int]]:
+    """Every regular file under `root` as `relative path -> (st_mtime, size)`: a bounded walk (as the
+    recording store's own walker is bounded, 3.1 of PLAN-F19-REC.md), symlinks never followed - a sampler
+    that followed one out of the tree would time a file that is not the recording's own. Empty when `root`
+    does not exist yet."""
+    found: dict[str, tuple[float, int]] = {}
     if not root.is_dir():
-        return None
-    newest = None
-    seen = 0
+        return found
     for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
         for name in filenames:
-            seen += 1
-            if seen > max_files:
-                return newest
+            if len(found) >= max_files:
+                return found
+            full = os.path.join(dirpath, name)
             try:
-                mtime = os.lstat(os.path.join(dirpath, name)).st_mtime
+                stat = os.lstat(full)
             except OSError:
-                continue
-            if newest is None or mtime > newest:
-                newest = mtime
-    return newest
+                continue  # gone between the listing and the stat: a retention pass or a rename
+            found[os.path.relpath(full, root)] = (stat.st_mtime, stat.st_size)
+    return found
 
 
-def tree_summary(root: Path, began_at: float) -> dict:
+def newest_mtime(root: Path, *, max_files: int = 100_000) -> float | None:
+    """The latest `st_mtime` of any regular file under `root` (`scan`'s bounded walk); None when `root`
+    does not exist yet or holds nothing (a run whose first segment has not closed)."""
+    mtimes = [m for m, _ in scan(root, max_files=max_files).values()]
+    return max(mtimes) if mtimes else None
+
+
+def tree_summary(root: Path, began_at: float, born: dict[str, float] | None = None) -> dict:
     """What a recording run left on disk, read once at the end (run.py's `record_summary`):
     every regular file's size and mtime under `root` (one directory per stream, as every
     contender's `record_dir()` lays it out) - files and bytes written, how long after the run
@@ -50,24 +55,27 @@ def tree_summary(root: Path, began_at: float) -> dict:
     `rec_tree.py`'s synthetic trees, which have no run of their own to measure against).
     The newest file may still be open at the moment of this scan (its last part not written
     yet): counted in `files`/`bytes`, left out of `segment_lengths_s`, whose last entry would
-    otherwise be "how long it has been open so far", not a segment length."""
-    files: list[tuple[float, int]] = []
-    if root.is_dir():
-        for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
-            for name in filenames:
-                try:
-                    stat = os.lstat(os.path.join(dirpath, name))
-                except OSError:
-                    continue
-                files.append((stat.st_mtime, stat.st_size))
-    files.sort()
-    mtimes = [m for m, _ in files]
-    closed = mtimes[:-1]
+    otherwise be "how long it has been open so far", not a segment length. Each stream is read on its own (a
+    camera's files are consecutive in time, the next camera's are not between them).
+    `born` (the sampler's first sight of each file, DurabilitySampler.born) dates `first_seen_delay_s`: a file's mtime
+    is the last write, which for a recorder that appends is the end of the segment, not its beginning."""
+    found = scan(root)
+    by_stream: dict[str, list[float]] = {}
+    for name, (mtime, _size) in found.items():
+        by_stream.setdefault(os.path.dirname(name), []).append(mtime)
+    lengths: list[float] = []
+    for mtimes in by_stream.values():
+        mtimes.sort()
+        closed = mtimes[:-1]
+        lengths += [b - a for a, b in zip(closed, closed[1:])]
+    all_mtimes = sorted(m for m, _ in found.values())
+    seen = [born[n] for n in found if born and n in born]
     return {
-        "files": len(files),
-        "bytes": sum(size for _, size in files),
-        "first_file_delay_s": (mtimes[0] - began_at) if mtimes else None,
-        "segment_lengths_s": [b - a for a, b in zip(closed, closed[1:])],
+        "files": len(found),
+        "bytes": sum(size for _, size in found.values()),
+        "first_file_delay_s": (all_mtimes[0] - began_at) if all_mtimes else None,
+        "first_seen_delay_s": (min(seen) - began_at) if seen else None,
+        "segment_lengths_s": lengths,
     }
 
 
@@ -81,6 +89,14 @@ class DurabilitySampler:
     interval: float = 0.1
     max_samples: int = 24 * 3600 * 10  # bounded: a day at 10 Hz
     samples: list[dict] = field(default_factory=list)
+    #: Files that disappeared while sampling (F19B2, REC4's retention): `{"name", "deleted_at", "mtime", "size"}`,
+    #: `deleted_at` being the first poll that no longer saw it (a `time.time()`), so a deletion is dated to
+    #: within `interval`.
+    deleted: list[dict] = field(default_factory=list)
+    #: When each file was first seen (a `time.time()`, within `interval` of its creation): REC3 dates a segment's
+    #: start by it.
+    born: dict[str, float] = field(default_factory=dict)
+    _seen: dict[str, tuple[float, int]] = field(default_factory=dict, repr=False)
     _stop: threading.Event = field(default_factory=threading.Event, repr=False)
     _thread: threading.Thread | None = field(default=None, repr=False)
 
@@ -97,8 +113,16 @@ class DurabilitySampler:
 
     def sample_once(self) -> dict:
         now = time.time()
-        mtime = newest_mtime(self.root)
-        return {"t": now, "lag_s": (now - mtime) if mtime is not None else None}
+        found = scan(self.root)
+        for name, (mtime, size) in self._seen.items():
+            if name not in found:
+                self.deleted.append({"name": name, "deleted_at": now, "mtime": mtime, "size": size})
+        for name in found:
+            self.born.setdefault(name, now)
+        self._seen = found
+        mtime = max((m for m, _ in found.values()), default=None)
+        return {"t": now, "lag_s": (now - mtime) if mtime is not None else None, "files": len(found),
+                "bytes": sum(size for _, size in found.values())}
 
     def _loop(self) -> None:
         while not self._stop.is_set() and len(self.samples) < self.max_samples:
