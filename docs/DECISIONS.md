@@ -11539,6 +11539,20 @@ as it writes them, held to goldens recorded from the binary). Three choices that
 but reaches no stream and is lost at the next start; the docs say so. The size units `P` and `E` that MediaMTX reads were added to the file's parser
 on the way (PF1 stopped at `T`).
 
+## D204 - RTMP names and replies: how an RTMP address reaches a stream, and what a server session says (F10 SRV2, 2026-12-26)
+
+**Decision.** `oxrtc-rtmp` has a sans-I/O server session (`ServerSession::on_message(Message) -> Vec<Action>`: a message to send, a chunk size to switch the writer to, an `Event` to decide on, or a close) and the function that turns an address into stream names (`names::resolve`). Nothing listens yet (SRV3); the session is proven on a real socket by `crates/rtmp/tests/session.rs`.
+
+**Names.** A client gives the application of its `connect` (or the path of its `tcUrl`), the key of its `publish` or `play`, and a query on either. Measured on the reference binaries with FFmpeg 8.0.1's `ffprobe` (`rtmpsrv-work/addr_probe.py`, go2rtc with streams `a` and `a/b`, MediaMTX with paths `a`, `a/b`, `a/b/c`): both serve `rtmp://h/a`, `/a/b` and `/a/b/c`, and both refuse `/x/a`. Read from their sources: go2rtc takes the application alone as the stream name (`internal/rtmp/rtmp.go`, `streams.Get(App)`; with no application, the name of `releaseStream`) and MediaMTX joins application and key (`app/key`). oxrtc returns the candidates, most specific first, `app/key`, `app`, `key` (each valid under `validate_stream_name`, at most 128 characters), and the caller takes the first that is a stream, else the first it may create: a go2rtc configuration (`live`, `cam`) and a MediaMTX one (`live/cam`) both work, and an OBS server `rtmp://h/live` with key `cam` reaches `cam` when neither `live/cam` nor `live` exists. The difference from both: `rtmp://h/x/a` reaches `a` here, where both refuse; the resolved stream is what authentication (SRV7) judges, so no stream becomes reachable by it that its own rules do not open. `user` and `pass` of either query are taken out for authentication (MediaMTX's names), percent-decoded, never kept in the rest; the rest is the reader's wish, as RTSP's `DESCRIBE` reads it. An address with no valid candidate, an empty address, or a query over 2048 characters is refused by name, and the error never quotes the key.
+
+**Replies.** `connect`: Window Acknowledgement Size 2,500,000, Set Peer Bandwidth (dynamic), StreamBegin 0, Set Chunk Size 4096, then `_result` with `fmsVer` `FMS/3,0,1,123`, `capabilities` 31 and `NetConnection.Connect.Success` with the object encoding echoed (MediaMTX 1.21.3 sends the same control messages with chunk size 65536 and its own `fmsVer`; go2rtc 1.9.15 sends the chunk size alone and a status with only a code). A client's `fourCcList` is answered with the codes both ends take, in the client's order, and with nothing when none is shared. `releaseStream`, `_checkbandwidth` and `getStreamLength` get a `_result`; `FCPublish` and `FCUnpublish` the `onFCPublish` and `onFCUnpublish` of FMS (go2rtc answers nothing to `FCPublish`; FFmpeg accepts both, measured in `tests/session.rs`); `createStream` ids from 1, at most 4 a connection (a fifth gets `_error`); `publish` is answered `NetStream.Publish.Start` only when the caller says the claim succeeded, else `BadName` (unknown or busy), `Rejected` (not allowed) or `Failed` (a limit), each with a description chosen by the session so that no key reaches it, then a close; `play` is answered StreamBegin, `Play.Reset` (when `reset`), `Play.Start`, `|RtmpSampleAccess`, `Data.Start`, `Play.PublishNotify` (MediaMTX sends the statuses of the last two, FMS all), or `Play.StreamNotFound` / `Play.Failed` and a close. MediaMTX also sends `StreamIsRecorded` on a live stream; it is not sent here (FFmpeg, go2rtc's and MediaMTX's readers need none: `tests/session.rs`), and CLI5's service transcripts extend the table of what a client needs. `play2` and `seek` are refused by name and the connection goes on; `pause`, `receiveAudio` and `receiveVideo` are events for the caller. FFmpeg writes the `start` of a `play` in milliseconds (-2000 any, -1000 live, found by `tests/session.rs`), the specification in seconds (-2, -1): both read as `PlayStart::Any` and `LiveOnly`, and a time of 0 or more is served as live.
+
+**Order and bounds.** `publish` or `play` before `connect` closes; another command before it is an `_error`; one publish or play per message stream, on a stream `createStream` returned (anything else is a named status, and a close when the stream does not exist); media on a stream that is not publishing is dropped and counted; 64 commands before the first `publish` or `play` and 64 unknown commands close the connection; an unknown command is answered `_error` (only when it carries a transaction number) and named once on the connection as an event, never with its arguments; AMF3 command and data messages are read (a Flash-style connect included), shared objects ignored and counted, aggregate messages split into at most 256 sub-messages whose times are moved onto the connection's clock; `@setDataFrame` is taken off the metadata and the bare `onMetaData` is read the same. `finish()` returns a `Stopped` event for every stream still in use, so that a dropped connection releases its claim.
+
+**Not done here.** Media is dropped between a `publish` and the caller's answer (FFmpeg and go2rtc wait for `Publish.Start`; an encoder that does not would lose its first messages: SRV4 may buffer them if one is found); no `onBWDone`; statuses carry transaction 0 where MediaMTX echoes the command's. The transcripts of Reolink, YouTube, Telegram and the others replayed against the session are CLI5.
+
+**What would change it.** A client the table cannot reach with `app/key`, `app`, `key` (then the candidate list grows); a client that needs `StreamIsRecorded` or a status transaction number (then it is sent).
+
 ## D205 - An RTSP request URI is read by one function, percent-decoded once, and a bad escape is a 400 (N-PATHS-REGEX PE2, 2026-12-26)
 
 **Decision.** `oxrtc_core::paths::rtsp_target(path, query)` is the only reading of what an RTSP request URI asks for. The path is percent-decoded once and loses the slashes at its edges; the query is kept as written; a `%` not followed by two hexadecimal digits, or decoded bytes that are not UTF-8, make no target and the request is answered `400`. The reader (`DESCRIBE`), the publisher's `_publish/<token>` path and the credential check all go through it, so what is checked is what is looked up. The name is then a stream name under `validate_stream_name` wherever it becomes a stream (no `..` segment, no control character, 256 bytes at most). The control a `SETUP` URL appends (`/trackID=N`, `/streamid=N`, one to three digits) is dropped only by the caller that asks for it, after the whole path found no stream, so a stream may be called `cam/trackID=0` as on go2rtc.
@@ -11640,3 +11654,47 @@ folder is the one loss against go2rtc: it needs a reader that checks each segmen
 
 **Not in this decision.** The `Input::File` variant that calls the check (FFIN4), the listing and the options of devices (FFIN6, FFIN7), the
 scheme table and listen forms (FFIN8). The check, the lists and the confinement are built and proven here so that they plug in.
+
+
+## D187 - The API's settings are one swappable value, read once per request (F22RL3, 2026-12-26)
+
+F22 RL3: the credential, the permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui` and `api.reported_version`
+change while the server runs. What the references do. go2rtc 1.9.15 reads its file once. MediaMTX 1.21.3
+(`internal/core/core.go closeResources`, read): a changed `authInternalUsers` goes to `authManager.ReloadInternalUsers`
+and closes nothing (the one thing it applies live), a changed `authMethod` or JWT key recreates the auth manager, and a
+changed `apiAllowOrigins` closes and recreates the API listener.
+
+**Chosen.**
+
+- **One value, one snapshot.** `crates/api/src/live.rs`: `Live<T>` is an `Arc<RwLock<Arc<T>>>` (poison tolerant, like the
+  rest of the crate) holding `Settings { auth, permissions, ws_origin, framing, web_ui, reported_version }`. A handler
+  takes ONE `Arc<Settings>` at the top (`state.settings()`), so a request reads its credential, its permissions and its
+  origin policy from the same configuration even when a reload swaps them meanwhile, and the lock is held for the clone of
+  one `Arc`, never across an `await`. Fields that were read one by one from `ApiState` (`auth`, `permissions`, `ws_origin`,
+  `framing`, `web_ui`) now live in it, so a later key added there is live without another line.
+- **Every key of the group is live.** Component `api-settings` claims `api.username`, `api.password`, `api.token`,
+  `api.allow_*`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` and `api.local_auth`; their
+  registry class is `Live`. `api.local_auth` has no effect to move (oxrtc authenticates loopback callers always, D7).
+- **A candidate that weakens the server is refused, not applied.** `Settings::from_config` runs `Auth::from_config`: no
+  credential without `api.allow_unauthenticated`, or half of a Basic pair, is a failed prepare, the old settings stay and
+  D7 holds through a reload as at start. A reload that keeps `allow_unauthenticated: true` warns again.
+- **A changed credential ends the web login sessions** (`Sessions::clear`): a cookie granted by the old credential is not
+  carried over and the next request answers `401`; the login page takes the new one. A WebSocket or WHEP session that is
+  open keeps playing: it was granted when it began and is bounded by its own limits (said in CONFIGURATION).
+- **The API cannot widen itself through a reload.** The protected keys of `config_file.rs` stay refused from
+  `POST /api/config` (the check is on the text the API writes), and a reload applies the operator's file plus what the API
+  wrote under that check.
+
+Measured on `mediamtx.exe` 1.21.3 (2026-12-26: `authInternalUsers` with one user, a real FFmpeg publisher and a real FFmpeg RTSP
+reader on a path, the file saved with another password): the log says `reloading configuration (file changed)` and nothing
+is closed (no `closing`, no `destroyed`), the running publisher and reader go on (the reader had counted 217 frames when it was
+stopped), a new reader with the old password is `401 Unauthorized` (its connection answered after about 4 s, MediaMTX's pause
+after a failed login) and one with the new password plays. So the two servers agree on what an open media session keeps; oxrtc
+adds the web interface's login sessions ending with the credential, and no `401` pause is added by this work.
+
+Difference from MediaMTX: it applies only the user list live and closes the API listener for the origins; oxrtc applies
+all of them without touching a connection. Proof: `crates/api/tests/live_settings.rs` (a token, a credential and the
+login, the permissions both ways, the origin policy refused then allowed then refused, the web interface off and on,
+framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
+`apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
+name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).

@@ -22,6 +22,7 @@
 //! - [`streams`] and [`log`] are the first two components; [`serve`] is the
 //!   task that owns the engine for the life of one [`crate::App`].
 
+mod api_settings;
 mod engine;
 mod limits;
 mod log;
@@ -34,6 +35,7 @@ use std::sync::Arc;
 
 use oxrtc_api::config::Config;
 
+pub use api_settings::ApiSettingsComponent;
 pub use engine::Engine;
 pub use limits::LimitsComponent;
 pub use log::{CommitLog, LogComponent};

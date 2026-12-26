@@ -116,6 +116,7 @@ class Mediamtx(Server):
         return f"whep://{host}:{port}/api/webrtc?src={stream}"
 
     unsupported = {
+        "onvif": "unsupported by the reference: MediaMTX 1.21.3 has no ONVIF (no source, no device, no discovery)",
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
         "mjpeg": "MediaMTX has no Motion JPEG output",

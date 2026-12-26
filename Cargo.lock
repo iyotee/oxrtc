@@ -2310,6 +2310,7 @@ dependencies = [
  "aws-lc-rs",
  "bytes",
  "oxrtc-core",
+ "oxrtc-flv",
  "proptest",
  "tempfile",
  "thiserror 2.0.21",

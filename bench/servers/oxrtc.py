@@ -133,6 +133,14 @@ class Oxrtc(Go2rtc):
                                   max_connections_per_ip=int(self.options["rtsp_connections"]))
         if self.rtmp:
             config["rtmp"].update(max_connections=BENCH_MAX_RTMP, max_connections_per_ip=BENCH_MAX_RTMP)
+        if self.options.get("onvif_iface"):
+            # OV03: discovery is pinned to the fixture's interface (the Hyper-V one: nothing is probed on the owner's
+            # LAN), and the responder, when asked, is on it too with its own device listener (OVC1, OVD2).
+            iface = self.options["onvif_iface"]
+            config["wsd"] = {"interfaces": [iface]}
+            if self.options.get("onvif_responder"):
+                config["onvif"] = {"listen": f"{iface}:{self.options['onvif_responder']}",
+                                   "discovery": {"enabled": True, "interfaces": [iface], "hello": False}}
         if os.environ.get(LIP_SYNC_ENV) == "0":
             config["webrtc"]["lip_sync"] = False
         if os.environ.get(SOUND_LAG_ENV):
