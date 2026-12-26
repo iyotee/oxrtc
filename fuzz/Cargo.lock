@@ -1641,6 +1641,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-playback",
  "oxrtc-record",
  "serde",
  "serde_json",
@@ -1784,6 +1785,7 @@ dependencies = [
  "oxrtc-onvif",
  "oxrtc-onvif-client",
  "oxrtc-onvif-server",
+ "oxrtc-playback",
  "oxrtc-rawfmt",
  "oxrtc-rawnet",
  "oxrtc-recstore",
@@ -1960,10 +1962,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-playback"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "oxrtc-core",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
  "bytes",
+ "oxrtc-audio",
  "oxrtc-core",
  "thiserror 2.0.21",
  "tokio",
@@ -1978,7 +1990,9 @@ dependencies = [
  "bytes",
  "oxrtc-core",
  "oxrtc-depacketize",
+ "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-rawfmt",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

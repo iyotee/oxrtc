@@ -655,6 +655,16 @@ impl Walker {
         Ok(profiling)
     }
 
+    fn metrics(&mut self, value: &Value) -> Result<super::MetricsSection, ConfigError> {
+        let mut metrics = super::MetricsSection::default();
+        for (key, value) in self.entries(mapping(value, "metrics")?, "metrics") {
+            if !super::metrics::key(&mut metrics, key, value, &format!("metrics.{key}"))? {
+                self.warn_unknown("metrics.", key);
+            }
+        }
+        Ok(metrics)
+    }
+
     fn log(&mut self, value: &Value) -> Result<LogSection, ConfigError> {
         let mut log = LogSection::default();
         for (key, value) in self.entries(mapping(value, "log")?, "log") {
@@ -695,6 +705,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "profiling" => config.profiling = walker.profiling(value)?,
+            "metrics" => config.metrics = walker.metrics(value)?,
             "app" => config.app = walker.app(value)?,
             "paths" => config.paths.entries = super::paths::entries(value, &mut walker.warnings)?,
             "pathDefaults" => {

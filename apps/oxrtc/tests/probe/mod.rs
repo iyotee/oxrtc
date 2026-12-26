@@ -70,6 +70,7 @@ pub fn accepted() -> (BTreeSet<String>, BTreeSet<String>) {
             "log",
             "app",
             "profiling",
+            "metrics",
         ] {
             // Any module's name is a key of `log:` (`log.<module>`, one row
             // for them all): only the keys that are not a module count.

@@ -10011,6 +10011,37 @@ connected with no reader) is F24A4. A `min_slate` above 2 s waits for the first 
 buffer's age bound), so up to one group of pictures longer.
 
 
+## D166 - The metrics page: its own scrape credential, never open (loopback included), the series cap and the counters that only grow (F21O3, 2026-12-15)
+
+**What go2rtc and MediaMTX do, measured and read.** go2rtc 1.9.15: `GET /metrics` answers `404`; the one reading is
+`/api/streams`. MediaMTX 1.21.3: `metrics: no`, a listener of its own (`metricsAddress :9998`), the page behind the
+`metrics` action, and a default internal user (`conf.go` 236-249) that grants `api`, `metrics` and `pprof` to 127.0.0.1
+and ::1 with no credential; a wrong credential is answered after a delay (`LogAndDelayError`), not limited; `metricsAllowOrigins`
+lists the origins; the page has no `# HELP`, no `# TYPE`, no cap and no cache.
+
+**What oxrtc does.** (1) `metrics.enabled` false by default, on the API's listener at `metrics.path` or on a listener of its
+own (`metrics.listen`, the API's connection limits and deadlines). (2) A credential of its own, `metrics.token` or
+`metrics.username` and `metrics.password`, accepted for `GET` on this route and nothing else; the API's credential reads the
+page too on the API's listener only, and never when the API is open (an open API does not open the page). The rule is
+`config::own_auth`, shared with `profiling:` (D152), so the two sections cannot drift. (3) Never open by default, loopback
+included: `allow_unauthenticated: true` is the explicit opt-in, said in the log at every start, and a section on with no
+credential and no opt-in refuses the start. (4) A wrong credential is `401` and, from one address group, a sixth in a
+minute is `429`: the web login's limiter, so a scrape token is guessed no faster than the API's. (5) The MediaMTX families
+under `metrics.compat` with its names and labels (D121), oxrtc's own in `oxrtc_`, written first so that `metrics.max_series`
+cuts per-session rows before it cuts the numbers that say the server is in trouble. (6) Counters only grow: a consumer's byte
+count leaves with the consumer, so the binary sums what the consumers present at each scrape delivered (`Tally`); a reader that
+connects and leaves between two scrapes is not counted, which is said in `docs/API.md`. (7) API requests are labelled by the
+route template the router matched, never the path a client sent, at most 512 (route, class) pairs and the rest under `<other>`.
+
+**Why this is the same or better.** The same page and filters as MediaMTX for a dashboard written for it, plus HELP/TYPE,
+OpenMetrics, gzip, a cap and a shared render it lacks; and a default that does not hand the server's numbers (the names of
+the streams, how many people watch each) to any local process, which MediaMTX does. Proven on the real path (go2rtc and
+FFmpeg as the camera, three RTSP and one HTTP FFmpeg reader, `apps/oxrtc/tests/metrics.rs`): the page names the stream, its
+readers by type and its sessions; the counters grow and one reader leaving does not make one fall; scraping ten times a
+second for five seconds leaves the readers' frame rate within 10% of five quiet seconds. Not done: the Prometheus server run
+against oxrtc and MediaMTX side by side, `promtool check metrics` on the live page, a WHEP browser viewer, the log counter by
+level and the per-address refusal counters (F21O1's `ListenerSource`).
+
 ## D161 - RTP over UDP to the RTSP server's readers: one shared socket pair, a session told apart by where its client listens, a report believed only about the stream it was sent (2026-12-15)
 
 F13S2. The RTSP server answered `461` to a UDP offer (D78), so FFmpeg's
@@ -10626,6 +10657,60 @@ read through `oxrtc-mp4` has the same size and codec string; the generator's 5 s
 secure page, `avc1.640016`): 51 pictures of 640x360, no error, background 31 against the expected 32 (the browser's
 colour conversion) and the same 1836 bright pixels in the first and the last. Over WHEP through the whole stack: F24 P5.
 Fuzz: `slate_h264_sps` with its two proptest twins and twelve seeds (eight real SPSs, four hostile).
+
+## D209 - ADTS, WAV and raw PCM as a source: frames confirmed by the next header, dated by their samples, the header's own format used (F14 RAWF3, 2026-12-26)
+
+`crates/rawfmt` now reads `ffmpeg -f adts`, `-f wav`, `-f mulaw` and any encoder that writes them to a socket, a file or a
+pipe (`Registry::builtin` holds the `adts`, `wav` and `pcm` families; RAWNET5's `tcp://`, the HTTP body of RAWNET6 and the
+FFmpeg pipes are what feed them). go2rtc's `pkg/aac`, `pkg/wav` and `pkg/pcm` are the reference; MediaMTX 1.21.3 has no
+such source (D77).
+
+**What go2rtc 1.9.15 does, measured** (2026-12-26, `oxrtc-lanes/tsrawf-work/go2rtc_audio.py`: a 4 s sine written by FFmpeg
+8.0.1, served on 127.0.0.1:0, `streams: t: tcp://127.0.0.1:PORT`, read back over RTSP with ffprobe `-show_packets`):
+
+| Case | go2rtc 1.9.15 | oxrtc (this change) |
+|---|---|---|
+| ADTS AAC-LC 44.1 kHz stereo, at network speed and at its own pace | one `aac,44100,2` track, every packet dated 23.2 ms from the last (1024 samples), the source re-dialled at its end (216 packets in 5 s from a 172-frame file) | the same track and the same step exactly, from the samples; a frame is published when the header after it confirms it, garbage in front or between is skipped and counted |
+| WAV 8 kHz mono, 16-bit | a `pcm_s16be,8000,1` track, packets of 320 bytes dated 40 ms apart (a 320-byte packet is 20 ms of this sound: the time runs at the byte rate, twice too slow) | `L16` 8000/1, frames of 160 samples (320 bytes) 160 ticks (20 ms) apart |
+| WAV 48 kHz stereo, 16-bit | a `pcm_s16be,48000,2` track, packets of 320 bytes dated 6.7 ms apart (80 sample frames are 1.7 ms: four times too slow) | `L16` 48000/2, frames of 960 samples (3840 bytes) 960 ticks apart |
+| WAV mu-law (tag 7) | no stream at all (ffprobe waits for 25 s) | `Pcmu` at the header's rate, bytes unchanged |
+| raw mu-law, with or without `#audio=pcmu` | `magic: unsupported header`, DESCRIBE 404 | `#format=pcmu` (or `pcma`, `l16/rate/channels`) reads it; 20 ms frames |
+
+**What is decided, and why it is the same or better.**
+
+- **ADTS framing.** A header is a syncword, layer 0, a rate index of the table, a frame at least as long as its header; it
+  is believed when the header where its length points agrees on the fixed fields (MPEG version, profile, rate, layout):
+  three in a row at the start (the sniffer's rule), one afterwards, and a last whole frame at the end of a file. The cost
+  is that the frame before garbage, with no header to confirm it, goes with the garbage (counted as skipped), and one
+  frame at a change of fields. go2rtc reads the first header and cuts frames by their length without confirming any.
+  At most 64 KiB of garbage before the first frame, then `Protocol` with no byte in the text. The config is
+  `config_of_adts(profile + 1, rate index, layout)`, validated by `AudioConfig::parse` (the MPEG-TS reader used its own
+  copy of these three lines; it calls the core now).
+- **Time.** An ADTS frame is `AudioConfig::frame_duration` ticks (1024, or 960) of the rate's clock, counted from the first
+  frame: exact whatever bursts the network delivered. `Dating::Stream` places them on the wall clock; the pump paces
+  them, so a file plays at its own speed. A change of the header's rate or layout announces the track again with a
+  discontinuity, the clock restarting at 0.
+- **Refused, with the reason.** Several raw data blocks in a frame (`number_of_raw_data_blocks` over 0: one access unit
+  cannot be cut from it without decoding) and a channel layout in a program config element (`channel_configuration` 0).
+  HE-AAC cannot be told apart: ADTS's profile is two bits, so explicit SBR signalling does not exist in it and an
+  implicit one is read as AAC-LC at its core rate (what go2rtc does).
+- **WAV and PCM.** The header is `oxrtc_audio::wav::Reader`'s (bounded, unknown or 0xFFFFFFFF length, extensible, A-law
+  and mu-law); 16-bit samples are swapped to the core's big-endian L16, G.711 goes through, stereo is kept, and 8-bit,
+  24-bit, float and ADPCM are refused with the reader's numbers. Frames are 20 ms (`rate / 50` samples; 11.025 kHz gives
+  220 samples, dated exactly by count), the last shorter one is kept. Raw PCM has no header: the hint names it
+  (`pcmu`, `pcma`, `l16`, each `/rate/channels`, 8000 and mono by default); `audio/basic` is `pcmu` for RAWNET6.
+- **Not here.** Little-endian raw PCM (`s16le`) has no hint yet; MP3, Ogg and FLAC are named by the sniffer and refused
+  (F30 adds MP3); the source schemes that use these readers are RAWNET5's and the FFmpeg lane's.
+
+**Proof.** 23 unit tests (framing, every cut, garbage, CRC, rate change, refusals, 20 ms dating, byte swap); fuzz targets
+`adts_stream` (any bytes; real frames with flipped bytes; a good start then garbage; each frame's length is its header's
+in any cut; 30000 cases each) and `pcm_stream` (any bytes; WAVs of any coding; raw streams back byte for byte), seeds
+committed; `tests/audio.rs` on FFmpeg 8.0.1: ADTS frames equal ffprobe's packet count at 44.1, 16 and 48 kHz in cuts of 7,
+1500 and 65536 bytes and serve back as the byte-identical ADTS stream, WAV samples equal what FFmpeg writes raw for 8, 16
+and 48 kHz, mono and stereo, PCM16, A-law and mu-law, FFmpeg decodes what the reader gives to the source's samples
+(mu-law, A-law, L16), and a pump on a socket FFmpeg serves plays ADTS, WAV and raw mu-law in 1.8 to 2.4 s for two seconds
+of sound (the pump publishes the first second at once; a consumer attaching after the tracks misses part of that burst, never a
+frame after it).
 
 ## D178 - Bare H.264 and H.265 as a source: pictures cut by the first-slice rule, started at a keyframe, dated by a rate or by the pace of arrival, and bounded (F14 RAWF2, 2026-12-22)
 
@@ -11924,3 +12009,69 @@ more distinct texts); the same test with `clock: false` still decodes to one ide
 is a P picture under 1.2 KB, a whole new text is an IDR, the group budget forces an IDR, a one-hour clock stays under 256 KiB
 a group, a changed last macroblock has no trailing skip run, the row-wise comparison and the background map equal the
 macroblock-by-macroblock rules, `Canvas::block` equals `put` on each pixel.
+
+## D210 - A listening MPEG-TS source locks to the first sender of whole transport-stream packets, queues under a byte bound and reads the datagrams as one stream (F14 RAWNET3, 2026-12-26)
+
+`udp://` and `udp+mpegts://` (`crates/rawnet`) listen: an encoder pushes
+MPEG-TS at a port. MediaMTX 1.21.3 (`internal/staticsources/mpegts`, read, not
+copied) binds the socket, filters by `?source=` and feeds every datagram it gets
+to one demuxer; the track list is fixed once the first frames of the program are
+seen. go2rtc 1.9.15 has no such source: its users write
+`ffmpeg:udp://127.0.0.1:P#video=copy#audio=copy`, which starts an FFmpeg
+that listens when the first viewer asks and publishes into go2rtc's own RTSP
+server (command measured with `log: exec: debug`: `ffmpeg -hide_banner -v error
+-i udp://127.0.0.1:P -c:v copy -c:a copy -f rtsp rtsp://127.0.0.1:R/<hash>`).
+
+What oxrtc does, and why it is the same or better:
+
+- **The same**: the address as `udp+mpegts://ip:port`, `?source=` and
+  `?interface=` (the two spellings of the scheme), one socket a source, the
+  first transport-stream bytes start the stream.
+- **Better, the sender is locked.** The first sender of whole transport-stream
+  packets (a datagram of 188, 192 or 204 bytes times n, each with its sync
+  byte) holds the source; another address and port is counted and ignored until
+  the first has been silent for 2 s, when the next valid sender takes over (an
+  encoder restarted from another source port is carried on). Measured on a
+  looped H.264+AAC stream with a second FFmpeg pushing the same material 2 s
+  out of step for 7 s, a viewer reading 10 s: oxrtc 249 frames, **0** decode
+  errors; MediaMTX 286 frames, **85** decode-error lines (the two streams are
+  interleaved in one demuxer). One pass, one machine, not A B B A.
+- **Better, the tracks are discovered and may change**: `#program=N` follows a
+  program, a stream that appears later is added (go2rtc and MediaMTX fix the
+  list at the start), and a raw bitstream may be pushed instead (`#format=h264`,
+  `hevc`, `adts`, `mjpeg`...) through the same pump.
+- **Better, bounded**: the datagrams wait for the reader in a queue of 4 MiB
+  and what does not fit is shed and counted (`rtp_dropped`); `#max_pps` (50000)
+  sheds a flood before it reaches the demuxer; the sockets are counted by
+  `sources.max_listeners`.
+- **Datagram boundaries mean nothing**: the datagrams are one byte stream read
+  by `TsSource` (D168) through the one raw-format pump; the same frames come
+  whether a stream is cut in 1, 7, 188, 1316, 1317 or 4000 bytes (unit test,
+  and the fuzz target `udp_source` with its proptest twin cut a real stream where the
+  input says).
+- First picture after the viewer asks, camera already pushing (looped
+  640x360 H.264+AAC, one keyframe a second, 5 viewers one after the other, one
+  pass): oxrtc 1250 to 2703 ms (mean 1762), MediaMTX 1828 to 2687 ms (mean
+  2228). go2rtc's `ffmpeg:udp://` produced **no picture in 5 of 5 viewers, even
+  with 45 s allowed**: its FFmpeg is started by the viewer, probes a stream it
+  joins mid-GOP and is stopped by go2rtc at about 7 s with only decoder
+  messages in its error (`non-existing PPS 0 referenced`); a plain `ffmpeg -i udp://`
+  on the same stream does decode, so the cause is go2rtc's start and not the
+  stream; not further analysed, and not claimed for other encoders.
+- One viewer reading for 10 s, tree CPU and RSS (one pass): oxrtc 0.3 % and
+  18 MB, MediaMTX 0.9 % and 41 MB (go2rtc not measured: no picture).
+
+**Not better, and said.** Through a relay that drops 1 % of the datagrams (22
+of 1818), a viewer reading 10 s received **91 frames from oxrtc with no decode
+error and 211 from MediaMTX with 7 decode-error lines**. `TsSource` (D168) drops
+what a lost packet broke and a picture track waits for its next keyframe, so at
+a keyframe a second and two losses a second most of the time is a frozen
+picture instead of MediaMTX's damaged one. That is a policy of TSDMX2, not of
+this source; the owner decides whether a UDP source should pass the damaged
+pictures on after a loss (an option) or keep waiting for the keyframe (the
+default today). Listed in the roadmap.
+
+Not measured: the browser read (WebRTC in headless Edge), the encoders other
+than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
+`sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
+(1000 ms, 100 to 30000).

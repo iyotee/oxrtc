@@ -251,6 +251,29 @@ pub fn auth() -> Auth {
 /// The profiler's own token, for an API built by [`profiled`].
 pub const PROFILER_TOKEN: &str = "prof-tok-1234";
 
+/// The metrics page's own token, for an API built by [`profiled`].
+pub const METRICS_TOKEN: &str = "metrics-tok-5678";
+
+/// A source with nothing to say: the page of the API's own numbers.
+pub struct NoSource;
+
+impl oxrtc_api::MetricsSource for NoSource {
+    fn collect(&self, _out: &mut oxrtc_metrics::Builder) {}
+    fn compat(&self, _sessions: bool) -> oxrtc_metrics::compat::Input {
+        oxrtc_metrics::compat::Input::default()
+    }
+}
+
+/// `s` with the metrics page on its own token, on the API's listener.
+pub fn with_metrics_page(s: ApiState) -> ApiState {
+    s.with_metrics(
+        &oxrtc_api::config::MetricsSection { enabled: true, cache_ms: 0, ..Default::default() },
+        Auth::Credentials { basic: None, bearer: Some(METRICS_TOKEN.into()) },
+        false,
+        Arc::new(NoSource),
+    )
+}
+
 /// An ONVIF device that answers `200` to anything: the routes it serves are
 /// outside the API's credential, and the pages' examples are answered by it.
 #[derive(Debug)]
@@ -262,17 +285,18 @@ impl oxrtc_api::OnvifDevice for NullOnvif {
     }
 }
 
-/// An API with the profiler on, its longest capture one second (a route
-/// answered with no `seconds` is a one-second capture, not thirty).
+/// An API with the profiler and the metrics page on, the profiler's longest
+/// capture one second (a route answered with no `seconds` is a one-second
+/// capture, not thirty).
 pub fn profiled() -> Api {
     Api::build(|s| {
-        s.with_onvif(Arc::new(NullOnvif)).with_profiling(
+        with_metrics_page(s.with_onvif(Arc::new(NullOnvif)).with_profiling(
             Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
             1,
             false,
             None,
             oxrtc_core::CancellationToken::new(),
-        )
+        ))
     })
 }
 
