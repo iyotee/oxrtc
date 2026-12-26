@@ -1535,7 +1535,7 @@ call before it has authenticated answer with no credential: `GetSystemDateAndTim
 stream's name - needs it.
 
 A request with no credential is `401` with `WWW-Authenticate` offering Digest
-(SHA-256, then MD5) and, with Basic on, Basic, and a `ter:NotAuthorized` SOAP fault.
+(MD5 first, then SHA-256: a client signs with the first challenge it reads, and the Windows build of curl cannot sign with SHA-256) and, with Basic on, Basic, and a `ter:NotAuthorized` SOAP fault.
 A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, the
 SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
 is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s

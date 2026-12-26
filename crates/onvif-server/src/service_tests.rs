@@ -324,6 +324,25 @@ fn a_request_that_is_not_soap_is_a_fault_not_a_crash() {
 }
 
 #[test]
+fn an_empty_post_without_a_credential_is_the_challenge_not_a_fault_about_the_body() {
+    // curl --digest, and every client that probes before it signs, sends the
+    // first request with no body: the 401 is what tells it how to sign.
+    let (d, _) = device(secured());
+    let mut probe = post::<GetDeviceInformation>(Version::V12, &(), None, 5);
+    probe.body = Vec::new();
+    let r = d.handle(&probe);
+    assert_eq!(r.status, 401);
+    assert!(r.headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("www-authenticate") && v.starts_with("Digest")));
+    // A caller that has signed gets the fault about its body, and one that
+    // signed wrongly the 401 again.
+    probe.headers.push(("authorization".to_string(), "Basic YWRtaW46cHc=".to_string()));
+    assert_eq!(d.handle(&probe).status, 400);
+    probe.headers.pop();
+    probe.headers.push(("authorization".to_string(), "Basic YWRtaW46eA==".to_string()));
+    assert_eq!(d.handle(&probe).status, 401);
+}
+
+#[test]
 fn an_unknown_operation_or_service_is_a_soap_fault_not_text_plain() {
     let (d, _) = device(Settings::default());
     let body = |ns: &str, op: &str| {
