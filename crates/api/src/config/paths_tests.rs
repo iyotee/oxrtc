@@ -122,6 +122,12 @@ fn a_size_is_a_number_then_a_unit() {
     assert_eq!(size("5B").unwrap(), 5);
     assert_eq!(size("5KiB").unwrap(), 5 * 1024);
     assert_eq!(size(" 5T ").unwrap(), 5 * 1024 * 1024 * 1024 * 1024);
+    // MediaMTX 1.21.3 reads the petabyte and the exabyte too (`1PB`, `0.5E`), measured on the binary.
+    assert_eq!(size("1P").unwrap(), 1 << 50);
+    assert_eq!(size("1PiB").unwrap(), 1 << 50);
+    assert_eq!(size("0.5E").unwrap(), 1 << 59);
+    assert_eq!(size("7EB").unwrap(), 7 << 60);
+    assert!(size("8E").is_err(), "2^63 bytes and more are refused, where MediaMTX wraps (D141)");
     for bad in ["100", "10 M", "-5M", "5X", "M", "", "1e3M", "99999999999T", "nanM"] {
         assert!(size(bad).is_err(), "{bad}");
     }

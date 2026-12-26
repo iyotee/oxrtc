@@ -11466,6 +11466,46 @@ recording lane (F19) that would read it. The audio-to-picture offset through a b
 viewer (the 45 ms bound of D30) is not measured by this decision; see the ROADMAP line.
 
 
+## D191 - The path configuration API: MediaMTX's CRUD, nothing kept from a failed change, secrets hidden, off unless the file allows it (N-PATHS-REGEX PA2, 2026-12-22)
+
+**What MediaMTX 1.21.3 does (measured on the binary).** `POST /v3/config/paths/add/<name>`, `PATCH .../patch/<name>`, `POST .../replace/<name>`,
+`DELETE .../delete/<name>` and `GET`/`PATCH /v3/config/pathdefaults/...` change the running configuration in memory (never the file),
+answer `{"status":"ok"}` or `{"status":"error","error":"..."}`, and ask for no `Content-Type`. A body is read by Go's decoder
+(`json: unknown field "x"`, `json: cannot unmarshal string into Go value of type bool`), then the load-time rules apply. Three things
+a user would not want: a patch that fails validation **stays** in the running configuration, so that every later change, of any path,
+answers the same error until the process restarts (a `source` of `<redacted>` sent in a patch did it); `GET` returns passphrases
+and bearer tokens as they are; durations and sizes are written in their own forms (`1h0m0s`, `2d`, `""` for zero; `1.5G`, `0B`).
+go2rtc has no path configuration: its `PUT /api/streams` changes one stream's sources and nothing else.
+
+**What oxrtc does.** `GET`, `POST`, `PATCH`, `PUT` and `DELETE /api/paths/config[?name=]` and `GET`/`PATCH /api/paths/defaults`
+(`crates/api/src/paths_{conf_json,store,config_routes}.rs`): MediaMTX's semantics (a second add is `400 path already exists`, a patch of a
+missing entry `404 path not found`, a replace creates, a second delete is 404, `all`, `all_others` and `~^.*$` are one entry), its words where the rule is the same
+(the unknown-field, the type and the name refusals; the file's own words for the value rules), its notation (the keys, the durations and sizes
+as it writes them, held to goldens recorded from the binary). Three choices that go further, each with its measurement:
+
+1. **A change that fails changes nothing.** The next table is built from a copy, checked with every rule of the file for every entry (a change of
+   `pathDefaults` can break an entry), and only then handed to the backend under one lock; two changes never start from the same table.
+2. **Secrets are not returned.** A passphrase, a bearer token and a credential read `<redacted>`; a source, a forward destination and a list
+   of sources read as the rest of the API shows them. A body that sends a hidden value back as shown keeps the old one (the object read, one key changed
+   and written back is the editor's whole cycle); the word with nothing behind it is refused.
+3. **Off unless the file allows it** (`api.allow_path_changes`, default `false`, as `allow_config_write` and `allow_reload`): a caller who changes a path
+   decides which hosts the server connects to. `Content-Type: application/json` is required (a cross-site form can send any bytes with the other types),
+   a body is 64 KiB at most, 20 changes a minute per address, 1024 entries.
+4. **The keys that run a command or write a file are the file's alone, and every source passes the hub's check** (`paths_guard.rs`). MediaMTX's
+   `Path` struct gives the API every key with a JSON tag, hooks included (`conf/path.go`, no filter in `internal/api`: read in the source, not run), so
+   its credential holder can have the server run a command (`runOnInit`) or write a file. Here a change through the API may keep the hooks (`runOn*`),
+   `recordPath`, `alwaysAvailableFile`, `rpiCameraTuningFile` and the `forward` destinations as they are in force and may not give them another value:
+   `403`, naming the key, never the value (a round trip of a whole entry as read passes; clearing a hook does not; deleting an entry does, it only takes a
+   command away). The rule compares the value in force, so it needs no list of "files that allow it" until F19, F23 and F25 bring their own keys; those lanes
+   add the permission where the family is served. Every source the new table gives is built with a sample name and sample captures (a `$G2` the key has no
+   group for is refused, as the file's reading does) and handed to `Hub::check`, the check `PUT /api/streams` ends in: an unsupported scheme (`exec:`,
+   `echo:`, `expr:`, `file:`), a URL that does not parse or a loop of aliases is `400` with the source redacted. Tests: `crates/api/tests/paths_guard.rs`.
+
+**Done and not.** The table behind the routes is the file's, kept in memory (`MemoryPaths`); the `PathsBackend` trait is the seam where
+`Hub::apply_paths` (PC4) applies a new table to the streams and PF5 writes the file. Until they land a change is validated, counted and read back
+but reaches no stream and is lost at the next start; the docs say so. The size units `P` and `E` that MediaMTX reads were added to the file's parser
+on the way (PF1 stopped at `T`).
+
 ## D205 - An RTSP request URI is read by one function, percent-decoded once, and a bad escape is a 400 (N-PATHS-REGEX PE2, 2026-12-26)
 
 **Decision.** `oxrtc_core::paths::rtsp_target(path, query)` is the only reading of what an RTSP request URI asks for. The path is percent-decoded once and loses the slashes at its edges; the query is kept as written; a `%` not followed by two hexadecimal digits, or decoded bytes that are not UTF-8, make no target and the request is answered `400`. The reader (`DESCRIBE`), the publisher's `_publish/<token>` path and the credential check all go through it, so what is checked is what is looked up. The name is then a stream name under `validate_stream_name` wherever it becomes a stream (no `..` segment, no control character, 256 bytes at most). The control a `SETUP` URL appends (`/trackID=N`, `/streamid=N`, one to three digits) is dropped only by the caller that asks for it, after the whole path found no stream, so a stream may be called `cam/trackID=0` as on go2rtc.

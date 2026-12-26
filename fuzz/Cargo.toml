@@ -375,6 +375,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_body"
+path = "fuzz_targets/paths_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_query"
 path = "fuzz_targets/control_query.rs"
 test = false
