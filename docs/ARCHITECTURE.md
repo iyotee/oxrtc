@@ -257,7 +257,7 @@ sequence headers and temporal units, `av1C` and the RFC 6381 strings. `fuzzing_w
 **The codec seams (F30 CDC2, D154).** Every place that decides per codec is a table or a registry, one file per
 codec family, so that the codec streams add files and a registration line and never an arm of a shared match: the RTSP
 client's `codec_table.rs` (rtpmap name and static payload type to codec), `crates/depacketize/src/own.rs` (the `FrameRtp`
-trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193), with `own/run.rs` for the rule they share, a gap
+trait and its `REGISTRY`: `own/vp8.rs`, `own/vp9.rs` and `own/av1.rs` since F30 WEB3 (D193) and the MPEG families of MPG3 (D195: `own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs`, with `picture.rs` for the picture loss rule, `clock.rs` for the dates and `fmtp.rs`), with `own/run.rs` for the rule they share, a gap
 in a picture; asked once retina has no depacketizer; the `max_frame` cap and the loss accounting stay in
 `TrackDepacketizer`), `crates/rtsp-server/src/packetize/` (the `Payloader` trait, `Family` rows: `h26x`, `aac`, `samples`,
 `opus`, `jpeg`, and what `sdp.rs` reads for `a=fmtp`, the static payload type and `ANNOUNCE`), `crates/webrtc/src/codecs/` (the
@@ -2074,7 +2074,8 @@ resolution (PC3) and the settings in force on a stream (PC4) are the next steps,
 | `capture.rs` | `CaptureHosts`: the machines a source made from a client's name may connect to (names, addresses, networks; never loopback, link-local, unspecified or multicast) |
 | `table.rs` | `PathTable::build(defaults, entries)` (1024 entries, MediaMTX's refusals in its words), `find` (exact, patterns in byte order, the alias; a name no client could choose never reaches a pattern), `effective` (the entry's or the defaults' settings), `PathTables` (the holder: `current`, `swap`); `Found`, `Via`, `NotConfigured`, `TableError`, `EntryError` |
 | `diff.rs` | `PathTable::diff(old, new) -> ReloadPlan`, `classify`, `Change` (`Unchanged`, `Hot`, `Recreate`), `EntryChange` (`Added`, `Unchanged`, `HotUpdate`, `Recreate`, `Removed`), `needs_rematch` |
-| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template` and `path_table` |
+| `route.rs` | `rtsp_target(path, query)` -> `RtspTarget` (N-PATHS-REGEX PE2, D205): what an RTSP request URI asks for, read by one function for the reader, the publisher and the credential check: the path percent-decoded once (a bad escape or non-UTF-8 bytes is no target), slashes at its edges dropped, the query kept as written; `stream_name()` checks the result as a stream name; `without_control()` is the path minus a trailing `trackID=N` or `streamid=N`, which a caller asks for only after the whole path found no stream |
+| `fuzzing.rs`, `table_fuzzing.rs` | the harnesses of the targets `path_pattern`, `path_template`, `path_table` and `rtsp_target` |
 
 `hub::validate_name` is `validate_stream_name`; `Hub::get` is unchanged and never creates. **For the lanes that
 touch names**: the recorder (F19) and every protocol that publishes keep the plain rule until they move to

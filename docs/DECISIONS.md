@@ -11462,3 +11462,62 @@ address (OBS's Server and Bearer Token fields) and the FFmpeg and GStreamer comm
 **Not here.** MediaMTX's `/<name>/publish` and `/<name>/` (WHIPR3's routes); the WebTorrent share row; the microphone to a camera (F12B2); the
 WHIP route and the real ingest behind `/api/ws?dst=` (WHIPR1 and WHIPE2/WHIPR2 each landed a half: the binary still answers "publishing over WebRTC
 is not supported by this server yet", and the page shows that sentence). The home assistant cards are viewers of `/api/ws?src=` and use no page.
+
+## D205 - An RTSP request URI is read by one function, percent-decoded once, and a bad escape is a 400 (N-PATHS-REGEX PE2, 2026-12-26)
+
+**Decision.** `oxrtc_core::paths::rtsp_target(path, query)` is the only reading of what an RTSP request URI asks for. The path is percent-decoded once and loses the slashes at its edges; the query is kept as written; a `%` not followed by two hexadecimal digits, or decoded bytes that are not UTF-8, make no target and the request is answered `400`. The reader (`DESCRIBE`), the publisher's `_publish/<token>` path and the credential check all go through it, so what is checked is what is looked up. The name is then a stream name under `validate_stream_name` wherever it becomes a stream (no `..` segment, no control character, 256 bytes at most). The control a `SETUP` URL appends (`/trackID=N`, `/streamid=N`, one to three digits) is dropped only by the caller that asks for it, after the whole path found no stream, so a stream may be called `cam/trackID=0` as on go2rtc.
+
+**What the references do.** go2rtc 1.9.15 (measured with a raw `DESCRIBE`): `/a%zz` and `/a%` close the connection with no status; every name it has no producer for is `404`. Its stream names are the decoded path with the slashes trimmed (`a/b`, `a b`, `x:y` all work, which the PE1 corpus and `crates/core/src/paths/name.rs` record). MediaMTX 1.21.3 names a path by its grammar (`0-9 a-z A-Z _ - / .`, PE1 golden `selection`): a percent-encoded name is outside it and matches no path. Its answer to a bad escape was not measured here.
+
+**Why this is the same or better.** A name go2rtc serves is served; a name MediaMTX serves is served; and where go2rtc leaves the client with a closed socket oxrtc says `400`, which a client can log. One function for the three readings means the credential check and the lookup cannot disagree about what a name is (an encoded `%5Fpublish` is the reserved prefix to both). The fuzz target `rtsp_target` and its proptest twins hold: no panic, a returned stream name is valid and has no `..` segment, the query is unchanged, the control strip only takes a suffix off and ends.
+
+**Not in this decision.** Dynamic creation and the per-address limit (PC3's `Hub::resolve`), the redirect status (the PE1 golden is `302`, the plan said `301`: PE5), `maxReaders`.
+
+## D195 - MPEG in RTP: what each family reads, what comes out, and what a loss costs (F30-CODECS, MPG3, 2026-12-22)
+
+F30 MPG3. `crates/depacketize/src/own/{mpeg4v,mpeg12v,mpa,ac3,latm}.rs` are the six encodings retina has no depacketizer for,
+registered in `own::REGISTRY` (D154) and mapped by the RTSP client's `codec_table.rs`: `MP4V-ES` to `Codec::Mpeg4Video`,
+`MPV` (static type 32) to `Mpeg12Video`, `MPA` (static type 14) to `MpegAudio`, `AC3` to `Ac3`, `EAC3` to `Eac3`, and
+`MP4A-LATM` to `Codec::Aac` (the access units and the `AudioSpecificConfig`, as every other AAC source gives them). The
+parsers are MPG2's (D133); nothing here reads a bitstream beyond a start code, a sync word and a length.
+
+**What goes in and what comes out.** The payload formats are the RFCs': 3016 (MP4V-ES: a slice of the elementary stream,
+the VOP ends at the marker; MP4A-LATM: an `AudioMuxElement`, `cpresent` default 1), 2250 (MPV: a 4-byte header, 8 with the
+MPEG-2 extension; MPA: 4 bytes whose last two are the fragmentation offset), 4184 (AC-3: `MBZ(6) FT(2) NF(8)`, type 0 whole
+frames, 1 and 2 the first piece, 3 a later one) and 4598 (E-AC-3: `MBZ(7) F(1) NF(8)`). A picture is the packets of one
+timestamp up to the marker (or up to the next timestamp, for a camera that sets none and loses nothing). Sound frames
+come out one by one. An E-AC-3 frame out is an access unit (an independent frame of substream 0 and what depends on it), as
+`dec3` and an MP4 sample want it, let go when the next begins.
+
+- **The configuration is put in front of what needs it.** An intra VOP with no Video Object Layer of its own gets the
+  `fmtp` `config=` (or the last layer seen in band) before it; an intra MPEG picture with no sequence header gets the last
+  one seen. MediaMTX does the same for MPEG-4 (`internal/stream/format_updater.go`); it does not for MPEG-1/2, whose first
+  GOP then reaches a reader with no header (measured: 18 pictures before the first one that has it, below). A stream starts at the first intra
+  picture that has a sequence header, in band or learned: the pictures before it cannot be decoded and are left out.
+- **A loss costs a picture and what refers to it.** A picture that lost a packet, or whose start is gone, is dropped,
+  and so is every picture after it up to the next intra picture (`Gate`): P and B pictures of a lost reference decode to
+  garbage in FFmpeg, and the browser fallback (CDC5) would encode that garbage. Sound loses only the frame: a piece held
+  of a cut frame is dropped by a loss or by an offset that does not continue it, and the next frame is dated by its own
+  packet.
+- **Audio dates.** The first frame of a packet is dated by the RTP timestamp, the rest by the samples before them as an
+  exact rational of the clock (`own/clock.rs`: 1152 samples at 44.1 kHz are 2351.02 ticks of 90 kHz, a day of frames ends
+  on the exact tick). A timestamp within two ticks of the count keeps the count's date (evenly spaced frames from a
+  sender that rounds each packet), any other starts the count again from it.
+- **Bounds.** Every piece held is bounded (8 KiB for a cut audio frame, `max_frame` for a picture, judged on `pending()`
+  after each packet as for every own depacketizer); a payload shorter than its header is an error that resets the track;
+  an `AudioMuxElement` that does not parse is an error; `cpresent=0` with no usable `config=` is refused at SETUP.
+
+**What the references send, measured on the MPG1 captures** (FFmpeg 8.0.1 as the camera, then MediaMTX 1.21.3 and go2rtc
+1.9.15 serving it; `crates/depacketize/tests/mpeg_rtp.rs` reads all three and asserts the frames equal the packets' own
+bytes cut by the markers, the headers and the parsers' split): FFmpeg is exact on every point, to the tick. MediaMTX
+sends the first GOP of MPEG-1/2 video with no sequence header, packs several AC-3 frames into one payload that it then
+fragments (type 1 with `NF` 2 carrying three frames: not what RFC 4184 says, read as the bytes held, every whole frame out),
+aggregates MPEG audio frames into packets it dates by an increment of its own (14976 over three frames on a VBR MP3), and
+dates 22.05 and 24 kHz MPEG audio in samples rather than 90 kHz ticks; go2rtc does the same for the low rates, dates the
+other frames from its own clock (within a frame of the count), and writes an empty media type (`m= 0 RTP/AVP 96`) for
+codecs it does not name, which the client's table accepts for these six names. Their timestamps are followed as sent: a
+sender's clock is the sender's. MediaMTX reads MP4V-ES, MPV, MPA, AC-3 and LATM into its own formats and has no E-AC-3
+(MPG1); go2rtc cannot depacketize any of them and relays the RTP by name. oxrtc reads all six, E-AC-3 included.
+
+Proof: ROADMAP, MPG3. Changes if: a captured sender turns out to need a rule the RFC does not give (add it here with the
+capture), or CDC5's browser fallback wants the loss rule per consumer.
