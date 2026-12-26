@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_norway::{Mapping, Value};
 
+use super::overrides;
 use super::print::{Effective, refuse_masks};
 use super::provenance::Provenance;
 use super::{Config, ConfigError, ExpandContext, MAX_CONFIG_BYTES, expand, parse};
@@ -273,14 +274,23 @@ pub fn is_strict_warning(warning: &str) -> bool {
 }
 
 /// [`load_layers`], without logging, and with the merged tree. One file is
-/// read as it is (its errors name its own lines).
+/// read as it is (its errors name its own lines). The environment
+/// (`OXRTC_<SECTION>_<KEY>`, F22KY3) is the last piece: it beats every other.
 pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
+    load_layers_tree_with(layers, &overrides::from_process()?)
+}
+
+/// [`load_layers_tree`] with the environment given: the `OXRTC_*` variables
+/// as (name, value) pairs.
+pub fn load_layers_tree_with(layers: &[Layer], env: &[(String, String)]) -> Result<LoadedTree, ConfigError> {
+    let applied = overrides::apply(env)?;
     let mut ctx = ExpandContext::from_process();
-    if let [Layer::File(path)] = layers {
+    if let ([Layer::File(path)], true) = (layers, applied.pieces.is_empty()) {
         let (text, mut warnings) = read_expanded(path, &mut ctx)?;
         let tree = tree_of(&text)?;
         let (config, said) = parse(&text)?;
         warnings.extend(said);
+        warnings.extend(applied.warnings);
         register_secrets(&config, &mut warnings);
         let provenance = Provenance::of(&tree, 1);
         let sources = vec![path.display().to_string()];
@@ -291,7 +301,7 @@ pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     }
     let mut tree = Value::Mapping(Mapping::new());
     let mut missing: Option<ConfigError> = None;
-    let mut read_any = false;
+    let mut read_any = !applied.pieces.is_empty();
     let mut said = Vec::new();
     let mut provenance = Provenance::default();
     for (index, layer) in layers.iter().enumerate() {
@@ -312,11 +322,17 @@ pub fn load_layers_tree(layers: &[Layer]) -> Result<LoadedTree, ConfigError> {
     if let (false, Some(error)) = (read_any, missing) {
         return Err(error);
     }
+    let mut sources: Vec<String> = layers.iter().map(Layer::describe).collect();
+    for piece in applied.pieces {
+        sources.push(format!("env {}", piece.name));
+        provenance.merge(&piece.tree, sources.len());
+        crate::config_file::merge(&mut tree, piece.tree);
+    }
     let text = serde_norway::to_string(&tree).map_err(|e| ConfigError::Yaml(e.to_string()))?;
     let (config, warnings) = parse(&text)?;
     said.extend(warnings);
+    said.extend(applied.warnings);
     register_secrets(&config, &mut said);
-    let sources = layers.iter().map(Layer::describe).collect();
     LoadedTree { config, tree, warnings: said, provenance, sources }.finished()
 }
 

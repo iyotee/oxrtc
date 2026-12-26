@@ -10931,6 +10931,63 @@ an RTSP reader on each) and asks both the same 33 routes: status, keys and JSON 
 every error, equal except the listed differences; both servers' answers are validated against MediaMTX's own
 `api/openapi.yaml`.
 
+## D186 - Environment overrides `OXRTC_<SECTION>_<KEY>` come from the key registry, are read last, name their variable in every error and never echo a value (F22KY3, 2026-12-22)
+
+A container is configured by its environment: a Docker `-e`, a Compose `environment:` list, a Kubernetes `env:`. The
+question is how a variable becomes a key without a second parser, and what it does against a file.
+
+What the references do, read in MediaMTX's `internal/conf/env/env.go` and measured on 1.21.3 with 10 variables
+(`MTX_*`, a scratch script that starts the real binary on an empty file and asks `/v3/config/paths/list`):
+`MTX_PATHS_CAM2_SOURCE` made the path `cam2` with that source and `MTX_PATHS_CAM2_SOURCEONDEMAND=yes` set its flag; the
+name of a path is lower case (`MTX_PATHS_Cam2_SOURCE` made nothing); a variable that names no key
+(`MTX_NOSUCHKEY=1`) is ignored in silence, and `MTX_PATHS_CAM2_NOSUCH=1` made a path `cam2` with source `publisher`
+anyway; the snake case spelling `MTX_PATHS_CAM2_SOURCE_ON_DEMAND` did nothing; a bad number or boolean stops the
+start with exit 1 and a message that repeats the value (`MTX_WRITEQUEUESIZE: strconv.ParseInt: parsing "lots"`,
+`MTX_API: invalid value 'maybe'`). go2rtc has no override: its `${NAME}` substitution (D132) is the nearest thing, and
+it works only in a file.
+
+Decisions:
+
+1. *The registry, not reflection.* A variable is matched against the rows of `config/keys` by their path in capitals
+   (`api.max_connections_per_ip` is `OXRTC_API_MAX_CONNECTIONS_PER_IP`), so a key's own underscores are not
+   ambiguous and a lane that adds a key gets its variable with its row. A test walks every row and checks that its
+   variable resolves back to it. MediaMTX reflects over its structs: the same result, but a typo it cannot tell from a
+   key.
+2. *Read last.* The environment is a piece after every file, inline text and `-c key=value`, so it beats them, as a
+   Docker `-e` beats the file of the image (MediaMTX's order). `--print-config` and `GET /api/config?effective` name
+   the variable that set each value (`env OXRTC_API_LISTEN`); `load_layers_tree` is the only place that reads the
+   process environment, and `load_layers_tree_with` takes it as an argument for the tests and the fuzz target. A start
+   with no file at all and at least one variable that sets or tries to set a key runs on the environment (the Docker
+   case); with no file and no such variable it is still the refusal that lists the places looked in.
+3. *Kinds, not guesses.* A boolean takes `yes` and `no` besides `true` and `false` (MediaMTX's words; `on`, `off`, `1`
+   and `0` too, in any case); a count is a whole number checked against the row's bounds; a word from a fixed set is
+   matched without regard to case and written canonically; a list is comma separated, and an empty value is an empty
+   list (MediaMTX's rule); a list of maps is built by index (`OXRTC_WEBRTC_ICE_SERVERS_0_URLS`); an empty value of any
+   other kind leaves the default. A stream's source is never split (an FFmpeg source holds commas): several sources
+   are `_0` to `_7`.
+4. *Names of maps in lower case, as MediaMTX; its two silences are errors here.* `OXRTC_STREAMS_GARDEN` is the stream
+   `garden`; a name with a capital, a `-` or a `.` is given with `-c`. A variable that matches no key is a warning that
+   names it, and an error under `app.strict` (MediaMTX: nothing, and a phantom path). A key of a path is accepted flat
+   (`SOURCEONDEMAND`, MediaMTX's) and in snake case (`SOURCE_ON_DEMAND`, which MediaMTX ignores); the longest key that
+   ends the name wins.
+5. *An error names the variable and never its value* (`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least
+   1`), where MediaMTX echoes the text. A variable that sets a credential registers its value so that no log shows
+   it. Two variables for one key (`OXRTC_API_LISTEN` and `oxrtc_api_listen`, a stream given plainly and by index) are
+   an error that names both. A value is at most 64 KiB and at most 4096 variables are read.
+6. *What is not a key.* `OXRTC_CONFIG`, `OXRTC_CONFKEY`, the tool paths (`OXRTC_FFMPEG`, `OXRTC_FFPROBE`,
+   `OXRTC_GO2RTC`, `OXRTC_MEDIAMTX`), the daemon's marker and the benchmark's and the proofs' prefixes are a constant
+   of the module, left alone with no warning; a test holds that none of them is also a key.
+
+Not done, listed: `forward` and `alwaysAvailableTracks` (lists of maps of a path) and a path named by a regular
+expression cannot be written in a variable's name and are given in a file; `OXRTC_CONFKEY` (the encrypted file) is
+reserved and read by no one yet.
+
+Proof: `apps/oxrtc/tests/config_env.rs` runs the built binary on an empty directory with only `OXRTC_*` variables
+(the streams, the effective view with its sources, a bad value, an unknown name under `--strict`, the environment
+over a file); `fuzz/fuzz_targets/config_env.rs` with its proptest twins holds that the result does not depend on the
+order of the variables, that an error names a variable of the input and repeats no value, and that a credential is
+read back as written.
+
 ## D182 - Any authenticated client publishes into a stream by its name over RTSP: the ingest judges it, the stream is taken at `RECORD`, a publisher is never asked a reader's credential (F13P2, 2026-12-22)
 
 F13P2: the RTSP side of D80's registry. Measured with FFmpeg 8.0.1 publishing H.264 (and AAC, MP3) over RTSP/TCP on
