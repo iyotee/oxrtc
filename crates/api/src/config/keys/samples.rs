@@ -111,6 +111,7 @@ pub(super) fn valid(kind: &Kind) -> Vec<Value> {
             vec![seq(vec![Value::Mapping(server)])]
         }
         Kind::Section => Vec::new(),
+        Kind::Sampled { valid, .. } => valid.iter().map(|w| text(w)).collect(),
     }
 }
 
@@ -142,6 +143,7 @@ pub(super) fn refused(kind: &Kind) -> Vec<Value> {
         Kind::List(_) => vec![seq(vec![seq(vec![text("zq9x")])])],
         Kind::Ports => vec![text("zq9x"), seq(vec![number(1)]), seq(vec![number(50000), number(40000)])],
         Kind::Memory => vec![text("zq9x"), text("0%"), text("101%")],
+        Kind::Sampled { refused, .. } => refused.iter().map(|w| text(w)).collect(),
         Kind::OneOrMany(_) | Kind::Origins | Kind::Records | Kind::Section | Kind::Any => Vec::new(),
     }
 }

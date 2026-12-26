@@ -32,12 +32,14 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-playback = { path = "../crates/playback", features = ["fuzzing"] }
 oxrtc-onvif = { path = "../crates/onvif", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
 oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
+oxrtc-hooks = { path = "../crates/hooks", features = ["fuzzing"] }
 oxrtc-rawnet = { path = "../crates/rawnet", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
@@ -46,6 +48,7 @@ oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
+oxrtc-onvif-server = { path = "../crates/onvif-server", features = ["fuzzing"] }
 oxrtc-wsd = { path = "../crates/wsd", features = ["fuzzing"] }
 
 # The same patched h264-reader as the main workspace (third_party/README.md),
@@ -167,6 +170,13 @@ bench = false
 [[bin]]
 name = "turn_datagrams"
 path = "fuzz_targets/turn_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_template"
+path = "fuzz_targets/hook_template.rs"
 test = false
 doc = false
 bench = false
@@ -585,6 +595,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "playback_query"
+path = "fuzz_targets/playback_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_commands"
+path = "fuzz_targets/rtmp_commands.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "recstore_name"
 path = "fuzz_targets/recstore_name.rs"
 test = false
@@ -816,8 +840,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "soap_request"
+path = "fuzz_targets/soap_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "stream_config"
 path = "fuzz_targets/stream_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "onvif_auth_header"
+path = "fuzz_targets/onvif_auth_header.rs"
 test = false
 doc = false
 bench = false

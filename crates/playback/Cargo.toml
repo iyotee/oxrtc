@@ -1,0 +1,26 @@
+[package]
+name = "oxrtc-playback"
+description = "Playback of oxrtc's recordings: what a request asks (MediaMTX's playback queries, errors and list) and the catalog that answers it. No HTTP types and no network."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the
+# server.
+fuzzing = []
+
+[dependencies]
+# Stream names are the hub's; its boxed future.
+oxrtc-core.workspace = true
+bytes.workspace = true
+# The body of a recording is a stream of chunks, pulled as the client reads.
+futures-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -156,7 +156,7 @@ impl Query {
 /// The API's router: every route, behind authentication, body limit and
 /// request deadline.
 pub fn router(state: ApiState) -> Router {
-    if *state.auth == crate::Auth::Unauthenticated {
+    if *state.settings().auth == crate::Auth::Unauthenticated {
         tracing::warn!("api: authentication is disabled by configuration; any local process controls the server");
     }
     let (quick_timeout, slow_timeout) = (state.timeouts.request(), state.timeouts.slow());
@@ -220,6 +220,12 @@ pub fn router(state: ApiState) -> Router {
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
+        // The recordings (F19), MediaMTX's playback answers: a store is
+        // read before the head, a recording sent under its own bounds.
+        .route("/api/recordings", get(crate::recordings::streams))
+        .route("/api/recordings/segments", get(crate::recordings::segments))
+        .route("/api/recordings/list", get(crate::recordings::list))
+        .route("/api/recordings/get", get(crate::recordings::get))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
         .merge(crate::rtsptoweb::slow(&state))
         // The probes that start FFmpeg: the first call waits for processes (F16 FFAPI1).
@@ -243,14 +249,12 @@ pub fn router(state: ApiState) -> Router {
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
-    let web = if state.web_ui {
-        crate::web::router(false, &state.framing)
-            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
-    } else {
-        Router::new()
-    };
+    // Always mounted: `api.web_ui` and `api.frame_ancestors` are read at
+    // each request, so that a reload moves them (F22RL3).
+    let web =
+        crate::web::router(false).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     // The login page and what it needs, read without a credential (D58).
-    let public = if state.web_ui { crate::web::router(true, &state.framing) } else { Router::new() };
+    let public = crate::web::router(true);
     // The login and the logout, outside authentication: they check the
     // credential themselves (D58).
     let login = Router::new()
@@ -273,6 +277,9 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // The ONVIF device authenticates its callers itself: WS-Security or
+        // HTTP Digest, never the API's Bearer or Basic (D199).
+        .merge(state.onvif.clone().map_or_else(Router::new, |device| crate::onvif::routes(device, None)))
         // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
         .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
             crate::debug_routes::pprof(&state)

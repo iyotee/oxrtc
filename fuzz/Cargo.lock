@@ -1637,6 +1637,7 @@ dependencies = [
  "getrandom 0.3.4",
  "oxrtc-core",
  "oxrtc-diag",
+ "oxrtc-hooks",
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
@@ -1773,6 +1774,7 @@ dependencies = [
  "oxrtc-hass",
  "oxrtc-hls-media",
  "oxrtc-hls-playlist",
+ "oxrtc-hooks",
  "oxrtc-http-client",
  "oxrtc-logsink",
  "oxrtc-metrics",
@@ -1781,6 +1783,7 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-onvif",
  "oxrtc-onvif-client",
+ "oxrtc-onvif-server",
  "oxrtc-rawfmt",
  "oxrtc-rawnet",
  "oxrtc-recstore",
@@ -1824,6 +1827,18 @@ version = "0.3.0"
 dependencies = [
  "oxrtc-core",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxrtc-hooks"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "getrandom 0.3.4",
+ "oxrtc-core",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -1931,6 +1946,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxrtc-onvif-server"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "getrandom 0.3.4",
+ "md-5",
+ "oxrtc-core",
+ "oxrtc-onvif",
+ "sha2 0.10.9",
+ "subtle",
+ "tracing",
+]
+
+[[package]]
 name = "oxrtc-rawfmt"
 version = "0.3.0"
 dependencies = [
@@ -2004,6 +2033,8 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
+ "oxrtc-core",
+ "oxrtc-flv",
  "thiserror 2.0.21",
 ]
 

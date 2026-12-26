@@ -1,0 +1,12 @@
+id: ZREC_SOAK
+title: F19B2 smoke only - S02's recording, retention and probes shortened to a minute; not a published scenario
+measures: [rss_growth, handles, threads, record]
+status: ready
+smoke_only: true
+duration_s: 90
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "10", gop: 10, bitrate: 500k, audio: aac}
+record: {format: fmp4, segment_s: 5, part_ms: 500, delete_after_s: 15}
+playback: if-served
+probe: {every_s: 6, get_s: 4}

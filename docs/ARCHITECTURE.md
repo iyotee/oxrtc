@@ -189,9 +189,26 @@ writes MediaMTX's `moov/udta/mtxi` box; `walk()` looks through a recording
 tree within bounds, never following a link below the root. F19 W2's `FileSink`
 is to write the segments this crate names ("Recording" is to follow).
 
+`crates/playback` (`oxrtc-playback`, F19P1, P2) is the other end of the same
+tree: what a playback request asks and what answers it, with no HTTP type, no
+socket and no file. `query` reads the query of `list` and `get` as MediaMTX
+1.21.3 reads it (its words for each refusal), `WallTime` and `duration` read
+RFC 3339 and Go durations, `answer` and `answer_streams` write the bodies (the
+`/list` array byte for byte, and the control API v3 shapes of
+`GET /api/recordings` and `/segments` with oxrtc's fields beside them), and
+the `Catalog` trait is what the store (F19S3) implements: `knows`, `list`,
+`get`, `streams` and `segments`. `crates/api/src/recordings/` serves the routes
+over a catalog, `playback_server.rs` the same two routes on `playback.listen`.
+
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
-has no socket and no protocol knowledge ("Recording" below).
+has no socket and no protocol knowledge ("Recording" below). Since F19W2 it
+names and writes files through `oxrtc-recstore` (`file.rs`: `FileSinks`, one
+`FileSink` per recorder; `splice.rs`: the `udta/mtxi` box put into `moov`;
+`events.rs`: `RecordEvent` on a broadcast bounded to 256, the oldest dropped).
+`apps/oxrtc/src/record.rs` builds the manager when `record.enabled` and
+`App::shutdown` closes the open segments (durations written) before the hub
+stops.
 
 `crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
 `crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
@@ -293,9 +310,20 @@ the process's `seq` and `boot_id`, makes 32-hex ids from the operating system's 
 source and caps `data` at 16 KiB, flagging the truncation), `rfc3339.rs` (the timestamps,
 no date crate) and `mediamtx.rs` (MediaMTX 1.21.3's thirteen hooks, their variables and
 type strings mapped onto the catalogue). A test holds `docs/HOOKS.md`'s Events table to
-`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. The selectors, the
-templates, the `hooks:` section, the delivery engine and the transport are the next
-steps; the core's emission waits for F21O1's bus (no second bus is built).
+`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. F23 HKA2 adds the
+configuration side: `select.rs` (`StreamSelector` over the paths programme's `PathPattern`,
+so a `~expression` is the same linear-time regular expression as everywhere, 256 bytes and
+64 entries at most; `EventSelector` over the catalogue, a name no event can match is
+refused), `template.rs` (a template parsed once into segments, in a url, header, json,
+form or text context, with the filters `raw`, `json` and `url` and MediaMTX's `$MTX_*`
+spellings; unknown names are listed in the error), `render.rs` (the values a template
+reads), `url.rs` (`HookUrl`, displayed as scheme, host and port only: the URL is a secret;
+`UrlTemplate`), `secret.rs` (`whsec_` base64 or raw text), `config.rs` (`Endpoint`, every
+limit of a rule checked at load, every error naming a key and never a value), `sugar.rs`
+(the per-stream `on_*` keys compiled into rules) and `section.rs` (`HooksConfig`, the
+section as a whole: environment variables read at load, the self-delivery check). The
+delivery engine and the transport are the next steps; the core's emission waits for
+F21O1's bus (no second bus is built).
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
@@ -788,6 +816,24 @@ timeline, not from when the last packet left. A first frame the reader's queue
 drops takes its report with it, and the next frame of that track goes after a
 report of its own; a periodic report dropped with a frame goes with the next. WebRTC hands str0m the frame's
 `received` as its wall clock, and str0m reports from the last frame written.
+
+**oxrtc as an ONVIF device** (`crates/onvif-server`, GAP F18 stream C, `OVC1`
+and `OVC3`, D199) is a sans-socket service core: `DeviceService::handle` takes
+one `Request` (method, target, headers, body, peer, time) and returns one
+`Response`, so the same code serves the API's `/onvif` routes and the own
+listener (`onvif.listen`) and is fuzzed with no network. `auth.rs` decides
+before any operation runs: the ONVIF `PRE_AUTH` operations answer anyone,
+everything else needs one of WS-Security (`PasswordDigest`, or `PasswordText`
+while `onvif.allow_password_text`), HTTP Digest (`digest.rs`, RFC 7616, MD5
+and SHA-256) or Basic, and `limits.rs` counts failures by address (the /64 of
+an IPv6 peer) and answers 429 once 10 fall in 60 s. The crate does not know
+axum: `crates/api/src/onvif.rs` defines the `OnvifDevice` trait with its own
+`OnvifRequest` and `OnvifResponse` (the API depends on no protocol crate),
+registers `/onvif*` outside the API's credential middleware (the device has
+its own credential, `onvif.username`/`password` else the API's) and serves the
+own listener on the API's `serve_with_limits`; `apps/oxrtc/src/onvif_device.rs`
+adapts the two and builds the device from the configuration. The Media
+services (OVC2) are not written: `GetServices` lists the Device service only.
 
 **ONVIF device control** (`crates/onvif-client`, GAP F18 stream B, `OVB1`,
 in progress) is the SOAP over HTTP(S) transport to one camera's ONVIF
@@ -1507,6 +1553,7 @@ report (`ReloadReport`) is the whole interface.
 | `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
 | `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
+| `reload/api_settings.rs` | `ApiSettingsComponent`: the credential, the `api.allow_*` permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui`, `api.reported_version` through `oxrtc_api::SettingsHandle` (D187): one swap, a changed credential ends the web login sessions; `crates/api/src/live.rs` holds `Live<T>` and `Settings`, which every handler reads once at its top (`ApiState::settings()`) |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
 | `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
 | `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |
@@ -1944,7 +1991,8 @@ never a value.
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
 nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+and no clock; nothing listens yet (SRV3). Its commands are read and answered by
+the server session (SRV2, D204).
 
 | Module | What it does | Bounds |
 |---|---|---|
@@ -1953,7 +2001,17 @@ and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
 | `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
 | `message.rs` | the message types and the control messages 1 to 6 | |
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `command.rs` | a command or data message as a `Command` (name, transaction, arguments) and a `Request` (one variant a command: `connect`, `publish`, `play`, `createStream`...), the `connect` object bounded (`ConnectInfo`, `fourCcList`), where a `play` starts (`PlayStart`, FFmpeg's milliseconds too) | text fields 2048 characters, 32 four-cc codes of 8, AMF within `oxrtc_flv::amf::Limits` |
+| `reply.rs` | `_result`, `_error`, `onStatus`, `onFCPublish`, `\|RtmpSampleAccess` as messages, the status codes as constants, the chunk stream ids | descriptions chosen by the session, never the key |
+| `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
+| `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
+| `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
 | `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+
+`tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
+publishes through it (every tag arrives as an event, in order) and plays from
+it, go2rtc 1.9.15's `publish:` pushes into it, MediaMTX 1.21.3's
+`source: rtmp://` pulls from it.
 
 The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and

@@ -45,6 +45,9 @@ class TreeSampler:
     #: CPU already used when a process was first seen in the FIRST sample (the server's start-up).
     _base: dict[tuple[int, float], float] = field(default_factory=dict, repr=False)
     _first_done: bool = field(default=False, repr=False)
+    #: Cumulative (bytes written, write operations) of every process seen, by key: a process that exits keeps
+    #: what it wrote in the sum (F19B2: REC1's write bytes/s and ops/s).
+    _io: dict[tuple[int, float], tuple[int, int]] = field(default_factory=dict, repr=False)
     #: time.monotonic() when sampling began (every sample's `t` counts from it), None before.
     t0: float | None = field(default=None, repr=False)
 
@@ -119,6 +122,11 @@ class TreeSampler:
                         self._camera[key] = None if self._is_root[key] else _camera_of(proc)
                     threads += proc.num_threads()
                     handles += proc.num_handles() if hasattr(proc, "num_handles") else proc.num_fds()
+                    try:
+                        io = proc.io_counters()
+                        self._io[key] = (io.write_bytes, io.write_count)
+                    except (psutil.AccessDenied, AttributeError):
+                        pass  # a platform or a process with no counters: the series just stays flat
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
             self._cpu[key] = times.user + times.system
@@ -150,6 +158,8 @@ class TreeSampler:
             "threads": threads,
             "handles": handles,
             "machine_cpu_pct": psutil.cpu_percent(None),
+            "write_bytes": sum(v[0] for v in self._io.values()),
+            "write_ops": sum(v[1] for v in self._io.values()),
         }
         if previous is not None:
             dt = sample["t"] - previous["t"]
@@ -206,6 +216,14 @@ def background_load(seconds: float = 3.0, top: int = 5) -> dict:
     }
 
 
+def _rate(first: dict, last: dict, key: str) -> float | None:
+    """How fast a cumulative counter grew between two samples; None when a sample lacks it or no time passed."""
+    span = last["t"] - first["t"]
+    if span <= 0 or first.get(key) is None or last.get(key) is None:
+        return None
+    return (last[key] - first[key]) / span
+
+
 def summarize(samples: list[dict], skip_s: float = 2.0) -> dict:
     """Per-run figures from the samples: means over the steady part (after `skip_s`)."""
     steady = [s for s in samples if s.get("t", 0) >= skip_s and "cpu_pct_core" in s]
@@ -237,6 +255,8 @@ def summarize(samples: list[dict], skip_s: float = 2.0) -> dict:
         "rss_mb_max": max(s["rss_mb"] for s in steady),
         "private_mb_mean": mean("private_mb"),
         "machine_cpu_pct_mean": mean("machine_cpu_pct"),
+        "write_bytes_per_s": _rate(first, last, "write_bytes"),
+        "write_ops_per_s": _rate(first, last, "write_ops"),
         "handles_max": max(s["handles"] for s in steady),
         "threads_max": max(s["threads"] for s in steady),
     }

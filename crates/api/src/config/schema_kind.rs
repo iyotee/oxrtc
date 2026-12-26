@@ -60,7 +60,7 @@ pub(super) fn shape(kind: &Kind) -> Value {
         Kind::Network => json!({ "type": "string", "pattern": NETWORK_PATTERN }),
         Kind::Any => json!({}),
         Kind::Color => json!({ "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }),
-        Kind::Path | Kind::Pem => strings(),
+        Kind::Path | Kind::Pem | Kind::Sampled { .. } => strings(),
         Kind::Enum(words) => json!({ "enum": words }),
         Kind::List(inner) => json!({ "type": "array", "items": shape(inner) }),
         Kind::OneOrMany(inner) => one_or_many(shape(inner), MAX_ITEMS),

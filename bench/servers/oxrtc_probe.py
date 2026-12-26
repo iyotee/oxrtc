@@ -11,6 +11,9 @@ binary is started and tried as the scenarios will use it:
 - `webrtc-pull`: `/api/schemes` lists `webrtc`, the source scheme of a pulled WebRTC peer (F29; pull_keys.py): until it
   does, a pulled scenario has no oxrtc run and the session says why;
 - `hass-source`: `/api/schemes` lists `hass`, the source scheme of a Home Assistant camera (N-HASS; hass_keys.py);
+- `onvif-source`: `/api/schemes` lists `onvif`, the source scheme of an ONVIF camera (F18 OVB; onvif_keys.py);
+- `onvif-server`: the OpenAPI description has the route `/onvif/{rest}` (oxrtc as an ONVIF device, OVC3);
+- `onvif-discovery`: the OpenAPI description has `/api/onvif` (the discovery client's route, OVD1/OVB);
 - `rtmp-ingest`: FFmpeg publishes into a stream with no source over its `rtmp.listen`, and the stream is
   then described on its RTSP port;
 - `rtmp-play`: FFmpeg reads one picture of that publication back over RTMP.
@@ -81,6 +84,12 @@ def lists_scheme(schemes: bytes, scheme: str) -> bool:
     return isinstance(listed, list) and scheme in listed
 
 
+def describes_route(description: bytes, route: str) -> bool:
+    """Whether the OpenAPI description has a path that starts with `route` (a path line is `  /api/x:` at two spaces)."""
+    return any(line.startswith(f"  {route}") and line.rstrip().endswith(":")
+               for line in description.decode("utf-8", "replace").splitlines())
+
+
 def is_publish_page(status: int, body: bytes) -> bool:
     """Whether `GET /webrtc.html` answered with a page that reads the `dst` query (a browser camera's page)."""
     return status == 200 and b"dst" in body
@@ -108,6 +117,12 @@ def missing(server_cls) -> dict[str, str]:
             out["webrtc-pull"] = "this oxrtc binary has no WebRTC source yet (/api/schemes does not list webrtc)"
         if status != 200 or not lists_scheme(schemes, "hass"):
             out["hass-source"] = "this oxrtc binary has no Home Assistant source yet (/api/schemes does not list hass)"
+        if status != 200 or not lists_scheme(schemes, "onvif"):
+            out["onvif-source"] = "this oxrtc binary has no ONVIF source yet (/api/schemes does not list onvif)"
+        if not describes_route(description, "/onvif/"):
+            out["onvif-server"] = "this oxrtc binary is no ONVIF device yet (no /onvif/ route in its OpenAPI description)"
+        if not describes_route(description, "/api/onvif"):
+            out["onvif-discovery"] = "this oxrtc binary has no ONVIF discovery yet (no /api/onvif route in its OpenAPI description)"
         if not listening(server.rtmp_port):
             why = "this oxrtc binary opens no RTMP listener (rtmp.listen is not served yet)"
             return {**out, "rtmp-ingest": why, "rtmp-play": why, "record": why,
@@ -133,7 +148,42 @@ def missing(server_cls) -> dict[str, str]:
     except (OSError, RuntimeError) as err:
         why = f"the oxrtc probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
         return dict.fromkeys(("flv", "rtmp-ingest", "rtmp-play", "record", "playback", "whip-ingest", "whip-page",
-                              "webrtc-pull", "hass-source"), why)
+                              "webrtc-pull", "hass-source", "onvif-source", "onvif-server", "onvif-discovery"), why)
+    finally:
+        if publisher is not None:
+            publisher.stop()
+        server.stop()
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _rtsp_publisher_argv(ffmpeg: str, url: str) -> list[str]:
+    return [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi",
+            "-i", "testsrc2=size=64x64:rate=10", "-t", "30", "-c:v", "libx264", "-preset", "ultrafast",
+            "-g", "10", "-pix_fmt", "yuv420p", "-f", "rtsp", "-rtsp_transport", "tcp", url]
+
+
+@functools.lru_cache(maxsize=4)
+def record_missing(server_cls) -> dict[str, str]:
+    """`record` and `playback` of this binary, asked over RTSP (F19B2): a camera published into the server by FFmpeg
+    must leave a segment on disk (`record`), and `playback.listen` must answer `/list` (`playback`). The RTMP probe
+    above cannot say it for a binary with no RTMP listener, which is a binary that may record all the same."""
+    workdir = Path(tempfile.mkdtemp(prefix="oxrtc-probe-rec-"))
+    server = server_cls(workdir, [], options={"rtsp_publish": "any"}, record=_PROBE_RECORD)
+    publisher = None
+    try:
+        server.start({"copy"})
+        ffmpeg = binary("ffmpeg") or "ffmpeg"
+        publisher = Child("probe-publisher", _rtsp_publisher_argv(ffmpeg, f"rtsp://127.0.0.1:{server.rtsp_port}/{STREAM}"),
+                          workdir / "publisher.log").start()
+        if not wait_until(lambda: _has_segment(server.record_dir()), WAIT_S):
+            why = "this oxrtc binary writes no recording for a stream published over RTSP (record: not wired, W3)"
+            return {"record": why, "playback": f"{why}, so there is nothing to read back"}
+        if server.request("GET", f"http://127.0.0.1:{server.playback_port}/list?path={STREAM}")[0] == 0:
+            return {"playback": "this oxrtc binary opens no playback.listen yet (P3)"}
+        return {}
+    except (OSError, RuntimeError) as err:
+        why = f"the oxrtc record probe failed: {type(err).__name__}: {str(err).splitlines()[0][:200]}"
+        return {"record": why, "playback": why}
     finally:
         if publisher is not None:
             publisher.stop()

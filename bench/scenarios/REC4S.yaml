@@ -1,0 +1,19 @@
+id: REC4S
+title: Retention with the segments MediaMTX allows and oxrtc does not - 3 s segments deleted 12 s after they close, for five minutes
+measures: [record]
+status: ready
+notes: >
+  The plan's own REC4 (PLAN-F19-REC.md): oxrtc's `record.segment_seconds` is 10 to 86400 (the retention's granularity),
+  MediaMTX takes any length and was measured cutting 3 s segments. oxrtc's run is therefore an error, `record.segment_seconds:
+  expected a whole number from 10 to 86400`, which is the row: a defect to push back to the recorder's lane, not a
+  figure to hide. REC4 is the same with the shortest segment oxrtc takes.
+  The directory is polled every 100 ms: how many files it holds (bounded by the retention and not growing), how long
+  after the asked age each file was deleted (positive: kept longer than asked), the bytes on disk at the end and the
+  server's CPU while it cleans. A contender with no retention (go2rtc + FFmpeg: the muxer never deletes) keeps
+  everything, which is its row.
+duration_s: 300
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2M, audio: aac}
+record: {format: fmp4, segment_s: 3, part_ms: 500, delete_after_s: 12}
+playback: if-served

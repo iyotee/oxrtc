@@ -177,6 +177,24 @@ impl Wire {
         }
     }
 
+    /// The next message and the number of bytes read for it, with no control
+    /// reply and no acknowledgement: for a caller that has a session of its
+    /// own to answer them. `None` once the peer has closed.
+    pub async fn next_counted(&mut self) -> Option<(Message, usize)> {
+        let mut used = 0;
+        loop {
+            let before = self.input.len();
+            let read = self.reader.read(&mut self.input).expect("a chunk stream we cannot read");
+            used += before - self.input.len();
+            if let Some(message) = read {
+                return Some((message, used));
+            }
+            if !self.fill().await {
+                return None;
+            }
+        }
+    }
+
     /// Takes what the peer sent without waiting; false once it has closed.
     pub fn drain(&mut self) -> bool {
         let mut buffer = [0u8; 4096];

@@ -1,0 +1,18 @@
+id: REC5
+title: Disk full - ten cameras recorded onto a 64 MiB volume
+measures: [record]
+status: needs-linux
+reason: >
+  The volume is a tmpfs of 64 MiB mounted over the recording directory (`mount -t tmpfs`, as root, in WSL2 Debian or
+  on Linux): Windows has no volume the bench can fill and release without a disk image. The file describes the shape
+  and the runner skips it elsewhere.
+notes: >
+  What each server does when the volume fills: whether it survives, whether it keeps writing or stops, what it logs
+  (lines a second), what the machine spends on it (tree CPU once full) and how much of the volume it leaves free.
+  MediaMTX's behaviour is measured, not assumed; oxrtc's guard (`record.min_free_mib`) is the thing under test.
+duration_s: 120
+cameras:
+  count: 10
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: aac}
+record: {format: fmp4, segment_s: 5, part_ms: 500}
+disk: {size_mib: 64}

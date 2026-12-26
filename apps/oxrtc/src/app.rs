@@ -40,7 +40,7 @@ pub enum StartError {
     #[error("cannot listen on {addr} ({what}): {source}")]
     Bind {
         /// `api.listen`, `rtsp.listen` or `webrtc.listen` (`api.tls_listen`,
-        /// `rtsp.tls_listen`).
+        /// `rtsp.tls_listen`, `playback.listen`, `playback.tls_listen`).
         what: &'static str,
         /// The address.
         addr: SocketAddr,
@@ -62,6 +62,10 @@ pub struct Addresses {
     pub api_tls: Option<SocketAddr>,
     /// The RTSPS server (`rtsp.tls_listen`), when there is one.
     pub rtsp_tls: Option<SocketAddr>,
+    /// The playback listener (`playback.listen`), when there is one.
+    pub playback: Option<SocketAddr>,
+    /// The same over HTTPS (`playback.tls_listen`).
+    pub playback_tls: Option<SocketAddr>,
     /// The RTSP server (TCP).
     pub rtsp: SocketAddr,
     /// WebRTC media (UDP).
@@ -100,6 +104,8 @@ pub struct App {
     tasks: TaskTracker,
     addrs: Addresses,
     reload: Option<oxrtc_api::ReloadHandle>,
+    /// The recorders of `record:` (F19), when it is enabled.
+    recording: Option<crate::record::Recording>,
 }
 
 impl std::fmt::Debug for App {
@@ -374,6 +380,8 @@ impl App {
             // D7: an open API is an explicit opt-in, and a logged one.
             tracing::warn!("api: no credentials (api.allow_unauthenticated: true): every caller controls the server");
         }
+        // The ONVIF device, outside the API's credential and with its own (D199).
+        let onvif_device = crate::onvif_device::build(config, &auth, launch.config_path.as_deref())?;
         // A default no source could be read with stops the start, as
         // `rtsp.transports` does: not a server that is up with every camera
         // refused one by one (a file may not run with a transport missing).
@@ -481,7 +489,10 @@ impl App {
             .await
             .map_err(bind_error("webrtc.listen", webrtc_addr))?;
         let webrtc = Arc::new(webrtc);
+        let playback_listeners = crate::recordings::bind(config).await?;
+        let (playback_bound, playback_tls_bound) = playback_listeners.local();
         let profiling_listener = crate::diag::bind(config).await?;
+        let onvif_listener = crate::onvif_device::bind(config, onvif_device.as_ref()).await?;
         let unspecified = SocketAddr::from(([0, 0, 0, 0], 0));
         let api_tls_bound = match &api_tls_listener {
             Some(listener) => Some(listener.local_addr().map_err(bind_error("api.tls_listen", unspecified))?),
@@ -495,6 +506,8 @@ impl App {
             api: api_bound,
             api_tls: api_tls_bound,
             rtsp_tls: rtsp.tls_addr(),
+            playback: playback_bound,
+            playback_tls: playback_tls_bound,
             rtsp: rtsp.local_addr(),
             webrtc: webrtc.local_addr(),
             profiling: profiling_listener.as_ref().map(|(_, addr)| *addr),
@@ -572,7 +585,11 @@ impl App {
             .with_base_path(&config.api.base_path)
             .with_trusted_proxies(config.api.trusted_proxies.clone())
             .with_hls_limits(config.hls.limits())
+            .with_playback_limits(config.playback.limits())
             .with_timeouts(config.api.timeouts);
+        if let Some(device) = &onvif_device {
+            api = api.with_onvif(device.clone());
+        }
         if let Some(path) = launch.config_path {
             api = api.with_config_path(path);
         }
@@ -595,6 +612,7 @@ impl App {
         // client that sees `GET /api` answer can use them at once.
         let held = add_streams(&hub, config, &path_plan);
         add_pushes(&hub, config);
+        let recording = crate::record::start(config, &hub)?;
 
         let tasks = TaskTracker::new();
         crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
@@ -631,9 +649,14 @@ impl App {
             serve("api (unix)", oxrtc_api::Binding::Unix(listener), edge(None), Some(Box::new(guard)));
             tracing::info!(path = ?config.api.unix_listen, "api: unix listen");
         }
+        playback_listeners.serve(&api, config, limits, &cancel, &tasks);
         if let Some((listener, addr)) = profiling_listener {
             crate::diag::serve(listener, &api, cancel.child_token(), &tasks);
             tracing::info!(%addr, "profiling: listen");
+        }
+        if let (Some((listener, addr)), Some(device)) = (onvif_listener, &onvif_device) {
+            crate::onvif_device::serve(listener, device.clone(), cancel.child_token(), &tasks);
+            tracing::info!(%addr, "onvif: listen");
         }
         tracing::info!(addr = %addrs.rtsp, "rtsp: listen");
         // go2rtc's `preload:`: the streams held from the start, once the API
@@ -654,7 +677,7 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload, recording })
     }
 
     /// The bound addresses.
@@ -668,10 +691,26 @@ impl App {
         self.reload.clone()
     }
 
+    /// What the reload component of the API's own settings applies a new
+    /// `api:` section through (F22RL3).
+    pub fn api_settings(&self) -> oxrtc_api::SettingsHandle {
+        self.api.settings_handle()
+    }
+
     /// The connector of pulled WebRTC sessions, for the factories of the
     /// sources that read over WebRTC.
     pub fn peers(&self) -> Arc<dyn oxrtc_core::PeerConnector> {
         self.peers.clone()
+    }
+
+    /// What the recorders announce, when `record:` is enabled.
+    pub fn record_events(&self) -> Option<oxrtc_record::Events> {
+        self.recording.as_ref().map(|recording| recording.events.clone())
+    }
+
+    /// The recorders' manager, when `record:` is enabled.
+    pub fn recorders(&self) -> Option<Arc<oxrtc_record::Manager>> {
+        self.recording.as_ref().map(|recording| recording.manager.clone())
     }
 
     /// The hub (for tests and diagnostics).
@@ -685,9 +724,16 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _, recording } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
+        // The segments being written are closed first, with their durations
+        // written, while the streams they read still exist.
+        if let Some(recording) = recording
+            && tokio::time::timeout_at(deadline, recording.manager.shutdown()).await.is_err()
+        {
+            tracing::warn!("record: segments still being closed {SHUTDOWN_DEADLINE:?} after shutdown");
+        }
         api.release_preloads();
         hub.shutdown();
         webrtc.shutdown();
