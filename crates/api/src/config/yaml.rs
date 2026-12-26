@@ -599,6 +599,17 @@ impl Walker {
         Ok(sources)
     }
 
+    fn playback(&mut self, value: &Value) -> Result<super::PlaybackSection, ConfigError> {
+        let mut playback = super::PlaybackSection::default();
+        for (key, value) in self.entries(mapping(value, "playback")?, "playback") {
+            if !super::playback::key(&mut playback, key, value, &format!("playback.{key}"))? {
+                self.warn_unknown("playback.", key);
+            }
+        }
+        playback.tls.warnings("playback", &mut self.warnings);
+        Ok(playback)
+    }
+
     fn app(&mut self, value: &Value) -> Result<super::AppSection, ConfigError> {
         let mut app = super::AppSection::default();
         for (key, value) in self.entries(mapping(value, "app")?, "app") {
@@ -666,7 +677,9 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "talk" => config.talk = walker.talk(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
+            "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,
             "sources" => config.sources = walker.sources(value)?,
+            "playback" => config.playback = walker.playback(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,
             "profiling" => config.profiling = walker.profiling(value)?,

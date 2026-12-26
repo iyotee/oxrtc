@@ -23,9 +23,11 @@ mod env;
 mod ffmpeg;
 mod hass;
 mod hls;
+mod hooks;
 mod log;
 mod not_read;
 mod paths;
+mod playback;
 mod preload;
 mod profiling;
 mod publish;
@@ -104,6 +106,14 @@ pub enum Kind {
     Records,
     /// A map whose keys are rows of their own (`rtsp.client`, `hass.entities`).
     Section,
+    /// A text of a shape the parser checks and no general kind says (a media
+    /// type, an event name): the samples are written with the row.
+    Sampled {
+        /// Texts the parser must accept.
+        valid: &'static [&'static str],
+        /// Texts the parser must refuse.
+        refused: &'static [&'static str],
+    },
 }
 
 /// How a running server treats a change to the key (4.4's seam: every row
@@ -184,7 +194,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 19] = [
+pub const SECTIONS: [&[Key]; 21] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
@@ -194,9 +204,11 @@ pub const SECTIONS: [&[Key]; 19] = [
     ffmpeg::KEYS,
     hls::KEYS,
     record::KEYS,
+    playback::KEYS,
     talk::KEYS,
     always::KEYS,
     hass::KEYS,
+    hooks::KEYS,
     sources::KEYS,
     vendors::KEYS,
     log::KEYS,

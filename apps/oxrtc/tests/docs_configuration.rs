@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 mod probe;
 
-use oxrtc_api::config::{self, ApiConfig, Permissions, RtspSection, WebRtcSection, parse};
+use oxrtc_api::config::{self, ApiConfig, Permissions, PlaybackSection, RtspSection, WebRtcSection, parse};
 use probe::accepted;
 
 const MIB: usize = 1024 * 1024;
@@ -76,7 +76,7 @@ fn documented(page: &str) -> BTreeMap<String, Vec<String>> {
 }
 
 /// The rows that stand for any name: a stream, a preload, a template, a module, a variable, a path.
-const ANY_NAME: [&str; 7] = [
+const ANY_NAME: [&str; 9] = [
     "streams.<name>",
     "preload.<name>",
     "publish.<name>",
@@ -84,6 +84,8 @@ const ANY_NAME: [&str; 7] = [
     "log.<module>",
     "env.<NAME>",
     "paths.<name>",
+    "hooks.endpoints.<name>.headers.<header>",
+    "hooks.endpoints.<name>.headers_env.<header>",
 ];
 
 #[test]
@@ -106,7 +108,7 @@ fn every_key_the_parser_accepts_is_documented_and_no_other() {
     for any in ANY_NAME {
         assert!(documented.contains_key(any), "{any} is not documented");
     }
-    assert_eq!(sections.len(), 19, "{sections:?}");
+    assert_eq!(sections.len(), 21, "{sections:?}");
 }
 
 #[test]
@@ -132,6 +134,7 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
     let rtsp_server = oxrtc_rtsp_server::RtspServerConfig::default();
     let webrtc = WebRtcSection::default();
     let talk = oxrtc_core::talk::TalkLimits::default();
+    let playback_limits = PlaybackSection::default().limits();
     let hass = oxrtc_hass::settings::Settings::default();
     let allow = Permissions::default();
     let gap = oxrtc_core::GapConfig::default();
@@ -309,6 +312,33 @@ fn defaults() -> BTreeMap<&'static str, Option<String>> {
         ("always_available.image", None),
         ("sources.udp_read_buffer_kib", s(&oxrtc_net::DEFAULT_UDP_READ_BUFFER_KIB)),
         ("sources.max_listeners", s(&oxrtc_net::DEFAULT_MAX_LISTENERS)),
+        ("playback.listen", None),
+        ("playback.tls_listen", None),
+        ("playback.tls_cert", None),
+        ("playback.tls_key", None),
+        ("playback.origin", None),
+        ("playback.trusted_proxies", None),
+        ("playback.max_responses", s(&playback_limits.max_responses)),
+        ("playback.max_responses_per_ip", s(&playback_limits.max_responses_per_ip)),
+        ("playback.max_entries", s(&playback_limits.max_entries)),
+        ("playback.max_duration_seconds", s(&playback_limits.max_duration.as_secs())),
+        ("hooks.server_name", s(&oxrtc_hooks::section::DEFAULT_SERVER_NAME)),
+        ("hooks.keepalive_seconds", s(&oxrtc_hooks::config::limits::KEEPALIVE_SECONDS.0)),
+        ("hooks.unwatched_seconds", s(&oxrtc_hooks::config::limits::UNWATCHED_SECONDS.0)),
+        ("hooks.source_failed_after", s(&oxrtc_hooks::config::limits::SOURCE_FAILED_AFTER.0)),
+        ("hooks.shutdown_flush_ms", s(&oxrtc_hooks::config::limits::SHUTDOWN_FLUSH_MS.0)),
+        ("hooks.max_in_flight", s(&oxrtc_hooks::config::limits::MAX_IN_FLIGHT.0)),
+        ("hooks.allow_self", s(&false)),
+        ("hooks.endpoints.<name>.timeout_ms", s(&oxrtc_hooks::config::limits::TIMEOUT_MS.0)),
+        ("hooks.endpoints.<name>.connect_timeout_ms", s(&oxrtc_hooks::config::limits::CONNECT_TIMEOUT_MS.0)),
+        ("hooks.endpoints.<name>.retries", s(&oxrtc_hooks::config::limits::RETRIES.0)),
+        ("hooks.endpoints.<name>.retry_max_ms", s(&oxrtc_hooks::config::limits::RETRY_MAX_MS.0)),
+        ("hooks.endpoints.<name>.retry_window_seconds", s(&oxrtc_hooks::config::limits::RETRY_WINDOW_SECONDS.0)),
+        ("hooks.endpoints.<name>.concurrency", s(&oxrtc_hooks::config::limits::CONCURRENCY.0)),
+        ("hooks.endpoints.<name>.queue", s(&oxrtc_hooks::config::limits::QUEUE.0)),
+        ("hooks.endpoints.<name>.rate_per_second", s(&oxrtc_hooks::config::limits::RATE_PER_SECOND.0)),
+        ("hooks.endpoints.<name>.batch.max", s(&oxrtc_hooks::config::limits::BATCH_MAX.0)),
+        ("hooks.endpoints.<name>.batch.wait_ms", s(&oxrtc_hooks::config::limits::BATCH_WAIT_MS.0)),
         ("log.level", s(&config::DEFAULT_LOG_LEVEL)),
         ("app.reload_min_interval_ms", s(&config::DEFAULT_RELOAD_MIN_INTERVAL_MS)),
         ("app.watch", s(&config::DEFAULT_WATCH)),

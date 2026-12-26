@@ -2111,6 +2111,510 @@
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
     },
+    "hooks": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_self": {
+          "default": false,
+          "description": "lets an endpoint call one of this server's own listeners; refused by default because its events would cause themselves",
+          "type": "boolean"
+        },
+        "endpoints": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "batch": {
+                "additionalProperties": false,
+                "description": "several events in one request, as a JSON array of envelopes; needs `body: json`",
+                "properties": {
+                  "max": {
+                    "default": 50,
+                    "description": "events in one request at most",
+                    "maximum": 1000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "wait_ms": {
+                    "default": 200,
+                    "description": "how long the first event of a request waits for company",
+                    "maximum": 60000,
+                    "minimum": 10,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "body": {
+                "description": "the body: `json` (the signed envelope), `form` (its fields), `none`, or `template` with `body_template`; `none` for a `GET`, `json` otherwise",
+                "type": "string"
+              },
+              "body_template": {
+                "description": "the body as the operator writes it, with `{event}`, `{stream}` and the other variables, escaped for the `content_type` (JSON, form or text)",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "concurrency": {
+                "default": 4,
+                "description": "requests of this endpoint in flight at once",
+                "maximum": 64,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "connect_timeout_ms": {
+                "default": 2000,
+                "description": "the connection's deadline; at most `timeout_ms`",
+                "maximum": 30000,
+                "minimum": 100,
+                "type": "integer"
+              },
+              "content_type": {
+                "description": "the body's `Content-Type`; by default the one of the body",
+                "type": "string"
+              },
+              "events": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the events the endpoint receives: catalogue names or globs (`reader.*`, `*`); a name no event has is refused; by default every event but `server.keepalive` and `stream.unwatched`"
+              },
+              "headers": {
+                "additionalProperties": {
+                  "description": "the value of one header, a template of at most 1024 bytes with no control character",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "description": "extra headers by name; a value is a template and holds no credential (a credential comes from `headers_env`)",
+                "properties": {},
+                "type": "object"
+              },
+              "headers_env": {
+                "additionalProperties": {
+                  "description": "the name of the environment variable that holds one header's value; a missing or empty variable is refused at load, naming the variable",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "description": "headers whose value is read from an environment variable at load, so that the file holds none",
+                "properties": {},
+                "type": "object"
+              },
+              "method": {
+                "default": "POST",
+                "description": "the request's verb; a `GET` carries no body, the event is in the template's variables",
+                "enum": [
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "GET"
+                ]
+              },
+              "on_full": {
+                "default": "drop_oldest",
+                "description": "what a full queue does: drop the oldest event (the newest state matters) or the new one",
+                "enum": [
+                  "drop_oldest",
+                  "drop_new"
+                ]
+              },
+              "ordered": {
+                "default": true,
+                "description": "the events of one stream are delivered in order, one request at a time",
+                "type": "boolean"
+              },
+              "queue": {
+                "default": 256,
+                "description": "events waiting for this endpoint at most",
+                "maximum": 65536,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "rate_per_second": {
+                "default": 50,
+                "description": "requests per second to this endpoint, with a burst of twice that",
+                "maximum": 10000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "retries": {
+                "default": 4,
+                "description": "attempts after the first, with a growing wait between them",
+                "maximum": 10,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "retry_max_ms": {
+                "default": 60000,
+                "description": "the longest wait between two attempts",
+                "maximum": 600000,
+                "minimum": 100,
+                "type": "integer"
+              },
+              "retry_window_seconds": {
+                "default": 300,
+                "description": "an event still undelivered after this long is dropped as expired, whatever retries are left",
+                "maximum": 86400,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "secret_env": {
+                "description": "the name of the environment variable that holds the signing secret (`whsec_` and base64, or any text of 16 bytes or more); the request carries the Standard Webhooks signature headers",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "secret_env_next": {
+                "description": "the next secret during a rotation: the request is signed with both, so that a receiver can switch when it likes",
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "streams": {
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the streams the endpoint is about: an exact name, a `*` glob or a `~expression` (the same patterns as everywhere, its groups are `{g1}` to `{g9}`); by default any"
+              },
+              "timeout_ms": {
+                "default": 5000,
+                "description": "the whole request's deadline, from the connection to the last byte of the answer",
+                "maximum": 60000,
+                "minimum": 100,
+                "type": "integer"
+              },
+              "tls": {
+                "additionalProperties": false,
+                "description": "how an `https` address is verified; by default against the system's roots",
+                "properties": {
+                  "ca_file": {
+                    "description": "a private authority's certificate, in PEM, trusted in addition to the system's roots",
+                    "type": "string"
+                  },
+                  "insecure": {
+                    "default": false,
+                    "description": "no verification at all, which a warning at start says; excludes `ca_file` and `pin_sha256`",
+                    "type": "boolean"
+                  },
+                  "pin_sha256": {
+                    "description": "the SHA-256 of the server's certificate, in hex with or without colons; any other certificate is refused",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "url": {
+                "description": "where the request goes: an `http://` or `https://` address, a secret whatever it holds (the log and the API show its scheme, host and port only); `{name}` variables are allowed after the host, never in the scheme, host or port",
+                "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the places events are sent to, by name (letters, digits, `-` and `_`, at most 64 bytes); the name is what the API and the log show",
+          "properties": {},
+          "type": "object"
+        },
+        "keepalive_seconds": {
+          "default": 0,
+          "description": "a `server.keepalive` event every this many seconds, so that a receiver can tell the sender is alive",
+          "maximum": 86400,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_in_flight": {
+          "default": 32,
+          "description": "requests in flight at once, every endpoint together",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "reader_kinds": {
+          "description": "which kinds of consumer are readers (`reader.started` and `reader.stopped`); by default every kind",
+          "items": {
+            "enum": [
+              "rtsp",
+              "rtsps",
+              "rtmp",
+              "rtmps",
+              "srt",
+              "webrtc",
+              "hls_session",
+              "moq",
+              "mp4",
+              "mjpeg",
+              "ws"
+            ]
+          },
+          "type": "array"
+        },
+        "server_name": {
+          "default": "oxrtc",
+          "description": "what the envelope's `server.name` says",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "shutdown_flush_ms": {
+          "default": 2000,
+          "description": "how long a stop waits for the queued events to be sent; what is left is dropped and counted",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_failed_after": {
+          "default": 3,
+          "description": "consecutive failed connection attempts of a source before it sends `source.failed`",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "streams": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "on_available": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when the stream has a source delivering (MediaMTX's `runOnAvailable`, once `runOnReady`), with `stream.available` as the event"
+              },
+              "on_init": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when the stream is configured, at start or by a change of the file, with `stream.created` as the event"
+              },
+              "on_not_ready": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called MediaMTX's deprecated name of `on_unavailable`, with `stream.unavailable` as the event"
+              },
+              "on_offline": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when the stream goes offline, with `stream.offline` as the event"
+              },
+              "on_online": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when the stream goes online, with `stream.online` as the event"
+              },
+              "on_read": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when a reader starts reading the stream, with `reader.started` as the event"
+              },
+              "on_ready": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called MediaMTX's deprecated name of `on_available`, with `stream.available` as the event"
+              },
+              "on_record_segment_complete": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when a recording segment of the stream is complete, with `record.segment.completed` as the event"
+              },
+              "on_record_segment_create": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when a recording segment of the stream is created, with `record.segment.created` as the event"
+              },
+              "on_unavailable": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when the stream's source is gone (MediaMTX's `runOnUnavailable`, once `runOnNotReady`), with `stream.unavailable` as the event"
+              },
+              "on_unread": {
+                "anyOf": [
+                  {
+                    "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  }
+                ],
+                "description": "the address (or a list of addresses) called when a reader stops reading it, with `reader.stopped` as the event"
+              }
+            },
+            "type": "object"
+          },
+          "description": "MediaMTX's per-stream hooks as web hooks: under a stream's name, a hook's name and the address (or a list of addresses) it calls",
+          "properties": {},
+          "type": "object"
+        },
+        "unwatched_seconds": {
+          "default": 0,
+          "description": "a stream nobody has read for this long sends `stream.unwatched`; 0 turns it off",
+          "maximum": 86400,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "log": {
       "additionalProperties": {
         "description": "one module's own level (go2rtc's `log.hls: trace`): its lines at that level, above or below `log.level`, and no other module's",
@@ -2236,6 +2740,88 @@
     "pinggy": {
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
+    },
+    "playback": {
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "description": "MediaMTX's own port for `/list` and `/get`, besides `/api/recordings/list` and `/get` under `api.listen`; none (the default) serves them under the API alone",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "max_duration_seconds": {
+          "default": 86400,
+          "description": "the longest `get`: a `duration` past it is cut to it",
+          "maximum": 31536000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_entries": {
+          "default": 10000,
+          "description": "most entries one `list` or `segments` answers, and the most files one `GET /api/recordings` shows together",
+          "maximum": 1000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses": {
+          "default": 32,
+          "description": "`get` responses being sent at once, every client together (the recording's own slots, apart from `api.max_connections`); one more is `503`",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_responses_per_ip": {
+          "default": 8,
+          "description": "of them, to one address",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            }
+          ],
+          "description": "the pages that may read `playback.listen`'s answers; MediaMTX lets every page read by default, oxrtc none until listed, the same list shape and the same origin echoed with `Vary: Origin`"
+        },
+        "tls_cert": {
+          "description": "as `api.tls_cert`",
+          "type": "string"
+        },
+        "tls_key": {
+          "description": "as `api.tls_key`",
+          "type": "string"
+        },
+        "tls_listen": {
+          "description": "the same over HTTPS",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "trusted_proxies": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            }
+          ],
+          "description": "the peers whose `X-Forwarded-Proto` is believed on that listener, for the `url` a `list` writes"
+        }
+      },
+      "type": "object"
     },
     "preload": {
       "additionalProperties": {
