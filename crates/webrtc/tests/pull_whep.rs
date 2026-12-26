@@ -11,101 +11,10 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::time::Duration;
-
-use common::pulled::loopback_config;
-use common::refs::{binary, binary_mtx, decode, ffmpeg_camera, go2rtc, go2rtc_with, mediamtx, mediamtx_with};
-use common::*;
-use oxrtc_core::{ConsumerTag, Drivers, Event, Hub, Limits, MediaKind, SourceState, Stream, Subscription, Want};
-use oxrtc_webrtc::WebRtcClient;
-use oxrtc_webrtc::source::PullFactory;
+use common::pull_sources::{eventually, failure, http_get, hub, mtx, pictures};
+use common::refs::{binary, decode, ffmpeg_camera, go2rtc, go2rtc_with, mediamtx, mediamtx_with};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-
-fn hub() -> Arc<Hub> {
-    let factory = PullFactory::new(Arc::new(WebRtcClient::default())).with_defaults(loopback_config());
-    let mut drivers = Drivers::new();
-    drivers.register(Arc::new(factory));
-    Hub::new(drivers, Limits { idle_grace: Duration::from_millis(300), ..Limits::default() })
-}
-
-/// 60 pictures of the pulled stream as Annex B, the subscription still held (the camera may not be publishing
-/// when the source first dials: it is retried, so the wait is long).
-async fn pictures(stream: &Arc<Stream>) -> (Subscription, Vec<u8>) {
-    let mut subscription =
-        tokio::time::timeout(Duration::from_secs(45), stream.subscribe(&Want::all(), ConsumerTag::new("whep-test")))
-            .await
-            .expect("the source connects")
-            .expect("a subscription");
-    let Event::Tracks(tracks) = tokio::time::timeout(WAIT, subscription.recv()).await.unwrap().unwrap() else {
-        panic!("tracks first")
-    };
-    let video = tracks.iter().position(|t| t.kind == MediaKind::Video).expect("a video track");
-    let (mut annex_b, mut pictures) = (Vec::new(), 0);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while pictures < 60 && tokio::time::Instant::now() < deadline {
-        let Ok(Ok(Event::Frame { track, frame })) =
-            tokio::time::timeout(Duration::from_secs(3), subscription.recv()).await
-        else {
-            continue;
-        };
-        if track == video {
-            annex_b.extend_from_slice(&frame.to_annex_b());
-            pictures += 1;
-        }
-    }
-    assert!(pictures >= 60, "only {pictures} pictures in 20 s");
-    (subscription, annex_b)
-}
-
-/// What a source that cannot connect says, once it has tried.
-async fn failure(hub: &Arc<Hub>, source: &str) -> String {
-    let stream = hub.upsert("refused", &[source]).unwrap();
-    let held = stream.clone();
-    let _watch = tokio::spawn(async move { held.subscribe(&Want::all(), ConsumerTag::new("whep-test")).await });
-    for _ in 0..200 {
-        let source = stream.snapshot().sources[0].clone();
-        match source.state {
-            SourceState::Failed { error } | SourceState::Retrying { error, .. } => return error,
-            _ => {}
-        }
-        if let Some(error) = source.last_error {
-            return error;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the source did not fail: {:?}", stream.snapshot().sources[0].state);
-}
-
-async fn http_get(port: u16, path: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let request = format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut response = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut response)).await.unwrap().ok();
-    String::from_utf8_lossy(&response).into_owned()
-}
-
-/// Polls `check` on the server's list until it holds, for up to 10 s.
-async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
-    for _ in 0..100 {
-        if check().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("{what}");
-}
-
-fn mtx() -> Option<std::path::PathBuf> {
-    let binary = binary_mtx()?;
-    if !ffmpeg_path().exists() {
-        skip("no ffmpeg");
-        return None;
-    }
-    Some(binary)
-}
 
 #[tokio::test]
 async fn oxrtc_pulls_from_mediamtx_and_its_delete_leaves_no_session() {

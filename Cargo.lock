@@ -2438,6 +2438,7 @@ dependencies = [
  "base64",
  "bytes",
  "crc",
+ "futures-util",
  "getrandom 0.3.4",
  "if-addrs",
  "md-5",
@@ -2455,6 +2456,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "url",
 ]
