@@ -19,6 +19,8 @@ use crate::turn::url;
 
 #[path = "fuzzing_mic.rs"]
 mod mic;
+#[path = "fuzzing_signal.rs"]
+mod signal;
 #[path = "fuzzing_source.rs"]
 mod source;
 pub use crate::client::fuzz::pull_datagrams;
@@ -28,6 +30,7 @@ mod whep;
 #[path = "fuzzing_whip.rs"]
 mod whip;
 pub use mic::{mic_rtp, whep_offer};
+pub use signal::ws_signal;
 pub use source::pull_source;
 pub use whep::{whep_link, whep_response_head};
 pub use whip::whip_offer;

@@ -998,6 +998,19 @@ speaker at the first packet (`Stream::open_talk`) and feeds its
 session with no subscription (a microphone alone) is a session whose
 `Subscription` is absent.
 
+The protocol surface (F12B2, D208). `answer_resource_with` takes the reason a
+caller refuses the line for one offer (`api.allow_talk`, read at every request
+by the API and handed down through `WebRtcAnswerer::answer`'s `talk_off`);
+the page's place among its address's pages (`talk.max_per_ip`, a
+`PerIpLimit`) is taken with the first packet and held until the line ends. The
+API's `Answered::mic` (`MicAnswer`) is the line's outcome in the API's own
+words: `apps/oxrtc/src/backends_talk.rs` turns the WebRTC server's `MicOutcome`
+into it, with a task that carries each `MicState` across as a `TalkState`.
+`/api/ws` (`ws/conn.rs`) keeps the receiver beside the socket's other work and
+writes each state as a `talk` message (`ws/message.rs`); the line's listing as
+a consumer (`talk/webrtc`, the page's `remote_addr` and `user_agent`) is the
+core's.
+
 **A publisher's session** (`ingest/`, F11 WHIPE2, D179). `WebRtcServer::accept_publisher(&Ingest,
 &PublishRequest, offer, user_agent)` answers a WHIP offer on the server's shared socket, the ICE-TCP listener and
 the demux by ICE user name, and registers the session as a publisher's (`Session::publisher`: counted apart from
@@ -2136,6 +2149,7 @@ binary registers one `PullFactory` for `webrtc:`, `whep://` and `wheps://`.
 | `ice.rs` | `#ice_servers=<json>`, bounded, never quoting a value |
 | `defaults.rs` | `PullDefaults`: the `PeerConfig` every session starts from (`webrtc.ice_servers`, the three `webrtc.pull_*_timeout_ms`) behind one shared handle, so `PUT /api/webrtc/ice` reaches sessions opened after it |
 | `whep.rs`, `whep_wire.rs`, `link.rs` | WHEP as a client (F29 WH2, D174): `Whep` (the exchange: `OPTIONS`, the offer, the `Location` resource, trickle `PATCH`, `DELETE`), the pure readers of its HTTP (`whep_wire`: status classes, the answer, the `Location` authority rule, the sdpfrag of a candidate, the complete offer; `link`: `Link` headers as ICE servers, 8 at most) and the HTTP itself, `oxrtc-rest` (`crates/rest`, now with `PATCH`, `DELETE`, `OPTIONS`, a `TlsMode` and a `RedirectPolicy`); the fuzz targets `whep_link` and `whep_response_head` read the two readers |
+| `go2rtc_ws.rs`, `go2rtc_ws_session.rs`, `signal/go2rtc.rs` | go2rtc's WebSocket as a client (F29 WS2, D197): `Go2rtcWs` (the socket of `oxrtc-net::ws`, the offer, the answer, candidates both ways, the socket closed once the peer connection is up), `WsSession` (the driver's session: the engine's reasons and the server's `error` after the answer) and the envelope codec of go2rtc's `{type, value}` (bounded decoder, encoders, the class of a server's `error`); the fuzz target `ws_signal` reads the decoder |
 
 ## Paths: names, patterns, templates and the table (`crates/core/src/paths/`, N-PATHS-REGEX PC1 and PC2, D136, D137, D138, D194)
 

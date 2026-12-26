@@ -160,13 +160,28 @@ fn parse_v12(fault_el: &Node, env_ns: &str) -> Option<Fault> {
     Some(Fault { side, subcode, reason, detail })
 }
 
+/// The declaration the prefix of `subcode` needs. A subcode is a QName in
+/// text, and a client that resolves it (onvif-zeep-async fails the whole
+/// answer with "No namespace defined for 'ter'", measured) finds the prefix
+/// declared in scope or not at all.
+fn subcode_namespace(subcode: Option<&str>) -> Option<(&'static str, &'static str)> {
+    match subcode?.split_once(':')?.0 {
+        "ter" => Some(("xmlns:ter", writer::ns::TER)),
+        "wsse" => Some(("xmlns:wsse", writer::ns::WSSE)),
+        _ => None,
+    }
+}
+
 fn build_v11(fault: &Fault) -> String {
     let code_text = match fault.side {
         Side::Sender => "SOAP-ENV:Client",
         Side::Receiver => "SOAP-ENV:Server",
     };
     let mut w = Writer::new();
-    w.open("SOAP-ENV", "Fault", &[("xmlns:SOAP-ENV", writer::ns::SOAP11)]);
+    let declared = subcode_namespace(fault.subcode.as_deref());
+    let mut attrs = vec![("xmlns:SOAP-ENV", writer::ns::SOAP11)];
+    attrs.extend(declared);
+    w.open("SOAP-ENV", "Fault", &attrs);
     w.element("", "faultcode", &[], code_text);
     w.element("", "faultstring", &[], &fault.reason);
     if fault.subcode.is_some() || fault.detail.is_some() {
@@ -191,7 +206,10 @@ fn build_v12(fault: &Fault) -> String {
         Side::Receiver => "env:Receiver",
     };
     let mut w = Writer::new();
-    w.open("env", "Fault", &[("xmlns:env", writer::ns::SOAP12)]);
+    let declared = subcode_namespace(fault.subcode.as_deref());
+    let mut attrs = vec![("xmlns:env", writer::ns::SOAP12)];
+    attrs.extend(declared);
+    w.open("env", "Fault", &attrs);
     w.open("env", "Code", &[]);
     w.element("env", "Value", &[], value_text);
     if let Some(subcode) = &fault.subcode {
