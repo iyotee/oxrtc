@@ -1845,6 +1845,7 @@ dependencies = [
  "oxrtc-net",
  "oxrtc-onvif-client",
  "oxrtc-rawnet",
+ "oxrtc-record",
  "oxrtc-rtsp-client",
  "oxrtc-rtsp-server",
  "oxrtc-slate",
@@ -1881,6 +1882,7 @@ dependencies = [
  "oxrtc-mp4",
  "oxrtc-mpegts",
  "oxrtc-net",
+ "oxrtc-record",
  "proptest",
  "rustls",
  "serde",
@@ -2264,6 +2266,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -33,7 +33,10 @@ regex = { version = "1.12", default-features = false, features = [
 
 [dev-dependencies]
 proptest.workspace = true
+# The independent reader of fragments the tests check the parts with.
+oxrtc-mp4 = { workspace = true, features = ["fuzzing"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 [lints]
 workspace = true

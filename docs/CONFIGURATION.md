@@ -747,6 +747,50 @@ hls:
   segment_count: 5
 ```
 
+## `record:` - recording to disk
+
+go2rtc 1.9.15 has no recorder; MediaMTX 1.21.3 has the same settings on each
+path (`record`, `recordPath`, `recordFormat`, `recordPartDuration`,
+`recordMaxPartSize`, `recordSegmentDuration`, `recordDeleteAfter`). Nothing is
+recorded unless `record.enabled` is `true`, and then only the streams
+`record.streams` names. A recorder is a consumer of its stream (listed in
+`/api/streams` with the remote `record`): it holds an on-demand source open,
+and a stream made only from other streams of this server is left out of `*`
+(it would be recorded twice). A recorder that falls behind loses frames,
+counted, and resumes at a keyframe; it never costs memory without bound.
+The section is read and checked now; the recorders are wired to the server and
+write their segments to disk in the next steps of F19.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `record.enabled` | boolean | `false` | `true` or `false` | master switch: nothing is recorded to disk unless it is `true` |
+| `record.streams` | name, list or map | none | each entry a stream name, a `~regular expression` (at most 64, 1024 bytes each, one MiB compiled) or `*`; 1024 entries at most | which streams are recorded: a list, or a map that gives an entry its own keys (`false` leaves a stream out of `*`); an entry is a stream name, a `~regular expression` (MediaMTX's, unanchored) or `*`. An exact name wins over a pattern and a pattern (tried in the byte order of its text) over `*`; a map entry takes any key below except `enabled`, `max_total_mib`, `min_free_mib` and `max_streams` |
+| `record.path` | text | `./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z` | at most 512 bytes | where a segment goes, MediaMTX's template (`%path` is the stream, the rest is strftime's, `%f` microseconds, `%s` seconds since 1970) with `.mp4` or `.ts` added, so that either server reads the other's tree |
+| `record.format` | `fmp4` or `mpegts` | `fmp4` | `fmp4` or `mpegts` | the container of the segments: fragmented MP4 or MPEG-TS |
+| `record.part_ms` | milliseconds | `1000` | 100 to 10000 | how often a part is closed and appended to the file: what a crash can lose |
+| `record.max_part_mib` | MiB | `32` | 1 to 32 | the most memory one recorder's open part takes; a part is closed before it would pass it |
+| `record.segment_seconds` | seconds | `600` | 10 to 86400 | how long a segment is: it is cut at the first keyframe once it holds this much |
+| `record.delete_after_seconds` | seconds | `0` | 0 to 31536000, 0 or at least `record.segment_seconds` | how long a recording is kept, measured from the END of a segment; `0` keeps it, otherwise at least `record.segment_seconds` (MediaMTX counts from the start of a segment, so footage inside the window can go) |
+| `record.max_stream_mib` | MiB | `0` | 0 to 16777216 | what one stream's recordings may take, oldest first; `0` for no bound |
+| `record.max_total_mib` | MiB | `0` | 0 to 16777216 | what every stream's recordings may take together, oldest first; `0` for no bound |
+| `record.min_free_mib` | MiB | `2048` | 0 to 1048576 | the free space the volume of the recordings keeps: the oldest segments go first, and the recorders pause when nothing is left to delete |
+| `record.max_streams` | count | `64` | 1 to 1024 | recorders at once; a stream past it is not recorded and its state says so |
+| `record.fsync` | `none`, `part` or `segment` | `none` | `none`, `part` or `segment` | durability beyond the operating system's: flushed to the disk after every part, after every segment, or left to the system |
+| `record.want` | query | none | go2rtc's track query: `video`, `audio`, `video=h264&audio=aac` | the tracks recorded, as go2rtc's `video&audio` query reads them (empty: all of them); what the camera sends is written, never transcoded |
+
+```yaml
+record:
+  enabled: true
+  segment_seconds: 300
+  delete_after_seconds: 604800     # a week, counted from the end of a segment
+  streams:
+    front_door:                    # its own settings
+      part_ms: 500
+    '~^yard_\d+$':                 # every stream whose name matches
+    '*':                           # and every other with a camera of its own
+    garage: false                  # except this one
+```
+
 ## `talk:` - two-way audio
 
 Sound sent to a camera's speaker (an RTSP backchannel; the vendor speakers and
