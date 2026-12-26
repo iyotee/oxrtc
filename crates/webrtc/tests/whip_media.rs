@@ -212,3 +212,41 @@ async fn the_answer_tells_the_camera_the_ceiling_and_negotiates_transport_wide_f
     let client = publish(&server, &ingest, "cam2").await.unwrap();
     assert!(!client.answered.sdp.contains("b=AS"), "no cap, no line");
 }
+
+/// Sound captured 300 ms before the picture it goes with, sent as late as the picture: the arrival dates say
+/// they are together, the sender reports say sound is 300 ms ahead, and the stream's dates follow the reports.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sender_reports_put_sound_and_picture_where_they_were_captured() {
+    let hub = hub(FakeFactory::default());
+    let ingest = ingest_of(&hub, true);
+    let server = whip_server(PublishConfig::default(), 4).await;
+    let client = publish(&server, &ingest, "cam").await.unwrap();
+    assert!(eventually(WAIT, || client.seen.connected.load(Ordering::SeqCst)).await);
+    client.seen.lag_ms[1].store(300, Ordering::Relaxed);
+    // 10 s: the dates move toward the reports a tenth of the time at a time, 3 s for 300 ms, and the reports come each second or so.
+    client.send(camera_units(10).await).await;
+    let stream = hub.get("cam").unwrap();
+    let mut sub =
+        tokio::time::timeout(WAIT, stream.subscribe(&Want::all(), ConsumerTag::new("test"))).await.unwrap().unwrap();
+    let mut clocks: Vec<(MediaKind, i64)> = Vec::new();
+    // Per line: a date minus its index times the unit's step is the line's offset on the timeline; what
+    // matters is how it moves between the start and the end, which does not depend on the unit each began at.
+    let (mut video, mut audio): (Vec<i64>, Vec<i64>) = (Vec::new(), Vec::new());
+    while video.len() < 240 || audio.len() < 480 {
+        let Ok(Some(event)) = tokio::time::timeout(WAIT, sub.recv()).await.map(Result::ok) else { break };
+        match event {
+            Event::Tracks(list) => clocks = list.iter().map(|t| (t.kind, i64::from(t.clock_rate))).collect(),
+            Event::Frame { track, frame } => match clocks.get(track) {
+                Some((MediaKind::Video, rate)) => video.push(frame.pts * 1000 / rate - video.len() as i64 * 40),
+                Some((MediaKind::Audio, rate)) => audio.push(frame.pts * 1000 / rate - audio.len() as i64 * 20),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    assert!(video.len() >= 200 && audio.len() >= 400, "{} pictures, {} sounds", video.len(), audio.len());
+    let mean = |v: &[i64]| v.iter().sum::<i64>() / i64::try_from(v.len()).unwrap();
+    let moved = |v: &[i64]| mean(&v[v.len() - 10..]) - mean(&v[..5]);
+    let gap = moved(&video) - moved(&audio);
+    assert!((200..=400).contains(&gap), "sound moved {gap} ms ahead of the picture (300 sent; 0 by arrival)");
+}
