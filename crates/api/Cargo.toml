@@ -16,6 +16,7 @@ oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
 # The recorder (F19): `record:` reads into its settings and selector types.
 oxrtc-record.workspace = true
+oxrtc-hooks.workspace = true
 # TLS for the listener (`api.tls_listen`, D62), the proxies it trusts and the
 # client address behind one: the helper crate both sides use.
 oxrtc-net.workspace = true
@@ -46,7 +47,7 @@ thiserror = "2"
 [features]
 # The harness of the fuzz targets (`fuzz/`): the parser of `/api/ws`'s
 # messages. Never enabled by a build of the server.
-fuzzing = []
+fuzzing = ["oxrtc-hooks/fuzzing"]
 
 [dev-dependencies]
 oxrtc-net = { workspace = true, features = ["testing"] }

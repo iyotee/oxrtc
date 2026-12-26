@@ -112,3 +112,49 @@ fn a_bad_address_is_refused_under_the_hooks_key_without_quoting_it() {
     assert_eq!(error.key, "streams.cam.on_read");
     assert!(!error.to_string().contains("SECRETPASS"));
 }
+
+#[test]
+fn the_notification_keys_are_every_hook_but_the_global_ones_and_the_gates() {
+    let keys = notification_keys();
+    assert_eq!(keys.len(), 11, "{keys:?}");
+    for gate in ["on_demand", "on_undemand", "on_connect", "on_disconnect"] {
+        assert!(!keys.contains(&gate), "{gate}");
+    }
+    for key in &keys {
+        assert!(is_hook_key(key), "{key}");
+    }
+}
+
+/// Fourteen lines of the kind MediaMTX's own file and its users' files carry
+/// as `runOn*` values, pasted as they are: each is a rule or is refused naming
+/// its key, never the arguments.
+#[test]
+fn fourteen_pasted_mediamtx_values_each_load_or_are_refused_with_the_text_of_the_decision() {
+    let pasted: [(&str, &str, bool); 14] = [
+        ("runOnRead", "http://hass.lan:8123/api/webhook/x?path=$MTX_PATH&type=$MTX_READER_TYPE", true),
+        ("runOnUnread", "https://hooks.example.net/in/${MTX_PATH}", true),
+        ("runOnAvailable", "http://n8n.lan/webhook/up?q=$MTX_QUERY", true),
+        ("runOnUnavailable", "http://n8n.lan/webhook/down?src=$MTX_SOURCE_TYPE/$MTX_SOURCE_ID", true),
+        ("runOnReady", "http://h/ready", true),
+        ("runOnNotReady", "http://h/notready", true),
+        ("runOnRecordSegmentComplete", "http://h/seg?f=$MTX_SEGMENT_PATH&d=$MTX_SEGMENT_DURATION", true),
+        ("runOnRead", "curl -X POST http://x/$MTX_PATH -d TOKEN123", false),
+        ("runOnRead", "sh -c 'echo $MTX_PATH >> /tmp/readers.log'", false),
+        ("runOnUnread", "./notify.sh $MTX_PATH TOKEN123", false),
+        ("runOnInit", "ffmpeg -i rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH -c copy -f rtsp rtsp://other/TOKEN123", false),
+        ("runOnAvailable", "python3 /opt/hook.py --key TOKEN123", false),
+        ("runOnOnline", "echo online TOKEN123", false),
+        ("runOnRecordSegmentCreate", "/usr/bin/mv $MTX_SEGMENT_PATH /srv/TOKEN123", false),
+    ];
+    for (key, value, loads) in pasted {
+        match compile("cam", &hooks(&[(key, &[value])])) {
+            Ok(rules) => assert!(loads && rules.len() == 1 && rules[0].sugar, "{key}: {value}"),
+            Err(e) => {
+                assert!(!loads, "{key}: {value}: {e}");
+                assert_eq!(e.key, format!("streams.cam.{key}"));
+                assert!(e.reason.contains("command hooks are not built"), "{e}");
+                assert!(!e.to_string().contains("TOKEN123"), "{e}");
+            }
+        }
+    }
+}

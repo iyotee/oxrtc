@@ -225,3 +225,42 @@ fn events_and_streams_are_parsed_into_selectors() {
 fn an_error_can_be_put_under_a_longer_key() {
     assert_eq!(ConfigError::new("url", "x").under("endpoints.nvr").to_string(), "endpoints.nvr.url: x");
 }
+
+#[test]
+fn every_number_is_held_to_its_range_naming_the_key_and_never_the_value() {
+    type Set = fn(&mut RawEndpoint, u32);
+    let cases: [(&str, limits::Range, Set); 9] = [
+        ("timeout_ms", limits::TIMEOUT_MS, |r, v| r.timeout_ms = Some(v)),
+        ("connect_timeout_ms", limits::CONNECT_TIMEOUT_MS, |r, v| r.connect_timeout_ms = Some(v)),
+        ("retries", limits::RETRIES, |r, v| r.retries = Some(v)),
+        ("retry_max_ms", limits::RETRY_MAX_MS, |r, v| r.retry_max_ms = Some(v)),
+        ("retry_window_seconds", limits::RETRY_WINDOW_SECONDS, |r, v| r.retry_window_seconds = Some(v)),
+        ("concurrency", limits::CONCURRENCY, |r, v| r.concurrency = Some(v)),
+        ("queue", limits::QUEUE, |r, v| r.queue = Some(v)),
+        ("rate_per_second", limits::RATE_PER_SECOND, |r, v| r.rate_per_second = Some(v)),
+        ("batch.max", limits::BATCH_MAX, |r, v| r.batch_max = Some(v)),
+    ];
+    for (key, (_, min, max), set) in cases {
+        for ok in [min, max] {
+            let mut r = raw("http://h/x");
+            set(&mut r, ok);
+            // The connection deadline is held against the whole one: keep them apart.
+            if key == "timeout_ms" {
+                r.connect_timeout_ms = Some(100);
+            } else if key == "connect_timeout_ms" {
+                r.timeout_ms = Some(limits::TIMEOUT_MS.2);
+            }
+            Endpoint::build("e", r).unwrap_or_else(|e| panic!("{key}={ok}: {e}"));
+        }
+        for bad in [min.checked_sub(1), max.checked_add(1)].into_iter().flatten() {
+            let mut r = raw("http://h/x");
+            set(&mut r, bad);
+            let e = refused(r);
+            assert_eq!(e.key, key, "{bad}");
+            assert!(e.reason.contains(&min.to_string()) && e.reason.contains(&max.to_string()), "{e}");
+        }
+    }
+    let mut r = raw("http://h/x");
+    r.batch_wait_ms = Some(limits::BATCH_WAIT_MS.2 + 1);
+    assert_eq!(refused(r).key, "batch.wait_ms");
+}

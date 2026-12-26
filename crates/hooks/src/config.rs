@@ -358,8 +358,16 @@ fn err(key: &str, reason: impl Into<String>) -> ConfigError {
     ConfigError::new(key, reason)
 }
 
-fn pick(value: Option<u32>, range: limits::Range) -> u32 {
-    value.unwrap_or(range.0)
+/// A number, its default when it is not written, and its range checked: a
+/// value outside it is refused naming the key and the range, never the value
+/// beyond what a number says.
+fn pick(key: &str, value: Option<u32>, range: limits::Range) -> Result<u32, ConfigError> {
+    let (default, min, max) = range;
+    match value {
+        None => Ok(default),
+        Some(v) if (min..=max).contains(&v) => Ok(v),
+        Some(_) => Err(err(key, format!("a whole number from {min} to {max}"))),
+    }
 }
 
 impl Endpoint {
@@ -382,9 +390,10 @@ impl Endpoint {
         let (body, content_type) = Self::body(&raw, method)?;
         let batch = match (raw.batch_max, raw.batch_wait_ms) {
             (None, None) => None,
-            (max, wait) => {
-                Some(Batch { max: pick(max, limits::BATCH_MAX), wait_ms: pick(wait, limits::BATCH_WAIT_MS) })
-            }
+            (max, wait) => Some(Batch {
+                max: pick("batch.max", max, limits::BATCH_MAX)?,
+                wait_ms: pick("batch.wait_ms", wait, limits::BATCH_WAIT_MS)?,
+            }),
         };
         if batch.is_some() && !matches!(body, Body::Json) {
             return Err(err("batch", "needs body: json (the batch is a JSON array of envelopes)"));
@@ -402,8 +411,8 @@ impl Endpoint {
             return Err(err("secret_env_next", "is set without secret_env"));
         }
         let tls = Self::tls(&raw, &url)?;
-        let timeout_ms = pick(raw.timeout_ms, limits::TIMEOUT_MS);
-        let connect_timeout_ms = pick(raw.connect_timeout_ms, limits::CONNECT_TIMEOUT_MS);
+        let timeout_ms = pick("timeout_ms", raw.timeout_ms, limits::TIMEOUT_MS)?;
+        let connect_timeout_ms = pick("connect_timeout_ms", raw.connect_timeout_ms, limits::CONNECT_TIMEOUT_MS)?;
         if connect_timeout_ms > timeout_ms {
             return Err(err("connect_timeout_ms", "is longer than timeout_ms"));
         }
@@ -421,14 +430,14 @@ impl Endpoint {
             secret_env_next: raw.secret_env_next,
             timeout_ms,
             connect_timeout_ms,
-            retries: pick(raw.retries, limits::RETRIES),
-            retry_max_ms: pick(raw.retry_max_ms, limits::RETRY_MAX_MS),
-            retry_window_seconds: pick(raw.retry_window_seconds, limits::RETRY_WINDOW_SECONDS),
-            concurrency: pick(raw.concurrency, limits::CONCURRENCY),
+            retries: pick("retries", raw.retries, limits::RETRIES)?,
+            retry_max_ms: pick("retry_max_ms", raw.retry_max_ms, limits::RETRY_MAX_MS)?,
+            retry_window_seconds: pick("retry_window_seconds", raw.retry_window_seconds, limits::RETRY_WINDOW_SECONDS)?,
+            concurrency: pick("concurrency", raw.concurrency, limits::CONCURRENCY)?,
             ordered: raw.ordered.unwrap_or(true),
-            queue: pick(raw.queue, limits::QUEUE),
+            queue: pick("queue", raw.queue, limits::QUEUE)?,
             on_full: raw.on_full.unwrap_or_default(),
-            rate_per_second: pick(raw.rate_per_second, limits::RATE_PER_SECOND),
+            rate_per_second: pick("rate_per_second", raw.rate_per_second, limits::RATE_PER_SECOND)?,
             batch,
             tls,
             sugar: false,

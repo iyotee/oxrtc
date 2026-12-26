@@ -39,6 +39,21 @@ pub fn is_hook_key(key: &str) -> bool {
     SNAKE.iter().any(|(snake, camel)| *snake == key || *camel == key)
 }
 
+/// The snake_case keys of `hooks.streams.<stream>` that compile into a
+/// notification: every hook but the server-wide ones and the two gates. What
+/// the registry and the page list (`docs/CONFIGURATION.md`).
+#[must_use]
+pub fn notification_keys() -> Vec<&'static str> {
+    SNAKE
+        .iter()
+        .filter(|(_, camel)| {
+            mediamtx::by_hook(camel)
+                .is_some_and(|row| row.scope != Scope::Global && !matches!(row.hook, "runOnDemand" | "runOnUnDemand"))
+        })
+        .map(|(snake, _)| *snake)
+        .collect()
+}
+
 /// The hook a key names, in either spelling.
 fn row_of(key: &str) -> Option<&'static HookRow> {
     let camel = SNAKE.iter().find(|(snake, _)| *snake == key).map_or(key, |(_, camel)| *camel);

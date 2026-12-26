@@ -36,6 +36,7 @@ fn protected(config: &Config) -> impl PartialEq + '_ {
         &config.api.frame_ancestors,
         config.rtsp.local_auth,
         &config.ffmpeg,
+        &config.hooks,
         config.always_available.read_paths(),
     )
 }

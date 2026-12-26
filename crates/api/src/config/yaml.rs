@@ -651,6 +651,7 @@ pub(super) fn parse(text: &str) -> Result<(Config, Vec<String>), ConfigError> {
             "talk" => config.talk = walker.talk(value)?,
             "always_available" => config.always_available = super::always::parse(value, &mut walker.warnings)?,
             "hass" => config.hass = walker.hass(value)?,
+            "hooks" => config.hooks = super::hooks::parse(value, &mut walker.warnings)?,
             "sources" => config.sources = walker.sources(value)?,
             "vendors" => config.vendors = walker.vendors(value)?,
             "log" => config.log = walker.log(value)?,

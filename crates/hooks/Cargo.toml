@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+# The harness of the fuzz targets (`fuzz/`). Never enabled by a build of the server.
+fuzzing = []
+
 [dependencies]
 fastrand.workspace = true
 getrandom = "0.3"

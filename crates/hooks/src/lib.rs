@@ -15,6 +15,8 @@
 
 pub mod config;
 pub mod event;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing;
 pub mod kind;
 pub mod mediamtx;
 pub mod render;
@@ -30,6 +32,8 @@ pub mod url;
 mod catalogue_doc_tests;
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod fuzzing_tests;
 #[cfg(test)]
 mod mediamtx_tests;
 #[cfg(test)]

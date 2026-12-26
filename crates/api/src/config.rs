@@ -20,6 +20,7 @@ mod expand_yaml;
 mod filters;
 mod hass;
 mod hls;
+mod hooks;
 pub mod key_paths;
 pub mod keys;
 mod layers;
@@ -71,6 +72,7 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
+pub use hooks::HOOKS_KEYS;
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
@@ -192,6 +194,8 @@ pub struct Config {
     pub talk: TalkSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
+    /// `hooks:` (oxrtc only, F23): the events sent to web addresses.
+    pub hooks: oxrtc_hooks::section::HooksConfig,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
@@ -715,6 +719,7 @@ impl fmt::Debug for Config {
             .field("record", &self.record)
             .field("talk", &self.talk)
             .field("always_available", &self.always_available)
+            .field("hooks", &self.hooks)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
             .field("vendors", &self.vendors)

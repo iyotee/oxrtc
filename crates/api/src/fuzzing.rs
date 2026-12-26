@@ -386,6 +386,7 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
     }
     if let Ok((config, _)) = &parsed {
         slates_hold_their_bounds(&config.always_available)?;
+        oxrtc_hooks::fuzzing::endpoints_hold(&config.hooks)?;
     }
     for (name, sources) in PATCHED {
         let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();

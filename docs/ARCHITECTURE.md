@@ -293,9 +293,20 @@ the process's `seq` and `boot_id`, makes 32-hex ids from the operating system's 
 source and caps `data` at 16 KiB, flagging the truncation), `rfc3339.rs` (the timestamps,
 no date crate) and `mediamtx.rs` (MediaMTX 1.21.3's thirteen hooks, their variables and
 type strings mapped onto the catalogue). A test holds `docs/HOOKS.md`'s Events table to
-`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. The selectors, the
-templates, the `hooks:` section, the delivery engine and the transport are the next
-steps; the core's emission waits for F21O1's bus (no second bus is built).
+`EventKind::ALL` and to `mediamtx.rs`. No I/O, no command is ever run. F23 HKA2 adds the
+configuration side: `select.rs` (`StreamSelector` over the paths programme's `PathPattern`,
+so a `~expression` is the same linear-time regular expression as everywhere, 256 bytes and
+64 entries at most; `EventSelector` over the catalogue, a name no event can match is
+refused), `template.rs` (a template parsed once into segments, in a url, header, json,
+form or text context, with the filters `raw`, `json` and `url` and MediaMTX's `$MTX_*`
+spellings; unknown names are listed in the error), `render.rs` (the values a template
+reads), `url.rs` (`HookUrl`, displayed as scheme, host and port only: the URL is a secret;
+`UrlTemplate`), `secret.rs` (`whsec_` base64 or raw text), `config.rs` (`Endpoint`, every
+limit of a rule checked at load, every error naming a key and never a value), `sugar.rs`
+(the per-stream `on_*` keys compiled into rules) and `section.rs` (`HooksConfig`, the
+section as a whole: environment variables read at load, the self-delivery check). The
+delivery engine and the transport are the next steps; the core's emission waits for
+F21O1's bus (no second bus is built).
 
 `crates/logsink` (`oxrtc-logsink`, F22LG1) is a tenth: the log's pure pieces, with
 no oxrtc crate and no tokio in its graph (`std` and `tracing-core`'s `Level`
