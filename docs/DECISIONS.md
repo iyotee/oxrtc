@@ -11429,3 +11429,36 @@ new token and port, the closed-port trap on oxrtc) waits for `OVB1`/`OVB2`'s rem
 **The `auth:` section and the dry run.** `crates/auth/src/config.rs` reads the section from a parsed YAML value (every key checked, every error `auth.users[2].pass: ...`: the key, never the value; MediaMTX's top-level `authMethod`, `authInternalUsers`, `authHTTP*` and `authJWT*` spellings are read as the keys they name, both spellings in one file refused), `assemble.rs` builds the users and applies the start-up refusals (an anonymous user holding more than `read` and `playback` without `auth.allow_anonymous`; `any` holding `api` while the API listens beyond loopback; a name used twice; no user able to do `api` when the internal method is alone and `api.allow_unauthenticated` is unset; and those of the pieces), and `oxrtc auth check` runs one request through the engine built from a file (`allow: user alice permission 1` or `deny: ...`, never a secret). MediaMTX's default hands `api`, `metrics` and `pprof` to `any` on localhost: oxrtc's equivalent is the same user with `ips` written out. Only `oxrtc auth check` reads the section today; the server's configuration reader (`crates/api/src/config/auth.rs`, the schema, `docs_configuration.rs` rows) takes it with the wiring of F20A5, so the keys are not yet in CONFIGURATION.md as keys a server honours.
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the golden table against MediaMTX's real ports (`scripts/auth_golden_mtx.py`: not written; the semantics above are those measured in the plan's section 2.1 and are held by unit tests, not yet by a replay of 80 cases through MediaMTX).
+
+
+## D201 - go2rtc's `webrtc.html` and links under their names, written for oxrtc (F11 WHIPW2, 2026-12-26)
+
+**The question.** Links, bookmarks, Home Assistant dashboards and people's habits point at go2rtc's `webrtc.html?src=<stream>&media=video+audio` (a
+WebRTC viewer) and `webrtc.html?dst=<stream>&media=camera+microphone` (the browser as a camera), and at the "WebRTC Magic" radio buttons of its
+`links.html`. oxrtc served neither. Measured on the reference binaries (go2rtc 1.9.15 and MediaMTX 1.21.3 on free loopback ports, Edge 158
+headless with fake devices; `crates/api/tests/browser/webrtc_page.mjs`):
+
+| | go2rtc 1.9.15 | MediaMTX 1.21.3 | oxrtc (D201) |
+|---|---|---|---|
+| `/webrtc.html?src=&media=` | `200`, a 106-line page: a muted autoplay `<video controls>`, black full window, an inline script; `media` default `video+audio` | none (`/webrtc.html` is `302` to `/webrtc.html/`, a path that is not configured); its pages are `/<path>/` (player) and `/<path>/publish` | `200`, the same name and query; own markup, one script file, no inline code |
+| What `media` means | `camera`/`microphone`: `getUserMedia`, sent; `display`: `getDisplayMedia`, its sound only with `speaker`; `video`/`audio`: received; anything else: an empty page that connects | - | the same words, the same defaults; a value that names nothing is said on the page instead of an empty connection |
+| Signalling | `ws://<host>/api/ws` plus the page's own query, `webrtc/offer`, `webrtc/candidate`, `webrtc/answer` | - | the same socket and messages (candidates held until the offer has gone); an `error` message is shown with its words and a Try again button |
+| ICE servers | two public STUN servers (Cloudflare, Google) named in the page: every visitor contacts them | - | none: a browser and the server on one network meet by their addresses (a public STUN server by default is the owner's decision, not made) |
+| Errors | none shown (an unknown stream gives a black page) | - | `webrtc/offer: stream not found` shown with what it means; a refused permission, a missing device, a busy device in plain words |
+| The page closed | the peer connection is never closed: measured, the producer stays in `/api/streams` 5.5 s (until ICE times out) | - | `pagehide` closes the connection and the socket: the producer was gone in 2 to 104 ms on go2rtc |
+| Secure context | none said | none said | the explanation of `publish.html`, with its two ways out (`localhost`, or https: `api.tls_listen` with its certificate, or a TLS reverse proxy), when a camera or screen is asked on an insecure origin; a viewer needs none |
+| Two-way audio (`video+audio+microphone`) | sends the microphone to the camera | - | the microphone is left out and the page says "Two-way audio is not available on this server yet" (F12 lands it: `OXMagic.TWO_WAY_AUDIO`) |
+| `links.html` "WebRTC Magic" | four radio buttons (`video+audio = simple viewer`, `video+audio+microphone = two way audio from camera`, `camera+microphone = stream from browser`, `display+speaker = broadcast software`) and a `webrtc.html` link, `src` when the value names video or is `audio`, else `dst`; a WebTorrent share row | - | the same four buttons with the same words and the same rule: the generated path and query are equal to go2rtc's for every value (the script reads both pages' `href`); the share row is WebTorrent, the owner's decision, absent |
+
+**Chosen.** `webrtc.html`, `webrtc.js`, `webrtc_parts.js` (the pure part, `OXMagic`: `plan`, `pageLink`, `captureError`, `socketUrl`, `role`)
+and `webrtc.css` in `crates/api/src/web/`, written from the page's behaviour and never from go2rtc's file (which is read, not copied, by the test
+harness). The page is behind the API's credential and policy like every page; it is the second page whose `Permissions-Policy` grants `camera`,
+`microphone` and `display-capture` (`CAPTURE_PAGES` in `web.rs`) and whose policy names `mediastream:`; a bookmarked query survives the login
+(`login.html?next=` keeps it). Beside it: `links.html` gains the radio group and, for a stream with a `publisher:` source, the publish page, the WHIP
+address (OBS's Server and Bearer Token fields) and the FFmpeg and GStreamer commands; `streams.js` a Publish button on such a stream; `index.html` a
+"Camera from this browser" button; `add.js` a "Publisher stream" button and the `publisher:` example. The secure-page explanation is one function
+(`OXWhip.secureNotice`) that `publish.js` and `webrtc.js` share, and it now names `api.tls_listen` (F26) beside the reverse proxy.
+
+**Not here.** MediaMTX's `/<name>/publish` and `/<name>/` (WHIPR3's routes); the WebTorrent share row; the microphone to a camera (F12B2); the
+WHIP route and the real ingest behind `/api/ws?dst=` (WHIPR1 and WHIPE2/WHIPR2 each landed a half: the binary still answers "publishing over WebRTC
+is not supported by this server yet", and the page shows that sentence). The home assistant cards are viewers of `/api/ws?src=` and use no page.

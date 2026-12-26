@@ -395,7 +395,15 @@ any site frames their pages, measured), `X-Content-Type-Options: nosniff`, `X-Fr
 (`304` on `If-None-Match`). `GET` and `HEAD` only (`405` otherwise).
 `api.web_ui: false` turns them off. go2rtc's `video-rtc.js`,
 `video-stream.js` and `main.js` are not served (go2rtc's own code), nor its
-`webrtc.html`, `hls.html` and `webrtc-sync.html` test pages.
+`hls.html` and `webrtc-sync.html` test pages. Its `webrtc.html` is served under the same name
+and query (F11 WHIPW2, D201), as this project's own page: see below.
+
+`/webrtc.html` (M6 F11 WHIPW2, D201) is go2rtc's "WebRTC Magic" page under its name and query: `?src=<stream>&media=video+audio` watches,
+`?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen,
+over `/api/ws` and its three messages; `links.html` has go2rtc's four radio buttons and makes the same `webrtc.html` link for each (compared by
+script, equal for all four); no STUN server is named; `video+audio+microphone` (two way audio) leaves the microphone out until F12 and says so;
+the page closes its connection when it is closed, where go2rtc's own leaves its producer listed for about 5.5 s. Measured in Edge 158 with both
+pages against both servers (`crates/api/tests/browser/webrtc_page.mjs`; the share link of WebTorrent stays absent).
 
 `/publish.html?dst=<stream>[&compact=1]` (M6 F11, D106) is the browser as a camera:
 oxrtc's own page, from the WHIP specification and not from the references'
