@@ -968,6 +968,20 @@ byte budget (`rate.rs`) and ends on a DELETE, the publication taken away (`Publi
 timeout, silence, or too long over the rate; the lease is dropped first so the stream's readers are told at once.
 The fuzz target `whip_offer` (`fuzzing_whip.rs`) reads any bytes as an offer.
 
+**What a publisher's media is worth** (`ingest/feed.rs`, `ingest/stats.rs`, F11 WHIPE3, D202). `session.rs` keeps the
+loop and the end; `feed.rs` is what the `Rtc` gives the session (the reassembled units, str0m's statistics event once a
+second, the keyframe requests) and `stats.rs` is what the listing reads of it. `WebRtcServer::publishers() ->
+Vec<PublisherStats>` lists every publisher's session (id, created, remote, user agent, stream, state
+`connecting|connected|publishing`, bytes, packets, lost, jitter, round trip, requests sent, keyframes, the picture's
+size read from its SPS by `oxrtc_mp4::picture_size`, its rate, the codecs, and a `TrackStats` per media line); the
+counters are `client::session::Shared`'s, read through `client::stats::Reception` (str0m's receive statistics): one
+implementation of jitter, round trip and requests for the pulled source and the publisher. Sound and picture are dated
+on one timeline by `client/timing.rs` (the sender reports of each line, believed up to 2 s, slewed a tenth at a time:
+the pulled source's rule, D12); `client/frames.rs::Publisher` also drops an empty unit (counted, no gap), drops a unit
+over `Limits::max_frame_bytes` (a picture of them waits for a keyframe), and announces the track list again when a
+keyframe carries other parameter sets (a camera switched, a screen share resized: the readers are told). The answer
+carries `b=AS:<publish_max_mbps * 1000>` in each picture section (`rewrite::cap_video`).
+
 **The sound of a session starts at its connection** (`session.rs`
 `Sender::stale`, W1, D30). The subscription is attached when the offer is
 answered and read once ICE and DTLS are up. The picture that waited is sent
@@ -1463,6 +1477,14 @@ that merge so an entry valid alone is refused if the defaults break it, with
 MediaMTX's words. The corpus of 226 files and MediaMTX's verdict on each
 (`scripts/paths_files.py`) is the contract. Nothing here reaches a stream: PF2
 builds the table from it.
+
+`paths_conf_json.rs`, `paths_store.rs` and `paths_config_routes.rs` (N-PATHS-REGEX PA2, D191) are the path configuration API.
+`paths_conf_json.rs` writes a path's configuration as MediaMTX's JSON (every key with its value in force, the durations as Go prints them with a day
+unit, the sizes as `bytefmt` does, secrets hidden) and reads a request body as Go's decoder reads it, then through the file's own value parser (`paths_value.rs`).
+`paths_store.rs` is `AddPath`, `PatchPath`, `ReplacePath`, `RemovePath` and `PatchPathDefaults` as functions of a `PathsSection`, the whole result checked by
+`paths_rules::check`, and the `PathsBackend` trait: `current()` and `update(next)` under one lock, the seam where `Hub::apply_paths` (PC4) applies the table
+and PF5 writes the file; `MemoryPaths` is the backend until then, and the binary's. `paths_config_routes.rs` has the routes, the switch, the Content-Type, the
+bound and the pace per address; PA4's `/v3` mounts the same `submit`. Fuzz target `paths_body`.
 
 ## Reload: apply a changed file without stopping what it does not touch (`apps/oxrtc/src/reload/`, F22RL1, D109)
 

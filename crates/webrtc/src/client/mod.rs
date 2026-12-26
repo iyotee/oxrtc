@@ -35,8 +35,8 @@ pub(crate) mod keyframe;
 mod limits;
 mod offer;
 mod params;
-mod session;
-mod stats;
+pub(crate) mod session;
+pub(crate) mod stats;
 pub(crate) mod timing;
 
 #[cfg(test)]

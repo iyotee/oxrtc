@@ -199,6 +199,18 @@ pub const ROWS: &[Row] = &[
         Need::Checks(LIST_READ),
         "MediaMTX's runtime paths, filtered to the names the grant may read",
     ),
+    row(
+        &["GET", "POST", "PATCH", "PUT", "DELETE"],
+        "/api/paths/config",
+        Need::Checks(API),
+        "the path entries; a change also needs api.allow_path_changes",
+    ),
+    row(
+        &["GET", "PATCH"],
+        "/api/paths/defaults",
+        Need::Checks(API),
+        "pathDefaults; a change also needs api.allow_path_changes",
+    ),
     row(GET, "/api/hooks", Need::Checks(API), ""),
     row(GET, "/api/hooks/deliveries", Need::Checks(API), ""),
     row(GET, "/api/hooks/catalog", Need::Checks(API), ""),

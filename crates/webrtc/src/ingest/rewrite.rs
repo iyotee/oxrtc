@@ -41,6 +41,45 @@ pub(crate) fn for_str0m(sdp: &str, refused: &[usize]) -> String {
     out
 }
 
+/// `answer` with `b=AS:<kbps>` in each picture's section that has no bandwidth line, so that
+/// a browser or a camera that honours the remote description's ceiling sends no more than the
+/// server takes (`webrtc.publish_max_mbps`: what is over it is dropped, and a publisher that
+/// stays over it is cut). MediaMTX writes `b=TIAS` from its own page's `videoBitrate`; go2rtc
+/// writes none. `mbps` 0 is no cap and no line.
+pub(crate) fn cap_video(answer: &str, mbps: u32) -> String {
+    if mbps == 0 {
+        return answer.to_owned();
+    }
+    let line = format!("b=AS:{}", u64::from(mbps) * 1000);
+    let mut out = String::with_capacity(answer.len() + 24 * 8);
+    let (mut video, mut has_bandwidth) = (false, false);
+    let lines: Vec<&str> = answer.split_inclusive('\n').collect();
+    for (at, text) in lines.iter().enumerate() {
+        let bare = text.trim_end_matches(['\r', '\n']);
+        if bare.starts_with("m=") {
+            video = bare.starts_with("m=video ");
+            has_bandwidth = false;
+        }
+        if video && bare.starts_with("b=") {
+            has_bandwidth = true;
+        }
+        let ending = text.get(bare.len()..).unwrap_or_default();
+        out.push_str(text);
+        if video && !has_bandwidth && bare.starts_with("c=") {
+            // After the connection line, where RFC 8866 puts it; the section's next lines are `a=`.
+            let next_is_bandwidth = lines.get(at + 1).is_some_and(|next| next.starts_with("b="));
+            if !next_is_bandwidth {
+                if ending.is_empty() {
+                    out.push_str("\r\n");
+                }
+                out.push_str(&line);
+                out.push_str(if ending.is_empty() { "\r\n" } else { ending });
+            }
+        }
+    }
+    out
+}
+
 fn is_direction(line: &str) -> bool {
     matches!(line.trim_end(), "a=sendrecv" | "a=sendonly" | "a=recvonly" | "a=inactive")
 }
@@ -75,6 +114,23 @@ mod tests {
     fn a_section_that_ends_the_text_without_a_newline_gets_its_direction_on_a_new_line() {
         let sdp = format!("{HEAD}m=audio 9 RTP/AVP 0\r\na=mid:0");
         assert_eq!(for_str0m(&sdp, &[]), format!("{HEAD}m=audio 9 RTP/AVP 0\r\na=mid:0\r\na=sendonly\r\n"));
+    }
+
+    #[test]
+    fn the_picture_sections_gain_the_ceiling_after_their_connection_line_and_sound_does_not() {
+        let sdp = format!(
+            "{HEAD}m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\n"
+        );
+        let out = cap_video(&sdp, 60);
+        assert_eq!(out.matches("b=AS:60000").count(), 1, "{out}");
+        assert!(out.contains("m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\nb=AS:60000\r\na=mid:1"), "{out}");
+        assert_eq!(cap_video(&sdp, 0), sdp, "no cap, no line");
+    }
+
+    #[test]
+    fn a_bandwidth_line_that_is_there_stays_alone() {
+        let sdp = format!("{HEAD}m=video 9 RTP/AVP 96\r\nc=IN IP4 0.0.0.0\r\nb=AS:500\r\na=mid:1\r\n");
+        assert_eq!(cap_video(&sdp, 60), sdp);
     }
 
     #[test]
