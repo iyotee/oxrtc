@@ -63,7 +63,7 @@ async fn negotiate(
         return Err((StatusCode::NOT_IMPLEMENTED, "webrtc is not enabled".to_owned()));
     };
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, exchange.remote, exchange.user_agent.clone()).await {
+    match answerer.answer(stream, offer, exchange.remote, exchange.user_agent.clone(), state.talk_off()).await {
         Ok(answered) => Ok(answered),
         Err(error) => {
             let fail = crate::routes::refused_offer(state, &name, &error);

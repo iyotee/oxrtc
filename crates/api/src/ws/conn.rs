@@ -17,6 +17,7 @@ use super::message::{self, Dialect, Incoming, Outgoing};
 use super::publish::{self, Answering, Refused, Role};
 use crate::ApiState;
 use crate::backend::{Answered, ResourceError};
+use crate::{MicAnswer, TalkState};
 
 /// RFC 6455's close codes this server sends.
 const GOING_AWAY: u16 = 1001;
@@ -77,6 +78,9 @@ struct Socket {
     /// The session the last answer made, which later candidates go to, and
     /// the backend it belongs to.
     session: Option<(String, Role)>,
+    /// The microphone line the last answer made, followed so that the page
+    /// is told each change (oxrtc only, F12B2).
+    talk: Option<tokio::sync::watch::Receiver<TalkState>>,
     /// Candidates that came before their session's answer.
     early: Vec<String>,
     /// Sessions asked for so far.
@@ -90,8 +94,17 @@ struct Socket {
 /// Serves one socket until it closes, the server stops, or a bound is passed.
 pub(crate) async fn run(ws: WebSocket, context: Context) {
     let now = Instant::now();
-    let mut socket =
-        Socket { ws, context, session: None, early: Vec::new(), offers: 0, window: now, in_window: 0, heard: now };
+    let mut socket = Socket {
+        ws,
+        context,
+        session: None,
+        talk: None,
+        early: Vec::new(),
+        offers: 0,
+        window: now,
+        in_window: 0,
+        heard: now,
+    };
     let mut in_flight: Option<InFlight> = None;
     // Beside the socket, as the offer in flight: a branch of the loop polls
     // it while others use the socket. Dropped when the socket ends, which
@@ -130,6 +143,19 @@ async fn answering(in_flight: &mut Option<InFlight>) -> Result<Answered, Refused
     }
 }
 
+/// The next state of the microphone line the socket follows: `None` once the
+/// line's session is gone (the sender dropped), never while it is not
+/// followed.
+async fn talking(talk: &mut Option<tokio::sync::watch::Receiver<TalkState>>) -> Option<TalkState> {
+    match talk {
+        Some(state) => match state.changed().await {
+            Ok(()) => Some(state.borrow_and_update().clone()),
+            Err(_) => None,
+        },
+        None => std::future::pending().await,
+    }
+}
+
 async fn streaming(media: &mut Option<Media>) -> Result<Vec<Sent>, String> {
     match media {
         Some(media) => media.next().await,
@@ -161,6 +187,16 @@ impl Socket {
                 step = streaming(media) => {
                     if let Err(end) = self.streamed(step, media).await {
                         return end;
+                    }
+                }
+                told = talking(&mut self.talk) => {
+                    match told {
+                        Some(state) => {
+                            if let Err(end) = self.send(Outgoing::Talk(state)).await {
+                                return end;
+                            }
+                        }
+                        None => self.talk = None,
                     }
                 }
                 answered = answering(in_flight) => {
@@ -352,7 +388,7 @@ impl Socket {
     /// The offer's outcome: the answer and the server's candidates, then the
     /// client's candidates that came before it.
     async fn answered(&mut self, answered: Result<Answered, Refused>, flight: InFlight) -> Result<(), End> {
-        let answered = match answered {
+        let mut answered = match answered {
             Ok(answered) => answered,
             Err(error) => {
                 self.early.clear();
@@ -377,6 +413,16 @@ impl Socket {
         }
         for line in std::mem::take(&mut self.early) {
             self.trickle(line).await?;
+        }
+        // The microphone line, last: the page is told what became of it and
+        // then each change (a page that sent none hears nothing of it).
+        if let Some(mut mic) = answered.mic.take() {
+            let first = mic.first();
+            self.talk = match mic {
+                MicAnswer::Accepted(state) => Some(state),
+                MicAnswer::Refused(_) => None,
+            };
+            self.send(Outgoing::Talk(first)).await?;
         }
         Ok(())
     }
