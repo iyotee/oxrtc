@@ -4,6 +4,7 @@
 use std::fs;
 
 use super::*;
+use crate::paths::plain;
 
 fn policy(dir: &Path) -> InputPolicy {
     InputPolicy { media_dirs: vec![dir.to_owned()], ..InputPolicy::default() }
@@ -218,7 +219,7 @@ fn a_relative_path_is_read_from_the_directories_and_never_out_of_them() {
     // Out of the directory by `..`, by an absolute path, by a drive.
     let up = format!("../{}/secret.wav", other.path().file_name().unwrap().to_str().unwrap());
     assert_eq!(classify(&up, &policy), Err(InputError::OutsideMediaDirs), "{up}");
-    assert_eq!(classify("sub/../../x", &policy), Err(InputError::NotFound));
+    assert_eq!(classify("sub/../../no-such-sibling-of-the-media-dir", &policy), Err(InputError::NotFound));
     let secret = other.path().join("secret.wav");
     assert_eq!(classify(secret.to_str().unwrap(), &policy), Err(InputError::OutsideMediaDirs));
     // The file may or may not exist on this machine: either way it is not served.

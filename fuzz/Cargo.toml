@@ -487,6 +487,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_paths"
+path = "fuzz_targets/ffmpeg_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ffmpeg_caps"
 path = "fuzz_targets/ffmpeg_caps.rs"
 test = false
