@@ -1664,6 +1664,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web/config.html`, `config.js` | the file (`GET /api/config`), read only unless `allow_config_write`; Check (`POST /api/config?check`, the place of a parser's error selected), Save, Save and restart, read again, download; a line-number gutter |
 | `web/log.html`, `log.js` | `GET /api/log` every 2 s, by level and words, newest first or not; clear, download |
 | `web/net.html`, `net.js` | each stream's sources and viewers drawn in SVG (and as a list), `streams.dot` linked |
+| `web/hooks.html`, `hooks.js` | the web hooks (F23 HKB2): a tab bar (Endpoints, Deliveries, Catalogue, Test; `role=tablist`, arrow keys, the tab in the `#fragment`) over `GET /api/hooks` every 2 s, `/deliveries` (while that tab is open), `/catalog` once and `POST /api/hooks/test`, `/flush`; every element built by `el()` and `textContent`, so a receiver's words are text; the Test form built once so a refresh does not wipe it; no hooks: a notice and a sample section |
 | `web/publish.html`, `publish.js`, `whip.js`, `whip_parts.js` | the browser as a camera (D106): `publish.js` the sources (camera, microphone, screen, screen sound mixed with the microphone by an `AudioContext`), the device lists (`enumerateDevices`, refreshed on `devicechange`), the settings, the state and the numbers each second, the explanation of an insecure page; `whip.js` `OXWhip.WhipPublisher`: one offer after ICE gathering (2 s at most), `POST` as `application/sdp`, `Location` resolved and kept only for the endpoint's origin, `PATCH` of late candidates when `Accept-Patch` is said, `DELETE` on stop, failure and `pagehide`, redialled after 1, 2, 4, 8, 16, 30 s on a failure that is not a refusal; `whip_parts.js` the pure part (the codec order, `rejectedKinds`, the hints for each refusal, the RFC 8840 fragment, `summarise` of `getStats()`). The endpoint is fixed to this server's `api/webrtc?dst=` in `publish.js`. `web.rs` serves `publish.html` with its own `Permissions-Policy` and `media-src ... mediastream:` |
 | `web/webrtc.html`, `webrtc.js`, `webrtc_parts.js`, `webrtc.css` | go2rtc's page names (F11 WHIPW2, D201): `webrtc.js` the page (one `RTCPeerConnection`, the camera, microphone or screen the `media` query names added `sendonly`, `video` and `audio` added `recvonly`, the WebSocket of `/api/ws` with the page's own query, candidates held until the offer has gone, a notice over the video, Try again); `webrtc_parts.js` (`OXMagic`) the pure part (`plan` of the `media` value, `pageLink` of `links.html`, `captureError`, `socketUrl`, `role`); the secure-page explanation is `OXWhip.secureNotice` of `whip_parts.js`, shared with `publish.js`. `links.js` adds the "WebRTC Magic" radio group and, for a stream with a `publisher:` source, the publish links; `streams.js` a Publish button on such a stream; `index.html` a "Camera from this browser" button; `add.js` a "Publisher stream" button. `web.rs` gives both `publish.html` and `webrtc.html` the capture `Permissions-Policy` (`CAPTURE_PAGES`) |
 | `web/style.css`, `icon.svg`, `logo-light.svg`, `logo-dark.svg` | light and dark by `prefers-color-scheme` (the colours and logos of [BRAND.md](BRAND.md)), a phone's width (the tables as cards), visible focus, touch-sized targets on a coarse pointer |
@@ -1762,8 +1763,8 @@ it publishes a frame it may have held back; `Dating::Stream`: `received`
 follows the stream's own clock, from the first frame, never later than now, so
 sound and picture keep the offset they were made with whatever bursts the
 network delivered them in). `Registry` maps a format family to a factory
-(`register`); the formats of RAWF3 to RAWF7 are added to
-`Registry::builtin` as they land (it holds H.264 and H.265 since RAWF2), FLV by
+(`register`); the formats of RAWF4 to RAWF7 are added to
+`Registry::builtin` as they land (it holds H.264 and H.265 since RAWF2, ADTS, WAV and raw PCM since RAWF3), FLV by
 the RTMP lane from `apps/oxrtc`, and a format with no reader is refused as `flv
 is not supported by this build`. A reader also says whether the pump should hold
 its frames to the stream's own pace (`paced`, asked at every frame): a stream
@@ -1801,9 +1802,21 @@ published before a keyframe, and a stream joined mid-way, a picture over the
 bound and a stretch lost all end the same way (wait for the next keyframe, the
 time of what was dropped still counted). B-frames come out in decode order.
 
+**ADTS, WAV and raw PCM (RAWF3, D209).** `adts.rs` cuts frames where the header
+says and believes one only when the header after it agrees (three in a row at the
+start, one once the stream is known, a whole last frame at the end of a file);
+garbage between frames is skipped to the next header that confirms and counted,
+the `AudioSpecificConfig` comes from `oxrtc_core::aac::config_of_adts` (the one
+place that builds it from a header), and every frame is dated by the samples
+before it (`Dating::Stream`). `wav_source.rs` wraps `oxrtc_audio::wav::Reader`
+(the bounded header parser stays the only WAV parser) and `pcm.rs` reads
+headerless G.711 and L16 by hint; both cut 20 ms frames through one `Chunker` dated
+by sample count. All three are paced: a file served over TCP plays at its own speed.
+
 | File | What |
 |---|---|
 | `annexb.rs`, `access_unit.rs`, `sps_timing.rs`, `dater.rs`, `bitstream.rs` | the H.264 and H.265 byte-stream reader (RAWF2); each with its `_tests.rs` |
+| `adts.rs`, `wav_source.rs`, `pcm.rs` | the ADTS, WAV and raw PCM readers (RAWF3); each with its `_tests.rs`; `pcm.rs` also holds the 20 ms `Chunker` the WAV reader shares |
 | `format.rs` | `Format`, the `#format=` hint (`parse_hint`, names and aliases, the PCM forms with `/rate/channels`), `family` |
 | `sniff.rs`, `sniff_video.rs`, `sniff_adts.rs`, `sniff_multipart.rs` | the rules and the verdict; `sniff_tests.rs` |
 | `identify.rs` | the name of what a stream is when it is not one this crate reads |

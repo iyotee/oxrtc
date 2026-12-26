@@ -283,11 +283,13 @@ fn h265_is_read_with_its_three_parameter_sets() {
 }
 
 #[test]
-fn the_registry_has_both_readers_and_refuses_other_formats() {
+fn the_registry_has_the_readers_of_its_formats_and_refuses_the_others() {
     let registry = Registry::builtin();
     assert!(registry.has(&Format::H264));
     assert!(registry.has(&Format::H265));
-    assert!(!registry.has(&Format::Adts));
+    assert!(registry.has(&Format::Adts));
+    assert!(registry.has(&Format::Wav));
+    assert!(!registry.has(&Format::Flv));
     let built = registry.build(&Format::H264, &ReaderOptions::default());
     assert!(built.is_ok());
 }
