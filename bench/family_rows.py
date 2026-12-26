@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tables  # noqa: E402
 from tables import CONTENDERS, HIGH, INFO, LOW, Row, run_error  # noqa: E402
 
-FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "X01")
+FAMILY_SCENARIOS = ("H01", "H02", "H03", "M01", "M02", "M03", "J01", "J02", "O01", "O02", "O03", "X01",
+                    "OV01", "OV02", "OV03")
 
 
 def _mean(values):
@@ -223,6 +224,9 @@ def rows_families(syn: dict[str, dict[str, list[dict]]]) -> list[Row]:
         import family_rows_x01
 
         family_rows_x01.rows(syn, add)
+    import onvif_rows
+
+    onvif_rows.rows(syn, add)
     return rows
 
 

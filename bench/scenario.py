@@ -45,6 +45,8 @@ recording stream). `queries` are tried in order until one is not answered
                                          link, the others not (netem_keys.py says each; R03; netem/README.md)
     layout: hass, hass: {protocol, mode}  the camera is a Home Assistant camera of a stand-in Home Assistant, read by
                                          each contender's `hass://` source (hass_keys.py says each; HA01, HA03)
+    onvif:   {...}               the parameters of an ONVIF family scenario (family.kind onvif_source, onvif_device,
+                                 onvif_discovery; onvif_keys.py says each; OV01, OV02, OV03)
     smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
                                           published: left out of `--scenarios all` and of the published-ids
                                           test (test_stats.py); run it by name to prove something, nothing more
@@ -67,6 +69,7 @@ import fault_keys  # noqa: E402
 import hass_keys  # noqa: E402
 import ingest_keys  # noqa: E402
 import netem_keys  # noqa: E402
+import onvif_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import record_keys  # noqa: E402
 from cams.media import Profile  # noqa: E402
@@ -75,11 +78,13 @@ SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
-            "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *hass_keys.KEYS, *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
+            "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *hass_keys.KEYS, *ingest_keys.KEYS, *onvif_keys.KEYS, *pull_keys.KEYS,
+            *record_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
-FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile"}
+FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile",
+                *onvif_keys.KINDS}
 LAYOUTS = {"plain", "openivr", "real", hass_keys.LAYOUT}
 SUFFIXES = {"", "_rec", "_src"}
 AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}
@@ -217,6 +222,7 @@ def validate(data: dict) -> None:
         if layout(data) != "plain" or data.get("faults"):
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
+    onvif_keys.validate(data, ScenarioError)
     pull_keys.validate(data, layout(data), ScenarioError)
     hass_keys.validate(data, layout(data), count, ScenarioError)
     always_keys.validate(data, count, camera_list, profiles(data), layout(data), ScenarioError)

@@ -156,7 +156,7 @@ impl Query {
 /// The API's router: every route, behind authentication, body limit and
 /// request deadline.
 pub fn router(state: ApiState) -> Router {
-    if *state.auth == crate::Auth::Unauthenticated {
+    if *state.settings().auth == crate::Auth::Unauthenticated {
         tracing::warn!("api: authentication is disabled by configuration; any local process controls the server");
     }
     let (quick_timeout, slow_timeout) = (state.timeouts.request(), state.timeouts.slow());
@@ -243,14 +243,12 @@ pub fn router(state: ApiState) -> Router {
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
-    let web = if state.web_ui {
-        crate::web::router(false, &state.framing)
-            .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
-    } else {
-        Router::new()
-    };
+    // Always mounted: `api.web_ui` and `api.frame_ancestors` are read at
+    // each request, so that a reload moves them (F22RL3).
+    let web =
+        crate::web::router(false).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     // The login page and what it needs, read without a credential (D58).
-    let public = if state.web_ui { crate::web::router(true, &state.framing) } else { Router::new() };
+    let public = crate::web::router(true);
     // The login and the logout, outside authentication: they check the
     // credential themselves (D58).
     let login = Router::new()

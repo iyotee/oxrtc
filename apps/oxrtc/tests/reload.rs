@@ -22,14 +22,15 @@ struct Edit<'a> {
     /// Lines of the `api:` section after `allow_reload` (two-space indented, newline-ended).
     limits: &'a str,
     level: &'a str,
-    user: &'a str,
+    /// `api.v3`: a key that stays pending restart (its routes are mounted once).
+    v3: &'a str,
     streams: &'a str,
 }
 
 fn text(ports: &Ports, ffmpeg: Option<&Path>, edit: &Edit) -> String {
     let bin = ffmpeg.map(|p| format!("ffmpeg:\n  bin: \"{}\"\n", p.display())).unwrap_or_default();
     format!(
-        "api:\n  listen: \"127.0.0.1:{api}\"\n  username: \"{user}\"\n  password: \"{API_PASS}\"\n  allow_reload: true\n{limits}\
+        "api:\n  listen: \"127.0.0.1:{api}\"\n  username: \"{API_USER}\"\n  password: \"{API_PASS}\"\n  allow_reload: true\n  v3: {v3}\n{limits}\
          rtsp:\n  listen: \"127.0.0.1:{rtsp}\"\n\
          webrtc:\n  listen: \"127.0.0.1:{webrtc}\"\n  candidates: []\n\
          app:\n  watch: false\n  reload_min_interval_ms: 0\n\
@@ -38,7 +39,7 @@ fn text(ports: &Ports, ffmpeg: Option<&Path>, edit: &Edit) -> String {
         api = ports.api,
         rtsp = ports.rtsp,
         webrtc = ports.webrtc,
-        user = edit.user,
+        v3 = edit.v3,
         level = edit.level,
         limits = edit.limits,
         streams = edit.streams,
@@ -109,7 +110,7 @@ impl Drop for Run {
 #[tokio::test]
 async fn a_reload_applies_what_moved_and_names_what_waits() {
     let first =
-        Edit { limits: "", level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n  goes: \"publisher:\"\n" };
+        Edit { limits: "", level: "info", v3: "true", streams: "  keep: \"publisher:\"\n  goes: \"publisher:\"\n" };
     let run = Run::start("reload-binary", None, &first).await;
     let api = run.ports.api();
     // Nothing moved: an empty report, and the report is kept.
@@ -118,13 +119,9 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert!(strings(&report, "applied").is_empty() && strings(&report, "pending_restart").is_empty(), "{report}");
     assert_eq!(report["sources"][0]["changed"], false, "{report}");
 
-    // The log level and the streams are applied, the user name waits.
-    let second = Edit {
-        limits: "",
-        level: "debug",
-        user: "someone-else",
-        streams: "  keep: \"publisher:\"\n  added: \"publisher:\"\n",
-    };
+    // The log level and the streams are applied, `api.v3` waits.
+    let second =
+        Edit { limits: "", level: "debug", v3: "false", streams: "  keep: \"publisher:\"\n  added: \"publisher:\"\n" };
     run.write(None, &second);
     let report = reload(api, API_USER, "?check").await;
     assert_eq!(report["check"], true);
@@ -132,14 +129,13 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert_eq!(stream_names(api, API_USER).await, ["goes", "keep"], "a check changes nothing");
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["log.level", "streams.added", "streams.goes"], "{report}");
-    assert_eq!(strings(&report, "pending_restart"), ["api.username"], "{report}");
+    assert_eq!(strings(&report, "pending_restart"), ["api.v3"], "{report}");
     assert!(report["failed"].as_array().unwrap().is_empty(), "{report}");
-    assert!(!report.to_string().contains("someone-else"), "a report never carries a value: {report}");
     assert_eq!(stream_names(api, API_USER).await, ["added", "keep"]);
-    // The running API still answers to the user it started with.
+    // The running API still serves what it started with.
     let again = reload(api, API_USER, "").await;
     assert!(strings(&again, "applied").is_empty());
-    assert_eq!(strings(&again, "pending_restart"), ["api.username"], "still waiting, still named");
+    assert_eq!(strings(&again, "pending_restart"), ["api.v3"], "still waiting, still named");
 
     // A file that is not a configuration changes nothing, and is said.
     std::fs::write(&run.file, "api: [unclosed\n").unwrap();
@@ -148,7 +144,7 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert_eq!(report["failed"][0]["component"], "load", "{report}");
     assert_eq!(stream_names(api, API_USER).await, ["added", "keep"], "the server went on as it was");
     // The next good file is applied against the last good one.
-    run.write(None, &Edit { limits: "", level: "debug", user: "someone-else", streams: "  keep: \"publisher:\"\n" });
+    run.write(None, &Edit { limits: "", level: "debug", v3: "false", streams: "  keep: \"publisher:\"\n" });
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.added"], "{report}");
     assert_eq!(stream_names(api, API_USER).await, ["keep"]);
@@ -160,13 +156,43 @@ async fn a_reload_applies_what_moved_and_names_what_waits() {
     assert_eq!(history.as_array().unwrap().len(), 5, "{history}");
     let log = Request::new("GET", "/api/log").auth(API_USER, API_PASS).send(api).await.text();
     assert_eq!(log.matches("reload (api").count(), 6, "one line per reload, the check's included:\n{log}");
-    assert!(!log.contains("someone-else"), "{log}");
+}
+
+#[tokio::test]
+async fn a_changed_credential_is_the_next_requests_and_an_api_change_that_would_open_the_door_is_refused() {
+    let first = Edit { limits: "", level: "info", v3: "true", streams: "  keep: \"publisher:\"\n" };
+    let run = Run::start("reload-credential", None, &first).await;
+    let api = run.ports.api();
+    let now = |user: &'static str| Request::new("GET", "/api/streams").auth(user, API_PASS);
+    assert_eq!(now(API_USER).send(api).await.status, 200);
+
+    // The user name changes: the reload that asks for it is answered, and the
+    // next request of the old name is refused where the new one is served.
+    let renamed =
+        text(&run.ports, None, &first).replace(&format!("username: \"{API_USER}\""), "username: \"someone-else\"");
+    std::fs::write(&run.file, renamed).unwrap();
+    let report = reload(api, API_USER, "").await;
+    assert_eq!(strings(&report, "applied"), ["api.username"], "{report}");
+    assert!(strings(&report, "pending_restart").is_empty(), "{report}");
+    assert_eq!(now(API_USER).send(api).await.status, 401, "the old credential ends with the reload");
+    assert_eq!(now("someone-else").send(api).await.status, 200);
+    assert!(!report.to_string().contains("someone-else"), "a report never carries a value: {report}");
+
+    // A file that leaves the API with no credential and no explicit opt-in
+    // changes nothing: the running one still answers.
+    let open = text(&run.ports, None, &first)
+        .replace(&format!("  username: \"{API_USER}\"\n  password: \"{API_PASS}\"\n"), "");
+    std::fs::write(&run.file, open).unwrap();
+    let report = reload(api, "someone-else", "").await;
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(now("someone-else").send(api).await.status, 200, "the old settings stay");
+    assert_eq!(now("nobody").send(api).await.status, 401);
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn sighup_reloads_as_the_route_does() {
-    let first = Edit { limits: "", level: "info", user: API_USER, streams: "  keep: \"publisher:\"\n" };
+    let first = Edit { limits: "", level: "info", v3: "true", streams: "  keep: \"publisher:\"\n" };
     let run = Run::start("reload-sighup", None, &first).await;
     let api = run.ports.api();
     run.write(
@@ -174,7 +200,7 @@ async fn sighup_reloads_as_the_route_does() {
         &Edit {
             limits: "",
             level: "info",
-            user: API_USER,
+            v3: "true",
             streams: "  keep: \"publisher:\"\n  by_signal: \"publisher:\"\n",
         },
     );
@@ -198,7 +224,7 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
         format!("  cam1: \"{h264}#timeout=10\"\n  cam2: \"{h264}#timeout=10\"\n  cam3: \"{third}#timeout=10\"\n{extra}")
     };
     let baseline = streams("", &h264);
-    let first = Edit { limits: "", level: "info", user: API_USER, streams: &baseline };
+    let first = Edit { limits: "", level: "info", v3: "true", streams: &baseline };
     let run = Run::start("reload-readers", Some(&tools.ffmpeg), &first).await;
     let api = run.ports.api();
     let rtsp = |name: &str| format!("rtsp://127.0.0.1:{}/{name}", run.ports.rtsp);
@@ -209,50 +235,50 @@ async fn real_readers_of_streams_an_edit_does_not_touch_never_stop() {
 
     // (1) the log level, (2) a stream added, (3) another stream's source
     // changed, (4) a stream removed, (5) a source that no driver takes,
-    // (6) a user name that waits for a restart, (7) the same file again,
+    // (6) `api.v3`, which waits for a restart, (7) the same file again,
     // (8) the source put right: each is one reload, and the readers go on.
     let wait = || async {
         one.advances("cam1").await;
         two.advances("cam2").await;
     };
-    let step = |level: &'static str, user: &'static str, extra: &str, third: &str| {
+    let step = |level: &'static str, v3: &'static str, extra: &str, third: &str| {
         let text = streams(extra, third);
-        let edit = Edit { limits: "", level, user, streams: &text };
+        let edit = Edit { limits: "", level, v3, streams: &text };
         run.write(Some(&tools.ffmpeg), &edit);
     };
-    step("debug", API_USER, "", &h264);
+    step("debug", "true", "", &h264);
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["log.level"], "{report}");
     wait().await;
-    step("debug", API_USER, "  extra: \"publisher:\"\n", &h264);
+    step("debug", "true", "  extra: \"publisher:\"\n", &h264);
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.extra"], "{report}");
     wait().await;
-    step("debug", API_USER, "  extra: \"publisher:\"\n", &h265);
+    step("debug", "true", "  extra: \"publisher:\"\n", &h265);
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.cam3"], "{report}");
     wait().await;
     let no_extra = streams("", &h265);
-    run.write(Some(&tools.ffmpeg), &Edit { limits: "", level: "debug", user: API_USER, streams: &no_extra });
+    run.write(Some(&tools.ffmpeg), &Edit { limits: "", level: "debug", v3: "true", streams: &no_extra });
     let report = reload(api, API_USER, "").await;
     assert_eq!(strings(&report, "applied"), ["streams.extra"], "{report}");
     assert!(!stream_names(api, API_USER).await.contains(&"extra".to_owned()));
     wait().await;
-    step("debug", API_USER, "  extra: \"nope://x\"\n", &h265);
+    step("debug", "true", "  extra: \"nope://x\"\n", &h265);
     let report = reload(api, API_USER, "").await;
     assert_eq!(report["ok"], false, "{report}");
     assert_eq!(report["failed"][0]["component"], "streams", "{report}");
     assert_eq!(report["failed"][0]["keys"][0], "streams.extra", "{report}");
     wait().await;
-    step("debug", "someone-else", "  extra: \"nope://x\"\n", &h265);
+    step("debug", "false", "  extra: \"nope://x\"\n", &h265);
     let report = reload(api, API_USER, "").await;
-    assert_eq!(strings(&report, "pending_restart"), ["api.username"], "{report}");
+    assert_eq!(strings(&report, "pending_restart"), ["api.v3"], "{report}");
     wait().await;
     let report = reload(api, API_USER, "").await;
     assert_eq!(report["failed"][0]["keys"][0], "streams.extra", "retried at every reload: {report}");
     assert!(strings(&report, "applied").is_empty() || strings(&report, "applied") == ["streams"], "{report}");
     wait().await;
-    step("debug", "someone-else", "  extra: \"publisher:\"\n", &h265);
+    step("debug", "false", "  extra: \"publisher:\"\n", &h265);
     let report = reload(api, API_USER, "").await;
     assert!(report["failed"].as_array().unwrap().is_empty(), "{report}");
     assert_eq!(strings(&report, "applied"), ["streams.extra"], "{report}");
@@ -276,7 +302,7 @@ async fn real_readers_are_never_cut_by_a_lowered_limit_and_a_raised_one_admits_t
     let Some(tools) = Tools::find() else { return skip("ffmpeg, ffprobe or go2rtc is missing") };
     let camera = FakeCamera::start(&tools).await;
     let streams = format!("  cam1: \"{}#timeout=10\"\n", camera.url("h264"));
-    let edit = |limits| Edit { limits, level: "info", user: API_USER, streams: &streams };
+    let edit = |limits| Edit { limits, level: "info", v3: "true", streams: &streams };
     let run = Run::start("reload-limits", Some(&tools.ffmpeg), &edit("  max_consumers_per_stream: 4\n")).await;
     let api = run.ports.api();
     let rtsp = format!("rtsp://127.0.0.1:{}/cam1", run.ports.rtsp);
