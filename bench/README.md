@@ -59,6 +59,10 @@ python -m unittest discover -s bench/tests
 |---|---|
 | `cams/media.py` | builds each camera profile's media once (cached in `bench/media/`, git-ignored): `testsrc2` with the 12-bit frame code, a flash and a beep each second, main **and** substream in one Matroska file, exactly 4096 frames so a loop does not break the code |
 | `cams/publisher.py` | the camera server (a go2rtc of its own on free ports, distinct from the server under test) and ONE FFmpeg per camera pushing main + substream from one demuxer (`-c copy`, real-time, looping); `calibrate()` reads the emitter's clock off the camera server |
+| `cams/speaker.py` and its parts (`speaker_config.py`, `_formats.py`, `_rtsp.py`, `_session.py`, `_capture.py`, `_wav.py`, `_video.py`, `_control.py`) | the **speaker camera** (F12D1, two-way audio): an asyncio RTSP server on 127.0.0.1, every port from the OS, that is an ONVIF Profile T camera - H.264 from a real FFmpeg (`-re -stream_loop -1 -c copy` to RTP, relayed interleaved or by UDP) and, to a client that sends `Require: www.onvif.org/ver20/backchannel`, an `a=sendonly` audio line; records every audio RTP packet (`perf_counter_ns` and wall clock arrival, sequence, timestamp, SSRC, marker, payload) to `capture.json` and one WAV per talk. See "The speaker camera" below |
+| `speaker_analysis.py` | what to read off a capture: loss, duplicates and reordering, pacing error in ppm against the audio clock, RFC 3550 jitter, duration, start latency from a marked request, Goertzel tone level and SNR, tone-burst onsets, the arrival of the packet that holds an onset |
+| `clients/rtsp_talk.py` | a blocking RTSP client that talks to a camera (backchannel, TCP and UDP, Basic and Digest): the fixture's client in its tests, and a command line (`python bench/clients/rtsp_talk.py <url> --seconds 5`) |
+| `audio.py` | G.711, WAV files and tones in plain Python (the fixture decodes with it, the tests make sound with it) |
 | `cams/ingest.py` | cameras that publish INTO the server under test (`ingest:`): one FFmpeg a camera, the same demuxer feeding the camera server (the emitter's clock) and, `-c copy`, each of the camera's publications; started once the server is healthy, started again when it ends (counted), stopped by its own handle |
 | `mpeg/clips.py` | the MPEG clips of F30 MPG1: MPEG-4 Visual (with and without B-VOPs), MPEG-2 (progressive, interlaced, 4:2:2) and MPEG-1 video with the frame code, MP2, MP3 (CBR and VBR, 22.05/44.1/48 kHz), AC-3, E-AC-3 (stereo and 5.1) and AAC with the 1 kHz beep, each encoded bit-exact by FFmpeg straight to its elementary stream (a Matroska encode would move the MPEG-4 VOL out of the stream), remuxed to `.mkv`, with `<name>.oracle.json` (ffprobe's stream and every frame's type, key flag, size and timestamps) and, with `--check`, the code or the beep read back after decoding; `klv_async.ts` and `klv_sync.ts` for KLV (`python bench/mpeg/clips.py --check`; output in `bench/media/mpeg/`, git-ignored) |
 | `cams/klv_ts.py` | a SMPTE ST 336 / ST 0601 KLV track written from the specifications, no FFmpeg: UAS local-set packets (time stamp, heading, latitude, the ST 0601 checksum), a scanner for whole packets, and an MPEG-TS holding one KLV stream (private data with the `KLVA` registration, or the synchronous metadata form of ST 1402) |
@@ -303,8 +307,61 @@ playback: true    # the playback listener (default: on with record:, off otherwi
   nominal bitrate (`cams.media.Profile.bits_per_second`): near 1 says a straight copy.
 - A scenario may set `smoke_only: true`: proof that a feature path works end to end
   (`--duration 20`, never a published number), left out of `--scenarios all` and of the
-  published-ids test (`scenario.published_ids()`). `scenarios/ZREC_SMOKE.yaml` is F19B1's:
-  REC1 to REC5 and S02, the published recording scenarios, land in F19B2.
+  published-ids test (`scenario.published_ids()`). `scenarios/ZREC_SMOKE.yaml` is F19B1's;
+  `ZREC_CRASH.yaml` and `ZREC_SOAK.yaml` are F19B2's: REC3's kill loop and S02's probes and
+  retention, shortened to a minute or two, to see that each path executes.
+
+### The recording scenarios (F19B2)
+
+| Id | What it asks | Beside the plain run |
+|---|---|---|
+| REC1, REC1T | one and ten H.264 + AAC 1080p25 cameras recorded 120 s in 20 s segments of 1 s parts | the frame-code audit of the files once the server has stopped (`rec_audit.py`: pictures recorded over pictures the camera made) |
+| REC2 | a tree of 1000 segments (`record_tree:`) read through `/list` and `/get` | `playback_load:` (`rec_client.py`): cold and warm list, first byte of a 10 minute range at the start and the middle, eight gets at once; the CPU and RSS of that window |
+| REC3 | the server killed (kill -9) ten times 13 s into a segment, over a 1000-segment store | `crash:` (`rec_crash.py`): what FFmpeg makes of the torn file, the data lost, the time to write again, the time to `/list` the store |
+| REC4, REC4S | 10 s segments deleted 30 s after they close, 5 minutes (REC4S: 3 s and 12 s, the plan's own, which oxrtc refuses: `record.segment_seconds` is 10 to 86400) | `DurabilitySampler`'s file count and dated deletions (`record_deleted`): the age of each deleted file against the age asked |
+| REC5 | ten cameras onto a 64 MiB tmpfs (`disk:`; **needs Linux**, as root) | the volume's free space twice a second; the server's log lines and CPU once it is full |
+| S02 | three cameras for 24 h with retention | `probe:` a list and a read of the newest seconds every minute; `python bench/soak.py <run.json>` gives the verdict (`rec_soak.py`: S01's flat memory, handles and threads, every probe answered, files bounded, the disk not creeping up, the retention deleting) |
+
+- The contenders are oxrtc, MediaMTX and `go2rtc_ffmpeg`, which is the go2rtc column of every
+  recording row. A contender with no route to ask (`playback: true`) is skipped with its reason
+  and its cells say so; `playback: if-served` (REC1, REC3, REC4) keeps a contender with no route
+  in the run and leaves only its list figures blank.
+- `rec_fixture.py` makes the tree's fixture once: a short run of MediaMTX recording the
+  scenario's own camera, its first closed segment kept under `results/_fixtures/` and repeated by
+  `rec_tree.py` with the `mtxi` box renumbered. The tree is removed when the run ends.
+- Every contender records the camera's own stream and not its substream (MediaMTX's substream
+  path has `record: false`, oxrtc's `record.streams` lists the main streams, FFmpeg takes one
+  input). MediaMTX's path keeps its source open (`sourceOnDemand: false`): its recorder is not a
+  reader, and a source started on demand never starts for it - the first smoke run wrote no file.
+- REC3 dates a segment's start by the sampler's first sight of its file (within 100 ms), so the
+  data lost at a kill is read to that precision.
+- `rec_rows.py` writes the rows (`tables.py` calls it); a figure no contender produced is no row.
+
+## The speaker camera
+
+A camera that listens. A server that plays a file, a microphone or a synthetic voice "on a camera" sends audio to the camera's backchannel; this fixture is the camera, so that what arrives can be measured: when the first packet came, whether it came paced, whether the tone is still a tone.
+
+```sh
+python bench/cams/speaker.py --out bench/results/speaker   # prints {"event": "ready", "rtsp_port": ..., "control_port": ..., "url": ...}
+python bench/clients/rtsp_talk.py rtsp://127.0.0.1:<port>/cam --seconds 5      # a talker of our own
+python bench/speaker_analysis.py bench/results/speaker/capture.json --freq 1000 --expected-s 5
+```
+
+In a test: `SpeakerCamera(SpeakerConfig(formats="pcma,pcmu")).start()`, then `cam.url()`, `cam.capture.talks[0].packets`, `cam.mark("request")` (an event on both clocks: the request's time for a start latency), `cam.stop()`. The control port (HTTP, 127.0.0.1) answers `GET /status`, `GET /capture`, `POST /mark?label=`, `POST /flush`, `POST /reset`, `POST /stop`.
+
+| Setting | What the camera does |
+|---|---|
+| `formats` | the backchannel line's payload types, comma separated: `pcma` (default), `pcmu`, `pcma16`, `pcmu16`, `l16`, `aac`, `opus`, `g726`; several on one line (`pcma,pcmu`): the client picks one |
+| `backchannel` | `onvif` (the line to a client that asks), `always`, `ignore` (a camera with no speaker), `551` (answers 551 to the Require: go2rtc then dials again without it) |
+| `user`, `password`, `auth` | Digest (with or without qop), Basic, or both challenges |
+| `transports` | `tcp,udp`: interleaved and UDP (RTP and RTCP; sources are checked) |
+| `setup_audio_status`, `single_backchannel` | 453 to the backchannel's SETUP, always or when one is already open (Dahua and Amcrest) |
+| `profile` | `reolink`: A-law in 1024-byte packets, timestamp 0, marker on every packet, `a=ptime:128`; `profile_strict` drops what is off the profile |
+| `stall_after_packets`, `stall_s` | stops reading the talk (TCP back-pressure) for `stall_s` or for ever |
+| `close_after_packets`, `close_after_s`, `close_kind` | closes (FIN or RST) in the middle of a talk |
+| `session_timeout_s`, `max_connections`, `max_talks` | the camera's own bounds |
+
+Validity. go2rtc 1.9.15 as the client (`POST /api/streams?dst=cam&src=ffmpeg:<tone.wav>#audio=pcma#input=file`, its documented call, backchannel on by default) plays a tone on the fixture and the capture has the tone for the right duration; FFmpeg and ffprobe read the fixture's video as an ordinary RTSP camera (`bench/tests/test_speaker_go2rtc.py`, `test_speaker.py`). Clock. The arrival stamps are compared with a sender's own in a second process (`test_speaker_clock.py`: median and 95th percentile of arrival minus send, TCP and UDP) and with FFmpeg's `-re` pacing. Limits: over TCP several packets that arrive in one read share one stamp (`speaker_analysis.chunking` says how many); a talk is recorded in memory (1,000,000 packets at most); UDP is proven against the Python client only, go2rtc's client is TCP.
 
 ## How the measurements work
 

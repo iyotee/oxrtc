@@ -26,5 +26,6 @@ pub mod fuzzing;
 mod fuzzing_tests;
 
 pub use auth::{AuthConfig, Authenticator, Credential, Scheme, Verdict, is_pre_auth};
+pub use device_ops::derived_serial;
 pub use limits::{FailureLimiter, Limits};
 pub use service::{Clock, DeviceService, Identity, Request, Response, Settings, SystemClock};

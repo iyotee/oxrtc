@@ -77,7 +77,8 @@ library.
   running, which reads its stack and puts it in a fixed buffer; the names of the
   functions are looked up after sampling stopped, on a thread of its own, so that
   the lookup is not counted. A capture is bounded: 16,384 distinct paths, 128
-  frames a stack, and function names kept once, at most 32,768 of 200 bytes.
+  frames a stack (a deeper one loses its callers, never the running function, and
+  says so with a `<truncated callers>` frame), and function names kept once, at most 32,768 of 200 bytes.
 * **Why it is a feature.** A sampler reads another thread's stack from a signal
   handler, which is `unsafe`; the workspace forbids it (`unsafe_code = forbid`),
   so the `unsafe` lives in the dependency, behind a trait in `crates/diag`

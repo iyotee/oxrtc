@@ -20,10 +20,12 @@ mod expand_yaml;
 mod filters;
 mod hass;
 mod hls;
+mod hooks;
 pub mod key_paths;
 pub mod keys;
 mod layers;
 mod log_section;
+mod onvif;
 mod origins;
 mod output_memory;
 mod paths;
@@ -31,6 +33,7 @@ mod paths_keys;
 mod paths_rules;
 mod paths_value;
 mod permissions;
+mod playback;
 mod preload;
 mod print;
 mod profiling;
@@ -71,11 +74,13 @@ pub use hls::{
     HLS_KEYS, HlsSection, MAX_HLS_IDLE_SECONDS, MAX_HLS_PART_MS, MAX_HLS_SEGMENT_COUNT, MAX_HLS_SEGMENT_MS,
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
+pub use hooks::HOOKS_KEYS;
 pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
 };
+pub use onvif::{MAX_ONVIF_SCOPES, MAX_ONVIF_TEXT, ONVIF_KEYS, OnvifSection};
 pub use output_memory::OutputMemory;
 pub use paths::{
     MAX_PATH_ENTRIES, MAX_PATH_NAME_BYTES, NameKind, PathPartial, PathsSection, builtin as path_builtin,
@@ -87,6 +92,7 @@ pub use paths_keys::{
 pub use paths_rules::check as check_paths;
 pub use paths_value::{MAX_FORWARDS, MAX_SOURCES, MAX_TRACKS, PathValue, REDACTED, parse_value as parse_path_value};
 pub use permissions::{PERMISSION_KEYS, Permissions, ReportedVersion};
+pub use playback::{MAX_PLAYBACK_DURATION_SECONDS, MAX_PLAYBACK_ENTRIES, PlaybackSection};
 pub use preload::{MAX_PRELOAD_NAME, MAX_PRELOAD_QUERY, MAX_PRELOADS};
 pub use print::{Effective, MASK, Origin, refuse_masks};
 pub use profiling::{
@@ -194,12 +200,18 @@ pub struct Config {
     pub record: oxrtc_record::RecordSection,
     /// `talk:` (oxrtc only, D66).
     pub talk: TalkSection,
+    /// `onvif:` (oxrtc only, F18, D199).
+    pub onvif: OnvifSection,
     /// `always_available:` (oxrtc only, F24): which streams show a slate while their source is away.
     pub always_available: AlwaysSection,
+    /// `hooks:` (oxrtc only, F23): the events sent to web addresses.
+    pub hooks: oxrtc_hooks::section::HooksConfig,
     /// `hass:` (go2rtc's key, extended): the Home Assistant instance of the `hass:` sources.
     pub hass: HassSection,
     /// `sources:` (oxrtc only): the sockets of the sources that listen.
     pub sources: SourcesSection,
+    /// `playback:` (F19): the recordings' listener and routes.
+    pub playback: PlaybackSection,
     /// `vendors:` (oxrtc only, D89): a cloud vendor's API base URL, by name
     /// (C-ENDPOINT).
     pub vendors: VendorsSection,
@@ -727,9 +739,12 @@ impl fmt::Debug for Config {
             .field("hls", &self.hls)
             .field("record", &self.record)
             .field("talk", &self.talk)
+            .field("onvif", &self.onvif)
             .field("always_available", &self.always_available)
+            .field("hooks", &self.hooks)
             .field("hass", &self.hass)
             .field("sources", &self.sources)
+            .field("playback", &self.playback)
             .field("vendors", &self.vendors)
             .field("log", &self.log)
             .field("app", &self.app)

@@ -42,6 +42,15 @@ fn a_scope_is_percent_encoded_outside_a_small_alphabet() {
 }
 
 #[test]
+fn a_derived_serial_follows_its_seed_and_is_twelve_hex_digits() {
+    let s = derived_serial("host\0/etc/oxrtc.yaml");
+    assert_eq!(s, derived_serial("host\0/etc/oxrtc.yaml"));
+    assert_ne!(s, derived_serial("host\0/other.yaml"));
+    assert_eq!(s.len(), 12);
+    assert!(s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase()));
+}
+
+#[test]
 fn the_endpoint_uuid_follows_the_serial_and_has_the_shape_of_one() {
     let a = uuid_urn("SN-1");
     assert_eq!(a, uuid_urn("SN-1"));

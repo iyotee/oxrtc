@@ -27,8 +27,10 @@ pub mod listen;
 pub mod logging;
 mod memory;
 pub mod onvif;
+mod onvif_device;
 pub mod paths;
 pub mod record;
+mod recordings;
 pub mod reload;
 #[cfg(windows)]
 pub mod service;

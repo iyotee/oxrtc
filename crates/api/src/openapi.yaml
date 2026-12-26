@@ -30,6 +30,7 @@ tags:
   - name: WebRTC
   - name: RTSPtoWeb
   - name: Media
+  - name: Recordings
   - name: HLS
   - name: Control v1
   - name: Configuration v1
@@ -1339,6 +1340,62 @@ paths:
       parameters: [{ $ref: "#/components/parameters/src" }]
       responses:
         "200": { description: OK, content: { application/dash+xml: {} } }
+
+  /api/recordings:
+    get:
+      tags: [Recordings]
+      summary: The streams that have recordings, a page of them (MediaMTX's /v3/recordings/list with oxrtc's recording, bytes, first, last and segmentCount; F19)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: itemsPerPage, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+      responses:
+        "200": { description: "{itemCount, pageCount, items: [{name, recording, bytes, first, last, segmentCount, segments: [{start, duration}]}]}", content: { application/json: {} } }
+        "400": { description: an invalid page or itemsPerPage, MediaMTX's words }
+
+  /api/recordings/segments:
+    get:
+      tags: [Recordings]
+      summary: The files of one stream's recordings, oldest first (MediaMTX's /v3/recordings/get/{name}; a duration the file does not give is null; F19)
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: "{name, segmentCount, segments: [{start, duration}]}; a Link header names the next page", content: { application/json: {} } }
+        "400": { description: an invalid name or a stream that is not configured, MediaMTX's words }
+
+  /api/recordings/list:
+    get:
+      tags: [Recordings]
+      summary: A stream's recorded spans (MediaMTX's playback server, F19), oldest first
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: start, in: query, schema: { type: string, format: date-time } }
+        - { name: end, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+        "400": { description: an invalid name, time or page, MediaMTX's words }
+        "404": { description: no recording segments found }
+
+  /api/recordings/get:
+    get:
+      tags: [Recordings]
+      summary: The media of a range of a stream's recordings (MediaMTX's playback server, F19)
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: start, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: duration, in: query, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [fmp4, mp4] } }
+        - { name: filename, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { video/mp4: {} } }
+        "400": { description: an invalid name, time, duration or format, MediaMTX's words }
+        "404": { description: no recording segments found }
 
   /api/hls/playlist.m3u8:
     get:

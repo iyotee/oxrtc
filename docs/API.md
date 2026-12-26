@@ -841,6 +841,76 @@ MPEG-DASH manifest (`application/dash+xml`) over the same session's fMP4
 segments, the picture and the sound in an adaptation set each; its manifest
 is reloaded at `hls/manifest.mpd?id=<session>`.
 
+## Recordings
+
+MediaMTX 1.21.3's playback server, byte for byte (its words, its statuses):
+`list` and `get` of a stream's recordings. go2rtc 1.9.15 records nothing.
+Served here under `api.listen`, and again on `playback.listen` with no
+prefix (`CONFIGURATION.md`) for MediaMTX's own clients: both answer from the
+same catalog, which has nothing until a store is wired (every request
+answers MediaMTX's own `no recording segments found`). `path` (MediaMTX's
+key) or `src` (oxrtc's own) names the stream; a name past the hub's or the
+store's alphabet is `400 invalid path name: ...`, one with no recordings kept
+and no live stream of that name `400 path '<name>' is not configured`.
+
+### `GET /api/recordings`
+
+The streams that have recordings, name order, a page of them: MediaMTX's
+`/v3/recordings/list` (`{"itemCount", "pageCount", "items": [{"name",
+"segments": [{"start", "duration"}]}]}`, `page` from 0, `itemsPerPage` 100 by
+default, its words for a bad number) with oxrtc's fields in each item:
+`recording` (a file of it is being written now), `bytes`, `first` (the start
+of its oldest file), `last` (the end of its newest, `null` for a stream with
+no file) and `segmentCount`. A file with no duration (MPEG-TS, or a header
+that cannot be read) has `"duration": null`, as MediaMTX's. **oxrtc only**:
+`itemsPerPage` is at most 1000 (refused over it, as `GET /api/paths`), and
+the files shown by one answer are bounded together by `playback.max_entries`:
+past it a stream shows its newest files and `segmentCount` says how many it
+has (MediaMTX writes every file of every stream of the page).
+
+### `GET /api/recordings/segments`
+
+The files of one stream, oldest first: MediaMTX's `/v3/recordings/get/{name}`
+(`{"name", "segments": [{"start", "duration"}]}`) and `segmentCount`. `path`
+or `src` names the stream; one that is neither live nor kept is `400 path
+'<name>' is not configured`, one with nothing recorded `200` with an empty
+list (MediaMTX's). **oxrtc only**: `limit`/`offset` page a long list
+(`playback.max_entries` at most a page, the rest at `Link: <...>;
+rel="next"`).
+
+### `GET /api/recordings/list`
+
+The spans of a stream's recordings, oldest first: `200` with a JSON array of
+`{"start", "duration", "url"}` (MediaMTX's shape, `url` an absolute `get`
+with `duration`, `path` and `start`); `start`/`end` (RFC 3339) bound the
+range; `404 no recording segments found` for an empty one. **oxrtc only**:
+`limit`/`offset` page a long list (`playback.max_entries` at most a page,
+the rest at `Link: <...>; rel="next"`, which MediaMTX does not send: it
+answers the list whole).
+
+### `GET /api/recordings/get`
+
+The media of a range as fMP4 (`format=fmp4`, the default) or MP4
+(`format=mp4`, read but not yet muxed differently: F19P3/P4 seek and mux the
+store; this step always answers `404 no recording segments found` over the
+stub catalog), chunked, `Accept-Ranges: none` as MediaMTX sends it;
+`start` (required), `duration` (seconds, or a Go duration such as `1h30m`;
+longer than `playback.max_duration_seconds` is cut to it; a negative or
+`NaN` one is `404 no recording segments found`, MediaMTX's own answer to an
+empty range); `filename=F` adds `Content-Disposition: attachment`. `503`
+past `playback.max_responses` or `playback.max_responses_per_ip`.
+
+### `GET /list`
+
+`GET /api/recordings/list` as MediaMTX's own clients spell it: the same
+handler, answered on `playback.listen` (and `playback.tls_listen`) with no
+prefix, its `url`s addressing that listener, `Host` and `X-Forwarded-Proto`
+(from `playback.trusted_proxies` only) as MediaMTX reads them.
+
+### `GET /get`
+
+`GET /api/recordings/get` on the playback listener, as `GET /list` above.
+
 ## HLS and DASH sessions
 
 A session's routes take its `id` (128 random bits, handed out by
@@ -1440,6 +1510,61 @@ hardware ones that are present; `allow.files` is the number of roots;
 `screen`, `listen` and `hardware` (`off`) are constants until F16 FFIN3 and FFHW3
 give them keys. FFmpeg that did not answer is `version: null` with empty lists.
 Deadline 30 s.
+
+## ONVIF device
+
+oxrtc is an ONVIF device on `/onvif/` (F18, D199): the Device service in this
+release, Media, Events and PTZ in the steps that follow. The routes are **outside
+the API's credential**: an ONVIF client (Home Assistant, ONVIF Device Manager, an
+NVR) sends WS-Security or HTTP Digest, never the API's Bearer or Basic, so the
+device carries a credential of its own (`onvif.username` and `onvif.password`,
+else `api.username` and `api.password`) and checks it itself. go2rtc's `/onvif/`
+sits behind the API's middleware and, with `api.username` set, is out of reach of
+every real ONVIF client except from loopback, where it trusts anyone (measured on
+1.9.15).
+
+Any ONE of these is accepted: WS-Security `UsernameToken` with `PasswordDigest`
+(nonce cache, `Created` within 300 s of the device's clock), `PasswordText` when
+`onvif.allow_password_text` is on (the default), HTTP Digest (RFC 7616: MD5 and
+SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, `nc`
+checked) or HTTP Basic. The operations ONVIF's Core specification lets a client
+call before it has authenticated answer with no credential: `GetSystemDateAndTime`,
+`GetServices`, `GetCapabilities`, `GetWsdlUrl` and every service's
+`GetServiceCapabilities`. Everything else - `GetDeviceInformation`, `GetScopes`,
+`GetUsers`, and later `GetProfiles`, which go2rtc answers to anyone with every
+stream's name - needs it.
+
+A request with no credential is `401` with `WWW-Authenticate` offering Digest
+(SHA-256, then MD5) and, with Basic on, Basic, and a `ter:NotAuthorized` SOAP fault.
+A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, the
+SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
+is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s
+are answered `429` with `Retry-After` for 60 s, the right credential included. A
+request is answered in the SOAP version it came in (1.1 `text/xml`, 1.2
+`application/soap+xml`); the body is at most 64 KiB (`413`); an unknown operation or
+service is a `ter:ActionNotSupported` SOAP fault; a `GET` says what the endpoint is
+and any other method but `HEAD` and `POST` is `405`. The operation is chosen by the
+body, not the path: every sub-URL of `/onvif/` answers, and the services are
+advertised at `/onvif/device_service`. The addresses in an answer use the `Host` the
+caller used when it is a plain `host[:port]` (anything else is not written into the
+XML), or `onvif.host`.
+
+`onvif.listen` serves the same routes on a port of their own (64 connections, 16 per
+address, 5 s for a request's head, 20 s for a request, 60 s of keep-alive), so that
+a camera network can reach the device and not the API.
+
+### `POST /onvif`
+
+The device's SOAP endpoint, as above.
+
+### `POST /onvif/`
+
+The same, with the trailing slash go2rtc's address has.
+
+### `POST /onvif/{*name}`
+
+The same under any path: `/onvif/device_service`, `/onvif/media_service`,
+`/onvif/x/y/z`.
 
 ## Web interface
 

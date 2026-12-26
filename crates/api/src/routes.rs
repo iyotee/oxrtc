@@ -220,6 +220,12 @@ pub fn router(state: ApiState) -> Router {
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))
         .route("/api/stream.mpd", get(crate::hls::stream_mpd))
+        // The recordings (F19), MediaMTX's playback answers: a store is
+        // read before the head, a recording sent under its own bounds.
+        .route("/api/recordings", get(crate::recordings::streams))
+        .route("/api/recordings/segments", get(crate::recordings::segments))
+        .route("/api/recordings/list", get(crate::recordings::list))
+        .route("/api/recordings/get", get(crate::recordings::get))
         // RTSPtoWeb's offer route, answered as `POST /api/webrtc` is (HASSHM1).
         .merge(crate::rtsptoweb::slow(&state))
         // The probes that start FFmpeg: the first call waits for processes (F16 FFAPI1).
@@ -271,6 +277,9 @@ pub fn router(state: ApiState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require))
         .merge(sessions)
         .merge(login)
+        // The ONVIF device authenticates its callers itself: WS-Security or
+        // HTTP Digest, never the API's Bearer or Basic (D199).
+        .merge(state.onvif.clone().map_or_else(Router::new, |device| crate::onvif::routes(device, None)))
         // `/debug/pprof` has its own credential (F21D2, D152): outside the API's.
         .merge(if state.profiling.as_ref().is_some_and(|p| !p.dedicated) {
             crate::debug_routes::pprof(&state)
