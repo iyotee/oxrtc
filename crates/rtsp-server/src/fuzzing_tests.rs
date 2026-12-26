@@ -203,6 +203,30 @@ fn harnesses_accept_their_own_valid_inputs() {
     assert_eq!(depacketize(0, &tiny), Ok(()));
 }
 
+/// The whole RTP packets of a clip of the web video corpus, as FFmpeg's muxer wrote them.
+fn web_video_packets(clip: usize) -> Vec<Vec<u8>> {
+    let name = ["vp8_rt_640x360", "vp9_p0_640x360", "av1_640x360"][clip % 3];
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../depacketize/tests/data/web_video/rtp")
+        .join(format!("{name}.rtp"));
+    let bytes = std::fs::read(path).unwrap();
+    let (mut at, mut packets) = (0, Vec::new());
+    while at + 2 <= bytes.len() {
+        let len = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+        packets.push(bytes[at + 2..at + 2 + len].to_vec());
+        at += 2 + len;
+    }
+    packets
+}
+
+/// The corpus clips go through whole: every picture comes out, the first a key frame.
+#[test]
+fn web_video_clips_depacketize_whole() {
+    for clip in 0..3 {
+        assert_eq!(depacketize(6 + clip, &web_video_packets(clip)), Ok(()));
+    }
+}
+
 /// Every seed of `fuzz/seeds/<target>/` (and every crash a fuzzer found,
 /// once it is copied there) through its harness, on stable, in `cargo test`.
 #[test]
@@ -364,7 +388,7 @@ proptest! {
     /// syncs and headers: a stream of pieces that look like what each reads.
     #[test]
     fn mpeg_depacketizers_take_start_codes_syncs_and_headers(
-        which in 6usize..DEPACKETIZERS,
+        which in 9usize..DEPACKETIZERS,
         packets in prop::collection::vec(
             (any::<u16>(), 0u32..4, any::<bool>(), mpeg_payload()),
             1..60,
@@ -379,6 +403,46 @@ proptest! {
             })
             .collect();
         prop_assert_eq!(depacketize(which, &packets), Ok(()));
+    }
+
+    /// The packets FFmpeg's muxer makes of a real VP8, VP9 and AV1 clip (F30 WEB3),
+    /// with packets dropped, repeated, swapped and bytes changed: the bounds hold.
+    #[test]
+    fn web_video_clips_damaged_keep_the_bounds(
+        clip in 0usize..3,
+        drops in prop::collection::vec(any::<u16>(), 0..6),
+        repeats in prop::collection::vec(any::<u16>(), 0..4),
+        swaps in prop::collection::vec(any::<u16>(), 0..4),
+        flips in prop::collection::vec((any::<u16>(), any::<u16>(), any::<u8>()), 0..8),
+    ) {
+        let mut packets = web_video_packets(clip);
+        for at in drops {
+            if !packets.is_empty() {
+                packets.remove(usize::from(at) % packets.len());
+            }
+        }
+        for at in repeats {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                packets.insert(i, packets[i].clone());
+            }
+        }
+        for at in swaps {
+            if packets.len() > 1 {
+                let i = usize::from(at) % (packets.len() - 1);
+                packets.swap(i, i + 1);
+            }
+        }
+        for (at, offset, value) in flips {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                let n = packets[i].len();
+                if n > 0 {
+                    packets[i][usize::from(offset) % n] = value;
+                }
+            }
+        }
+        prop_assert_eq!(depacketize(6 + clip, &packets), Ok(()));
     }
 
     /// The byte-driven entry point the fuzzer uses.

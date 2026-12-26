@@ -37,6 +37,9 @@ const ENCODINGS: &[Row] = &[
     Row { media: &["audio", ""], encoding: "eac3", codec: Codec::Eac3 },
     // RFC 3016 section 6: converted to raw AAC access units, carried as AAC.
     Row { media: &["audio", ""], encoding: "mp4a-latm", codec: Codec::Aac },
+    Row { media: &["video"], encoding: "vp8", codec: Codec::Vp8 },
+    Row { media: &["video"], encoding: "vp9", codec: Codec::Vp9 },
+    Row { media: &["video"], encoding: "av1", codec: Codec::Av1 },
 ];
 
 /// Static payload types (RFC 3551 tables 4 and 5) of a codec carried today,
@@ -53,9 +56,6 @@ const STATIC_TYPES: &[(u8, &str, Codec)] = &[
 
 /// Codecs the client does not carry yet, each with the reason (and the lane).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Vp8, "no VP8 depacketizer yet (F30 WEB3)"),
-    (Codec::Vp9, "no VP9 depacketizer yet (F30 WEB3)"),
-    (Codec::Av1, "no AV1 depacketizer yet (F30 WEB3)"),
     (Codec::G722, "G.722 is not mapped yet (F30 AUD2)"),
     (Codec::G726, "G.726 is not mapped yet (F30 AUD3)"),
     (Codec::Flac, "FLAC has no RTP payload format; it arrives from files and containers"),

@@ -304,7 +304,7 @@ publish:
     let mut drivers = Drivers::new();
     drivers.register_push(Arc::new(Holds));
     let hub = Hub::new(drivers, hub_limits(&config));
-    add_streams(&hub, &config);
+    add_streams(&hub, &config, &crate::paths::plan(&config).unwrap());
     add_pushes(&hub, &config);
     let pushes = hub.pushes();
     let listed: Vec<(&str, &str, bool)> =

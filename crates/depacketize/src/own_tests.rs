@@ -73,8 +73,22 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_registry_claims_its_own_encodings_and_nothing_else() {
+fn the_registry_holds_the_web_and_mpeg_codecs_and_claims_nothing_else() {
     assert!(own::REGISTRY.iter().all(|entry| !entry.codecs.is_empty()));
+    let held: Vec<Codec> = own::REGISTRY.iter().flat_map(|entry| entry.codecs.iter().copied()).collect();
+    for codec in [
+        Codec::Vp8,
+        Codec::Vp9,
+        Codec::Av1,
+        Codec::Mpeg4Video,
+        Codec::Mpeg12Video,
+        Codec::MpegAudio,
+        Codec::Ac3,
+        Codec::Eac3,
+        Codec::Aac,
+    ] {
+        assert!(held.contains(&codec), "{codec:?} is not in the registry");
+    }
     assert!(own::for_spec(&spec("x-joiner")).is_none());
     assert!(TrackDepacketizer::new(spec("x-joiner"), Codec::Klv, 1000).is_err());
 }

@@ -156,6 +156,15 @@ pub fn pull_defaults(section: &oxrtc_api::config::WebRtcSection) -> oxrtc_core::
         ice_servers: pull_ice_servers(&section.ice_servers),
         ..oxrtc_core::PeerConfig::default()
     };
+    let filters = &section.pull_filters;
+    config.udp_ports = filters.udp_ports;
+    config.address_filters = oxrtc_core::AddressFilters {
+        interfaces: filters.interfaces.clone().unwrap_or_default(),
+        ips: filters.ips.clone().unwrap_or_default(),
+        networks: filters.networks.clone().unwrap_or_default(),
+        loopback: filters.loopback,
+        allow_loopback: false,
+    };
     let timeouts = &mut config.timeouts;
     for (key, slot) in [
         (section.pull_stun_timeout_ms, &mut timeouts.stun_gather),

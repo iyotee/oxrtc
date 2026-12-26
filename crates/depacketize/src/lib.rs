@@ -33,9 +33,6 @@ const RETINA_CODECS: [Codec; 8] =
 
 /// Codecs with no depacketizer yet, each with the reason (and the lane).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Vp8, "no VP8 depacketizer yet (F30 WEB3)"),
-    (Codec::Vp9, "no VP9 depacketizer yet (F30 WEB3)"),
-    (Codec::Av1, "no AV1 depacketizer yet (F30 WEB3)"),
     (Codec::G722, "retina's G.722 depacketizer is not wired to the codec yet (F30 AUD2)"),
     (Codec::G726, "retina's G.726 depacketizer is not wired to the codec yet (F30 AUD3)"),
     (Codec::Flac, "FLAC has no RTP payload format; it arrives from files and containers"),
