@@ -2208,6 +2208,25 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
 
+## The metrics page against MediaMTX's (F21O3, D166)
+
+| | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| Switch and address | `metrics: no`, `metricsAddress: :9998` | `metrics.enabled: false`, `metrics.listen` (empty: the API's listener at `metrics.path`) |
+| Default access | the internal user lets 127.0.0.1 and ::1 read it with no credential (`conf.go` 236-249) | none: a credential, or `allow_unauthenticated: true` in the file, loopback included |
+| Credential | any user with the `metrics` action | `metrics.token` or `metrics.username`/`metrics.password`, which read this page only |
+| Wrong credential | `401` after a delay | `401`, and `429` after five a minute from one address group |
+| Other origins | `metricsAllowOrigins` | `metrics.origin` (the rules of `api.origin`), the preflight `204` without a credential |
+| Names | untyped, camelCase labels | the same names and labels under `metrics.compat`, with `# HELP`/`# TYPE` and OpenMetrics added |
+| Filters | `type=`, `path=`, `rtsp_session=`... | the same |
+| Size | unbounded | `metrics.max_series` and the cache |
+
+A MediaMTX dashboard that reads `paths`, `paths_readers`, `paths_inbound_bytes`,
+`paths_outbound_bytes`, `rtsp_sessions` and `webrtc_sessions` finds them; the
+families of servers oxrtc has no session registry for yet (`rtmp_*`,
+`srt_*`, `hls_*`, `moq_*`) are absent, not zero. RTSP counters other than
+bytes and frames sent are 0 until the RTSP lane exposes them (F21O5).
+
 ## The profiler against MediaMTX's `pprofAddress` (F21D2, D152)
 
 Measured on MediaMTX 1.21.3 with `pprof: yes` and `pprofAddress: 127.0.0.1:<port>`

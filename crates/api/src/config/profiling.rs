@@ -105,20 +105,7 @@ impl ProfilingSection {
     /// `allow_unauthenticated` is set (`profiling.enabled` is not enough to
     /// open the server's internals to whoever can reach the port).
     pub fn auth(&self) -> Result<Option<Auth>, ConfigError> {
-        if !self.enabled {
-            return Ok(None);
-        }
-        let basic = match (&self.username, &self.password) {
-            (Some(user), Some(pass)) => Some((user.clone(), pass.clone())),
-            (None, None) => None,
-            (Some(_), None) => {
-                return Err(ConfigError::Invalid("profiling.username is set without profiling.password".into()));
-            }
-            (None, Some(_)) => {
-                return Err(ConfigError::Invalid("profiling.password is set without profiling.username".into()));
-            }
-        };
-        if self.sampler == SamplerKind::Native {
+        if self.enabled && self.sampler == SamplerKind::Native {
             // Refused at the start, with the reason, on a build that cannot
             // sample: a profiler that answers 501 to every request is a
             // configuration the operator did not mean (`--check` says it too).
@@ -126,18 +113,15 @@ impl ProfilingSection {
                 return Err(ConfigError::Invalid(format!("profiling.sampler is native: {reason}")));
             }
         }
-        if basic.is_none() && self.token.is_none() {
-            return if self.allow_unauthenticated {
-                Ok(Some(Auth::Unauthenticated))
-            } else {
-                Err(ConfigError::Invalid(
-                    "profiling.enabled is true without a credential: set profiling.token, or profiling.username and \
-                     profiling.password, or profiling.allow_unauthenticated: true"
-                        .into(),
-                ))
-            };
+        super::own_auth::Own {
+            section: "profiling",
+            enabled: self.enabled,
+            token: self.token.as_ref(),
+            username: self.username.as_ref(),
+            password: self.password.as_ref(),
+            allow_unauthenticated: self.allow_unauthenticated,
         }
-        Ok(Some(Auth::Credentials { basic, bearer: self.token.clone() }))
+        .auth()
     }
 }
 
