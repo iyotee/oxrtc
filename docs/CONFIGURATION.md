@@ -762,8 +762,16 @@ recorded unless `record.enabled` is `true`, and then only the streams
 and a stream made only from other streams of this server is left out of `*`
 (it would be recorded twice). A recorder that falls behind loses frames,
 counted, and resumes at a keyframe; it never costs memory without bound.
-The section is read and checked now; the recorders are wired to the server and
-write their segments to disk in the next steps of F19.
+The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
+a segment is one file, named by `record.path` at the wall time of its first
+sample, made when its first part is written and never overwriting a file of the
+same name (the name moves on by a microsecond, or a second where the template
+has no `%f`); its header carries the run and the segment's number as MediaMTX's
+does and the duration once the segment is complete. A bad `record.path`
+(no `%path`, no time, a root that is not a directory) stops the server at start,
+naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
+a recorder with that format reports the failure and retries. The `record.*`
+keys are read at start: a change in the file is reported as pending a restart.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|

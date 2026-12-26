@@ -29,7 +29,7 @@ mod splice;
 pub mod status;
 
 pub use events::{EVENTS_PENDING, Events, RecordEvent};
-pub use file::{FileSink, FileSinks, io_threads};
+pub use file::{FileSink, FileSinks, check_path, io_threads, path_warning};
 pub use manager::{Manager, RECONCILE_EVERY};
 pub use recorder::CONSUMER_KIND;
 pub use section::{
