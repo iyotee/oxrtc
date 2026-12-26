@@ -71,6 +71,8 @@ sysinfo = { version = "0.30.13", default-features = false }
 windows-service = "0.8"
 
 [dev-dependencies]
+# The in-memory speaker of the F12C2 tests (talk.rs).
+oxrtc-core = { workspace = true, features = ["testing"] }
 # Looks for the native sampler's marker in the built binary (sampler_binary.rs); already in the graph (http-client).
 memchr = "2"
 # The watcher's decision under any sequence of stamps and times (watch_tests.rs).

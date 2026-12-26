@@ -113,12 +113,14 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false, "talk": true},
   "log": true,
   "web_ui": true,
   "session": false
 }
 ```
+
+`allow.talk` is `api.allow_talk` and an audio player (the routes of "`POST /api/ffmpeg`" below).
 
 `version` is the go2rtc API this server answers with oxrtc's release as build
 metadata, which Home Assistant's client checks (`api.reported_version: oxrtc`
@@ -366,16 +368,19 @@ stream's readers stay (see `PUT`).
 
 ### `POST /api/streams`
 
-**`api.allow_stream_changes`.** go2rtc's route, `?src=&dst=`. When `dst` names
-a stream, go2rtc plays the source `src` into it (a sound to a camera's
-speaker): `501` here yet. Otherwise the stream `src` is **pushed** to the URL
+go2rtc's route, `?src=&dst=`; `400` without `src` or `dst` (a push), and `404` when
+neither names a stream. When `dst` names a stream, the source `src` is
+**played on that stream's speaker** (F12C2; `api.allow_talk`, see "Playing a
+sound on a camera" below); `200` with the destination's stream listing, as
+go2rtc answers, and an empty or missing `src` (`src=`, or none: go2rtc's rule,
+measured) stops what plays there. Otherwise
+(**`api.allow_stream_changes`**) the stream `src` is **pushed** to the URL
 `dst` until it is stopped or the stream is removed, started again whenever it
 ends ([ARCHITECTURE.md](ARCHITECTURE.md)). `200` once the push is added, also
 when it was already there (nothing is started twice); the destination is not
-dialled before the answer, so `GET /api/publish` says how it goes. `400`
-without `src` or `dst`, `404` when neither names a stream, and `400` with the
-reason, redacted, for a destination nothing here pushes to, a destination that
-is refused, or a push limit reached (`publish.max_per_stream`,
+dialled before the answer, so `GET /api/publish` says how it goes. `400` with
+the reason, redacted, for a destination nothing here pushes to, a destination
+that is refused, or a push limit reached (`publish.max_per_stream`,
 `publish.max_total`). A push added here is not written into the file.
 
 **No protocol of this version takes a push yet**: every destination answers
@@ -1493,6 +1498,75 @@ hardware ones that are present; `allow.files` is the number of roots;
 give them keys. FFmpeg that did not answer is `version: null` with empty lists.
 Deadline 30 s.
 
+### `POST /api/ffmpeg`
+
+**`api.allow_talk`** (default `true`; `403` naming the key otherwise). F12C2.
+A file, a live URL, another stream of this server or a phrase is played on the
+speaker of a stream whose source has one (an RTSP camera with an ONVIF
+backchannel, once F12A3 is in; every speaker is opened on demand and never
+disturbs the session that reads the camera). Three spellings of the same
+request:
+
+- `POST /api/ffmpeg?dst=<stream>&file=<path or URL>` (a file or any input played at
+  its own rate), `&live=<URL>` (or oxrtc's `&url=`; played as it comes),
+  `&text=<phrase>[&voice=<voice>]`, with oxrtc's `&volume=0..4`, `&loop=1`
+  (a file again and again, until the longest duration) and `&duration=<s>`.
+  go2rtc's statuses: `404` for a `dst` that is no stream, `400` for none of
+  `file`, `live` and `text` (read in that order, an empty value is absent) or an
+  input that is refused, `500` for a failure, `405` for a method other than
+  `GET` (the facts, above) and `POST`; `200` with **no body** once the sound plays.
+- `POST /api/streams?dst=<stream>&src=<source>` where `src` is `ffmpeg:<input>#audio=pcma#input=file`
+  (go2rtc's spelling: `#audio=` takes any value, the codec is always the speaker's;
+  `#input=file` plays at the sound's own rate, `#input=live` as it comes), a URL, a
+  file, the name of another stream of this server (the sound of one camera on
+  another's speaker: it is read through this server's own RTSP address, `500` when
+  there is no RTSP server) or `ffmpeg:tts?text=..&voice=..`. Any other `#` option,
+  or `#input=` word, is `400`: nothing a request says reaches FFmpeg as an option.
+- `DELETE /api/talk?dst=<stream>` stops it (see below); so does an empty `src`.
+
+A new sound on a speaker **replaces** the one playing (go2rtc's play stops the
+previous one; `talk.takeover: refuse` answers `503` to the newer instead).
+Nothing reaches the speaker after the stop (the line is closed before the
+answer; the player's FFmpeg is killed within a second).
+
+**What may be played** (`talk.*`): a URL (`http`, `https`, `rtsp`, `rtsps`) when `talk.allow_urls`
+holds, a private, loopback or link-local address only while `talk.allow_private_urls`
+holds (`403` naming the key), and a local file only inside `talk.media_dirs`
+(canonicalised: no link or `..` leaves it; **none by default**, `403` naming the key,
+where go2rtc reads any file of the host; `talk.go2rtc_input_policy: true` restores
+that and says so in its name). No other protocol is played (`concat:`, `pipe:`, `lavfi`,
+`data:` and the others are `400`). `text=` is `501` until the text to speech engine
+(F12C3) is in; a phrase with a quote, `&`, `%` or `$` is `400`, as go2rtc's.
+
+**What the speaker is given.** The sound is made in the first codec the camera's
+speaker takes among G.711 A-law, mu-law and linear 16-bit, at its clock rate
+(`pcma/8000` for most), so no converter is needed; a speaker that takes only another
+codec (Opus, AAC, G.722, G.726) is reached through the hub's converter when one is
+installed (F12A2), and answers `500` `streams: codecs not matched: audio:pcma/8000,... =>
+audio:opus/48000/2` when not. A stream with no speaker answers `500` `streams: <stream>:
+no speaker`. A player that refuses answers its own status: `403` (the policy), `404` (no
+such file), `400` (not playable), `503` with `Retry-After` (the player's processes are in
+use), `500` (FFmpeg missing or failed). `503` too when `talk.max_lines` lines are open.
+
+### `DELETE /api/talk`
+
+**`api.allow_talk`, oxrtc only.** `?dst=<stream>` stops what plays on that stream's
+speaker: `200`, also when nothing played (the call asks that nothing plays), `404` for a
+`dst` that is no stream, `400` without one. Nothing reaches the speaker after the answer.
+
+### `GET /api/talk`
+
+**oxrtc only.** The sounds playing, oldest first, `?dst=<stream>` for one stream's:
+`[{"id", "stream", "source", "origin", "input", "input_format", "speaker_format",
+"state", "seconds", "packets_in", "bytes_in", "packets", "bytes", "dropped",
+"concealed", "late", "level", "queue", "queue_bytes", "remote"}]`. `origin` is `file`,
+`live`, `stream` or `text`; `input` is what is played with its credentials hidden;
+`state` is `opening`, `open`, `idle` (no frame for `talk.idle_seconds`: the speaker's
+session is closed and the next frame opens it again) or `ended`; `packets` and
+`bytes` reached the speaker's session, `dropped` were lost to the line's bound
+(`talk.queue_kib`, `talk.queue_ms`). A line is also a consumer of its stream in
+`GET /api/streams`, of kind `talk/api`. It always answers, whatever `api.allow_talk` says.
+
 ## Web interface
 
 oxrtc's own pages, embedded in the binary, at go2rtc's page names, behind the
@@ -1523,7 +1597,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 
 | go2rtc route | Here |
 |---|---|
-| `POST /api/streams?dst=<stream>` (a source played to a camera) | `501` (M6: two-way audio) |
+| `POST /api/streams?dst=<stream>` (a source played to a camera), `POST /api/ffmpeg` | served (F12C2, `POST /api/ffmpeg` above); with `text=` and a camera's own speaker waiting for F12C3 and F12A3 |
 | `/api/stream.flv`, `.ascii` | `404` (M6; `stream.ts` is F14 TSOUT2's, `stream.y4m` P7's) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |

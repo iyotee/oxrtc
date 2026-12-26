@@ -549,7 +549,15 @@ impl App {
                 .with_audio_http(Arc::new(WavBodies(bodies))),
         );
         // The sounds played on a speaker count in the same process cap (F12C1).
-        let playback = Playback { player: Arc::new(factory.audio_player()), policy: InputPolicy::default() };
+        // What a request may play on a speaker is the file's `talk:` policy (F12C2).
+        let talk = &config.talk;
+        let policy = InputPolicy {
+            media_dirs: talk.media_dirs.clone(),
+            allow_urls: talk.allow_urls.unwrap_or(true),
+            allow_private_urls: talk.allow_private_urls.unwrap_or(true),
+            any_path: talk.go2rtc_input_policy.unwrap_or(false),
+        };
+        let playback = Playback { player: Arc::new(factory.audio_player()), policy };
         // `GET /api/ffmpeg*`: the probes, under the file's access policy (F16 FFAPI1, FFAPI2).
         let probes = crate::ffmpeg_probes::Probes::new(
             factory.clone(),

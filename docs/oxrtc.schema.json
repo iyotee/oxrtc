@@ -1545,6 +1545,11 @@
           "description": "`PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's \"get or patch\"), answer; `false` refuses them `403`",
           "type": "boolean"
         },
+        "allow_talk": {
+          "default": true,
+          "description": "`POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them `403`; the listing `GET /api/talk` always answers",
+          "type": "boolean"
+        },
         "allow_unauthenticated": {
           "default": false,
           "description": "without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start",
@@ -3383,6 +3388,21 @@
     "talk": {
       "additionalProperties": false,
       "properties": {
+        "allow_private_urls": {
+          "default": true,
+          "description": "such an address may be a loopback, private, link-local or cloud-metadata one (Home Assistant's text to speech proxy and a NAS are private addresses); `false` refuses them `403`, for an API that anyone reaches",
+          "type": "boolean"
+        },
+        "allow_urls": {
+          "default": true,
+          "description": "a request may play an `http`, `https`, `rtsp` or `rtsps` address on a camera; no other protocol is ever played (FFmpeg is run with a protocol whitelist); `false` refuses them `403`",
+          "type": "boolean"
+        },
+        "go2rtc_input_policy": {
+          "default": false,
+          "description": "read any local path a request names, as go2rtc does; unsafe: every credential holder of the API then reads the files of this host through FFmpeg; file only",
+          "type": "boolean"
+        },
         "idle_seconds": {
           "default": 20,
           "description": "a line with no frame for this long closes its speaker's session; the next frame opens it again (a muted page keeps its line)",
@@ -3410,6 +3430,13 @@
           "maximum": 86400,
           "minimum": 1,
           "type": "integer"
+        },
+        "media_dirs": {
+          "description": "the absolute directories a `file=` or a bare path may be played from on a camera (`POST /api/ffmpeg`, `POST /api/streams?dst=`), canonicalised so that no link or `..` leaves them; none by default: a local path is refused `403` naming this key, where go2rtc reads any file of the host; file only",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "negative_cache_seconds": {
           "default": 600,

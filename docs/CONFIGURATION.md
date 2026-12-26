@@ -421,6 +421,7 @@ log:
 | `api.allow_kick` | true/false | `true` | | `POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too |
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
 | `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
+| `api.allow_talk` | true/false | `true` | | `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them `403`; the listing `GET /api/talk` always answers |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
@@ -823,6 +824,10 @@ MediaMTX has no two-way audio.
 | `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
 | `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
 | `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+| `talk.media_dirs` | list of paths | none | absolute | the absolute directories a `file=` or a bare path may be played from on a camera (`POST /api/ffmpeg`, `POST /api/streams?dst=`), canonicalised so that no link or `..` leaves them; none by default: a local path is refused `403` naming this key, where go2rtc reads any file of the host; file only |
+| `talk.allow_urls` | true/false | `true` | | a request may play an `http`, `https`, `rtsp` or `rtsps` address on a camera; no other protocol is ever played (FFmpeg is run with a protocol whitelist); `false` refuses them `403` |
+| `talk.allow_private_urls` | true/false | `true` | | such an address may be a loopback, private, link-local or cloud-metadata one (Home Assistant's text to speech proxy and a NAS are private addresses); `false` refuses them `403`, for an API that anyone reaches |
+| `talk.go2rtc_input_policy` | true/false | `false` | | read any local path a request names, as go2rtc does; unsafe: every credential holder of the API then reads the files of this host through FFmpeg; file only |
 
 ```yaml
 talk:

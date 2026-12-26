@@ -1268,6 +1268,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `authz/table.rs`, `routes.rs`, `names.rs` | what each route needs, as data (F20H2, D157): `ROWS`, one row per method set and pattern (`Need`: Public, Grant, Checks of action, protocol and where the stream name comes from, Capability, Socket, Own); `routes::resolve` reads a request against it (the stream names of a query, a path segment, the name a `PUT` derives, a listing) and `socket_message` does the same for a message of `/api/ws`; `names.rs` holds the actions and protocols until `oxrtc_core::auth` (F20A1) lands. Nothing enforces it yet (F20H1). `tests/authz_routes.rs` holds the table to the router both ways |
 | `hooks.rs`, `hooks_model.rs` | the hooks engine's surface (F23 HKB1): `GET /api/hooks`, `/deliveries`, `/catalog`, `POST /api/hooks/test` and `/flush` over `HooksBackend` (`backend.rs`, which the binary implements over `oxrtc-hooks`); an endpoint's URL cut to scheme, host and port and every text redacted and bounded again here; `TestPace`: one test a second, 8 in flight |
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
+| `talk_source.rs`, `talk_wire.rs`, `talk_play.rs`, `talk_routes.rs` | a sound played on a camera's speaker (F12C2, D213): `talk_source` reads the query of `POST /api/ffmpeg` and the `src` of `POST /api/streams?dst=` into one `Wanted` (input, origin, pacing, gain, duration; any `#` option outside a table is refused); `talk_wire` encodes the player's PCM in G.711 or L16 (`oxrtc-audio`'s tables), the speaker's own format; `talk_play` is the order (probe, player, line), the registry `Plays` and the task that carries PCM frames into the `TalkHandle`; `talk_routes` the routes (`POST /api/ffmpeg`, `GET` and `DELETE /api/talk`, and `play_into` for `POST /api/streams`), under `api.allow_talk`; `fuzzing_talk.rs` the `talk_query` harness |
 | `crates/ffmpeg/src/access.rs`, `paths.rs`, `protocols.rs` | what an `ffmpeg:` source may touch (F16 FFIN3, D203): `AccessPolicy` (`ffmpeg.allow_files`, `allow_devices`, `allow_screen`, `allow_listen`, all off, file only); `paths.rs` checks a file path (text refusals, Windows forms, canonical path under a root, `file:<path>` for FFmpeg, resolved again before each start, also used by `talk.media_dirs`); `protocols.rs` the `-protocol_whitelist` of each kind of input and the `-format_whitelist` of a local file; a plan carries the files and device nodes it opens, which `confine.rs` hands to `oxrtc-exec` as `--read` and `--device` |
 | `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
@@ -2048,6 +2049,14 @@ the input and speaker formats, packets and bytes given to the speaker, drops,
 the converter's counts), and a source that has a speaker shows what it takes
 (`SourceSnapshot::talk`). A talk line is no viewer: it does not count against
 `max_consumers_per_stream` and does not keep a source running.
+
+**Playing a sound** (F12C2, `crates/api/src/talk_*.rs`, D213) is the first producer of
+frames for a line: the API asks the stream for what its speakers take (probe, cached),
+starts the player (`AudioPlayback`, FFmpeg in the binary) at the rate of the first
+speaker format it can encode itself (`pcma`, `pcmu`, `l16`), opens the line in that very
+format (so no converter) and carries the PCM, encoded, into it, paced by the player. The
+registry of sounds playing is the API's (`GET /api/talk`); the microphone path of F12B2
+adds its lines to it.
 
 Bounds (`Limits::talk`, the `talk:` section of the file): lines in the hub (8),
 a line's queue on both sides of the converter (64 KiB and 500 ms: past either

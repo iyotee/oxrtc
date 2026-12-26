@@ -372,7 +372,12 @@ impl AudioPlayback for Playback {
         request: PlaybackRequest,
         cancel: CancellationToken,
     ) -> BoxFuture<'static, Result<Box<dyn PlaybackStream>, PlaybackError>> {
-        let (player, policy) = (self.player.clone(), self.policy.clone());
+        let (player, mut policy) = (self.player.clone(), self.policy.clone());
+        if request.own {
+            // The route built this address from a stream that exists: it is the server's own.
+            policy.allow_urls = true;
+            policy.allow_private_urls = true;
+        }
         Box::pin(async move {
             let pacing = match request.pacing {
                 PlaybackPacing::Auto => Pacing::Auto,
@@ -488,6 +493,7 @@ mod tests {
             volume: None,
             looped: false,
             max_duration: std::time::Duration::from_secs(5),
+            own: false,
         };
         let mut stream = playback.play(request("beep.wav"), CancellationToken::new()).await.unwrap();
         assert_eq!((stream.rate(), stream.dropped()), (16_000, 0));

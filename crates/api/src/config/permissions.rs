@@ -46,6 +46,12 @@ pub struct Permissions {
     /// oxrtc's own). Off because a path entry can name a source and a hook.
     /// `api.allow_config_write` decides whether the change is kept in the file.
     pub path_changes: bool,
+    /// `api.allow_talk` (default `true`, F12C2): the routes that make a
+    /// camera's speaker play a sound - `POST /api/ffmpeg`, `POST
+    /// /api/streams?dst=<stream>&src=` and `DELETE /api/talk` (`GET /api/talk`
+    /// only lists). Behind the API's own credential like every write; off,
+    /// they answer `403`.
+    pub talk: bool,
 }
 
 impl Default for Permissions {
@@ -60,6 +66,7 @@ impl Default for Permissions {
             allow_kick: true,
             hooks_test: false,
             path_changes: false,
+            talk: true,
         }
     }
 }
@@ -95,7 +102,7 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 9] = [
+pub const PERMISSION_KEYS: [&str; 10] = [
     "allow_stream_changes",
     "allow_config_read",
     "allow_config_write",
@@ -105,6 +112,7 @@ pub const PERMISSION_KEYS: [&str; 9] = [
     "allow_kick",
     "allow_hooks_test",
     "allow_path_changes",
+    "allow_talk",
 ];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
@@ -119,6 +127,7 @@ pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path:
         "allow_kick" => &mut permissions.allow_kick,
         "allow_hooks_test" => &mut permissions.hooks_test,
         "allow_path_changes" => &mut permissions.path_changes,
+        "allow_talk" => &mut permissions.talk,
         _ => return Ok(false),
     };
     match value {

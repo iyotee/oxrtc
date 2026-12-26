@@ -468,3 +468,32 @@ proptest! {
         prop_assert_eq!(paths_config(text.as_bytes()), Ok(()));
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// The query of `POST /api/ffmpeg` and the `src` of `POST /api/streams?dst=`, in the
+    /// shapes a client sends, and in any bytes.
+    #[test]
+    fn a_talk_request_is_refused_or_read_within_its_bounds(
+        key in prop_oneof![Just("file"), Just("live"), Just("url"), Just("text"), Just("voice"), Just("volume"), Just("loop"), Just("duration"), Just("dst")],
+        value in prop_oneof![
+            "[ -~]{0,40}",
+            "(%[0-9A-Fa-f]{2}|[a-z./:#=?&-]){0,60}",
+            Just("-1".to_owned()), Just("nan".to_owned()), Just("1e999".to_owned()), Just("86401".to_owned()),
+        ],
+        raw in proptest::collection::vec(any::<u8>(), 0..300),
+    ) {
+        prop_assert_eq!(talk_query(format!("{key}={value}").as_bytes()), Ok(()));
+        prop_assert_eq!(talk_query(format!("dst=cam&{key}={value}&file=a").as_bytes()), Ok(()));
+        prop_assert_eq!(talk_query(format!("ffmpeg:{value}#audio=pcma#input=file").as_bytes()), Ok(()));
+        prop_assert_eq!(talk_query(&raw), Ok(()));
+    }
+}
+
+#[test]
+fn a_long_value_is_refused_not_played() {
+    let long = "a".repeat(70_000);
+    assert_eq!(talk_query(format!("file={long}").as_bytes()), Ok(()));
+    assert_eq!(talk_query(format!("ffmpeg:{long}").as_bytes()), Ok(()));
+}

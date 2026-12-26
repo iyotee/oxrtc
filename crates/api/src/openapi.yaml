@@ -37,6 +37,7 @@ tags:
   - name: Paths
   - name: Hooks
   - name: FFmpeg
+  - name: Talk
 
 components:
   securitySchemes:
@@ -747,17 +748,18 @@ paths:
         "400": { description: No name, no source, or a source no driver takes. }
         "403": { $ref: "#/components/responses/forbidden" }
     post:
-      tags: [Streams]
-      summary: Push the stream src to the URL dst; a source played into the stream dst is not supported yet (501) (api.allow_stream_changes)
+      tags: [Streams, Talk]
+      summary: Push the stream src to the URL dst (api.allow_stream_changes), or, when dst names a stream, play src on its speaker (api.allow_talk); an empty src stops what plays there
       parameters:
-        - { name: src, in: query, required: true, schema: { type: string } }
-        - { name: dst, in: query, required: true, schema: { type: string } }
+        - { name: src, in: query, required: true, description: "A stream to push, or a sound to play: ffmpeg:<url or file>#audio=pcma#input=file (go2rtc's spelling), a URL, a file of talk.media_dirs or the name of a stream of this server. Empty stops the playback.", schema: { type: string } }
+        - { name: dst, in: query, required: true, description: "A URL to push to, or the stream whose speaker plays.", schema: { type: string } }
       responses:
-        "200": { description: The push is added, or was already there. }
-        "400": { description: "No src or no dst; a destination nothing here pushes to or that is refused; a push limit reached (the reason, redacted)." }
+        "200": { description: "The push is added, or was already there; or the sound plays and the body is the destination's stream listing." }
+        "400": { description: "No src or no dst; a destination nothing here pushes to or that is refused; a push limit reached; a sound that is refused (an option, a protocol, a stream playing into itself); the reason, redacted." }
         "403": { $ref: "#/components/responses/forbidden" }
         "404": { $ref: "#/components/responses/notFound" }
-        "501": { description: dst names a stream; not supported by this server yet. }
+        "500": { description: "dst has no speaker, takes no codec the sound can be made in (codecs not matched: ...), or the player failed." }
+        "503": { description: "A bound was reached (talk.max_lines, the player's processes); Retry-After says when to ask again." }
     delete:
       tags: [Streams]
       summary: Remove a stream; its readers end (api.allow_stream_changes)
@@ -1937,3 +1939,71 @@ paths:
                   hardware: { type: string }
         "503": { description: A probe of this kind is running; Retry-After says when to ask again. }
         "504": { description: The probe took too long. }
+    post:
+      tags: [Talk]
+      summary: Play a file, a live URL or a phrase on a camera's speaker (go2rtc's route; api.allow_talk)
+      parameters:
+        - { name: dst, in: query, required: true, description: The stream whose speaker plays., schema: { type: string } }
+        - { name: file, in: query, description: "A file of talk.media_dirs, or a URL; played at its own rate.", schema: { type: string } }
+        - { name: live, in: query, description: "A URL played as it comes (a stream's address).", schema: { type: string } }
+        - { name: url, in: query, description: "A synonym of live (oxrtc only).", schema: { type: string } }
+        - { name: text, in: query, description: "A phrase to say (text to speech: not available yet, 501).", schema: { type: string } }
+        - { name: voice, in: query, description: The voice of text., schema: { type: string } }
+        - { name: volume, in: query, description: "A gain from 0 to 4 (oxrtc only).", schema: { type: number } }
+        - { name: loop, in: query, description: "1 plays a file again and again until the longest duration (oxrtc only).", schema: { type: string } }
+        - { name: duration, in: query, description: "The longest to play, in whole seconds (oxrtc only).", schema: { type: integer } }
+      responses:
+        "200": { description: The sound plays; no body, as go2rtc's. }
+        "400": { description: "No file, live or text, or an input that is refused; the reason." }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: "dst is no stream, or the file does not exist." }
+        "500": { description: "dst has no speaker, takes no codec the sound can be made in, or the player failed." }
+        "501": { description: "text= needs a text to speech engine (talk.tts)." }
+        "503": { description: "A bound was reached; Retry-After says when to ask again." }
+
+  /api/talk:
+    get:
+      tags: [Talk]
+      summary: The sounds playing on speakers (oxrtc only)
+      parameters:
+        - { name: dst, in: query, description: Only the sounds of this stream., schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    stream: { type: string }
+                    source: { type: string }
+                    origin: { type: string, enum: [file, live, stream, text] }
+                    input: { type: string }
+                    input_format: { type: string }
+                    speaker_format: { type: string }
+                    state: { type: string, enum: [opening, open, idle, ended] }
+                    seconds: { type: number }
+                    packets_in: { type: integer }
+                    bytes_in: { type: integer }
+                    packets: { type: integer }
+                    bytes: { type: integer }
+                    dropped: { type: integer }
+                    concealed: { type: integer }
+                    late: { type: integer }
+                    level: { type: integer }
+                    queue: { type: integer }
+                    queue_bytes: { type: integer }
+                    remote: { type: string }
+    delete:
+      tags: [Talk]
+      summary: Stop what plays on a stream's speaker; 200 even when nothing played (api.allow_talk)
+      parameters:
+        - { name: dst, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: No dst. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: dst is no stream. }

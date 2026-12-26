@@ -1878,6 +1878,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "getrandom 0.3.4",
+ "oxrtc-audio",
  "oxrtc-core",
  "oxrtc-diag",
  "oxrtc-hooks",

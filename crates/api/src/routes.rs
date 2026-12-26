@@ -198,6 +198,9 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::hooks::router())
         // What this server's FFmpeg is and what it can read (F16 FFAPI1, FFAPI2).
         .merge(crate::ffmpeg_routes::router())
+        // The sounds playing on speakers, and the stop (F12C2).
+        .merge(crate::talk_routes::quick())
+        .merge(crate::talk_routes::stop())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
@@ -230,6 +233,8 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::rtsptoweb::slow(&state))
         // The probes that start FFmpeg: the first call waits for processes (F16 FFAPI1).
         .merge(crate::ffmpeg_routes::slow())
+        // Starts a sound on a speaker: the probe and the player's start wait (F12C2).
+        .merge(crate::talk_routes::slow())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, slow_timeout));
     // An HLS session's own routes are read with its id, which only an
     // authenticated `stream.m3u8` (or `/api/ws`) hands out (D47); a

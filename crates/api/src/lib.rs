@@ -84,6 +84,10 @@ mod session;
 mod slots;
 mod snapshot;
 mod streams;
+mod talk_play;
+mod talk_routes;
+mod talk_source;
+mod talk_wire;
 mod tls_io;
 mod tls_sniff;
 mod token_store;
@@ -169,6 +173,8 @@ pub struct ApiState {
     /// The bounds of those routes: one probe of each kind at a time.
     ffmpeg_pace: Arc<ffmpeg_routes::Pace>,
     playback: Option<Arc<dyn AudioPlayback>>,
+    /// The sounds playing on speakers (F12C2).
+    plays: Arc<talk_play::Plays>,
     /// Raw video for `GET /api/stream.y4m`.
     raw: Option<Arc<dyn RawVideo>>,
     /// The raw responses open, against their own small bounds.
@@ -289,6 +295,7 @@ impl ApiState {
             ffmpeg: None,
             ffmpeg_pace: Arc::new(ffmpeg_routes::Pace::new()),
             playback: None,
+            plays: Arc::default(),
             raw: None,
             y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
             preloads: Arc::new(Preloads::new(max_preloads)),

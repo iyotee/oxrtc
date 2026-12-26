@@ -2269,3 +2269,33 @@ adds `/api/v1/config/streams/{name}` beside it; `/v3/config/paths/*` (the same o
 
 Differences kept on purpose: oxrtc answers a write with the object and its new tag (`{"status":"ok","change":n,"persisted":bool,"stream":{...}}`, MediaMTX's
 `{"status":"ok"}`), keeps the readers of a stream whose sources change (MediaMTX recreates the path), and writes the file only with `?persist=true`.
+
+## Playing a sound on a camera against go2rtc 1.9.15 (F12C2, D213)
+
+MediaMTX 1.21.3 has no route of the kind. go2rtc's were measured on its binary
+(a stream `cam` with an unreachable camera, so with no speaker); oxrtc's are in
+`crates/api/tests/talk.rs`. The difference is on purpose where it is listed.
+
+| Request | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `POST /api/ffmpeg` with no `dst` | `404` | `404` |
+| `GET /api/ffmpeg?dst=cam&file=a.wav` | `405` | the facts of the FFmpeg (`GET /api/ffmpeg`, F16); `PUT` etc. `405` |
+| `dst=nope&file=a.wav` | `404` | `404` |
+| `dst=cam` (no file, live or text) | `400`, empty body | `400` with the reason |
+| `dst=cam&text=it's` | `400` | `400`, the reason names the characters (`'`, `"`, `&`, `%`, `$`) |
+| `dst=cam&file=a.wav`, camera with no speaker | `500 can't find consumer` | `500 streams: cam: no speaker` (a codec in common missing: `streams: codecs not matched: ... => ...`) |
+| `dst=cam&text=hello` | `500 can't find consumer` | `501` until F12C3 (text to speech) |
+| a file outside any directory the operator named | played (any path of the host) | `403` naming `talk.media_dirs` (`talk.go2rtc_input_policy: true` plays it as go2rtc) |
+| `POST /api/streams?dst=cam&src=ffmpeg:a.wav#audio=pcma#input=file` | `500 can't find consumer` | the same request, `500` with the reason; with a speaker `200` and the destination's listing |
+| `POST /api/streams?dst=cam&src=` and `?dst=cam` | `200`, stops, the destination's listing | the same |
+| `src=ffmpeg:a#input=-f lavfi` | `400 streams: source with spaces may be insecure` | `400` (`#input=: only file and live are played`) |
+| `src=<another stream>` | `500 can't find consumer` (no speaker) | played on the speaker, the sound read through this server's own RTSP address |
+| neither `dst` nor `src` a stream | `404` | `404` |
+| what plays, and stopping it by name | nothing (empty `src` only) | `GET /api/talk`, `DELETE /api/talk?dst=` |
+
+Left as go2rtc has them: the status codes, an empty or missing `src` stopping,
+the replacement of a sound by a newer one on the same camera, `file=` before
+`live=` before `text=`, a phrase refused for the same five characters. Different on
+purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
+option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
+second of go2rtc's wait before closing replaced by the line's own queue age.

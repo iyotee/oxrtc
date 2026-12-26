@@ -11709,3 +11709,100 @@ login, the permissions both ways, the origin policy refused then allowed then re
 framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
+
+## D213 - A sound is played on a speaker through three spellings of one request, in the speaker's own codec, behind its own switch and its own file policy (F12C2, 2026-12-26)
+
+go2rtc 1.9.15 plays a file, a live URL or a phrase on a camera through `POST
+/api/ffmpeg?dst=&file=|live=|text=` and `POST /api/streams?dst=&src=`; MediaMTX
+1.21.3 has nothing of the kind. F12C1 (D65) made the player; this step is the
+routes, the policy and the line between them.
+
+**What go2rtc does** (the binary, a stream `cam` whose camera does not answer
+and has no speaker, measured 2026-12-26). `POST /api/ffmpeg` with no `dst`
+answers `404`, `GET` `405`, an unknown `dst` `404`, `dst` with none of the
+three `400` (empty body), `text=it's` `400`, and `file=a.wav` or `text=hello`
+`500 can't find consumer`. `POST /api/streams?dst=cam&src=ffmpeg:...` `500
+can't find consumer`; `src=` empty **and `src` absent** both `200` with
+`{"producers":[...],"consumers":null}` (they stop what plays: a missing `src`
+is not an error); `src=other` (a stream) `500 can't find consumer`; neither
+`dst` nor `src` a stream `404`; `src=ffmpeg:a#input=-f lavfi` `400 streams:
+source with spaces may be insecure`. It reads any file of the host that a
+request names and pastes the input into a command line; a play replaces the
+previous one on the camera, and stopping it is the same request with an empty
+`src` (there is no list of what plays and no other way to stop).
+
+**What oxrtc does.**
+
+1. *The same three spellings and the same statuses*, with the same words where
+   go2rtc has them (`400` for a phrase with a quote, `&`, `%` or `$`; `404` for a
+   `dst` that is no stream; `500` for a camera with no speaker or no codec in
+   common, its text naming what each side takes; a missing `src` stops, `200` and
+   the destination's listing), and the additions go2rtc cannot have: `403` for a
+   file outside `talk.media_dirs` or an address the policy bars, or `api.allow_talk`
+   off; `503` with `Retry-After` for a bound (`talk.max_lines`, the player's
+   processes); `501` for `text=` until F12C3; `GET /api/talk` lists what plays and
+   `DELETE /api/talk?dst=` stops it (go2rtc has neither).
+2. *One request, not a command line.* `crates/api/src/talk_source.rs` reads the
+   query and the `src` into a `Wanted` (an input, an origin, a pacing, a gain, a
+   duration). The `ffmpeg:` spelling is read as go2rtc's `#audio=` (any value:
+   the codec is the speaker's), `#input=file` and `#input=live`; any other `#`
+   option or `#input=` word is `400`, so what a request says is **one input and
+   a few numbers**, never an option (go2rtc's `#input=` is a template of its own).
+   The input is then the player's to check against the policy (D65); the route
+   never opens a file. The stream-name form (`src=porch`, an intercom between
+   cameras) is read through **this server's own RTSP address**
+   (`rtsp://127.0.0.1:<rtsp.listen's port>/<stream>`, the stream looked up first,
+   `PlaybackRequest.own` lifts the private-address rule for exactly that
+   address); where there is no RTSP server the answer is a `500` that says so.
+3. *The speaker's codec, made here when it is G.711 or L16.* The speakers of the
+   stream are probed first (the core caches that), the first one in the stream's
+   order that takes `pcma`, `pcmu` or `l16` mono at 8 to 48 kHz names the rate the
+   player is asked for, and the PCM is encoded in that format in
+   `crates/api/src/talk_wire.rs` with `oxrtc-audio`'s tables (no new dependency:
+   the crate is the binary's already, without its Opus feature), so the line's
+   input and the speaker's format are the same and **no converter is needed**.
+   A speaker that takes only another codec gets L16 at 16 kHz and the hub's
+   converter (F12A2) when it has one; without one the answer is `codecs not
+   matched: audio:pcma/8000,... => audio:opus/48000/2`, as go2rtc's matching
+   fails (its text: `can't find consumer`, which names nothing).
+4. *Ordered so that a refusal costs the camera nothing*: probe (cached), then
+   the player (a refused or missing input answers `400`/`403`/`404` before any
+   session is opened at the camera), then the line. A failed open drops the
+   player, which kills its FFmpeg.
+5. *The registry is the API's.* A sound is a `Line` of the API's `Plays`
+   (`talk_play.rs`): its id, stream, origin, redacted input, the address that
+   asked, the line's counters. Stopping closes the line first, so nothing reaches
+   the speaker after the answer, then cancels the player. A sound that ends by
+   itself is given its queue's age plus 300 ms to drain (go2rtc waits a second)
+   before the line closes. A new sound on a speaker replaces the old (the core's
+   `talk.takeover`, `replace` as go2rtc; `refuse` answers `503`).
+6. *Its own switch and file policy.* `api.allow_talk` (default `true`, live,
+   behind the API's credential like every write; the owner has not decided its
+   default, D66) governs the three routes that act; the listing always answers.
+   `talk.media_dirs` (none: a local path is `403` naming the key, where go2rtc
+   reads any file), `talk.allow_urls`, `talk.allow_private_urls` (`true`: Home
+   Assistant's text to speech proxy and a NAS are private addresses) and
+   `talk.go2rtc_input_policy` (`false`; `true` restores go2rtc's reading of any
+   path and is named for what it is) are the file's, read at start. `POST
+   /api/streams` with a `dst` that names a stream is no longer under
+   `api.allow_stream_changes`: it plays a sound and changes nothing of the server.
+
+**Why this is the same or better.** Every status go2rtc answers is answered; what
+go2rtc leaves silent (what plays, how to stop one other than by an empty `src`,
+what a camera takes, why a codec did not match) is said; a request cannot reach
+FFmpeg as an option, read a file outside a named directory or reach a protocol
+outside the player's whitelist; MediaMTX has no row to compare.
+
+**Not decided here, the owner's:** `api.allow_talk`'s default (built on), the text
+to speech engine (F12C3).
+
+**Proven by** `crates/api/tests/talk.rs` (ten tests over in-memory speakers and a
+scripted player: a file played in G.711 with the speaker's clock, go2rtc's spelling
+and its empty-`src` stop, the stop by `DELETE` with nothing sent after it, a second
+play replacing the first, every status, every player refusal and its code, a
+camera with no speaker and one with no codec in common, the stream-name input, the
+switch off, the push half untouched), `talk_source_tests.rs`, `talk_wire.rs`, the
+`talk:` section's tests and `docs_configuration`, the fuzz target `talk_query`
+with its proptest twins. **Not proven yet:** the real binary with real FFmpeg and a
+real RTSP speaker, which waits for F12A3 (the RTSP talker); the same requests
+against go2rtc with a camera that has a speaker.

@@ -89,7 +89,7 @@ const fn only_with(action: Action, protocol: Protocol, name: Name, key: &'static
     Check { action, protocol, name, when_query: Some(key) }
 }
 
-use Action::{Api, Config, Playback, Pprof, Read, Streams};
+use Action::{Api, Config, Playback, Pprof, Read, Streams, Talk};
 use Name::{ById, Listing, Param, Query, QueryEither, QueryOrDerived, QueryOrListing};
 use Protocol::{Hls, Http, Webrtc};
 
@@ -118,6 +118,9 @@ const PUSH: &[Check] = &[check(Streams, Http, Query("src")), check(Read, Http, Q
 const PUSH_LIST: &[Check] = &[check(Streams, Http, Listing)];
 const PUSH_STOP: &[Check] = &[check(Streams, Http, ById("id"))];
 const PRELOAD: &[Check] = &[check(Read, Http, Query("src"))];
+/// A sound played on a camera's speaker (F12C2): `dst` is the stream whose speaker plays.
+const TALK_DST: &[Check] = &[check(Talk, Http, Query("dst"))];
+const TALK_LIST: &[Check] = &[check(Talk, Http, Listing)];
 const SHIM_LIST: &[Check] = &[check(Read, Http, Listing)];
 const SHIM_CHANGE: &[Check] = &[check(Streams, Http, Param("id"))];
 const SHIM_READ: &[Check] = &[check(Read, Http, Param("id"))];
@@ -163,7 +166,12 @@ pub const ROWS: &[Row] = &[
         "name from `name`, else derived from `src`; `from` is a rename",
     ),
     row(&["PATCH"], "/api/streams", Need::Checks(STREAM_CHANGE), "same as PUT"),
-    row(POST, "/api/streams", Need::Checks(PUSH), "a push; a `dst` naming a stream is two-way audio (F12: Talk)"),
+    row(
+        POST,
+        "/api/streams",
+        Need::Checks(PUSH),
+        "a push; a `dst` naming a stream plays `src` on that stream's speaker (F12C2): the handler then needs Talk on `dst` and api.allow_talk, not Streams",
+    ),
     row(&["DELETE"], "/api/streams", Need::Checks(STREAM_DELETE), ""),
     row(GET, "/api/streams.dot", Need::Checks(API), "the whole graph"),
     row(GET, "/api/publish", Need::Checks(PUSH_LIST), "pushes listed by their stream"),
@@ -233,6 +241,14 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/hooks/test", Need::Checks(API), ""),
     row(POST, "/api/hooks/flush", Need::Checks(API), ""),
     row(GET, "/api/ffmpeg", Need::Checks(API), ""),
+    row(
+        POST,
+        "/api/ffmpeg",
+        Need::Checks(TALK_DST),
+        "plays a file, a live URL or a phrase on `dst`'s speaker; also api.allow_talk (F12C2)",
+    ),
+    row(GET, "/api/talk", Need::Checks(TALK_LIST), "the sounds playing, by the names the grant may talk to"),
+    row(&["DELETE"], "/api/talk", Need::Checks(TALK_DST), "also api.allow_talk"),
     row(GET, "/api/ffmpeg/devices", Need::Checks(API), ""),
     row(GET, "/api/ffmpeg/hardware", Need::Checks(API), ""),
     row(GET, "/api/ffmpeg/files", Need::Checks(API), ""),

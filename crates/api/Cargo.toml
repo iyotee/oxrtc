@@ -9,6 +9,8 @@ repository = "https://github.com/iyotee/oxrtc"
 
 [dependencies]
 oxrtc-core.workspace = true
+# G.711 and L16 encoders: a sound played on a camera is made in the codec its speaker takes (F12C2).
+oxrtc-audio = { workspace = true, default-features = false }
 # The profiler the `/debug/pprof` routes serve (F21D2): a capture and its encoders.
 oxrtc-diag.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
@@ -52,6 +54,8 @@ thiserror = "2"
 fuzzing = ["oxrtc-hooks/fuzzing"]
 
 [dev-dependencies]
+# The in-memory speakers of the talk tests (F12C2).
+oxrtc-core = { workspace = true, features = ["testing"] }
 oxrtc-net = { workspace = true, features = ["testing"] }
 # The client of the HTTPS tests (the same crates as oxrtc-net's).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
