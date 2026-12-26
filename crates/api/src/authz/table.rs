@@ -15,6 +15,9 @@ pub enum Name {
     None,
     /// The query parameter of that name.
     Query(&'static str),
+    /// The first query parameter when present, else the second: `src`, else
+    /// MediaMTX's `path`, as a recording's stream is named (F19).
+    QueryEither(&'static str, &'static str),
     /// The query parameter when present, else the answer is a listing
     /// filtered to the names the grant may read (`GET /api/streams?src=x`
     /// reads one stream, `GET /api/streams` lists them).
@@ -86,8 +89,8 @@ const fn only_with(action: Action, protocol: Protocol, name: Name, key: &'static
     Check { action, protocol, name, when_query: Some(key) }
 }
 
-use Action::{Api, Config, Pprof, Read, Streams};
-use Name::{ById, Listing, Param, Query, QueryOrDerived, QueryOrListing};
+use Action::{Api, Config, Playback, Pprof, Read, Streams};
+use Name::{ById, Listing, Param, Query, QueryEither, QueryOrDerived, QueryOrListing};
 use Protocol::{Hls, Http, Webrtc};
 
 /// An action no stream is named by: the API as a whole.
@@ -102,6 +105,10 @@ const READ_SRC_WEBRTC: &[Check] = &[check(Read, Webrtc, Query("src"))];
 /// source under that name, which a Read-only grant must not do.
 const GET_OR_PATCH: &[Check] = &[only_with(Streams, Http, Query("name"), "name"), check(Read, Http, Query("src"))];
 const LIST_READ: &[Check] = &[check(Read, Http, Listing)];
+/// A stream's recordings: `src`, else MediaMTX's `path`, names the stream.
+const PLAY_RECORDING: &[Check] = &[check(Playback, Http, QueryEither("src", "path"))];
+/// The streams that have recordings, by the names the grant may play back.
+const LIST_PLAYBACK: &[Check] = &[check(Playback, Http, Listing)];
 const LIST_READ_ONE: &[Check] = &[check(Read, Http, QueryOrListing("src"))];
 const STREAM_CHANGE: &[Check] =
     &[check(Streams, Http, QueryOrDerived("name")), only_with(Streams, Http, Query("from"), "from")];
@@ -132,6 +139,7 @@ const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const PUT: &[&str] = &["PUT"];
 const GET_POST: &[&str] = &["GET", "POST"];
+const ANY_HTTP: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const GET_DELETE: &[&str] = &["GET", "DELETE"];
 const GET_POST_DELETE: &[&str] = &["GET", "POST", "DELETE"];
 const PATCH_DELETE: &[&str] = &["PATCH", "DELETE"];
@@ -167,6 +175,15 @@ pub const ROWS: &[Row] = &[
     row(PUT, "/api/webrtc/ice", Need::Checks(API), ""),
     row(PATCH_DELETE, "/api/webrtc/{id}", Need::Capability, "the id and the creating user, or Api"),
     row(GET, "/api/ws", Need::Socket, "each message is checked as the route of its type"),
+    row(
+        GET,
+        "/api/recordings",
+        Need::Checks(LIST_PLAYBACK),
+        "the streams that have recordings, by the names the grant may play back",
+    ),
+    row(GET, "/api/recordings/segments", Need::Checks(PLAY_RECORDING), "src, else path, names the stream"),
+    row(GET, "/api/recordings/list", Need::Checks(PLAY_RECORDING), "src, else path, names the stream"),
+    row(GET, "/api/recordings/get", Need::Checks(PLAY_RECORDING), "src, else path, names the stream"),
     row(GET, "/api/preload", Need::Checks(LIST_READ), "listed by the names the grant may read"),
     row(&["PUT", "DELETE"], "/api/preload", Need::Checks(PRELOAD), ""),
     row(POST, "/api/webrtc", Need::Checks(READ_SRC_WEBRTC), "WHEP; `dst=` (WHIP, F11) is Publish on dst"),
@@ -276,6 +293,9 @@ pub const ROWS: &[Row] = &[
     row(GET, "/debug/pprof/block", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/mutex", Need::Own, "the profiler's own credential (D152)"),
     row(GET, "/debug/pprof/trace", Need::Own, "the profiler's own credential (D152)"),
+    row(ANY_HTTP, "/onvif", Need::Own, "the ONVIF device's own credential: WS-Security, HTTP Digest or Basic (D199)"),
+    row(ANY_HTTP, "/onvif/", Need::Own, "the ONVIF device's own credential (D199)"),
+    row(ANY_HTTP, "/onvif/{*name}", Need::Own, "the ONVIF device's own credential (D199)"),
     row(GET_POST, "/api/login", Need::Public, "checks the credential itself (D58)"),
     row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
     // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).

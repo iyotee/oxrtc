@@ -22,7 +22,10 @@ fn registered(dir: &Path, found: &mut BTreeSet<String>) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
             registered(&path, found);
-        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "playback_server.rs" {
+            // The playback listener's own router (`/list`, `/get`) checks the
+            // API's credential and has no row: its routes are the API's
+            // `/api/recordings/list` and `get` under another spelling.
             let text = std::fs::read_to_string(&path).unwrap();
             for (at, _) in text.match_indices(".route(") {
                 let after = text.get(at + 7..).unwrap().trim_start();
@@ -79,13 +82,15 @@ fn credential(path: &str) -> String {
 /// An API with every optional route group on.
 fn everything() -> Api {
     let profiling = |s: oxrtc_api::ApiState| {
-        s.with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() }).with_profiling(
-            oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
-            1,
-            false,
-            None,
-            oxrtc_core::CancellationToken::new(),
-        )
+        s.with_onvif(std::sync::Arc::new(NullOnvif))
+            .with_rtsp_to_web(RtspToWebSettings { enabled: true, ..RtspToWebSettings::default() })
+            .with_profiling(
+                oxrtc_api::Auth::Credentials { basic: None, bearer: Some(PROFILER_TOKEN.into()) },
+                1,
+                false,
+                None,
+                oxrtc_core::CancellationToken::new(),
+            )
     };
     Api::build(profiling)
 }

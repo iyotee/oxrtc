@@ -11391,6 +11391,45 @@ name only the address and the one port allowed; four hostile candidates of an an
 
 **Not in this decision.** The failure table, the ban and the verification cache (F20A4), the method chain, reload from `users_file`, the wiring of the listeners (F20A5), the `auth:` section in the configuration reader and `oxrtc auth check` (the rest of F20A3, in ROADMAP).
 
+## D199 - The ONVIF device authenticates its callers itself, outside the API's credential (F18 OVC1, OVC3, 2026-12-23)
+
+**Decision.** oxrtc answers ONVIF on `/onvif`, `/onvif/` and `/onvif/{*name}` of the API's listener and, with `onvif.listen`,
+on a listener of its own. The routes are mounted outside the API's middleware, like the login and the profiler, and the device
+(`crates/onvif-server`, a pure `Request -> Response` core: no socket, no clock of its own) checks a credential of its own: any
+ONE of WS-Security `UsernameToken` (`PasswordDigest`, with the 300 s `Created` window and a nonce cache of 4096; `PasswordText`
+while `onvif.allow_password_text` is on), HTTP Digest (RFC 7616: MD5 and SHA-256, `qop=auth`, nonces bound to the address and aged
+300 s, `nc` checked, a table of 4096) or Basic. The credential is `onvif.username` and `onvif.password`, else `api.username`
+and `api.password`.
+
+**What go2rtc 1.9.15 does** (measured on the reference binary, plan section 1.2): its `/onvif/` has no authentication of its own
+and sits behind the API's middleware, which trusts loopback; with `api.username` and `api.password` set, a SOAP call with no
+credential from 127.0.0.1 is answered `200`, and a remote one needs the API's Basic or Bearer, which no ONVIF client
+sends - so with a credential configured a real ONVIF client (Home Assistant, ONVIF Device Manager, an NVR) cannot use it at all.
+It answers `GetProfiles` to anyone with every stream's name, a 2 MiB body is accepted, an unknown operation is `400 text/plain`
+`unsupported operation`, a `SystemReboot` with no credential exits the process, and its serial number is the request's `Host`.
+**MediaMTX 1.21.3** has no ONVIF.
+
+**Where it is better, and why.**
+- A real ONVIF client works with a credential set; the API's own credential is never asked of it.
+- Only the operations ONVIF's Core specification calls `PRE_AUTH` answer without a credential (`GetSystemDateAndTime`,
+  `GetServices`, `GetCapabilities`, `GetWsdlUrl`, each service's `GetServiceCapabilities`); the stream list is behind it.
+- A wrong WS-Security token is the same SOAP fault whichever part was wrong; ten failures from one address (an IPv6 peer by its
+  /64) in 60 s are `429` for 60 s, the right password included; nonces are never forgotten to make room (a full cache refuses a new
+  nonce), so a recorded header cannot be replayed by filling it.
+- A device with no credential behind an API that has one is never served open: `onvif.enabled: true` stops the start, an unset key
+  serves nothing and says why (the plan said "refused at start"; for an unset key a quiet refusal would have broken every existing
+  token-only configuration the day this lands).
+- The body is bounded (64 KiB), the answer is in the SOAP version the request came in, the `Host` is written into an answer only
+  as a plain `host[:port]`, the serial follows the host's name and the configuration path and not the address.
+
+**Choices, and what is not proven yet.** The own listener is the API's own `serve_with_limits` (one accept loop, one set of
+connection limits) with the device's bounds (64 connections, 16 per address, 5 s head, 20 s request, 60 s keep-alive), not a second
+server. The `PRE_AUTH` list is the one the plan names; the access-class table of the Core specification was not available offline and
+the list has to be checked against it. Not in this decision: TLS on the own listener (F26's seam), the Media, Events and PTZ
+services, `SystemReboot` (answered `ter:ActionNotSupported` for now), `GetNetworkInterfaces` and the scope setters, and the real
+clients (onvif-zeep-async, `curl --digest`, go2rtc as a client) run against the live listener: the first three steps of the proof
+are `crates/onvif-server` and `crates/api/tests/onvif.rs` on in-process requests; the live ones are listed in the ROADMAP.
+
 ## D200 - ONVIF: the stream address a camera answers is played from the device's host unless the user says otherwise (F18 OVB3, 2026-12-23)
 
 **The question.** `GetStreamUri` and `GetSnapshotUri` return text the camera chose, and oxrtc connects to it with the user's credential. A
@@ -11611,6 +11650,17 @@ sender's clock is the sender's. MediaMTX reads MP4V-ES, MPV, MPA, AC-3 and LATM 
 
 Proof: ROADMAP, MPG3. Changes if: a captured sender turns out to need a rule the RFC does not give (add it here with the
 capture), or CDC5's browser fallback wants the loss rule per consumer.
+
+## D206 - A segment's file is made with its first part, never overwrites a name, and stays under the root (F19W2, 2026-12-26)
+
+**Decision.** `crates/record/src/file.rs` writes each segment as one file: the template's path at the wall time of the segment's first sample, made when the first part is written (not when the segment opens), with `create_new`; a name that is taken moves the segment's name on by the template's finest step (a microsecond with `%f`, a second without) and tries again, 64 times at most, then fails the segment. The init segment (`ftyp` + `moov`) carries `udta/mtxi` (the run's 16-byte id, the segment's number, its decode time and wall time in nanoseconds), parts are appended as they close, and when the segment is complete the `mvhd` duration is written into the header in place (size unchanged) and the file's modification time is set back to its last part's. Every directory made for a segment is checked, once links are followed, to be under the root. Writes run on the blocking pool, at most `min(4, processors)` at once across all recorders, and each call holds its recorder: a slow disk costs the recorder's queue budget and then frames (a hole, counted), never memory.
+
+**What the references do.** MediaMTX 1.21.3 (`internal/recorder/format_fmp4_segment.go:172-177`, `format_mpegts_segment.go:57-62`): `os.MkdirAll` then `os.Create`, which truncates a file of the same name; the file appears when the first part closes (measured in the plan, 2.1: about 1 s after `RECORD`); it writes `udta/mtxi` at the end of `moov` and the duration at close; nothing is checked of what a directory resolves to. go2rtc 1.9.15 has no recorder.
+
+**Why this is the same or better.** The tree is MediaMTX's byte for byte where it matters (name, `mtxi`, init, parts, duration in the header), so either server lists and plays the other's files; `real path`: MediaMTX's playback server, given the directory oxrtc wrote, lists the segments of one run as one span and plays them (`apps/oxrtc/tests/record.rs`). Where oxrtc differs it is safer: a restart within the second of a template with no `%f`, or a clock set back, makes MediaMTX truncate a recording it already made, and oxrtc keeps both; a stream's directory made a link to elsewhere takes no recording; a segment that held nothing leaves no empty file; and the file is the one a reader can play from its first byte on, init and first part together.
+
+**Not in this decision.** The mtime is left at the last part so that a tool that sorts by time sees when the footage ended; MediaMTX leaves the header write's time. A recovery of files a crash left (duration 0, torn last part) is F19W5; a name moved by a step is at most 63 microseconds (or seconds) off the `mtxi` wall time, which is the true one. A link swapped under the root between the check and the open is not closed (the root is the operator's: the same trust as MediaMTX's), and is said in THREAT_MODEL.md.
+
 ## D203 - ffmpeg: sources touch only what the file allows: files under roots, protocol and demuxer whitelists, device nodes under Landlock (F16 FFIN3, 2026-12-26)
 
 **The question.** go2rtc's `ffmpeg:<anything>` is an argument of an FFmpeg it starts: whoever can write a stream (`PUT /api/streams` with the API's
