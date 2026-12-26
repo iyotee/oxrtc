@@ -832,6 +832,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "udp_source"
+path = "fuzz_targets/udp_source.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "stream_config"
 path = "fuzz_targets/stream_config.rs"
 test = false
