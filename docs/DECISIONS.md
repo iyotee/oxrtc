@@ -11889,6 +11889,69 @@ framing, and a swap under 200 requests in flight, each answered by exactly the o
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
 
+## D207 - Two-way audio's sound side is a helper crate, `oxrtc-talk`: any input to any speaker format, in process, with the loss handled where the sound is (F12A2, 2026-12-26)
+
+D66 fixed the contract: the core knows no codec, a hub-level `TalkAdapter` turns an input into the speaker's format
+when they differ. This is the adapter. What the two references do with the sound (read in `refs/go2rtc` and
+`refs/mediamtx`):
+
+- **go2rtc 1.9.15 converts nothing.** The browser must send the camera's own codec (README.md:444, "multi-source
+  two-way codec negotiation": it picks, among the sources of a stream, the one whose codec the browser has, and
+  suggests setting the camera to PCMA or PCMU). Its only audio processing on this path is `RepackG711`
+  (`pkg/pcm/handlers.go`): it collects the payloads until 1,024 bytes, sends them as one packet with the marker
+  always set (and a zero timestamp for a Reolink doorbell). That is 128 ms of A-law held back before anything is
+  sent, the packet size is not the camera's own, a lost or late packet is simply absent from what it concatenates
+  (the speaker hears the clock jump), and nothing is paced: a file is sent as fast as it is decoded.
+- **MediaMTX 1.21.3 has no two-way audio** (D66), so nothing is compared.
+
+Here a line's sound takes this chain, all in process and with no FFmpeg for any format the audio crate has
+(`crates/talk`): a reorder buffer (5 frames or 100 ms, adding nothing when the sound arrives in order), a gap in the
+timestamps made up (libopus' packet-loss concealment for Opus, silence for the codecs that have none, a gap past 2 s
+taken for a pause: the clock jumps, the next packet has the marker, nothing is invented), the decode to one channel
+(a stereo packet is mixed down by libopus itself), the gain, the level meter (peak and RMS per 100 ms), the resampler
+of D37 (86 dB), packets cut to the speaker's own `ptime` (held to its `maxptime`; 20 ms when it states none or one the
+encoder cannot take; Opus always 20 ms), the encoder of the speaker's format, and a pacer that lets a packet go no
+more than `talk.max_lead_ms` (200) before its time. The inputs are A-law, mu-law, L16 (one or two channels), Opus
+(2.5 to 120 ms, mono or stereo), G.722 and G.726; the speakers are the same, one channel (G.726 in either packing
+the camera's SDP names). AAC-LC, which has no in-process encoder, stays with F12C4's FFmpeg encoder.
+
+Why it is better than go2rtc's rule on every point that can be measured: no 128 ms of repacking (an in-order live
+line adds nothing of its own beyond the resampler: a test asserts that a push gives its packet in the same call or the
+next); any microphone codec reaches any camera (go2rtc: "codecs not matched"); a lost Opus packet is concealed by
+the codec and the speaker's clock keeps going (the plan's retina note: a packet stream that stops advancing is a
+speaker that clicks); a file is paced, so that a minute of speech takes a minute and not a burst the camera's buffer
+drops; the volume, the meter and the counters (frames in and out, dropped, late, concealed, discontinuities, queue
+depth) exist at all.
+
+Choices, with the reason:
+
+- **A helper crate, like `oxrtc-mp4` and `oxrtc-depacketize`**, depending on the core and `oxrtc-audio` and doing no
+  network I/O; the protocol crates reach it only through `Hub::set_talk_adapter`, so "protocol crates depend on the
+  core alone" still holds. `talk.enabled: false` leaves no adapter, and the core then accepts only an input already in
+  the speaker's format, as go2rtc does.
+- **The chain is a synchronous state machine with the clock passed in** (`Feeder::push/pop/wake_at`), the converter
+  of the core a thin async wrapper: every behaviour (loss, reorder, pause, pacing, bounds) is tested with a chosen
+  clock, and `next()` is cancel-safe because all state changes happen in the synchronous calls.
+- **Opus is decoded straight at the speaker's rate** (libopus decodes to 8, 12, 16, 24 and 48 kHz), so a microphone
+  to a G.711 speaker has no resampler; Opus speakers are fed at 16 kHz (wideband, mono packets, 20 ms).
+- **The quirk profiles are split by where they act.** The packet size a speaker wants is its `ptime` (a 1,024-byte
+  Reolink packet is `ptime` 128 for A-law at 8 kHz) and is the feeder's; a zero timestamp and a marker on every
+  packet are written on the wire and are the RTSP talker's (F12A3, F12A5), which overrides the frame's `pts` and
+  `marker` that the feeder keeps truthful.
+- **Bounds:** a frame is at most 64 KiB, the reorder buffer holds 5 frames and 128 KiB, the output queue 4 s (the
+  oldest go, counted), an Opus packet at most 120 ms by its TOC checked before libopus is asked for the samples.
+  `talk.volume_percent` is 0 to 400, saturating.
+
+Proof, on the real path: `crates/talk/tests/ffmpeg.rs` has FFmpeg 8.0.1 make a 1 kHz tone as 20 ms libopus packets
+and as raw A-law, mu-law, L16, G.722 and G.726, feeds each to every speaker format and has FFmpeg decode what comes
+out: 30 combinations, the level at 1 kHz within 1 dB of FFmpeg's own and a signal-to-noise ratio above 18 dB;
+`tests/chain.rs`: all 36 pairs of the six formats (no click at a packet join, the speaker's clock exact), a lost
+packet concealed and counted for every input, reorder bit-exact against in-order, a pause, `ptime` and `maxptime`,
+volume, a file paced to real time, a minute of sound sent in one instant held in 32 KB, and a minute with 5 % loss
+and local reordering for each input (bounded, loss counted, no panic); `tests/adapter.rs`: through the core's own fake
+speaker; `crates/audio/src/opus_decode.rs`; fuzz targets `talk_feed` and `opus_decode` with proptest twins.
+Not measured here: the CPU a line costs (bench scenario TW04, F12D3), a real camera (F12A3), and a Reolink-style
+wire profile (F12A5).
 ## D208 - The page is told about its microphone over /api/ws, `api.allow_talk` and `talk.max_per_ip` bound it (F12B2, 2026-12-26)
 
 F12B1 (D68) answers a page's microphone line and follows it in the WebRTC

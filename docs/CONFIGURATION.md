@@ -824,6 +824,9 @@ MediaMTX has no two-way audio.
 | `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
 | `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
 | `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+| `talk.enabled` | true/false | `true` | | installs the sound adapter (F12A2, D207): any sound a microphone, a file or a voice sends is turned into what the speaker takes, in process (Opus, G.711, L16, G.722, G.726). `false` leaves only the inputs already in the speaker's own format, which is all go2rtc does (it converts nothing) |
+| `talk.max_lead_ms` | milliseconds | `200` | 0 to 2000 | how far ahead of real time a packet may be sent to a speaker: a file decoded faster than real time is held to the speaker's pace with this much in hand against the network's jitter; a live microphone is never delayed by it |
+| `talk.volume_percent` | percent | `100` | 0 to 400 | the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was |
 | `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
 
 ```yaml

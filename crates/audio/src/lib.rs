@@ -10,7 +10,8 @@
 //! - [`g726`]: the G.726 encoder and decoder (16, 24, 32 and 40 kbit/s, both
 //!   packings of the code words), bit for bit FFmpeg's.
 //! - [`wav`]: a WAV stream reader, bounded: a header, then PCM or G.711.
-//! - [`opus`] (feature `opus`): libopus' encoder, through the `opus` crate.
+//! - [`opus`] (feature `opus`): libopus' encoder and decoder (with packet-loss
+//!   concealment), through the `opus` crate.
 //! - [`transcode`]: frames of one codec in, packets of another out, the
 //!   input's clock kept.
 //!
@@ -25,6 +26,8 @@ pub mod g726;
 mod g726_core;
 #[cfg(feature = "opus")]
 pub mod opus;
+#[cfg(feature = "opus")]
+mod opus_decode;
 pub mod pcm;
 pub mod resample;
 pub mod transcode;

@@ -3588,11 +3588,23 @@
     "talk": {
       "additionalProperties": false,
       "properties": {
+        "enabled": {
+          "default": true,
+          "description": "installs the sound adapter (F12A2, D207): any sound a microphone, a file or a voice sends is turned into what the speaker takes, in process (Opus, G.711, L16, G.722, G.726). `false` leaves only the inputs already in the speaker's own format, which is all go2rtc does (it converts nothing)",
+          "type": "boolean"
+        },
         "idle_seconds": {
           "default": 20,
           "description": "a line with no frame for this long closes its speaker's session; the next frame opens it again (a muted page keeps its line)",
           "maximum": 86400,
           "minimum": 1,
+          "type": "integer"
+        },
+        "max_lead_ms": {
+          "default": 200,
+          "description": "how far ahead of real time a packet may be sent to a speaker: a file decoded faster than real time is held to the speaker's pace with this much in hand against the network's jitter; a live microphone is never delayed by it",
+          "maximum": 2000,
+          "minimum": 0,
           "type": "integer"
         },
         "max_lines": {
@@ -3665,6 +3677,13 @@
             "replace",
             "refuse"
           ]
+        },
+        "volume_percent": {
+          "default": 100,
+          "description": "the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was",
+          "maximum": 400,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
