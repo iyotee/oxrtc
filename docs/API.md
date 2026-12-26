@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false, "talk": true},
   "log": true,
   "web_ui": true,
   "session": false
@@ -493,6 +493,24 @@ an `mse`, `mp4` or `mjpeg` at the next keyframe instead of the cached one.
 A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
+
+**oxrtc only: the `talk` message** (F12B2, D208). An offer with a microphone
+line (go2rtc's `video+audio+microphone`, the WebRTC Camera card's
+`microphone`) is answered as `POST /api/webrtc` answers it ([COMPATIBILITY.md](COMPATIBILITY.md),
+"A page's microphone"), and the server then writes, after the answer and its
+candidates, `{"type": "talk", "value": {"state": ...}}` and one more at every
+change of the line. `state` is `idle` (the line is answered, nothing heard,
+no speaker held), `opening` (the first sound arrived, the speaker's line is
+being opened), `active` (the sound reaches the speaker, `speaker` names its
+format, `pcma/8000`), `ended` (the line closed: `reason` says taken over,
+stopped, or the page hung up) or `unavailable` (the page cannot talk to this
+stream, `reason` says why: no speaker, a speaker that takes nothing the page
+sends, `api.allow_talk` or `webrtc.allow_microphone` off, `talk.max_per_ip`
+reached). The texts are the server's own, redacted, at most 200 characters,
+and nothing the page sent is echoed. An offer with no microphone line hears
+none of this, and go2rtc's player and Home Assistant's card ignore the type.
+`api.allow_talk: false` (read at every offer) refuses the line:
+`unavailable`, `talking is switched off (api.allow_talk)`.
 
 `GET /api/ws?dst=<stream>` is a **publisher's** socket (go2rtc's
 `/api/ws?dst=`, the browser as a camera): its `webrtc/offer` or `webrtc`

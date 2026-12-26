@@ -68,7 +68,7 @@ impl PublisherAnswerer for FakePublisher {
         let (result, delay) = (self.result.clone(), self.delay);
         Box::pin(async move {
             tokio::time::sleep(delay).await;
-            result.map(|sdp| Answered { sdp, resource: PUBLISHER_RESOURCE.into() })
+            result.map(|sdp| Answered { sdp, resource: PUBLISHER_RESOURCE.into(), mic: None })
         })
     }
 

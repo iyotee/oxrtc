@@ -878,6 +878,14 @@ paths:
     get:
       tags: [WebRTC]
       summary: go2rtc's WebSocket API (webrtc, mse, hls, mjpeg messages)
+      description: >-
+        An offer with a microphone line (a sendonly audio line) is answered as
+        POST /api/webrtc does, and the server then writes oxrtc's own message
+        `{"type":"talk","value":{"state":...}}` (state idle, opening, active
+        with a `speaker`, ended or unavailable with a `reason`): once after
+        the answer and at every change of the line. go2rtc's player and Home
+        Assistant's card ignore a type they do not know. `api.allow_talk:
+        false` refuses the line (state unavailable, the key named).
       parameters:
         - { $ref: "#/components/parameters/viewer_src" }
         - { $ref: "#/components/parameters/viewer_name" }
