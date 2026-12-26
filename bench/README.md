@@ -52,6 +52,10 @@ python -m unittest discover -s bench/tests
 |---|---|
 | `cams/media.py` | builds each camera profile's media once (cached in `bench/media/`, git-ignored): `testsrc2` with the 12-bit frame code, a flash and a beep each second, main **and** substream in one Matroska file, exactly 4096 frames so a loop does not break the code |
 | `cams/publisher.py` | the camera server (a go2rtc of its own on free ports, distinct from the server under test) and ONE FFmpeg per camera pushing main + substream from one demuxer (`-c copy`, real-time, looping); `calibrate()` reads the emitter's clock off the camera server |
+| `cams/speaker.py` and its parts (`speaker_config.py`, `_formats.py`, `_rtsp.py`, `_session.py`, `_capture.py`, `_wav.py`, `_video.py`, `_control.py`) | the **speaker camera** (F12D1, two-way audio): an asyncio RTSP server on 127.0.0.1, every port from the OS, that is an ONVIF Profile T camera - H.264 from a real FFmpeg (`-re -stream_loop -1 -c copy` to RTP, relayed interleaved or by UDP) and, to a client that sends `Require: www.onvif.org/ver20/backchannel`, an `a=sendonly` audio line; records every audio RTP packet (`perf_counter_ns` and wall clock arrival, sequence, timestamp, SSRC, marker, payload) to `capture.json` and one WAV per talk. See "The speaker camera" below |
+| `speaker_analysis.py` | what to read off a capture: loss, duplicates and reordering, pacing error in ppm against the audio clock, RFC 3550 jitter, duration, start latency from a marked request, Goertzel tone level and SNR, tone-burst onsets, the arrival of the packet that holds an onset |
+| `clients/rtsp_talk.py` | a blocking RTSP client that talks to a camera (backchannel, TCP and UDP, Basic and Digest): the fixture's client in its tests, and a command line (`python bench/clients/rtsp_talk.py <url> --seconds 5`) |
+| `audio.py` | G.711, WAV files and tones in plain Python (the fixture decodes with it, the tests make sound with it) |
 | `servers/*.py` | one adapter per contender: config generator, start, stop, health, WHEP/RTSP URLs, preload |
 | `clients/whep_probe.mjs` | headless Edge viewers (one browser process per probe; a real scenario's group with `browsers: N` runs N probes at once, each with its own copy of the group's viewers, in tiles of `tile_px` at 16:9 on a 1920x1080 page): WHEP offer/answer, frame code read per presented frame (`requestVideoFrameCallback`), `getStats()` each second (picture and sound: jitter buffers, the sound's concealed, removed and inserted samples, each track's `estimatedPlayoutTimestamp`), first frame decomposed (answer, ICE, track, frame). `clients/browser.py` turns the readings of the run's second half into `lip_sync`: the sound and the picture held by the browser, what the browser adds to the picture's delay to wait for the sound (its target beyond what the network asks), and how far the sound is behind the picture (the picture's playout timestamp minus the sound's, by the server's own clocks); and `av_offset_ms`, the same lag that no server's dating can move: the probe hears the camera's beep through Web Audio (a `MediaStreamAudioSourceNode` on the received sound, onsets on the page's clock by `getOutputTimestamp`) and pairs each onset with the displayed frame whose code starts a second (the flash), within 400 ms. Its absolute value carries the measuring path's own latency (about 80 ms in headless Edge for every contender): compare it between contenders |
 | `clients/stream_probe.mjs`, `stream_check.py` | one headless Edge whose player sets `video.srcObject = event.streams[0]` at EVERY track event, against each server (`python bench/stream_check.py --servers go2rtc,oxrtc,mediamtx`): passes when both track events name one stream and the `<video>` has a picture; also records the answer's `msid` lines, how long the browser held each presented picture (from its last packet to its display: the wait for the sound included) the browser's audio and video jitter buffers every 100 ms for 3 s, then every second (roadmap W1), how far the sound is behind the picture for the viewer and when the browser started to hold the picture for the sound (W1b: a browser synchronises only once it has a sender report of each track and then moves the picture a little each second, so the default 12 s shows no hold: `--seconds 60` or more does). `--camera-audio none` is a camera with no microphone, `--player own` the player that adds every track to a stream of its own; the header extensions the browser offered and the answer kept are recorded too (`offerExtmap`, the answer's `a=extmap` lines). `OXRTC_BENCH_LIP_SYNC=0` runs oxrtc with `webrtc.lip_sync: false`, for this probe and for `run.py` alike |
@@ -91,6 +95,32 @@ python -m unittest discover -s bench/tests
 | RC5 | ready | **the real case** (the owner, 2026-11-19: two to five viewers, each on a device of its own): five browser processes started together, each showing openIVR's live grid - one 600 px tile per enabled camera, each a WHEP session on `camera_N` (the transcode with its sound) - while the recorder and its hold run as in RC1, for three minutes; RC1's rows per camera and over all, and B04 to B06's browser rows (first frame, frames presented, dropped, freezes per viewer). `OXRTC_BENCH_LIP_SYNC=0` is the live-mode session of the same rows (each mode against its peer, D30) |
 | S01 | ready | 24 h soak: RSS, handles, threads, delivery |
 | X01 | not-implemented | hostile clients: needs an attacker the bench does not have yet |
+
+## The speaker camera
+
+A camera that listens. A server that plays a file, a microphone or a synthetic voice "on a camera" sends audio to the camera's backchannel; this fixture is the camera, so that what arrives can be measured: when the first packet came, whether it came paced, whether the tone is still a tone.
+
+```sh
+python bench/cams/speaker.py --out bench/results/speaker   # prints {"event": "ready", "rtsp_port": ..., "control_port": ..., "url": ...}
+python bench/clients/rtsp_talk.py rtsp://127.0.0.1:<port>/cam --seconds 5      # a talker of our own
+python bench/speaker_analysis.py bench/results/speaker/capture.json --freq 1000 --expected-s 5
+```
+
+In a test: `SpeakerCamera(SpeakerConfig(formats="pcma,pcmu")).start()`, then `cam.url()`, `cam.capture.talks[0].packets`, `cam.mark("request")` (an event on both clocks: the request's time for a start latency), `cam.stop()`. The control port (HTTP, 127.0.0.1) answers `GET /status`, `GET /capture`, `POST /mark?label=`, `POST /flush`, `POST /reset`, `POST /stop`.
+
+| Setting | What the camera does |
+|---|---|
+| `formats` | the backchannel line's payload types, comma separated: `pcma` (default), `pcmu`, `pcma16`, `pcmu16`, `l16`, `aac`, `opus`, `g726`; several on one line (`pcma,pcmu`): the client picks one |
+| `backchannel` | `onvif` (the line to a client that asks), `always`, `ignore` (a camera with no speaker), `551` (answers 551 to the Require: go2rtc then dials again without it) |
+| `user`, `password`, `auth` | Digest (with or without qop), Basic, or both challenges |
+| `transports` | `tcp,udp`: interleaved and UDP (RTP and RTCP; sources are checked) |
+| `setup_audio_status`, `single_backchannel` | 453 to the backchannel's SETUP, always or when one is already open (Dahua and Amcrest) |
+| `profile` | `reolink`: A-law in 1024-byte packets, timestamp 0, marker on every packet, `a=ptime:128`; `profile_strict` drops what is off the profile |
+| `stall_after_packets`, `stall_s` | stops reading the talk (TCP back-pressure) for `stall_s` or for ever |
+| `close_after_packets`, `close_after_s`, `close_kind` | closes (FIN or RST) in the middle of a talk |
+| `session_timeout_s`, `max_connections`, `max_talks` | the camera's own bounds |
+
+Validity. go2rtc 1.9.15 as the client (`POST /api/streams?dst=cam&src=ffmpeg:<tone.wav>#audio=pcma#input=file`, its documented call, backchannel on by default) plays a tone on the fixture and the capture has the tone for the right duration; FFmpeg and ffprobe read the fixture's video as an ordinary RTSP camera (`bench/tests/test_speaker_go2rtc.py`, `test_speaker.py`). Clock. The arrival stamps are compared with a sender's own in a second process (`test_speaker_clock.py`: median and 95th percentile of arrival minus send, TCP and UDP) and with FFmpeg's `-re` pacing. Limits: over TCP several packets that arrive in one read share one stamp (`speaker_analysis.chunking` says how many); a talk is recorded in memory (1,000,000 packets at most); UDP is proven against the Python client only, go2rtc's client is TCP.
 
 ## How the measurements work
 
