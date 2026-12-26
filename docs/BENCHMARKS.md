@@ -126,6 +126,12 @@ on openIVR's media architecture, made from numbers that anyone can reproduce.
 | R02 | 10 | 10 | all cameras drop together: reconnection storm |
 | R03 | 1 | 4 WebRTC viewers, the first behind netem (2 % loss, 300 ms each way) | the other viewers unaffected; ready on Linux (the WSL2 lab, `bench/netem/run_r03.sh`), smoke-proven 2026-12-22, closing round not run (see "R03, the netem smoke") |
 | S01 | 10 | 10 | 24 h soak: RSS, FDs, tasks, frames dropped |
+| REC1, REC1T | 1 and 10 H.264 + AAC cameras (1080p25), recorded in 20 s segments of 1 s parts for 120 s | none: the recording is the load | the cost of recording (F19B2): tree CPU, RSS, private bytes, handles, threads, bytes and operations written a second, bytes on disk per source bit, first file's delay, segment length error, pictures recorded over pictures the camera made (the frame code decoded from the files), and the durability lag. Contenders: oxrtc, MediaMTX, go2rtc + the FFmpeg segment muxer (its own column) |
+| REC2 | a tree of 1000 segments (100 minutes) built from one MediaMTX-written segment | `/list` cold and warm, the first byte of a 10 minute `/get` at the start and the middle, eight clients reading it at once | playback at scale (`bench/rec_client.py`): latency, time to first byte, bytes a second, CPU and RSS meanwhile. oxrtc and MediaMTX; go2rtc has no playback and its cells say so |
+| REC3 | 1 camera recorded in 20 s segments of 0.5 s parts over a 1000-segment store | the server killed (kill -9) 13 s into a segment, ten times, restarted each time | what the file holds after the kill (opens, data lost against the part length), the time to write again and to `/list` the store |
+| REC4 | 1 camera, 3 s segments deleted 12 s after they close, 5 minutes | the directory polled every 100 ms | retention: files held (bounded), the age of each deleted file against the asked age, bytes on disk, CPU of cleaning |
+| REC5 | 10 cameras recorded onto a 64 MiB tmpfs. **Needs Linux** (`mount`, as root) | none | what a server does when the disk fills: alive, still writing, log lines a second, CPU, space left free |
+| S02 | 3 cameras recorded 24 h, 60 s segments deleted after 600 s | a `/list` and a `/get` of the newest 10 s every minute | the recording soak: S01's growth figures, the disk bound, every probe answered. The 24 h run belongs to the closing bench |
 | X01 | 1 H.264 | 1 WebRTC + 1 RTSP reader on 127.0.0.1, started with each phase; the misbehaving clients on 127.0.0.2 and up | a load and limits test on loopback, against the bench's own instance of each server: idle and slow connections, 1 MiB requests, bursts of sessions left unfinished; whether the normal viewer and reader are still served, and the server tree's memory, CPU, handles and threads (`bench/scenarios/X01.yaml`) |
 | H01 | 1 H.264 + AAC, a keyframe a second | hls.js 1.7.4 (dash.js 5.3.0 for oxrtc's DASH) in headless Edge, per variant (fMP4 Low-Latency, MPEG-TS, DASH) | HLS latency by frame code (mean, P95), first picture, frames dropped, the server tree's CPU and RSS - go2rtc `&mp4`, MediaMTX Low-Latency HLS, oxrtc |
 | H02 | 20 H.264 + AAC cameras, none read before | one hls.js player a camera, one after the other, each started a second plus a spread of one group after the last | the HLS first picture of a cold camera: mean, P95, slowest, readers without a picture |
@@ -178,7 +184,9 @@ difference is reported, not hidden.
 - **Delivery**: `getStats()` each second - frames decoded/dropped, jitter
   buffer delay, packets lost; RTSP readers count frames with `ffprobe`.
 - **Recovery**: time from the source's return to the next frame in the browser.
-- **Recording** (F19B1, PLAN-F19-REC.md; rows land with REC1 to REC5 and S02 in F19B2):
+- **Recording** (F19B1 and F19B2, PLAN-F19-REC.md; the scenarios are listed above and their method is in
+  `bench/README.md`, "The recording scenarios". The go2rtc column of these rows is go2rtc with the FFmpeg segment
+  muxer beside it, since go2rtc has no recorder; a playback row's go2rtc cell says it has no route):
   files and bytes written, the delay before the first segment appears, the error between a
   segment's measured and asked length, bytes written per bit the source emits (near 1 is a
   straight copy), and the durability lag - how far the newest byte on disk trails the wall

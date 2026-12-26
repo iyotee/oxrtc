@@ -205,8 +205,13 @@ class Mediamtx(Server):
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
                 if url:
                     # `rtspTransport` is the RTSP source's; a WHEP one (`whep://`) has none
-                    paths[name] = {"source": url, "sourceOnDemand": True,
-                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"})}
+                    # A recorded path keeps its source open (F19B2): MediaMTX's recorder is not a reader, and
+                    # a source started on demand would never start for it - recording on demand records nothing.
+                    paths[name] = {"source": url, "sourceOnDemand": not self.record,
+                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"}),
+                                   # the camera's own stream only, as every contender records it (the substream is
+                                   # a second, smaller copy of the same picture: not what the FFmpeg writer takes)
+                                   **({"record": False} if self.record and name != copy else {})}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")
@@ -262,6 +267,8 @@ class Mediamtx(Server):
         own key names, held to by docs/COMPATIBILITY.md's "From MediaMTX" table)."""
         rec = self.record
         template = str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())
+        if rec is None:  # playback of a tree built ahead of the run (REC2): where to read it, nothing is recorded
+            return {"recordPath": template}
         return {
             "record": True,
             "recordPath": template,
@@ -280,7 +287,7 @@ class Mediamtx(Server):
                 # X01's attacker speaks from 127.0.0.2 and up (options: allow_ips): the same access as the viewer's
                 {"user": "any", "pass": "",
                  "ips": [self.options.get("allow_ips", "127.0.0.1/32"), *(["10.77.0.0/30"] if self.in_lab else [])],
-                 "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}]},
+                 "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}, {"action": "playback"}]},
             ],
             "api": True,
             "apiAddress": f"127.0.0.1:{self.api_port}",
@@ -312,7 +319,7 @@ class Mediamtx(Server):
             "webrtcICEServers2": [],
             "playback": bool(self.record or self.playback),
             **({"playbackAddress": f"127.0.0.1:{self.playback_port}"} if self.record or self.playback else {}),
-            **({"pathDefaults": self._record_defaults()} if self.record else {}),
+            **({"pathDefaults": self._record_defaults()} if self.record or self.playback else {}),
             "paths": self.paths(wants),
         }
 

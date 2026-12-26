@@ -16,13 +16,30 @@
         turned on and pointed at `record.dir` (or the default "rec" with no `record:`), for a
         scenario that reads a tree built ahead of the run (bench/rec_tree.py) rather than one it
         records itself (REC2's playback-at-scale).                          default: on with `record:`, off otherwise
+        "if-served" turns it on where the contender has a playback route and leaves the contender with none in
+        the run (REC3's recorder-only figures are still its own: only the list after a restart is blank).
+
+F19B2 (REC1 to REC5, S02) adds five keys, each read by rec_run.py:
+    record_tree: {segments, segment_s, stream}
+        a recorded tree built before the server starts (rec_tree.py, from a MediaMTX-written fixture of
+        `segment_s` seconds): `segments` files, one after the other and ending now, under `stream`.
+    playback_load: {warm_lists, get_s, concurrent, repeats}                  (REC2)
+        what is asked of the tree: cold list, `warm_lists` warm lists, the first byte of a `get_s` second range at the
+        start and at the middle of the tree, `concurrent` gets of that range at once; the whole `repeats` times.
+    crash: {kills, after_s, resume_wait_s}                                    (REC3)
+        kill -9 of the server and its recording helpers `after_s` seconds into a segment, `kills` times, each
+        followed by a restart: what the file holds, how long until it records and lists again.
+    probe: {every_s, get_s}                                                   (S02)
+        a list and a get of the newest `get_s` seconds every `every_s` seconds for the whole run.
+    disk: {size_mib}                                                          (REC5, needs Linux)
+        the recording directory is a tmpfs of `size_mib` MiB: what a server does when it fills.
 
 Validated here, not in scenario.py, as ingest_keys.py validates `ingest`/`rtmp`/`flv`/`push`.
 """
 
 from __future__ import annotations
 
-KEYS = frozenset({"record", "playback"})
+KEYS = frozenset({"record", "playback", "record_tree", "playback_load", "crash", "probe", "disk"})
 FORMATS = frozenset({"fmp4", "mpegts"})
 _RECORD_KEYS = {"format", "segment_s", "part_ms", "delete_after_s", "dir"}
 
@@ -66,10 +83,62 @@ def validate(data: dict, error) -> None:
         dir_ = raw.get("dir", DEFAULTS["dir"])
         if not isinstance(dir_, str) or not dir_ or dir_ in (".", "..") or "/" in dir_ or "\\" in dir_:
             raise error("record.dir is a single path segment (no separators)")
-    if "playback" in data and not isinstance(data["playback"], bool):
-        raise error("playback must be true or false")
+    if "playback" in data and not (isinstance(data["playback"], bool) or data["playback"] == "if-served"):
+        raise error('playback must be true, false or "if-served"')
+    _validate_sections(data, error)
     if data.get("family") and (raw is not None or "playback" in data):
         raise error("record and playback belong to the plain, openivr and real layouts, not a family driver")
+
+
+#: Every key of the F19B2 sections, filled in: rec_run.py reads these, never the raw scenario dict.
+SECTIONS = {
+    "record_tree": {"segments": 1000, "segment_s": 6, "stream": "camera_1"},
+    "playback_load": {"warm_lists": 20, "get_s": 600, "concurrent": 8, "repeats": 1},
+    "crash": {"kills": 10, "after_s": 13, "resume_wait_s": 60},
+    "probe": {"every_s": 60, "get_s": 10},
+    "disk": {"size_mib": 64},
+}
+_RANGES = {
+    "record_tree": {"segments": (1, 20000), "segment_s": (2, 60)},
+    "playback_load": {"warm_lists": (1, 1000), "get_s": (1, 86400), "concurrent": (1, 64), "repeats": (1, 20)},
+    "crash": {"kills": (1, 100), "after_s": (1, 3600), "resume_wait_s": (5, 600)},
+    "probe": {"every_s": (1, 3600), "get_s": (1, 3600)},
+    "disk": {"size_mib": (8, 4096)},
+}
+
+
+def section(data: dict, name: str) -> dict | None:
+    """The scenario's section `name` (record_tree, playback_load, crash, probe, disk) with every default filled in."""
+    raw = data.get(name)
+    return {**SECTIONS[name], **raw} if raw is not None else None
+
+
+def _validate_sections(data: dict, error) -> None:
+    for name, ranges in _RANGES.items():
+        raw = data.get(name)
+        if raw is None:
+            continue
+        if not isinstance(raw, dict):
+            raise error(f"{name} is a mapping")
+        unknown = set(raw) - set(SECTIONS[name])
+        if unknown:
+            raise error(f"unknown {name} keys {sorted(unknown)}")
+        for key, (low, high) in ranges.items():
+            value = raw.get(key, SECTIONS[name][key])
+            if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                raise error(f"{name}.{key} must be {low}..{high}")
+    stream = (data.get("record_tree") or {}).get("stream", SECTIONS["record_tree"]["stream"])
+    if not isinstance(stream, str) or not stream or "/" in stream or "\\" in stream or stream in (".", ".."):
+        raise error("record_tree.stream is a single path segment")
+    if data.get("playback_load") is not None and data.get("record_tree") is None:
+        raise error("playback_load reads a tree: it needs record_tree")
+    if data.get("record_tree") is not None and playback(data) is False:
+        raise error("record_tree is read through the playback listener: playback cannot be false")
+    for name in ("crash", "probe", "disk"):
+        if data.get(name) is not None and data.get("record") is None:
+            raise error(f"{name} measures a recording run: it needs record")
+    if data.get("probe") is not None and not playback(data):
+        raise error("probe asks the playback listener: playback cannot be false")
 
 
 def features(data: dict) -> list[str]:
@@ -77,7 +146,7 @@ def features(data: dict) -> list[str]:
     needed = []
     if data.get("record") is not None:
         needed.append("record")
-    if playback(data):
+    if playback(data) and data.get("playback") != "if-served":
         needed.append("playback")
     return needed
 
