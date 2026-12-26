@@ -6,10 +6,14 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use oxrtc_core::{SourceSpec, SpecError};
+use oxrtc_core::{Fingerprint, MediaFilter, SourceSpec, SpecError};
 use percent_encoding::percent_decode_str;
 use retina::client::Credentials;
 use url::Url;
+
+use crate::options::{self, ClientTransport, Transport, UdpSettings};
+use crate::tls::host_of;
+use crate::tunnel::{Kind, PROTOCOL_BINARY, PROTOCOL_ONVIF, TunnelTarget};
 
 /// Port used when an `rtsp://` URL names none (RFC 2326).
 pub const DEFAULT_RTSP_PORT: u16 = 554;
@@ -17,6 +21,16 @@ pub const DEFAULT_RTSP_PORT: u16 = 554;
 /// Port used when an `rtsps://` URL names none (IANA's `rtsps`, which is also
 /// the one openIVR's TLS policy probes).
 pub const DEFAULT_RTSPS_PORT: u16 = 322;
+
+/// What a source that names nothing gets: the file's `rtsp.client` keys and
+/// the factory's stall timeout.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Defaults {
+    pub(crate) stall_timeout: Duration,
+    pub(crate) transport: ClientTransport,
+    pub(crate) udp: UdpSettings,
+    pub(crate) bind: Option<IpAddr>,
+}
 
 /// Where a source points.
 pub(crate) enum Target {
@@ -28,7 +42,7 @@ pub(crate) enum Target {
         query: String,
     },
     /// A camera.
-    Camera(CameraTarget),
+    Camera(Box<CameraTarget>),
 }
 
 /// A camera to connect to.
@@ -39,10 +53,45 @@ pub(crate) struct CameraTarget {
     pub(crate) creds: Option<Credentials>,
     /// No frame for this long ends the run with `Stalled`.
     pub(crate) stall_timeout: Duration,
-    /// `rtsps://`: RTSP over TLS.
+    /// `rtsps://` and `rtspx://`: RTSP over TLS.
     pub(crate) tls: bool,
     /// `#verify`: an `rtsps` camera's certificate is checked (D20).
     pub(crate) verify: bool,
+    /// The port a TLS URL that names none dials: 322 for `rtsps` (D20), 554
+    /// for `rtspx`, as go2rtc's.
+    pub(crate) tls_port: u16,
+    /// The scheme the source was written with (a warning names it).
+    pub(crate) scheme: &'static str,
+    /// How the media reaches us (`#transport`, else the file's default).
+    pub(crate) transport: Transport,
+    /// `#fingerprint=`: the one certificate an `rtsps` camera may present
+    /// (D67), in place of any check of the chain.
+    pub(crate) pin: Option<Fingerprint>,
+    /// `#media=`: the media of the camera this source takes (D67).
+    pub(crate) media: MediaFilter,
+    /// The tunnel the whole RTSP connection goes through (`rtsp+ws://`,
+    /// `rtsps+http://`, `#transport=ws://`), when there is one.
+    pub(crate) tunnel: Option<TunnelTarget>,
+    /// How a UDP read binds its ports and holds its packets (the file's `rtsp.client`).
+    pub(crate) udp: UdpSettings,
+    /// `rtsp.client.bind`: the local address of the connections.
+    pub(crate) bind: Option<IpAddr>,
+    /// `#any_port`: the camera's datagrams are taken from any of its ports.
+    pub(crate) any_port: bool,
+}
+
+impl CameraTarget {
+    /// Whether a TLS connection is opened for this source, under RTSP or under
+    /// its tunnel.
+    pub(crate) fn uses_tls(&self) -> bool {
+        self.tls || self.tunnel.as_ref().is_some_and(|t| t.tls)
+    }
+
+    /// How the media is carried, in a listing: the tunnel's name when there is
+    /// one, else the wire's (`tcp` or `udp`).
+    pub(crate) fn transport_name(&self, wire: &'static str) -> &'static str {
+        self.tunnel.as_ref().map_or(wire, TunnelTarget::name)
+    }
 }
 
 impl fmt::Debug for CameraTarget {
@@ -55,6 +104,15 @@ impl fmt::Debug for CameraTarget {
             .field("stall_timeout", &self.stall_timeout)
             .field("tls", &self.tls)
             .field("verify", &self.verify)
+            .field("tls_port", &self.tls_port)
+            .field("scheme", &self.scheme)
+            .field("transport", &self.transport)
+            .field("pin", &self.pin)
+            .field("media", &self.media)
+            .field("tunnel", &self.tunnel)
+            .field("udp", &self.udp)
+            .field("bind", &self.bind)
+            .field("any_port", &self.any_port)
             .finish()
     }
 }
@@ -79,210 +137,212 @@ fn decode(part: &str, what: &str) -> Result<String, SpecError> {
 /// Whether the certificate of an `rtsps` camera is checked: only with
 /// `#verify` (D20). `#insecure`, the flag go2rtc's and this server's `https`
 /// sources use for "check nothing", is what an `rtsps` source already does, so
-/// it is accepted and changes nothing; both at once say two things.
-fn verification(spec: &SourceSpec, tls: bool) -> Result<bool, SpecError> {
+/// it is accepted and changes nothing; both at once say two things. A
+/// `#fingerprint` names the one certificate that goes through, which no other
+/// option of the three can also say. An `rtspx` source never checks the
+/// certificate, as go2rtc's, so `#verify` and `#fingerprint` have no meaning there.
+fn verification(spec: &SourceSpec, scheme: &str) -> Result<(bool, Option<Fingerprint>), SpecError> {
     let (verify, insecure) = (spec.flag("verify"), spec.flag("insecure"));
     if verify && insecure {
         return Err(invalid("#verify and #insecure contradict each other"));
     }
-    if verify && !tls {
+    if verify && scheme == "rtspx" {
+        return Err(invalid("#verify is for rtsps:// sources: rtspx:// never checks the certificate"));
+    }
+    if verify && scheme != "rtsps" {
         return Err(invalid("#verify is for rtsps:// sources"));
     }
-    Ok(verify)
+    let pin = spec.fingerprint()?;
+    if pin.is_some() && scheme != "rtsps" {
+        return Err(invalid("#fingerprint is for rtsps:// sources"));
+    }
+    if pin.is_some() && (verify || insecure) {
+        return Err(invalid("#fingerprint pins the certificate: it is not written with #verify or #insecure"));
+    }
+    Ok((verify, pin))
 }
 
-/// Classifies `spec` (scheme `rtsp` or `rtsps`).
-pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], default_stall: Duration) -> Result<Target, SpecError> {
+/// The user information of `url`, percent-decoded and checked: what a
+/// credential may be before it is written into a header.
+fn credentials(url: &Url) -> Result<Option<Credentials>, SpecError> {
+    if url.username().is_empty() && url.password().is_none() {
+        return Ok(None);
+    }
+    let username = decode(url.username(), "user name")?;
+    // retina writes the user name as is into a Digest `Authorization`
+    // header and unwraps the result: a control or non-ASCII character
+    // (`%0D%0A`, `%C3%A9`) would panic the session, or inject a header.
+    if !username.bytes().all(|b| matches!(b, 0x20..=0x7E)) || username.contains('"') {
+        return Err(invalid("the user name of the source must be printable ASCII without '\"'"));
+    }
+    let password = decode(url.password().unwrap_or_default(), "password")?;
+    Ok(Some(Credentials { username, password }))
+}
+
+/// How a source says its RTSP is tunnelled by its scheme: MediaMTX's names.
+/// The RTSP family it is, TLS or not, the default port and the tunnel.
+fn tunnel_scheme(scheme: &str) -> Option<(&'static str, Kind)> {
+    let ws = Kind::WebSocket { protocol: PROTOCOL_ONVIF };
+    Some(match scheme {
+        "rtsp+ws" => ("rtsp", ws),
+        "rtsps+ws" => ("rtsps", ws),
+        "rtsp+http" => ("rtsp", Kind::Http),
+        "rtsps+http" => ("rtsps", Kind::Http),
+        _ => return None,
+    })
+}
+
+/// `#transport=` of a source whose scheme already names a tunnel: the media goes
+/// over TCP, inside it, whatever else is written.
+fn tunnel_transport(spec: &SourceSpec, scheme: &str) -> Result<(), SpecError> {
+    match spec.fragment("transport") {
+        None => Ok(()),
+        Some(value) if ClientTransport::parse(value) == Some(ClientTransport::Tcp) => Ok(()),
+        Some(value) if value.starts_with("ws://") || value.starts_with("wss://") => {
+            Err(invalid(format!("{scheme}:// is a tunnel already: #transport=ws:// is for a plain rtsp:// source")))
+        }
+        Some(_) => Err(invalid(format!(
+            "{scheme}:// carries the media over TCP, inside its tunnel: #transport can say only tcp"
+        ))),
+    }
+}
+
+/// The tunnel `#transport=ws://[user:pass@]host[:port]/path` names (go2rtc's):
+/// where the WebSocket is dialled and what it is asked.
+fn websocket_target(url: &Url) -> Result<TunnelTarget, SpecError> {
+    let tls = url.scheme() == "wss";
+    let host = host_of(url).map_err(invalid)?;
+    let port = url.port().unwrap_or(if tls { 443 } else { 80 });
+    let mut target = url.path().to_owned();
+    if target.is_empty() {
+        target.push('/');
+    }
+    if let Some(query) = url.query() {
+        target.push('?');
+        target.push_str(query);
+    }
+    Ok(TunnelTarget {
+        kind: Kind::WebSocket { protocol: PROTOCOL_BINARY },
+        tls,
+        host,
+        port,
+        target,
+        creds: credentials(url)?,
+    })
+}
+
+/// Classifies `spec` (scheme `rtsp`, `rtsps`, `rtspx`, or one of the four tunnels).
+pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Defaults) -> Result<Target, SpecError> {
     // The url crate's messages never quote the input, so they cannot leak a password.
     let mut url = Url::parse(spec.base()).map_err(|e| invalid(format!("not a URL: {e}")))?;
-    let tls = match url.scheme() {
-        "rtsp" => false,
-        "rtsps" => true,
-        other => return Err(invalid(format!("scheme {other:?} is not RTSP"))),
+    let by_scheme = tunnel_scheme(url.scheme());
+    let written = url.scheme().to_owned();
+    let (tls, scheme, tls_port) = match (url.scheme(), by_scheme) {
+        (_, Some(("rtsps", _))) => (true, "rtsps", DEFAULT_RTSPS_PORT),
+        (_, Some((_, _))) => (false, "rtsp", DEFAULT_RTSP_PORT),
+        ("rtsp", None) => (false, "rtsp", DEFAULT_RTSP_PORT),
+        ("rtsps", None) => (true, "rtsps", DEFAULT_RTSPS_PORT),
+        // go2rtc's: TLS that is never verified, on 554 when no port is named.
+        ("rtspx", None) => (true, "rtspx", DEFAULT_RTSP_PORT),
+        (other, None) => return Err(invalid(format!("scheme {other:?} is not RTSP"))),
     };
     let host = url.host_str().filter(|h| !h.is_empty()).ok_or_else(|| invalid("the URL has no host"))?;
     let port = url.port().unwrap_or(DEFAULT_RTSP_PORT);
-    if !tls && is_loopback_host(host) && loopback_ports.contains(&port) {
+    let media = spec.media_filter()?;
+    let ws_address = spec.fragment("transport").is_some_and(|v| v.starts_with("ws://") || v.starts_with("wss://"));
+    // A tunnel to this very server is a tunnel, not an alias of its stream.
+    if !tls && by_scheme.is_none() && !ws_address && is_loopback_host(host) && loopback_ports.contains(&port) {
         let name = url.path().strip_prefix('/').unwrap_or(url.path()).to_owned();
-        let query = url.query().unwrap_or_default().to_owned();
+        let mut query = url.query().unwrap_or_default().to_owned();
+        // `#media=audio` of a stream of this server is the query `audio`
+        // (the query says it the way the relay does, and wins).
+        if media != MediaFilter::ALL {
+            if !query.is_empty() {
+                return Err(invalid("#media is not written beside a query (rtsp://.../name?video): the query says it"));
+            }
+            query = match (media.video, media.audio) {
+                (true, false) => "video",
+                _ => "audio",
+            }
+            .to_owned();
+        }
         return Ok(Target::Loopback { name, query });
     }
-    let stall_timeout = spec.timeout(default_stall)?;
-    let verify = verification(spec, tls)?;
-    let creds = if url.username().is_empty() && url.password().is_none() {
-        None
-    } else {
-        let username = decode(url.username(), "user name")?;
-        // retina writes the user name as is into a Digest `Authorization`
-        // header and unwraps the result: a control or non-ASCII character
-        // (`%0D%0A`, `%C3%A9`) would panic the session, or inject a header.
-        if !username.bytes().all(|b| matches!(b, 0x20..=0x7E)) || username.contains('"') {
-            return Err(invalid("the user name of the source must be printable ASCII without '\"'"));
+    let stall_timeout = spec.timeout(defaults.stall_timeout)?;
+    options::backchannel(spec)?;
+    let creds = credentials(&url)?;
+    // The tunnel, when there is one, and how the media is carried inside it.
+    let (transport, tunnel) = match by_scheme {
+        Some((_, kind)) => {
+            tunnel_transport(spec, &written)?;
+            let host = host_of(&url).map_err(invalid)?;
+            // gortsplib asks a WebSocket for `/`, whatever the stream's path.
+            let target = match kind {
+                Kind::WebSocket { .. } => "/".to_owned(),
+                Kind::Http => {
+                    let path = if url.path().is_empty() { "/" } else { url.path() };
+                    url.query().map_or_else(|| path.to_owned(), |q| format!("{path}?{q}"))
+                }
+            };
+            let tunnel =
+                TunnelTarget { kind, tls, host, port: url.port().unwrap_or(tls_port), target, creds: creds.clone() };
+            (Transport::Rtp(ClientTransport::Tcp), Some(tunnel))
         }
-        let password = decode(url.password().unwrap_or_default(), "password")?;
+        None => match options::transport(spec, defaults.transport)? {
+            Transport::WebSocket(address) => {
+                if scheme != "rtsp" {
+                    return Err(invalid(format!(
+                        "#transport=ws:// is for an rtsp:// source, not {scheme}://: the tunnel's own scheme (ws or wss) says whether it is TLS"
+                    )));
+                }
+                let tunnel = websocket_target(&address)?;
+                (Transport::Rtp(ClientTransport::Tcp), Some(tunnel))
+            }
+            other => (other, None),
+        },
+    };
+    let any_port = options::any_port(spec, &transport)?;
+    // `#verify`, `#insecure` and `#fingerprint` are about the TLS of the source:
+    // rtsps's, or the tunnel's when it is wss.
+    let tls_scheme = if tunnel.as_ref().is_some_and(|t| t.tls) { "rtsps" } else { scheme };
+    let (mut verify, pin) = verification(spec, tls_scheme)?;
+    if let Some(tunnel) = tunnel.as_ref().filter(|t| t.tls && by_scheme.is_none()) {
+        // As go2rtc's https: a certificate is checked when the server is named, not
+        // when it is an address, which no authority signs; `#insecure` says no.
+        let named = tunnel.host.parse::<IpAddr>().is_err();
+        verify = verify || (named && !spec.flag("insecure") && pin.is_none());
+    }
+    if scheme == "rtspx" {
+        // go2rtc asks for TLS under the name rtsps once connected: the request
+        // line, and a camera's own check of it, say rtsps.
+        url.set_scheme("rtsps").map_err(|()| invalid("cannot name the TLS scheme in the URL"))?;
+    }
+    // retina is handed the URL of the RTSP family the source is, with no user information.
+    if by_scheme.is_some() {
+        url.set_scheme(scheme).map_err(|()| invalid("cannot name the RTSP scheme in the URL"))?;
+    }
+    if creds.is_some() {
         url.set_username("").map_err(|()| invalid("cannot remove the user name from the URL"))?;
         url.set_password(None).map_err(|()| invalid("cannot remove the password from the URL"))?;
-        Some(Credentials { username, password })
-    };
-    Ok(Target::Camera(CameraTarget { url, creds, stall_timeout, tls, verify }))
+    }
+    Ok(Target::Camera(Box::new(CameraTarget {
+        url,
+        creds,
+        stall_timeout,
+        tls,
+        verify,
+        tls_port,
+        scheme,
+        transport,
+        pin,
+        media,
+        tunnel,
+        udp: defaults.udp,
+        bind: defaults.bind,
+        any_port,
+    })))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PORTS: &[u16] = &[8554, 18_123];
-    const DEFAULT: Duration = Duration::from_secs(15);
-
-    fn target(raw: &str) -> Result<Target, SpecError> {
-        parse(&SourceSpec::parse(raw).unwrap(), PORTS, DEFAULT)
-    }
-
-    fn camera(raw: &str) -> CameraTarget {
-        match target(raw).unwrap() {
-            Target::Camera(c) => c,
-            Target::Loopback { .. } => panic!("{raw} taken for a loopback"),
-        }
-    }
-
-    fn loopback(raw: &str) -> (String, String) {
-        match target(raw).unwrap() {
-            Target::Loopback { name, query } => (name, query),
-            Target::Camera(c) => panic!("{raw} taken for a camera: {c:?}"),
-        }
-    }
-
-    #[test]
-    fn our_own_ports_on_loopback_hosts_are_the_relay() {
-        for host in ["127.0.0.1", "localhost", "LOCALHOST", "[::1]", "127.0.0.2"] {
-            let (name, query) = loopback(&format!("rtsp://{host}:8554/camera_1_src?video#timeout=20"));
-            assert_eq!(name, "camera_1_src", "{host}");
-            assert_eq!(query, "video", "{host}");
-        }
-        assert_eq!(loopback("rtsp://127.0.0.1:18123/cam?video=h264&audio=opus").1, "video=h264&audio=opus");
-        assert_eq!(loopback("rtsp://127.0.0.1:8554/cam").1, "");
-    }
-
-    #[test]
-    fn other_ports_hosts_and_tls_are_cameras() {
-        for raw in [
-            "rtsp://127.0.0.1:9554/cam",
-            "rtsp://127.0.0.1/cam",
-            "rtsp://192.168.1.10:8554/cam",
-            "rtsp://camera.local:8554/cam",
-            "rtsps://127.0.0.1:8554/cam",
-        ] {
-            let c = camera(raw);
-            assert_eq!(c.tls, raw.starts_with("rtsps"), "{raw}");
-        }
-        assert_eq!(camera("rtsp://cam/live").url.port(), None);
-    }
-
-    #[test]
-    fn credentials_are_decoded_and_removed_from_the_url() {
-        let c = camera("rtsp://admin:p%40ss%3Aw0rd@192.168.1.100:554/live/ch00_0?x=1#timeout=15");
-        let creds = c.creds.unwrap();
-        assert_eq!(creds.username, "admin");
-        assert_eq!(creds.password, "p@ss:w0rd");
-        assert_eq!(c.url.as_str(), "rtsp://192.168.1.100:554/live/ch00_0?x=1");
-        assert_eq!(c.url.username(), "");
-        assert_eq!(c.url.password(), None);
-
-        let c = camera("rtsp://admin:p@ss@cam/live");
-        assert_eq!(c.creds.unwrap().password, "p@ss");
-        assert_eq!(c.url.as_str(), "rtsp://cam/live");
-
-        let c = camera("rtsp://user@cam/live");
-        let creds = c.creds.unwrap();
-        assert_eq!((creds.username.as_str(), creds.password.as_str()), ("user", ""));
-
-        assert!(camera("rtsp://cam/live").creds.is_none());
-    }
-
-    #[test]
-    fn debug_never_shows_credentials() {
-        let c = camera("rtsp://admin:hunter2@cam/live");
-        let shown = format!("{c:?}");
-        assert!(!shown.contains("hunter2") && !shown.contains("admin"), "{shown}");
-    }
-
-    #[test]
-    fn timeout_fragment_sets_the_stall_timeout() {
-        assert_eq!(camera("rtsp://cam/live#timeout=20").stall_timeout, Duration::from_secs(20));
-        assert_eq!(camera("rtsp://cam/live#raw#timeout=3").stall_timeout, Duration::from_secs(3));
-        assert_eq!(camera("rtsp://cam/live").stall_timeout, DEFAULT);
-        assert_eq!(camera("rtsp://cam/live#timeout=3600").stall_timeout, Duration::from_secs(3600));
-        for bad in
-            ["rtsp://cam/x#timeout=", "rtsp://cam/x#timeout=abc", "rtsp://cam/x#timeout=0", "rtsp://cam/x#timeout=3601"]
-        {
-            assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad}");
-        }
-    }
-
-    #[test]
-    fn bad_urls_are_refused() {
-        for bad in ["rtsp:", "rtsp:cam", "rtsp:///live", "rtsp://", "rtsp://[zz]/x", "rtsp://cam:99999/x"] {
-            assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad} accepted");
-        }
-    }
-
-    #[test]
-    fn bad_percent_encoding_in_credentials_is_refused() {
-        assert!(matches!(target("rtsp://admin:%FF%FE@cam/x"), Err(SpecError::Invalid(_))));
-    }
-
-    #[test]
-    fn user_names_that_cannot_be_a_header_are_refused() {
-        // SourceSpec refuses raw control characters; percent-decoding must not
-        // bring them back into the Digest header retina builds.
-        for bad in [
-            "rtsp://a%0D%0Ab:pw@cam/x",
-            "rtsp://ad%00min:pw@cam/x",
-            "rtsp://jos%C3%A9:pw@cam/x",
-            "rtsp://a%22b:pw@cam/x",
-        ] {
-            assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad}");
-        }
-        // The password is never written into a header as is: anything goes.
-        assert_eq!(camera("rtsp://admin:p%0A%C3%A9%22@cam/x").creds.unwrap().password, "p\n\u{e9}\"");
-        assert_eq!(camera("rtsp://my%20user:pw@cam/x").creds.unwrap().username, "my user");
-    }
-
-    #[test]
-    fn refusal_messages_never_quote_the_password() {
-        for bad in ["rtsp://admin:hunter2@[zz]/x", "rtsp://admin:hunter2@cam:99999/x", "rtsp://a:hunter2@c/x#timeout=x"]
-        {
-            let Err(SpecError::Invalid(why)) = target(bad) else { panic!("{bad} accepted") };
-            assert!(!why.contains("hunter2"), "{why}");
-        }
-    }
-
-    #[test]
-    fn only_verify_turns_the_check_of_the_certificate_on() {
-        for (raw, verify) in [
-            ("rtsps://cam/x", false),
-            ("rtsps://cam/x#insecure", false),
-            ("rtsps://cam/x#verify", true),
-            ("rtsps://cam/x#verify=1#timeout=5", true),
-            ("rtsps://cam/x#verify=0", false),
-            ("rtsps://cam/x#verify=false", false),
-        ] {
-            let camera = camera(raw);
-            assert_eq!((camera.tls, camera.verify), (true, verify), "{raw}");
-        }
-        assert!(!camera("rtsp://cam/x").verify);
-        for bad in ["rtsps://cam/x#verify#insecure", "rtsp://cam/x#verify"] {
-            assert!(matches!(target(bad), Err(SpecError::Invalid(_))), "{bad}");
-        }
-    }
-
-    #[test]
-    fn loopback_hosts() {
-        assert!(is_loopback_host("127.0.0.1"));
-        assert!(is_loopback_host("[::1]"));
-        assert!(is_loopback_host("localhost"));
-        assert!(!is_loopback_host("192.168.1.1"));
-        assert!(!is_loopback_host("localhost.evil.com"));
-        assert!(!is_loopback_host("[::2]"));
-    }
-}
+#[path = "target_tests.rs"]
+mod tests;

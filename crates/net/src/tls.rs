@@ -12,12 +12,36 @@ use std::time::Duration;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::pin::{self, Pinned};
+
 pub use tokio_rustls::client::TlsStream;
+
+/// The most certificates a root file may hold.
+pub const MAX_PEM_ROOTS: usize = 64;
+
+/// The certificates of a PEM text, as DER: what a configuration's `ca_file`
+/// holds, ready for [`Tls::new`]. `Err` is a sentence that never quotes the
+/// text (a file is refused whole when one block is not a certificate).
+pub fn pem_roots(pem: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut roots = Vec::new();
+    for item in CertificateDer::pem_slice_iter(pem) {
+        let der = item.map_err(|_| "the file is not a PEM certificate".to_owned())?;
+        roots.push(der.as_ref().to_vec());
+        if roots.len() > MAX_PEM_ROOTS {
+            return Err(format!("the file holds more than {MAX_PEM_ROOTS} certificates"));
+        }
+    }
+    if roots.is_empty() {
+        return Err("the file holds no PEM certificate".to_owned());
+    }
+    Ok(roots)
+}
 
 /// The trust of a factory's TLS sources.
 pub struct Tls {
@@ -40,6 +64,41 @@ impl Tls {
             extra_roots: extra_roots.into_iter().map(CertificateDer::from).collect(),
             verified: OnceLock::new(),
             unverified: OnceLock::new(),
+        }
+    }
+
+    /// Runs the client handshake as [`Tls::handshake`] does, taking the one
+    /// certificate whose SHA-256 digest is `pin` (`#fingerprint=`): no store of
+    /// roots is read, no name is checked, and whoever signed the certificate
+    /// does not matter (D67). `Err` says which digest the server presented
+    /// when it is not the pinned one: a public value, safe to show.
+    pub async fn handshake_pinned(
+        &self,
+        host: &str,
+        pin: [u8; 32],
+        tcp: TcpStream,
+        timeout: Duration,
+    ) -> Result<TlsStream<TcpStream>, String> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let verifier = Arc::new(Pinned::new(pin, provider.clone()));
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("TLS protocol versions: {e}"))?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier.clone())
+            .with_no_client_auth();
+        let connector = TlsConnector::from(Arc::new(config));
+        let name = server_name(host)?;
+        match tokio::time::timeout(timeout, connector.connect(name, tcp)).await {
+            Err(_) => Err(format!("the TLS handshake took over {}s", timeout.as_secs().max(1))),
+            Ok(Err(e)) => match verifier.seen() {
+                Some(seen) if seen != *verifier.pin() => Err(format!(
+                    "TLS: the server's certificate is {}, not the one #fingerprint names",
+                    pin::written(&seen)
+                )),
+                _ => Err(format!("TLS: {e}")),
+            },
+            Ok(Ok(secured)) => Ok(secured),
         }
     }
 

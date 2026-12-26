@@ -19,38 +19,80 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxrtc_core::{Hub, Refusals};
+use oxrtc_core::{CancellationToken, Hub, Refusals};
 
+mod aac;
 mod auth;
+pub mod authz;
 mod backend;
+mod base_path;
+mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
+mod config_v1;
 mod control;
+mod control_v1;
 mod cors;
+mod counted;
 mod cross_site;
+mod debug_heap;
+mod debug_query;
+mod debug_routes;
 mod dot;
+mod edge;
+mod ffmpeg_routes;
+mod ffname;
 mod fmp4;
+mod forwarded;
 mod hls;
+mod hooks;
+mod hooks_model;
 mod ice;
 mod info;
 mod linger;
 mod listener;
+pub mod live;
 mod log_ring;
 mod login;
 pub mod mjpeg;
 mod mp4;
+mod mp4_picture;
 pub mod origins;
+mod outputs;
+mod paths_build;
+mod paths_conf_json;
+mod paths_config_routes;
+mod paths_guard;
+pub mod paths_json;
+mod paths_query;
+mod paths_routes;
+mod paths_store;
+mod paths_tracks;
+mod playback;
+mod playback_server;
 mod preload;
+mod profiling;
+mod publish;
+mod rawout;
+mod recordings;
+pub mod reload_routes;
 mod resource;
 mod routes;
+pub mod rtsptoweb;
 mod session;
 mod slots;
 mod snapshot;
 mod streams;
+mod tls_io;
+mod tls_sniff;
+mod token_store;
+mod ts;
 mod unread;
+mod v3;
 mod web;
 pub mod ws;
+mod y4m;
 
 /// Harnesses for the fuzz targets (`fuzz/`) and their stable property tests.
 #[cfg(any(test, feature = "fuzzing"))]
@@ -58,23 +100,49 @@ pub mod ws;
 pub mod fuzzing;
 
 pub use auth::Auth;
-pub use backend::{AnswerError, Answered, IceSummary, ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer};
+pub use backend::{
+    AnswerError, Answered, FfmpegAllow, FfmpegFilters, FfmpegProbes, FfmpegProcesses, FfmpegSummary, HooksBackend,
+    IceSummary, Listing, ProbeError, PublishError, PublishVia, PublisherAnswerer, RawChunks, RawVideo, RawVideoError,
+    ResourceError, SnapshotError, Snapshotter, WebRtcAnswerer,
+};
+pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
+pub use debug_heap::ProcessProbe;
+pub use debug_routes::profiler_router;
+pub use edge::{ALPN, Binding, Edge, serve_on};
+#[cfg(unix)]
+pub use edge::{UnixGuard, bind_unix};
 pub use hls::HlsLimits;
+pub use hooks::{MAX_DELIVERIES, TEST_IN_FLIGHT};
+pub use hooks_model::{
+    CatalogEntry, DeliveryView, EndpointState, EndpointStatus, FlushOutcome, HooksError, HooksStatus, HooksTotals,
+    TestOutcome, TestRequest,
+};
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
 pub use listener::{
-    HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE, ServeLimits, serve,
-    serve_with_limits,
+    HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE,
+    ServeLimits, serve, serve_with_limits,
 };
+pub use live::{Live, Settings, SettingsHandle, Swapped};
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
+pub use outputs::{Output, serves};
+pub use paths_store::{MemoryPaths, PathsBackend, PathsFailure};
+pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
+pub use playback_server::playback_router;
 pub use preload::PRELOAD_WAIT;
+pub use recordings::PlaybackLimits;
+pub use reload_routes::{
+    DEFAULT_MIN_RELOAD_INTERVAL, REPORTS_KEPT, ReloadAsk, ReloadFailure, ReloadHandle, ReloadReport, ReloadSourceStamp,
+};
 pub use resource::TRICKLE_CONTENT_TYPE;
 pub use routes::{MAX_BODY_BYTES, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, SLOW_TIMEOUT, router};
+pub use rtsptoweb::RtspToWebSettings;
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
+pub use token_store::FileTokenStore;
 pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
 
@@ -85,17 +153,32 @@ use preload::Preloads;
 pub struct ApiState {
     hub: Arc<Hub>,
     version: Arc<str>,
-    auth: Arc<Auth>,
+    /// What a reload may change (F22RL3): read through [`ApiState::settings`],
+    /// one snapshot per request.
+    live: Live<Settings>,
     answerer: Option<Arc<dyn WebRtcAnswerer>>,
+    /// The ingest behind `/api/ws?dst=` (and WHIP): none answers `501`-like errors.
+    publisher: Option<Arc<dyn PublisherAnswerer>>,
     snapshotter: Option<Arc<dyn Snapshotter>>,
+    /// The hooks engine the `/api/hooks` routes read and drive (F23).
+    hooks: Option<Arc<dyn HooksBackend>>,
+    /// The pace of `POST /api/hooks/test`.
+    hooks_test: Arc<hooks::TestPace>,
+    /// What `GET /api/ffmpeg*` asks of the binary (F16 FFAPI1, FFAPI2).
+    ffmpeg: Option<Arc<dyn FfmpegProbes>>,
+    /// The bounds of those routes: one probe of each kind at a time.
+    ffmpeg_pace: Arc<ffmpeg_routes::Pace>,
+    playback: Option<Arc<dyn AudioPlayback>>,
+    /// Raw video for `GET /api/stream.y4m`.
+    raw: Option<Arc<dyn RawVideo>>,
+    /// The raw responses open, against their own small bounds.
+    y4m: Arc<slots::Slots>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
     /// interval: a viewer retrying in a loop must not write one warning per
     /// attempt.
     busy: Refusals,
-    /// Which pages may open `/api/ws` (`api.origin`).
-    ws_origin: OriginPolicy,
     /// Handshakes refused for their page's origin, warned about at most once
     /// per interval (a page retrying in a loop is one warning).
     ws_refused_origins: Refusals,
@@ -107,6 +190,8 @@ pub struct ApiState {
     mp4_limits: Mp4Limits,
     /// Their responses open, against those bounds (`stream.mjpeg`'s too).
     mp4: Arc<slots::Slots>,
+    /// The recordings' catalog and the bounds of their routes.
+    recordings: Arc<recordings::Recordings>,
     /// The pictures `frame.jpeg` keeps for its `cache`.
     stills: Arc<snapshot::Stills>,
     /// Query values set aside as go2rtc sets them aside, warned about at
@@ -116,22 +201,42 @@ pub struct ApiState {
     hls: Arc<hls::Hls>,
     /// What `GET /api` says of the application.
     facts: Arc<control::AppFacts>,
-    /// The routes that change the server which answer (`api.allow_*`, D48).
-    permissions: config::Permissions,
     /// The log lines `GET /api/log` answers, when the binary keeps them.
     logs: Option<Arc<LogRing>>,
     /// Where `POST /api/restart` and `/api/exit` send their command.
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
     /// Held while `/api/config` reads or writes the file.
     config_lock: Arc<std::sync::Mutex<()>>,
-    /// Whether the web interface's pages are served (`api.web_ui`, D50).
-    web_ui: bool,
-    /// Which sites may frame them (`api.frame_ancestors`, D59).
-    framing: Framing,
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`, F21C3).
+    v3: bool,
+    /// The table of path entries the path API reads and changes (PA2).
+    paths: Option<Arc<dyn PathsBackend>>,
+    /// The changes it has taken, per address and minute.
+    path_changes: Arc<paths_config_routes::Changes>,
+    /// The deadlines of the routes (`api.request_timeout_seconds`, `api.slow_request_timeout_seconds`).
+    timeouts: config::ApiTimeouts,
     /// The web interface's login sessions (D58).
     sessions: Arc<session::Sessions>,
     /// The limit on failed logins (D58).
     logins: Arc<session::Logins>,
+    /// The rate of `restart` and `kick` per address (F21C1).
+    kicks: Arc<control_v1::rate::Kicks>,
+    /// The history, the tags and the lock of `/api/v1/config` (F21G3).
+    config_v1: Arc<config_v1::Shared>,
+    /// The prefix every route is served under (`api.base_path`, D62); empty
+    /// for none.
+    base_path: Arc<str>,
+    /// The peers whose `X-Forwarded-For` is believed (`api.trusted_proxies`, D62).
+    trusted_proxies: Arc<oxrtc_net::TrustedProxies>,
+    /// The RTSPtoWeb routes and the streams they made (`api.rtsp_to_web`, HASSHM1).
+    rtsp_to_web: Arc<rtsptoweb::Shim>,
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1);
+    /// `None` for a server the binary did not wire one for (every test
+    /// harness that does not need it).
+    reloader: Option<ReloadHandle>,
+    /// What `GET /api/config?effective` shows (F22LD3); `None` answers `501`.
+    effective: Option<config::EffectiveView>,
+    profiling: Option<Arc<debug_routes::Profiler>>,
 }
 
 impl std::fmt::Debug for ApiState {
@@ -139,12 +244,12 @@ impl std::fmt::Debug for ApiState {
         f.debug_struct("ApiState")
             .field("hub", &self.hub)
             .field("version", &self.version)
-            .field("auth", &self.auth)
+            .field("settings", &self.live.snapshot())
             .field("webrtc", &self.answerer.is_some())
             .field("snapshots", &self.snapshotter.is_some())
+            .field("hooks", &self.hooks.is_some())
+            .field("playback", &self.playback.is_some())
             .field("preloads", &self.preloads.len())
-            .field("ws_origin", &self.ws_origin)
-            .field("framing", &self.framing)
             .field("ws_limits", &self.ws_limits)
             .field("mp4_limits", &self.mp4_limits)
             .field("web_sessions", &self.sessions.len(std::time::Instant::now()))
@@ -153,6 +258,21 @@ impl std::fmt::Debug for ApiState {
 }
 
 impl ApiState {
+    /// The settings in force now: ONE snapshot per request (F22RL3), so that
+    /// a request reads its credential, its permissions and its origin policy
+    /// from the same configuration even when a reload swaps them meanwhile.
+    pub(crate) fn settings(&self) -> Arc<Settings> {
+        self.live.snapshot()
+    }
+
+    /// What the binary's reload component applies a new `api:` section
+    /// through (F22RL3): one swap, a changed credential ending the web login
+    /// sessions.
+    #[must_use]
+    pub fn settings_handle(&self) -> SettingsHandle {
+        SettingsHandle::new(self.live.clone(), self.sessions.clone())
+    }
+
     /// The API of `hub`, answering `version` on `GET /api`.
     pub fn new(hub: Arc<Hub>, version: &str, auth: Auth) -> Self {
         let max_preloads = hub.limits().max_streams;
@@ -160,31 +280,85 @@ impl ApiState {
         Self {
             hub,
             version: version.into(),
-            auth: Arc::new(auth),
+            live: Live::new(Settings::with_auth(auth)),
             answerer: None,
+            publisher: None,
             snapshotter: None,
+            hooks: None,
+            hooks_test: Arc::new(hooks::TestPace::new()),
+            ffmpeg: None,
+            ffmpeg_pace: Arc::new(ffmpeg_routes::Pace::new()),
+            playback: None,
+            raw: None,
+            y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
-            ws_origin: OriginPolicy::default(),
             ws_refused_origins: Refusals::new(),
             ws_limits: WsLimits::default(),
             sockets: Arc::new(ws::sockets(&WsLimits::default())),
             mp4_limits: Mp4Limits::default(),
             mp4: Arc::new(mp4::responses(&Mp4Limits::default())),
+            recordings: Arc::default(),
             stills: Arc::default(),
             unread: unread::Unread::new(),
             hls: Arc::new(hls::Hls::new(HlsLimits::default())),
             facts: Arc::default(),
-            permissions: config::Permissions::default(),
             logs: None,
             commands: None,
             config_lock: Arc::default(),
-            web_ui: true,
-            framing: Framing::default(),
+            v3: true,
+            paths: None,
+            path_changes: Arc::new(paths_config_routes::Changes::new()),
+            timeouts: config::ApiTimeouts::default(),
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
+            kicks: Arc::new(control_v1::rate::Kicks::new()),
+            config_v1: Arc::default(),
+            base_path: Arc::from(""),
+            trusted_proxies: Arc::default(),
+            rtsp_to_web: Arc::default(),
+            reloader: None,
+            effective: None,
+            profiling: None,
         }
+    }
+
+    /// The token store of this server's configuration file (D89): what a
+    /// vendor driver keeps its rotated credentials in. It writes only when
+    /// the server runs from a file and `api.allow_config_write` allows it
+    /// (set the facts and the permissions first), and under the same lock as
+    /// the API's own writes to that file.
+    pub fn token_store(&self) -> FileTokenStore {
+        FileTokenStore::sharing(
+            self.facts.config_path.clone(),
+            self.settings().permissions.config_write,
+            self.config_lock.clone(),
+        )
+    }
+
+    /// Serves every route under `base_path` (`api.base_path`: `/rtc`, as
+    /// [`config::normalize_base_path`] reads it; an invalid prefix is none),
+    /// and none outside it.
+    pub fn with_base_path(mut self, base_path: &str) -> Self {
+        self.base_path = config::normalize_base_path(base_path).unwrap_or_default().into();
+        self
+    }
+
+    /// The peers whose `X-Forwarded-For` names the client behind them
+    /// (`api.trusted_proxies`): the request is then counted, limited and
+    /// listed under that client's address, not the proxy's.
+    pub fn with_trusted_proxies(mut self, proxies: oxrtc_net::TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(proxies);
+        self
+    }
+
+    /// The RTSPtoWeb routes (`api.rtsp_to_web`, `rtsp_to_web_max`,
+    /// `rtsp_to_web_idle_s`; on by default, as go2rtc's): whether they answer,
+    /// how many streams they may make and how long one is kept with no viewer.
+    pub fn with_rtsp_to_web(mut self, settings: RtspToWebSettings) -> Self {
+        self.rtsp_to_web = Arc::new(rtsptoweb::Shim::new(settings));
+        self
     }
 
     /// Other bounds for the web interface's logins than
@@ -195,17 +369,32 @@ impl ApiState {
         self
     }
 
+    /// The deadlines of the routes (`api.request_timeout_seconds` and
+    /// `api.slow_request_timeout_seconds`; the listener's are
+    /// [`config::ApiTimeouts::serve_limits`]).
+    pub fn with_timeouts(mut self, timeouts: config::ApiTimeouts) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+
     /// Whether the web interface's pages are served (`api.web_ui`; on by
     /// default, as go2rtc's).
-    pub fn with_web_ui(mut self, on: bool) -> Self {
-        self.web_ui = on;
+    pub fn with_web_ui(self, on: bool) -> Self {
+        self.live.update(|s| s.web_ui = on);
+        self
+    }
+
+    /// Whether MediaMTX's control API is served under `/v3` (`api.v3`; on by
+    /// default).
+    pub fn with_v3(mut self, on: bool) -> Self {
+        self.v3 = on;
         self
     }
 
     /// Which sites may frame the web interface's pages
     /// (`api.frame_ancestors`; this server's own by default).
-    pub fn with_frame_ancestors(mut self, framing: Framing) -> Self {
-        self.framing = framing;
+    pub fn with_frame_ancestors(self, framing: Framing) -> Self {
+        self.live.update(|s| s.framing = framing);
         self
     }
 
@@ -224,8 +413,8 @@ impl ApiState {
 
     /// Which routes that change the server answer (`api.allow_*`, D48;
     /// [`config::Permissions::default`] otherwise).
-    pub fn with_permissions(mut self, permissions: config::Permissions) -> Self {
-        self.permissions = permissions;
+    pub fn with_permissions(self, permissions: config::Permissions) -> Self {
+        self.live.update(|s| s.permissions = permissions);
         self
     }
 
@@ -237,8 +426,8 @@ impl ApiState {
 
     /// What `GET /api`'s `version` says (`api.reported_version`; go2rtc's
     /// API version by default).
-    pub fn with_reported_version(mut self, reported: config::ReportedVersion) -> Self {
-        Arc::make_mut(&mut self.facts).reported = reported;
+    pub fn with_reported_version(self, reported: config::ReportedVersion) -> Self {
+        self.live.update(|s| s.reported = reported);
         self
     }
 
@@ -250,8 +439,8 @@ impl ApiState {
 
     /// Which pages may open `/api/ws` ([`OriginPolicy::from_config`] of
     /// `api.origin`).
-    pub fn with_ws_origin(mut self, origin: OriginPolicy) -> Self {
-        self.ws_origin = origin;
+    pub fn with_ws_origin(self, origin: OriginPolicy) -> Self {
+        self.live.update(|s| s.ws_origin = origin);
         self
     }
 
@@ -270,9 +459,37 @@ impl ApiState {
         self
     }
 
+    /// Where the recording routes read the recordings from (none kept by
+    /// default).
+    pub fn with_recordings(mut self, catalog: Arc<dyn oxrtc_playback::Catalog>) -> Self {
+        self.recordings = Arc::new(recordings::Recordings::new(catalog, self.recordings.limits));
+        self
+    }
+
+    /// Other bounds for the recording routes than [`PlaybackLimits::default`].
+    pub fn with_playback_limits(mut self, limits: PlaybackLimits) -> Self {
+        self.recordings = Arc::new(recordings::Recordings::new(self.recordings.catalog.clone(), limits));
+        self
+    }
+
     /// Other bounds for HLS than [`HlsLimits::default`].
     pub fn with_hls_limits(mut self, limits: HlsLimits) -> Self {
         self.hls = Arc::new(hls::Hls::new(limits));
+        self
+    }
+
+    /// Where `POST`/`GET /api/reload` ask (`api.allow_reload`, F22RL1); the
+    /// binary builds one around its reload task's channel
+    /// ([`ReloadHandle::new`]). Without it both routes answer `501`.
+    pub fn with_reloader(mut self, reloader: ReloadHandle) -> Self {
+        self.reloader = Some(reloader);
+        self
+    }
+
+    /// The configuration `GET /api/config?effective` shows (F22LD3): the
+    /// binary keeps the cell current across reloads.
+    pub fn with_effective(mut self, view: config::EffectiveView) -> Self {
+        self.effective = Some(view);
         self
     }
 
@@ -282,10 +499,54 @@ impl ApiState {
         self
     }
 
+    /// Enables publishers over `/api/ws?dst=` (WHIPR2).
+    pub fn with_publisher(mut self, publisher: Arc<dyn PublisherAnswerer>) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+
+    /// Enables `GET /api/stream.y4m`.
+    pub fn with_raw_video(mut self, raw: Arc<dyn RawVideo>) -> Self {
+        self.raw = Some(raw);
+        self
+    }
+
     /// Enables `GET /api/frame.jpeg`.
     pub fn with_snapshots(mut self, snapshotter: Arc<dyn Snapshotter>) -> Self {
         self.snapshotter = Some(snapshotter);
         self
+    }
+
+    /// Enables the `/api/hooks` routes over the hooks engine.
+    pub fn with_hooks(mut self, hooks: Arc<dyn HooksBackend>) -> Self {
+        self.hooks = Some(hooks);
+        self
+    }
+
+    /// Gives the path routes (`/api/paths/config`, `/api/paths/defaults`) the
+    /// table they read and change; without one they answer `501`.
+    pub fn with_paths(mut self, paths: Arc<dyn PathsBackend>) -> Self {
+        self.paths = Some(paths);
+        self
+    }
+
+    /// Enables `GET /api/ffmpeg`, `/api/ffmpeg/devices`, `/api/ffmpeg/hardware`
+    /// and `/api/ffmpeg/files` over the binary's FFmpeg probes.
+    pub fn with_ffmpeg(mut self, probes: Arc<dyn FfmpegProbes>) -> Self {
+        self.ffmpeg = Some(probes);
+        self
+    }
+
+    /// The player of sounds the playback routes use (F12C).
+    pub fn with_playback(mut self, playback: Arc<dyn AudioPlayback>) -> Self {
+        self.playback = Some(playback);
+        self
+    }
+
+    /// The player of sounds, when the binary gave one.
+    #[must_use]
+    pub fn playback(&self) -> Option<&Arc<dyn AudioPlayback>> {
+        self.playback.as_ref()
     }
 
     /// How long `PUT /api/preload` waits for tracks ([`PRELOAD_WAIT`] by
@@ -293,6 +554,13 @@ impl ApiState {
     pub fn with_preload_wait(mut self, wait: Duration) -> Self {
         self.preload_wait = wait.min(PRELOAD_WAIT);
         self
+    }
+
+    /// Holds the preloads of the configuration (`preload:`, go2rtc's), each
+    /// in a task of its own, asked again until it holds (see `Preloads::keep`);
+    /// they end with `stop`, or when a request releases or replaces them.
+    pub fn hold_preloads(&self, items: Vec<(String, String)>, stop: &CancellationToken) {
+        self.preloads.keep(&self.hub, items, self.preload_wait, stop);
     }
 
     /// Releases every preload (at shutdown).

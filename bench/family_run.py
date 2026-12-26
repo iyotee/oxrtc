@@ -124,7 +124,7 @@ class FamilyRun(Run):
                 record["summary"] = summarize(record["samples"])
             if server is not None:
                 record["server_alive_at_end"] = server.child.alive() if server.child else False
-                if not record["server_alive_at_end"]:
+                if not record["server_alive_at_end"] and not getattr(self.driver, "SERVER_MAY_DIE", False):
                     raise RuntimeError("server under test exited during the run")
             record["status"] = "ok"
             problem = record["family"].get("problem")

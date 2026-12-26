@@ -14,7 +14,7 @@
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top">
-<a class="brand" href="index.html"><img src="ui/icon.svg" alt="" width="24" height="24">oxrtc</a>
+<a class="brand" href="index.html"><picture><source srcset="ui/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="ui/logo-light.svg" alt="oxrtc" width="141" height="18"></picture></a>
 <nav aria-label="Pages">
 <ul>
 <li><a href="index.html">Streams</a></li>
@@ -39,6 +39,7 @@
 <button type="button" id="play-selected" class="primary">Play selected</button>
 <label class="inline"><input type="checkbox" id="live" checked>Refresh live</label>
 <span class="grow"></span>
+<a class="button" href="publish.html" title="Send this browser's camera, microphone or screen into a stream">Camera from this browser</a>
 <a class="button" href="add.html" data-needs="stream_changes" hidden>Add a stream</a>
 </div>
 <p id="summary" class="muted" aria-live="polite"></p>

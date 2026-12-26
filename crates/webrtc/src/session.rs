@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oxrtc_core::{Event, Frame, MediaKind, Subscription, TrackInfo};
+use oxrtc_core::{Event, Frame, MediaKind, SubEnd, Subscription, TrackInfo};
 use str0m::net::Transmit;
 use str0m::{Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Rtc, RtcError};
 use tracing::{debug, info, warn};
 
 use self::sound::dated;
 use crate::Playout;
+use crate::mic::MicRx;
 use crate::pace::{Held, SoundClock};
 use crate::payload::{Output, TrackOut, choose};
 use crate::registry::Session;
@@ -74,6 +75,10 @@ struct Sender {
     /// The latest a held sound frame left after its time (the timer's own
     /// lateness).
     pace_overrun: Duration,
+    /// The browser's microphone, when its line was accepted.
+    mic: Option<MicRx>,
+    /// What the picture is held for a source whose keyframes come late (W8).
+    stall: crate::lateness::Hold,
 }
 
 impl Sender {
@@ -97,6 +102,8 @@ impl Sender {
             sound_hold_sum: Duration::ZERO,
             sound_placed: 0,
             pace_overrun: Duration::ZERO,
+            mic: None,
+            stall: crate::lateness::Hold::default(),
         };
         sender.set_tracks(tracks);
         sender
@@ -165,10 +172,21 @@ impl Sender {
             self.dropped = self.dropped.saturating_add(1);
             return false;
         };
-        // Lip sync off: a playout delay of 0 to 0 asks the browser to show
-        // the picture as soon as it is decoded, whatever the sound's buffer.
-        let writer = if !self.playout.lip_sync && out.info.kind == MediaKind::Video {
-            writer.playout_delay(str0m::media::MediaTime::ZERO, str0m::media::MediaTime::ZERO)
+        // What the picture is asked to be held for: nothing, unless its
+        // source's keyframes come late (W8, [crate::lateness]). Lip sync
+        // off: a playout delay of 0 to 0 asks the browser to show the
+        // picture as soon as it is decoded, whatever the sound's buffer; the
+        // hold then is the whole delay. Lip sync on: the hold is a floor,
+        // and the browser adds what the sound needs as it always did.
+        let video = out.info.kind == MediaKind::Video;
+        let hold = if video { self.stall.next(self.playout.stall_hold_max) } else { None };
+        let writer = if !video {
+            writer
+        } else if !self.playout.lip_sync {
+            let held = millis(hold.unwrap_or_default());
+            writer.playout_delay(held, held)
+        } else if let Some(hold) = hold {
+            writer.playout_delay(millis(hold), millis(crate::lateness::CEILING))
         } else {
             writer
         };
@@ -217,11 +235,23 @@ impl Sender {
                     }
                     RtcEvent::Closed => return Err("closed by the peer".into()),
                     RtcEvent::KeyframeRequest(request) => self.keyframe_request(&request, Instant::now()),
+                    RtcEvent::MediaData(data) => {
+                        if let Some(mic) = self.mic.as_mut()
+                            && data.mid == mic.mid()
+                        {
+                            mic.media(data, Instant::now());
+                        }
+                    }
                     _ => {}
                 },
             }
         }
     }
+}
+
+/// A duration as str0m's media time, in milliseconds.
+fn millis(d: Duration) -> str0m::media::MediaTime {
+    str0m::media::MediaTime::from_millis(u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Removes the session from the registry however its task ends.
@@ -236,12 +266,14 @@ impl Drop for Unregister {
 pub(crate) async fn run(
     shared: Arc<Shared>,
     session: Arc<Session>,
-    mut subscription: Subscription,
+    mut subscription: Option<Subscription>,
     outputs: Vec<Output>,
     tracks: Arc<[TrackInfo]>,
+    mic: Option<MicRx>,
 ) {
     let _unregister = Unregister(shared.clone(), session.id);
     let mut sender = Sender::new(outputs, &tracks, shared.config.playout);
+    sender.mic = mic;
     let mut transmits = Vec::new();
     let idle = shared.config.session_idle_timeout;
     // str0m's next timeout, and whether the loop woke only for sound due
@@ -250,6 +282,9 @@ pub(crate) async fn run(
     // server CPU 1.2 and 2.1 % of a core against 1.7 and 2.4 driven, 0.7 and
     // 1.1 unpaced, on a machine 70 to 100 % busy).
     let (mut rtc_next, mut for_sound): (Option<Instant>, bool) = (None, false);
+    // Fires when the stream is full and gives this session's place away: only
+    // while no packet of its viewer has come (X01).
+    let evicted = subscription.as_ref().map(Subscription::eviction).unwrap_or_default();
     let reason: String = loop {
         let (step, last_rx) = {
             let mut peer = session.peer();
@@ -265,8 +300,9 @@ pub(crate) async fn run(
             if let Ok(next) = step
                 && sender.replays.take(Instant::now())
             {
-                step = sender.replay(rtc, subscription.cached_video(), &mut transmits).map(|(last, resumed)| {
-                    if resumed {
+                let cached = subscription.as_ref().map(Subscription::cached_video).unwrap_or_default();
+                step = sender.replay(rtc, cached, &mut transmits).map(|(last, resumed)| {
+                    if resumed && let Some(subscription) = subscription.as_mut() {
                         subscription.video_resumed();
                     }
                     last.map_or(next, |at| at.min(next))
@@ -296,11 +332,15 @@ pub(crate) async fn run(
         tokio::select! {
             biased;
             () = session.cancel.cancelled() => break "cancelled".into(),
+            () = evicted.cancelled() => break "its place on the stream was given to a newcomer".into(),
             () = session.wake.notified() => {}
             () = tokio::time::sleep_until(wake_at) => for_sound = sound_first,
-            event = subscription.recv(), if sender.connected.is_some() => match event {
+            event = next_event(&mut subscription), if sender.connected.is_some() => match event {
                 Err(end) => break end.to_string(),
                 Ok(Event::Frame { track, frame }) => {
+                    if let Some(subscription) = &subscription {
+                        sender.stall.read(subscription.keyframe_lateness());
+                    }
                     let mut peer = session.peer();
                     sender.frame(&mut peer.rtc, track, &frame);
                 }
@@ -358,13 +398,26 @@ pub(crate) async fn run(
         keyframe_waits = sender.replays.declined,
         replayed_frames = sender.replays.frames,
         repeated = sender.repeated,
+        late_keyframe_ms = sender.stall.latest_keyframe().as_millis(),
+        playout_hold_ms = sender.stall.highest().as_millis(),
         stale_sound = sender.stale_sound,
         late_sound = sender.late_sound,
         sound_hold_ms = sender.sound_hold.as_millis(),
         sound_hold_mean_ms = sender.sound_hold_mean().as_millis(),
         pace_overrun_ms = sender.pace_overrun.as_millis(),
+        mic_packets = sender.mic.as_ref().map_or(0, |m| m.stats().taken),
+        mic_dropped = sender.mic.as_ref().map_or(0, MicRx::dropped),
         "webrtc session ended"
     );
+}
+
+/// The next event of the session's subscription; none ever, for a session
+/// that only listens (a page that sent a microphone and wants no picture).
+async fn next_event(subscription: &mut Option<Subscription>) -> Result<Event, SubEnd> {
+    match subscription {
+        Some(subscription) => subscription.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 #[path = "session_sound.rs"]

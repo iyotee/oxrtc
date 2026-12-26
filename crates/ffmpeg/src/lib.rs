@@ -22,20 +22,42 @@
 //! [`PublishTarget`] with the RTSP server's publication tokens.
 #![forbid(unsafe_code)]
 
+mod access;
 mod args;
+mod args_inline;
+mod caps;
 mod confine;
 #[cfg(windows)]
 mod console;
 mod driver;
+mod files;
+pub mod filters;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzzing;
+pub mod hardware;
 mod limiter;
 mod native;
+pub use native::table::carries as native_audio_carries;
+mod orientation;
+mod paths;
+#[cfg(any(test, feature = "fuzzing"))]
+mod paths_fuzz;
+mod play;
+mod play_args;
+mod play_input;
+mod play_loop;
+mod play_native;
+mod play_process;
+mod play_url;
 mod process;
+mod protocols;
+mod raw;
+mod rawargs;
 mod relay;
 mod spawner;
 pub mod split;
 mod stills;
 mod templates;
-mod version;
 mod x264;
 
 use std::collections::BTreeMap;
@@ -44,9 +66,23 @@ use std::time::Duration;
 
 use oxrtc_core::ProducerSink;
 
+pub use access::AccessPolicy;
+pub use caps::Caps;
 pub use confine::{Confinement, Discovery, FFMPEG_LIMITS, Landlock, Limits};
 pub use driver::FfmpegFactory;
+pub use files::{MediaFile, list as list_media_files};
 pub use native::{AudioHttp, HttpBody};
+pub use orientation::layouts as builtin_layouts;
+pub use paths::{MAX_PATH_BYTES, PathError, ReadFile, check_file};
+pub use play::{AudioPlayer, PlayError, PlayFrame, PlayStream};
+pub use play_args::{MAX_VOLUME, PlayLimits, RATES as PLAY_RATES};
+pub use play_input::{InputError, InputPolicy, MAX_INPUT_BYTES, Pacing, PlayInput};
+pub use play_loop::FRAME as PLAY_FRAME;
+pub use protocols::{
+    FILE as FILE_PROTOCOLS, FILE_DEMUXERS, HTTP as HTTP_PROTOCOLS, RTSP as RTSP_PROTOCOLS,
+    file_input as file_input_args,
+};
+pub use raw::{FIRST_BYTES, MAX_READERS, RawError, RawStream, RawVideo};
 pub use stills::{MAX_WIDTH, NEXT_KEYFRAME_WAIT, STILL_TIMEOUT, StillError, Stills};
 pub use templates::builtin as builtin_templates;
 
@@ -72,6 +108,10 @@ pub struct FfmpegConfig {
     /// `ffmpeg.native_audio`: a sound transcode of G.711 or L16 that oxrtc
     /// can read itself is made in process, with no FFmpeg (W5, D37).
     pub native_audio: bool,
+    /// What the file lets a source touch: files under some roots, devices, the
+    /// screen, listening sockets (`ffmpeg.allow_*`, F16 FFIN3). Nothing by
+    /// default.
+    pub access: AccessPolicy,
 }
 
 impl Default for FfmpegConfig {
@@ -91,6 +131,7 @@ impl Default for FfmpegConfig {
             start_timeout: Duration::from_secs(30),
             confine: None,
             native_audio: true,
+            access: AccessPolicy::default(),
         }
     }
 }
@@ -108,6 +149,7 @@ impl std::fmt::Debug for FfmpegConfig {
             .field("start_timeout", &self.start_timeout)
             .field("confine", &self.confine)
             .field("native_audio", &self.native_audio)
+            .field("access", &self.access)
             .finish()
     }
 }

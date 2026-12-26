@@ -7,6 +7,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use str0m::Candidate;
 use tracing::warn;
 
+use crate::filters::Filters;
+
 /// Most host candidates in one answer.
 pub(crate) const MAX_CANDIDATES: usize = 16;
 /// Most peer IPs read from one offer (each a TURN permission).
@@ -27,15 +29,22 @@ pub(crate) struct LocalCandidates {
 }
 
 impl LocalCandidates {
+    /// `udp_port` is the shared socket's: a host address at it is an interface
+    /// of this machine, whose TCP candidate is at `tcp_port`; a host address at
+    /// another port is one the configuration named with its own (`webrtc.candidates`:
+    /// a port a container or a router forwards), advertised for TCP at that same
+    /// port as go2rtc does for both transports.
     pub(crate) fn gather(
         host: Vec<SocketAddr>,
+        udp_port: u16,
         tcp_port: Option<u16>,
         mapped: &[SocketAddr],
         relayed: Vec<SocketAddr>,
     ) -> Self {
         let mut tcp: Vec<SocketAddr> = Vec::new();
         if let Some(port) = tcp_port {
-            for addr in host.iter().map(|h| SocketAddr::new(h.ip(), port)) {
+            let at = |h: &SocketAddr| if h.port() == udp_port { SocketAddr::new(h.ip(), port) } else { *h };
+            for addr in host.iter().map(at) {
                 if !tcp.contains(&addr) {
                     tcp.push(addr);
                 }
@@ -47,6 +56,15 @@ impl LocalCandidates {
             .filter_map(|m| reflexive_base(&host, *m).map(|base| (*m, base)))
             .collect();
         Self { host, tcp, reflexive, relayed }
+    }
+
+    /// Keeps the host candidates of the network types `filters` lets through
+    /// (`udp4`, `udp6`) and the ICE-TCP ones of its `tcp4` and `tcp6`: the
+    /// written candidates included.
+    pub(crate) fn networks(mut self, filters: &Filters) -> Self {
+        self.host.retain(|a| filters.network(false, a.ip()));
+        self.tcp.retain(|a| filters.network(true, a.ip()));
+        self
     }
 
     /// Whether every candidate is a host one: ICE-lite then suffices (and
@@ -89,25 +107,31 @@ pub(crate) fn offer_addresses(sdp: &str) -> Vec<IpAddr> {
 
 /// The host candidates for a socket bound to `bound`: the bound address
 /// itself when it is a specific IP; every interface address of the same
-/// family (loopback last) when it is a wildcard; then the configured extras.
-/// IPv4 comes first, duplicates are removed, at most [`MAX_CANDIDATES`].
-pub(crate) fn host_candidates(bound: SocketAddr, extra: &[String]) -> Vec<SocketAddr> {
+/// family (loopback last) when it is a wildcard, as `filters` take them
+/// (`interfaces`, `ips`) and advertise them (`candidates`, `loopback`); then
+/// the configured extras, which those two never remove. IPv4 comes first,
+/// duplicates are removed, at most [`MAX_CANDIDATES`]. `filters.networks` is
+/// [`LocalCandidates::networks`]'s.
+pub(crate) fn host_candidates(bound: SocketAddr, extra: &[String], filters: &Filters) -> Vec<SocketAddr> {
     let mut found = Vec::new();
     if bound.ip().is_unspecified() {
-        let mut interfaces: Vec<IpAddr> = match if_addrs::get_if_addrs() {
-            Ok(list) => list.into_iter().map(|i| i.ip()).collect(),
+        let mut interfaces: Vec<(String, IpAddr)> = match if_addrs::get_if_addrs() {
+            Ok(list) => list.into_iter().map(|i| (i.name.clone(), i.ip())).collect(),
             Err(error) => {
                 warn!(%error, "cannot list the network interfaces; advertising loopback only");
                 Vec::new()
             }
         };
-        interfaces.retain(|ip| ip.is_ipv4() == bound.is_ipv4() && usable(*ip) && !ip.is_loopback());
-        found.extend(interfaces.into_iter().map(|ip| SocketAddr::new(ip, bound.port())));
+        interfaces.retain(|(name, ip)| {
+            ip.is_ipv4() == bound.is_ipv4() && usable(*ip) && !ip.is_loopback() && filters.takes(name, *ip)
+        });
+        found.extend(interfaces.into_iter().map(|(_, ip)| SocketAddr::new(ip, bound.port())));
         let loopback = if bound.is_ipv4() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { IpAddr::V6(Ipv6Addr::LOCALHOST) };
         found.push(SocketAddr::new(loopback, bound.port()));
     } else {
         found.push(bound);
     }
+    found.retain(|a| filters.advertises(a.ip()));
     for raw in extra {
         match parse_extra(raw, bound.port()) {
             Some(addr) if usable(addr.ip()) => found.push(addr),
@@ -173,13 +197,17 @@ mod tests {
 
     #[test]
     fn specific_bind_advertises_itself_and_extras() {
-        let list = host_candidates(addr("127.0.0.1:5000"), &["192.168.1.42".into(), "203.0.113.9:40000".into()]);
+        let list = host_candidates(
+            addr("127.0.0.1:5000"),
+            &["192.168.1.42".into(), "203.0.113.9:40000".into()],
+            &Filters::default(),
+        );
         assert_eq!(list, vec![addr("127.0.0.1:5000"), addr("192.168.1.42:5000"), addr("203.0.113.9:40000")]);
     }
 
     #[test]
     fn wildcard_bind_lists_interfaces_with_loopback() {
-        let list = host_candidates(addr("0.0.0.0:5000"), &[]);
+        let list = host_candidates(addr("0.0.0.0:5000"), &[], &Filters::default());
         assert!(list.contains(&addr("127.0.0.1:5000")));
         assert!(list.iter().all(|a| a.is_ipv4() && a.port() == 5000 && !a.ip().is_unspecified()));
     }
@@ -189,27 +217,69 @@ mod tests {
         let extra: Vec<String> = ["[2001:db8::1]:7000", "10.0.0.1", "10.0.0.1", "nonsense", "0.0.0.0", "169.254.1.1"]
             .map(String::from)
             .into();
-        let list = host_candidates(addr("127.0.0.1:5000"), &extra);
+        let list = host_candidates(addr("127.0.0.1:5000"), &extra, &Filters::default());
         assert_eq!(list, vec![addr("127.0.0.1:5000"), addr("10.0.0.1:5000"), addr("[2001:db8::1]:7000")]);
     }
 
     #[test]
     fn candidate_count_is_bounded() {
         let extra: Vec<String> = (1..=40).map(|i| format!("10.0.0.{i}")).collect();
-        assert_eq!(host_candidates(addr("127.0.0.1:5000"), &extra).len(), MAX_CANDIDATES);
+        assert_eq!(host_candidates(addr("127.0.0.1:5000"), &extra, &Filters::default()).len(), MAX_CANDIDATES);
+    }
+
+    #[test]
+    fn filters_choose_what_a_wildcard_takes_and_advertises_and_never_touch_the_extras() {
+        let wild = addr("0.0.0.0:5000");
+        let extra = vec!["203.0.113.9:40000".to_owned()];
+        // No interface by that name: nothing found, the loopback, the extra.
+        let none = Filters { interfaces: Some(vec!["no-such-interface".into()]), ..Filters::default() };
+        assert_eq!(host_candidates(wild, &extra, &none), vec![addr("127.0.0.1:5000"), addr("203.0.113.9:40000")]);
+        // An empty list removes everything found - the loopback too - and keeps what is written.
+        let empty = Filters { candidates: Some(Vec::new()), ..Filters::default() };
+        assert_eq!(host_candidates(wild, &extra, &empty), vec![addr("203.0.113.9:40000")]);
+        let no_loopback = Filters { loopback: Some(false), ..Filters::default() };
+        assert!(!host_candidates(wild, &[], &no_loopback).contains(&addr("127.0.0.1:5000")));
+        // A bound address is advertised unless a list leaves it out.
+        let only = Filters { candidates: Some(vec!["10.1.1.1".parse().unwrap()]), ..Filters::default() };
+        assert_eq!(host_candidates(addr("127.0.0.1:5000"), &[], &only), Vec::<SocketAddr>::new());
+        // Networks hold the written ones too, UDP and TCP apart.
+        use crate::filters::Network::{Tcp4, Udp6};
+        let extra = vec!["10.0.0.1".to_owned(), "[2001:db8::1]:7000".to_owned()];
+        let all = host_candidates(addr("[::1]:5000"), &extra, &Filters::default());
+        let udp6 = LocalCandidates::gather(all.clone(), 5000, Some(8555), &[], Vec::new())
+            .networks(&Filters { networks: Some(vec![Udp6]), ..Filters::default() });
+        assert_eq!(udp6.host, vec![addr("[::1]:5000"), addr("[2001:db8::1]:7000")]);
+        assert!(udp6.tcp.is_empty(), "no tcp6 or tcp4 asked");
+        let tcp4 = LocalCandidates::gather(all, 5000, Some(8555), &[], Vec::new())
+            .networks(&Filters { networks: Some(vec![Tcp4]), ..Filters::default() });
+        assert!(tcp4.host.is_empty());
+        assert_eq!(tcp4.tcp, vec![addr("10.0.0.1:8555")]);
     }
 
     #[test]
     fn local_candidates_add_tcp_reflexive_and_relayed() {
         let host = vec![addr("192.168.1.5:8555"), addr("127.0.0.1:8555")];
         let mapped = [addr("198.51.100.9:40001"), addr("192.168.1.5:8555")];
-        let local = LocalCandidates::gather(host.clone(), Some(8555), &mapped, vec![addr("203.0.113.7:50000")]);
+        let local = LocalCandidates::gather(host.clone(), 8555, Some(8555), &mapped, vec![addr("203.0.113.7:50000")]);
         assert_eq!(local.tcp, host, "every host address at the TCP port");
         // A mapping equal to a host candidate adds nothing (no NAT in between).
         assert_eq!(local.reflexive, vec![(addr("198.51.100.9:40001"), addr("192.168.1.5:8555"))]);
         assert!(!local.host_only());
-        let plain = LocalCandidates::gather(host, None, &[], Vec::new());
+        let plain = LocalCandidates::gather(host, 8555, None, &[], Vec::new());
         assert!(plain.host_only() && plain.tcp.is_empty());
+    }
+
+    #[test]
+    fn a_configured_address_with_its_own_port_is_advertised_for_tcp_at_that_port() {
+        // A container publishing 8555 on 46974 of its host: the browser must be
+        // told 172.26.0.9:46974 for UDP and for TCP, not the container's port.
+        let host = vec![addr("172.17.0.2:8555"), addr("127.0.0.1:8555"), addr("172.26.0.9:46974")];
+        let local = LocalCandidates::gather(host, 8555, Some(8555), &[], Vec::new());
+        assert_eq!(local.tcp, vec![addr("172.17.0.2:8555"), addr("127.0.0.1:8555"), addr("172.26.0.9:46974")]);
+        // The TCP listener on another port than the UDP socket: interfaces follow it, a named port stays.
+        let host = vec![addr("172.17.0.2:8555"), addr("172.26.0.9:46974")];
+        let local = LocalCandidates::gather(host, 8555, Some(9000), &[], Vec::new());
+        assert_eq!(local.tcp, vec![addr("172.17.0.2:9000"), addr("172.26.0.9:46974")]);
     }
 
     #[test]

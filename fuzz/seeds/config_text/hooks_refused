@@ -1,0 +1,10 @@
+api:
+  token: t
+hooks:
+  endpoints:
+    a: {url: "ftp://x/y", timeout_ms: 1, events: [nope], streams: ["~("]}
+    "b c": {url: "http://{stream}.example.net/"}
+  streams:
+    cam:
+      runOnRead: curl -d x http://x
+      on_demand: http://x/wake

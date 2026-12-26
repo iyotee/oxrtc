@@ -65,11 +65,45 @@ class Parse(unittest.TestCase):
 
 
 class Malformed(unittest.TestCase):
-    def test_not_elf_and_not_elf64_le_are_refused(self):
+    def test_not_elf_and_not_little_endian_are_refused(self):
         data = make_elf(62, None, [], {})
-        for bad in (b"", b"MZ\x90\x00" + data[4:], data[:4] + b"\x01\x01" + data[6:], data[:4] + b"\x02\x02" + data[6:]):
+        for bad in (b"", b"MZ\x90\x00" + data[4:], data[:4] + b"\x03\x01" + data[6:], data[:4] + b"\x02\x02" + data[6:],
+                    data[:4] + b"\x01\x02" + data[6:]):
             with self.assertRaises(release_elf.ElfError):
                 release_elf.parse(bad)
+
+    def test_a_32_bit_arm_binary_is_read_as_a_64_bit_one_is(self):
+        # armv7 and armv6 (Raspberry Pi OS 32-bit): ELF32, 8-byte dynamic entries.
+        loads = [(0, 0, 0x1000), (0x2F1000, 0x2F2000, 0x1000)]
+        data = make_elf(release_elf.EM_ARM, "/lib/ld-linux-armhf.so.3", ["libm.so.6", "libc.so.6"], GLIBC, loads, wide=False)
+        info = release_elf.parse(data)
+        self.assertEqual(info.machine, release_elf.EM_ARM)
+        self.assertEqual(info.interpreter, "/lib/ld-linux-armhf.so.3")
+        self.assertEqual(info.needed, ["libm.so.6", "libc.so.6"])
+        self.assertEqual(info.versions["libc.so.6"], {"GLIBC_2.17", "GLIBC_2.34", "GLIBC_PRIVATE"})
+        self.assertEqual(info.max_glibc(), (2, 34))
+        self.assertEqual(info.loads, loads)
+
+    def test_the_arm_architecture_is_read_from_the_build_attributes(self):
+        for architecture in (release_elf.ARM_V6, release_elf.ARM_V6K, release_elf.ARM_V7):
+            data = make_elf(release_elf.EM_ARM, "/lib/ld-linux-armhf.so.3", ["libc.so.6"], GLIBC, wide=False, arm_arch=architecture)
+            self.assertEqual(release_elf.parse(data).arm_cpu_arch(), architecture)
+        self.assertIsNone(release_elf.parse(make_elf(release_elf.EM_ARM, None, [], {}, wide=False)).arm_cpu_arch())
+
+    def test_every_truncation_and_corruption_of_a_32_bit_file_is_an_elf_error(self):
+        data = make_elf(release_elf.EM_ARM, "/lib/ld-linux-armhf.so.3", ["libc.so.6"], GLIBC, wide=False, arm_arch=release_elf.ARM_V7)
+        for length in range(len(data)):
+            try:
+                release_elf.parse(data[:length])
+            except release_elf.ElfError:
+                pass
+        for position in range(16, len(data)):
+            corrupt = bytearray(data)
+            corrupt[position] ^= 0xFF
+            try:
+                release_elf.parse(bytes(corrupt))
+            except release_elf.ElfError:
+                pass
 
     def test_every_truncation_is_an_elf_error_never_a_crash(self):
         data = make_elf(183, "/lib/ld-linux-aarch64.so.1", ["libc.so.6"], GLIBC)

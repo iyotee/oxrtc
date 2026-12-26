@@ -1,8 +1,8 @@
 //! `GET /api/frame.jpeg?start=next` (D60): the snapshotter asked for the
 //! first keyframe after the request instead of the cached one; never served
-//! from `cache` but filling it; its own deadline (the wait for a keyframe of
-//! `frame.mp4`, and the quick deadline to encode it) where the default keeps
-//! the quick one; an MP4 response's slot while it waits; the server's stop
+//! from `cache` but filling it; the route's own deadline (the wait for a
+//! keyframe of `frame.mp4`, and the quick deadline to encode it), the same
+//! for the default; an MP4 response's slot while it waits; the server's stop
 //! ending it at once.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
@@ -66,22 +66,26 @@ async fn start_next_is_never_served_from_the_cache_but_fills_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_default_keeps_the_quick_deadline_and_start_next_waits_for_a_keyframe() {
+async fn the_default_and_start_next_both_wait_for_a_keyframe() {
     let limits = Mp4Limits::default();
     let api = api(FakeSnapshotter::slow(Duration::from_secs(3600)), limits);
     api.call(Method::PUT, "/api/streams?name=cam&src=fake:cam1").await;
-    for (query, deadline) in [("", 10), ("&start=next", limits.frame_timeout.as_secs() + 10)] {
+    // A source still starting (Home Assistant's mirrored camera took 12 to
+    // 14 s) has no keyframe for the default either: go2rtc 1.9.15 waits.
+    for (query, deadline) in
+        [("", limits.frame_timeout.as_secs() + 10), ("&start=next", limits.frame_timeout.as_secs() + 10)]
+    {
         let start = tokio::time::Instant::now();
         let reply = api.call(Method::GET, &format!("/api/frame.jpeg?src=cam{query}")).await;
         assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT, "{query}");
         assert_eq!(start.elapsed().as_secs(), deadline, "{query}");
     }
-    // A camera whose keyframe comes 20 s on: start=next answers it, as go2rtc.
+    // A camera whose keyframe comes 20 s on: both answer it, as go2rtc.
     let api = api_slow(Duration::from_secs(20));
     let reply = api.call(Method::GET, "/api/frame.jpeg?src=cam&start=next").await;
     assert_eq!(reply.status, StatusCode::OK);
     let reply = api.call(Method::GET, "/api/frame.jpeg?src=cam").await;
-    assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT, "the default is the quick route it was");
+    assert_eq!(reply.status, StatusCode::OK, "the default too: a source still starting has no keyframe yet");
 }
 
 fn api_slow(delay: Duration) -> Api {

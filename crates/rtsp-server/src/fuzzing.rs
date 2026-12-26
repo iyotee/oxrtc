@@ -12,11 +12,11 @@ use oxrtc_core::{Codec, CodecParams, Frame, MediaKind, TrackInfo, Want};
 use rtsp_types::headers::CSEQ;
 use rtsp_types::{Message, StatusCode};
 
-use crate::conn::{interleaved, target};
+use crate::conn::target;
 use crate::framing::{Framer, FramingError, Incoming};
 use crate::packetize::{MAX_PAYLOAD, Packetizer};
 use crate::sdp::publishable;
-use crate::sdp::{control, describe, parse_announce};
+use crate::sdp::{Medium, control, describe, parse_announce, parse_announce_report};
 use crate::wire::{encode, reply};
 use oxrtc_depacketize::{DepacketizerSpec, TrackDepacketizer};
 
@@ -47,7 +47,7 @@ fn summary(message: &Incoming) -> String {
 /// Everything the dispatcher reads off a request, then the response echoing
 /// its `CSeq`, which must parse back as one response with the same `CSeq`.
 fn request_paths(request: &rtsp_types::Request<Vec<u8>>) -> Result<(), String> {
-    let _ = interleaved(request);
+    let _ = crate::transport::offers(request);
     if let Some((_path, query)) = target(request) {
         let _ = Want::from_query(&query);
     }
@@ -138,19 +138,43 @@ pub fn rtsp_stream_bytes(data: &[u8]) -> Result<(), String> {
 }
 
 /// An `ANNOUNCE` body: at most [`MAX_TRACKS`] usable medias, each of a kind
-/// matching its codec, each one a codec this server carries, and each one
-/// accepted or refused by the depacketizer without a panic.
+/// matching its codec, each one a codec this server carries, each one
+/// accepted or refused by the depacketizer without a panic; the medias it does
+/// not carry are kept (to be answered at `SETUP`), a bounded few, and a name
+/// that fits a `415`.
 pub fn sdp_announce(body: &[u8]) -> Result<(), String> {
-    let Ok(announced) = parse_announce(body, MAX_TRACKS) else { return Ok(()) };
-    if announced.len() > MAX_TRACKS {
-        return Err(format!("{} tracks kept, bound {MAX_TRACKS}", announced.len()));
-    }
-    for track in announced {
-        let codec = track.info.codec;
-        if codec.kind() != track.info.kind || !publishable(codec) {
-            return Err(format!("announced track kept against its kind or support: {:?}", track.info));
+    let Ok(report) = parse_announce_report(body, MAX_TRACKS) else {
+        return if parse_announce(body, MAX_TRACKS).is_err() {
+            Ok(())
+        } else {
+            Err("the two readings disagree".into())
+        };
+    };
+    let (mut carried, mut skipped) = (0, 0);
+    for medium in &report.media {
+        match medium {
+            Medium::Carried(track) => {
+                carried += 1;
+                let codec = track.info.codec;
+                if codec.kind() != track.info.kind || !publishable(codec) {
+                    return Err(format!("announced track kept against its kind or support: {:?}", track.info));
+                }
+                let _ = TrackDepacketizer::new(track.spec.clone(), codec, MAX_FRAME);
+            }
+            Medium::Skipped(media) => {
+                skipped += 1;
+                if media.name.len() > 48 || !media.name.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+                    return Err(format!("a skipped media's name is not fit for an answer: {:?}", media.name));
+                }
+            }
         }
-        let _ = TrackDepacketizer::new(track.spec, codec, MAX_FRAME);
+    }
+    if carried > MAX_TRACKS || skipped > 16 {
+        return Err(format!("{carried} tracks and {skipped} skipped kept, bounds {MAX_TRACKS} and 16"));
+    }
+    let carried_only = parse_announce(body, MAX_TRACKS).map_err(|e| e.to_string())?;
+    if carried_only.len() != carried {
+        return Err(format!("{} carried by one reading, {carried} by the other", carried_only.len()));
     }
     Ok(())
 }
@@ -168,6 +192,7 @@ pub fn tracks_from_bytes(data: &[u8]) -> Vec<TrackInfo> {
             Some(match codec.kind() {
                 MediaKind::Video => TrackInfo { clock_rate: clock, ..TrackInfo::video(codec) },
                 MediaKind::Audio => TrackInfo::audio(codec, clock, u16::from(channels % 9)),
+                MediaKind::Data => TrackInfo { clock_rate: clock, ..TrackInfo::data(codec) },
             })
         })
         .collect()
@@ -217,7 +242,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 /// The depacketizers a publication can use, by index.
-pub const DEPACKETIZERS: usize = 6;
+pub const DEPACKETIZERS: usize = 15;
 
 fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
     let (media, encoding, clock, channels, codec, fmtp) = match which % DEPACKETIZERS {
@@ -226,7 +251,10 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
         2 => ("audio", "opus", 48_000, std::num::NonZeroU16::new(2), Codec::Opus, None),
         3 => ("audio", "pcmu", 8000, None, Codec::Pcmu, None),
         4 => ("audio", "l16", 44_100, std::num::NonZeroU16::new(2), Codec::L16, None),
-        _ => (
+        6 => ("video", "vp8", 90_000, None, Codec::Vp8, None),
+        7 => ("video", "vp9", 90_000, None, Codec::Vp9, None),
+        8 => ("video", "av1", 90_000, None, Codec::Av1, None),
+        5 => (
             "audio",
             "mpeg4-generic",
             16_000,
@@ -235,6 +263,29 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
             Some(
                 "streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408",
             ),
+        ),
+        // F30 MPG3: the encodings oxrtc's own depacketizers read.
+        9 => (
+            "video",
+            "mp4v-es",
+            90_000,
+            None,
+            Codec::Mpeg4Video,
+            Some(
+                "profile-level-id=1; config=000001B0F1000001B5A913000001000000012008D48D0800CD0B042414103F000001B24C61766336322E31312E313030",
+            ),
+        ),
+        10 => ("video", "mpv", 90_000, None, Codec::Mpeg12Video, None),
+        11 => ("audio", "mpa", 90_000, None, Codec::MpegAudio, None),
+        12 => ("audio", "ac3", 48_000, std::num::NonZeroU16::new(2), Codec::Ac3, None),
+        13 => ("audio", "eac3", 48_000, std::num::NonZeroU16::new(2), Codec::Eac3, None),
+        _ => (
+            "audio",
+            "mp4a-latm",
+            48_000,
+            std::num::NonZeroU16::new(2),
+            Codec::Aac,
+            Some("cpresent=0;config=400023203fc0"),
         ),
     };
     let clock_rate = std::num::NonZeroU32::new(clock).unwrap_or(std::num::NonZeroU32::MIN);
@@ -253,15 +304,36 @@ fn depacketizer_spec(which: usize) -> (DepacketizerSpec, Codec) {
 /// over the cap ([`DEPACKETIZE_CAP`], parameter sets put in band included).
 pub fn depacketize(which: usize, packets: &[Vec<u8>]) -> Result<(), String> {
     let (spec, codec) = depacketizer_spec(which);
-    let mut d = TrackDepacketizer::new(spec, codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
-    let mut out = Vec::new();
-    for packet in packets {
-        let _ = d.push(packet, &mut out);
+    let run = || -> Result<Vec<oxrtc_depacketize::Depacketized>, String> {
+        let mut d =
+            TrackDepacketizer::new(spec.clone(), codec, DEPACKETIZE_CAP).map_err(|e| format!("spec {which}: {e}"))?;
+        let mut out = Vec::new();
+        for packet in packets {
+            let _ = d.push(packet, &mut out);
+        }
+        Ok(out)
+    };
+    let out = run()?;
+    if let Some(frame) = out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
+        return Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len()));
     }
-    match out.iter().find(|f| f.data.len() > DEPACKETIZE_CAP) {
-        Some(frame) => Err(format!("{} byte frame, cap {DEPACKETIZE_CAP}", frame.data.len())),
-        None => Ok(()),
+    // The web video depacketizers (F30 WEB3) hand nothing on before a key frame,
+    // never an empty unit, and make the same frames from the same packets.
+    if matches!(codec, Codec::Vp8 | Codec::Vp9 | Codec::Av1) {
+        if out.first().is_some_and(|f| !f.keyframe) {
+            return Err("a frame before the first key frame".to_owned());
+        }
+        if out.iter().any(|f| f.data.is_empty()) {
+            return Err("an empty frame".to_owned());
+        }
+        let again = run()?;
+        let same = again.len() == out.len()
+            && again.iter().zip(&out).all(|(a, b)| (a.pts, a.keyframe, &a.data) == (b.pts, b.keyframe, &b.data));
+        if !same {
+            return Err("two runs over the same packets made different frames".to_owned());
+        }
     }
+    Ok(())
 }
 
 /// [`depacketize`] from bytes: the first selects the depacketizer, then each
@@ -335,12 +407,31 @@ pub fn packetize_roundtrip(codec: Codec, bodies: &[Vec<u8>]) -> Result<(), Strin
         }
         // Its own harness, `jpeg_frame`: a frame is a whole file there.
         Codec::Jpeg => return Ok(()),
+        // Named by F30 CDC1, with no payloader yet: each joins this round trip when its payloader lands.
+        Codec::Vp8
+        | Codec::Vp9
+        | Codec::Av1
+        | Codec::Mpeg4Video
+        | Codec::Mpeg12Video
+        | Codec::G722
+        | Codec::G726
+        | Codec::MpegAudio
+        | Codec::Ac3
+        | Codec::Eac3
+        | Codec::Flac
+        | Codec::L8
+        | Codec::L24
+        | Codec::Klv
+        | Codec::PassVideo
+        | Codec::PassAudio
+        | Codec::PassData => return Ok(()),
     };
     let track = match codec.kind() {
         MediaKind::Video => TrackInfo::video(codec),
         MediaKind::Audio => {
             TrackInfo::audio(codec, spec.clock_rate.get(), spec.channels.map_or(1, std::num::NonZeroU16::get))
         }
+        MediaKind::Data => TrackInfo::data(codec),
     };
     let (sent, data) = match codec {
         Codec::H264 | Codec::H265 => {
@@ -451,6 +542,14 @@ pub use jpeg_harness::jpeg_frame;
 #[path = "fuzzing_auth.rs"]
 mod auth_harness;
 pub use auth_harness::authorization;
+
+#[path = "fuzzing_udp.rs"]
+mod udp_harness;
+pub use udp_harness::udp_datagram;
+
+#[path = "fuzzing_transport.rs"]
+mod transport_harness;
+pub use transport_harness::transport_header;
 
 /// The valid file the harness builds on, for the property tests that mutate it.
 #[cfg(test)]

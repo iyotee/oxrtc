@@ -102,6 +102,36 @@ fn the_wrapped_command_line_carries_ffmpegs_arguments_untouched() {
     assert!(!plan.read.iter().any(|p| p == Path::new("/etc")), "an argument never widens the plan");
 }
 
+/// The one file a sound is played from (F12C1) is added to what FFmpeg may
+/// read, and only it: never its directory, never a relative path.
+#[test]
+fn a_sound_s_file_is_readable_and_its_directory_is_not() {
+    let confine = Confinement::new("oxrtc-exec".into());
+    let file = PathBuf::from(if cfg!(windows) { "C:/media/a.wav" } else { "/media/a.wav" });
+    let more = [file.clone(), PathBuf::from("relative.wav")];
+    let plan = confine.plan_reading(Path::new("/usr/bin/ffmpeg"), &[], &more);
+    assert!(plan.read.contains(&file), "{:?}", plan.read);
+    assert!(!plan.read.iter().any(|p| p == Path::new("/media") || p == Path::new("relative.wav")));
+    let (_, argv) = confine.wrap_reading(Path::new("/usr/bin/ffmpeg"), &["-i".into()], &[], &more);
+    assert_eq!(Plan::parse(argv).unwrap().read, plan.read);
+    // The plain plan has not got it.
+    assert!(!confine.plan(Path::new("/usr/bin/ffmpeg"), &[]).read.contains(&file));
+}
+
+/// A source's own devices (F16 FFIN3) reach the wrapper as `--device`, and only
+/// what is absolute; the plain plan names none.
+#[test]
+fn a_source_s_devices_are_named_to_the_wrapper_and_nothing_relative() {
+    let confine = Confinement::new("oxrtc-exec".into());
+    let rooted = |path: &str| PathBuf::from(if cfg!(windows) { format!("C:{path}") } else { path.to_owned() });
+    let (video, sound) = (rooted("/dev/video0"), rooted("/dev/snd"));
+    let devices = [video.clone(), sound.clone(), PathBuf::from("video1")];
+    let (_, argv) = confine.wrap_access(Path::new("/usr/bin/ffmpeg"), &["-i".into()], &[], &[], &devices);
+    let parsed = Plan::parse(argv).unwrap();
+    assert_eq!(parsed.devices, [video, sound]);
+    assert!(confine.plan(Path::new("/usr/bin/ffmpeg"), &[]).devices.is_empty());
+}
+
 /// The startup check runs the real wrapper: on Linux it says what the
 /// ruleset became; elsewhere the wrapper refuses, and the check says why.
 #[tokio::test]
@@ -154,4 +184,68 @@ fn ffmpeg_outlives_the_thread_that_asked_for_it() {
     assert!(status.lines().any(|l| l.split_whitespace().eq(["NoNewPrivs:", "1"])), "{status}");
     assert!(!status.lines().any(|l| l.starts_with("State:") && l.contains("zombie")), "{status}");
     runtime.block_on(async move { drop(process) });
+}
+
+/// F16 FFIN3, on the real FFmpeg and the real wrapper: a confined FFmpeg opens
+/// the one file its plan names and no other, whatever its arguments ask - the
+/// plan-level check is bypassed here on purpose (the arguments are written by
+/// hand), so what refuses the second file is Landlock.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_confined_ffmpeg_opens_the_file_the_plan_names_and_no_other_when_the_arguments_ask() {
+    use std::process::Command;
+
+    let Some(wrapper) = built_wrapper() else { return };
+    let ffmpeg = Path::new("ffmpeg");
+    if Command::new(ffmpeg).arg("-version").output().is_err() {
+        crate::skip("no ffmpeg on the PATH");
+        return;
+    }
+    let dir = temp();
+    for name in ["a.mp4", "b.mp4"] {
+        let made = Command::new(ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x120:rate=10",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(dir.path().join(name))
+            .status()
+            .unwrap();
+        assert!(made.success(), "{name}");
+    }
+    let (a, b) = (dir.path().join("a.mp4"), dir.path().join("b.mp4"));
+    let confine = Confinement::new(wrapper);
+    let env = crate::process::kept_env(std::env::vars());
+    let run = |input: &Path, reads: &[PathBuf]| {
+        let args = ["-hide_banner", "-nostdin", "-v", "error", "-protocol_whitelist", "file,crypto", "-i"]
+            .map(String::from)
+            .into_iter()
+            .chain([format!("file:{}", input.display())])
+            .chain(["-t", "1", "-f", "null", "-"].map(String::from))
+            .collect::<Vec<_>>();
+        let (program, argv) = confine.wrap_access(ffmpeg, &args, &env, reads, &[]);
+        let output = Command::new(program).args(argv).env_clear().envs(env.clone()).output().unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let (ok, said) = run(&a, std::slice::from_ref(&a));
+    assert!(ok, "the file the plan names did not play: {said}");
+    let (ok, said) = run(&b, std::slice::from_ref(&a));
+    if ok {
+        // A kernel without Landlock restricts no path.
+        assert!(std::env::var_os("OXRTC_NO_SKIP").is_none(), "no Landlock here, and OXRTC_NO_SKIP is set");
+        eprintln!("NOTE: no Landlock on this kernel, the file restriction is not checked");
+        return;
+    }
+    assert!(said.contains("Permission denied"), "a file outside the plan was refused for another reason: {said}");
+    let (ok, said) = run(&a, &[]);
+    assert!(!ok && said.contains("Permission denied"), "a plan that names no file opened one: {said}");
 }

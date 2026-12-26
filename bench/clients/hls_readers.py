@@ -50,6 +50,7 @@ def parse(text: str, base: str) -> Playlist:
     sequence = 0
     next_is_variant = False
     pending_segment = False
+    gap = False
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
@@ -66,6 +67,8 @@ def parse(text: str, base: str) -> Playlist:
                 out.init = urljoin(base, uri)
         elif line.startswith("#EXTINF:"):
             pending_segment = True
+        elif line.startswith("#EXT-X-GAP"):
+            gap = True  # the next segment is a placeholder (MediaMTX's gap.mp4): a player skips it
         elif line.startswith("#EXT-X-ENDLIST"):
             out.endlist = True
         elif line.startswith("#"):
@@ -74,9 +77,10 @@ def parse(text: str, base: str) -> Playlist:
             out.variants.append(urljoin(base, line))
             next_is_variant = False
         elif pending_segment:
-            out.segments.append((sequence, urljoin(base, line)))
+            if not gap:
+                out.segments.append((sequence, urljoin(base, line)))
             sequence += 1
-            pending_segment = False
+            pending_segment = gap = False
     return out
 
 

@@ -1,0 +1,383 @@
+{
+ "clip": "av1_colour_640x360",
+ "codec": "av1",
+ "pix_fmt": "yuv420p",
+ "stream": {
+  "codec_name": "av1",
+  "profile": "Main",
+  "width": 640,
+  "height": 360,
+  "coded_width": 640,
+  "coded_height": 360,
+  "pix_fmt": "yuv420p",
+  "level": 1,
+  "color_range": "pc",
+  "color_space": "bt709",
+  "has_b_frames": 0,
+  "extradata_size": 16
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 0,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 1,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 2,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 3,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 4,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 5,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 6,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 7,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 8,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 9,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 10,
+   "color_range": "pc",
+   "color_space": "bt709"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 640,
+   "height": 360,
+   "pix_fmt": "yuv420p",
+   "pts": 11,
+   "color_range": "pc",
+   "color_space": "bt709"
+  }
+ ],
+ "packets": [
+  {
+   "extradata": true,
+   "fields": {
+    "seq_profile": 0,
+    "still_picture": 0,
+    "reduced_still_picture_header": 0,
+    "timing_info_present_flag": 0,
+    "operating_points_cnt_minus_1": 0,
+    "seq_level_idx[0]": 1,
+    "frame_width_bits_minus_1": 9,
+    "frame_height_bits_minus_1": 8,
+    "max_frame_width_minus_1": 639,
+    "max_frame_height_minus_1": 359,
+    "high_bitdepth": 0,
+    "mono_chrome": 0,
+    "color_description_present_flag": 1,
+    "color_primaries": 2,
+    "transfer_characteristics": 2,
+    "matrix_coefficients": 1,
+    "color_range": 1,
+    "chroma_sample_position": 0
+   },
+   "obu_types": [
+    1
+   ]
+  },
+  {
+   "bytes": 6779,
+   "key": true,
+   "fields": {
+    "seq_profile": 0,
+    "still_picture": 0,
+    "reduced_still_picture_header": 0,
+    "timing_info_present_flag": 0,
+    "operating_points_cnt_minus_1": 0,
+    "seq_level_idx[0]": 1,
+    "frame_width_bits_minus_1": 9,
+    "frame_height_bits_minus_1": 8,
+    "max_frame_width_minus_1": 639,
+    "max_frame_height_minus_1": 359,
+    "high_bitdepth": 0,
+    "mono_chrome": 0,
+    "color_description_present_flag": 1,
+    "color_primaries": 2,
+    "transfer_characteristics": 2,
+    "matrix_coefficients": 1,
+    "color_range": 1,
+    "chroma_sample_position": 0,
+    "show_existing_frame": 0,
+    "frame_type": 0,
+    "show_frame": 1
+   },
+   "obu_types": [
+    2,
+    1,
+    6
+   ]
+  },
+  {
+   "bytes": 800,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 2
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 705,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 4
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 839,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 8
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 990,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 16
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 996,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 32
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 4027,
+   "key": true,
+   "fields": {
+    "seq_profile": 0,
+    "still_picture": 0,
+    "reduced_still_picture_header": 0,
+    "timing_info_present_flag": 0,
+    "operating_points_cnt_minus_1": 0,
+    "seq_level_idx[0]": 1,
+    "frame_width_bits_minus_1": 9,
+    "frame_height_bits_minus_1": 8,
+    "max_frame_width_minus_1": 639,
+    "max_frame_height_minus_1": 359,
+    "high_bitdepth": 0,
+    "mono_chrome": 0,
+    "color_description_present_flag": 1,
+    "color_primaries": 2,
+    "transfer_characteristics": 2,
+    "matrix_coefficients": 1,
+    "color_range": 1,
+    "chroma_sample_position": 0,
+    "show_existing_frame": 0,
+    "frame_type": 0,
+    "show_frame": 1
+   },
+   "obu_types": [
+    2,
+    1,
+    6
+   ]
+  },
+  {
+   "bytes": 1480,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 2
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 1220,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 4
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 1187,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 8
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 1152,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 16
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  },
+  {
+   "bytes": 1204,
+   "key": false,
+   "fields": {
+    "show_existing_frame": 0,
+    "frame_type": 1,
+    "show_frame": 1,
+    "error_resilient_mode": 0,
+    "refresh_frame_flags": 32
+   },
+   "obu_types": [
+    2,
+    6
+   ]
+  }
+ ]
+}

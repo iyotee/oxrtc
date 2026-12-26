@@ -102,6 +102,48 @@ fn transcodes_restarted_on_the_cached_gop_do_not_add_up_their_leads() {
 }
 
 #[test]
+fn a_source_that_takes_the_place_of_another_goes_on_after_what_it_had_given() {
+    let epoch = Instant::now();
+    // The old source ran 6 s ahead of the wall clock (a transcode working through a group of pictures).
+    let mut old = timelines(&[video(), sound(8000)]);
+    old.map(0, 0, ms(epoch, 1000), epoch);
+    let ahead = old.map(0, 7 * SEC, ms(epoch, 1040), epoch);
+    assert_eq!(ahead, SEC + 7 * SEC);
+    old.map(1, 0, ms(epoch, 1000), epoch);
+    let heard = old.map(1, 8000 * 5, ms(epoch, 1040), epoch);
+
+    // The new one is anchored by the wall clock, 2 s after the epoch: before the old one's time.
+    let mut new = Timelines::default();
+    new.inherit(&old.highs());
+    new.set_tracks(&[video(), sound(16_000)]);
+    let first = new.map(0, 5000, ms(epoch, 2000), epoch);
+    assert!(first > ahead, "{first} after {ahead}");
+    assert_eq!(first, ahead + i64::from(90_000 / 25));
+    // The sound is carried over in its own clock rate.
+    let first_sound = new.map(1, 9, ms(epoch, 2000), epoch);
+    assert!(first_sound > heard * 2, "{first_sound} after {heard} at twice the rate");
+    // Its steps are its own from then on.
+    assert_eq!(new.map(0, 5000 + 3600, ms(epoch, 2040), epoch), first + 3600);
+
+    // Without the inheritance the new source starts at the wall clock, behind.
+    let mut alone = timelines(&[video()]);
+    assert_eq!(alone.map(0, 5000, ms(epoch, 2000), epoch), 2 * SEC);
+}
+
+#[test]
+fn what_is_inherited_survives_a_reset_nobody_watched_and_is_used_once() {
+    let epoch = Instant::now();
+    let mut new = Timelines::default();
+    new.inherit(&[(MediaKind::Video, 90_000, 10 * SEC)]);
+    let mut new = new.forgotten();
+    new.set_tracks(&[video()]);
+    assert_eq!(new.map(0, 0, ms(epoch, 2000), epoch), 10 * SEC + SEC / 25);
+    // A later list does not inherit it again.
+    new.set_tracks(&[video(), sound(8000)]);
+    assert_eq!(new.highs().len(), 1);
+}
+
+#[test]
 fn a_jump_back_inside_a_run_is_a_restart() {
     let epoch = Instant::now();
     let mut t = timelines(&[video()]);
@@ -187,4 +229,55 @@ proptest! {
             high = Some(high.map_or(out, |h| h.max(out)));
         }
     }
+}
+
+#[test]
+fn a_source_after_a_slate_is_put_off_by_the_same_amount_on_every_track_and_only_once() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video(), sound(48_000)]);
+    t.map(0, 0, ms(epoch, 1000), epoch);
+    t.map(1, 0, ms(epoch, 1000), epoch);
+    t.restart();
+    t.finish_after(Duration::from_millis(2100));
+    // The sound arrived 20 ms before the picture it goes with: both move by
+    // the same 100 ms, the offset stays.
+    let sound_at = t.map(1, 500, ms(epoch, 2000), epoch);
+    let video_at = t.map(0, 900, ms(epoch, 2020), epoch);
+    assert_eq!(sound_at, 2100 * 48);
+    assert_eq!(video_at, 2120 * 90);
+    // Used up: the run goes on at the source's own steps, and a restart after
+    // it is anchored at the wall clock again.
+    assert_eq!(t.map(0, 900 + 3600, ms(epoch, 2060), epoch), 2120 * 90 + 3600);
+    t.restart();
+    assert_eq!(t.map(0, 0, ms(epoch, 3000), epoch), 3000 * 90);
+}
+
+#[test]
+fn the_wait_for_a_slate_is_bounded_and_forgotten_by_a_restart() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video()]);
+    t.map(0, 0, ms(epoch, 500), epoch);
+    t.restart();
+    // A picture that lasts a second: the source waits no more than 250 ms.
+    t.finish_after(Duration::from_millis(2000));
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1250 * 90);
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(2000));
+    t.restart();
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1000 * 90);
+}
+
+#[test]
+fn a_source_that_starts_after_the_slates_end_is_not_moved() {
+    let epoch = Instant::now();
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(900));
+    assert_eq!(t.map(0, 0, ms(epoch, 1000), epoch), 1000 * 90);
+    // A track of a kind the slate lacked is moved with the others.
+    let mut t = timelines(&[video()]);
+    t.finish_after(Duration::from_millis(1100));
+    t.set_tracks(&[video(), sound(8000)]);
+    t.finish_after(Duration::from_millis(1100));
+    assert_eq!(t.map(1, 0, ms(epoch, 1000), epoch), 1100 * 8);
+    assert_eq!(t.map(0, 0, ms(epoch, 1020), epoch), 1120 * 90);
 }

@@ -350,6 +350,7 @@ impl Harness {
             start_timeout,
             confine: confinement(),
             native_audio: native.is_some(),
+            ..FfmpegConfig::default()
         };
         let target = target.unwrap_or_else(|| Arc::new(ServerTarget(server.publishers())));
         let mut factory = FfmpegFactory::new(config.clone(), target);

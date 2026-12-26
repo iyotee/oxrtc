@@ -47,7 +47,7 @@ use oxrtc_core::{CancellationToken, Start};
 use tokio::time::Instant;
 
 use crate::ApiState;
-use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, QUICK_TIMEOUT, Query, Reply, text};
+use crate::routes::{Fail, MAX_SNAPSHOT_WIDTH, Query, Reply, text};
 use crate::unread::{Ignored, Route, whole};
 
 /// Most pictures the cache keeps, every stream and shape together.
@@ -147,42 +147,12 @@ fn start(query: &Query, ignored: &mut Vec<Ignored>) -> Start {
 /// `0` alone. A negative one is no age at all; at most [`MAX_CACHE_AGE`].
 #[must_use]
 pub fn go_duration(text: &str) -> Option<Duration> {
-    let (negative, mut rest) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    if rest == "0" {
-        return Some(Duration::ZERO);
-    }
-    if rest.is_empty() || rest.len() > 64 {
+    if text.len() > 64 {
         return None;
     }
-    let mut seconds = 0f64;
-    while !rest.is_empty() {
-        let number_end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
-        let (number, after) = rest.split_at(number_end);
-        if number.is_empty() || number == "." || number.matches('.').count() > 1 {
-            return None;
-        }
-        let value: f64 = number.parse().ok()?;
-        let unit_end = after.find(|c: char| c.is_ascii_digit() || c == '.').unwrap_or(after.len());
-        let (unit, next) = after.split_at(unit_end);
-        let scale = match unit {
-            "ns" => 1e-9,
-            "us" | "µs" | "μs" => 1e-6,
-            "ms" => 1e-3,
-            "s" => 1.0,
-            "m" => 60.0,
-            "h" => 3600.0,
-            _ => return None,
-        };
-        seconds += value * scale;
-        rest = next;
-    }
-    if negative {
-        return Some(Duration::ZERO);
-    }
-    Some(Duration::try_from_secs_f64(seconds).ok()?.min(MAX_CACHE_AGE))
+    let nanos = oxrtc_playback::duration::go_duration(text.as_bytes()).ok()?;
+    // A negative age is none at all.
+    Some(Duration::from_nanos(u64::try_from(nanos).unwrap_or(0)).min(MAX_CACHE_AGE))
 }
 
 struct Entry {
@@ -199,6 +169,12 @@ pub(crate) struct Stills {
 }
 
 impl Stills {
+    /// The pictures kept and their bytes, for the memory accounts (F21D2).
+    pub(crate) fn held(&self) -> (usize, usize) {
+        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        (entries.iter().map(|e| e.jpeg.len()).sum(), entries.len())
+    }
+
     /// The picture of `stream` in `shape` made no longer than `age` ago.
     pub(crate) fn get(&self, stream: &str, shape: Shape, age: Duration) -> Option<Bytes> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
@@ -239,10 +215,10 @@ fn answer(jpeg: Bytes) -> axum::response::Response {
         .into_response()
 }
 
-/// `GET /api/frame.jpeg`. Its deadline is its own: [`QUICK_TIMEOUT`] for the
-/// latest keyframe, as for every quick route; with `start=next`, the wait for
-/// the next keyframe ([`crate::Mp4Limits::frame_timeout`]) and as much again
-/// to encode it.
+/// `GET /api/frame.jpeg`. Its deadline is its own: the wait for the keyframe
+/// ([`crate::Mp4Limits::frame_timeout`]; a source still starting has none
+/// yet) and `api.request_timeout_seconds` ([`crate::QUICK_TIMEOUT`], 10 s) to encode it. The latest keyframe of a source
+/// that runs is answered at once.
 pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) -> Reply {
     let query = Query::of(request.uri())?;
     // go2rtc's `GetOrPatch`: `src` may be a source (the WebRTC Camera card's poster).
@@ -266,7 +242,7 @@ pub(crate) async fn frame_jpeg(State(state): State<ApiState>, request: Request) 
     } else {
         None
     };
-    let deadline = if next { state.mp4_limits.frame_timeout + QUICK_TIMEOUT } else { QUICK_TIMEOUT };
+    let deadline = state.mp4_limits.frame_timeout + state.timeouts.request();
     let shutdown =
         request.extensions().get::<crate::ws::Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
     let made = tokio::select! {

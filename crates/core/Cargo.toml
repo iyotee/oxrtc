@@ -15,6 +15,19 @@ futures-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 fastrand.workspace = true
+subtle = "2.6"
+# MediaMTX's `~pattern` path keys (decision D(B) of the paths programme): linear
+# in the name like Go's regexp, the same feature set as oxrtc-record's, so the
+# workspace compiles one copy. `regex-syntax` is the parser `regex` already
+# uses, read for Go's repetition limits; no feature of its own.
+regex = { version = "1.12", default-features = false, features = [
+    "std",
+    "unicode-case",
+    "unicode-gencat",
+    "unicode-perl",
+    "unicode-script",
+] }
+regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 
 [features]
 # The speaker fixtures and the conformance suite of crate::talk, for the protocol

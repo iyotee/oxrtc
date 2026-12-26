@@ -52,6 +52,9 @@ pub const MAX_STEP_BACK_SECS: i64 = 1;
 /// group of pictures runs ahead of real time by up to a GOP (6 s on the
 /// owner's cameras), one frame at a time, never in one step.
 pub const MAX_LEAD_SECS: i64 = 10;
+/// A source that takes the place of a slate ([`Timelines::finish_after`]) is
+/// put off by at most this to let the slate's last picture run its course.
+pub const MAX_FINISH: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy)]
 struct Anchor {
@@ -69,11 +72,23 @@ struct TrackClock {
     last: Option<(i64, Instant)>,
     /// The latest time given on this track.
     high: Option<i64>,
+    /// Its next anchor is placed by the pending [`Finish`].
+    awaits_finish: bool,
+}
+
+/// What a slate's last picture asks of the source that follows it.
+#[derive(Debug, Clone, Copy)]
+struct Finish {
+    /// The earliest the source may start, counted from the hub's epoch.
+    not_before: Duration,
+    /// How far the first anchor was moved: every other track's anchor moves by
+    /// the same, so the offsets between tracks survive.
+    shift: Option<Duration>,
 }
 
 impl TrackClock {
     fn new(kind: MediaKind, rate: u32) -> Self {
-        Self { kind, rate, anchor: None, last: None, high: None }
+        Self { kind, rate, anchor: None, last: None, high: None, awaits_finish: false }
     }
 
     fn restart(&mut self) {
@@ -92,16 +107,63 @@ impl TrackClock {
     }
 }
 
+/// What the clocks of a source reached: for each track its kind, its clock
+/// rate and the latest time given on it.
+pub(crate) type Highs = Vec<(MediaKind, u32, i64)>;
+
 /// The timelines of one source's tracks.
 #[derive(Debug, Default)]
 pub(crate) struct Timelines {
     tracks: Vec<TrackClock>,
+    /// What another source of the stream had reached when this one took its
+    /// place ([`Timelines::inherit`]): a track of a kind listed here starts
+    /// after it, as a track of a source that reconnects starts after its own
+    /// history.
+    inherited: Highs,
+    /// A slate's end, until every track has been anchored after it.
+    finish: Option<Finish>,
 }
 
 impl Timelines {
+    /// Nobody saw this history: the next run starts on the wall clock, but
+    /// after what a source this one replaced had reached, which is still to
+    /// be inherited.
+    pub(crate) fn forgotten(self) -> Self {
+        Self { tracks: Vec::new(), inherited: self.inherited, finish: None }
+    }
+
+    /// The latest time given on each track.
+    pub(crate) fn highs(&self) -> Highs {
+        self.tracks.iter().filter_map(|clock| clock.high.map(|high| (clock.kind, clock.rate, high))).collect()
+    }
+
+    /// Takes the place of a source that had reached `highs`: the first track
+    /// of each kind is anchored after that time, so that a reader of the
+    /// stream sees its dates go on, never back, across the change (a source
+    /// that ran ahead of the wall clock, as a transcode working through its
+    /// cached group of pictures does, would leave a step back otherwise).
+    pub(crate) fn inherit(&mut self, highs: &[(MediaKind, u32, i64)]) {
+        self.inherited = highs.to_vec();
+    }
+
     /// The source starts a new run: each track is anchored again at its next frame.
     pub(crate) fn restart(&mut self) {
-        self.tracks.iter_mut().for_each(TrackClock::restart);
+        self.finish = None;
+        self.tracks.iter_mut().for_each(|clock| {
+            clock.restart();
+            clock.awaits_finish = false;
+        });
+    }
+
+    /// The source that follows a slate starts no earlier than `not_before`
+    /// (from the hub's epoch): the first anchor made is moved there when the
+    /// wall clock would put it sooner, by at most [`MAX_FINISH`], and the
+    /// anchors of the other tracks by the same amount, so that a sound that
+    /// arrived before the picture it goes with keeps its offset (F24A3).
+    /// Called after [`Timelines::restart`] and [`Timelines::set_tracks`].
+    pub(crate) fn finish_after(&mut self, not_before: Duration) {
+        self.finish = Some(Finish { not_before, shift: None });
+        self.tracks.iter_mut().for_each(|clock| clock.awaits_finish = true);
     }
 
     /// The source's new track list. Each track continues the timeline of the
@@ -124,7 +186,14 @@ impl Timelines {
                         }
                         clock
                     }
-                    None => TrackClock::new(info.kind, rate),
+                    None => {
+                        let mut clock = TrackClock::new(info.kind, rate);
+                        if let Some(at) = self.inherited.iter().position(|(kind, ..)| *kind == info.kind) {
+                            let (_, from, high) = self.inherited.remove(at);
+                            clock.high = Some(rescale(high, from, rate));
+                        }
+                        clock
+                    }
                 }
             })
             .collect();
@@ -133,11 +202,19 @@ impl Timelines {
     /// The time on the timeline of a frame of `track` with the source
     /// timestamp `pts`, received at `received`. Never negative.
     pub(crate) fn map(&mut self, track: usize, pts: i64, received: Instant, epoch: Instant) -> i64 {
+        let _profiled = crate::prof_span!("timeline_map");
         let Some(clock) = self.tracks.get_mut(track) else { return pts.max(0) };
         let anchor = match clock.anchor {
             Some(anchor) if !clock.jumped(pts, received) => anchor,
             _ => {
-                let target = ticks(received.saturating_duration_since(epoch), clock.rate);
+                let since = received.saturating_duration_since(epoch);
+                let shift = match (&mut self.finish, std::mem::take(&mut clock.awaits_finish)) {
+                    (Some(finish), true) => {
+                        *finish.shift.get_or_insert_with(|| finish.not_before.saturating_sub(since).min(MAX_FINISH))
+                    }
+                    _ => Duration::ZERO,
+                };
+                let target = ticks(since.saturating_add(shift), clock.rate);
                 let step = i64::from(clock.rate / 25).max(1);
                 let out = clock.high.map_or(target, |high| target.max(high.saturating_add(step)));
                 let anchor = Anchor { source: pts, out };
@@ -159,6 +236,9 @@ impl Timelines {
         }
         clock.high = Some(clock.high.map_or(out, |high| high.max(out)));
         clock.last = Some((pts, received));
+        if self.finish.is_some() && !self.tracks.iter().any(|clock| clock.awaits_finish) {
+            self.finish = None;
+        }
         out
     }
 }

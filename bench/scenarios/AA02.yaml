@@ -1,0 +1,29 @@
+id: AA02
+title: A viewer of a dead camera - the camera never started, twenty viewers eight seconds apart
+measures: [always-available, first-frame]
+status: ready
+notes: >
+  The camera is never started: its server answers nothing for the stream and no publisher runs. Twenty WebRTC viewers
+  in headless Edge arrive one every eight seconds (`stagger_ms`), each a fresh session that is given up after its
+  first picture (or after 30 s without one) and never reconnects. Measured, for each arrival: the answer's status and
+  the time from its offer to the first picture (`first_picture_ms`), and what that picture was (a slate: the frame
+  code is not on it, framecode.classify says slate or dark); the run says the mean and the slowest first picture and
+  `no_picture`, the arrivals shown nothing at all. A viewer shown nothing is the figure, not a failed run.
+  Contenders: oxrtc (always_available: `connect_ms` and `after_ms` decide the first picture, F24B5 sweeps them), MediaMTX
+  (alwaysAvailable with the tracks of the camera's profile: the slate exists whether anyone reads or not, its own
+  default picture is dark and reads as `dark`), go2rtc (no feature: it answers an error at once and shows nothing),
+  and oxrtc without the section (OXRTC_BENCH_ALWAYS_AVAILABLE=0: it waits for its source and then answers an error).
+  Measured in the smoke run of F24B2 (a shortened run, never a result), 2026-12-22, one camera never started:
+  go2rtc 1.9.15 answers HTTP 500 `streams: wrong response on DESCRIBE` within 20-130 ms; MediaMTX 1.21.3 answers 201
+  after 0.9-2.0 s and its first picture (dark) is 1.2-2.2 s after the offer; oxrtc (v0.3.0 plus F24P1, the section
+  not wired in the binary yet) answers HTTP 500 `streams: no source delivered tracks` after 16 s, the bench's
+  `#timeout=15` plus a second (the plan's 8.2 s and 404 were measured with the default timeout). The RTSP side of
+  the same dead camera (MediaMTX about 1.4 s) is read by the plan's real-path test (apps/oxrtc/tests/always.rs), not
+  here: this row is the browser's.
+duration_s: 200
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25, audio: pcma}
+always: {cameras: all, camera: never}
+webrtc:
+  - {cameras: all, per_camera: 20, want: copy, decode_first: 20, cycles: 1, hold_ms: 1000, stagger_ms: 8000, reconnect: false}

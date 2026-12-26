@@ -10,6 +10,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::error::SpecError;
+use crate::secrets::{Within, extra_secret_keys, redact_ambiguous, redact_secret_options, redact_stream_keys};
 
 /// Longest accepted source string.
 pub const MAX_SPEC_LEN: usize = 4096;
@@ -25,7 +26,8 @@ pub fn timeout_secs(value: &str) -> Option<u64> {
 }
 
 /// Query keys whose values are hidden by [`SourceSpec::redacted`].
-const SECRET_KEYS: [&str; 9] = ["password", "pass", "pwd", "passwd", "token", "secret", "key", "auth", "credential"];
+pub(crate) const SECRET_KEYS: [&str; 9] =
+    ["password", "pass", "pwd", "passwd", "token", "secret", "key", "auth", "credential"];
 
 /// A parsed source description.
 #[derive(Clone, PartialEq, Eq)]
@@ -120,9 +122,12 @@ impl SourceSpec {
         &self.raw
     }
 
-    /// The text with user information and secret query values replaced by `***`.
+    /// The text with user information, secret query values and options, and
+    /// the stream key of an RTMP address ([`crate::secrets`]) replaced by
+    /// `***`, and so is every value the process knows to be a secret
+    /// ([`crate::secret_values`]).
     pub fn redacted(&self) -> String {
-        redact(&self.raw)
+        crate::secret_values::scrub_values(&redact_within(&self.raw, Within::Spec)).into_owned()
     }
 }
 
@@ -138,7 +143,9 @@ impl fmt::Debug for SourceSpec {
     }
 }
 
-/// Redacts every `scheme://userinfo@` and every secret query value in `raw`.
+/// Redacts every `scheme://userinfo@`, every secret query value and option,
+/// and every RTMP stream key ([`crate::secrets`]) in `raw`, a message or any
+/// other text.
 ///
 /// Over-redaction is accepted: the user information is everything between
 /// `://` and the last `@` before the next `://`, so a password holding a `/`,
@@ -146,6 +153,16 @@ impl fmt::Debug for SourceSpec {
 /// A `://` met before any `/` or `@` is still inside the user information
 /// (`rtsp://admin:ab://cd@cam`), so the segment runs on to the next one.
 pub fn redact(raw: &str) -> String {
+    let hidden = redact_within(raw, Within::Text);
+    // The values the process knows to be secrets (`crate::secret_values`) go
+    // last, so that what the passes above hid is not looked for again.
+    crate::secret_values::scrub_values(&hidden).into_owned()
+}
+
+fn redact_within(raw: &str, within: Within) -> String {
+    let raw = redact_header_values(raw);
+    let raw = redact_ambiguous(&raw, within);
+    let raw = raw.as_str();
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(at) = rest.find("://") {
@@ -162,7 +179,44 @@ pub fn redact(raw: &str) -> String {
         }
     }
     out.push_str(rest);
-    redact_query_values(&out)
+    let extra = extra_secret_keys(&out);
+    let out = redact_secret_options(&redact_query_values(&out, extra), within, extra);
+    redact_stream_keys(&out, within)
+}
+
+/// Hides the value of every `#header=Name: value` option (a credential, as a
+/// password is): `#header=Authorization: ***`; an option with no colon is
+/// hidden whole. Done before the rest, so that a value that looks like a URL
+/// with user information or a secret query is hidden by this and by nothing
+/// else.
+fn redact_header_values(raw: &str) -> String {
+    const OPTION: &str = "#header=";
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    // Whatever the case of the key: a `#Header=` is not sent (options are
+    // matched as written) but what was typed in it is a credential still.
+    while let Some(at) = find_ignore_ascii_case(rest, OPTION) {
+        let (head, tail) = rest.split_at(at + OPTION.len());
+        out.push_str(head);
+        let end = tail.find('#').unwrap_or(tail.len());
+        let (value, after) = tail.split_at_checked(end).unwrap_or((tail, ""));
+        match value.split_once(':') {
+            Some((name, _)) => {
+                out.push_str(name);
+                out.push_str(": ***");
+            }
+            None => out.push_str("***"),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The byte position of the first `needle` in `text`, letters compared
+/// without regard to case (`needle` is ASCII, so the position is on a boundary).
+fn find_ignore_ascii_case(text: &str, needle: &str) -> Option<usize> {
+    text.as_bytes().windows(needle.len()).position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// Where the user-information search of one URL stops: the next `://`, unless
@@ -183,7 +237,7 @@ fn userinfo_segment_end(tail: &str) -> usize {
     }
 }
 
-fn redact_query_values(text: &str) -> String {
+fn redact_query_values(text: &str, extra: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(sep) = rest.find(['?', '&']) {
@@ -193,7 +247,7 @@ fn redact_query_values(text: &str) -> String {
         let key = tail.get(..key_end).unwrap_or_default();
         let after_key = tail.get(key_end..).unwrap_or_default();
         out.push_str(key);
-        let secret = SECRET_KEYS.iter().any(|s| key.eq_ignore_ascii_case(s));
+        let secret = SECRET_KEYS.iter().chain(extra).any(|s| key.eq_ignore_ascii_case(s));
         match after_key.strip_prefix('=') {
             Some(value_and_more) if secret => {
                 let value_end = value_and_more.find(['&', '#']).unwrap_or(value_and_more.len());

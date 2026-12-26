@@ -27,11 +27,40 @@ pub struct Permissions {
     pub restart: bool,
     /// `api.allow_exit`: `POST /api/exit`.
     pub exit: bool,
+    /// `api.allow_reload` (`F22RL1`, D48's rule: off by default, like every
+    /// route that acts): `POST` and `GET /api/reload`.
+    pub reload: bool,
+    /// `api.allow_kick` (default `true`, F21C1): `POST
+    /// /api/v1/streams/{name}/restart` and `/kick`, and the sessions
+    /// `kick` of F21C2 - no more power than `DELETE /api/streams`, which is
+    /// on by default too.
+    pub allow_kick: bool,
+    /// `api.allow_hooks_test` (default `false`, F23 HKB1): `POST
+    /// /api/hooks/test`, which sends a synthetic event to one configured
+    /// endpoint. Off because it makes the server send a request on a caller's
+    /// word, even if only to the operator's own receivers.
+    pub hooks_test: bool,
+    /// `api.allow_path_changes` (default `false`, N-PATHS-REGEX PF2, D48's
+    /// rule): the routes that add, patch, replace and delete a path
+    /// configuration at run time (MediaMTX's `/v3/config/paths/*` and
+    /// oxrtc's own). Off because a path entry can name a source and a hook.
+    /// `api.allow_config_write` decides whether the change is kept in the file.
+    pub path_changes: bool,
 }
 
 impl Default for Permissions {
     fn default() -> Self {
-        Self { stream_changes: true, config_read: false, config_write: false, restart: false, exit: false }
+        Self {
+            stream_changes: true,
+            config_read: false,
+            config_write: false,
+            restart: false,
+            exit: false,
+            reload: false,
+            allow_kick: true,
+            hooks_test: false,
+            path_changes: false,
+        }
     }
 }
 
@@ -66,8 +95,17 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 5] =
-    ["allow_stream_changes", "allow_config_read", "allow_config_write", "allow_restart", "allow_exit"];
+pub const PERMISSION_KEYS: [&str; 9] = [
+    "allow_stream_changes",
+    "allow_config_read",
+    "allow_config_write",
+    "allow_restart",
+    "allow_exit",
+    "allow_reload",
+    "allow_kick",
+    "allow_hooks_test",
+    "allow_path_changes",
+];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
 pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path: &str) -> Result<bool, ConfigError> {
@@ -77,6 +115,10 @@ pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path:
         "allow_config_write" => &mut permissions.config_write,
         "allow_restart" => &mut permissions.restart,
         "allow_exit" => &mut permissions.exit,
+        "allow_reload" => &mut permissions.reload,
+        "allow_kick" => &mut permissions.allow_kick,
+        "allow_hooks_test" => &mut permissions.hooks_test,
+        "allow_path_changes" => &mut permissions.path_changes,
         _ => return Ok(false),
     };
     match value {

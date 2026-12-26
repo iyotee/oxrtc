@@ -12,15 +12,34 @@ publish = false
 name = "oxrtc"
 path = "src/main.rs"
 
+[features]
+# `profiling.sampler: native` (F21D3): a signal-based CPU sampler for Linux and
+# macOS, through the `pprof` crate, so that code with no span is seen too.
+# Never in a default or release build: see docs/PROFILING.md.
+profiling-sampler = ["oxrtc-diag/sampler"]
+
 [dependencies]
 oxrtc-core.workspace = true
+oxrtc-diag.workspace = true
+# `pem_roots`: the certificates of `hass.ca_file`, and of `playback.tls_listen` (F19).
+oxrtc-net.workspace = true
 oxrtc-api = { path = "../../crates/api" }
+oxrtc-auth = { path = "../../crates/auth" }
 oxrtc-ffmpeg = { path = "../../crates/ffmpeg" }
+oxrtc-hass = { path = "../../crates/hass" }
+oxrtc-record = { path = "../../crates/record" }
+oxrtc-hooks = { path = "../../crates/hooks" }
 oxrtc-http-client = { path = "../../crates/http-client" }
+oxrtc-logsink = { path = "../../crates/logsink" }
 # A camera's picture size from its SPS, which sizes its H.264 transcode (D57).
 oxrtc-mp4.workspace = true
+# The `onvif://` source: asks a camera where its stream is (F18, OVB2).
+oxrtc-onvif-client = { path = "../../crates/onvif-client" }
+oxrtc-rawnet = { path = "../../crates/rawnet" }
 oxrtc-rtsp-client = { path = "../../crates/rtsp-client" }
 oxrtc-rtsp-server = { path = "../../crates/rtsp-server" }
+# The slate of an always-available stream (F24P2): its picture and its silence.
+oxrtc-slate.workspace = true
 oxrtc-webrtc = { path = "../../crates/webrtc" }
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
@@ -34,6 +53,9 @@ log = { version = "0.4.35", features = ["std"] }
 # do not depend on what retina asks for.
 jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 thiserror = "2"
+# The password of `oxrtc auth hash`, typed without echo (F20A2): the one place a
+# terminal is read, safe code on our side (the platform calls are inside the crate).
+rpassword = "7"
 
 # The physical memory the output budget is sized from where there is no
 # /proc/meminfo (Windows, macOS: D45). Already in the graph as the tests'
@@ -41,7 +63,20 @@ thiserror = "2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo = { version = "0.30.13", default-features = false }
 
+# The Windows service mode (service.rs): the service control manager's own API
+# in safe Rust, the unsafe calls inside the crate (MIT OR Apache-2.0; its
+# dependencies bitflags, widestring, windows-sys and thiserror are in the graph
+# already).
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+
 [dev-dependencies]
+# Looks for the native sampler's marker in the built binary (sampler_binary.rs); already in the graph (http-client).
+memchr = "2"
+# The watcher's decision under any sequence of stamps and times (watch_tests.rs).
+proptest.workspace = true
+# A certificate and a TLS client for the HTTPS and RTSPS tests (D62).
+oxrtc-net = { workspace = true, features = ["testing"] }
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util"] }
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 base64 = "0.22"
@@ -55,6 +90,9 @@ futures-util.workspace = true
 sysinfo = { version = "0.30.13", default-features = false }
 # The stand-in of openIVR's sound de-duplicator writes G.711 (openivr_layout.rs).
 oxrtc-audio = { workspace = true, default-features = false }
+# docs/CODECS.md is held to what each crate answers (docs_codecs.rs): the ones the binary does not link itself.
+oxrtc-depacketize.workspace = true
+oxrtc-mpegts.workspace = true
 
 # killed.rs puts the binary in a job object, as openIVR's backend does (already
 # in the graph through oxrtc-ffmpeg; the workspace forbids unsafe code).

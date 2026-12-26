@@ -15,6 +15,8 @@ output with which codec is [BROWSERS.md](BROWSERS.md).
 | RTSP | `rtsp://host:8554/<name>` | low | every codec of the source, H.264, H.265, Motion JPEG, AAC, Opus, G.711, L16 | `crates/rtsp-server/tests/ffmpeg.rs`, `openivr_readers.rs` |
 | MSE (fragmented MP4 over the WebSocket) | `/api/ws?src=`, `{"type":"mse"}` | about 1 s | H.264, H.265, AAC, Opus, G.711 and L16 as FLAC | `apps/oxrtc/tests/ws_mse.rs`, `crates/api/tests/ws_mse.rs`, `ws_mse_hevc.rs` |
 | MP4 over HTTP | `/api/stream.mp4?src=`, `/api/frame.mp4?src=` | a group of pictures | H.264, H.265, AAC; FLAC and Opus on request | `apps/oxrtc/tests/stream_mp4.rs`, `crates/api/tests/stream_mp4.rs`, `frame_mp4.rs` |
+| AAC over HTTP | `/api/stream.aac?src=` | the sound's own, a few frames | AAC as ADTS, as it came | `crates/api/tests/stream_aac.rs`, `apps/oxrtc/tests/stream_aac.rs` |
+| MPEG-TS over HTTP | `/api/stream.ts?src=` | a group of pictures | H.264, H.265, AAC, Opus (not G.711) | `crates/api/tests/stream_ts.rs`, `apps/oxrtc/tests/stream_ts.rs` |
 | Motion JPEG | `/api/stream.mjpeg?src=`, `/api/frame.jpeg?src=`, `{"type":"mjpeg"}` | low | JPEG | `apps/oxrtc/tests/mjpeg.rs`, `crates/api/tests/stream_mjpeg.rs`, `frame_jpeg.rs`, `ws_mjpeg.rs` |
 | HLS and Low-Latency HLS | `/api/stream.m3u8?src=` | about 0.3 s with hls.js (Low-Latency), seconds with a plain player | MPEG-TS: H.264, H.265, AAC; fMP4: as MP4 | `apps/oxrtc/tests/hls.rs`, `crates/api/tests/hls.rs`, `ws_hls.rs` |
 | MPEG-DASH | `/api/stream.mpd?src=` | about 2.4 s with dash.js | fMP4 | `apps/oxrtc/tests/hls.rs`, `crates/api/tests/hls.rs` |
@@ -106,6 +108,25 @@ makes it a download. Codecs: H.264 or H.265 and AAC by default, `mp4=flac`
 adds G.711 and L16 as FLAC, `mp4=all` adds Opus, `video=` and `audio=`
 filter. `frame.mp4` is one keyframe with its length.
 
+    curl -u admin:change-me -o radio.aac "http://127.0.0.1:1984/api/stream.aac?src=garden&duration=60"
+    ffplay "http://admin:change-me@127.0.0.1:1984/api/stream.aac?src=garden"
+
+`stream.aac` is the stream's AAC track as ADTS (`audio/aac`, chunked): one
+header and one access unit a chunk, nothing re-encoded, so the sound is the
+camera's own and costs no CPU. `duration` and `filename` as `stream.mp4`.
+A stream whose sound is G.711 or Opus answers `404` and says so; for AAC
+from such a camera, give the source `#audio=aac`.
+
+    ffplay "http://admin:change-me@127.0.0.1:1984/api/stream.ts?src=garden"
+    curl -u admin:change-me -o clip.ts "http://127.0.0.1:1984/api/stream.ts?src=garden&duration=30"
+
+`stream.ts` is the stream as MPEG-TS (`video/mp2t`, chunked), nothing
+re-encoded: the first picture comes at once from the cached group of pictures,
+the PAT and the PMT are repeated before every keyframe and every 100 ms so that
+a player that joins late finds its tracks, and every picture carries the
+program clock reference. `video=h264&audio=aac` filter as go2rtc's do, `audio=opus`
+adds Opus; `duration` and `filename` as `stream.mp4`.
+
 ## Motion JPEG and stills
 
     <img src="http://127.0.0.1:1984/api/stream.mjpeg?src=garden">
@@ -117,6 +138,9 @@ stream an empty body). `frame.jpeg` takes `width`, `height`, `rotate` and
 `cache`. A page that cannot log in to the API (an `<img>` of another site)
 gets `401`: put the image behind the site's own server, or a reverse proxy
 that adds the credential.
+
+`stream.y4m` is a stream's picture as raw YUV4MPEG2 (a vision pipeline's input;
+at most four readers decode at once) - see [API.md](API.md).
 
 ## HLS and Low-Latency HLS
 
@@ -149,6 +173,20 @@ the browser can do, never its `User-Agent`, and moves on when one fails.
 `&mode=mse` (or `webrtc`, `hls`, `mjpeg`, a comma list) forces it, go2rtc's
 query. `/links.html?src=garden` lists every address of a stream with a copy
 button.
+
+## Across a slate (`always_available:`)
+
+Measured on the real path (`apps/oxrtc/tests/always.rs`): go2rtc 1.9.15 serves a camera that FFmpeg publishes
+(H.264 720p at 25 fps with A-law sound), oxrtc reads it with `quiet_ms: 2000`, and one FFmpeg reads oxrtc over
+RTSP with `-xerror` while the camera is taken away twice for 8 s. The reader never reconnects and decodes every
+picture; it is shown the camera, then the slate (1280x720, 10 pictures a second, with silent A-law beside it),
+then the camera again at the first keyframe, twice. Presentation times only rise in the pictures and in the
+sound, and the longest step is the 1.6 s of silence the source is given before it is called away (`quiet_ms`).
+A viewer that arrives in the middle of an outage gets a picture at once: `GET /api/frame.mp4` answered 200 in
+4 ms (the same request on a stream with no slate was not timed here). With the section absent the same run
+freezes as before: no picture reaches the reader. `stream.mp4` is one file with one init segment: at the slate the stream's parameter sets are
+the slate's, so the file ends there with "the stream's tracks changed" (measured, F24P4 owns the fix); RTSP,
+whose parameter sets travel in band, goes on.
 
 ## Not served yet
 

@@ -91,7 +91,32 @@ class Mediamtx(Server):
     provenance = "MediaMTX v1.21.3, run 2026-11-15"
 
     layouts = frozenset({"plain", "openivr", "real"})
+    always_mode = "alwaysAvailable: the camera's path as a static source, on demand off, its tracks from the camera's profile"
+    without = {"flv": "MediaMTX has no HTTP-FLV"}
+
+    def rtmp_url(self, stream: str) -> str | None:
+        return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
+
+    @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        return "unsupported by the reference: MediaMTX 1.21.3 has no Home Assistant source (D126: no hass, supervisor or ingress in its tree)"
+
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        if dialect == "ws":
+            return ("unsupported by the reference: MediaMTX 1.21.3 has no WebSocket dialect (its WebRTC source is WHEP only; "
+                    "measured 2026-12-14: `source: ws://...` and `source: webrtc:...` are refused as 'invalid source')")
+        return None
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """MediaMTX's `whep://` source: the go2rtc route `/api/webrtc?src=` or MediaMTX's own `/<path>/whep`."""
+        if upstream == "mediamtx":
+            return f"whep://{host}:{port}/{stream}/whep"
+        return f"whep://{host}:{port}/api/webrtc?src={stream}"
+
     unsupported = {
+        "onvif": "unsupported by the reference: MediaMTX 1.21.3 has no ONVIF (no source, no device, no discovery)",
         "mse": "MediaMTX has no MSE output (go2rtc's /api/ws is not a MediaMTX route)",
         "mp4": "MediaMTX serves no progressive MP4 of a live stream",
         "mjpeg": "MediaMTX has no Motion JPEG output",
@@ -180,7 +205,14 @@ class Mediamtx(Server):
             copy = self.stream(cam.index)
             for name, url in ((copy, cam.main_url), (self.stream(cam.index, sub=True), cam.sub_url)):
                 if url:
-                    paths[name] = {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True}
+                    # `rtspTransport` is the RTSP source's; a WHEP one (`whep://`) has none
+                    # A recorded path keeps its source open (F19B2): MediaMTX's recorder is not a reader, and
+                    # a source started on demand would never start for it - recording on demand records nothing.
+                    paths[name] = {"source": url, "sourceOnDemand": not self.record,
+                                   **({} if url.startswith("whep") else {"rtspTransport": "tcp"}),
+                                   # the camera's own stream only, as every contender records it (the substream is
+                                   # a second, smaller copy of the same picture: not what the FFmpeg writer takes)
+                                   **({"record": False} if self.record and name != copy else {})}
             for want in sorted(wants - {"copy"}):
                 if want != "h264":
                     raise ValueError(f"mediamtx adapter: no transcode recipe for {want!r}")
@@ -203,7 +235,49 @@ class Mediamtx(Server):
                     ),
                     "runOnDemandRestart": True,
                 }
+        self._always(paths)
+        if self.ingest:
+            # A published stream has no source path of its own: MediaMTX's catch-all takes the publisher
+            # (and the camera's substream is not pulled either).
+            for name in self.ingest:
+                paths.pop(name, None)
+                paths.pop(f"{name}_sub", None)
+            paths["all_others"] = {}
         return paths
+
+    def _always(self, paths: dict[str, dict]) -> None:
+        """`alwaysAvailable` on the paths a scenario's `always:` names (F24B1): MediaMTX refuses it beside
+        `sourceOnDemand`, so the source is connected all the time; its tracks are the camera's profile's (a source
+        whose tracks differ from the declared ones is refused: measured, PLAN-F24-ALWAYS.md 2.1) or, with a file, the
+        clip's (`alwaysAvailableFile` excludes the track list)."""
+        if not self.always:
+            return
+        for name in self.always["streams"]:
+            path = paths.get(name)
+            if path is None:
+                raise ValueError(f"mediamtx adapter: always-available stream {name!r} is not one of the paths")
+            path.pop("sourceOnDemand", None)
+            path["alwaysAvailable"] = True
+            if self.always["file"]:
+                path["alwaysAvailableFile"] = Path(self.always["file"]).as_posix()
+            else:
+                path["alwaysAvailableTracks"] = [dict(t) for t in self.always["tracks"]]
+
+    def _record_defaults(self) -> dict:
+        """`pathDefaults.record*` (F19B1): the run's `record:` applied to every path (mediamtx.yml's
+        own key names, held to by docs/COMPATIBILITY.md's "From MediaMTX" table)."""
+        rec = self.record
+        template = str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix())
+        if rec is None:  # playback of a tree built ahead of the run (REC2): where to read it, nothing is recorded
+            return {"recordPath": template}
+        return {
+            "record": True,
+            "recordPath": template,
+            "recordFormat": rec["format"],
+            "recordPartDuration": f"{rec['part_ms']}ms",
+            "recordSegmentDuration": f"{rec['segment_s']}s",
+            "recordDeleteAfter": f"{rec['delete_after_s']}s",
+        }
 
     def config(self, wants: set[str]) -> dict:
         return {
@@ -211,8 +285,10 @@ class Mediamtx(Server):
             "logDestinations": ["stdout"],
             "authMethod": "internal",
             "authInternalUsers": [
-                {"user": "any", "pass": "", "ips": ["127.0.0.1/32"],
-                 "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}]},
+                # X01's attacker speaks from 127.0.0.2 and up (options: allow_ips): the same access as the viewer's
+                {"user": "any", "pass": "",
+                 "ips": [self.options.get("allow_ips", "127.0.0.1/32"), *(["10.77.0.0/30"] if self.in_lab else [])],
+                 "permissions": [{"action": "publish"}, {"action": "read"}, {"action": "api"}, {"action": "playback"}]},
             ],
             "api": True,
             "apiAddress": f"127.0.0.1:{self.api_port}",
@@ -225,7 +301,8 @@ class Mediamtx(Server):
             "rtspAddress": f"127.0.0.1:{self.rtsp_port}",
             "rtpAddress": f"127.0.0.1:{self.rtp_port}",
             "rtcpAddress": f"127.0.0.1:{self.rtcp_port}",
-            "rtmp": False,
+            "rtmp": self.rtmp,
+            **({"rtmpAddress": f"127.0.0.1:{self.rtmp_port}", "rtmpEncryption": "no"} if self.rtmp else {}),
             "hls": bool(self.outputs),
             "srt": False,
             # MediaMTX 1.21 listens for MoQ on :8892 and :8893 by default, and a lane's own MoQ server
@@ -233,14 +310,17 @@ class Mediamtx(Server):
             "moq": False,
             **({"hlsAddress": f"127.0.0.1:{self.hls_port}", "hlsVariant": "lowLatency"} if self.outputs else {}),
             "webrtc": True,
-            "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
+            "webrtcAddress": f"{'0.0.0.0' if self.in_lab else '127.0.0.1'}:{self.webrtc_http_port}",
             # every interface, as for go2rtc (servers/go2rtc.py says why)
             "webrtcLocalUDPAddress": f":{self.webrtc_port}",
             "webrtcLocalTCPAddress": "",
             "webrtcIPsFromInterfaces": True,
-            "webrtcAdditionalHosts": ["127.0.0.1"],
+            "webrtcAdditionalHosts": ["127.0.0.1", *([self.viewer_host] if self.in_lab else [])],
             # No STUN, as for go2rtc: a public STUN server is not the server's speed.
             "webrtcICEServers2": [],
+            "playback": bool(self.record or self.playback),
+            **({"playbackAddress": f"127.0.0.1:{self.playback_port}"} if self.record or self.playback else {}),
+            **({"pathDefaults": self._record_defaults()} if self.record or self.playback else {}),
             "paths": self.paths(wants),
         }
 
@@ -257,7 +337,27 @@ class Mediamtx(Server):
         return f"http://127.0.0.1:{self.api_port}/v3/paths/list"
 
     def whep_url(self, stream: str) -> str:
-        return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whep"
+        return f"http://{self.viewer_host}:{self.webrtc_http_port}/{stream}/whep"
+
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /<path>/whip` on the WebRTC listener, a path that `all_others` takes (the bench's ingest paths)."""
+        return f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/whip"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """MediaMTX's own page: devices, codec and bitrate to choose, a button to press."""
+        return {"driver": "mediamtx", "url": f"http://127.0.0.1:{self.webrtc_http_port}/{stream}/publish"}
+
+    def publish_ready(self) -> bool:
+        return self.healthy() and self.request("OPTIONS", self.publish_url("x") or "")[0] in (200, 204)
+
+    hostile_unsupported = {
+        "ice_tcp": "MediaMTX's WebRTC ICE-TCP listener is off unless webrtcLocalTCPAddress is set (the bench leaves it off)",
+        "ws": "MediaMTX has no WebSocket route",
+    }
+
+    def hostile_listeners(self) -> dict[str, int | None]:
+        # the HTTP listener a viewer's WHEP offer goes to is the WebRTC one; the control API is another listener
+        return {"http": self.webrtc_http_port, "rtsp": self.rtsp_port, "ice_tcp": None}
 
     def version(self) -> str | None:
         from common import binary_version

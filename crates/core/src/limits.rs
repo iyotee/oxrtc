@@ -93,6 +93,9 @@ pub struct Limits {
     pub declined_backoff_initial: Duration,
     /// See `declined_backoff_initial`.
     pub declined_backoff_max: Duration,
+    /// Outbound pushes: how many, and how a failed one is retried
+    /// ([`crate::push`]).
+    pub push: crate::push::PushLimits,
     /// Two-way audio: lines, queues, durations, caches ([`crate::talk`]).
     pub talk: crate::talk::TalkLimits,
 }
@@ -166,7 +169,76 @@ impl Default for Limits {
             auth_backoff_max: Duration::from_secs(600),
             declined_backoff_initial: Duration::from_secs(5),
             declined_backoff_max: Duration::from_secs(60),
+            push: crate::push::PushLimits::default(),
             talk: crate::talk::TalkLimits::default(),
         }
+    }
+}
+
+/// The names of the limits [`Limits::live_changes`] and
+/// [`Limits::with_live_from`] move while the hub runs, each the name of the
+/// field. Every other field is read at start (a timing every running source
+/// has already taken, a size a channel was built with): a change of one
+/// needs a restart.
+pub const LIVE_LIMITS: &[&str] = &[
+    "max_streams",
+    "max_consumers_per_stream",
+    "idle_grace",
+    "transcode_idle_grace",
+    "live_queue",
+    "recorder_queue",
+    "gop_cache_bytes",
+];
+
+impl Limits {
+    /// Which of [`LIVE_LIMITS`] differ between `self` and `wanted`.
+    pub fn live_changes(&self, wanted: &Limits) -> Vec<&'static str> {
+        let moved = [
+            self.max_streams != wanted.max_streams,
+            self.max_consumers_per_stream != wanted.max_consumers_per_stream,
+            self.idle_grace != wanted.idle_grace,
+            self.transcode_idle_grace != wanted.transcode_idle_grace,
+            self.live_queue != wanted.live_queue,
+            self.recorder_queue != wanted.recorder_queue,
+            self.gop_cache_bytes != wanted.gop_cache_bytes,
+        ];
+        LIVE_LIMITS.iter().zip(moved).filter(|(_, moved)| *moved).map(|(name, _)| *name).collect()
+    }
+
+    /// `self` with the [`LIVE_LIMITS`] taken from `wanted`.
+    pub fn with_live_from(&self, wanted: &Limits) -> Limits {
+        Limits {
+            max_streams: wanted.max_streams,
+            max_consumers_per_stream: wanted.max_consumers_per_stream,
+            idle_grace: wanted.idle_grace,
+            transcode_idle_grace: wanted.transcode_idle_grace,
+            live_queue: wanted.live_queue,
+            recorder_queue: wanted.recorder_queue,
+            gop_cache_bytes: wanted.gop_cache_bytes,
+            ..self.clone()
+        }
+    }
+}
+
+/// The hub's limits as one shared, replaceable value: the hub, every stream
+/// and every slot hold the same cell, so [`crate::Hub::set_limits`] reaches
+/// them all. A reader takes a snapshot ([`LimitsCell::get`]) and never sees a
+/// half-changed set; a change is read by what asks next (a new consumer, an
+/// idle check, a new subscription), and nothing already running is cut by it.
+#[derive(Debug, Clone)]
+pub struct LimitsCell(std::sync::Arc<std::sync::RwLock<std::sync::Arc<Limits>>>);
+
+impl LimitsCell {
+    pub(crate) fn new(limits: Limits) -> Self {
+        Self(std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(limits))))
+    }
+
+    /// The limits now.
+    pub fn get(&self) -> std::sync::Arc<Limits> {
+        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn set(&self, limits: Limits) {
+        *self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) = std::sync::Arc::new(limits);
     }
 }

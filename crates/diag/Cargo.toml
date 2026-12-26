@@ -1,0 +1,33 @@
+[package]
+name = "oxrtc-diag"
+description = "The span profiler and the pprof encoder of oxrtc (F21D1): busy time per span path, read back as pprof's profile.proto, collapsed stacks and a plain top table. No network I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`): the pprof encoder on an
+# arbitrary table. Never enabled by a build of the server.
+fuzzing = []
+# The native CPU sampler (F21D3, D-number in DECISIONS.md): `pprof`, a
+# signal-based sampler for Linux and macOS. Off in every default and release
+# build; on Windows the feature builds and refuses at start (no safe sampler).
+sampler = ["dep:pprof"]
+
+[dependencies]
+oxrtc-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+pprof = { version = "0.15", default-features = false, features = ["large-depth"], optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

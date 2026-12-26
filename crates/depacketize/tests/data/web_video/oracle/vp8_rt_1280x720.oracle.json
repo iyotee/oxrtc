@@ -1,0 +1,138 @@
+{
+ "clip": "vp8_rt_1280x720",
+ "codec": "vp8",
+ "pix_fmt": "yuv420p",
+ "stream": {
+  "codec_name": "vp8",
+  "profile": "0",
+  "width": 1280,
+  "height": 720,
+  "coded_width": 1280,
+  "coded_height": 720,
+  "pix_fmt": "yuv420p",
+  "level": -99,
+  "has_b_frames": 0
+ },
+ "frames": [
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 0,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 1,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 2,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 3,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 4,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 5,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 1,
+   "pict_type": "I",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 6,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 7,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 8,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 9,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 10,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  },
+  {
+   "key_frame": 0,
+   "pict_type": "P",
+   "width": 1280,
+   "height": 720,
+   "pix_fmt": "yuv420p",
+   "pts": 11,
+   "color_range": "tv",
+   "color_space": "bt470bg"
+  }
+ ]
+}

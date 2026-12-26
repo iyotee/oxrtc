@@ -10,7 +10,7 @@ use oxrtc_core::{Codec, MediaKind, TrackInfo};
 use str0m::change::{SdpAnswer, SdpOffer};
 use str0m::config::DtlsCert;
 use str0m::crypto::CryptoProvider;
-use str0m::media::{Direction, MediaKind as RtcKind, Mid, Pt};
+use str0m::media::{Direction, MediaKind as RtcKind, Mid};
 use str0m::net::TcpType;
 use str0m::{Candidate, Rtc, RtcConfig};
 use tracing::{debug, warn};
@@ -20,13 +20,9 @@ use crate::candidates::LocalCandidates;
 use crate::offer::OfferedCodecs;
 use crate::payload::Output;
 
-/// str0m's own payload types for H.265 and its retransmissions (the answer
-/// takes the offer's numbers).
-const H265_PT: u8 = 102;
-const H265_RTX_PT: u8 = 103;
-
 /// A configuration that offers, per media, only the codec the subscription
-/// delivers (every offered one when it delivers none). ICE-lite with host
+/// delivers (every offered one when it delivers none), and the codec the
+/// browser's microphone is received in (`mic`). ICE-lite with host
 /// candidates only; full ICE as soon as a server-reflexive or relayed
 /// candidate is offered, which ICE-lite cannot have (RFC 8445 section 2.5,
 /// and str0m refuses them).
@@ -35,6 +31,7 @@ pub(crate) fn rtc_config(
     cert: &DtlsCert,
     codecs: &OfferedCodecs,
     tracks: &[TrackInfo],
+    mic: Option<Codec>,
     lite: bool,
 ) -> RtcConfig {
     let mut config = RtcConfig::new()
@@ -45,31 +42,18 @@ pub(crate) fn rtc_config(
     for (kind, offered) in [(MediaKind::Video, &codecs.video), (MediaKind::Audio, &codecs.audio)] {
         let delivered: Vec<Codec> =
             tracks.iter().filter(|t| t.kind == kind && offered.contains(&t.codec)).map(|t| t.codec).collect();
-        let enable = if delivered.is_empty() { offered.clone() } else { delivered };
+        let mut enable = if delivered.is_empty() { offered.clone() } else { delivered };
+        // What the browser's microphone sends is received on the same
+        // codec list: enabled for the session, whatever it sends the viewer.
+        if let Some(mic) = mic
+            && mic.kind() == kind
+            && !enable.contains(&mic)
+        {
+            enable.push(mic);
+        }
+        let enabling = crate::codecs::Enabling { tracks, offered: codecs };
         for codec in enable {
-            config = match codec {
-                Codec::H264 => config.enable_h264(true),
-                // The camera's own profile, tier and level, so that str0m
-                // matches the offer's payload type of that profile (Main 10
-                // is not Main) and the answer names what is sent; the
-                // offer's own when none of its types takes the camera's
-                // (`hevc::answered`).
-                Codec::H265 => match crate::hevc::answered(
-                    tracks.iter().find_map(oxrtc_core::h265_receiver::camera_of).as_ref(),
-                    &codecs.h265,
-                ) {
-                    Some(own) => {
-                        let (pt, rtx) = (Pt::new_with_value(H265_PT), Some(Pt::new_with_value(H265_RTX_PT)));
-                        config.codec_config().add_h265(pt, rtx, own.profile, own.tier, own.level);
-                        config
-                    }
-                    None => config.enable_h265(true),
-                },
-                Codec::Opus => config.enable_opus(true, false),
-                Codec::Pcma => config.enable_pcma(true, false),
-                Codec::Pcmu => config.enable_pcmu(true, false),
-                _ => config,
-            };
+            config = crate::codecs::enable(config, codec, &enabling);
         }
     }
     // An offer whose video lists nothing this server sends, to a stream with
@@ -94,10 +78,13 @@ pub(crate) fn rtc_config(
 /// the id the offer gave it (Chromium offers it on its video line).
 const PLAYOUT_DELAY_ID: u8 = 12;
 
-/// The playout-delay header extension, accepted from the offer when the
-/// session's picture carries it: lip sync off (`Playout::lip_sync`, D30).
-pub(crate) fn with_playout(config: RtcConfig, playout: crate::Playout) -> RtcConfig {
-    if playout.lip_sync { config } else { config.set_extension(PLAYOUT_DELAY_ID, str0m::rtp::Extension::PlayoutDelay) }
+/// The playout-delay header extension, accepted from the offer: with lip sync
+/// off every picture carries it (0 to 0, D30), with it on a picture carries
+/// it only while its source's keyframes come late (W8, `crate::lateness`).
+/// An answer that accepts it and a picture without it leave the browser's
+/// playout as it is.
+pub(crate) fn with_playout(config: RtcConfig) -> RtcConfig {
+    config.set_extension(PLAYOUT_DELAY_ID, str0m::rtp::Extension::PlayoutDelay)
 }
 
 /// The str0m candidates of a candidate set, in order of preference.

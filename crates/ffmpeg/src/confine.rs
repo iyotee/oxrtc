@@ -116,6 +116,25 @@ impl Confinement {
     /// The wrapper's command line for `bin` (its arguments follow), with the
     /// environment FFmpeg will have.
     pub(crate) fn plan(&self, bin: &Path, env: &[(String, String)]) -> Plan {
+        self.plan_reading(bin, env, &[])
+    }
+
+    /// [`plan`](Self::plan) with `more` to read besides: the one file a sound
+    /// of `talk.media_dirs` is played from (and nothing else of its directory).
+    pub(crate) fn plan_reading(&self, bin: &Path, env: &[(String, String)], more: &[PathBuf]) -> Plan {
+        self.plan_access(bin, env, more, &[])
+    }
+
+    /// [`plan_reading`](Self::plan_reading) with `devices` besides: the
+    /// camera, microphone or render nodes a source's own device may use, read,
+    /// written and `ioctl`ed (F16 FFIN3).
+    pub(crate) fn plan_access(
+        &self,
+        bin: &Path,
+        env: &[(String, String)],
+        more: &[PathBuf],
+        devices: &[PathBuf],
+    ) -> Plan {
         let var = |name: &str| env.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
         let program = resolve(bin, var("PATH"));
         let mut read: Vec<PathBuf> = READ.iter().map(PathBuf::from).collect();
@@ -128,6 +147,7 @@ impl Confinement {
             }
         }
         read.extend(var("LD_LIBRARY_PATH").into_iter().flat_map(std::env::split_paths).filter(|p| p.is_absolute()));
+        read.extend(more.iter().filter(|p| p.is_absolute()).cloned());
         read.dedup();
         Plan {
             check: false,
@@ -136,14 +156,40 @@ impl Confinement {
             read,
             write: WRITE.iter().map(PathBuf::from).collect(),
             connect: CONNECT.iter().map(PathBuf::from).collect(),
+            devices: devices.iter().filter(|p| p.is_absolute()).cloned().collect(),
             program: Some(program),
             args: Vec::new(),
         }
     }
 
     /// The program and arguments that start `bin` with `args`, confined.
+    #[cfg(test)]
     pub(crate) fn wrap(&self, bin: &Path, args: &[String], env: &[(String, String)]) -> (PathBuf, Vec<OsString>) {
-        let mut argv = self.plan(bin, env).to_args();
+        self.wrap_reading(bin, args, env, &[])
+    }
+
+    /// [`wrap`](Self::wrap) with `more` files FFmpeg may read.
+    #[cfg(test)]
+    pub(crate) fn wrap_reading(
+        &self,
+        bin: &Path,
+        args: &[String],
+        env: &[(String, String)],
+        more: &[PathBuf],
+    ) -> (PathBuf, Vec<OsString>) {
+        self.wrap_access(bin, args, env, more, &[])
+    }
+
+    /// [`wrap_reading`](Self::wrap_reading) with `devices` FFmpeg may open.
+    pub(crate) fn wrap_access(
+        &self,
+        bin: &Path,
+        args: &[String],
+        env: &[(String, String)],
+        more: &[PathBuf],
+        devices: &[PathBuf],
+    ) -> (PathBuf, Vec<OsString>) {
+        let mut argv = self.plan_access(bin, env, more, devices).to_args();
         argv.extend(args.iter().map(OsString::from));
         (self.wrapper.clone(), argv)
     }

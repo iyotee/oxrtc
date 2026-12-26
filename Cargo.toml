@@ -14,10 +14,26 @@ repository = "https://github.com/iyotee/oxrtc"
 [workspace.dependencies]
 oxrtc-core = { path = "crates/core", version = "0.3.0" }
 oxrtc-net = { path = "crates/net", version = "0.3.0" }
+oxrtc-diag = { path = "crates/diag", version = "0.3.0" }
+oxrtc-metrics = { path = "crates/metrics", version = "0.3.0" }
 oxrtc-depacketize = { path = "crates/depacketize", version = "0.3.0" }
 oxrtc-audio = { path = "crates/audio", version = "0.3.0" }
+oxrtc-flv = { path = "crates/flv", version = "0.3.0" }
 oxrtc-mp4 = { path = "crates/mp4", version = "0.3.0" }
 oxrtc-mpegts = { path = "crates/mpegts", version = "0.3.0" }
+oxrtc-playback = { path = "crates/playback", version = "0.3.0" }
+oxrtc-recstore = { path = "crates/recstore", version = "0.3.0" }
+oxrtc-rawnet = { path = "crates/rawnet", version = "0.3.0" }
+oxrtc-rawfmt = { path = "crates/rawfmt", version = "0.3.0" }
+oxrtc-rtmp = { path = "crates/rtmp", version = "0.3.0" }
+oxrtc-record = { path = "crates/record", version = "0.3.0" }
+oxrtc-onvif = { path = "crates/onvif", version = "0.3.0" }
+oxrtc-rest = { path = "crates/rest", version = "0.3.0" }
+oxrtc-codec = { path = "crates/codec", version = "0.3.0" }
+oxrtc-hooks = { path = "crates/hooks", version = "0.3.0" }
+oxrtc-slate = { path = "crates/slate", version = "0.3.0" }
+oxrtc-hls-media = { path = "crates/hls-media", version = "0.3.0" }
+oxrtc-hls-playlist = { path = "crates/hls-playlist", version = "0.3.0" }
 
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false }
@@ -54,3 +70,11 @@ dbg_macro = "deny"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# For a profiler, not for a release (F21D3, docs/PROFILING.md): the release
+# build with its symbols kept and line tables, so that perf, ETW's WPA and
+# Instruments name functions, and the native sampler names them too.
+[profile.profiling]
+inherits = "release"
+debug = 1
+strip = "none"

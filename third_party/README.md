@@ -71,7 +71,34 @@ to) could not be read (D20, R8). The patch makes the stream the caller's, in
    camera ingest depacketizes the raw packets itself (D26, R11) and builds the
    same depacketizer from it (AAC's `config`, H.264's
    `sprop-parameter-sets`); a field and an accessor, the parser's logic is
-   not touched.
+   not touched;
+5. `client/mod.rs`: `Session::peer_addr()`, the address the session's
+   connection reached, which the connection context already holds for its error
+   messages and which `GET /api/streams` shows as the producer's
+   `remote_addr` (F13C1); an accessor, no logic touched;
+6. UDP unicast done right (F13C2, D140), upstream's `Transport::Udp` being
+   "experimental" (no reorder buffer, OS-chosen ports, no hint of the loss):
+   `src/client/udp_reorder.rs` (new: a bounded reorder buffer, sans-io, with
+   its tests and `ReorderProbe` for the fuzz target), and in `src/client/mod.rs`
+   and `src/lib.rs`: `UdpTransportOptions` (`port_range`, `recv_buffer`,
+   `any_port`, `reorder`), the port pair taken from a range with the receive
+   buffer asked of the OS, the datagrams of a stream checked on arrival (the
+   server's address, the SSRC, the payload type) and put in order before the
+   RTP handler sees them, receiver-report statistics counted on arrival,
+   `Session::udp_stats()`, the `source=` the server names ignored unless it is
+   the server's own address, and `ConnectionReset` (Windows' answer to a
+   datagram sent to a closed port) ignored on receive as `ConnectionRefused` is.
+   `src/testutil.rs` no longer installs upstream's `mylog` logger (not a
+   dependency of this copy), so `cargo test --manifest-path
+   third_party/retina/Cargo.toml --lib` builds again; its fixtures need LF line
+   endings (a Windows checkout with `core.autocrlf=true` fails 50 of them, before
+   and after the patch).
+7. `client/mod.rs`, `Session::setup` (F13C3, D144): the session's carrier flag
+   (`TcpStreams` / `UdpStreams`) is recorded after the camera has accepted the
+   SETUP, not before it is sent. A SETUP the camera refuses (461 to a UDP
+   transport) used to leave the flag set, so the same stream could not be asked
+   again over TCP on the same session; now it can, which is what the automatic
+   transport does (MediaMTX does the same on the connection it has);
 
 Nothing else differs: no code of the TCP path, the parser's logic, the
 depacketizers or the session logic is touched. `tests/rtsps.rs` in `crates/rtsp-client` runs
@@ -83,6 +110,10 @@ To check the copy against the release:
 diff -r ~/.cargo/registry/src/*/retina-0.4.22 third_party/retina
 ```
 
-Only `src/tokio.rs`, `src/client/mod.rs` and `src/client/parse.rs` differ (and the release's
-`.cargo-ok` and `.cargo_vcs_info.json`, which are not copied). The copy goes
+Only `src/tokio.rs`, `src/lib.rs`, `src/testutil.rs`, `src/client/mod.rs`, `src/client/rtp.rs`, `src/client/parse.rs` and `src/client/udp_reorder.rs` (new) differ (and the release's
+`.cargo-ok` and `.cargo_vcs_info.json`, which are not copied), and `diff` names
+`LICENSE-MIT.txt` and `LICENSE-APACHE.txt` as present in the copy alone: the
+crates.io release ships no licence text, so the two are copied from the tag
+`v0.4.22` of [scottlamb/retina](https://github.com/scottlamb/retina) (MIT or
+Apache-2.0), which also puts them in a release archive's notices. The copy goes
 when retina has the hook, or TLS, and the accessor itself.

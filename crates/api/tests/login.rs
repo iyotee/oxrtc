@@ -102,6 +102,10 @@ async fn a_token_only_server_sends_a_browser_to_its_login_page_and_challenges_no
     let sent = send(&api, Method::GET, "/stream.html?src=cam%201&mode=mse", &navigate, "", None).await;
     assert_eq!(sent.status, StatusCode::SEE_OTHER);
     assert_eq!(sent.header("location"), "login.html?next=stream.html%3Fsrc%3Dcam%25201%26mode%3Dmse");
+    // go2rtc's page, bookmarked with its query, comes back to itself after the login (the `+` of media=video+audio kept as it came).
+    let magic = send(&api, Method::GET, "/webrtc.html?src=cam&media=video+audio", &navigate, "", None).await;
+    assert_eq!(magic.status, StatusCode::SEE_OTHER);
+    assert_eq!(magic.header("location"), "login.html?next=webrtc.html%3Fsrc%3Dcam%26media%3Dvideo%2Baudio");
     assert_eq!(sent.header("cache-control"), "no-store");
     let root = send(&api, Method::GET, "/", &navigate, "", None).await;
     assert_eq!(root.header("location"), "login.html?next=index.html");
@@ -121,7 +125,9 @@ async fn a_token_only_server_sends_a_browser_to_its_login_page_and_challenges_no
         assert_eq!(sent.header("www-authenticate"), "Bearer realm=\"oxrtc\"", "{uri}");
     }
     // The login page and what it needs, read without a credential.
-    for path in ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg"] {
+    for path in
+        ["/login.html", "/ui/login.js", "/ui/style.css", "/ui/icon.svg", "/ui/logo-light.svg", "/ui/logo-dark.svg"]
+    {
         let sent = send(&api, Method::GET, path, &navigate, "", None).await;
         assert_eq!(sent.status, StatusCode::OK, "{path}");
         assert!(sent.header("content-security-policy").contains("default-src 'none'"), "{path}");

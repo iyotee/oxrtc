@@ -74,10 +74,10 @@ fn navigates(headers: &HeaderMap) -> bool {
 /// browser's own prompt, a kiosk's preset credential, as before D58) and a
 /// page that goes to the login page when the prompt is cancelled. `None`
 /// for anything else.
-pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Response> {
+pub(crate) fn login_page_for(settings: &crate::live::Settings, request: &Request) -> Option<Response> {
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let path = request.uri().path();
-    if !state.web_ui || !reads || !crate::web::is_page(path) || !navigates(request.headers()) {
+    if !settings.web_ui || !reads || !crate::web::is_page(path) || !navigates(request.headers()) {
         return None;
     }
     let page = path.trim_start_matches('/');
@@ -90,7 +90,7 @@ pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Resp
     // Relative: the same directory under a reverse proxy's path too.
     let target = format!("login.html?next={next}");
     let ended = !crate::session::presented(request.headers()).is_empty();
-    let mut response = if state.auth.has_basic() && !ended {
+    let mut response = if settings.auth.has_basic() && !ended {
         // `byte_serialize` leaves no quote, `<` or `&` in `target`.
         let body = format!(
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" \
@@ -101,9 +101,10 @@ pub(crate) fn login_page_for(state: &ApiState, request: &Request) -> Option<Resp
         let headers = response.headers_mut();
         headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BASIC_CHALLENGE));
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-        if let Ok(policy) =
-            HeaderValue::from_str(&crate::web::content_security_policy(request.headers(), &state.framing.directive()))
-        {
+        if let Ok(policy) = HeaderValue::from_str(&crate::web::content_security_policy(
+            request.headers(),
+            &settings.framing.directive(),
+        )) {
             headers.insert(header::CONTENT_SECURITY_POLICY, policy);
         }
         response
@@ -189,7 +190,7 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
         Ok(attempt) => attempt,
         Err(wait) => return too_many(&state, peer, wait),
     };
-    let secure = over_https(request.headers());
+    let secure = over_https(request.headers()) || crate::mp4::is_tls(request.extensions());
     let headers = request.headers().clone();
     let Ok(body) = axum::body::to_bytes(request.into_body(), MAX_LOGIN_BODY).await else {
         state.logins.refund(attempt);
@@ -202,12 +203,13 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
             return refused(StatusCode::BAD_REQUEST, shape);
         }
     };
-    if *state.auth == Auth::Unauthenticated {
+    let settings = state.settings();
+    if *settings.auth == Auth::Unauthenticated {
         state.logins.refund(attempt);
         // Nothing to log in to: the pages read the API without a credential.
         return StatusCode::NO_CONTENT.into_response();
     }
-    if !state.auth.accepts_login(&given) {
+    if !settings.auth.accepts_login(&given) {
         // `attempt` was counted as failed when it was let in.
         if let Some(refusals) = state.logins.refusals.refused() {
             tracing::warn!(peer = %shown(peer), refusals, "api: login refused: wrong credential");
@@ -276,7 +278,8 @@ pub(crate) async fn logout(State(state): State<ApiState>, request: Request) -> R
 /// that the login page goes straight on or shows the right form without a
 /// `401` of its own. Never a credential, never refused.
 pub(crate) async fn status(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    let methods: Vec<&str> = match &*state.auth {
+    let settings = state.settings();
+    let methods: Vec<&str> = match &*settings.auth {
         Auth::Unauthenticated => Vec::new(),
         Auth::Credentials { basic, bearer } => {
             [bearer.is_some().then_some("token"), basic.is_some().then_some("password")].into_iter().flatten().collect()

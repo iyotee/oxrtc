@@ -21,7 +21,7 @@ figure that is 0.0042 with an interval of 0.0042 against two of exactly 0 and a
 width of 0 is a tie, and a win by 0.004 points is one too (D61). The verdicts
 `bench/tables.py` writes carry it; this module only says what it is.
 
-The stress rows (B05, B06: 100 and 50 viewers in one browser) are counted
+The stress rows (B05, B06: 100 and 50 viewers in one browser; X01: clients that misbehave) are counted
 apart and never in the D29 count (the owner, 2026-11-19: two to five viewers
 at most, each in a browser of its own; D29 as amended, D35). The lines of the
 board say the D29 count, the stress rows, and all rows together. Then every
@@ -42,7 +42,7 @@ from pathlib import Path
 TITLES = ("go2rtc", "oxrtc", "MediaMTX")
 OXRTC = "oxrtc"
 #: Scenarios whose rows are stress rows: run, reported, never in the count (D35).
-STRESS = frozenset({"B05", "B06"})
+STRESS = frozenset({"B05", "B06", "X01"})
 #: The classes, in the order the board says them.
 CLASSES = ("won", "tied", "tied behind", "lost", "without verdict")
 #: The CSV column naming the oxrtc mode of a row's runs (absent from older files).

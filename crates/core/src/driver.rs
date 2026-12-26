@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::channel::ProducerSink;
 use crate::error::SpecError;
 use crate::hub::Hub;
+use crate::info::SourceDetail;
 use crate::local::{Alias, LocalFactory};
 use crate::media::{Codec, MediaKind};
 use crate::spec::SourceSpec;
@@ -138,6 +139,14 @@ pub trait SourceDriver: Send + Sync + 'static {
         false
     }
 
+    /// The stream of this server whose pictures this source makes again (an
+    /// encode of them). What is measured of that stream's pictures and lost
+    /// in the encode is read from it: a late keyframe of the camera is a late
+    /// picture of the encode, rarely a keyframe of its own (W8).
+    fn remakes(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether the source is another stream of this hub ([`crate::local`]):
     /// the hub then reads that stream's own sources in its place, resolved at
     /// each selection, and never runs this driver.
@@ -152,6 +161,22 @@ pub trait SourceDriver: Send + Sync + 'static {
         None
     }
 
+    /// What the source says of its connection right now (its peer, its
+    /// transport, its packet counters), polled each time the stream is listed:
+    /// a cheap read of what the run keeps, never I/O. `None` when it is not
+    /// connected or has nothing to say.
+    fn detail(&self) -> Option<SourceDetail> {
+        None
+    }
+
+    /// Whether the source is **passive**: a client publishes into it
+    /// ([`crate::publisher`], taken through [`crate::Ingest`]) and nothing
+    /// here runs it. A demand never starts a passive source and no watchdog
+    /// judges it; it offers its media only while a client holds it.
+    fn passive(&self) -> bool {
+        false
+    }
+
     /// Connects and publishes into `sink` until the source ends, fails, or
     /// `cancel` fires. Dropping the returned future must also stop it.
     fn run(
@@ -161,17 +186,28 @@ pub trait SourceDriver: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<(), SourceError>>;
 }
 
+/// How many sources may be built one inside the other ([`FactoryCtx::child`]):
+/// a `hass:` camera that resolves to an `rtsp:` URL is one level. A chain of
+/// resolvers is refused past this, whatever it names.
+pub const MAX_CHILD_DEPTH: u8 = 3;
+
 /// What a factory may use to build a driver.
+///
+/// `Debug` shows the depth and how many sources are above it, never a spec:
+/// the chain is kept as hashes so that a resolved address with a password in
+/// it cannot reach a log through this type.
 #[derive(Debug, Clone)]
 pub struct FactoryCtx {
     pub(crate) hub: Weak<Hub>,
     pub(crate) stream: String,
+    depth: u8,
+    lineage: Vec<u64>,
 }
 
 impl FactoryCtx {
     /// A context for building a driver outside [`Hub::upsert`] (a factory's own tests).
     pub fn new(hub: Weak<Hub>, stream: impl Into<String>) -> Self {
-        Self { hub, stream: stream.into() }
+        Self { hub, stream: stream.into(), depth: 0, lineage: Vec::new() }
     }
 
     /// The hub, for sources that read other streams.
@@ -183,6 +219,57 @@ impl FactoryCtx {
     pub fn stream_name(&self) -> &str {
         &self.stream
     }
+
+    /// How many sources are built inside this one (0 for a source of a stream).
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// Builds the driver of another source, for a driver that resolves to a
+    /// normal address while it runs (contract C-CHILD): a Home Assistant camera
+    /// that is an `rtsp:` URL in a file, a vendor camera whose URL carries a
+    /// token that changes. The child is a source like any other - the same
+    /// factory, the same checks, `exec:` cannot come out of a file here because
+    /// no factory is registered for it - and the parent runs it with its own
+    /// sink and its own cancellation, so the child's failure is the parent's
+    /// and a cancelled parent cancels it. Call it at each run to follow a
+    /// changed address; the child is built without I/O.
+    ///
+    /// Refused: more than [`MAX_CHILD_DEPTH`] levels, a spec already being built
+    /// above this one (a cycle), a `stream:` or any other alias (the hub never
+    /// runs one), a scheme with no factory, and a hub that is gone. The errors
+    /// name the redacted spec, never its text.
+    pub fn child(&self, spec: &SourceSpec) -> Result<Arc<dyn SourceDriver>, SpecError> {
+        if self.depth >= MAX_CHILD_DEPTH {
+            return Err(SpecError::Invalid(format!(
+                "sources nest more than {MAX_CHILD_DEPTH} deep: {} is one too many",
+                spec.redacted()
+            )));
+        }
+        let key = lineage_key(spec);
+        if self.lineage.contains(&key) {
+            return Err(SpecError::Invalid(format!("{} resolves to itself", spec.redacted())));
+        }
+        let hub = self.hub.upgrade().ok_or_else(|| SpecError::Invalid("the server is stopping".to_owned()))?;
+        let mut lineage = self.lineage.clone();
+        lineage.push(key);
+        let inner = Self { hub: self.hub.clone(), stream: self.stream.clone(), depth: self.depth + 1, lineage };
+        let driver = hub.drivers().build(spec, &inner)?;
+        if driver.alias().is_some() {
+            return Err(SpecError::Invalid(format!(
+                "{} reads another stream and cannot be the address of a source",
+                spec.redacted()
+            )));
+        }
+        Ok(driver)
+    }
+}
+
+fn lineage_key(spec: &SourceSpec) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    spec.expose().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Builds drivers for one or more schemes.
@@ -195,16 +282,20 @@ pub trait SourceFactory: Send + Sync + 'static {
 }
 
 /// The registry of factories, by scheme. Starts with the built-in `stream:`
-/// scheme, which reads another stream of the same hub.
+/// scheme, which reads another stream of the same hub, and `publisher:`, a
+/// source a client publishes into.
 #[derive(Clone)]
 pub struct Drivers {
     by_scheme: HashMap<String, Arc<dyn SourceFactory>>,
+    /// Where a stream can be pushed to, by scheme ([`crate::push`]).
+    pushes: HashMap<String, Arc<dyn crate::push::PushDriver>>,
 }
 
 impl Default for Drivers {
     fn default() -> Self {
-        let mut drivers = Self { by_scheme: HashMap::new() };
+        let mut drivers = Self { by_scheme: HashMap::new(), pushes: HashMap::new() };
         drivers.register(Arc::new(LocalFactory));
+        drivers.register(Arc::new(crate::publisher::PublisherFactory));
         drivers
     }
 }
@@ -220,6 +311,18 @@ impl Drivers {
         for scheme in factory.schemes() {
             self.by_scheme.insert(scheme.to_ascii_lowercase(), factory.clone());
         }
+    }
+
+    /// Registers a push driver for its schemes, replacing any earlier one.
+    pub fn register_push(&mut self, driver: Arc<dyn crate::push::PushDriver>) {
+        for scheme in driver.schemes() {
+            self.pushes.insert(scheme.to_ascii_lowercase(), driver.clone());
+        }
+    }
+
+    /// The driver that pushes to destinations of `scheme`.
+    pub(crate) fn push_driver(&self, scheme: &str) -> Option<Arc<dyn crate::push::PushDriver>> {
+        self.pushes.get(scheme).cloned()
     }
 
     /// Every scheme a factory is registered for, sorted (`GET /api/schemes`).

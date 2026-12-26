@@ -15,6 +15,10 @@ use std::{fmt::Debug, num::NonZeroU16, pin::Pin};
 
 use self::channel_mapping::*;
 pub use self::timeline::Timeline;
+pub use self::udp_reorder::{
+    DEFAULT_REORDER_MAX_BYTES, DEFAULT_REORDER_MAX_PACKETS, DEFAULT_REORDER_WINDOW, ReorderOptions, ReorderProbe,
+    UdpStats,
+};
 use crate::inputs::Input;
 use crate::rtsp::msg::{self as msg, OwnedMessage, StatusCode};
 use bytes::Bytes;
@@ -42,6 +46,8 @@ pub mod rtp;
 
 mod teardown;
 mod timeline;
+// oxrtc patch (F13C2): the reorder buffer of a UDP stream.
+mod udp_reorder;
 
 /// Assumed expiration time for stale live555 TCP sessions (case #2 of "Stale
 /// sessions" in [`SessionGroup`]).
@@ -710,10 +716,55 @@ impl std::str::FromStr for Transport {
 #[non_exhaustive]
 pub struct TcpTransportOptions;
 
-/// Per-stream UDP transport options (placeholder for future expansion).
+/// Per-stream UDP transport options.
+///
+/// oxrtc patch (F13C2): the local ports come from a range, the receive buffer
+/// has a size, the packets are put back in order by a bounded reorder buffer,
+/// and a server that omits or randomises its `server_port` can be accepted.
 #[derive(Clone, Default, Debug)]
 #[non_exhaustive]
-pub struct UdpTransportOptions;
+pub struct UdpTransportOptions {
+    port_range: Option<std::ops::RangeInclusive<u16>>,
+    recv_buffer: Option<usize>,
+    any_port: bool,
+    reorder: ReorderOptions,
+}
+
+impl UdpTransportOptions {
+    /// The local ports (an even one for RTP and the next for RTCP) are taken
+    /// from `range`, both ends included (MediaMTX's `rtspUDPSourcePortRange`).
+    /// Default 5000 to 64999, the range ffmpeg uses.
+    #[must_use]
+    pub fn port_range(mut self, range: std::ops::RangeInclusive<u16>) -> Self {
+        self.port_range = Some(range);
+        self
+    }
+
+    /// Asks the OS for a receive buffer of this many bytes on each socket
+    /// (MediaMTX's `udpReadBufferSize`): large enough for a 4K keyframe burst.
+    #[must_use]
+    pub fn recv_buffer(mut self, bytes: usize) -> Self {
+        self.recv_buffer = Some(bytes);
+        self
+    }
+
+    /// Accepts the server's datagrams from any port of its address, as
+    /// MediaMTX's `rtspAnyPort` does, for servers that omit `server_port` or
+    /// send from another port than they announce. The sockets are then not
+    /// connected, so the source address of each datagram is checked here.
+    #[must_use]
+    pub fn any_port(mut self, on: bool) -> Self {
+        self.any_port = on;
+        self
+    }
+
+    /// How the reorder buffer is bounded.
+    #[must_use]
+    pub fn reorder(mut self, reorder: ReorderOptions) -> Self {
+        self.reorder = reorder;
+        self
+    }
+}
 
 impl SessionOptions {
     /// Uses the given credentials when/if the server requests digest authentication.
@@ -1107,6 +1158,76 @@ struct UdpSockets {
     rtp: UdpSocket,
     rtcp: UdpSocket,
     read_buf: crate::buf::MarkBuf,
+
+    // oxrtc patch (F13C2).
+    /// Whether the sockets are connected to the server's two ports, so that
+    /// the kernel drops what comes from anywhere else. Not with `any_port`.
+    connected: bool,
+    /// The server's address, which every datagram must come from.
+    peer_ip: IpAddr,
+    /// Where RTP and RTCP of the server come from, once known (port 0: not yet).
+    peer_rtp: SocketAddr,
+    peer_rtcp: SocketAddr,
+    reorder: udp_reorder::Reorder,
+    /// Wakes the stream when the oldest gap's wait ends.
+    reorder_timer: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl UdpSockets {
+    /// Sends an RTCP packet to the server's RTCP port, if it is known.
+    fn try_send_rtcp(&self, pkt: &[u8]) -> io::Result<()> {
+        if self.connected {
+            self.rtcp.try_send(pkt).map(drop)
+        } else if self.peer_rtcp.port() != 0 {
+            self.rtcp.try_send_to(pkt, self.peer_rtcp).map(drop)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether a datagram that came from `from` is the server's. Learns the
+    /// ports of a server that did not announce them (`any_port`).
+    fn accept_source(&mut self, from: SocketAddr, rtp: bool) -> bool {
+        if from.ip() != self.peer_ip {
+            self.reorder.stats.stranger += 1;
+            return false;
+        }
+        let (peer, other) = if rtp {
+            (&mut self.peer_rtp, &mut self.peer_rtcp)
+        } else {
+            (&mut self.peer_rtcp, &mut self.peer_rtp)
+        };
+        if peer.port() == 0 {
+            peer.set_port(from.port());
+            if other.port() == 0 {
+                // RTCP is next to RTP, by RFC 3550's convention.
+                let guess = if rtp { from.port().wrapping_add(1) } else { from.port().wrapping_sub(1) };
+                other.set_port(guess);
+            }
+        }
+        true
+    }
+
+    /// Writes a held datagram into the ring, as if it had just been read, and
+    /// describes it.
+    fn replay(&mut self, held: udp_reorder::Held, stream_i: usize) -> StreamItem {
+        let len = held.data.len();
+        let body_pos = self.read_buf.end();
+        let (s1, s2) = self.read_buf.spare_capacity(len);
+        let mid = len.min(s1.len());
+        s1[..mid].copy_from_slice(&held.data[..mid]);
+        s2[..len - mid].copy_from_slice(&held.data[mid..]);
+        self.read_buf.advance_end(len);
+        self.read_buf.advance_unparsed(self.read_buf.end());
+        StreamItem {
+            pkt_ctx: held.pkt_ctx,
+            stream_i,
+            channel_type: ChannelType::Rtp,
+            body_pos,
+            // A datagram is at most `u16::MAX` bytes.
+            body_len: len as u16,
+        }
+    }
 }
 
 /// Placeholder `Debug` impl to allow `UdpSockets` to be a field within a `#[derive(Debug)]` struct.
@@ -1749,6 +1870,30 @@ impl<S: State> Session<S> {
     pub fn tool(&self) -> Option<&Tool> {
         self.0.presentation.tool.as_ref()
     }
+
+    // oxrtc patch: the address of the server the session's RTSP connection
+    // reached (what a connector or a plain socket connected to), for the
+    // source's listing. None only while the session is being dropped.
+    pub fn peer_addr(&self) -> Option<std::net::SocketAddr> {
+        self.0.conn.as_ref().map(|conn| conn.inner.ctx().peer_addr)
+    }
+
+    // oxrtc patch (F13C2): what the UDP streams of the session have counted
+    // (all zero over TCP).
+    pub fn udp_stats(&self) -> UdpStats {
+        self.0
+            .presentation
+            .streams
+            .iter()
+            .filter_map(|s| match &s.state {
+                StreamState::Playing {
+                    udp_sockets: Some(sockets),
+                    ..
+                } => Some(sockets.reorder.stats),
+                _ => None,
+            })
+            .fold(UdpStats::default(), UdpStats::plus)
+    }
 }
 
 impl Session<Described> {
@@ -1930,14 +2075,14 @@ impl Session<Described> {
                     ))
                     .unwrap(),
                 );
-                *inner.flags |= SessionFlag::TcpStreams as u8;
                 None
             }
-            Transport::Udp(_) => {
-                // Bind an ephemeral UDP port on the same local address used to connect
-                // to the RTSP server.
+            Transport::Udp(ref udp_options) => {
+                // Bind a UDP port pair on the same local address used to connect
+                // to the RTSP server; oxrtc patch: from the caller's range.
                 let local_ip = conn.inner.ctx().local_addr.ip();
-                let pair = crate::tokio::UdpPair::for_ip(local_ip)
+                let range = udp_options.port_range.clone().unwrap_or(5000..=64999);
+                let pair = crate::tokio::UdpPair::in_range(local_ip, range, udp_options.recv_buffer)
                     .map_err(|e| wrap!(ErrorInt::Internal(e.into())))?;
                 headers.insert(
                     msg::HeaderName::TRANSPORT,
@@ -1948,7 +2093,6 @@ impl Session<Described> {
                     ))
                     .unwrap(),
                 );
-                *inner.flags |= SessionFlag::UdpStreams as u8;
                 Some((
                     UdpStreamContext {
                         local_ip,
@@ -1960,6 +2104,12 @@ impl Session<Described> {
                         rtp: pair.rtp_socket,
                         rtcp: pair.rtcp_socket,
                         read_buf: crate::buf::MarkBuf::new(65536),
+                        connected: !udp_options.any_port,
+                        peer_ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                        peer_rtp: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+                        peer_rtcp: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+                        reorder: udp_reorder::Reorder::new(udp_options.reorder.clone()),
+                        reorder_timer: None,
                     },
                 ))
             }
@@ -1985,6 +2135,10 @@ impl Session<Described> {
             )
             .await?;
         debug!("SETUP response: {:#?}", response);
+        // oxrtc patch (F13C3): the carrier is recorded once the camera has
+        // accepted it. A SETUP the camera refused (461 to UDP) leaves the
+        // session as it was, so the same stream can be set up again over TCP.
+        *inner.flags |= if udp.is_some() { SessionFlag::UdpStreams } else { SessionFlag::TcpStreams } as u8;
         let conn_ctx = conn.inner.ctx();
         let status = response.status_code;
         let response = parse::parse_setup(&response).map_err(|description| {
@@ -2057,39 +2211,53 @@ impl Session<Described> {
                 }));
                 udp_sockets = None;
             }
-            Some((mut ctx, sockets)) => {
-                // TODO: RFC 2326 section 12.39 says "If the source address for
-                // the stream is different than can be derived from the RTSP
-                // endpoint address (the server in playback or the client in
-                // recording), the source MAY be specified." Not MUST,
-                // unfortunately. But let's see if we can get away with this
-                // for now.
-                let source = match response.source {
-                    Some(s) => s,
-                    None => conn.inner.ctx().peer_addr.ip(),
-                };
-                let server_port = response.server_port.ok_or_else(|| {
-                    wrap!(ErrorInt::RtspResponseError {
+            Some((mut ctx, mut sockets)) => {
+                // oxrtc patch (F13C2): RFC 2326 section 12.39 lets a server name
+                // a source other than itself, but the datagrams we send (receiver
+                // reports, hole punching) would then go wherever the server says:
+                // only the server's own address is used.
+                let peer_ip = conn.inner.ctx().peer_addr.ip();
+                if let Some(named) = response.source
+                    && named != peer_ip
+                {
+                    warn!("ignoring the source {named} the server names for its RTP: using {peer_ip}");
+                }
+                let source = peer_ip;
+                let server_port = match response.server_port {
+                    Some(p) => p,
+                    // A server that does not say where its RTP comes from is
+                    // read by what it sends, if the caller asked for that.
+                    None if !sockets.connected => 0,
+                    None => bail!(ErrorInt::RtspResponseError {
                         conn_ctx: *conn_ctx,
                         msg_ctx,
                         method: msg::Method::SETUP,
                         cseq,
                         status,
-                        description: "Transport header is missing server_port parameter".to_owned(),
-                    })
-                })?;
+                        description: "Transport header is missing server_port parameter \
+                                      (the udp any_port option accepts that)"
+                            .to_owned(),
+                    }),
+                };
                 ctx.peer_ip = source;
                 ctx.peer_rtp_port = server_port;
-                sockets
-                    .rtp
-                    .connect(SocketAddr::new(source, server_port))
-                    .await
-                    .map_err(|e| wrap!(ErrorInt::ConnectError(e)))?;
-                sockets
-                    .rtcp
-                    .connect(SocketAddr::new(source, server_port + 1))
-                    .await
-                    .map_err(|e| wrap!(ErrorInt::ConnectError(e)))?;
+                sockets.peer_ip = source;
+                if server_port != 0 {
+                    sockets.peer_rtp = SocketAddr::new(source, server_port);
+                    sockets.peer_rtcp = SocketAddr::new(source, server_port.wrapping_add(1));
+                }
+                if sockets.connected {
+                    sockets
+                        .rtp
+                        .connect(sockets.peer_rtp)
+                        .await
+                        .map_err(|e| wrap!(ErrorInt::ConnectError(e)))?;
+                    sockets
+                        .rtcp
+                        .connect(sockets.peer_rtcp)
+                        .await
+                        .map_err(|e| wrap!(ErrorInt::ConnectError(e)))?;
+                }
                 punch_firewall_hole(&sockets)
                     .await
                     .map_err(|e| wrap!(ErrorInt::ConnectError(e)))?;
@@ -2490,8 +2658,19 @@ const HOLE_PUNCH_RTCP: [u8; 8] = [
 /// Note this is insufficient for NAT traversal; the NAT firewall must be
 /// RTSP-aware to rewrite the Transport header's client_ports.
 async fn punch_firewall_hole(sockets: &UdpSockets) -> Result<(), std::io::Error> {
-    sockets.rtp.send(&HOLE_PUNCH_RTP[..]).await?;
-    sockets.rtcp.send(&HOLE_PUNCH_RTCP[..]).await?;
+    if sockets.connected {
+        sockets.rtp.send(&HOLE_PUNCH_RTP[..]).await?;
+        sockets.rtcp.send(&HOLE_PUNCH_RTCP[..]).await?;
+    } else {
+        // oxrtc patch: with `any_port` only the ports the server announced
+        // are punched, and nothing is sent where none is known.
+        if sockets.peer_rtp.port() != 0 {
+            sockets.rtp.send_to(&HOLE_PUNCH_RTP[..], sockets.peer_rtp).await?;
+        }
+        if sockets.peer_rtcp.port() != 0 {
+            sockets.rtcp.send_to(&HOLE_PUNCH_RTCP[..], sockets.peer_rtcp).await?;
+        }
+    }
     Ok(())
 }
 
@@ -2671,7 +2850,7 @@ impl Session<Playing> {
             let pkt = reports.writer.write(block.as_ref());
             match (udp_sockets, &ctx.0) {
                 (Some(sockets), _) => {
-                    if let Err(e) = sockets.rtcp.try_send(&pkt) {
+                    if let Err(e) = sockets.try_send_rtcp(&pkt) {
                         // `ConnectionRefused` can follow an ICMP error, as with
                         // `punch_firewall_hole`. Neither it nor a full socket
                         // buffer is a reason to end the session.
@@ -2856,12 +3035,26 @@ impl Session<Playing> {
     /// TODO: drain several packets per syscall via `recvmmsg` and/or `UDP_GRO`.
     /// That needs the caller to return a batch and the ring to hold more than
     /// one packet at a time; each datagram's length is still `u16`-bounded.
+    #[cfg(test)]
     fn poll_udp_recv(
         socket: &UdpSocket,
         cx: &mut std::task::Context,
         read_buf: &mut crate::buf::MarkBuf,
         conn_ctx: &crate::ConnectionContext,
         stream_ctx: &crate::StreamContext,
+    ) -> Poll<Result<u16, Error>> {
+        Self::poll_udp_recv_from(socket, cx, read_buf, conn_ctx, stream_ctx, None)
+    }
+
+    /// [`Self::poll_udp_recv`], which also says where the datagram came from
+    /// when `from` is given (oxrtc patch: for sockets that are not connected).
+    fn poll_udp_recv_from(
+        socket: &UdpSocket,
+        cx: &mut std::task::Context,
+        read_buf: &mut crate::buf::MarkBuf,
+        conn_ctx: &crate::ConnectionContext,
+        stream_ctx: &crate::StreamContext,
+        mut from: Option<&mut Option<SocketAddr>>,
     ) -> Poll<Result<u16, Error>> {
         const MAX_DATAGRAM: usize = u16::MAX as usize;
         // `spare_capacity` returns *all* the free space, which may exceed the
@@ -2900,11 +3093,22 @@ impl Session<Playing> {
             // cooperative budget makes it yield after ~128 futile syscalls,
             // whereupon the stale readiness wakes it right back up).
             let r = socket.try_io(tokio::io::Interest::READABLE, || {
-                socket2::SockRef::from(socket).recv_vectored(&mut bufs)
+                if from.is_some() {
+                    socket2::SockRef::from(socket)
+                        .recv_from_vectored(&mut bufs)
+                        .map(|(n, flags, addr)| (n, flags, addr.as_socket()))
+                } else {
+                    socket2::SockRef::from(socket)
+                        .recv_vectored(&mut bufs)
+                        .map(|(n, flags)| (n, flags, None))
+                }
             });
             match r {
-                Ok((n, _flags)) => {
+                Ok((n, _flags, addr)) => {
                     debug_assert!(n <= MAX_DATAGRAM);
+                    if let Some(out) = from.as_deref_mut() {
+                        *out = addr;
+                    }
                     return Poll::Ready(Ok(n as u16));
                 }
                 Err(source) if source.kind() == io::ErrorKind::WouldBlock => {
@@ -2912,7 +3116,16 @@ impl Session<Playing> {
                     // to wait for actual readiness.
                     continue;
                 }
-                Err(source) if source.kind() == io::ErrorKind::ConnectionRefused => {
+                // oxrtc patch (F13C2): Windows reports the same ICMP answer as
+                // `ConnectionReset` (WSAECONNRESET, 10054), on a socket that was
+                // sent to a port nobody listens on, such as the RTCP port of a
+                // server that has none. Neither ends the session.
+                Err(source)
+                    if matches!(
+                        source.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
+                    ) =>
+                {
                     // The packets sent by `punch_firewall_hole` can elicit a
                     // 'destination unreachable' ICMP response from the server,
                     // which gets turned into a 'connection refused' error.
@@ -2946,12 +3159,14 @@ impl Session<Playing> {
     ) -> Poll<Option<Result<StreamItem, Error>>> {
         let inner = self.0.as_mut().project();
         let s = &mut inner.presentation.streams[i];
-        let (stream_ctx, udp_sockets) = match &mut s.state {
+        let (stream_ctx, udp_sockets, rtp_handler, reception) = match &mut s.state {
             StreamState::Playing {
                 ctx,
                 udp_sockets: Some(udp_sockets),
+                rtp_handler,
+                reception,
                 ..
-            } => (ctx, udp_sockets),
+            } => (ctx, udp_sockets, rtp_handler, reception),
             _ => return Poll::Pending,
         };
         let conn_ctx = inner
@@ -2961,32 +3176,110 @@ impl Session<Playing> {
             .inner
             .ctx();
 
+        // oxrtc patch (F13C2): a gap that has waited the reorder window is
+        // given up, and what was held behind it is released.
+        if let Some(deadline) = udp_sockets.reorder.deadline() {
+            let deadline = tokio::time::Instant::from_std(deadline);
+            let timer = udp_sockets
+                .reorder_timer
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep_until(deadline)));
+            if timer.deadline() != deadline {
+                timer.as_mut().reset(deadline);
+            }
+            if timer.as_mut().poll(cx).is_ready() {
+                udp_sockets.reorder.expire(report_now());
+            }
+        }
+        // Packets released in order come before anything newly received.
+        if let Some(held) = udp_sockets.reorder.pop_ready() {
+            return Poll::Ready(Some(Ok(udp_sockets.replay(held, i))));
+        }
+
         // Prioritize RTCP over RTP within a stream.
         for channel_type in [ChannelType::Rtcp, ChannelType::Rtp] {
-            let socket = match channel_type {
-                ChannelType::Rtcp => &udp_sockets.rtcp,
-                ChannelType::Rtp => &udp_sockets.rtp,
-            };
-            let body_pos = udp_sockets.read_buf.end();
-            match Self::poll_udp_recv(socket, cx, &mut udp_sockets.read_buf, conn_ctx, stream_ctx) {
-                Poll::Ready(Ok(n)) => {
-                    udp_sockets.read_buf.advance_end(usize::from(n));
-                    udp_sockets
-                        .read_buf
-                        .advance_unparsed(udp_sockets.read_buf.end());
-                    return Poll::Ready(Some(Ok(StreamItem {
-                        pkt_ctx: crate::PacketContext(crate::PacketContextInner::Udp {
-                            received: Instant::now(),
-                            received_wall: crate::WallTime::now(),
-                        }),
-                        stream_i: i,
-                        channel_type,
-                        body_pos,
-                        body_len: n,
-                    })));
+            loop {
+                let socket = match channel_type {
+                    ChannelType::Rtcp => &udp_sockets.rtcp,
+                    ChannelType::Rtp => &udp_sockets.rtp,
+                };
+                let body_pos = udp_sockets.read_buf.end();
+                let mut from = None;
+                let want_from = !udp_sockets.connected;
+                let polled = Self::poll_udp_recv_from(
+                    socket,
+                    cx,
+                    &mut udp_sockets.read_buf,
+                    conn_ctx,
+                    stream_ctx,
+                    want_from.then_some(&mut from),
+                );
+                let n = match polled {
+                    Poll::Ready(Ok(n)) => n,
+                    Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                    Poll::Pending => break,
+                };
+                udp_sockets.read_buf.advance_end(usize::from(n));
+                udp_sockets
+                    .read_buf
+                    .advance_unparsed(udp_sockets.read_buf.end());
+                if want_from {
+                    // Not connected (`any_port`): the kernel did not filter.
+                    let rtp = channel_type == ChannelType::Rtp;
+                    if !from.is_some_and(|from| udp_sockets.accept_source(from, rtp)) {
+                        if from.is_none() {
+                            udp_sockets.reorder.stats.stranger += 1;
+                        }
+                        continue;
+                    }
                 }
-                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
-                Poll::Pending => {}
+                let pkt_ctx = crate::PacketContext(crate::PacketContextInner::Udp {
+                    received: Instant::now(),
+                    received_wall: crate::WallTime::now(),
+                });
+                let item = StreamItem {
+                    pkt_ctx,
+                    stream_i: i,
+                    channel_type,
+                    body_pos,
+                    body_len: n,
+                };
+                if channel_type == ChannelType::Rtcp {
+                    return Poll::Ready(Some(Ok(item)));
+                }
+                // RTP: only a packet that belongs to this stream is counted
+                // and put in order; the rest is dropped, and counted.
+                let split = udp_sockets.read_buf.split(body_pos, usize::from(n));
+                let Ok((header, _)) = crate::rtp::PacketHeader::validate(split) else {
+                    udp_sockets.reorder.stats.foreign += 1;
+                    continue;
+                };
+                if header.payload_type() == 50 {
+                    // Skipped later, as before.
+                    return Poll::Ready(Some(Ok(item)));
+                }
+                if rtp_handler.is_other_stream(&header) || !rtp_handler.accepts_ssrc(header.ssrc()) {
+                    udp_sockets.reorder.stats.foreign += 1;
+                    continue;
+                }
+                let now = report_now();
+                // RFC 3550 appendix A.1 counts a packet when it arrives, in
+                // whatever order, and counts duplicates too.
+                if let Some(reception) = reception {
+                    reception.rtp(header.ssrc(), header.sequence_number(), header.timestamp(), now);
+                }
+                let (pos, len) = (body_pos, usize::from(n));
+                let read_buf = &udp_sockets.read_buf;
+                let copy = || read_buf.split(pos, len).to_owned();
+                let arrival = udp_sockets.reorder.arrive(header.sequence_number(), pkt_ctx, now, len, &copy);
+                match arrival {
+                    udp_reorder::Arrival::Direct => return Poll::Ready(Some(Ok(item))),
+                    udp_reorder::Arrival::Queued => {
+                        if let Some(held) = udp_sockets.reorder.pop_ready() {
+                            return Poll::Ready(Some(Ok(udp_sockets.replay(held, i))));
+                        }
+                    }
+                    udp_reorder::Arrival::Duplicate | udp_reorder::Arrival::Late => {}
+                }
             }
         }
         Poll::Pending
@@ -3074,6 +3367,7 @@ impl Session<Playing> {
                 // received. Like `rtp_handler`, ignore pt=50 packets and
                 // another stream's packets.
                 if let Some(reception) = reception
+                    && udp_sockets.is_none() // oxrtc patch: UDP is counted on arrival
                     && header.payload_type() != 50
                     && !rtp_handler.is_other_stream(&header)
                 {
@@ -5140,7 +5434,7 @@ mod tests {
         // The report.
         reports.timer.as_mut().reset(tokio::time::Instant::now());
         session.0.reports = Some(reports);
-        let (n, from) = tokio::select! {
+        let (n, from): (usize, SocketAddr) = tokio::select! {
             item = session.next() => panic!("unexpected item: {item:#?}"),
             r = server_udp.rtcp_socket.recv_from(&mut buf) => r.unwrap(),
         };

@@ -4,6 +4,7 @@
 #![allow(dead_code, missing_docs)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
+pub mod reference;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -219,6 +220,7 @@ pub struct Running {
     pub publishers: oxrtc_rtsp_server::Publishers,
     pub cancel: CancellationToken,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+    pub udp: Option<oxrtc_rtsp_server::UdpHandle>,
 }
 
 impl Running {
@@ -237,9 +239,10 @@ pub async fn start(hub: Arc<Hub>, config: RtspServerConfig) -> Running {
     let server = RtspServer::bind(config, hub).await.unwrap();
     let addr = server.local_addr();
     let publishers = server.publishers();
+    let udp = server.udp();
     let cancel = CancellationToken::new();
     let task = tokio::spawn(server.run(cancel.clone()));
-    Running { addr, publishers, cancel, task }
+    Running { addr, publishers, cancel, task, udp }
 }
 
 /// A minimal RTSP client over one TCP connection.

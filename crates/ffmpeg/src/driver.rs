@@ -13,11 +13,11 @@ use oxrtc_core::{
 use tokio::time::Instant;
 
 use crate::args::{Plan, plan};
+use crate::caps::probe::CapsProbe;
 use crate::limiter::Limiter;
 use crate::native::{AudioHttp, NativeDriver};
 use crate::process::{Launch, Process, Tail, command, drain, spawn};
 use crate::templates::Templates;
-use crate::version::{Version, reads_framerate};
 use crate::{FfmpegConfig, PublishTarget};
 
 /// How often a starting run checks whether the publication arrived.
@@ -40,7 +40,7 @@ pub struct FfmpegFactory {
     templates: Templates,
     limiter: Limiter,
     target: Arc<dyn PublishTarget>,
-    version: Arc<Version>,
+    caps: Arc<CapsProbe>,
     native_audio: bool,
     http: Option<Arc<dyn AudioHttp>>,
 }
@@ -64,9 +64,35 @@ impl FfmpegFactory {
             relay: config.relay,
             start_timeout: config.start_timeout,
             target,
-            version: Arc::default(),
+            caps: Arc::default(),
             native_audio: config.native_audio,
             http: None,
+        }
+    }
+
+    /// What this FFmpeg can do (release, libavformat, encoders, filters, hardware
+    /// methods, input devices, protocols), asked at the first use and then
+    /// kept; `None` when FFmpeg did not answer (the next call asks again).
+    pub async fn caps(&self) -> Option<Arc<crate::Caps>> {
+        self.caps.caps(&self.launch).await
+    }
+
+    /// FFmpeg processes running now (sources and the audio player) and the cap
+    /// (`ffmpeg.max_processes`).
+    #[must_use]
+    pub fn processes(&self) -> (usize, usize) {
+        self.limiter.usage()
+    }
+
+    /// The audio player (`play.rs`) of this factory: it starts its FFmpeg
+    /// through the same launch and counts it in the same process cap as
+    /// the sources', and reads WAV inputs with the same HTTP client.
+    #[must_use]
+    pub fn audio_player(&self) -> crate::AudioPlayer {
+        let player = crate::AudioPlayer::with_launch(self.launch.clone(), self.limiter.clone(), self.native_audio);
+        match &self.http {
+            Some(http) => player.with_audio_http(http.clone()),
+            None => player,
         }
     }
 
@@ -93,10 +119,19 @@ impl SourceFactory for FfmpegFactory {
             start_timeout: self.start_timeout,
             limiter: self.limiter.clone(),
             target: self.target.clone(),
-            version: self.version.clone(),
+            caps: self.caps.clone(),
         });
         let native = crate::native::plan(spec, &self.templates, &self.relay, ctx.stream_name())
             .filter(|native| self.native_audio && (self.http.is_some() || native.input.is_stream()));
+        // A transcode this FFmpeg cannot encode is refused now, naming the
+        // encoder, once the probe has been read; a sound the native path
+        // transcodes needs none (and falls back to FFmpeg only when it cannot).
+        if native.is_none()
+            && let Some(caps) = self.caps.get()
+            && let Some(missing) = caps.missing_encoder(&ffmpeg.plan.args_reading_as("", None, caps))
+        {
+            return Err(missing_encoder(&missing, caps));
+        }
         let Some(native) = native else { return Ok(ffmpeg) };
         Ok(Arc::new(NativeDriver {
             label: spec.redacted(),
@@ -116,7 +151,7 @@ pub(crate) struct FfmpegDriver {
     start_timeout: Duration,
     limiter: Limiter,
     target: Arc<dyn PublishTarget>,
-    version: Arc<Version>,
+    caps: Arc<CapsProbe>,
 }
 
 impl SourceDriver for FfmpegDriver {
@@ -140,6 +175,10 @@ impl SourceDriver for FfmpegDriver {
         self.plan.transcodes()
     }
 
+    fn remakes(&self) -> Option<&str> {
+        self.plan.remakes()
+    }
+
     fn run(
         self: Arc<Self>,
         sink: ProducerSink,
@@ -152,21 +191,35 @@ impl SourceDriver for FfmpegDriver {
 }
 
 impl FfmpegDriver {
+    /// The command line of a run: the flags this FFmpeg's release asks for
+    /// ([`Caps`](crate::Caps)), and a run refused, naming it, when the plan
+    /// names an encoder this FFmpeg lacks.
+    pub(crate) async fn arguments(
+        &self,
+        output: &str,
+        credential: Option<&(String, String)>,
+    ) -> Result<Vec<String>, SourceError> {
+        let caps = self.caps.caps(&self.launch).await.unwrap_or_default();
+        let args = self.plan.args_reading_as(output, credential.map(|(u, p)| (u.as_str(), p.as_str())), &caps);
+        match caps.missing_encoder(&args) {
+            Some(missing) => Err(SourceError::Unsupported(missing_encoder_text(&missing, &caps))),
+            None => Ok(args),
+        }
+    }
+
     pub(crate) async fn run_once(&self, sink: ProducerSink, cancel: CancellationToken) -> Result<(), SourceError> {
         let _permit = self.limiter.try_acquire()?;
         // The lease lives as long as the run: dropping it ends the publication.
         let lease = self.target.lease(sink.clone());
         let credential = lease.read_credential();
-        let skip_rate_guess = self.plan.local() && reads_framerate(self.version.major(&self.launch).await);
-        let args = self.plan.args_reading_as(
-            &lease.url(),
-            credential.as_ref().map(|(u, p)| (u.as_str(), p.as_str())),
-            skip_rate_guess,
-        );
+        let args = self.arguments(&lease.url(), credential.as_ref()).await?;
+        // A file swapped for a link since the source was built is caught here.
+        self.plan.recheck().map_err(|e| SourceError::Unsupported(format!("ffmpeg: {e}")))?;
+        let launch = self.launch.allowing(&self.plan.reads(), self.plan.devices());
         tracing::debug!(source = %self.label, "ffmpeg: starting");
         // Dropping `process` (the run cancelled or dropped by the core) kills
         // FFmpeg and whatever it started.
-        let mut process = spawn(command(&self.launch, &args, Stdio::null(), Stdio::null()), &self.launch.bin)
+        let mut process = spawn(command(&launch, &args, Stdio::null(), Stdio::null()), &launch.bin)
             .await
             .map_err(|e| SourceError::Unreachable(format!("ffmpeg: {e}")))?;
         let tail = Tail::default();
@@ -248,3 +301,19 @@ fn exited(status: std::io::Result<std::process::ExitStatus>, tail: &Tail) -> Sou
 fn declined_by_input(tail: &str) -> bool {
     tail.contains("Server returned 4")
 }
+
+/// Why a source is refused: the encoder it needs is not in this FFmpeg.
+fn missing_encoder_text(encoder: &str, caps: &crate::Caps) -> String {
+    format!(
+        "ffmpeg: this source needs the encoder {encoder}, which {} was not built with",
+        caps.version.as_deref().map_or_else(|| "this FFmpeg".to_owned(), |v| format!("FFmpeg {v}"))
+    )
+}
+
+fn missing_encoder(encoder: &str, caps: &crate::Caps) -> SpecError {
+    SpecError::Invalid(missing_encoder_text(encoder, caps))
+}
+
+#[cfg(test)]
+#[path = "driver_caps_tests.rs"]
+mod caps_tests;

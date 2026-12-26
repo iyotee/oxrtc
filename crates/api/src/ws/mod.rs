@@ -23,7 +23,7 @@ use axum::response::IntoResponse;
 use oxrtc_core::CancellationToken;
 
 use crate::ApiState;
-use crate::listener::PeerAddr;
+use crate::counted::PeerAddr;
 use crate::routes::{Query, Reply, text};
 use crate::slots::Slots;
 
@@ -31,6 +31,7 @@ mod conn;
 mod media;
 pub mod message;
 pub mod mse;
+mod publish;
 
 /// The bounds of `/api/ws`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +139,7 @@ pub(crate) struct Shutdown(pub(crate) CancellationToken);
 /// `GET /api/ws`.
 pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> Reply {
     let (mut parts, _body) = request.into_parts();
-    if !state.ws_origin.allows(&parts.headers) {
+    if !state.settings().ws_origin.allows(&parts.headers) {
         let refusal = origin_refusal(&parts.headers);
         if let Some(refused) = state.ws_refused_origins.refused() {
             tracing::warn!(refused, "api: websocket refused: {refusal}");
@@ -154,7 +155,8 @@ pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> 
         .map_err(|e| text(StatusCode::BAD_REQUEST, e))?
         .unwrap_or_default();
     let peer = parts.extensions.get::<ConnectInfo<PeerAddr>>().map(|c| c.0.clone());
-    let remote = peer.as_ref().map(|p| p.0).or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0));
+    let remote =
+        peer.as_ref().and_then(|p| p.addr).or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0));
     let slot =
         state.sockets.try_open(remote).ok_or_else(|| text(StatusCode::SERVICE_UNAVAILABLE, "too many websockets"))?;
     let shutdown = parts.extensions.get::<Shutdown>().map_or_else(CancellationToken::new, |s| s.0.clone());
@@ -162,6 +164,7 @@ pub(crate) async fn upgrade(State(state): State<ApiState>, request: Request) -> 
     let context = conn::Context {
         state: state.clone(),
         src: query.first("src").map(str::to_owned),
+        dst: query.first("dst").map(str::to_owned),
         name: query.first("name").map(str::to_owned),
         remote,
         user_agent,

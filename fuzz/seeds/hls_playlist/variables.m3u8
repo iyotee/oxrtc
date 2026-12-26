@@ -1,0 +1,4 @@
+#EXTM3U
+#EXT-X-DEFINE:NAME="a",VALUE="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+#EXTINF:1,
+{$a}{$a}{$a}{$a}

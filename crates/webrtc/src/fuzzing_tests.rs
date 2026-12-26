@@ -52,6 +52,52 @@ fn stunlike() -> impl Strategy<Value = Vec<u8>> {
         })
 }
 
+/// A page's packets as [`mic_rtp`] reads them: a codec byte, a spacing of
+/// 20 ms mostly, a step of one packet's ticks mostly, a payload that is an
+/// Opus or G.711 packet.
+fn packets() -> impl Strategy<Value = Vec<u8>> {
+    let packet = (
+        0u8..3,
+        prop_oneof![Just(5u8), Just(5), 0..=255u8],
+        prop_oneof![Just(160u16), Just(960), any::<u16>()],
+        0u8..16,
+        1u16..400,
+    )
+        .prop_map(|(codec, spacing, step, rebase, len)| {
+            let mut out = vec![codec, spacing];
+            out.extend_from_slice(&step.to_le_bytes());
+            out.push(rebase);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend((0..len).map(|n| if n == 0 { 0xf8 } else { 0xd5 }));
+            out
+        });
+    prop::collection::vec(packet, 1..60).prop_map(|packets| {
+        let mut out = vec![7];
+        out.extend(packets.concat());
+        out
+    })
+}
+
+/// An offer with sending lines of every kind and direction in any order.
+fn sending_offer() -> impl Strategy<Value = String> {
+    use crate::mic_offer::tests::{CHROME_AUDIO, H264, offer, section};
+    let line = (
+        prop::sample::select(vec!["audio", "video"]),
+        prop::sample::select(vec!["sendonly", "recvonly", "sendrecv", "inactive"]),
+    );
+    prop::collection::vec(line, 1..6).prop_map(|lines| {
+        let sections: Vec<String> = lines
+            .iter()
+            .enumerate()
+            .map(|(n, (kind, direction))| {
+                let codecs: &[&str] = if *kind == "audio" { &CHROME_AUDIO } else { &H264 };
+                section(kind, &n.to_string(), direction, codecs)
+            })
+            .collect();
+        offer(&sections)
+    })
+}
+
 /// A harness script of steps (see [`turn_datagrams`]) whose datagrams are
 /// STUN-like.
 fn script() -> impl Strategy<Value = Vec<u8>> {
@@ -154,8 +200,96 @@ proptest! {
     }
 
     #[test]
+    fn any_packets_keep_the_microphones_bounds(data in prop::collection::vec(any::<u8>(), 0..6000)) {
+        prop_assert_eq!(mic_rtp(&data), Ok(()));
+    }
+
+    #[test]
+    fn packets_close_to_a_browsers(data in packets()) {
+        prop_assert_eq!(mic_rtp(&data), Ok(()));
+    }
+
+    #[test]
+    fn any_text_as_a_whep_offer(data in prop::collection::vec(any::<u8>(), 0..1500)) {
+        prop_assert_eq!(whep_offer(&data), Ok(()));
+    }
+
+    #[test]
+    fn offers_with_sending_lines_keep_the_refusals_invariants(text in sending_offer()) {
+        prop_assert_eq!(whep_offer(text.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn any_text_as_a_candidate(data in prop::collection::vec(any::<u8>(), 0..80)) {
+        prop_assert_eq!(candidate_text(&data), Ok(()));
+    }
+
+    #[test]
+    fn candidate_shapes_are_classified(text in "([0-9.]{1,15}|\\[[0-9a-f:]{2,12}\\]|[a-z0-9._-]{1,30}|stun)(:[0-9]{1,6})?") {
+        prop_assert_eq!(candidate_text(text.as_bytes()), Ok(()));
+    }
+
+    #[test]
     fn any_text_as_an_ice_url(data in prop::collection::vec(any::<u8>(), 0..80)) {
         prop_assert_eq!(ice_url(&data), Ok(()));
+    }
+}
+
+proptest! {
+    // Each case is a DTLS handshake between two sessions, so far fewer than
+    // the default 256 (the fuzz target runs the millions).
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn any_script_keeps_a_pulled_sessions_steps_bounded(data in prop::collection::vec(any::<u8>(), 0..400)) {
+        prop_assert_eq!(pull_datagrams(&data), Ok(()));
+    }
+}
+
+/// Candidate lines of every shape against a signalling address of every class.
+fn candidate_lines() -> impl Strategy<Value = String> {
+    let address = prop_oneof![
+        Just("127.0.0.1".to_owned()),
+        Just("::1".to_owned()),
+        Just("::ffff:127.0.0.1".to_owned()),
+        Just("169.254.169.254".to_owned()),
+        Just("fe80::1".to_owned()),
+        Just("0.0.0.0".to_owned()),
+        Just("224.0.0.251".to_owned()),
+        Just("abc.local".to_owned()),
+        "(10|172|192|100|93)\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}",
+        "[0-9a-f:]{2,20}",
+    ];
+    let signalling = prop_oneof![
+        Just(String::new()),
+        Just("127.0.0.1".to_owned()),
+        Just("192.168.1.9".to_owned()),
+        Just("93.184.216.34".to_owned()),
+        Just("fd00::1".to_owned())
+    ];
+    (
+        signalling,
+        address,
+        0u32..70000,
+        prop::sample::select(vec!["host", "srflx", "relay", "prflx"]),
+        prop::sample::select(vec!["UDP", "TCP", "udp"]),
+    )
+        .prop_map(|(signalling, address, port, kind, transport)| {
+            format!("{signalling}\0candidate:1 1 {transport} 2130706431 {address} {port} typ {kind}")
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    #[test]
+    fn any_bytes_keep_the_candidate_admission_invariants(data in prop::collection::vec(any::<u8>(), 0..160)) {
+        prop_assert_eq!(ice_candidate_line(&data), Ok(()));
+    }
+
+    #[test]
+    fn candidate_lines_near_real_ones_keep_the_admission_invariants(text in candidate_lines()) {
+        prop_assert_eq!(ice_candidate_line(text.as_bytes()), Ok(()));
     }
 }
 
@@ -164,12 +298,17 @@ proptest! {
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 5] = [
+    let harnesses: [(&str, Harness); 10] = [
+        ("candidate_text", candidate_text),
         ("turn_datagrams", turn_datagrams),
         ("turn_stream", turn_stream),
         ("ice_url", ice_url),
         ("sdp_fragment", sdp_fragment),
         ("answer_streams", answer_streams),
+        ("whep_offer", whep_offer),
+        ("mic_rtp", mic_rtp),
+        ("pull_datagrams", pull_datagrams),
+        ("ice_candidate_line", ice_candidate_line),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {

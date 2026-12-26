@@ -1,0 +1,6 @@
+200
+Server: mediamtx
+Date: Mon, 14 Dec 2026 11:00:22 GMT
+Content-Type: text/plain; charset=utf-8
+Connection: close
+Transfer-Encoding: chunked

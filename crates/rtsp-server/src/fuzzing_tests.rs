@@ -117,6 +117,35 @@ fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     p
 }
 
+/// Payloads shaped like the MPEG families' packets: a payload header, then pieces of
+/// start codes (`00 00 01 xx`), audio syncwords and random bytes.
+fn mpeg_payload() -> impl Strategy<Value = Vec<u8>> {
+    let piece = prop_oneof![
+        prop::collection::vec(any::<u8>(), 0..40),
+        any::<u8>().prop_map(|code| vec![0, 0, 1, code]),
+        prop::sample::select(vec![
+            vec![0, 0, 1, 0xB6, 0x00],
+            vec![0, 0, 1, 0xB0, 0x01, 0, 0, 1, 0xB5, 0x09, 0, 0, 1, 0x20, 0x08],
+            vec![0, 0, 1, 0xB3, 0x16, 0x01, 0x20, 0x13, 0xFF, 0xFF, 0xE0, 0x18],
+            vec![0, 0, 1, 0x00, 0x00, 0x0F, 0xFF, 0xF8],
+            vec![0xFF, 0xFB, 0x90, 0x64],
+            vec![0x0B, 0x77, 0x00, 0x00, 0x14, 0x40],
+        ]),
+    ];
+    (
+        prop::sample::select(vec![0u8, 1, 3, 4, 0x80]),
+        any::<u8>(),
+        any::<u8>(),
+        any::<u8>(),
+        prop::collection::vec(piece, 0..8),
+    )
+        .prop_map(|(a, b, c, d, pieces)| {
+            let mut payload = vec![a, b, c, d];
+            payload.extend(pieces.into_iter().flatten());
+            payload
+        })
+}
+
 /// Payloads shaped like H.264/H.265 single NALs, aggregates and fragments,
 /// with random bodies.
 fn nal_payload() -> impl Strategy<Value = Vec<u8>> {
@@ -174,13 +203,37 @@ fn harnesses_accept_their_own_valid_inputs() {
     assert_eq!(depacketize(0, &tiny), Ok(()));
 }
 
+/// The whole RTP packets of a clip of the web video corpus, as FFmpeg's muxer wrote them.
+fn web_video_packets(clip: usize) -> Vec<Vec<u8>> {
+    let name = ["vp8_rt_640x360", "vp9_p0_640x360", "av1_640x360"][clip % 3];
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../depacketize/tests/data/web_video/rtp")
+        .join(format!("{name}.rtp"));
+    let bytes = std::fs::read(path).unwrap();
+    let (mut at, mut packets) = (0, Vec::new());
+    while at + 2 <= bytes.len() {
+        let len = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+        packets.push(bytes[at + 2..at + 2 + len].to_vec());
+        at += 2 + len;
+    }
+    packets
+}
+
+/// The corpus clips go through whole: every picture comes out, the first a key frame.
+#[test]
+fn web_video_clips_depacketize_whole() {
+    for clip in 0..3 {
+        assert_eq!(depacketize(6 + clip, &web_video_packets(clip)), Ok(()));
+    }
+}
+
 /// Every seed of `fuzz/seeds/<target>/` (and every crash a fuzzer found,
 /// once it is copied there) through its harness, on stable, in `cargo test`.
 #[test]
 fn fuzz_seeds_replay() {
     let seeds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds");
     type Harness = fn(&[u8]) -> Result<(), String>;
-    let harnesses: [(&str, Harness); 7] = [
+    let harnesses: [(&str, Harness); 9] = [
         ("rtsp_request", rtsp_stream_bytes),
         ("sdp_announce", sdp_announce),
         ("sdp_describe", |data| sdp_roundtrip(&tracks_from_bytes(data))),
@@ -188,6 +241,8 @@ fn fuzz_seeds_replay() {
         ("packetize", packetize_bytes),
         ("jpeg_frame", jpeg_frame),
         ("authorization", authorization),
+        ("transport_header", transport_header),
+        ("udp_datagram", udp_datagram),
     ];
     let mut replayed = 0;
     for (target, harness) in harnesses {
@@ -329,6 +384,67 @@ proptest! {
         prop_assert_eq!(depacketize(which, &packets), Ok(()));
     }
 
+    /// The MPEG depacketizers (F30 MPG3) on payloads made of start codes, frame
+    /// syncs and headers: a stream of pieces that look like what each reads.
+    #[test]
+    fn mpeg_depacketizers_take_start_codes_syncs_and_headers(
+        which in 9usize..DEPACKETIZERS,
+        packets in prop::collection::vec(
+            (any::<u16>(), 0u32..4, any::<bool>(), mpeg_payload()),
+            1..60,
+        ),
+    ) {
+        let mut seq = 0u16;
+        let packets: Vec<Vec<u8>> = packets
+            .into_iter()
+            .map(|(jump, ts, marker, payload)| {
+                seq = seq.wrapping_add(if jump % 8 == 0 { jump } else { 1 });
+                rtp(seq, ts * 3000, marker, &payload)
+            })
+            .collect();
+        prop_assert_eq!(depacketize(which, &packets), Ok(()));
+    }
+
+    /// The packets FFmpeg's muxer makes of a real VP8, VP9 and AV1 clip (F30 WEB3),
+    /// with packets dropped, repeated, swapped and bytes changed: the bounds hold.
+    #[test]
+    fn web_video_clips_damaged_keep_the_bounds(
+        clip in 0usize..3,
+        drops in prop::collection::vec(any::<u16>(), 0..6),
+        repeats in prop::collection::vec(any::<u16>(), 0..4),
+        swaps in prop::collection::vec(any::<u16>(), 0..4),
+        flips in prop::collection::vec((any::<u16>(), any::<u16>(), any::<u8>()), 0..8),
+    ) {
+        let mut packets = web_video_packets(clip);
+        for at in drops {
+            if !packets.is_empty() {
+                packets.remove(usize::from(at) % packets.len());
+            }
+        }
+        for at in repeats {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                packets.insert(i, packets[i].clone());
+            }
+        }
+        for at in swaps {
+            if packets.len() > 1 {
+                let i = usize::from(at) % (packets.len() - 1);
+                packets.swap(i, i + 1);
+            }
+        }
+        for (at, offset, value) in flips {
+            if !packets.is_empty() {
+                let i = usize::from(at) % packets.len();
+                let n = packets[i].len();
+                if n > 0 {
+                    packets[i][usize::from(offset) % n] = value;
+                }
+            }
+        }
+        prop_assert_eq!(depacketize(6 + clip, &packets), Ok(()));
+    }
+
     /// The byte-driven entry point the fuzzer uses.
     #[test]
     fn depacketizer_fuzzer_entry(data in prop::collection::vec(any::<u8>(), 0..4000)) {
@@ -434,5 +550,89 @@ proptest! {
             })
             .collect();
         prop_assert_eq!(authorization(text.join(", ").as_bytes()), Ok(()));
+    }
+
+    /// Random bytes as a `Transport` value.
+    #[test]
+    fn transport_header_random_bytes(data in prop::collection::vec(any::<u8>(), 0..700)) {
+        prop_assert_eq!(transport_header(&data), Ok(()));
+    }
+
+    /// Offers shaped like a client's, with the parameters that matter to the
+    /// reader (and a quote or two), in lists around the cap.
+    #[test]
+    fn transport_header_plausible_offers(
+        offers in prop::collection::vec(
+            (
+                prop::sample::select(vec!["RTP/AVP", "RTP/AVP/TCP", "RTP/AVP/UDP", "RTP/SAVP/TCP", "RTP/AVPF", "RAW/RAW/UDP", "rtp/avp/tcp"]),
+                prop::collection::vec(
+                    prop::sample::select(vec![
+                        "unicast", "multicast", "interleaved=0-1", "interleaved=4", "interleaved=255", "interleaved=3-2",
+                        "interleaved=300-301", "client_port=5000-5001", "client_port=0-1", "client_port=65535",
+                        "server_port=6000-6001", "destination=224.2.0.1", "destination=\"x\"", "source=10.0.0.1", "ttl=16",
+                        "ttl=999", "ssrc=DEADBEEF", "ssrc=1/2", "mode=PLAY", "mode=record", "mode=\"PLAY,RECORD\"", "mode=\"",
+                        "dest_addr=\"", "append", "RTCP-mux", "x-foo=bar", "",
+                    ]),
+                    0..6,
+                ),
+            ),
+            1..11,
+        ),
+    ) {
+        let text: Vec<String> = offers.iter().map(|(spec, params)| format!("{spec};{}", params.join(";"))).collect();
+        prop_assert_eq!(transport_header(text.join(",").as_bytes()), Ok(()));
+    }
+}
+
+/// An RTCP packet of `kind` from `reporter`, with `blocks` report blocks about
+/// `source`, or a goodbye of `source`.
+fn rtcp_packet(kind: u8, reporter: u32, source: u32, blocks: u8) -> Vec<u8> {
+    let mut packet = match kind {
+        203 => vec![0x81, 203, 0, 1],
+        200 => vec![0x80 | blocks, 200, 0, 6 + 6 * u16::from(blocks) as u8],
+        _ => vec![0x80 | blocks, 201, 0, 1 + 6 * u16::from(blocks) as u8],
+    };
+    if kind == 200 {
+        packet.extend_from_slice(&reporter.to_be_bytes());
+        packet.extend_from_slice(&[0; 20]);
+    } else if kind == 201 {
+        packet.extend_from_slice(&reporter.to_be_bytes());
+    }
+    if kind == 203 {
+        packet.extend_from_slice(&source.to_be_bytes());
+        return packet;
+    }
+    for _ in 0..blocks {
+        packet.extend_from_slice(&source.to_be_bytes());
+        packet.extend_from_slice(&[0; 20]);
+    }
+    packet
+}
+
+proptest! {
+    /// Random bytes as a datagram of the RTCP port.
+    #[test]
+    fn udp_datagram_random_bytes(data in prop::collection::vec(any::<u8>(), 0..1600)) {
+        prop_assert_eq!(udp_datagram(&data), Ok(()));
+    }
+
+    /// Compounds of the packets a client sends, about our stream or another,
+    /// from one reporter or two, and cut anywhere.
+    #[test]
+    fn udp_datagram_plausible_compounds(
+        parts in prop::collection::vec(
+            (
+                prop::sample::select(vec![200u8, 201, 203, 202, 205]),
+                prop::sample::select(vec![7u32, 8]),
+                prop::sample::select(vec![0xA1B2_C3D4u32, 1]),
+                0u8..4,
+            ),
+            0..10,
+        ),
+        cut in 0usize..400,
+    ) {
+        let mut data: Vec<u8> = parts.iter().flat_map(|&(k, r, s, b)| rtcp_packet(k, r, s, b)).collect();
+        data.truncate(cut.max(data.len().min(8)));
+        prop_assert_eq!(udp_datagram(&data), Ok(()));
     }
 }

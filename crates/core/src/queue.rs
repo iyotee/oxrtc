@@ -147,7 +147,7 @@ impl Drop for ConsumerQueue {
 fn cost(item: &Item) -> usize {
     match item {
         Item::Frame(frame) => frame.data.len().saturating_add(ITEM_OVERHEAD),
-        Item::Tracks(_) => ITEM_OVERHEAD,
+        Item::Tracks(_) | Item::Discontinuity => ITEM_OVERHEAD,
     }
 }
 
@@ -222,6 +222,7 @@ impl ConsumerQueue {
     /// track, whose keyframes the queue can resume at. Returns the frames
     /// dropped to make room.
     pub(crate) fn push_within(&self, item: Item, video: Option<u8>, floor: usize, now: Instant) -> u64 {
+        let _profiled = crate::prof_span!("queue_push");
         let incoming = Queued { cost: cost(&item), item, at: now };
         if let Some(pool) = &self.pool {
             pool.make_room(incoming.cost);
@@ -233,7 +234,10 @@ impl ConsumerQueue {
                 return 0;
             }
             let before = state.bytes;
-            let dropped = state.make_room(&incoming, video, limit, now);
+            let dropped = {
+                let _dropping = crate::prof_span!("queue_drop");
+                state.make_room(&incoming, video, limit, now)
+            };
             state.bytes = state.bytes.saturating_add(incoming.cost);
             state.items.push_back(incoming);
             if let Some(pool) = &self.pool {
@@ -281,8 +285,9 @@ impl ConsumerQueue {
         }
     }
 
-    #[cfg(test)]
-    fn queued(&self) -> (usize, usize) {
+    /// The frames waiting and their bytes, for the memory accounts
+    /// ([`crate::accounts`]).
+    pub(crate) fn held(&self) -> (usize, usize) {
         let state = self.lock();
         (state.items.len(), state.bytes)
     }

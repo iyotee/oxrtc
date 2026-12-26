@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use oxrtc_core::jpeg::Shape;
-use oxrtc_core::{BoxFuture, Start, Stream};
+use oxrtc_core::{BoxFuture, ConsumerTag, Start, Stream};
 use thiserror::Error;
 
 use crate::config::IceServer;
@@ -94,6 +94,66 @@ pub enum AnswerError {
     Internal(String),
 }
 
+/// How a publisher's offer reached the server: what its session is listed
+/// as (go2rtc's `protocol`: `http+udp` for a `POST`, `ws+udp` for the
+/// socket's `?dst=`, measured on 1.9.15 fed by Edge).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishVia {
+    /// `POST /api/webrtc?dst=`: WHIP.
+    Http,
+    /// `/api/ws?dst=`: go2rtc's WebSocket dialect (WHIPR2).
+    WebSocket,
+}
+
+/// The WebRTC ingest behind WHIP and `/api/ws?dst=`: answers a publisher's
+/// offer, so that what it sends becomes the stream's picture. The engine
+/// (WHIPE2) implements it; until then the binary answers `501`.
+pub trait PublisherAnswerer: Send + Sync + 'static {
+    /// The complete SDP answer to a publisher's `offer_sdp` for `stream`,
+    /// from `remote` when known, whose request said `user_agent`, with the
+    /// id of the session's resource. The answer is made without waiting for
+    /// every candidate (the socket sends them after it).
+    fn accept(
+        &self,
+        stream: Arc<Stream>,
+        offer_sdp: String,
+        remote: Option<SocketAddr>,
+        user_agent: Option<String>,
+        via: PublishVia,
+    ) -> BoxFuture<'static, Result<Answered, PublishError>>;
+
+    /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to
+    /// the publisher session of resource `resource`.
+    fn trickle(&self, resource: String, fragment: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+
+    /// Ends the publisher session of resource `resource`, returning once its
+    /// publication has left the stream.
+    fn close(&self, resource: String) -> BoxFuture<'static, Result<(), ResourceError>>;
+}
+
+/// Why a publisher's offer was not answered.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PublishError {
+    /// The offer cannot be parsed or used (`400`).
+    #[error("bad offer: {0}")]
+    BadOffer(String),
+    /// None of the offer's tracks can be taken, or more than the limit (`406`).
+    #[error("{0}")]
+    NoUsableTrack(String),
+    /// The stream has a publisher and `publish.override` is off (`409`).
+    #[error("stream already has a publisher")]
+    AlreadyPublishing,
+    /// Too many publishers (`503`).
+    #[error("too many publishers")]
+    Busy,
+    /// The server does not take publishers yet (`501`).
+    #[error("{0}")]
+    Unsupported(String),
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
 /// Produces a still picture of a stream.
 pub trait Snapshotter: Send + Sync + 'static {
     /// A JPEG of one of the stream's keyframes, shaped as `shape` asks
@@ -105,6 +165,39 @@ pub trait Snapshotter: Send + Sync + 'static {
     -> BoxFuture<'static, Result<Bytes, SnapshotError>>;
 }
 
+/// Produces a stream's picture as raw video (`GET /api/stream.y4m`).
+pub trait RawVideo: Send + Sync + 'static {
+    /// The stream's picture as YUV4MPEG2, shaped as `shape` asks, read
+    /// through `tag`'s subscription; resolves once the file's first bytes
+    /// are there, and ends with the chunks (dropping them ends the process).
+    fn y4m(
+        &self,
+        stream: Arc<Stream>,
+        shape: Shape,
+        tag: ConsumerTag,
+    ) -> BoxFuture<'static, Result<Box<dyn RawChunks>, RawVideoError>>;
+}
+
+/// The chunks of a raw file as they are made.
+pub trait RawChunks: Send {
+    /// The next chunk; `None` once the file has ended.
+    fn next(&mut self) -> BoxFuture<'_, Option<Bytes>>;
+}
+
+/// Why no raw video was produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RawVideoError {
+    /// The stream has no picture to give (`500`).
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// As many raw readers as the server allows are running (`503`).
+    #[error("too many raw readers")]
+    Busy,
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
 /// Why no picture was produced.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SnapshotError {
@@ -114,4 +207,132 @@ pub enum SnapshotError {
     /// Anything else (`500`).
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+/// The hooks engine, as the API asks it (F23 HKB1): its statistics, its ring
+/// of deliveries, its catalogue of events, a synthetic delivery and a flush.
+/// The binary implements it over the engine of `oxrtc-hooks`; the API depends
+/// on neither it nor HTTP clients. Nothing it returns holds a secret (an
+/// endpoint's URL is redacted to its host), and the API checks that again.
+pub trait HooksBackend: Send + Sync + 'static {
+    /// Every endpoint and the totals.
+    fn status(&self) -> crate::hooks_model::HooksStatus;
+    /// The ring's deliveries, newest first, of one endpoint or of all, at most
+    /// `limit` of them (the API bounds it).
+    fn deliveries(
+        &self,
+        endpoint: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::hooks_model::DeliveryView>, crate::hooks_model::HooksError>;
+    /// Every kind of event the engine knows.
+    fn catalog(&self) -> Vec<crate::hooks_model::CatalogEntry>;
+    /// Makes one synthetic event (`data.test: true`), sends it to the one
+    /// endpoint and answers how it ended.
+    fn test(
+        &self,
+        request: crate::hooks_model::TestRequest,
+    ) -> BoxFuture<'static, Result<crate::hooks_model::TestOutcome, crate::hooks_model::HooksError>>;
+    /// Drops the events waiting for one endpoint or for all, counting them.
+    fn flush(&self, endpoint: Option<&str>)
+    -> Result<crate::hooks_model::FlushOutcome, crate::hooks_model::HooksError>;
+}
+
+/// One row of a listing the web interface turns into a source: go2rtc's
+/// `{"name", "info", "url"}` (F16 FFAPI1).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Listing {
+    /// What the row is called (a device, `OK` or `ERROR`, a file).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// What is known of it (a size and a date, a device's modes, an encoder's
+    /// error); go2rtc leaves it out of the hardware rows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub info: String,
+    /// The source text that reads it (`ffmpeg:...`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+/// What `GET /api/ffmpeg` says of the FFmpeg this server runs: the facts the
+/// start-up line logs, so a page shows why `#video=h264` is refused or
+/// `drawtext` fails (F16 FFAPI2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegSummary {
+    /// The release word of `-version`; `None` when FFmpeg did not answer.
+    pub version: Option<String>,
+    /// libavformat's `major.minor`.
+    pub libavformat: Option<String>,
+    /// The transcode and hardware encoders that are present.
+    pub encoders: Vec<String>,
+    /// The filters and input device the sources of `#drawtext` and `virtual`
+    /// need.
+    pub filters: FfmpegFilters,
+    /// The input devices of `-devices`.
+    pub indevs: Vec<String>,
+    /// What the file allows `ffmpeg:` sources to touch.
+    pub allow: FfmpegAllow,
+    /// FFmpeg processes now and at most.
+    pub processes: FfmpegProcesses,
+    /// `off`, `auto` or the engine the hardware key names.
+    pub hardware: String,
+}
+
+/// Whether the filters and device a transcode needs exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegFilters {
+    /// The `drawtext` filter.
+    pub drawtext: bool,
+    /// The `flite` filter (a voice).
+    pub flite: bool,
+    /// The `lavfi` input device (the virtual sources).
+    pub lavfi: bool,
+}
+
+/// The access policy of `ffmpeg:` sources, as the file states it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegAllow {
+    /// Roots under which files may be read (`ffmpeg.allow_files`).
+    pub files: usize,
+    /// Cameras and microphones (`ffmpeg.allow_devices`).
+    pub devices: bool,
+    /// The screen (`ffmpeg.allow_screen`).
+    pub screen: bool,
+    /// Inputs that listen on a port (`ffmpeg.allow_listen`).
+    pub listen: bool,
+}
+
+/// FFmpeg processes running and the cap (`ffmpeg.max_processes`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FfmpegProcesses {
+    /// Running now, stills and probes included.
+    pub running: usize,
+    /// The cap.
+    pub max: usize,
+}
+
+/// Why a listing was not made.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProbeError {
+    /// The file does not allow it (`403`): the key to set.
+    #[error("disabled by configuration: set {0} in the file")]
+    Disabled(&'static str),
+    /// Anything else (`500`).
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+/// What the FFmpeg routes ask of the binary (F16 FFAPI1, FFAPI2): the cameras
+/// and microphones of the machine, the encoders it probed, the media files
+/// under the allowed roots and what its FFmpeg can do. The API bounds the
+/// callers (one probe at a time, a deadline) and cleans what comes back; the
+/// binary decides whether the file allows each listing.
+pub trait FfmpegProbes: Send + Sync + 'static {
+    /// The cameras and microphones; an empty list is `404`.
+    fn devices(&self) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// The encoder rows, probed or from the last probe; `refresh` asks again.
+    fn hardware(&self, refresh: bool) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// The media files under the allowed roots, bounded.
+    fn files(&self) -> BoxFuture<'static, Result<Vec<Listing>, ProbeError>>;
+    /// What this FFmpeg can do and what the file allows it.
+    fn summary(&self) -> BoxFuture<'static, FfmpegSummary>;
 }

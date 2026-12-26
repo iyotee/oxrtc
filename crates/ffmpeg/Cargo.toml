@@ -15,7 +15,7 @@ oxrtc-audio.workspace = true
 # Its command line (`Plan`), shared with the wrapper that reads it.
 oxrtc-exec = { path = "../../apps/oxrtc-exec" }
 bytes = "1.12"
-tokio = { version = "1.54", default-features = false, features = ["process", "io-util", "rt", "time", "macros", "sync"] }
+tokio = { version = "1.54", default-features = false, features = ["process", "io-util", "rt", "time", "macros", "sync", "fs"] }
 tracing = "0.1"
 thiserror = "2"
 
@@ -31,6 +31,10 @@ oxrtc-http-client = { path = "../http-client" }
 tokio = { version = "1.54", default-features = false, features = ["process", "io-util", "rt", "rt-multi-thread", "time", "macros", "sync", "net", "fs", "test-util"] }
 tempfile = "3"
 proptest = "1"
+
+[features]
+# The harness of the player's input check, for fuzz/ (D65).
+fuzzing = []
 
 [lints]
 workspace = true

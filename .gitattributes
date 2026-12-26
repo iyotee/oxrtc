@@ -1,3 +1,12 @@
 * text=auto eol=lf
 *.mp4 binary
+*.h264 binary
 *.pcap binary
+*.bin binary
+crates/recstore/tests/fixtures/**/*.ts binary
+fuzz/seeds/recstore_*/* binary
+*.ivf binary
+fuzz/seeds/codec_web_video/* binary
+fuzz/seeds/mp4_scan/* binary
+*.rtp binary
+fuzz/seeds/depacketize/* binary

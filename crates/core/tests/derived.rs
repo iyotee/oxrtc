@@ -51,7 +51,7 @@ async fn every_reader_shares_one_derived_source_run_on_demand() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_replaced_stream_ends_its_derived_readers_and_a_kept_one_keeps_them() {
+async fn a_swapped_stream_keeps_its_derived_readers_and_a_removed_one_ends_them() {
     let (hub, stream, _) = setup();
     let derived = hub.derived(&stream, "mjpeg", "fake:jpeg").unwrap();
     // The same sources again: the same stream, the same derived one.
@@ -60,7 +60,19 @@ async fn a_replaced_stream_ends_its_derived_readers_and_a_kept_one_keeps_them() 
 
     let mut reader = derived.subscribe(&jpeg(), ConsumerTag::new("mjpeg")).await.unwrap();
     assert!(matches!(reader.recv().await.unwrap(), Event::Tracks(_)));
-    hub.upsert("camera_1", &["fake:camera", "fake:jpeg"]).unwrap();
+    // Other sources: the stream is the same one, and so is its derived one
+    // (it reads the stream by name, whatever the stream's sources are).
+    let swapped = hub.upsert("camera_1", &["fake:camera", "fake:jpeg"]).unwrap();
+    assert!(Arc::ptr_eq(&stream, &swapped), "the stream is changed in place");
+    assert!(!derived.is_closed());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), reader.recv()).await.is_err(),
+        "its reader is not ended (nothing to read: the transcode is scripted with no frame it maps)"
+    );
+    assert!(Arc::ptr_eq(&derived, &hub.derived(&swapped, "mjpeg", "fake:jpeg").unwrap()));
+
+    // Removed, it takes its derived streams with it.
+    assert!(hub.remove("camera_1"));
     assert!(derived.is_closed());
     let ended = loop {
         match reader.recv().await {

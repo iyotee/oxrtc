@@ -260,7 +260,7 @@ async fn sources_are_checked_when_the_stream_is_created() {
     let refused = |source: String| refused_as("cam", source);
     assert_eq!(refused(format!("rtsp://127.0.0.1:{port}/cam")), SpecError::SelfReference);
     for bad in [
-        format!("rtsp://127.0.0.1:{port}/not a name"),
+        format!("rtsp://127.0.0.1:{port}/not\\name"),
         format!("rtsp://127.0.0.1:{port}/other?video=nope"),
         "rtsp:///live".to_owned(),
         "rtsp://cam/x#timeout=0".to_owned(),
@@ -358,4 +358,19 @@ async fn an_access_unit_that_never_ends_is_cut_and_the_next_picture_plays() {
     // fragments over a 20,000 byte cap are cut at the 20th, the 40th and the
     // 60th, and each is counted in the source's `rejected`.
     assert_eq!(stream.snapshot().sources[0].rejected, 3, "the cut is counted, not only the end");
+}
+
+#[tokio::test]
+async fn the_cameras_sender_reports_are_counted_beside_its_media_packets() {
+    // Audio packets and video sender reports every 50 ms.
+    let camera = FakeCamera::start(Script::PlayThenAudioOnly).await;
+    let hub = common::hub(vec![]);
+    let stream = hub.upsert("cam", &[camera.url("", "#timeout=30")]).unwrap();
+    let viewer = demand(&stream);
+    common::wait_state(&stream, Duration::from_secs(10), |_| {
+        let detail = stream.snapshot().sources[0].detail.clone();
+        detail.is_some_and(|d| d.control_packets >= 3 && d.packets >= 3)
+    })
+    .await;
+    viewer.abort();
 }

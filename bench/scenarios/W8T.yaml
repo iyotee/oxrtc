@@ -1,0 +1,20 @@
+id: W8T
+title: A camera whose keyframes come late, watched through its H.264 transcode
+measures: [latency, delivery, freezes, cpu, rss]
+status: ready
+notes: >
+  W8's camera (W8.yaml: every keyframe held 600 ms, a group of 160 pictures)
+  watched through an H.264 transcode, as openIVR's live view watches the
+  owner's H.265 cameras (D70). The transcode's keyframes are FFmpeg's own, so
+  the camera's late keyframe is a late picture of the transcode and rarely one
+  of its keyframes: what the transcode's viewers are held for is read from the
+  camera. Frames presented, dropped and freezes per viewer, and the latency a
+  viewer pays.
+duration_s: 120
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 160}
+stall:
+  keyframe_ms: 600
+webrtc:
+  - {cameras: all, per_camera: 4, want: h264, decode_first: 1}

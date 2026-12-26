@@ -1,0 +1,149 @@
+# What happens to a path after a reader comes and goes (M5, M6), under a limit (M8) and across a reload (M10).
+cases:
+  - id: life-source-down-timeout
+    facts: [M5]
+    note: A matched name whose source is down is held, then answered after sourceOnDemandStartTimeout.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/nothere/$G1", sourceOnDemand: true, sourceOnDemandStartTimeout: 2s}
+    names: [cam9]
+    actions:
+      - {do: paths}
+
+  - id: life-paths-never-forgotten
+    facts: [M6]
+    note: After the reader left and sourceOnDemandCloseAfter passed, the path is still listed (a leak MediaMTX has).
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true, sourceOnDemandCloseAfter: 2s}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - {do: paths}
+      - {do: release, id: r1}
+      - {do: wait, seconds: 5}
+      - {do: paths}
+      - {do: wait, seconds: 3}
+      - {do: paths}
+
+  - id: life-failed-name-listed
+    facts: [M6]
+    note: A name whose source never worked is listed too, after its reader gave up.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/nothere/$G1", sourceOnDemand: true, sourceOnDemandStartTimeout: 2s}
+    names: [cam9]
+    actions:
+      - {do: wait, seconds: 4}
+      - {do: paths}
+
+  - id: life-publisher-path-dropped
+    facts: [M6]
+    note: A pattern path with a publisher is dropped as soon as the publisher leaves.
+    paths:
+      '~^live/(.+)$': {}
+    actions:
+      - {do: publish, id: p1, name: live/abc}
+      - {do: paths}
+      - {do: release, id: p1}
+      - {do: wait, seconds: 2}
+      - {do: paths}
+
+  - id: life-on-demand-close-after
+    facts: [M5, M6]
+    note: sourceOnDemandCloseAfter closes the source, not the path.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, sourceOnDemandCloseAfter: 2s}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - {do: release, id: r1}
+      - {do: wait, seconds: 5}
+      - {do: paths}
+
+  - id: life-max-readers
+    facts: [M8]
+    note: The second reader of a path with maxReaders 1 is refused.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, maxReaders: 1}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - {do: read, name: cam1, play: true}
+      - {do: alive, ids: [r1]}
+      - {do: release, id: r1}
+      - {do: read, name: cam1, play: true}
+
+  - id: life-max-readers-pattern
+    facts: [M8]
+    note: maxReaders on a pattern counts per name, not per pattern.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true, maxReaders: 1}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - {do: read, name: cam1, play: true}
+      - {do: read, name: cam2, play: true}
+
+  - id: life-reload-record-in-place
+    facts: [M10]
+    note: A change of record leaves a live reader playing.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, record: false}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, record: true}
+
+  - id: life-reload-max-readers-closes
+    facts: [M10]
+    note: A change of maxReaders closes the path and its readers.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, maxReaders: 5}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true, maxReaders: 6}
+
+  - id: life-reload-other-path-untouched
+    facts: [M10]
+    note: A change to another path leaves a live reader alone.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      x: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+          x: {source: "rtsp://{camera}/x", sourceOnDemand: true, maxReaders: 3}
+
+  - id: life-reload-conf-removed
+    facts: [M10]
+    note: A name whose entry disappeared from the file is closed.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+      x: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          x: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+
+  - id: life-reload-source-changed
+    facts: [M10]
+    note: A change of source closes the path and its readers.
+    paths:
+      cam1: {source: "rtsp://{camera}/cam1", sourceOnDemand: true}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          cam1: {source: "rtsp://{camera}/x", sourceOnDemand: true}
+
+  - id: life-reload-pattern-rematch
+    facts: [M10]
+    note: A name served by a pattern that is replaced by a new pattern is re-matched.
+    paths:
+      '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+    actions:
+      - {do: hold, id: r1, name: cam1}
+      - do: reload
+        paths:
+          '~^cam(\d+)$': {source: "rtsp://{camera}/camera/$G1", sourceOnDemand: true}
+          '~^zzz$': {source: "rtsp://{camera}/x", sourceOnDemand: true}

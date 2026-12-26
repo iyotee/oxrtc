@@ -56,6 +56,11 @@ class Parse(unittest.TestCase):
         self.assertEqual(pl.variants, [])
         self.assertEqual(pl.segments, [])  # an EXTINF with no name after it names no segment
 
+    def test_a_gap_segment_is_skipped_but_counts_in_the_sequence(self):
+        text = ("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:1.0,\n#EXT-X-GAP\ngap.mp4\n#EXTINF:1.0,\nreal_seg8.mp4\n")
+        pl = hls_readers.parse(text, "http://h/p.m3u8")
+        self.assertEqual(pl.segments, [(8, "http://h/real_seg8.mp4")])
+
     def test_the_end_of_a_playlist_is_known(self):
         self.assertTrue(hls_readers.parse(MEDIA + "#EXT-X-ENDLIST\n", "http://h/p.m3u8").endlist)
 

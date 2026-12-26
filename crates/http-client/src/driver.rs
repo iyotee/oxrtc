@@ -54,7 +54,8 @@ impl HttpDriver {
             self.target.stall_timeout,
             self.tls.clone(),
             self.target.insecure,
-        );
+        )
+        .with_options(self.target.headers.clone(), self.target.pin.map(|pin| *pin.as_bytes()));
         let started = Instant::now();
         let response = fetcher.get().await?;
         let status = response.status();
@@ -64,7 +65,7 @@ impl HttpDriver {
         let content_type = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
         let body = body_of(content_type);
         debug!(source = %self.label, ?body, "HTTP response");
-        if self.target.insecure && self.target.url.scheme() == "https" {
+        if self.target.insecure && self.target.pin.is_none() && self.target.url.scheme() == "https" {
             warn!(source = %self.label, "https: the certificate is not checked (#insecure)");
         }
         match body {

@@ -68,6 +68,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// These settings cut as `limits` say (`hls.segment_ms`, `hls.part_ms`,
+    /// `hls.segment_count`).
+    pub(crate) fn cut_by(self, limits: &super::HlsLimits) -> Self {
+        Self { segment: limits.segment, part: limits.part, max_segments: limits.segments, ..self }
+    }
+
     /// An HLS session's: the default, its first keyframe a segment of its
     /// own (D47, the owner's option (c)).
     pub(crate) fn hls() -> Self {

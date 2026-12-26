@@ -5,15 +5,18 @@
 //!
 //! Where go2rtc would take text from the source as FFmpeg arguments (an
 //! unknown `#video=`/`#audio=`/`#raw=`/`#input=` value is used verbatim), the
-//! source is refused instead (D6), and every value that ends up inside an
+//! source is refused instead (D6): `#video=` and `#audio=` name templates,
+//! `#raw=` and `#input=` name one or are inline arguments read against the
+//! allow-list of `rawargs` (FFRAW2), and every value that ends up inside an
 //! argument (`#width=`, `#timeout=`, `#bitrate=`) must be a number.
 
 use std::time::Duration;
 
-use oxrtc_core::hub::validate_name;
+use oxrtc_core::paths::is_plain_name;
 use oxrtc_core::spec::{MAX_TIMEOUT_SECS, timeout_secs};
 use oxrtc_core::{Codec, ConsumerClass, Declared, MediaKind, QUEUE_QUERY_KEY, SourceSpec, SpecError};
 
+use crate::Caps;
 use crate::split::quote_split;
 use crate::templates::Templates;
 
@@ -56,8 +59,16 @@ pub(crate) struct Plan {
     rate_guess_at: Option<usize>,
     /// FFmpeg decodes and encodes ([`Plan::transcodes`]).
     transcodes: bool,
+    /// The stream whose pictures it encodes again ([`Plan::remakes`]).
+    remakes: Option<String>,
     /// The output is Motion JPEG on FFmpeg's standard output ([`Plan::pipes`]).
     pipe: bool,
+    /// The local files the input reads, checked against `roots` (F16 FFIN3).
+    files: Vec<crate::paths::ReadFile>,
+    /// `ffmpeg.allow_files`, to resolve `files` again before each run.
+    roots: Vec<std::path::PathBuf>,
+    /// The device nodes the input opens ([`Plan::devices`]).
+    devices: Vec<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for Plan {
@@ -73,24 +84,34 @@ impl std::fmt::Debug for Plan {
 
 impl Plan {
     /// The arguments (after the binary), publishing to `output`, reading with no
-    /// credential of the run's: what the tests compare to go2rtc's.
+    /// credential of the run's: what the tests compare to go2rtc's. go2rtc
+    /// writes no `-protocol_whitelist`; oxrtc's (F16 FFIN3, D203) is taken out
+    /// here so the comparison stays word for word, and has tests of its own
+    /// (`crate::protocols`, `args_tests`).
     #[cfg(test)]
     pub(crate) fn args(&self, output: &str) -> Vec<String> {
-        self.args_reading_as(output, None, true)
+        let mut args = self.args_with_whitelist(output);
+        if let Some(at) = args.iter().position(|a| a == "-protocol_whitelist") {
+            args.drain(at..at + 2);
+        }
+        args
+    }
+
+    /// [`args`](Self::args) as a run gets them, the protocol whitelist included.
+    #[cfg(test)]
+    pub(crate) fn args_with_whitelist(&self, output: &str) -> Vec<String> {
+        self.args_reading_as(output, None, &Caps::modern())
     }
 
     /// The same, reading the relay as `credential` (user name, password) when
     /// the input is the relay's and says no user of its own: the run's own
     /// credential, never the operator's. A camera's URL is never touched.
     ///
-    /// `skip_rate_guess`: FFmpeg reads the rate the relay says, so a stream
-    /// of the relay read by name starts with [`RELAY_INPUT`].
-    pub(crate) fn args_reading_as(
-        &self,
-        output: &str,
-        credential: Option<(&str, &str)>,
-        skip_rate_guess: bool,
-    ) -> Vec<String> {
+    /// `caps` is what the FFmpeg that runs can do ([`Caps`]): when it reads the
+    /// rate the relay says, a stream of the relay read by name starts with
+    /// [`RELAY_INPUT`]; and a `-re` input gets the flag that turns off the
+    /// burst of the FFmpeg releases that have one.
+    pub(crate) fn args_reading_as(&self, output: &str, credential: Option<(&str, &str)>, caps: &Caps) -> Vec<String> {
         let mut args = self.args.clone();
         for &slot in &self.output_slots {
             if let Some(arg) = args.get_mut(slot) {
@@ -105,12 +126,13 @@ impl Plan {
                 *arg = arg.replace(url.as_str(), &with);
             }
         }
-        if let Some(at) = self.rate_guess_at.filter(|_| skip_rate_guess)
+        if let Some(at) = self.rate_guess_at.filter(|_| caps.reads_framerate())
             && at <= args.len()
         {
             let flags = RELAY_INPUT.split_whitespace().map(str::to_owned);
             args.splice(at..at, flags);
         }
+        caps.pace_inputs(&mut args);
         args
     }
 
@@ -136,6 +158,13 @@ impl Plan {
         self.transcodes
     }
 
+    /// The stream of this server, read by name, whose pictures FFmpeg encodes
+    /// again (`ffmpeg:camera_1#video=h264`); `None` for a copy, a sound
+    /// alone, or an input given as a URL.
+    pub(crate) fn remakes(&self) -> Option<&str> {
+        self.remakes.as_deref()
+    }
+
     /// Whether the pictures come on FFmpeg's standard output, one JPEG after
     /// the other (`#video=mjpeg` alone: go2rtc's `output/mjpeg`, `-f mjpeg -`),
     /// rather than published to the RTSP server: RTP/JPEG (RFC 2435) carries
@@ -144,6 +173,23 @@ impl Plan {
     pub(crate) fn pipes(&self) -> bool {
         self.pipe
     }
+
+    /// The files FFmpeg reads, which a confined FFmpeg is allowed to open and
+    /// nothing else of the file system (F16 FFIN3).
+    pub(crate) fn reads(&self) -> Vec<std::path::PathBuf> {
+        self.files.iter().map(|file| file.path().to_owned()).collect()
+    }
+
+    /// The device nodes FFmpeg opens: read, written and `ioctl`ed under Landlock.
+    pub(crate) fn devices(&self) -> &[std::path::PathBuf] {
+        &self.devices
+    }
+
+    /// Resolves every file again against the roots, just before FFmpeg starts:
+    /// a link swapped for another file since the source was built is caught here.
+    pub(crate) fn recheck(&self) -> Result<(), crate::paths::PathError> {
+        self.files.iter().try_for_each(|file| file.recheck(&self.roots))
+    }
 }
 
 fn invalid(message: impl Into<String>) -> SpecError {
@@ -151,7 +197,7 @@ fn invalid(message: impl Into<String>) -> SpecError {
 }
 
 /// A value from the source, safe to quote in an error.
-fn shown(value: &str) -> String {
+pub(crate) fn shown(value: &str) -> String {
     oxrtc_core::spec::redact(&value.chars().take(48).collect::<String>())
 }
 
@@ -200,14 +246,31 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     let timeout = given_timeout.unwrap_or_else(|| templates.timeout_secs());
 
     let (mut input, input_url) = build_input(spec, &query, templates, relay, owner, timeout, &videos, &audios)?;
+    if let Some(kind) = crate::protocols::InputKind::of_url(&input_url) {
+        input = crate::protocols::guard(kind, &input);
+    }
     let local = crate::relay::reads_relay(&input_url, relay);
     if query.has("async") {
         input.insert_str(0, "-use_wallclock_as_timestamps 1 -async 1 ");
     }
 
     let mut codecs: Vec<String> = Vec::new();
+    // The built-in layouts (Home Assistant's mirrored camera) join the video
+    // filter chain below; a template of the operator's of the same text wins.
+    let mut layouts: Vec<&str> = Vec::new();
+    // The `-vf` chains of inline `#raw=` arguments (FFRAW2), which join the filters below.
+    let mut inline_filters: Vec<String> = Vec::new();
     for raw in query.all("raw") {
-        codecs.push(named(templates, raw)?.to_owned());
+        match (templates.get(raw), crate::orientation::layout(raw)) {
+            (None, Some(chain)) => layouts.push(chain),
+            _ => {
+                let (text, chain) = crate::args_inline::raw(templates, raw)?;
+                if !text.is_empty() {
+                    codecs.push(text);
+                }
+                inline_filters.extend(chain);
+            }
+        }
     }
     let mut filters: Vec<String> = Vec::new();
     let (width, height) = (query.first("width"), query.first("height"));
@@ -223,6 +286,8 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
             _ => {}
         }
     }
+    filters.extend(layouts.iter().map(|chain| (*chain).to_owned()));
+    filters.extend(inline_filters);
     for video in &videos {
         codecs.push(codec_args(templates, MediaKind::Video, video)?);
     }
@@ -245,6 +310,9 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     let transcodes =
         query.has("raw") || !filters.is_empty() || videos.iter().chain(&audios).any(|value| *value != "copy");
 
+    let encodes_pictures = videos.iter().any(|value| *value != "copy");
+    let remakes = (local && encodes_pictures && is_plain_name(spec.target())).then(|| spec.target().to_owned());
+
     // `rtsp://127.0.0.1:8554/x` names no user: the authority ends at the `/`.
     let relay_input = local.then(|| input_url.clone());
     let mut args = split(templates.get("global").unwrap_or_default())?;
@@ -253,7 +321,7 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     // relay holds the answer of the reader that says so until it knows the
     // pace to announce. A relay URL the operator wrote says nothing of the
     // kind, is answered at once, and keeps FFmpeg's guess.
-    let rate_guess_at = (local && validate_name(spec.target()).is_ok()).then_some(input_start);
+    let rate_guess_at = (local && is_plain_name(spec.target())).then_some(input_start);
     args.extend(split(&input)?);
     for arg in args.iter_mut().skip(input_start) {
         *arg = arg.replace(INPUT, &input_url);
@@ -287,7 +355,11 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
         relay_input,
         rate_guess_at,
         transcodes,
+        remakes,
         pipe,
+        files: Vec::new(),
+        roots: Vec::new(),
+        devices: Vec::new(),
     })
 }
 
@@ -306,8 +378,11 @@ fn build_input(
     let base = spec.target();
     let template = |default: &str| -> Result<String, SpecError> {
         let text = match query.first("input") {
-            Some(name) => named(templates, name)?,
-            None => templates.get(default).ok_or_else(|| invalid(format!("ffmpeg: no {default} input template")))?,
+            Some(name) => crate::args_inline::input(templates, name)?,
+            None => templates
+                .get(default)
+                .ok_or_else(|| invalid(format!("ffmpeg: no {default} input template")))?
+                .to_owned(),
         };
         Ok(text.replacen("{timeout}", &format!("{timeout}000000"), 1))
     };
@@ -325,7 +400,7 @@ fn build_input(
             other => Err(invalid(format!("ffmpeg: input scheme {:?} is not supported", shown(other)))),
         };
     }
-    if validate_name(base).is_err() {
+    if !is_plain_name(base) {
         return Err(invalid("ffmpeg: the input must be a stream name or an rtsp(s)/http(s) URL"));
     }
     // A stream's own name is a transcode of its other sources (Home
@@ -480,8 +555,18 @@ pub(crate) fn query_escape(text: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "args_access_tests.rs"]
+mod access_tests;
+
+#[cfg(test)]
 #[path = "args_credential_tests.rs"]
 mod credential_tests;
+#[cfg(test)]
+#[path = "args_inline_tests.rs"]
+mod inline_tests;
+#[cfg(test)]
+#[path = "args_layout_tests.rs"]
+mod layout_tests;
 #[cfg(test)]
 #[path = "args_picture_tests.rs"]
 mod picture_tests;

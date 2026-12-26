@@ -18,6 +18,8 @@ fn shared() -> Shared {
         config: RtspServerConfig::default(),
         auth: None,
         bad_credentials: Refusals::new(),
+        udp: None,
+        ingest: None,
     }
 }
 

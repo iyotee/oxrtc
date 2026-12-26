@@ -17,6 +17,21 @@ use crate::stun::{
 use crate::turn::allocation::{Allocation, Credentials, Incoming};
 use crate::turn::url;
 
+#[path = "fuzzing_mic.rs"]
+mod mic;
+#[path = "fuzzing_source.rs"]
+mod source;
+pub use crate::client::fuzz::pull_datagrams;
+pub use crate::client::fuzz_admit::ice_candidate_line;
+#[path = "fuzzing_whep.rs"]
+mod whep;
+#[path = "fuzzing_whip.rs"]
+mod whip;
+pub use mic::{mic_rtp, whep_offer};
+pub use source::pull_source;
+pub use whep::{whep_link, whep_response_head};
+pub use whip::whip_offer;
+
 const REALM: &str = "fuzz.test";
 const USERNAME: &str = "1700000000:fuzz";
 const PASSWORD: &str = "fuzz-password";
@@ -61,6 +76,35 @@ pub fn ice_url(data: &[u8]) -> Result<(), String> {
         if again != parsed {
             return Err(format!("{text:?} parsed as {parsed:?}, printed and parsed as {again:?}"));
         }
+    }
+    Ok(())
+}
+
+/// An entry of `webrtc.candidates`, whatever its text: it is an address, a name
+/// within DNS's bounds, a `stun` form, or nothing, never two of them; what is
+/// called an address parses as one, and the names kept are at most
+/// [`crate::names::MAX_NAMES`] however many are written.
+pub fn candidate_text(data: &[u8]) -> Result<(), String> {
+    use crate::names::{Extra, Extras, MAX_NAMES, classify};
+    let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
+    match classify(text) {
+        Some(Extra::Address(address)) => {
+            let bare = address.trim_start_matches('[').trim_end_matches(']');
+            if address.parse::<SocketAddr>().is_err() && bare.parse::<IpAddr>().is_err() {
+                return Err(format!("{address:?} is called an address and is none"));
+            }
+        }
+        Some(Extra::Name(name, _)) => {
+            if name.is_empty() || name.len() > 253 || name.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                return Err(format!("{name:?} is called a name and cannot be one"));
+            }
+        }
+        Some(Extra::Stun(_)) | None => {}
+    }
+    let many: Vec<String> = text.split(',').cycle().take(64).map(str::to_owned).collect();
+    let extras = Extras::of(&many);
+    if extras.names.len() > MAX_NAMES {
+        return Err(format!("{} names kept, the bound is {MAX_NAMES}", extras.names.len()));
     }
     Ok(())
 }

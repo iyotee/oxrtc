@@ -1,0 +1,17 @@
+id: S02
+title: Soak - three cameras recorded for 24 h with retention, listed and read every minute
+measures: [rss_growth, handles, threads, record]
+status: ready
+notes: >
+  The recording soak of S01: memory, handles and threads every second for 24 h (soak.py compares the first hour with
+  the last), the files on disk (bounded by the retention: segments of 60 s, deleted after 600 s) and, every minute, a
+  list and a read of the newest 10 seconds answered by the contender's own playback route. The 24 h run belongs to the
+  closing bench. go2rtc + FFmpeg takes no part: it has no retention and no route to ask, and 24 h of three cameras
+  would fill 60 GB of the disk the other runs need.
+duration_s: 86400
+cameras:
+  count: 3
+  profile: {codec: h264, width: 1280, height: 720, fps: "25", gop: 25, bitrate: 2M, audio: aac}
+record: {format: fmp4, segment_s: 60, part_ms: 1000, delete_after_s: 600}
+playback: true
+probe: {every_s: 60, get_s: 10}

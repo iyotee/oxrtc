@@ -88,7 +88,56 @@ class Go2rtc(Server):
     binary_name = "go2rtc"
     tested = True
     provenance = "go2rtc README (1.9.x) and openIVR's go2rtc_manager.py; run on this machine"
-    layouts = frozenset({"plain", "openivr", "real"})
+    layouts = frozenset({"plain", "openivr", "real", "hass"})
+    #: RTMP in and out (`rtmp.listen`, off by default) and `/api/stream.flv`.
+    without = {
+        "record": "go2rtc has no recorder (F19B1): its row is the FFmpeg-copy contender's (servers/ffmpeg_seg.py)",
+        "playback": "go2rtc has no recorder, so nothing to read back",
+    }
+
+    def rtmp_url(self, stream: str) -> str | None:
+        return f"rtmp://127.0.0.1:{self.rtmp_port}/{stream}"
+
+    @classmethod
+    def pull_unsupported(cls, dialect: str, upstream: str) -> str | None:
+        return None  # `webrtc:` reads WHEP from either camera server and its own WebSocket dialect from go2rtc's
+
+    @classmethod
+    def pull_source(cls, dialect: str, upstream: str, port: int, stream: str, host: str = "127.0.0.1") -> str:
+        """go2rtc's `webrtc:` source (oxrtc's too): WHEP at `/api/webrtc?src=` of a go2rtc, `/<path>/whep` of a
+        MediaMTX; the WebSocket dialect at `/api/ws?src=`."""
+        if upstream == "mediamtx":
+            return f"webrtc:http://{host}:{port}/{stream}/whep"
+        if dialect == "ws":
+            return f"webrtc:ws://{host}:{port}/api/ws?src={stream}"
+        return f"webrtc:http://{host}:{port}/api/webrtc?src={stream}"
+
+    @classmethod
+    def hass_unsupported(cls, protocol: str, mode: str) -> str | None:
+        if mode != "webrtc":
+            return "unsupported by the reference: no such mode in go2rtc 1.9.15 (a hass:// source is WebRTC only)"
+        if protocol != "legacy":
+            return ("unsupported by the reference: go2rtc 1.9.15's hass:// speaks only camera/web_rtc_offer, a command "
+                    "no Home Assistant since 2024.11 has (D126: measured against 2026.11.3, it fails)")
+        return None
+
+    @staticmethod
+    def source_line(url: str) -> str:
+        """A camera's source line: an RTSP address gets go2rtc's `#timeout`; a `webrtc:` or `hass:` one is written as is."""
+        return url if url.startswith(("webrtc:", "hass:", "onvif:")) else f"{url}#timeout=15"
+
+    # -- ONVIF (onvif_keys.py): go2rtc 1.9.15 has the source, the device on its API port and a discovery client; oxrtc
+    # answers the same URLs (D1) and adds a responder.
+    def onvif_device_url(self) -> str:
+        """The device service address: go2rtc answers every sub-URL of /onvif/, oxrtc the standard paths."""
+        return f"http://127.0.0.1:{self.api_port}/onvif/device_service"
+
+    def onvif_discovery_url(self) -> str:
+        """`GET` lists the devices that answered a WS-Discovery Probe: {"sources": [{name, url, info}]}."""
+        return f"http://127.0.0.1:{self.api_port}/api/onvif"
+
+    def flv_url(self, stream: str) -> str | None:
+        return f"http://127.0.0.1:{self.api_port}/api/stream.flv?src={stream}"
 
     def streams(self, wants: set[str]) -> dict[str, list[str]]:
         streams: dict[str, list[str]] = {}
@@ -103,17 +152,27 @@ class Go2rtc(Server):
             return streams
         for cam in self.cameras:
             copy = self.stream(cam.index)
-            streams[copy] = [f"{cam.main_url}#timeout=15"]
+            streams[copy] = [self.source_line(cam.main_url)]
             if cam.sub_url:
-                streams[self.stream(cam.index, sub=True)] = [f"{cam.sub_url}#timeout=15"]
+                streams[self.stream(cam.index, sub=True)] = [self.source_line(cam.sub_url)]
             for want in sorted(wants - {"copy"}):
                 rate = bitrate.fragment(self.kbps(cam.index))
                 streams[self.stream(cam.index, want)] = [f"ffmpeg:{copy}#video={want}{rate}"]
+            if self.outputs and self.mjpeg_needs_source:
+                # go2rtc answers stream.mjpeg of an H.264 stream with an empty 200 (measured, 1.9.15): its
+                # documented way to a Motion JPEG from such a camera is a stream that transcodes it.
+                streams[f"{copy}_mjpeg"] = [f"ffmpeg:{copy}#video=mjpeg"]
+        for name in self.ingest:
+            # A stream with no source takes a publisher (go2rtc's `cam:` with nothing after it, and
+            # oxrtc's D80). The camera is published only: its substream is not pulled either.
+            streams[name] = None
+            streams.pop(f"{name}_sub", None)
         return streams
 
     def config(self, wants: set[str]) -> dict:
         config = {
-            "api": {"listen": f"127.0.0.1:{self.api_port}"},
+            # In the netem lab the API (the WHEP route) also answers on the lab's address: every address.
+            "api": {"listen": f"{'0.0.0.0' if self.in_lab else '127.0.0.1'}:{self.api_port}"},
             "rtsp": {"listen": f"127.0.0.1:{self.rtsp_port}"},
             # No STUN: go2rtc's default ice_servers (a public STUN server) make it
             # gather a server-reflexive candidate before answering - 5 s measured
@@ -121,12 +180,15 @@ class Go2rtc(Server):
             # The WebRTC port listens on every interface, as openIVR deploys it:
             # bound to 127.0.0.1 alone, ICE never completed (go2rtc 1.9.15 with
             # Edge 157, loopback candidates offered on both sides, 2026-11-14).
-            "webrtc": {"listen": f":{self.webrtc_port}", "candidates": [f"127.0.0.1:{self.webrtc_port}"],
+            "webrtc": {"listen": f":{self.webrtc_port}", "candidates": [f"127.0.0.1:{self.webrtc_port}",
+                                                   *([f"{self.viewer_host}:{self.webrtc_port}"] if self.in_lab else [])],
                        "ice_servers": []},
             "srtp": {"listen": ""},
             "log": {"level": "info"},
             "streams": self.streams(wants),
         }
+        if self.rtmp:
+            config["rtmp"] = {"listen": f"127.0.0.1:{self.rtmp_port}"}
         from common import binary
 
         ffmpeg = binary("ffmpeg")
@@ -144,18 +206,48 @@ class Go2rtc(Server):
         return yaml.safe_dump(self.config(wants), sort_keys=False)
 
     def whep_url(self, stream: str) -> str:
-        return f"http://127.0.0.1:{self.api_port}/api/webrtc?src={stream}"
+        return f"http://{self.viewer_host}:{self.api_port}/api/webrtc?src={stream}"
+
+    def publish_url(self, stream: str) -> str | None:
+        """WHIP: `POST /api/webrtc?dst=<stream>` (go2rtc's; oxrtc answers the same URL). The stream has no source."""
+        return f"http://127.0.0.1:{self.api_port}/api/webrtc?dst={stream}"
+
+    def publish_page(self, stream: str) -> dict | None:
+        """go2rtc's webrtc.html with the query that starts it: the stream to publish and the devices to publish."""
+        return {"driver": "go2rtc", "url": f"http://127.0.0.1:{self.api_port}/webrtc.html?dst={stream}&media=camera+microphone"}
+
+    def publish_ready(self) -> bool:
+        """`/api/webrtc` is registered when go2rtc's WebRTC listener opens, after its API: its TCP port answers then."""
+        import socket
+
+        if not self.healthy():
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", self.webrtc_port), timeout=0.5):
+                return True
+        except OSError:
+            return False
+
+    def hostile_listeners(self) -> dict[str, int | None]:
+        # `webrtc.listen` is one number for UDP and for ICE-TCP (go2rtc's README: "address of the WebRTC TCP and UDP listener")
+        return {**super().hostile_listeners(), "ice_tcp": self.webrtc_port}
+
+    def ws_path(self, stream: str) -> str | None:
+        return f"/api/ws?src={stream}"
 
     def output_path(self, kind: str, stream: str, variant: str = "") -> str | None:
         """go2rtc's outputs (and oxrtc's, which answers the same URLs, D1)."""
         if kind == "hls":
             return {"fmp4": f"/api/stream.m3u8?src={stream}&mp4", "ts": f"/api/stream.m3u8?src={stream}",
                     "dash": f"/api/stream.mpd?src={stream}" if self.serves_dash else None}[variant or "fmp4"]
+        mjpeg = f"{stream}_mjpeg" if self.mjpeg_needs_source else stream
         return {"mse": f"/stream.html?src={stream}&mode=mse", "mp4": f"/api/stream.mp4?src={stream}",
-                "mjpeg": f"/api/stream.mjpeg?src={stream}", "jpeg": f"/api/frame.jpeg?src={stream}"}.get(kind)
+                "mjpeg": f"/api/stream.mjpeg?src={mjpeg}", "jpeg": f"/api/frame.jpeg?src={stream}"}.get(kind)
 
     #: oxrtc serves DASH; go2rtc does not (nor does MediaMTX).
     serves_dash = False
+    #: go2rtc needs a stream of its own that transcodes the camera to Motion JPEG; oxrtc encodes one itself.
+    mjpeg_needs_source = True
 
     def supports_preload_api(self) -> bool:
         return True

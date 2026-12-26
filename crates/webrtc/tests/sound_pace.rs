@@ -153,6 +153,7 @@ const PACED: Playout = Playout {
     sound_late_max: Some(oxrtc_webrtc::DEFAULT_SOUND_LATE_MAX),
     lip_sync: true,
     sound_lag: Duration::ZERO,
+    stall_hold_max: oxrtc_webrtc::MAX_STALL_HOLD,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -278,7 +279,11 @@ async fn lip_sync_on_by_default_sends_no_playout_delay() {
     let (mut client, _server, _hub) = watch_with(PAIRS, Playout::default(), offering_playout_delay()).await;
     let (pictures, zero, sound) = delays(&mut client, Duration::from_secs(3)).await;
     assert!(pictures >= 20, "{pictures} pictures");
-    assert_eq!((zero, sound), (0, 0), "the extension is not negotiated: the browser holds the picture for the sound");
+    assert_eq!(
+        (zero, sound),
+        (0, 0),
+        "a source with no late keyframe: no picture carries one, the browser holds it for the sound"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
