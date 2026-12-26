@@ -446,7 +446,9 @@ is the one `POST /api/webrtc?dst=` gives today).
   the client's RTP is the speaker's sound (`rtsp.allow_talk`, `talk:`). Same credential as reading. A `Require` tag
   this server does not serve is `551` with `Unsupported:`; go2rtc 1.9.15 and MediaMTX 1.21.3 ignore every
   `Require` (measured on MediaMTX, read in go2rtc's server). go2rtc's server answers the query only and MediaMTX
-  has no back channel.
+  has no back channel. Clients proven against it: retina's ONVIF client (`Require` on `DESCRIBE`, `SETUP` and
+  `PLAY`, A-law over interleaved RTP) and go2rtc 1.9.15's own client (its default back channel, `POST
+  /api/streams?dst=&src=ffmpeg:<file>#audio=pcma#input=file`: 3 s of a tone reach the speaker as 23 packets of 128 ms).
 - The `Transport` header of a `SETUP` is read whole (D78): every offer of the
   list (`RTP/AVP/TCP`, `RTP/AVP;unicast`, `RTP/AVP;multicast`; `interleaved`,
   `client_port`, `server_port`, `destination`, `source`, `ttl`, `ssrc`, `mode`;
