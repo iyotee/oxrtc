@@ -100,6 +100,8 @@ pub struct App {
     tasks: TaskTracker,
     addrs: Addresses,
     reload: Option<oxrtc_api::ReloadHandle>,
+    /// The recorders of `record:` (F19), when it is enabled.
+    recording: Option<crate::record::Recording>,
 }
 
 impl std::fmt::Debug for App {
@@ -595,6 +597,7 @@ impl App {
         // client that sees `GET /api` answer can use them at once.
         let held = add_streams(&hub, config, &path_plan);
         add_pushes(&hub, config);
+        let recording = crate::record::start(config, &hub)?;
 
         let tasks = TaskTracker::new();
         crate::gap::keep_holds(hub.clone(), api.clone(), always, &cancel, &tasks);
@@ -654,7 +657,7 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload })
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload, recording })
     }
 
     /// The bound addresses.
@@ -668,10 +671,26 @@ impl App {
         self.reload.clone()
     }
 
+    /// What the reload component of the API's own settings applies a new
+    /// `api:` section through (F22RL3).
+    pub fn api_settings(&self) -> oxrtc_api::SettingsHandle {
+        self.api.settings_handle()
+    }
+
     /// The connector of pulled WebRTC sessions, for the factories of the
     /// sources that read over WebRTC.
     pub fn peers(&self) -> Arc<dyn oxrtc_core::PeerConnector> {
         self.peers.clone()
+    }
+
+    /// What the recorders announce, when `record:` is enabled.
+    pub fn record_events(&self) -> Option<oxrtc_record::Events> {
+        self.recording.as_ref().map(|recording| recording.events.clone())
+    }
+
+    /// The recorders' manager, when `record:` is enabled.
+    pub fn recorders(&self) -> Option<Arc<oxrtc_record::Manager>> {
+        self.recording.as_ref().map(|recording| recording.manager.clone())
     }
 
     /// The hub (for tests and diagnostics).
@@ -685,9 +704,16 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _ } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _, recording } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
+        // The segments being written are closed first, with their durations
+        // written, while the streams they read still exist.
+        if let Some(recording) = recording
+            && tokio::time::timeout_at(deadline, recording.manager.shutdown()).await.is_err()
+        {
+            tracing::warn!("record: segments still being closed {SHUTDOWN_DEADLINE:?} after shutdown");
+        }
         api.release_preloads();
         hub.shutdown();
         webrtc.shutdown();

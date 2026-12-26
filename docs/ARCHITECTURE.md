@@ -191,7 +191,13 @@ is to write the segments this crate names ("Recording" is to follow).
 
 `crates/record` (`oxrtc-record`, F19W1) is a feature crate, not a protocol: it
 reads the core's streams as any consumer does, writes with `oxrtc-mp4`, and
-has no socket and no protocol knowledge ("Recording" below).
+has no socket and no protocol knowledge ("Recording" below). Since F19W2 it
+names and writes files through `oxrtc-recstore` (`file.rs`: `FileSinks`, one
+`FileSink` per recorder; `splice.rs`: the `udta/mtxi` box put into `moov`;
+`events.rs`: `RecordEvent` on a broadcast bounded to 256, the oldest dropped).
+`apps/oxrtc/src/record.rs` builds the manager when `record.enabled` and
+`App::shutdown` closes the open segments (durations written) before the hub
+stops.
 
 `crates/rest` (`oxrtc-rest`, F28 cld1, D89) is the third helper crate (beside
 `crates/net` and `crates/depacketize`) and the one the cloud vendors share: the
@@ -1507,6 +1513,7 @@ report (`ReloadReport`) is the whole interface.
 | `reload/plan.rs` | `leaves`, `diff` (the changed key paths of two merged documents) and `plan` (who answers for each); pure, the planned fuzz target |
 | `reload/streams.rs` | `StreamsComponent`: `streams:`, file to file, through `Hub::upsert` and `Hub::remove` |
 | `reload/limits.rs` | `LimitsComponent`: the nine limit keys of `api:`, `webrtc:` and `rtsp:` through `Hub::set_limits` (D147); the core holds its limits in one `LimitsCell` that the hub, every stream and every slot read |
+| `reload/api_settings.rs` | `ApiSettingsComponent`: the credential, the `api.allow_*` permissions, `api.origin`, `api.frame_ancestors`, `api.web_ui`, `api.reported_version` through `oxrtc_api::SettingsHandle` (D187): one swap, a changed credential ends the web login sessions; `crates/api/src/live.rs` holds `Live<T>` and `Settings`, which every handler reads once at its top (`ApiState::settings()`) |
 | `reload/log.rs` | `LogComponent`: `log.level` through the logger's `LevelSetter` |
 | `reload/serve.rs` | the task: the channel, SIGHUP, the watcher's poll, the log line, the report ring |
 | `reload/track.rs` | `Tracker`: the watcher's decision from stamps and times alone (no clock, no file system): settle time, the 10 s bound, the reload interval, a vanished file is no change; held by a proptest |
@@ -1944,7 +1951,8 @@ never a value.
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
 nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+and no clock; nothing listens yet (SRV3). Its commands are read and answered by
+the server session (SRV2, D204).
 
 | Module | What it does | Bounds |
 |---|---|---|
@@ -1953,7 +1961,17 @@ and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
 | `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
 | `message.rs` | the message types and the control messages 1 to 6 | |
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `command.rs` | a command or data message as a `Command` (name, transaction, arguments) and a `Request` (one variant a command: `connect`, `publish`, `play`, `createStream`...), the `connect` object bounded (`ConnectInfo`, `fourCcList`), where a `play` starts (`PlayStart`, FFmpeg's milliseconds too) | text fields 2048 characters, 32 four-cc codes of 8, AMF within `oxrtc_flv::amf::Limits` |
+| `reply.rs` | `_result`, `_error`, `onStatus`, `onFCPublish`, `\|RtmpSampleAccess` as messages, the status codes as constants, the chunk stream ids | descriptions chosen by the session, never the key |
+| `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
+| `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
+| `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
 | `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+
+`tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
+publishes through it (every tag arrives as an event, in order) and plays from
+it, go2rtc 1.9.15's `publish:` pushes into it, MediaMTX 1.21.3's
+`source: rtmp://` pulls from it.
 
 The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and

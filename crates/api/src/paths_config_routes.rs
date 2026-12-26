@@ -176,7 +176,7 @@ pub(crate) fn defaults_json(section: &PathsSection) -> serde_json::Value {
 
 /// Whether a change may start: the switch, the address's turn, a JSON body.
 fn admit(state: &ApiState, request: &Request, verb: Verb) -> Result<(), V1Error> {
-    if !state.permissions.path_changes {
+    if !state.settings().permissions.path_changes {
         return Err(fail(
             StatusCode::FORBIDDEN,
             "disabled by configuration: set api.allow_path_changes: true in the file to allow it",

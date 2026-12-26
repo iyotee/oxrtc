@@ -262,9 +262,10 @@ every stream path on almost any change - a log level included, measured by
 the plan of this gap). `GET /api/reload` answers the most recent report
 without starting one (`?history`: the last 16); `GET /api` carries it as
 `reload` where the API lets a client reload. The watcher (`app.watch`, below)
-reloads by itself when the file changes; the live settings and listener
-rebinding are later steps of this same gap (`docs/plans/handoff-2026-11-15/
-oxrtc-programme/PLAN-F22-CONFIG.md`, `F22RL3` to `F22RL7`).
+reloads by itself when the file changes; the live core, FFmpeg, RTSP and
+WebRTC settings and listener rebinding are later steps of this same gap
+(`docs/plans/handoff-2026-11-15/oxrtc-programme/PLAN-F22-CONFIG.md`,
+`F22RL4` to `F22RL7`).
 
 What a reload applies today, and what waits:
 
@@ -273,6 +274,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -760,8 +762,16 @@ recorded unless `record.enabled` is `true`, and then only the streams
 and a stream made only from other streams of this server is left out of `*`
 (it would be recorded twice). A recorder that falls behind loses frames,
 counted, and resumes at a keyframe; it never costs memory without bound.
-The section is read and checked now; the recorders are wired to the server and
-write their segments to disk in the next steps of F19.
+The server records fragmented MP4 (`record.format: fmp4`) as files (F19W2, D206):
+a segment is one file, named by `record.path` at the wall time of its first
+sample, made when its first part is written and never overwriting a file of the
+same name (the name moves on by a microsecond, or a second where the template
+has no `%f`); its header carries the run and the segment's number as MediaMTX's
+does and the duration once the segment is complete. A bad `record.path`
+(no `%path`, no time, a root that is not a directory) stops the server at start,
+naming the key. MPEG-TS segments (`record.format: mpegts`) come with F19W3: until then
+a recorder with that format reports the failure and retries. The `record.*`
+keys are read at start: a change in the file is reported as pending a restart.
 
 | Key | Type | Default | Range | What it does |
 |---|---|---|---|---|
