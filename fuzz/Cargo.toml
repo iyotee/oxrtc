@@ -32,12 +32,14 @@ oxrtc-http-client = { path = "../crates/http-client", features = ["fuzzing"] }
 oxrtc-metrics = { path = "../crates/metrics", features = ["fuzzing"] }
 oxrtc-mp4 = { path = "../crates/mp4", features = ["fuzzing"] }
 oxrtc-mpegts = { path = "../crates/mpegts", features = ["fuzzing"] }
+oxrtc-playback = { path = "../crates/playback", features = ["fuzzing"] }
 oxrtc-onvif = { path = "../crates/onvif", features = ["fuzzing"] }
 oxrtc-rawfmt = { path = "../crates/rawfmt", features = ["fuzzing"] }
 oxrtc-rest = { path = "../crates/rest", features = ["fuzzing"] }
 oxrtc-recstore = { path = "../crates/recstore", features = ["fuzzing"] }
 oxrtc-rtmp = { path = "../crates/rtmp", features = ["fuzzing"] }
 oxrtc-net = { path = "../crates/net", features = ["fuzzing"] }
+oxrtc-hooks = { path = "../crates/hooks", features = ["fuzzing"] }
 oxrtc-rawnet = { path = "../crates/rawnet", features = ["fuzzing"] }
 oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
@@ -167,6 +169,13 @@ bench = false
 [[bin]]
 name = "turn_datagrams"
 path = "fuzz_targets/turn_datagrams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_template"
+path = "fuzz_targets/hook_template.rs"
 test = false
 doc = false
 bench = false
@@ -375,6 +384,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "paths_body"
+path = "fuzz_targets/paths_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_query"
 path = "fuzz_targets/control_query.rs"
 test = false
@@ -487,6 +503,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ffmpeg_paths"
+path = "fuzz_targets/ffmpeg_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ffmpeg_caps"
 path = "fuzz_targets/ffmpeg_caps.rs"
 test = false
@@ -566,6 +589,20 @@ bench = false
 [[bin]]
 name = "rtmp_chunks"
 path = "fuzz_targets/rtmp_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "playback_query"
+path = "fuzz_targets/playback_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_commands"
+path = "fuzz_targets/rtmp_commands.rs"
 test = false
 doc = false
 bench = false
@@ -797,6 +834,13 @@ bench = false
 [[bin]]
 name = "stream_config"
 path = "fuzz_targets/stream_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtsp_target"
+path = "fuzz_targets/rtsp_target.rs"
 test = false
 doc = false
 bench = false

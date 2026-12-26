@@ -9,7 +9,7 @@ use axum::http::{Method, StatusCode, header};
 use common::*;
 
 /// The pages, at go2rtc's names (and `/`).
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 10] = [
     "/",
     "/index.html",
     "/stream.html",
@@ -19,6 +19,7 @@ const PAGES: [&str; 9] = [
     "/log.html",
     "/net.html",
     "/publish.html",
+    "/webrtc.html",
 ];
 
 fn paths() -> Vec<&'static str> {
@@ -75,13 +76,13 @@ fn header_of(reply: &Reply, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn only_the_publish_page_may_use_the_camera_the_microphone_and_the_screen() {
+async fn only_the_capture_pages_may_use_the_camera_the_microphone_and_the_screen() {
     let api = Api::new();
     for path in paths() {
         let reply = api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await;
         let permissions = header_of(&reply, "permissions-policy");
         let policy = header_of(&reply, "content-security-policy");
-        if path == "/publish.html" {
+        if matches!(path, "/publish.html" | "/webrtc.html") {
             for grant in ["camera=(self)", "microphone=(self)", "display-capture=(self)"] {
                 assert!(permissions.contains(grant), "{path}: {grant} not in {permissions}");
             }
@@ -114,6 +115,31 @@ async fn the_publish_page_publishes_to_this_server_only() {
     let script = api.send_with(Method::GET, "/ui/publish.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await;
     let script = script.text();
     assert!(script.contains("const ENDPOINT = 'api/webrtc?dst='"), "the one endpoint, relative to the page");
+}
+
+#[tokio::test]
+async fn the_webrtc_page_speaks_go2rtcs_socket_and_names_no_other_site() {
+    // go2rtc's webrtc.html contract: the query goes to /api/ws as it is, the three message
+    // types, the media words; and no public STUN server, no other origin, no inline code.
+    let api = Api::new();
+    for path in ["/webrtc.html", "/ui/webrtc.js", "/ui/webrtc_parts.js", "/ui/webrtc.css"] {
+        let reply = api.send_with(Method::GET, path, Vec::new(), Some(&basic(USER, PASS)), &[]).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        let text = reply.text();
+        assert!(!text.contains("http://") && !text.contains("https://") && !text.contains("ws://"), "{path}");
+        assert!(!text.contains("stun:") && !text.contains("turn:"), "{path}: an ICE server");
+        assert!(!text.contains("innerHTML") && !text.contains("eval(") && !text.contains("document.write"), "{path}");
+        assert!(!text.contains("<script>"), "{path}: an inline script");
+    }
+    let script = api.send_with(Method::GET, "/ui/webrtc.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    for word in ["webrtc/offer", "webrtc/candidate", "webrtc/answer", "socketUrl(location.href, location.search)"] {
+        assert!(script.contains(word), "webrtc.js does not say {word}");
+    }
+    let parts =
+        api.send_with(Method::GET, "/ui/webrtc_parts.js", Vec::new(), Some(&basic(USER, PASS)), &[]).await.text();
+    for word in ["camera", "microphone", "display", "speaker", "video+audio", "'api/ws' + search"] {
+        assert!(parts.contains(word), "webrtc_parts.js does not say {word}");
+    }
 }
 
 #[tokio::test]

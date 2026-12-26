@@ -30,6 +30,7 @@ tags:
   - name: WebRTC
   - name: RTSPtoWeb
   - name: Media
+  - name: Recordings
   - name: HLS
   - name: Control v1
   - name: Configuration v1
@@ -1332,6 +1333,62 @@ paths:
       responses:
         "200": { description: OK, content: { application/dash+xml: {} } }
 
+  /api/recordings:
+    get:
+      tags: [Recordings]
+      summary: The streams that have recordings, a page of them (MediaMTX's /v3/recordings/list with oxrtc's recording, bytes, first, last and segmentCount; F19)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: itemsPerPage, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+      responses:
+        "200": { description: "{itemCount, pageCount, items: [{name, recording, bytes, first, last, segmentCount, segments: [{start, duration}]}]}", content: { application/json: {} } }
+        "400": { description: an invalid page or itemsPerPage, MediaMTX's words }
+
+  /api/recordings/segments:
+    get:
+      tags: [Recordings]
+      summary: The files of one stream's recordings, oldest first (MediaMTX's /v3/recordings/get/{name}; a duration the file does not give is null; F19)
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: "{name, segmentCount, segments: [{start, duration}]}; a Link header names the next page", content: { application/json: {} } }
+        "400": { description: an invalid name or a stream that is not configured, MediaMTX's words }
+
+  /api/recordings/list:
+    get:
+      tags: [Recordings]
+      summary: A stream's recorded spans (MediaMTX's playback server, F19), oldest first
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: start, in: query, schema: { type: string, format: date-time } }
+        - { name: end, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: OK, content: { application/json: {} } }
+        "400": { description: an invalid name, time or page, MediaMTX's words }
+        "404": { description: no recording segments found }
+
+  /api/recordings/get:
+    get:
+      tags: [Recordings]
+      summary: The media of a range of a stream's recordings (MediaMTX's playback server, F19)
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: src, in: query, schema: { type: string } }
+        - { name: start, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: duration, in: query, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [fmp4, mp4] } }
+        - { name: filename, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { video/mp4: {} } }
+        "400": { description: an invalid name, time, duration or format, MediaMTX's words }
+        "404": { description: no recording segments found }
+
   /api/hls/playlist.m3u8:
     get:
       tags: [HLS]
@@ -1654,6 +1711,87 @@ paths:
         "404":
           description: "name names no stream: {\"status\":\"error\",\"error\":\"path not found\"}."
           content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } }
+
+  /api/paths/config:
+    get:
+      tags: [Paths]
+      summary: The configuration of the path entries in MediaMTX's notation (GET /v3/config/paths/list and /get/<name>), secrets hidden
+      parameters:
+        - { $ref: "#/components/parameters/pathsItemsPerPage" }
+        - { $ref: "#/components/parameters/pathsPage" }
+        - { $ref: "#/components/parameters/pathsName" }
+      responses:
+        "200":
+          description: A page of entries (itemCount, pageCount, items), or with name the one entry, every key with its value in force.
+          content: { application/json: { schema: { type: object } } }
+        "400": { description: "A number Go's ParseUint refuses, itemsPerPage 0 or over 1000.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "404": { description: "name is not a configured entry: path configuration not found.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "501": { description: The build holds no path table. }
+    post:
+      tags: [Paths]
+      summary: Add an entry (MediaMTX's POST /v3/config/paths/add/<name>); the body holds the keys given, the rest comes from pathDefaults
+      parameters:
+        - { name: name, in: query, required: true, description: "The entry's name or its pattern (~^cam(\\d+)$); all, all_others and ~^.*$ are one entry.", schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: "path already exists, an invalid name, json: unknown field, a type Go's decoder refuses, or a rule of the file (the words of the refusal).", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    patch:
+      tags: [Paths]
+      summary: Merge the keys given into an entry (PATCH /v3/config/paths/patch/<name>); a secret sent back as shown is kept
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "404": { description: "path not found.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    put:
+      tags: [Paths]
+      summary: Replace an entry, the defaults for the rest, creating it when it is not there (POST /v3/config/paths/replace/<name>)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
+    delete:
+      tags: [Paths]
+      summary: Remove an entry (DELETE /v3/config/paths/delete/<name>)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "403": { description: api.allow_path_changes is false. }
+        "404": { description: "path not found: a second delete.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "429": { description: More than 20 changes in a minute from one address. }
+
+  /api/paths/defaults:
+    get:
+      tags: [Paths]
+      summary: pathDefaults with MediaMTX's own for what the file leaves out (GET /v3/config/pathdefaults/get)
+      responses:
+        "200": { description: Every key with its default., content: { application/json: { schema: { type: object } } } }
+        "501": { description: The build holds no path table. }
+    patch:
+      tags: [Paths]
+      summary: Merge the keys given into pathDefaults (PATCH /v3/config/pathdefaults/patch)
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: '{"status":"ok"}' }
+        "400": { description: The same refusals as the add; every entry is checked against the new defaults., content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
+        "403": { description: api.allow_path_changes is false. }
+        "415": { description: The body is not sent as application/json. }
+        "429": { description: More than 20 changes in a minute from one address. }
 
   /api/hooks:
     get:

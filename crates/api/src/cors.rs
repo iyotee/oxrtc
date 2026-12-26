@@ -79,7 +79,8 @@ pub(crate) async fn headers(State(state): State<ApiState>, request: Request, nex
     if request.uri().path() == UNSHARED {
         return next.run(request).await;
     }
-    let (allowed, vary) = match &state.ws_origin {
+    let settings = state.settings();
+    let (allowed, vary) = match &settings.ws_origin {
         OriginPolicy::Any => (Some(HeaderValue::from_static("*")), false),
         listing @ OriginPolicy::Listed(_) => (listing.listed(request.headers()).cloned(), true),
         OriginPolicy::SameHost | OriginPolicy::SameHostAndPort => return next.run(request).await,

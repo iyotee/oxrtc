@@ -36,6 +36,10 @@ pub use origins_harness::origins;
 mod paths_harness;
 pub use paths_harness::paths_config;
 
+#[path = "fuzzing_paths_body.rs"]
+mod paths_body_harness;
+pub use paths_body_harness::paths_body;
+
 #[path = "fuzzing_paths_query.rs"]
 mod paths_query_harness;
 pub use paths_query_harness::paths_query;
@@ -386,6 +390,7 @@ pub fn config_text(data: &[u8]) -> Result<(), String> {
     }
     if let Ok((config, _)) = &parsed {
         slates_hold_their_bounds(&config.always_available)?;
+        oxrtc_hooks::fuzzing::endpoints_hold(&config.hooks)?;
     }
     for (name, sources) in PATCHED {
         let sources: Vec<String> = sources.iter().map(|s| (*s).to_owned()).collect();

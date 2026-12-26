@@ -1,0 +1,13 @@
+id: ZREC_CRASH
+title: F19B2 smoke only - REC3's kill loop shortened (two kills, a 30-segment store); not a published scenario
+measures: [record]
+status: ready
+smoke_only: true
+duration_s: 70
+cameras:
+  count: 1
+  profile: {codec: h264, width: 640, height: 360, fps: "10", gop: 10, bitrate: 500k, audio: aac}
+record: {format: fmp4, segment_s: 10, part_ms: 500}
+playback: if-served
+record_tree: {segments: 30, segment_s: 6, stream: camera_1}
+crash: {kills: 2, after_s: 6, resume_wait_s: 40}

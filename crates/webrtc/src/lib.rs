@@ -66,7 +66,7 @@ pub use filters::{Filters, Network};
 pub use hevc::HevcPtl;
 pub use ingest::{
     DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_PUBLISHERS_PER_IP, DEFAULT_PUBLISH_MAX_MBPS, MAX_PUBLISH_OFFER_BYTES,
-    PublishConfig, PublishOfferError,
+    PublishConfig, PublishOfferError, PublisherState, PublisherStats, TrackStats,
 };
 pub use mic::{MicOutcome, MicState};
 pub use mic_ingest::{IngestStats, MAX_PAYLOAD as MAX_MIC_PAYLOAD};

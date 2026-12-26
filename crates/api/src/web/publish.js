@@ -24,16 +24,15 @@
 
   /** The page, plainly, for what this browser cannot do at all. */
   function secureNotice() {
-    const host = location.host;
-    if (!window.isSecureContext) {
-      return 'The browser allows a camera, a microphone or a screen only on a secure page: https, or localhost. This page is served over '
-        + location.protocol.replace(':', '') + ' from ' + host + '. Open it on this machine as localhost:<port> in the address bar, or put a TLS reverse proxy in front of oxrtc (see SECURITY.md).';
-    }
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      return 'This browser has no camera or microphone interface (getUserMedia).';
-    }
-    if (typeof window.RTCPeerConnection !== 'function') return 'This browser has no WebRTC.';
-    return '';
+    const media = navigator.mediaDevices;
+    return OXWhip.secureNotice({
+      isSecureContext: window.isSecureContext,
+      protocol: location.protocol,
+      host: location.host,
+      userMedia: !!media && typeof media.getUserMedia === 'function',
+      displayMedia: !!media && typeof media.getDisplayMedia === 'function',
+      peerConnection: typeof window.RTCPeerConnection === 'function',
+    }, { user: true, display: false });
   }
 
   const kindName = { videoinput: 'Camera', audioinput: 'Microphone' };

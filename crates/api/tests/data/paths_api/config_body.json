@@ -1,0 +1,29 @@
+{
+ "source": "rtsp://127.0.0.1:9/x",
+ "maxReaders": 3,
+ "sourceOnDemandCloseAfter": "1500ms",
+ "recordDeleteAfter": "48h",
+ "recordMaxPartSize": "1.5GiB",
+ "alwaysAvailable": true,
+ "alwaysAvailableTracks": [
+  {
+   "codec": "H264"
+  },
+  {
+   "codec": "G711",
+   "sampleRate": 8000,
+   "channelCount": 1,
+   "muLaw": true
+  }
+ ],
+ "forward": [
+  {
+   "dest": "rtsp://127.0.0.1:9/live"
+  }
+ ],
+ "rtspUDPSourcePortRange": [
+  1000,
+  2000
+ ],
+ "rtspTransport": "tcp"
+}
