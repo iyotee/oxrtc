@@ -3057,6 +3057,11 @@
     "rtsp": {
       "additionalProperties": false,
       "properties": {
+        "allow_talk": {
+          "default": true,
+          "description": "(oxrtc only, F12D2) whether a client that asks for ONVIF's back channel (`Require: www.onvif.org/ver20/backchannel`, or go2rtc's `?backchannel=1`) is offered the stream's speakers and may talk to them; `false` makes the tag one this server does not know (`551`)",
+          "type": "boolean"
+        },
         "client": {
           "additionalProperties": false,
           "description": "the defaults of the RTSP sources (the cameras oxrtc reads, not the readers it serves): what a source with no `#` option of that name does",

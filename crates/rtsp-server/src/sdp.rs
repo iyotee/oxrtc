@@ -23,11 +23,11 @@ pub(crate) fn control(index: usize) -> String {
     format!("trackID={index}")
 }
 
-fn attribute(name: &str, value: impl Into<String>) -> Attribute {
+pub(crate) fn attribute(name: &str, value: impl Into<String>) -> Attribute {
     Attribute { attribute: name.to_owned(), value: Some(value.into()) }
 }
 
-fn rtpmap(track: &TrackInfo) -> String {
+pub(crate) fn rtpmap(track: &TrackInfo) -> String {
     let rate = track.clock_rate;
     let ch = track.channels.max(1);
     match track.codec {
@@ -72,7 +72,7 @@ fn rtpmap(track: &TrackInfo) -> String {
 }
 
 /// The `a=fmtp` value of a track: its family's, if the codec has one.
-fn fmtp(track: &TrackInfo) -> Option<String> {
+pub(crate) fn fmtp(track: &TrackInfo) -> Option<String> {
     family(track.codec).and_then(|family| (family.fmtp)(track))
 }
 
@@ -130,14 +130,27 @@ fn framerate(
 /// video track's pictures coming every `picture_interval` (their median gap)
 /// at `rate` (their mean gap that is no pause) when those are known, dated on
 /// `grid` when they are ([`framerate`]).
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn describe(
     tracks: &[TrackInfo],
     picture_interval: Option<Duration>,
     rate: Option<Duration>,
     grid: Option<Duration>,
 ) -> Vec<u8> {
+    describe_with(tracks, picture_interval, rate, grid, Vec::new())
+}
+
+/// [`describe`] with `extra` medias after the tracks' own: the back channel's
+/// lines (`talk_sdp.rs`).
+pub(crate) fn describe_with(
+    tracks: &[TrackInfo],
+    picture_interval: Option<Duration>,
+    rate: Option<Duration>,
+    grid: Option<Duration>,
+    extra: Vec<Media>,
+) -> Vec<u8> {
     let first_video = tracks.iter().position(|t| t.kind == MediaKind::Video);
-    let medias = tracks
+    let mut medias: Vec<Media> = tracks
         .iter()
         .enumerate()
         .map(|(index, track)| {
@@ -166,6 +179,7 @@ pub(crate) fn describe(
             }
         })
         .collect();
+    medias.extend(extra);
     let session = Session {
         origin: Origin {
             username: Some("-".to_owned()),

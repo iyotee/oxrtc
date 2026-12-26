@@ -440,6 +440,13 @@ is the one `POST /api/webrtc?dst=` gives today).
 - `OPTIONS`, `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`, `GET_PARAMETER`
   (keep-alive). **TCP interleaved is required** (every openIVR reader uses it);
   UDP is served when `rtsp.udp_listen` is set (D161, below).
+- **Back channel (ONVIF Profile T, F12D2, D211).** `DESCRIBE` with `Require: www.onvif.org/ver20/backchannel`
+  or go2rtc's `?backchannel=1` adds an `a=sendonly` audio line for each format the stream's speakers take (a
+  camera's, through the RTSP source; at most four); `SETUP` it over TCP interleaved (UDP: `461`), `PLAY`, and
+  the client's RTP is the speaker's sound (`rtsp.allow_talk`, `talk:`). Same credential as reading. A `Require` tag
+  this server does not serve is `551` with `Unsupported:`; go2rtc 1.9.15 and MediaMTX 1.21.3 ignore every
+  `Require` (measured on MediaMTX, read in go2rtc's server). go2rtc's server answers the query only and MediaMTX
+  has no back channel.
 - The `Transport` header of a `SETUP` is read whole (D78): every offer of the
   list (`RTP/AVP/TCP`, `RTP/AVP;unicast`, `RTP/AVP;multicast`; `interleaved`,
   `client_port`, `server_port`, `destination`, `source`, `ttl`, `ssrc`, `mode`;

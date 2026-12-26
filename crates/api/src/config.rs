@@ -378,6 +378,11 @@ pub struct RtspSection {
     /// loopback must give it too. `false` lets loopback in unchecked, which is
     /// what go2rtc 1.9.15 does (D24).
     pub local_auth: bool,
+    /// `rtsp.allow_talk` (oxrtc only, default `true`, F12D2): whether a client
+    /// that asks for ONVIF's back channel (`Require:
+    /// www.onvif.org/ver20/backchannel`, or go2rtc's `?backchannel=1`) is
+    /// offered the stream's speakers and may talk to them.
+    pub allow_talk: bool,
     /// `rtsp.max_connections` (oxrtc only, D83): connections held at once,
     /// every address together; `None` is the server's default.
     pub max_connections: Option<usize>,
@@ -433,6 +438,7 @@ impl Default for RtspSection {
             username: None,
             password: None,
             local_auth: true,
+            allow_talk: true,
             max_connections: None,
             max_connections_per_ip: None,
             queue: QueueLimits::default(),
@@ -459,6 +465,7 @@ impl fmt::Debug for RtspSection {
             .field("username", &self.username)
             .field("password", &secret(&self.password))
             .field("local_auth", &self.local_auth)
+            .field("allow_talk", &self.allow_talk)
             .field("max_connections", &self.max_connections)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("queue", &self.queue)

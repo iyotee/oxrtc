@@ -844,3 +844,10 @@ path = "fuzz_targets/rtsp_target.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rtsp_talk"
+path = "fuzz_targets/rtsp_talk.rs"
+test = false
+doc = false
+bench = false
