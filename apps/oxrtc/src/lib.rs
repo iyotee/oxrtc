@@ -24,9 +24,9 @@ mod ingest;
 pub mod listen;
 pub mod logging;
 mod memory;
-mod recordings;
 pub mod onvif;
 pub mod paths;
+mod recordings;
 pub mod reload;
 #[cfg(windows)]
 pub mod service;

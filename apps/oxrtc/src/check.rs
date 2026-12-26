@@ -72,7 +72,7 @@ pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
     if config.rtsp.tls.server("rtsp", &[]).map_err(|e| e.to_string())?.is_some() {
         listen::parse("rtsp.tls_listen", config.rtsp.tls.listen.as_deref().unwrap_or_default())?;
     }
-    crate::recordings::addresses(&config)?;
+    crate::recordings::addresses(config)?;
     Ok(())
 }
 
