@@ -1963,6 +1963,7 @@ dependencies = [
  "fastrand",
  "oxrtc-core",
  "oxrtc-mp4",
+ "oxrtc-recstore",
  "regex",
  "thiserror 2.0.21",
  "tokio",
