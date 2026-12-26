@@ -28,7 +28,12 @@ fn documented(page: &str) -> BTreeSet<(String, String)> {
         let Some((operation, _)) = heading.split_once('`') else { continue };
         let (method, path) = operation.split_once(' ').unwrap_or_else(|| panic!("not METHOD /path: {line}"));
         assert!(
-            path.starts_with("/api") || is_shim(path) || is_profiler(path) || is_v3(path) || is_onvif(path) || is_playback(path),
+            path.starts_with("/api")
+                || is_shim(path)
+                || is_profiler(path)
+                || is_v3(path)
+                || is_onvif(path)
+                || is_playback(path),
             "{line}"
         );
         assert!(found.insert((method.to_ascii_lowercase(), path.to_owned())), "{line} documented twice");
