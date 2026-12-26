@@ -881,6 +881,23 @@ oxrtc is the same or stricter where the others follow a server's word
 (`Location`, redirects) and the same or looser where they refuse an answer that
 is plainly an SDP.
 
+### go2rtc's WebSocket as a client: `webrtc:ws(s)://host/api/ws?src=` (F29 WS2, D197)
+
+Measured on go2rtc 1.9.15 on 2026-12-23 (a real hub, the real engine, an FFmpeg camera through MediaMTX's RTSP, 60 pictures decoded by
+FFmpeg with `-xerror`; `crates/webrtc/tests/pull_ws.rs`) and on oxrtc's own `/api/ws` (`apps/oxrtc/tests/pull_ws.rs`). MediaMTX 1.21.3 has no
+WebSocket source.
+
+| What | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| the offer | `webrtc/offer`, the SDP as the value | the same; `webrtc` with `ice_servers` only when `#ice_servers=` is written |
+| the answer | `webrtc/answer`, or `webrtc` (`{type, sdp}`) to a V2 offer | both read, awaited 10 s |
+| trickle | `webrtc/candidate` both ways, no end marker | the same, 64 each way |
+| credentials | Basic from the address | the same, and a bearer from `#token`, `#header=` |
+| a stream it does not have | `error`: `webrtc/offer: stream not found` | `declined: webrtc/offer: stream not found` |
+| a wrong or missing password | the upgrade is refused (`401`) | `authentication refused` |
+| the listing of the consumer | `ws+udp` | the source lists `ws+udp` |
+| the socket after the connection | closed by the client | closed by the client; also on stop, on `error`, on a missing answer |
+
 ### A page's microphone (M6 F12B1, D68)
 
 A page that sends its microphone (go2rtc's `video+audio+microphone` option, the
@@ -894,6 +911,9 @@ alike (one function, D43):
 | a microphone line of Opus, a speaker that takes only another format | "codecs not matched" (the browser must send the speaker's own) | `a=recvonly` with Opus, turned into the speaker's format by the hub's adapter (F12A2); with no adapter, refused with the reason |
 | a microphone line, the stream has **no** speaker | `a=recvonly` with the viewer's codecs, the sound dropped silently | port 0 (refused) and the reason: `no speaker: ...` (the log, `MicOutcome::Refused`, the `talk` message in F12B2) |
 | a microphone line, `webrtc.allow_microphone: false` | not a go2rtc setting | port 0 and `microphones are switched off (webrtc.allow_microphone)` |
+| a microphone line, `api.allow_talk: false` (F12B2, D208) | not a go2rtc setting | port 0 and `talking is switched off (api.allow_talk)`; the key is read at every offer |
+| a fourth page of an address with `talk.max_per_ip` pages already talking (F12B2) | no bound: one line per camera, the newest replaces | the line is answered and the page told `unavailable: too many microphones from your address (talk.max_per_ip 2)` at its first sound; its sound is dropped |
+| what the page is told over `/api/ws` | nothing: its player has no message for it | `{"type":"talk","value":{"state":...}}` (API.md); go2rtc's player and Home Assistant's card ignore an unknown type (go2rtc 1.9.15 `www/video-rtc.js` `onmessage` finds the type in its own table and does nothing otherwise) |
 | a second line that only sends, or a camera's picture | not measured | port 0, out of the `BUNDLE` group; the first microphone is taken |
 | a microphone alone, no line to receive | not measured | answered with the microphone alone when it can talk, refused whole (`streams: <reason>`) when it cannot |
 | an audio line that sends and receives | not measured | the viewer's own line; it carries the microphone when no line only sends |

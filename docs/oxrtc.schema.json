@@ -1545,6 +1545,11 @@
           "description": "`PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's \"get or patch\"), answer; `false` refuses them `403`",
           "type": "boolean"
         },
+        "allow_talk": {
+          "default": true,
+          "description": "a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`); `false` refuses the line, naming this key",
+          "type": "boolean"
+        },
         "allow_unauthenticated": {
           "default": false,
           "description": "without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start",
@@ -2714,6 +2719,105 @@
       "deprecated": true,
       "description": "Not served: not served yet: docs/PARITY.md names the milestone"
     },
+    "onvif": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_password_text": {
+          "default": true,
+          "description": "WS-Security `PasswordText` is accepted (some clients send nothing else); the check is the same constant-time one as the digest's",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "the device on `/onvif/` of `api.listen`, outside the API's credential and with its own; unset serves it when a credential guards it (`onvif.username`, else `api.username`), `true` refuses to start without one unless `api.allow_unauthenticated` is on, `false` serves nothing (go2rtc's `/onvif/` is behind the API's middleware and trusts loopback)",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "the host (and port) the services are advertised under, instead of the `Host` the caller used (behind a proxy, or a name the cameras' network knows)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "listen": {
+          "description": "the device on a port of its own too (64 connections, 16 per address, 5 s for a request's head, 20 s for a request), so that a camera network reaches it and not the API; empty: none",
+          "pattern": "^$|^(\\[[0-9A-Za-z:.%]+\\]|[^\\s:\\[\\]/]*):[0-9]{1,5}(/(tcp|udp))?$",
+          "type": "string"
+        },
+        "location": {
+          "description": "the `onvif://www.onvif.org/location/` scope",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "manufacturer": {
+          "default": "oxrtc",
+          "description": "what `GetDeviceInformation` says is the maker",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "model": {
+          "default": "oxrtc",
+          "description": "its model",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "name": {
+          "default": "oxrtc",
+          "description": "the `onvif://www.onvif.org/name/` scope and the hostname",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "password": {
+          "description": "the device's password; unset: `api.password`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "scopes": {
+          "description": "scopes added to the device's own, as `onvif://...` URIs (at most 32 of at most 256 characters)",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array"
+        },
+        "serial": {
+          "description": "its serial number; unset: derived from the host's name and the configuration path, so that it does not change when the address does (go2rtc answers its `Host` header: `127.0.0.1:1984`, and Home Assistant's unique id follows it)",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "username": {
+          "description": "the device's user name (WS-Security, HTTP Digest, Basic); unset: `api.username`",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "pathDefaults": {
       "allOf": [
         {
@@ -3401,6 +3505,13 @@
           "default": 1800,
           "description": "how long a line that someone speaks into (a microphone) lasts",
           "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_per_ip": {
+          "default": 2,
+          "description": "lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped",
+          "maximum": 16,
           "minimum": 1,
           "type": "integer"
         },

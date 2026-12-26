@@ -1,0 +1,1 @@
+Digest username="admin", realm="oxrtc", nonce="abc", uri="/onvif/device_service", response="0123456789abcdef0123456789abcdef", qop=auth, nc=00000001, cnonce="xyz", algorithm=MD5

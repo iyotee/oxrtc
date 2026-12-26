@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false, "talk": true},
   "log": true,
   "web_ui": true,
   "session": false
@@ -493,6 +493,24 @@ an `mse`, `mp4` or `mjpeg` at the next keyframe instead of the cached one.
 A `src` that names no stream is, while `api.allow_stream_changes` holds and
 the request is no other site's, a source: the stream `name` (or
 `src_<hash>`) is set to read it (go2rtc's "get or patch").
+
+**oxrtc only: the `talk` message** (F12B2, D208). An offer with a microphone
+line (go2rtc's `video+audio+microphone`, the WebRTC Camera card's
+`microphone`) is answered as `POST /api/webrtc` answers it ([COMPATIBILITY.md](COMPATIBILITY.md),
+"A page's microphone"), and the server then writes, after the answer and its
+candidates, `{"type": "talk", "value": {"state": ...}}` and one more at every
+change of the line. `state` is `idle` (the line is answered, nothing heard,
+no speaker held), `opening` (the first sound arrived, the speaker's line is
+being opened), `active` (the sound reaches the speaker, `speaker` names its
+format, `pcma/8000`), `ended` (the line closed: `reason` says taken over,
+stopped, or the page hung up) or `unavailable` (the page cannot talk to this
+stream, `reason` says why: no speaker, a speaker that takes nothing the page
+sends, `api.allow_talk` or `webrtc.allow_microphone` off, `talk.max_per_ip`
+reached). The texts are the server's own, redacted, at most 200 characters,
+and nothing the page sent is echoed. An offer with no microphone line hears
+none of this, and go2rtc's player and Home Assistant's card ignore the type.
+`api.allow_talk: false` (read at every offer) refuses the line:
+`unavailable`, `talking is switched off (api.allow_talk)`.
 
 `GET /api/ws?dst=<stream>` is a **publisher's** socket (go2rtc's
 `/api/ws?dst=`, the browser as a camera): its `webrtc/offer` or `webrtc`
@@ -1492,6 +1510,61 @@ hardware ones that are present; `allow.files` is the number of roots;
 `screen`, `listen` and `hardware` (`off`) are constants until F16 FFIN3 and FFHW3
 give them keys. FFmpeg that did not answer is `version: null` with empty lists.
 Deadline 30 s.
+
+## ONVIF device
+
+oxrtc is an ONVIF device on `/onvif/` (F18, D199): the Device service in this
+release, Media, Events and PTZ in the steps that follow. The routes are **outside
+the API's credential**: an ONVIF client (Home Assistant, ONVIF Device Manager, an
+NVR) sends WS-Security or HTTP Digest, never the API's Bearer or Basic, so the
+device carries a credential of its own (`onvif.username` and `onvif.password`,
+else `api.username` and `api.password`) and checks it itself. go2rtc's `/onvif/`
+sits behind the API's middleware and, with `api.username` set, is out of reach of
+every real ONVIF client except from loopback, where it trusts anyone (measured on
+1.9.15).
+
+Any ONE of these is accepted: WS-Security `UsernameToken` with `PasswordDigest`
+(nonce cache, `Created` within 300 s of the device's clock), `PasswordText` when
+`onvif.allow_password_text` is on (the default), HTTP Digest (RFC 7616: MD5 and
+SHA-256, `qop=auth`, nonces bound to the client address and aged 300 s, `nc`
+checked) or HTTP Basic. The operations ONVIF's Core specification lets a client
+call before it has authenticated answer with no credential: `GetSystemDateAndTime`,
+`GetServices`, `GetCapabilities`, `GetWsdlUrl` and every service's
+`GetServiceCapabilities`. Everything else - `GetDeviceInformation`, `GetScopes`,
+`GetUsers`, and later `GetProfiles`, which go2rtc answers to anyone with every
+stream's name - needs it.
+
+A request with no credential is `401` with `WWW-Authenticate` offering Digest
+(MD5 first, then SHA-256: a client signs with the first challenge it reads, and the Windows build of curl cannot sign with SHA-256) and, with Basic on, Basic, and a `ter:NotAuthorized` SOAP fault.
+A wrong WS-Security token is the SOAP fault `wsse:FailedAuthentication` (`400`, the
+SOAP binding's Sender), the same whichever part was wrong; a wrong HTTP credential
+is `401`. Ten failed attempts from one address (an IPv6 peer by its /64) in 60 s
+are answered `429` with `Retry-After` for 60 s, the right credential included. A
+request is answered in the SOAP version it came in (1.1 `text/xml`, 1.2
+`application/soap+xml`); the body is at most 64 KiB (`413`); an unknown operation or
+service is a `ter:ActionNotSupported` SOAP fault; a `GET` says what the endpoint is
+and any other method but `HEAD` and `POST` is `405`. The operation is chosen by the
+body, not the path: every sub-URL of `/onvif/` answers, and the services are
+advertised at `/onvif/device_service`. The addresses in an answer use the `Host` the
+caller used when it is a plain `host[:port]` (anything else is not written into the
+XML), or `onvif.host`.
+
+`onvif.listen` serves the same routes on a port of their own (64 connections, 16 per
+address, 5 s for a request's head, 20 s for a request, 60 s of keep-alive), so that
+a camera network can reach the device and not the API.
+
+### `POST /onvif`
+
+The device's SOAP endpoint, as above.
+
+### `POST /onvif/`
+
+The same, with the trailing slash go2rtc's address has.
+
+### `POST /onvif/{*name}`
+
+The same under any path: `/onvif/device_service`, `/onvif/media_service`,
+`/onvif/x/y/z`.
 
 ## Web interface
 

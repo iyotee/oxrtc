@@ -30,13 +30,18 @@ pub trait WebRtcAnswerer: Send + Sync + 'static {
 
     /// The complete SDP answer to `offer_sdp`, from a viewer at `remote` when
     /// known, whose request said `user_agent` (the session is listed by it,
-    /// as go2rtc does), with the id of the session's resource.
+    /// as go2rtc does), with the id of the session's resource. `talk_off` is
+    /// the reason a page's microphone line is refused for this offer when the
+    /// API's `api.allow_talk` is off (`None`: the line is decided as the
+    /// stream and `webrtc.allow_microphone` say); the answer carries what was
+    /// made of the line ([`Answered::mic`]).
     fn answer(
         &self,
         stream: Arc<Stream>,
         offer_sdp: String,
         remote: Option<SocketAddr>,
         user_agent: Option<String>,
+        talk_off: Option<String>,
     ) -> BoxFuture<'static, Result<Answered, AnswerError>>;
 
     /// Adds the candidates of an `application/trickle-ice-sdpfrag` body to
@@ -50,12 +55,16 @@ pub trait WebRtcAnswerer: Send + Sync + 'static {
 
 /// An answered offer: the SDP, and the id of the session resource the client
 /// finds in `Location`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Answered {
     /// The complete SDP answer.
     pub sdp: String,
     /// The opaque id of the session resource.
     pub resource: String,
+    /// What was made of the offer's microphone line (oxrtc only, F12B2):
+    /// `None` when the offer had none. `/api/ws` tells the page, and follows
+    /// the line while the socket is open.
+    pub mic: Option<crate::MicAnswer>,
 }
 
 /// Why a request on a session resource was refused.

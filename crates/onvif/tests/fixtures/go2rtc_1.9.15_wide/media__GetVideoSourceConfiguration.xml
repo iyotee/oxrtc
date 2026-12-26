@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoSourceConfigurationResponse><tt:Configuration token="vsc" fixed="true">
+	<tt:Name>VSC</tt:Name>
+	<tt:SourceToken>vsc</tt:SourceToken>
+	<tt:Bounds x="0" y="0" width="1920" height="1080"></tt:Bounds>
+</tt:Configuration></trt:GetVideoSourceConfigurationResponse></s:Body></s:Envelope>
