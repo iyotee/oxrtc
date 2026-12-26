@@ -82,6 +82,7 @@ mod session;
 mod slots;
 mod snapshot;
 mod streams;
+mod talk_state;
 mod tls_io;
 mod tls_sniff;
 mod token_store;
@@ -96,6 +97,9 @@ mod y4m;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzzing;
+
+/// The reason a page is told when `api.allow_talk` is off.
+pub const TALK_OFF: &str = "talking is switched off (api.allow_talk)";
 
 pub use auth::Auth;
 pub use backend::{
@@ -138,6 +142,7 @@ pub use rtsptoweb::RtspToWebSettings;
 pub use session::{LoginLimits, SECURE_SESSION_COOKIE, SESSION_COOKIE};
 pub use snapshot::{MAX_CACHE_AGE, MAX_CACHED, MAX_CACHED_BYTES, go_duration};
 pub use streams::PROBE_WAIT;
+pub use talk_state::{MAX_TEXT_CHARS, MicAnswer, TalkState};
 pub use token_store::FileTokenStore;
 pub use web::paths as web_ui_paths;
 pub use ws::{OriginPolicy, WsLimits};
@@ -257,6 +262,13 @@ impl ApiState {
     /// from the same configuration even when a reload swaps them meanwhile.
     pub(crate) fn settings(&self) -> Arc<Settings> {
         self.live.snapshot()
+    }
+
+    /// Why a page's microphone is refused for this request, when
+    /// `api.allow_talk` is off (read now: a reload applies it to the next
+    /// offer), for [`WebRtcAnswerer::answer`].
+    pub(crate) fn talk_off(&self) -> Option<String> {
+        (!self.settings().permissions.talk).then(|| TALK_OFF.to_owned())
     }
 
     /// What the binary's reload component applies a new `api:` section

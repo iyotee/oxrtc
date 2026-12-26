@@ -958,6 +958,19 @@ speaker at the first packet (`Stream::open_talk`) and feeds its
 session with no subscription (a microphone alone) is a session whose
 `Subscription` is absent.
 
+The protocol surface (F12B2, D208). `answer_resource_with` takes the reason a
+caller refuses the line for one offer (`api.allow_talk`, read at every request
+by the API and handed down through `WebRtcAnswerer::answer`'s `talk_off`);
+the page's place among its address's pages (`talk.max_per_ip`, a
+`PerIpLimit`) is taken with the first packet and held until the line ends. The
+API's `Answered::mic` (`MicAnswer`) is the line's outcome in the API's own
+words: `apps/oxrtc/src/backends_talk.rs` turns the WebRTC server's `MicOutcome`
+into it, with a task that carries each `MicState` across as a `TalkState`.
+`/api/ws` (`ws/conn.rs`) keeps the receiver beside the socket's other work and
+writes each state as a `talk` message (`ws/message.rs`); the line's listing as
+a consumer (`talk/webrtc`, the page's `remote_addr` and `user_agent`) is the
+core's.
+
 **A publisher's session** (`ingest/`, F11 WHIPE2, D179). `WebRtcServer::accept_publisher(&Ingest,
 &PublishRequest, offer, user_agent)` answers a WHIP offer on the server's shared socket, the ICE-TCP listener and
 the demux by ICE user name, and registers the session as a publisher's (`Session::publisher`: counted apart from

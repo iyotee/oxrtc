@@ -44,6 +44,7 @@ fn allow_all() -> Permissions {
         reload: true,
         hooks_test: true,
         path_changes: true,
+        talk: true,
     }
 }
 

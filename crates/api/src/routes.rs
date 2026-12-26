@@ -433,7 +433,7 @@ async fn webrtc(State(state): State<ApiState>, request: Request) -> Reply {
         .map_err(|_| text(StatusCode::PAYLOAD_TOO_LARGE, "offer too large"))?;
     let offer = form.offer(&body)?;
     let name = stream.name().to_owned();
-    match answerer.answer(stream, offer, remote, user_agent).await {
+    match answerer.answer(stream, offer, remote, user_agent, state.talk_off()).await {
         Ok(answer) => Ok(form.answer(answer, &prefix)),
         Err(error) => Err(refused_offer(&state, &name, &error)),
     }

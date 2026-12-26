@@ -1545,6 +1545,11 @@
           "description": "`PUT`, `PATCH`, `POST` and `DELETE /api/streams`, and a viewer's `src` that names a source (go2rtc's \"get or patch\"), answer; `false` refuses them `403`",
           "type": "boolean"
         },
+        "allow_talk": {
+          "default": true,
+          "description": "a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`); `false` refuses the line, naming this key",
+          "type": "boolean"
+        },
         "allow_unauthenticated": {
           "default": false,
           "description": "without any credential above, the server refuses to start; `true` starts it with an API anyone who reaches `api.listen` controls, and says so in the log at every start",
@@ -2815,6 +2820,13 @@
           "default": 1800,
           "description": "how long a line that someone speaks into (a microphone) lasts",
           "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_per_ip": {
+          "default": 2,
+          "description": "lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped",
+          "maximum": 16,
           "minimum": 1,
           "type": "integer"
         },

@@ -93,4 +93,13 @@ pub(super) const KEYS: &[Key] = &[
         with: &[],
         summary: r##"what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy`"##,
     },
+    Key {
+        path: "talk.max_per_ip",
+        kind: Kind::Int { min: 1, max: Some(16), unit: Unit::Count },
+        default: Some(r##"2"##),
+        secret: false,
+        reload: Reload::Restart,
+        with: &[],
+        summary: r##"lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped"##,
+    },
 ];

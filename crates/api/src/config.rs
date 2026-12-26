@@ -102,7 +102,10 @@ pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 /// The merged document a reload compares by key path ([`LoadedTree::tree`]).
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
-pub use talk::{MAX_TALK_LINES, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS, TALK_KEYS, TalkSection};
+pub use talk::{
+    DEFAULT_TALK_PER_IP, MAX_TALK_LINES, MAX_TALK_PER_IP, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS,
+    TALK_KEYS, TalkSection,
+};
 pub use timeouts::{
     ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
     MAX_RTSP_TIMEOUT_SECONDS, MAX_SLOW_TIMEOUT_SECONDS, MAX_UDP_BUFFER_KIB, MAX_UDP_MAX_PAYLOAD,

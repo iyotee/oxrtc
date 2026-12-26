@@ -97,6 +97,18 @@ pub async fn connect_mic(
     config: RtcConfig,
     lines: &[Line],
 ) -> Result<MicClient, WhepError> {
+    connect_mic_with(server, stream, config, lines, None).await
+}
+
+/// [`connect_mic`], the microphone switched off for this offer by `mic_off`
+/// (what `api.allow_talk: false` does at the API).
+pub async fn connect_mic_with(
+    server: &WebRtcServer,
+    stream: Arc<Stream>,
+    config: RtcConfig,
+    lines: &[Line],
+    mic_off: Option<&str>,
+) -> Result<MicClient, WhepError> {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let local = socket.local_addr().unwrap();
     let mut rtc = config.build(Instant::now());
@@ -112,7 +124,7 @@ pub async fn connect_mic(
         }
     }
     let (offer, pending) = api.apply().unwrap();
-    let answered = server.answer_resource(stream, &offer.to_sdp_string(), Some(local), None).await?;
+    let answered = server.answer_resource_with(stream, &offer.to_sdp_string(), Some(local), None, mic_off).await?;
     rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answered.sdp).unwrap()).unwrap();
     let (events_tx, events) = mpsc::channel(4096);
     let (commands, commands_rx) = mpsc::channel(16);

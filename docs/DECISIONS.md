@@ -11709,3 +11709,59 @@ login, the permissions both ways, the origin policy refused then allowed then re
 framing, and a swap under 200 requests in flight, each answered by exactly the old or the new settings),
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
+
+## D208 - The page is told about its microphone over /api/ws, `api.allow_talk` and `talk.max_per_ip` bound it (F12B2, 2026-12-26)
+
+F12B1 (D68) answers a page's microphone line and follows it in the WebRTC
+server (`MicState`). F12B2 puts that where a page can read it and where an
+operator can bound it.
+
+1. *The `talk` message.* After the answer and its candidates, `/api/ws`
+   writes `{"type":"talk","value":{"state":...}}` for an offer that had a
+   microphone line, and again at every change of the line. `state` is
+   `idle`, `opening`, `active` (`speaker`: `pcma/8000`), `ended` or
+   `unavailable` (`reason`). It is an object and not the one-line string
+   F12B1 sketched (`unavailable: <reason>`): a page branches on `state`
+   without parsing text, and a later field (a level, a queue depth) does not
+   change what a client reads. go2rtc 1.9.15's own player and Home Assistant's
+   card ignore it: `www/video-rtc.js` hands every message to each mode's
+   `onmessage`, and the `webrtc` handler is a `switch` on `msg.type` with no
+   default (`webrtc/candidate`, `webrtc/answer`, `error`), the `mse`, `hls`
+   and `mjpeg` handlers return on any other type (read in the reference's
+   source, lines 349-360 and 533-550). The type is not `error` on purpose:
+   go2rtc's player closes its peer connection on an `error` whose text names
+   `webrtc/offer`. MediaMTX has no such socket. An offer with no microphone
+   line hears nothing new, so go2rtc's clients see exactly what they saw.
+2. *The texts are the server's.* `TalkState::value` redacts a reason (a
+   camera's refusal may quote its URL), removes control characters and cuts it
+   to 200 characters; a state name comes from a closed list; nothing the page
+   sent is echoed (`talk_state.rs`, a proptest over any text).
+3. *`api.allow_talk`* (default `true`, a permission like the others of `api:`,
+   `Reload::Live`): read at every offer from the API's settings snapshot and
+   handed to the answerer as the reason the line is refused
+   (`WebRtcAnswerer::answer(.., talk_off)`, every route that answers an offer
+   passes it: `POST /api/webrtc`, `/api/ws`, the RTSPtoWeb shim). It is the
+   API-side twin of `webrtc.allow_microphone` (restart): either refuses the
+   line, naming its key. go2rtc has no switch (a page may talk to any camera
+   with a speaker); the default is on because go2rtc's page and the WebRTC
+   Camera card talk unasked and a page with no speaker to reach holds nothing.
+   `GET /api` shows it in `allow.talk` so that the web interface offers a
+   Talk button only where it answers (F12B3).
+4. *`talk.max_per_ip`* (default 2, 1 to 16): lines one address's pages hold
+   open at once with their microphones, an IPv6 address counted for its `/64`
+   (`PerIpLimit`, the same grouping as sessions and connections). The place is
+   taken with the page's FIRST packet, not at the answer: a page that opens a
+   microphone and never speaks takes none (D68, point 4) and a page that
+   speaks past the bound is told `unavailable: too many microphones from your
+   address (talk.max_per_ip 2)` and its sound is dropped and drained, never
+   queued. Two pages of one household on a camera is the common case; the
+   bound is for the page that opens many tabs. The listing as a consumer is
+   the core's (`talk/webrtc`, with the page's `remote_addr` and `user_agent`,
+   not counted against `max_consumers_per_stream`); the bound sits in the
+   WebRTC crate because the core has no address for a line but the tag's text.
+   The other ways to start a line (the audio player, F12C) are bounded by their
+   own routes and by `talk.max_lines`.
+5. *What is not here.* The end-to-end proof with the real RTSP speaker waits
+   for F12A3 (the core's fake speaker proves the chain until then, in
+   `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
+   of the path (loss, drift, DTX, takeover messages) F12B4.

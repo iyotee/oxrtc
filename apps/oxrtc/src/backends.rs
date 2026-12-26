@@ -210,14 +210,19 @@ impl WebRtcAnswerer for Answerer {
         offer_sdp: String,
         remote: Option<SocketAddr>,
         user_agent: Option<String>,
+        talk_off: Option<String>,
     ) -> BoxFuture<'static, Result<Answered, AnswerError>> {
         let server = self.0.clone();
         Box::pin(async move {
             let answered = server
-                .answer_resource(stream, &offer_sdp, remote, user_agent.as_deref())
+                .answer_resource_with(stream, &offer_sdp, remote, user_agent.as_deref(), talk_off.as_deref())
                 .await
                 .map_err(answer_error)?;
-            Ok(Answered { sdp: answered.sdp, resource: answered.resource })
+            Ok(Answered {
+                sdp: answered.sdp,
+                resource: answered.resource,
+                mic: answered.mic.map(crate::backends_talk::mic_answer),
+            })
         })
     }
 
