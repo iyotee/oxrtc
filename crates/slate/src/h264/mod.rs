@@ -8,6 +8,8 @@
 //! - [`cavlc`]: the few CAVLC codes a flat macroblock needs.
 //! - [`picture`]: the IDR picture (Intra16x16 background, `I_PCM` text) and the
 //!   skipped P picture.
+//! - [`update`]: the P picture that changes the text (`I_PCM` macroblocks for
+//!   the ones that differ, skipped for the rest).
 //! - [`run`]: the generator ([`oxrtc_core::GapRun`]).
 
 pub mod bitwriter;
@@ -16,6 +18,7 @@ pub mod params;
 pub mod picture;
 pub mod run;
 pub mod sps;
+pub mod update;
 
 pub use params::Params;
 pub use run::H264Slate;

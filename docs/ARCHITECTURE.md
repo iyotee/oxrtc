@@ -298,8 +298,8 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 `h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
 its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
-and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group, pts from the picture count); `text.rs` is what a slate says
-for each cause. The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
+`update.rs` writes the P picture that changes the text (the macroblocks that differ as `I_PCM`, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
+for each cause (and the clock line). The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.

@@ -36,6 +36,10 @@ impl BitWriter {
 
     /// The low `count` bits of `value` (at most 32), most significant first.
     pub fn bits(&mut self, value: u32, count: u32) {
+        if self.used == 0 && count == 8 {
+            self.bytes.push(u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
         for shift in (0..count.min(32)).rev() {
             self.bit(value >> shift & 1 == 1);
         }

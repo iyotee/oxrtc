@@ -11859,3 +11859,68 @@ operator can bound it.
    for F12A3 (the core's fake speaker proves the chain until then, in
    `crates/webrtc/tests/mic*.rs`); the page itself is F12B3 and the quality
    of the path (loss, drift, DTX, takeover messages) F12B4.
+
+## D212 - The slate's text changes as small pictures: the elapsed clock, a new cause, the group's own IDR, and what it costs (F24 G3, 2026-12-26)
+
+D171's slate drew its text once and, when the text changed, sent a whole new IDR picture. `H264Slate` now keeps the picture the
+decoder holds (a `Canvas`, which D171's lossless text makes exact) and sends a change as a P picture.
+
+What go2rtc 1.9.15 does: no slate. What MediaMTX 1.21.3 does (measured on the binary, 2026-12-26): a fixed 1920x1080 picture
+looped at 30 pictures a second with a keyframe each second, about 147 kbit/s (18 KB a second), no text, so no clock and no cause.
+What oxrtc does and why it is the same or better:
+
+- **The text of each picture is the text of its moment.** Every picture is expanded for the time it stands for (`open time +
+  n / fps`), so `%elapsed` reads `42 s`, `43 s`... and `%time` ticks, and a new cause (`update`) shows on the next picture
+  (at most 100 ms later at 10 pictures a second). `clock: true` (the default) adds a last line `%elapsed` to a text that has no
+  `%elapsed` of its own (`text::slate_text`); `clock: false` or a text that places `%elapsed` itself leaves the text alone.
+- **A change is a P picture of the macroblocks that differ** (`h264/update.rs`): `mb_skip_run` over the unchanged ones and an
+  `I_PCM` macroblock (`mb_type` 30 in a P slice) for each changed one, 385 bytes each, lossless, so the decoder's picture is again
+  the canvas exactly. Deblocking is off, so a skipped macroblock beside a coded one keeps its samples; a skipped macroblock
+  predicts a zero vector whatever its neighbours (an intra neighbour counts as a zero vector, 8.4.1.1 and 8.4.1.3). A
+  digit that ticks is 4 macroblocks, about 1.5 KB at 1080p and 640x360 alike; no picture is half-drawn, because the whole
+  change is one picture.
+- **The next IDR carries the current text.** An IDR is remade at the group boundary when the text moved since the last one
+  (and sent again unchanged when it did not), so a consumer that joins late is given an IDR and the few small pictures that
+  follow it, never the text of a minute ago. **The group is bounded:** a change is sent as a P picture only when it costs
+  less than the IDR picture and fits `GROUP_BUDGET` (256 KiB, or twice the IDR when that is larger); otherwise it is an IDR
+  picture at once and a new group (a whole new text, such as a cause with other words, is cheaper that way: the P picture
+  would carry the old and the new text). The cached group of a one-hour clock is bounded by construction and a test runs an
+  hour of pictures to hold it (640x360); the 1080p figure is below.
+- **Pacing:** unchanged from D171 (the pts are `n * 90000 / fps`, never summed; a timer that stalls skips to the picture now
+  due beyond 3 behind, one picture and not a burst; the first poll is the IDR). A proptest drives 40 to 400 irregular polls over
+  24 simulated hours at 1 to 30 pictures a second and holds the pts strictly increasing, on the grid and never ahead of the poll.
+- **CPU is kept where the text is.** A canvas remembers the macroblock rows it was painted on (`inked_macroblock_rows`): the
+  redraw clears only that band, the comparison with the previous picture reads only that band, the map of background
+  macroblocks only that band, and the canvas of the picture before last is reused (no allocation of three megabytes a tick).
+  A macroblock that is background beside background is one byte of the IDR (`0x27`), written without the syntax. These came
+  from measuring: the first version cost 0.5 % of a core at 1080p.
+
+Measured (release build, `crates/slate/tests/h264_figures.rs`, simulated 60 s at 10 pictures a second, best of three; the PC
+was shared with other lanes):
+
+| | bytes a second | the generator's CPU | first IDR | largest group |
+|---|---|---|---|---|
+| 640x360, clock on | 10,739 | 0.015 % of a core | 18,688 | 26,600 |
+| 640x360, clock off | 8,284 | 0.0006 % | 16,377 | 16,567 |
+| 1920x1080, clock on | 65,618 | 0.069 % | 117,205 | 164,515 |
+| 1920x1080, clock off | 41,762 | 0.0007 % | 83,316 | 83,525 |
+
+MediaMTX 1.21.3's slate for the same minute (`mtx_slate_cpu.py`: one process, `alwaysAvailable` with an H.264 track, RTSP over
+TCP, A B B A three times through `lane-run.sh`, 60 s a phase, the server process's CPU): **no reader 0.43 % of a core** (mean of
+six phases, 0.34 to 0.55) and **one reader 1.11 %** (mean of six, 0.39 to 1.41; one phase read 0.39 and the others 1.0 to 1.4: the
+reader had stopped receiving, so 1.25 % over the five that streamed). Its slate runs whether or not anyone reads it (it is
+always connected, D29); oxrtc's is generated only while someone reads (`always_available.hold`), and costs the 0.07 % above with
+a clock at 1080p (0.015 % at 640x360, nothing at all with the clock off) and no cost with no reader. The bench's AA03 therefore
+expects oxrtc's CPU under MediaMTX's with a reader and far under it without. **Bytes are where oxrtc is behind at 1080p:** 42
+to 66 KB a second against MediaMTX's 18 KB, because the text is lossless `I_PCM` and the IDR is repeated every 2 s (MediaMTX's
+keyframe each second is 10.5 KB of coded intra picture without any text). At 640x360 the slate is 8 to 11 KB a second. This is
+listed in ROADMAP for the owner (a lossy or transform-coded text, or a longer group for a slate, would close it; neither is
+decided here).
+
+Proof (real path): FFmpeg 8.0.1 `-xerror` decodes 14 s of the generator's own pictures at 640x360 and at the camera's 1920x1080
+(an x264 SPS) with the clock ticking from 59 min 55 s across the hour (a longer line), a cause change to another text and back,
+and every decoded picture is equal, byte for byte, to the canvas the generator drew for that picture (140 pictures each, 7 or
+more distinct texts); the same test with `clock: false` still decodes to one identical picture. Unit tests: a cause that changes a digit
+is a P picture under 1.2 KB, a whole new text is an IDR, the group budget forces an IDR, a one-hour clock stays under 256 KiB
+a group, a changed last macroblock has no trailing skip run, the row-wise comparison and the background map equal the
+macroblock-by-macroblock rules, `Canvas::block` equals `put` on each pixel.
