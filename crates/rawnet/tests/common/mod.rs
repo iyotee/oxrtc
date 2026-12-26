@@ -2,6 +2,7 @@
 #![allow(dead_code, missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 pub mod relay;
+pub mod ts;
 
 use std::net::UdpSocket;
 use std::path::PathBuf;

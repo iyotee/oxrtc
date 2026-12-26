@@ -119,6 +119,12 @@ impl TsSource {
         self.demux.limits()
     }
 
+    /// Bytes held between calls: what the demuxer has not completed and the frames kept while the
+    /// tracks are not announced.
+    pub fn held_bytes(&self) -> usize {
+        self.demux.held_bytes().saturating_add(self.held_bytes)
+    }
+
     /// The program followed, once the PAT has named it.
     pub fn selected(&self) -> Option<u16> {
         self.demux.selected()

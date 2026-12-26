@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use oxrtc_core::SourceSpec;
 
+pub use crate::fuzzing_udp::udp_source;
 use crate::receiver::{REORDER_PACKETS, Receiver};
 use crate::sdp::{self, MAX_FMTP_BYTES, MAX_FORMATS, MAX_MEDIAS};
 use crate::spec::{MAX_TRACKS, RtpPlan};

@@ -560,6 +560,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "adts_stream"
+path = "fuzz_targets/adts_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcm_stream"
+path = "fuzz_targets/pcm_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "annexb_stream"
 path = "fuzz_targets/annexb_stream.rs"
 test = false
@@ -842,6 +856,13 @@ bench = false
 [[bin]]
 name = "soap_request"
 path = "fuzz_targets/soap_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "udp_source"
+path = "fuzz_targets/udp_source.rs"
 test = false
 doc = false
 bench = false

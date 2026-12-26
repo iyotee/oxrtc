@@ -58,13 +58,15 @@ pub struct RtpPlan {
     pub timeout: Option<Duration>,
 }
 
-fn invalid(what: impl Into<String>) -> SpecError {
+pub(crate) fn invalid(what: impl Into<String>) -> SpecError {
     SpecError::Invalid(what.into())
 }
 
-/// `host:port` or `[v6]:port` of the target, and its query.
-fn address(target: &str) -> Result<(SocketAddr, Option<&str>), SpecError> {
-    let rest = target.strip_prefix("//").ok_or_else(|| invalid("an rtp source is rtp://address:port"))?;
+/// `host:port` or `[v6]:port` of the target, and its query. `scheme` names the
+/// form in the refusal (`rtp`, `udp`).
+pub(crate) fn address<'a>(target: &'a str, scheme: &str) -> Result<(SocketAddr, Option<&'a str>), SpecError> {
+    let rest =
+        target.strip_prefix("//").ok_or_else(|| invalid(format!("a {scheme} source is {scheme}://address:port")))?;
     let (host, query) = match rest.split_once('?') {
         Some((host, query)) => (host, Some(query)),
         None => (rest, None),
@@ -79,11 +81,11 @@ fn address(target: &str) -> Result<(SocketAddr, Option<&str>), SpecError> {
 }
 
 /// The value of `key` in a query `a=b&c=d`.
-fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
+pub(crate) fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
     query?.split('&').filter_map(|pair| pair.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v)
 }
 
-fn number<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, SpecError> {
+pub(crate) fn number<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, SpecError> {
     raw.parse().map_err(|_| invalid(format!("{what} is not a valid number")))
 }
 
@@ -151,7 +153,7 @@ impl RtpPlan {
     /// Reads a `rtp:` or `udp+rtp:` spec. `default_rcvbuf_kib` is
     /// `sources.udp_read_buffer_kib`.
     pub fn parse(spec: &SourceSpec, default_rcvbuf_kib: usize) -> Result<Self, SpecError> {
-        let (addr, query) = address(spec.target())?;
+        let (addr, query) = address(spec.target(), "rtp")?;
         let filter = spec.media_filter()?;
         let source = match query_value(query, "source") {
             Some(ip) => Some(ip.parse::<IpAddr>().map_err(|_| invalid("?source= is not an IP address"))?),

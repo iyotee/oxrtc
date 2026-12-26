@@ -43,6 +43,20 @@ proptest! {
     }
 }
 
+proptest! {
+    #[test]
+    fn any_datagrams_hold_the_lock_the_queue_and_the_reader(bytes in proptest::collection::vec(any::<u8>(), 0..6000)) {
+        prop_assert_eq!(fuzzing::udp_source(&bytes), Ok(()));
+    }
+
+    #[test]
+    fn a_stream_cut_anywhere_gives_the_frames_of_the_whole(
+        cuts in proptest::collection::vec(any::<u8>(), 3..120),
+    ) {
+        prop_assert_eq!(fuzzing::udp_source(&cuts), Ok(()));
+    }
+}
+
 #[test]
 fn the_seed_sdp_is_a_plan() {
     assert_eq!(fuzzing::sdp(SDP.as_bytes()), Ok(()));

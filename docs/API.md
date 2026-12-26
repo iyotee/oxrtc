@@ -1229,6 +1229,53 @@ MediaMTX answer the whole command line).
 ### `GET /debug/pprof/trace`
 
 `404` with what oxrtc has instead (`profile?seconds=N`): it has no execution trace.
+## The metrics page
+
+oxrtc only (D166): MediaMTX 1.21.3's `metrics: yes` page, with its names and
+labels, and oxrtc's own families beside them. go2rtc 1.9.15 has no such route
+(`GET /metrics` answers `404`). `metrics.enabled` turns it on; it is on the
+API's listener at `metrics.path` or on `metrics.listen`, behind its own
+credential (`metrics.token` as `Authorization: Bearer`, or `metrics.username`
+and `metrics.password` as HTTP Basic), never open by default. On the API's
+listener the API's own credential reads it too; the page's credential opens
+no other route. A request without a credential the page accepts is `401`, and
+from one address group a fifth wrong one in a minute is `429` with
+`Retry-After`.
+
+### `GET /metrics`
+
+The page, as Prometheus text 0.0.4 (`text/plain; version=0.0.4`) or, when the
+`Accept` header prefers it, OpenMetrics 1.0.0 (`application/openmetrics-text`,
+ending in `# EOF`), gzip when `Accept-Encoding` allows and `metrics.gzip` is
+on. Concurrent scrapes share the page made within `metrics.cache_ms`.
+
+* MediaMTX's families when `metrics.compat` is on (`paths`, `paths_readers`,
+  `paths_inbound_bytes`, `paths_outbound_bytes`, `rtsp_sessions`,
+  `webrtc_sessions`...), with MediaMTX's labels and its `type=` and
+  `path=`/`rtsp_session=`/... filters; a filtered page holds those families
+  alone. The per-session rows follow `metrics.sessions`.
+* oxrtc's own, in the `oxrtc_` namespace: `oxrtc_streams`,
+  `oxrtc_stream_ready`, `oxrtc_source_state` (a state-set gauge),
+  `oxrtc_source_{frames,bytes,rejected_frames,failures}_total`,
+  `oxrtc_source_last_frame_age_seconds`, `oxrtc_stream_consumers{stream,kind}`,
+  `oxrtc_consumers{kind}`, `oxrtc_stream_delivered_{bytes,frames}_total`,
+  `oxrtc_stream_dropped_frames_total`, `oxrtc_limit{limit}`,
+  `oxrtc_output_memory_*`, `oxrtc_api_requests_total{route,code}` and
+  `oxrtc_api_request_duration_seconds{route}` (by route template, never the
+  path a client sent), `oxrtc_api_requests_in_flight`, `oxrtc_api_slots_used`
+  and `oxrtc_api_slots_max{kind}`, `oxrtc_api_web_sessions`, `oxrtc_build_info`,
+  `oxrtc_log_messages_total{level}` (the events the log's levels let through,
+  counted whatever the ring's size and a `DELETE /api/log`),
+  `oxrtc_start_time_seconds`, and `oxrtc_metrics_series_dropped` and
+  `oxrtc_metrics_series_rejected` for what the page left out.
+* The delivered and outbound counts are summed from the consumers present at
+  each scrape, so they only grow: a reader that connects and leaves between
+  two scrapes is not counted.
+
+A query that is longer than 4,096 bytes, or has more than 64 pairs, or a
+filter value over 256 bytes, is `400`. A page of another origin may read it
+when `metrics.origin` lists it (the preflight is `204` without a credential).
+
 ## Runtime paths in MediaMTX's notation
 
 `GET /api/paths` answers what MediaMTX 1.21.3's `GET /v3/paths/list` and `/v3/paths/get/<name>` answer, for the
@@ -1586,11 +1633,12 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/config.html` | the configuration file, read and, under `api.allow_config_write`, checked by oxrtc's parser and saved |
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
+| `/hooks.html` | the web hooks (F23 HKB2): four tabs, each linkable by its `#fragment`: Endpoints (state `ok` or `suspect`, queue, outcomes and drops by word, last success and failure, last error class and HTTP status, latency p50 and p99; a Drop button where something waits, behind `api.allow_kick`), Deliveries (the engine's ring, filtered by endpoint, event and outcome, the receiver's answer opened on demand), Catalogue (every event with the MediaMTX hook it replaces, its variables, what fires it, "not yet fired" where nothing in this build does) and Test (one synthetic event to one endpoint, offered only where `GET /api`'s `allow.hooks_test` is true); a server with no `hooks:` section says so and shows a sample section. It reads only the five `/api/hooks` routes of this server |
 | `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
 | `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
 

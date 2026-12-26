@@ -1,6 +1,6 @@
 [package]
 name = "oxrtc-rawnet"
-description = "Listening and raw-socket sources for oxrtc: RTP over UDP and multicast (rtp://, udp+rtp://) from an encoder that pushes."
+description = "Listening and raw-socket sources for oxrtc: RTP over UDP and multicast (rtp://, udp+rtp://, udp://, udp+mpegts://) from an encoder that pushes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,8 @@ fuzzing = []
 oxrtc-core.workspace = true
 oxrtc-net.workspace = true
 oxrtc-depacketize.workspace = true
+oxrtc-mpegts.workspace = true
+oxrtc-rawfmt.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

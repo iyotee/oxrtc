@@ -25,6 +25,7 @@ mod hass;
 mod hls;
 mod hooks;
 mod log;
+mod metrics;
 mod not_read;
 mod onvif;
 mod paths;
@@ -195,7 +196,7 @@ impl Kind {
 }
 
 /// Every section's rows, in the order of the page.
-pub const SECTIONS: [&[Key]; 22] = [
+pub const SECTIONS: [&[Key]; 23] = [
     api::KEYS,
     rtsp::KEYS,
     webrtc::KEYS,
@@ -216,6 +217,7 @@ pub const SECTIONS: [&[Key]; 22] = [
     log::KEYS,
     app::KEYS,
     profiling::KEYS,
+    metrics::KEYS,
     paths::KEYS,
     env::KEYS,
 ];

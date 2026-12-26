@@ -1070,7 +1070,8 @@ of the MPEG-TS family) share two keys. go2rtc 1.9.15 has no such section (it
 listens for nothing but its own servers) and reads a file that carries one
 unchanged; MediaMTX 1.21.3 has `udpReadBufferSize` (default: the operating
 system's) and no bound on how many listening sources a path list holds.
-`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp));
+`rtp://` and `udp+rtp://` listen in this build ([SOURCES.md](SOURCES.md#rtp-and-udprtp---an-encoder-pushes-rtp)),
+and so do `udp://` and `udp+mpegts://` ([SOURCES.md](SOURCES.md#udp-and-udpmpegts---an-encoder-pushes-mpeg-ts));
 the other sockets of the family follow. The two keys are read, bounded and
 refused out of range, and the listening sources take their buffer and their
 slot from them.
@@ -1272,6 +1273,44 @@ profiling:
   max_seconds: 30
   # sampler: native   # a build with --features profiling-sampler (Linux, macOS)
   # hz: 99
+```
+
+## `metrics:` - the Prometheus page
+
+oxrtc only (D166). go2rtc 1.9.15 has no metrics route (`GET /metrics` answers
+`404`). MediaMTX 1.21.3 has `metrics: no`, `metricsAddress` (`:9998`) and
+`metricsAllowOrigins`, and its default internal user lets a loopback caller
+read the page with no credential (read in `conf.go`). oxrtc's section is off,
+has a scrape-only credential of its own, and is never open unless the file
+says `allow_unauthenticated: true`, loopback included.
+
+| Key | Type | Default | Range | What it does |
+|---|---|---|---|---|
+| `metrics.enabled` | boolean | `false` | `true` or `false` | whether the Prometheus page exists; off, it answers `404` (MediaMTX's `metrics: no`). Off, the section costs nothing: no route, no collector, no sampler. Read at start |
+| `metrics.listen` | string | empty | an address (`"127.0.0.1:9998"`) or empty | empty: the page is on the API's own listener at `metrics.path`; an address (`127.0.0.1:9998`), a listener of its own that serves the page and nothing else (MediaMTX's `metricsAddress`), with the per-address and total connection limits and the deadlines of the API's. An address binds that listener at start with the limits of the API's (1,024 connections, 128 per address, the head timeout and the 5 s write deadline); a request there for any other path is `404` |
+| `metrics.path` | string | `/metrics` | a path of letters, digits, `-`, `_`, `.` and `/` | where the page is: a path of letters, digits, `-`, `_`, `.` and `/`, at most 128 bytes, not under `/api`, `/debug`, `/static`, `/v3` or `/login`. Under `api.base_path` when the page is on the API's listener |
+| `metrics.username` | string | none | any text | HTTP Basic user name of the scrape credential (Prometheus `basic_auth`); needs `metrics.password` |
+| `metrics.password` | string | none | any text | its password; needs `metrics.username` |
+| `metrics.token` | string | none | any text | a bearer token that reads the page and nothing else (Prometheus `authorization`): `Authorization: Bearer <token>`; with neither it nor a user name, the page is refused at start unless `allow_unauthenticated` is set. The credential reads the page and nothing else: it opens no API route, and the API's own credential reads the page too only on the API's listener (it can do more). Compared in constant time and never written to a log. A wrong one is `401`, and from one address group at most five a minute before it is `429` with `Retry-After` |
+| `metrics.allow_unauthenticated` | boolean | `false` | `true` or `false` | the explicit opt-in to a page with no credential, loopback included (MediaMTX's default lets 127.0.0.1 read it), said in the log at every start. `metrics.enabled: true` with no token and no user name and password, and no opt-in, refuses the start (`--check` and a reload say the same) |
+| `metrics.compat` | boolean | `true` | `true` or `false` | MediaMTX 1.21.3's families, name for name with its labels (`paths`, `rtsp_sessions`, `paths_inbound_bytes`...), so that its community dashboards run against oxrtc; `false` leaves oxrtc's own `oxrtc_*` families only. The names, labels, section comments and zero rows are measured on MediaMTX 1.21.3 (`docs/COMPATIBILITY.md`). `?type=` and the thirteen filters of MediaMTX work as there, and a filtered page holds MediaMTX's families alone |
+| `metrics.sessions` | boolean | `true` | `true` or `false` | the per-session series of MediaMTX's families (`rtsp_sessions{id=...}`, one row for each reader), bounded by `max_series`; `false` keeps the paths and the aggregates |
+| `metrics.max_series` | count | `20000` | 1 to 200000 | the most series a page holds: beyond it new series are dropped in a stable order and counted in `oxrtc_metrics_series_dropped`, so streams or sessions an attacker creates cannot make the page grow without bound. oxrtc's own families come first, so that what an attacker creates in thousands is what the cap cuts |
+| `metrics.cache_ms` | milliseconds | `250` | 0 to 60000 | scrapes within this time share one render; `0` renders at every scrape (one at a time all the same). Concurrent scrapes (16 pages at most are kept) share the page made within it, so that ten dashboards cost one render |
+| `metrics.origin` | string or list | none | empty, `*`, an origin `scheme://host[:port]` or a list of origins (as `api.origin`) | which web pages may read the page from another origin (MediaMTX's `metricsAllowOrigins`), with the rules of `api.origin`: `*`, an origin or a list of them, each answered `Access-Control-Allow-Origin` and a preflight `204` without a credential; empty, none. The API's `api.origin` does not apply to this page, nor this one to the API |
+| `metrics.gzip` | boolean | `true` | `true` or `false` | compress the page for a reader that sends `Accept-Encoding: gzip` (Prometheus does); made once for the readers that share a render |
+
+A change of the section waits for a restart. What the page holds is in
+`docs/API.md` ("The metrics page"), how it is built in `docs/ARCHITECTURE.md`
+("Metrics"), and what a MediaMTX dashboard finds in it in
+`docs/COMPATIBILITY.md`.
+
+```yaml
+metrics:
+  enabled: true
+  listen: "127.0.0.1:9998"   # its own listener, loopback only
+  token: ${SCRAPE_TOKEN}
+  max_series: 20000
 ```
 
 ## `paths:` - MediaMTX's path sections

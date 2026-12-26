@@ -10,7 +10,7 @@ camera drops; 30 s to 10 minutes after a refused password), and
 `GET /api/streams` shows each source's `state` and last `error`.
 
 `GET /api/schemes` lists the schemes this server takes: `ffmpeg`, `http`,
-`https`, `publisher`, `rtp`, `rtsp`, `rtsp+http`, `rtsp+ws`, `rtsps`, `rtsps+http`, `rtsps+ws`, `rtspx`, `stream`, `udp+rtp`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
+`https`, `publisher`, `rtp`, `rtsp`, `rtsp+http`, `rtsp+ws`, `rtsps`, `rtsps+http`, `rtsps+ws`, `rtspx`, `stream`, `udp`, `udp+mpegts`, `udp+rtp`, `webrtc`, `whep`, `wheps`. A source with any other scheme is refused
 with the reason, and **no scheme runs a program or reads a file**: go2rtc's
 `exec:`, `echo:` and `expr:` are refused in the file and through the API.
 
@@ -28,6 +28,7 @@ media path of each scheme is proven by the tests the table names.
 | `publisher:` | no source at all: a client publishes into the stream (D80; RTSP's `ANNOUNCE` is wired to it, D182: `rtsp.publish`; RTMP, WHIP and SRT are not yet); a stream with an empty entry is this | `crates/core/tests/ingest.rs` |
 | `ffmpeg:` | a transcode by FFmpeg of a stream or a URL; a sound transcode of G.711 or L16 made in process | `crates/ffmpeg/tests/transcode.rs`, `mjpeg.rs`, `native_audio.rs`, `apps/oxrtc/tests/cold_transcode.rs` |
 | `rtp://`, `udp+rtp://` | a source that **listens**: an encoder (FFmpeg `-f rtp`, GStreamer, an IPTV head-end) pushes RTP over UDP or multicast at a port of this server (F14 RAWNET2, D172); MediaMTX's `udp+rtp://` with its `rtpSDP`, see [below](#rtp-and-udprtp---an-encoder-pushes-rtp) | `crates/rawnet/tests/ffmpeg_rtp.rs`, `crates/rawnet/src/receiver_tests.rs` |
+| `udp://`, `udp+mpegts://` | a source that **listens** for MPEG-TS: an encoder (FFmpeg `-f mpegts udp://`, OBS, an IPTV head-end) pushes at a port or a multicast group; the tracks are discovered, the first sender of whole transport-stream packets is locked (D210) | `crates/rawnet/tests/ffmpeg_ts.rs`, `crates/rawnet/tests/udp_ts.rs` |
 | `webrtc:`, `whep://`, `wheps://` | a stream pulled from a WebRTC peer (D103): go2rtc's `webrtc:http(s)://host/api/webrtc?src=` (WHEP) and `webrtc:ws(s)://host/api/ws?src=`, MediaMTX's `whep://` and `wheps://`; the grammar, the driver and WHEP are built, the other dialects are not (below) | `crates/webrtc/src/source/spec_tests.rs`, `driver_tests.rs`, `dialect_tests.rs`, `ice_tests.rs` |
 | `hass:`, `hass://` | a Home Assistant camera by its live API (WebSocket, `wss://` verified, the Supervisor's proxy; the stream modes come with HASAPI3 to 5), see [below](#the-live-api-hasapi1-and-2-the-connection-tls-the-supervisor-the-token-the-stream-modes-come-with-hasapi3-to-5) | `crates/hass/tests/connect.rs`, `driver.rs` |
 
@@ -517,6 +518,58 @@ streams:
   iptv: "udp+rtp://239.1.2.3:5004?source=10.0.0.5&interface=all#video=h265#audio=pcma"
   # With the SDP FFmpeg wrote: base64url of the file
   described: "rtp://0.0.0.0:5004?source=10.0.0.5#sdp=dj0wDQptPXZpZGVvIDUwMDQgUlRQL0FWUCA5Ng0KYT1ydHBtYXA6OTYgSDI2NC85MDAwMA0K"
+```
+
+## `udp://` and `udp+mpegts://` - an encoder pushes MPEG-TS
+
+The source **listens**, as `rtp://` does: the URL names the local address and
+port, an encoder sends an MPEG-TS stream to it (`ffmpeg -re -i ... -c copy -f
+mpegts "udp://host:1234?pkt_size=1316"`, an IPTV head-end, OBS, GStreamer). The
+socket layer, the bounds (`sources.udp_read_buffer_kib`, `sources.max_listeners`)
+and the multicast rules are the ones of the RTP source above. Nothing says what
+the stream carries: the tracks are **discovered** from the stream's own tables,
+announced when every stream of the program has given a picture or `#probe=` ms
+of its time have passed (go2rtc and MediaMTX fix the list at the start; here a
+stream that appears later is added, with the track list told again). H.264 and
+H.265, AAC (ADTS and LATM), Opus and G.711 are read ([COMPATIBILITY.md](COMPATIBILITY.md)
+lists what the transport-stream reader does with each); a stream of any other
+codec is skipped with a line in the log, and a program with none refuses the
+source with MediaMTX's words. Packets of 188 bytes, 192 (M2TS) and 204 are
+read; datagrams may cut the stream anywhere, since the datagram boundary means
+nothing to a transport stream.
+
+| Option | Default | What it does |
+|---|---|---|
+| `?source=<ip>` or `#source=<ip>` | none | only this sender's datagrams are taken (MediaMTX's query; the fragment says the same, and the two must agree) |
+| `?interface=<name or ip or all>` or `#interface=` | the route's | the interface a group is joined on |
+| `#program=N` | the first | the program number of a stream with several |
+| `#probe=ms` | 1000 | how much of the stream's time is read before the tracks that have a picture are announced (100 to 30000) |
+| `#format=` | `mpegts` | a raw bitstream pushed over UDP instead (`h264`, `hevc`, `adts`, `mjpeg`, ...), read by the raw-format reader of that name; only for `udp://`. `#fps=N` or `N/D` gives a bitstream its picture rate |
+| `#buffer=KiB` | `sources.udp_read_buffer_kib` | the receive buffer of this source's socket |
+| `#max_pps=N` | 50000 | datagrams a second taken before the rest are shed (counted) |
+| `#timeout=N` | the server's | the silence, in seconds, after which the source is started again |
+
+**The sender is locked.** The first sender to send whole transport-stream
+packets (a datagram that is a multiple of 188, 192 or 204 bytes, each with its
+sync byte) holds the source: a datagram from any other address and port is
+counted and ignored for as long as the first one talks, and the lock goes
+to another sender only after 2 s of silence (an encoder restarted from another
+source port is carried on, a stranger while the encoder talks is not). Neither
+MediaMTX 1.21.3 nor go2rtc 1.9.15 does this ([DECISIONS.md](DECISIONS.md) D210). The
+datagrams wait for the reader in a queue of at most 4 MiB, and what does not fit is
+shed and counted. `GET /api/streams` shows the sender as the peer, `rtp_packets`
+(datagrams taken), `rtp_lost` (breaks of the continuity counters: at least one
+packet each), `rtp_duplicate` (the standard's one repeat) and `rtp_dropped`
+(another sender, not the stream's format, over the ceiling, queue full).
+
+```yaml
+streams:
+  # FFmpeg: ffmpeg -re -i cam.mp4 -c copy -f mpegts "udp://127.0.0.1:1234?pkt_size=1316"
+  encoder: "udp://127.0.0.1:1234"
+  # An IPTV head-end on a group, one program of several
+  iptv: "udp+mpegts://239.1.2.3:1234?source=10.0.0.5&interface=all#program=2"
+  # Over a bad link: a bigger buffer and a longer wait for the first picture
+  link: "udp://0.0.0.0:5000#buffer=16384#probe=3000#timeout=15"
 ```
 
 ## Changing a stream's sources

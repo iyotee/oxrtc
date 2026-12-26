@@ -25,9 +25,11 @@ pub mod key_paths;
 pub mod keys;
 mod layers;
 mod log_section;
+mod metrics;
 mod onvif;
 mod origins;
 mod output_memory;
+mod own_auth;
 mod paths;
 mod paths_keys;
 mod paths_rules;
@@ -80,6 +82,7 @@ pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
 };
+pub use metrics::{DEFAULT_CACHE_MS, DEFAULT_MAX_SERIES, MAX_CACHE_MS, MAX_SERIES, METRICS_KEYS, MetricsSection};
 pub use onvif::{MAX_ONVIF_SCOPES, MAX_ONVIF_TEXT, ONVIF_KEYS, OnvifSection};
 pub use output_memory::OutputMemory;
 pub use paths::{
@@ -219,6 +222,8 @@ pub struct Config {
     pub log: LogSection,
     /// `profiling:` (oxrtc only, D152): the `/debug/pprof` routes.
     pub profiling: ProfilingSection,
+    /// `metrics:` (oxrtc only, D166): the Prometheus page.
+    pub metrics: MetricsSection,
     /// `app:` (oxrtc only): the process and its configuration.
     pub app: AppSection,
     /// `paths:` and `pathDefaults:` (MediaMTX's notation, plan N-PATHS-REGEX).
