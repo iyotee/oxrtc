@@ -105,7 +105,11 @@ class Oxrtc(Go2rtc):
     @classmethod
     def lacks(cls, feature: str) -> str | None:
         """Asked of the binary itself (oxrtc_probe.py): F10's parts land one at a time."""
-        return oxrtc_probe.missing(cls).get(feature) if cls.available() else None
+        if not cls.available():
+            return None
+        if feature in ("record", "playback"):  # asked over RTSP: a binary with no RTMP listener may well record
+            return oxrtc_probe.record_missing(cls).get(feature)
+        return oxrtc_probe.missing(cls).get(feature)
 
     def config(self, wants: set[str]) -> dict:
         config = super().config(wants)
@@ -127,6 +131,8 @@ class Oxrtc(Go2rtc):
         if self.options.get("max_consumers"):
             # The hub's default (64 readers, viewers and preloads of one stream, D16) would measure the cap.
             config["api"]["max_consumers_per_stream"] = int(self.options["max_consumers"])
+        if self.options.get("rtsp_publish"):
+            config["rtsp"]["publish"] = self.options["rtsp_publish"]  # the record probe publishes over RTSP
         if self.options.get("rtsp_connections"):
             # The total (D83, 256 by default) and one address's share: the readers all come from loopback.
             config["rtsp"].update(max_connections=int(self.options["rtsp_connections"]),
@@ -164,7 +170,7 @@ class Oxrtc(Go2rtc):
             rec = self.record
             config["record"] = {
                 "enabled": True,
-                "streams": ([self.stream(c.index) for c in self.cameras] if self.layout == "plain" else "*"),
+                "streams": ([self.stream(c.index) for c in self.cameras] if self.layout == "plain" and self.cameras else "*"),
                 "path": str((self.record_dir() / "%path/%Y-%m-%d_%H-%M-%S-%f_%z").as_posix()),
                 "format": rec["format"],
                 "part_ms": rec["part_ms"],

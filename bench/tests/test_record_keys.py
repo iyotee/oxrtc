@@ -155,6 +155,12 @@ class OxrtcConfig(unittest.TestCase):
         self.assertIn("rec", config["record"]["path"])
         self.assertIn("listen", config["playback"])
 
+    def test_the_record_probe_publishes_over_rtsp_and_records_every_stream(self):
+        server = oxrtc.ADAPTER(Path("x"), [], options={"rtsp_publish": "any"}, record=record_keys.DEFAULTS)
+        config = server.config({"copy"})
+        self.assertEqual(config["rtsp"]["publish"], "any")
+        self.assertEqual(config["record"]["streams"], "*", "a probe has no camera to name")
+
     def test_record_writes_the_record_section(self):
         server = adapter(oxrtc.ADAPTER, record=record_keys.DEFAULTS)
         config = server.config({"copy"})
