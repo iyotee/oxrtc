@@ -32,6 +32,7 @@ tags:
   - name: Media
   - name: HLS
   - name: Control v1
+  - name: Configuration v1
   - name: Paths
   - name: Hooks
   - name: FFmpeg
@@ -77,12 +78,22 @@ components:
     video:
       name: video
       in: query
-      description: Video codecs, go2rtc's notation (empty for any, all, h264, h265, mjpeg).
+      description: >-
+        Video codecs, go2rtc's notation: empty for any, all, or a list of
+        h264, h265 (hevc), mjpeg, vp8, vp9, av1, mpeg4 (mp4v-es) and mpeg2video
+        or mpeg1video (mpv). A name is accepted for every codec oxrtc names;
+        what each route and source carries today is docs/CODECS.md, one table
+        held to the code.
       schema: { type: string }
     audio:
       name: audio
       in: query
-      description: Audio codecs, go2rtc's notation (empty for any, all, aac, opus, pcma, pcmu, pcm).
+      description: >-
+        Audio codecs, go2rtc's notation: empty for any, all, or a list of aac,
+        opus, pcma (alaw), pcmu (ulaw, mulaw), pcm (l16), l8, l24, g722, g726,
+        mp3 (mpa, mp2), ac3, eac3 and flac. A name is accepted for every codec
+        oxrtc names; what each route and source carries today is
+        docs/CODECS.md, one table held to the code.
       schema: { type: string }
     start:
       name: start
@@ -154,6 +165,14 @@ components:
     v1Ok:
       description: "Done: {\"status\":\"ok\"}."
       content: { application/json: { schema: { $ref: "#/components/schemas/V1Status" } } }
+    v1Changed:
+      description: 'Applied: {"status":"ok","change":n,"persisted":bool,"unchanged":bool,"dry_run":bool,"stream":{...}} with the object''s ETag; 201 also carries Location.'
+      headers: { ETag: { schema: { type: string } } }
+      content: { application/json: { schema: { type: object, required: [status, persisted], properties: { status: { type: string }, change: { type: [integer, "null"] }, persisted: { type: boolean }, unchanged: { type: boolean }, dry_run: { type: boolean }, stream: { $ref: "#/components/schemas/V1StreamConfig" } } } } }
+    v1Stale:
+      description: The object is not the one If-Match / If-None-Match names; the ETag header is the current tag, or absent when there is no such stream.
+      headers: { ETag: { schema: { type: string } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/V1Error" } } }
   schemas:
     PathItem:
       type: object
@@ -283,6 +302,28 @@ components:
       properties:
         status: { type: string, enum: [error] }
         error: { type: string }
+    V1StreamConfig:
+      type: object
+      description: A stream's configuration. sources are shown redacted; a source sent back as it was read keeps its stored credentials. Every other key is a registered option (GET /api/v1/config/streams lists them).
+      required: [sources]
+      properties:
+        name: { type: string, description: Read-only; a write may repeat the path's name. }
+        sources: { type: array, items: { type: string }, minItems: 1 }
+        preload: { type: string, description: 'The medias held open with no viewer, as a query ("video&audio"; empty: any track).' }
+        etag: { type: string, description: In a list only; a write refuses it (the ETag header is the validator). }
+    V1Change:
+      type: object
+      required: [n, at, who, action, stream, keys, persisted]
+      properties:
+        n: { type: integer, description: Never reused. }
+        at: { type: string, format: date-time }
+        who: { type: string, description: The address and the kind of credential, never the credential. }
+        action: { type: string, enum: [put, patch, delete, rollback] }
+        stream: { type: string }
+        keys: { type: array, items: { type: string } }
+        persisted: { type: boolean }
+        before: { oneOf: [{ $ref: "#/components/schemas/V1StreamConfig" }, { type: "null" }] }
+        after: { oneOf: [{ $ref: "#/components/schemas/V1StreamConfig" }, { type: "null" }] }
     V1Status:
       type: object
       required: [status]
@@ -907,6 +948,26 @@ paths:
         "404": { description: "No such stream (or channel) of the shim's." }
         "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
         "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Remove a stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    delete:
+      tags: [RTSPtoWeb]
+      summary: Remove a stream of the shim's
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
 
   /stream/{id}/reload:
     parameters:
@@ -988,6 +1049,26 @@ paths:
         "404": { description: "No such stream (or channel) of the shim's." }
         "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
         "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    post:
+      tags: [RTSPtoWeb]
+      summary: Refused for a stream of the shim's (a stream is its one channel - delete the stream)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
+    delete:
+      tags: [RTSPtoWeb]
+      summary: Refused for a stream of the shim's (a stream is its one channel - delete the stream)
+      responses:
+        "200": { description: "{status: 1, payload: ...}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: a bad id, body or source, or a channel that is not a number." }
+        "403": { description: "api.allow_stream_changes is false, or a page of another origin (api.origin)." }
+        "404": { description: "No such stream (or channel) of the shim's." }
+        "409": { description: "The stream exists and was not made through this interface, or its source differs (edit it)." }
+        "429": { description: "api.rtsp_to_web_max or api.max_streams reached." }
 
   /stream/{id}/channel/{channel}/reload:
     parameters:
@@ -1049,6 +1130,97 @@ paths:
         "501": { description: WebRTC is off. }
         "503": { description: No session slot left. }
 
+  /stream:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "The older RTSPtoWebRTC server's offer - form fields url (the camera's address) and sdp64 (base64 offer); the stream is the one that reads the address or an ephemeral rtspw_<hash> one"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { type: object, required: [url, sdp64], properties: { url: { type: string, maxLength: 2048 }, sdp64: { type: string, contentEncoding: base64 } } } }
+      responses:
+        "200": { description: "{sdp64: <base64 answer>}; the session's resource in Location", content: { application/json: {} } }
+        "400": { description: "{error: <reason>}: no url or sdp64, a bad address, a scheme not served." }
+        "403": { description: "{error: ...}: api.allow_stream_changes is off and no stream reads the address." }
+        "500": { description: "{error: streams: <reason>}" }
+        "501": { description: WebRTC is off. }
+        "503": { description: "{error: ...}: too many shim streams, or no session slot left." }
+
+  /stream/receiver/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    post:
+      tags: [RTSPtoWeb]
+      summary: The older server's offer for a stream that exists - form field data (base64), the answer as base64 text
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { type: object, properties: { data: { type: string, contentEncoding: base64 } } } }
+      responses:
+        "200": { description: "The answer, base64 (text/plain)", content: { text/plain: {} } }
+        "400": { description: "{error: <reason>}" }
+        "404": { description: "{error: stream not found}" }
+        "501": { description: WebRTC is off. }
+        "503": { description: No session slot left. }
+
+  /stream/codec/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: The older server's codec list - a bare array of the tracks the stream has now
+      responses:
+        "200": { description: A JSON array., content: { application/json: {} } }
+        "404": { description: "{error: stream not found}" }
+
+  /streams/multi/control/add:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's batch add - {streams: {id: stream}}, at most 256, each made as /stream/{id}/add makes it"
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [streams], properties: { streams: { type: object } } } }
+      responses:
+        "200": { description: "{status: 1|0 (0 when any failed), payload: {id: {status, payload}}}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}: not a non-empty streams object, or past 256." }
+        "403": { description: api.allow_stream_changes is off. }
+
+  /streams/multi/control/delete:
+    post:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's batch delete - an array of ids, at most 256, each removed as /stream/{id}/delete does"
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: array, items: { type: string } } }
+      responses:
+        "200": { description: "{status: 1|0 (0 when any failed), payload: {id: {status, payload}}}", content: { application/json: {} } }
+        "400": { description: "{status: 0, payload: <reason>}" }
+        "403": { description: api.allow_stream_changes is off. }
+
+  /stream/{id}/channel/{channel}/hls/live/index.m3u8:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: "RTSPtoWeb's HLS address - a 307 to /api/stream.m3u8?src=<stream>, this server's own HLS session"
+      responses:
+        "307": { description: "Location: /api/stream.m3u8?src=<stream>" }
+        "404": { description: "{status: 0, payload: stream not found}" }
+
+  /stream/{id}/channel/{channel}/hlsll/live/index.m3u8:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9_.:-]+$" } }
+      - { name: channel, in: path, required: true, schema: { type: string, enum: ["0"] } }
+    get:
+      tags: [RTSPtoWeb]
+      summary: RTSPtoWeb's Low-Latency HLS address - the same 307 as hls (one session kind serves both)
+      responses:
+        "307": { description: "Location: /api/stream.m3u8?src=<stream>" }
+        "404": { description: "{status: 0, payload: stream not found}" }
+
   /api/frame.jpeg:
     get:
       tags: [Media]
@@ -1106,6 +1278,23 @@ paths:
       responses:
         "200": { description: OK, content: { audio/aac: {} } }
         "404": { description: The stream does not exist or has no AAC track (the reason says what it carries) }
+
+  /api/stream.ts:
+    get:
+      tags: [Media]
+      summary: "The stream as one endless MPEG-TS (video/mp2t, chunked): H.264, H.265, AAC and Opus; the tables again before each keyframe and every 100 ms, a clock reference on each picture"
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { $ref: "#/components/parameters/video" }
+        - { $ref: "#/components/parameters/audio" }
+        - { name: duration, in: query, schema: { type: integer } }
+        - { name: filename, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/start" }
+      responses:
+        "200": { description: OK, content: { video/mp2t: {} } }
+        "404": { description: The stream does not exist }
+        "500": { description: "The stream has no track the writer takes (codecs not matched, as go2rtc says)" }
+        "503": { description: Too many responses open, in all or from this address }
 
   /api/stream.mjpeg:
     get:
@@ -1252,6 +1441,148 @@ paths:
         "403": { $ref: "#/components/responses/v1Error" }
         "404": { $ref: "#/components/responses/v1Error" }
         "501": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/streams:
+    get:
+      tags: [Configuration v1]
+      summary: Every stream's configuration object, by name, a page at a time, each with its etag
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page_count, item_count, options, items]
+                properties:
+                  page_count: { type: integer }
+                  item_count: { type: integer }
+                  options:
+                    type: object
+                    description: The options an object may carry besides sources, each with its meaning.
+                    additionalProperties: { type: string }
+                  items: { type: array, items: { $ref: "#/components/schemas/V1StreamConfig" } }
+        "400": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/streams/{name}:
+    parameters:
+      - { $ref: "#/components/parameters/v1Name" }
+      - { name: persist, in: query, description: "Also write the file (needs api.allow_config_write).", schema: { type: boolean } }
+      - { name: dry_run, in: query, description: "Validate and answer; change nothing.", schema: { type: boolean } }
+    get:
+      tags: [Configuration v1]
+      summary: One stream's configuration object, with its ETag (If-None-Match answers 304)
+      responses:
+        "200":
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/V1StreamConfig" } } }
+        "304": { description: The tag is current. }
+        "404": { $ref: "#/components/responses/v1Error" }
+    put:
+      tags: [Configuration v1]
+      summary: Create or replace the object (api.allow_stream_changes); If-Match and If-None-Match guard it
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/V1StreamConfig" } } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "201": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "409": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+        "413": { $ref: "#/components/responses/v1Error" }
+        "429": { $ref: "#/components/responses/v1Error" }
+    patch:
+      tags: [Configuration v1]
+      summary: RFC 7386 merge patch of the object (null removes a key; an array replaces whole)
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json: { schema: { type: object } }
+          application/json: { schema: { type: object } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+        "415": { $ref: "#/components/responses/v1Error" }
+    delete:
+      tags: [Configuration v1]
+      summary: Remove the stream; its consumers end
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+
+  /api/v1/config/history:
+    get:
+      tags: [Configuration v1]
+      summary: The last 32 changes to stream configuration, newest first (sources redacted)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keep, item_count, items]
+                properties:
+                  keep: { type: integer }
+                  item_count: { type: integer }
+                  items: { type: array, items: { $ref: "#/components/schemas/V1Change" } }
+        "403": { $ref: "#/components/responses/v1Error" }
+
+  /api/v1/config/rollback:
+    post:
+      tags: [Configuration v1]
+      summary: Put a stream back as it was just before change `to` of the history (api.allow_stream_changes)
+      parameters:
+        - { name: to, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: persist, in: query, schema: { type: boolean } }
+        - { name: dry_run, in: query, schema: { type: boolean } }
+      responses:
+        "200": { $ref: "#/components/responses/v1Changed" }
+        "201": { $ref: "#/components/responses/v1Changed" }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
+        "404": { $ref: "#/components/responses/v1Error" }
+        "412": { $ref: "#/components/responses/v1Stale" }
+
+  /api/v1/config/validate:
+    post:
+      tags: [Configuration v1]
+      summary: Check a stream object or a configuration file's text; applies nothing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 'Exactly one of {"stream": {name, sources, ...}} or {"config": "<the file text>"}.'
+          application/yaml: { schema: { type: string } }
+      responses:
+        "200":
+          description: Checked; valid says whether it would be accepted, errors say why not.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, valid, errors]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  valid: { type: boolean }
+                  errors:
+                    type: array
+                    items: { type: object, required: [message], properties: { message: { type: string } } }
+        "400": { $ref: "#/components/responses/v1Error" }
+        "403": { $ref: "#/components/responses/v1Error" }
 
   /api/v1/listeners:
     get:

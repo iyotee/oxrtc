@@ -184,6 +184,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/ws", get(crate::ws::upgrade))
         // The native control API (F21C1, D99).
         .merge(crate::control_v1::router())
+        // The configuration through JSON, stream by stream (F21G3, D148).
+        .merge(crate::config_v1::router())
         // MediaMTX's runtime paths, in its own notation (N-PATHS-REGEX PA1).
         .merge(crate::paths_routes::router())
         // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
@@ -211,6 +213,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/frame.jpeg", get(crate::snapshot::frame_jpeg))
         .route("/api/stream.mjpeg", get(crate::mjpeg::stream_mjpeg))
         .route("/api/stream.aac", get(crate::aac::stream_aac))
+        .route("/api/stream.ts", get(crate::ts::stream_ts))
         .route("/api/stream.y4m", get(crate::y4m::stream_y4m))
         // A session's first tracks, as an answer's.
         .route("/api/stream.m3u8", get(crate::hls::stream_m3u8))

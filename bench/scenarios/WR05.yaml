@@ -1,0 +1,23 @@
+id: WR05
+title: Pulled camera - the upstream (the camera server) is down for 10 s, then 60 s, then back
+measures: [recovery]
+status: ready
+notes: >
+  R01's method with the pull's own connection cut: the camera server is stopped with its cameras and started again on
+  the same ports (`target: upstream`, fault_keys.py), so that the contender's pull loses its WebRTC session and not
+  only its media. Recovery = from the camera server's return (its API answering, the cameras published again) to the
+  next NEW frame presented in the browser (the frame code is read on the viewer: a frozen keyframe replayed is not the
+  camera back, run.recovery_ms). The viewer reconnects as openIVR's live view does (1 s, 2 s, 4 s ... 30 s):
+  MediaMTX closes its viewers' sessions when their source drops, where go2rtc and oxrtc keep them open, so its
+  recovery includes that client backoff, as in R01.
+duration_s: 180
+camera_source: whep
+upstream: go2rtc
+cameras:
+  count: 1
+  profile: {codec: h264, width: 1920, height: 1080, fps: "25", gop: 25}
+webrtc:
+  - {cameras: all, per_camera: 1, want: copy, decode_first: 1, reconnect: true}
+faults:
+  - {at_s: 20, cameras: all, down_s: 10, target: upstream}
+  - {at_s: 70, cameras: all, down_s: 60, target: upstream}

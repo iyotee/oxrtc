@@ -71,6 +71,7 @@ impl fmt::Display for Ignored {
 pub(crate) struct Unread {
     frame_jpeg: Refusals,
     stream_mp4: Refusals,
+    stream_ts: Refusals,
 }
 
 /// A route whose query values may be set aside.
@@ -78,6 +79,7 @@ pub(crate) struct Unread {
 pub(crate) enum Route {
     FrameJpeg,
     StreamMp4,
+    StreamTs,
 }
 
 impl Route {
@@ -85,13 +87,18 @@ impl Route {
         match self {
             Self::FrameJpeg => "frame.jpeg",
             Self::StreamMp4 => "stream.mp4",
+            Self::StreamTs => "stream.ts",
         }
     }
 }
 
 impl Unread {
     pub(crate) fn new() -> Self {
-        Self { frame_jpeg: Refusals::every(REPORT_EVERY), stream_mp4: Refusals::every(REPORT_EVERY) }
+        Self {
+            frame_jpeg: Refusals::every(REPORT_EVERY),
+            stream_mp4: Refusals::every(REPORT_EVERY),
+            stream_ts: Refusals::every(REPORT_EVERY),
+        }
     }
 
     /// Counts a request of `route` on `stream` that set `ignored` aside, and
@@ -103,6 +110,7 @@ impl Unread {
         let spacing = match route {
             Route::FrameJpeg => &self.frame_jpeg,
             Route::StreamMp4 => &self.stream_mp4,
+            Route::StreamTs => &self.stream_ts,
         };
         if let Some(requests) = spacing.refused() {
             let list: Vec<String> = ignored.iter().map(ToString::to_string).collect();

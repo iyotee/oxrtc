@@ -13,7 +13,7 @@ A scenario is data, never code. Its keys:
                                   names them and their numbers are the camera
                                   numbers of every group below
     cameras: {count, profile}     profile = cams/media.Profile fields
-    webrtc:  [{cameras, per_camera, want, sub, decode_first, cycles, hold_ms, gap_ms, spread_ms, reconnect,
+    webrtc:  [{cameras, per_camera, want, sub, decode_first, cycles, hold_ms, gap_ms, spread_ms, stagger_ms, reconnect,
                browsers, tile_px}]
              `browsers: N` (real layout): N browser processes, each holding a copy of the
              group's viewers (N people on N devices), tiles of `tile_px` at 16:9
@@ -26,7 +26,8 @@ A scenario is data, never code. Its keys:
 A `suffix` is appended to the camera's stream name (`_rec`: openIVR's
 recording stream). `queries` are tried in order until one is not answered
 500, as openIVR's hold_open() tries `audio=opus` then `video=`.
-    faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02)
+    faults:  [{at_s, cameras, down_s}]   camera outages (R01, R02); `target: upstream` also stops the camera server of a
+                                         pulled scenario, `every_s` + `times` repeat a fault (fault_keys.py says each)
     stall:   {keyframe_ms}               each camera's keyframes come `keyframe_ms` late, the pictures behind them
                                          in one burst, as the owner's XM cameras send them (W8): the contenders
                                          read the cameras through cams/stall_proxy.py
@@ -42,6 +43,8 @@ recording stream). `queries` are tried in order until one is not answered
                                           as camera or slate (always_keys.py says each; AA01-AA05, PLAN-F24-ALWAYS.md)
     netem: {viewer, delay_ms, loss_pct, ...}   one WebRTC viewer runs in the netem lab's namespace, behind a shaped
                                          link, the others not (netem_keys.py says each; R03; netem/README.md)
+    layout: hass, hass: {protocol, mode}  the camera is a Home Assistant camera of a stand-in Home Assistant, read by
+                                         each contender's `hass://` source (hass_keys.py says each; HA01, HA03)
     smoke_only: bool                      this id proves a feature path works (F19B1's "Real path"), never
                                           published: left out of `--scenarios all` and of the published-ids
                                           test (test_stats.py); run it by name to prove something, nothing more
@@ -60,6 +63,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import always_keys  # noqa: E402
+import fault_keys  # noqa: E402
+import hass_keys  # noqa: E402
 import ingest_keys  # noqa: E402
 import netem_keys  # noqa: E402
 import pull_keys  # noqa: E402
@@ -70,12 +75,12 @@ SCENARIOS = Path(__file__).resolve().parent / "scenarios"
 STATUSES = {"ready", "needs-linux", "not-implemented"}
 TOP_KEYS = {"id", "title", "measures", "status", "reason", "duration_s", "cameras",
             "webrtc", "rtsp", "preloads", "faults", "notes", "layout", "family", "stall",
-            "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
+            "smoke_only", *netem_keys.KEYS, *always_keys.KEYS, *hass_keys.KEYS, *ingest_keys.KEYS, *pull_keys.KEYS, *record_keys.KEYS}
 #: The longest keyframe stall a scenario may ask for, in milliseconds.
 MAX_STALL_MS = 5000
 #: The kinds of family scenario (bench/families/<kind>.py): the HTTP outputs and the process itself.
 FAMILY_KINDS = {"hls", "hls_readers", "hls_cold", "mse_cold", "mse", "mp4", "mjpeg", "snapshot", "start", "idle", "swarm", "hostile"}
-LAYOUTS = {"plain", "openivr", "real"}
+LAYOUTS = {"plain", "openivr", "real", hass_keys.LAYOUT}
 SUFFIXES = {"", "_rec", "_src"}
 AUDIOS = {"pcma", "pcma16", "aac", "opus", "none"}
 WANTS = {"copy", "h264"}
@@ -95,6 +100,8 @@ def load(scenario_id: str) -> dict:
         raise ScenarioError(f"no scenario {scenario_id!r} in {SCENARIOS}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     validate(data)
+    if isinstance(data.get("faults"), list):
+        data["faults"] = fault_keys.expand(data["faults"], ScenarioError)  # a repeated fault is read flat
     if data["id"] != scenario_id:
         raise ScenarioError(f"{path.name}: id {data['id']!r} does not match the file name")
     return data
@@ -211,6 +218,7 @@ def validate(data: dict) -> None:
             raise ScenarioError("a stalled camera is for the plain layout, with no faults")
     record_keys.validate(data, ScenarioError)
     pull_keys.validate(data, layout(data), ScenarioError)
+    hass_keys.validate(data, layout(data), count, ScenarioError)
     always_keys.validate(data, count, camera_list, profiles(data), layout(data), ScenarioError)
     if "smoke_only" in data and not isinstance(data["smoke_only"], bool):
         raise ScenarioError("smoke_only must be true or false")
@@ -242,6 +250,9 @@ def validate(data: dict) -> None:
             raise ScenarioError(f"browsers must be 0..{MAX_BROWSERS}")
         if browsers and layout(data) != "real":
             raise ScenarioError("browsers belongs to the real layout")
+        stagger = group.get("stagger_ms", 0)
+        if isinstance(stagger, bool) or not isinstance(stagger, int) or not 0 <= stagger <= 60000:
+            raise ScenarioError("stagger_ms must be 0..60000")
         tile = group.get("tile_px", 0)
         if not isinstance(tile, int) or not 0 <= tile <= 1920:
             raise ScenarioError("tile_px must be 0..1920")
@@ -250,7 +261,8 @@ def validate(data: dict) -> None:
         viewers += len(camera_list(group, count, ids)) * int(group.get("per_camera", 1))
     for group in data.get("preloads") or []:
         camera_list(group, count, ids)
-    for fault in data.get("faults") or []:
+    for fault in fault_keys.expand(data.get("faults"), ScenarioError) or []:
+        fault_keys.validate(fault, pull_keys.pulled(data), ScenarioError)
         camera_list(fault, count)
         if fault.get("down_s", 0) <= 0 or fault.get("at_s", -1) < 0:
             raise ScenarioError("a fault has at_s >= 0 and down_s > 0")

@@ -112,6 +112,16 @@ pub fn carries(codec: Codec) -> Carry {
     }
 }
 
+/// Whether a client may publish a track of `codec` into this server
+/// (`ANNOUNCE`), or why not.
+pub fn accepts_publish(codec: Codec) -> Carry {
+    match family(codec) {
+        Some(family) if family.publishable => Carry::Yes,
+        Some(_) => Carry::No("served to readers, but a publisher cannot send it yet"),
+        None => carries(codec),
+    }
+}
+
 /// Upper-case hexadecimal, as `profile-level-id` and `config` are written.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {

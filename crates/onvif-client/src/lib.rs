@@ -18,11 +18,13 @@
 //! `Delegate`) the session and the binary fill.
 #![forbid(unsafe_code)]
 
+pub mod choose;
 pub mod driver;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
 pub mod http;
 pub mod httpauth;
+pub mod quirks;
 pub mod source;
 pub mod spec;
 pub mod uri;
@@ -30,5 +32,5 @@ pub mod xaddr;
 
 pub use http::{CONNECT_TIMEOUT, MAX_BODY_BYTES, MAX_IN_FLIGHT, Reply, SoapTransport, TOTAL_TIMEOUT};
 pub use httpauth::{Credentials, HttpAuth};
-pub use source::{Delegate, OnvifFactory, Resolver};
-pub use spec::{OnvifTarget, ProfileKind, ResolveMode, Selector};
+pub use source::{Delegate, OnvifFactory, Resolved, Resolver};
+pub use spec::{HostPolicy, OnvifTarget, ProfileKind, ResolveMode, Selector};

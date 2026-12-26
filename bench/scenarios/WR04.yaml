@@ -1,0 +1,10 @@
+id: WR04
+title: Pulled camera through loss - 1 and 5 percent of the datagrams lost between the contender and the camera server
+measures: [delivery, recovery]
+status: not-implemented
+reason: >
+  Needs WQ3's impairment relay (a UDP relay with loss, burst loss, reordering, duplication and delay, and a signalling
+  proxy that rewrites the answer's candidates to the relay's port, PLAN-F29-WEBRTCSRC.md WQ3, bench/clients/
+  udp_impair.py): it is not on origin/main yet. The scenario is written as two files (1 and 5 percent) when the tool
+  lands: freezes, recovery time and frames delivered of the viewer behind a pull that crosses the relay, for each
+  contender alike. A scenario that ran with no loss would say nothing of loss.

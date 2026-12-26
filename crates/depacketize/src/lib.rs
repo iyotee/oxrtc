@@ -33,9 +33,6 @@ const RETINA_CODECS: [Codec; 8] =
 
 /// Codecs with no depacketizer yet, each with the reason (and the lane).
 const UNSUPPORTED: &[(Codec, &str)] = &[
-    (Codec::Vp8, "no VP8 depacketizer yet (F30 WEB3)"),
-    (Codec::Vp9, "no VP9 depacketizer yet (F30 WEB3)"),
-    (Codec::Av1, "no AV1 depacketizer yet (F30 WEB3)"),
     (Codec::Mpeg4Video, "no MP4V-ES depacketizer yet (F30 MPG3)"),
     (Codec::Mpeg12Video, "no MPV depacketizer yet (F30 MPG3)"),
     (Codec::G722, "retina's G.722 depacketizer is not wired to the codec yet (F30 AUD2)"),

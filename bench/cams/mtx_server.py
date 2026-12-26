@@ -42,6 +42,9 @@ class MediamtxCameraServer:
     rtp_port: int = field(default_factory=free_udp_port)
     rtcp_port: int = field(default_factory=free_udp_port)
     child: Child | None = None
+    #: The WebRTC listener takes TCP only (`webrtcLocalUDPAddress: ""`): a contender must connect over ICE-TCP (WR07)
+    tcp_only: bool = False
+    webrtc_tcp_port: int = field(default_factory=free_port)
 
     #: What a contender names the camera server as.
     kind = "mediamtx"
@@ -82,8 +85,8 @@ class MediamtxCameraServer:
             "moq": False,
             "webrtc": True,
             "webrtcAddress": f"127.0.0.1:{self.webrtc_http_port}",
-            "webrtcLocalUDPAddress": f"{self.host}:{self.webrtc_port}",
-            "webrtcLocalTCPAddress": "",
+            "webrtcLocalUDPAddress": "" if self.tcp_only else f"{self.host}:{self.webrtc_port}",
+            "webrtcLocalTCPAddress": f"{self.host}:{self.webrtc_tcp_port}" if self.tcp_only else "",
             "webrtcIPsFromInterfaces": False,
             "webrtcAdditionalHosts": [self.host],
             "webrtcICEServers2": [],

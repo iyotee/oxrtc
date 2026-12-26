@@ -30,6 +30,7 @@ mod codecs;
 pub mod config;
 mod config_file;
 mod config_patch;
+mod config_v1;
 mod control;
 mod control_v1;
 mod cors;
@@ -41,6 +42,7 @@ mod debug_routes;
 mod dot;
 mod edge;
 mod ffmpeg_routes;
+mod ffname;
 mod fmp4;
 mod forwarded;
 mod hls;
@@ -56,6 +58,7 @@ pub mod mjpeg;
 mod mp4;
 mod mp4_picture;
 pub mod origins;
+mod outputs;
 mod paths_build;
 pub mod paths_json;
 mod paths_query;
@@ -77,6 +80,7 @@ mod streams;
 mod tls_io;
 mod tls_sniff;
 mod token_store;
+mod ts;
 mod unread;
 mod v3;
 mod web;
@@ -115,6 +119,7 @@ pub use listener::{
 pub use log_ring::{LOG_RING_BYTES, LogEvent, LogRing};
 pub use mp4::{MAX_FILENAME_CHARS, Mp4Limits};
 pub use origins::{Framing, MAX_ORIGIN_BYTES, MAX_ORIGINS, Origin};
+pub use outputs::{Output, serves};
 pub use playback::{AudioPlayback, PlaybackError, PlaybackFrame, PlaybackPacing, PlaybackRequest, PlaybackStream};
 pub use preload::PRELOAD_WAIT;
 pub use reload_routes::{
@@ -205,6 +210,8 @@ pub struct ApiState {
     logins: Arc<session::Logins>,
     /// The rate of `restart` and `kick` per address (F21C1).
     kicks: Arc<control_v1::rate::Kicks>,
+    /// The history, the tags and the lock of `/api/v1/config` (F21G3).
+    config_v1: Arc<config_v1::Shared>,
     /// The prefix every route is served under (`api.base_path`, D62); empty
     /// for none.
     base_path: Arc<str>,
@@ -284,6 +291,7 @@ impl ApiState {
             sessions: Arc::new(session::Sessions::new(LoginLimits::default())),
             logins: Arc::new(session::Logins::new(LoginLimits::default())),
             kicks: Arc::new(control_v1::rate::Kicks::new()),
+            config_v1: Arc::default(),
             base_path: Arc::from(""),
             trusted_proxies: Arc::default(),
             rtsp_to_web: Arc::default(),

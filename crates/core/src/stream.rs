@@ -289,6 +289,19 @@ impl Stream {
         &self.name
     }
 
+    /// Whether every source of the stream reads this server itself (another
+    /// stream, a relay over the loopback, a transcode of one of its streams,
+    /// [`crate::SourceDriver::local`]): a stream made from others, with no
+    /// camera of its own. What records every stream leaves it out (F19).
+    pub fn reads_only_this_server(&self) -> bool {
+        let sources = self.sources();
+        !sources.is_empty()
+            && sources.iter().all(|source| match source {
+                Source::Slot(slot) => slot.is_local(),
+                Source::Alias { .. } => true,
+            })
+    }
+
     /// Resizes the keyframe cache of every source of this stream and of the
     /// streams derived from it ([`crate::Hub::set_limits`]).
     pub(crate) fn set_gop_cache_bytes(&self, bytes: usize) {
@@ -340,7 +353,7 @@ impl Stream {
     /// The specs of the sources that belong to the stream's own entry, in
     /// order: [`Self::specs`] without the `publisher:` that [`crate::Ingest`]
     /// added for a client that publishes ([`crate::publisher::is_ingest_spec`]).
-    pub(crate) fn persistent_specs(&self) -> Vec<SourceSpec> {
+    pub fn persistent_specs(&self) -> Vec<SourceSpec> {
         self.specs().filter(|spec| !crate::publisher::is_ingest_spec(spec)).collect()
     }
 

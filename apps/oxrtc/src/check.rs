@@ -49,6 +49,9 @@ pub fn check_file(path: &Path) -> Result<Vec<String>, String> {
 /// (`F22RL1`: a candidate that a start would refuse changes nothing) run the
 /// same function.
 pub fn check_config(config: &oxrtc_api::config::Config) -> Result<(), String> {
+    // `streams:` and `paths:` meet: a name given sources twice, a source
+    // template that cannot build, a group a pattern lacks (N-PATHS-REGEX PF2).
+    crate::paths::plan(config)?;
     crate::app::client_transport(config)?;
     // An empty `api.listen` is no plain port when HTTPS or a Unix socket serves the API (D62).
     let served_otherwise = config.api.tls.listen.is_some() || config.api.unix_listen.is_some();

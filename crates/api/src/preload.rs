@@ -104,7 +104,7 @@ pub(crate) struct Preloads {
     max: usize,
     /// The configured preloads still being asked for (`preload:`, retried
     /// while the camera does not answer), by stream name.
-    configured: Mutex<HashMap<String, CancellationToken>>,
+    configured: Mutex<HashMap<String, (CancellationToken, String)>>,
 }
 
 impl Drop for Preloads {
@@ -146,21 +146,21 @@ impl Preloads {
         }
     }
 
-    fn configured(&self) -> MutexGuard<'_, HashMap<String, CancellationToken>> {
+    fn configured(&self) -> MutexGuard<'_, HashMap<String, (CancellationToken, String)>> {
         self.configured.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Notes that `name` is being asked for by the configuration, under
     /// `cancel`; whatever asked for it before is stopped.
-    fn expect(&self, name: &str, cancel: &CancellationToken) {
-        if let Some(older) = self.configured().insert(name.to_owned(), cancel.clone()) {
+    fn expect(&self, name: &str, query: &str, cancel: &CancellationToken) {
+        if let Some((older, _)) = self.configured().insert(name.to_owned(), (cancel.clone(), query.to_owned())) {
             older.cancel();
         }
     }
 
     /// Stops the configuration's retries of `name`.
     fn stop_asking(&self, name: &str) {
-        if let Some(asked) = self.configured().remove(name) {
+        if let Some((asked, _)) = self.configured().remove(name) {
             asked.cancel();
         }
     }
@@ -224,7 +224,7 @@ impl Preloads {
         let gate = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_STARTS));
         for (name, query) in items {
             let ask = stop.child_token();
-            self.expect(&name, &ask);
+            self.expect(&name, &query, &ask);
             tokio::spawn(self.clone().keep_one(hub.clone(), name, query, wait, ask, gate.clone()));
         }
     }
@@ -383,9 +383,20 @@ impl Preloads {
             .collect()
     }
 
+    /// The query `name` is preloaded with: its hold's, else the request
+    /// starting, else the configured one still being asked for (F21G3).
+    pub(crate) fn query_of(&self, name: &str) -> Option<String> {
+        if let Some(entry) = self.lock().get(name)
+            && let Some(p) = entry.held.as_ref().or(entry.starting.as_ref())
+        {
+            return Some(p.query.clone());
+        }
+        self.configured().get(name).map(|(_, query)| query.clone())
+    }
+
     /// Releases every preload.
     pub(crate) fn clear(&self) {
-        for (_, ask) in self.configured().drain() {
+        for (_, (ask, _)) in self.configured().drain() {
             ask.cancel();
         }
         for (_, entry) in self.lock().drain() {

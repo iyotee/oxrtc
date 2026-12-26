@@ -113,7 +113,7 @@ Health and facts. `200` `application/json`:
   "rtsp": {"listen": "127.0.0.1:8554"},
   "output_memory": {"budget": 268435456, "held": 0, "readers": 0, "skips": 0, "limit": 2147483648, "available": 1610612736, "source": "cgroup v2 memory.max"},
   "uptime_seconds": 3600,
-  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false},
+  "allow": {"stream_changes": true, "config_read": false, "config_write": false, "restart": false, "exit": false, "reload": false, "hooks_test": false, "path_changes": false},
   "log": true,
   "web_ui": true,
   "session": false
@@ -155,7 +155,7 @@ The same schema at go2rtc's path (its web interface fetches it from there).
 ### `GET /api/schemes`
 
 The schemes a source may have here, sorted: `200`
-`["ffmpeg", "http", "https", "rtsp", "rtsps", "rtspx", "stream"]`. Home Assistant
+`["ffmpeg", "http", "https", "rtsp", "rtsp+http", "rtsp+ws", "rtsps", "rtsps+http", "rtsps+ws", "rtspx", "stream"]`. Home Assistant
 hands a camera over only when its source's scheme is listed.
 
 ### `GET /api/log`
@@ -556,7 +556,15 @@ without such a stream, `409` for one that is not the shim's.
 
 ### `GET /stream/{id}/delete`
 
-Removes the stream; its viewers end. `404` or `409` as `edit`.
+Removes the stream; its viewers end. `404` or `409` as `edit`. `POST` and `DELETE` do the same (RTSPtoWeb's current server accepts them as well; a `GET` that a page of another site sent is refused `403`).
+
+### `POST /stream/{id}/delete`
+
+As the `GET`.
+
+### `DELETE /stream/{id}/delete`
+
+As the `GET`.
 
 ### `GET /stream/{id}/reload`
 
@@ -579,6 +587,14 @@ The channel's source changes, as `edit`.
 
 Refused `400` for a stream of the shim's: a stream is its one channel, and a
 stream without it is a stream deleted (`/stream/{id}/delete`).
+
+### `POST /stream/{id}/channel/{channel}/delete`
+
+As the `GET`.
+
+### `DELETE /stream/{id}/channel/{channel}/delete`
+
+As the `GET`.
 
 ### `GET /stream/{id}/channel/{channel}/reload`
 
@@ -605,6 +621,75 @@ anyone; `?token=` and `?uuid=` are ignored). `404` for no such stream,
 `400` for a form with no `data` or one that is not base64 (`{"status": 0, ...}`),
 `500 streams: <reason>` when no source opens, `503` past the session limits,
 `501` when WebRTC is off.
+
+### `POST /streams/multi/control/add`
+
+RTSPtoWeb's batch route (HASSHM2): body `{"streams": {"<id>": <the body of /stream/{id}/add>, ...}}`, at
+most 256 streams. Each is made as `/stream/{id}/add` makes it (the same checks, the same registry and
+caps), and the answer is `200 {"status": 1, "payload": {"<id>": {"status": 1, "payload": "success"}}}`
+with each stream's own status and reason, **`"status": 0` overall when any failed**: read each
+result even on `200`. `400` for a body that is not a non-empty `streams` object, `403` without
+`api.allow_stream_changes`.
+
+### `POST /streams/multi/control/delete`
+
+Body: an array of ids (`["a", "b"]`, or `{"streams": [...]}`), at most 256. Each is removed as
+`/stream/{id}/delete` does, with the same per-stream answer as the batch add.
+
+### `GET /stream/{id}/channel/{channel}/hlsll/live/index.m3u8`
+
+The same `307` as `hls/live/index.m3u8` below: one session kind serves both names.
+
+### `GET /stream/{id}/channel/{channel}/hls/live/index.m3u8`
+
+RTSPtoWeb's playback addresses, `hls` and `hlsll` (HASSHM2): `307` to `/api/stream.m3u8?src=<stream>`, this
+server's own HLS session (its playlist's addresses are relative, so a player that follows the
+redirect resolves them against it; the playlist carries the Low-Latency parts to a client that
+asks for them, so both names go to the one session kind). `404` for no such stream. The same
+credential is needed as for every route. RTSPtoWeb's MSE WebSocket address (`.../channel/0/mse`)
+is **not served**: its first message is a byte `9` and the codec list, then the init segment and
+the fragments (a protocol of its own, where `/api/ws` takes JSON commands); use `/api/ws` with
+`{"type": "mse"}`.
+
+## The older RTSPtoWebRTC server's routes
+
+The server Home Assistant's `rtsp_to_webrtc` integration spoke before RTSPtoWeb (HASSHM2, D185),
+`deepch/RTSPtoWebRTC`. They answer on the same listener, behind the same credential, cross-site
+rule, limits and `api.rtsp_to_web`, and fail as `{"error": "<reason>"}` (the one field its
+client library reads) with a status. Home Assistant's library, given a server that answers both
+protocols, picks RTSPtoWeb's; go2rtc 1.9.15 answers `POST /stream` with a `307` to `/stream/` and `404 stream not found` on the two
+others, and `404` on the batch routes (measured, 2026-12-22).
+
+### `POST /stream`
+
+Form fields `url` (the camera's address, at most 2048 bytes, no control character) and `sdp64`
+(the offer, base64); other fields are read as nothing. The answer is `200 {"sdp64": "<base64
+answer>"}` (the session's resource in `Location`, oxrtc only). The stream it plays is, in this order:
+
+1. a stream of this server that already reads exactly that address (one connection to a camera
+   that rations them; no permission needed, as any stream may be watched by its id);
+2. else a **stream made for the request**, named `rtspw_` and 16 hex digits of the address (the
+   same address is the same stream, for every viewer), counted in the shim's registry
+   (`api.rtsp_to_web_max`), made only while `api.allow_stream_changes` holds and the address is a
+   served scheme, removed `api.rtsp_to_web_idle_s` after its last viewer, never written to the
+   configuration file.
+
+`400` for a form without `url` or `sdp64`, a bad address or scheme, `403` without
+`api.allow_stream_changes`, `503` past the registry's cap (`too many shim streams`) or the session
+limits, `500 streams: <reason>` when no source opens, `501` when WebRTC is off.
+
+### `POST /stream/receiver/{id}`
+
+For a stream that exists (any stream of the hub): form field `data` (the offer, base64; `suuid` is
+read as nothing), the answer base64 as plain text, as `/stream/{id}/channel/0/webrtc`. `404` for no
+such stream. The ids `receiver` and `codec` are not stream ids of the RTSPtoWeb routes (a stream
+named like them could not be reached on these paths).
+
+### `GET /stream/codec/{id}`
+
+The codecs of the stream's tracks as they are now, a bare JSON array
+`[{"Type": "H264", "kind": "video"}, ...]` (empty for a stream nobody reads yet; nothing is
+opened for the question). `404 {"error": ...}` for no such stream.
 
 ## Media
 
@@ -678,6 +763,30 @@ for. A stream with no AAC track is `404`, its reason saying what it carries
 `#audio=aac` on an `ffmpeg:` source to have a stream that is. `500` for an
 AAC config ADTS cannot name (an explicit sampling rate, a program config
 element); `503` past the response bounds, which `stream.mp4` shares.
+
+### `GET /api/stream.ts`
+
+The stream as one endless MPEG-TS over a chunked body (`200 video/mp2t`,
+`Cache-Control: no-store`), for ffplay, VLC, FFmpeg, a set-top box or
+`mpegts.js` in a browser. Nothing is decoded or encoded: each frame is one
+PES of the stream's own H.264, H.265, AAC or Opus. The body is the PAT and
+the PMT, then the cached group of pictures from its keyframe (a first picture
+at once, `start=next` waits for the next keyframe), then the live frames; the
+two tables come again before every keyframe and at least every 100 ms of
+media, and every picture carries the program clock reference, so a reader
+that joins at any byte finds the tables within 100 ms and decodes from the
+next keyframe (go2rtc writes the tables once and no clock reference: a
+reader that joins late has no tables to find, D183). `video=` and `audio=` filter
+as go2rtc's do among H.264, H.265, AAC and Opus (`video=h264` on a camera
+whose H.265 a browser cannot read gives its H.264 transcode, as for
+`stream.mp4`; G.711 and Motion JPEG are not carried by MPEG-TS and are left
+out); with neither, H.264 or H.265 and AAC. `duration=S` ends the response
+after `S` seconds of media, `filename=F` makes it a download, `queue=` and
+`start=` as for any reader. A reader slower than the stream loses frames in
+its queue and resumes at the next keyframe (`dropped` in the listing, one log
+line per 10 s). `500 codecs not matched` when the stream has no track the
+writer takes (go2rtc's words); `503` past the response bounds, which
+`stream.mp4` and `stream.aac` share.
 
 ### `GET /api/stream.y4m`
 
@@ -829,6 +938,113 @@ Every bound the API and the hub enforce, `name`, `value` and, for those the
 server counts, `used` (`streams`, `websocket_sockets`, `mp4_responses`,
 `hls_sessions`, `preloads`). The "everything bounded" view neither go2rtc nor
 MediaMTX has.
+
+### `GET /api/v1/config/streams`
+
+Stream configuration through JSON (F21G3, D189), a stream at a time: the
+object of `PUT /api/streams` made readable and guarded. An **object** is
+`{"name": ..., "sources": [...]}` plus one key per *option* a stream carries;
+today one: `preload`, the medias held open with no viewer, as go2rtc's query
+(`"video&audio"`; an empty string holds any track; set, it is asked again until
+the camera answers, as the file's `preload:` is, and never waits for it). The
+list answers `options` (every key an object may carry, with its meaning) and a
+page of objects by name (`page`, `per_page` as `GET /api/v1/streams`), each
+with its `etag`. Sources are shown redacted like everywhere (`rtsp://***@host/x`);
+a source sent back exactly as it was read keeps its stored credentials, so an
+editor that reads, changes one source and writes loses no password. Open to
+anyone who is authenticated, as `GET /api/streams` is.
+
+### `GET /api/v1/config/streams/{name}`
+
+The object, with its `ETag` (a strong validator, keyed per server start so that
+it shows nothing of a password inside the object, and different the moment a
+password changes); `If-None-Match` with the current tag answers `304`. `404` for
+a name that is no stream.
+
+### `PUT /api/v1/config/streams/{name}`
+
+**`api.allow_stream_changes`** (default `true`). Makes the object exactly the
+body: a key left out is removed (the preload released). `201` with a `Location`
+when the stream is new, else `200`; the same body again changes nothing
+(`unchanged: true`, no history entry). Answers
+`{"status":"ok","change":n,"persisted":bool,"unchanged":bool,"dry_run":bool,"stream":{...}}`
+and the new `ETag`. The whole object is checked before anything is touched
+(name, source count and each source's scheme and driver, a loop through
+`stream:` aliases, each option, the stream limit); a refusal is `400` naming the
+key (`source 1: ...`, `preload may only name video, audio and microphone`),
+never the value, and changes nothing. Sources of a stream that the hub already
+runs and the body keeps are not restarted. Unknown keys are `400`; `etag` is not
+a key of a write (the header is the validator). Body at most 256 KiB, `413`
+past it; `429` past 30 writes a second from one address.
+
+- **`If-Match: "<tag>"`** (or `*`, any existing stream): `412` when the object
+  is not the one the tag names, with the **current** tag in the `ETag` header to
+  read again with. Two writers holding the same tag: exactly one `200`, one `412`.
+  A missing stream never matches, `*` included.
+- **`If-None-Match: *`** creates only: `412` when the stream exists.
+- Without either the write is last-wins and the answer carries the new tag
+  (go2rtc and MediaMTX are always last-wins).
+- **`?dry_run=true`**: validates and answers what would result; changes nothing,
+  records nothing.
+- **`?persist=true`**: also writes the file, as `PUT /api/streams` does when
+  `api.allow_config_write` holds (`403` naming the key when it does not, `409`
+  when the server runs without a file); the stream and its preload appear in the
+  `streams:` and `preload:` sections, every other line and comment kept. A file
+  that refuses the write undoes the change in memory and answers the error.
+  Without it the change lives in the running server only, and the answer says
+  `"persisted": false`.
+
+### `PATCH /api/v1/config/streams/{name}`
+
+An RFC 7386 merge patch of the object (`application/merge-patch+json` or
+`application/json`; another type is `415`): a key set replaces, `null` removes
+(`{"preload": null}` releases it), `sources` is an array and replaces whole. A
+patch nests at most 16 levels and holds at most 4,096 keys and items. `404` for
+a stream that does not exist (a `PATCH` never creates). Everything else is the
+`PUT`'s: preconditions, `dry_run`, `persist`, the answer.
+
+### `DELETE /api/v1/config/streams/{name}`
+
+The stream ends with its consumers, its preload is released, and with
+`?persist=true` its entry leaves the file. `404` when there is none; `If-Match`
+as above.
+
+### `GET /api/v1/config/history`
+
+The last 32 changes made through these routes (a rollback included), newest
+first: `n` (never reused), `at`, `who` (the address and the kind of credential,
+`basic`, `bearer`, `session` or `none`, never the credential), `action`
+(`put`, `patch`, `delete`, `rollback`), `stream`, `keys` (what changed:
+`sources`, `preload`), `persisted`, and the object `before` and `after`
+(`null` for none), sources redacted. The server keeps the stored form in memory
+only, for a rollback; a restart empties the history. For who may read the
+configuration (`api.allow_config_read`) or change a stream.
+
+### `POST /api/v1/config/rollback`
+
+`?to=<n>` (`400` without it): the stream that change `n` touched is put back as
+it was **just before** that change - a deleted stream is made again with its
+sources and preload, a created one removed. Later changes to the same stream are
+superseded. It is one more change: validated whole, applied in one turn (a
+source that is in both states keeps running, so a bad source's rollback restarts
+it once and the stream's readers stay), recorded as a `rollback` (which a later
+rollback can undo), and written to the file with `?persist=true`. `?dry_run=true`
+and `If-Match` (against the stream's current tag) as the `PUT`'s. `404` names the
+bound when `n` is no longer kept; `201` when the rollback makes a stream again.
+**`api.allow_stream_changes`**.
+
+### `POST /api/v1/config/validate`
+
+Checks and applies nothing. The body is `{"stream": {"name": ..., "sources":
+[...], ...}}` (what a `PUT` would take, for who may change streams) or
+`{"config": "<the file's text>"}`, or the file's text itself as
+`application/yaml`, `text/yaml` or `text/plain` (held to what `POST /api/config`
+would accept now: the parser, an API that still authenticates, the keys the API
+may not change; for who may read the configuration). A well-formed request is
+`200 {"status":"ok","valid":bool,"errors":[{"message":...}]}`: a form shows the
+errors without reading a status. A message names a key, never a value. `400`
+for a body that is neither shape. go2rtc's editor checks the YAML in its page;
+MediaMTX has no check.
 
 ### `GET /api/v1/profile`
 
@@ -1169,7 +1385,7 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | go2rtc route | Here |
 |---|---|
 | `POST /api/streams?dst=<stream>` (a source played to a camera) | `501` (M6: two-way audio) |
-| `/api/stream.ts`, `.flv`, `.y4m`, `.ascii` | `404` (M6; `stream.ts` and `stream.y4m` are F14's, in progress) |
+| `/api/stream.flv`, `.ascii` | `404` (M6; `stream.ts` is F14 TSOUT2's, `stream.y4m` P7's) |
 | publishing into a stream: WHIP, `POST /api/stream.mjpeg`, `.flv`, `.ts` | not served (M6) |
 | `/api/onvif`, `/api/hass`, `/api/homekit`, `/api/discovery/...` | `404` (M6, M8) |
 | `/api/ffmpeg/devices`, `/api/ffmpeg/hardware` | served (F16 FFAPI1, above); the devices list is empty until FFIN6 and FFIN7 |

@@ -36,12 +36,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import always_keys  # noqa: E402
 import always_run  # noqa: E402
+import hass_keys  # noqa: E402
+import hass_run  # noqa: E402
 import bitrate  # noqa: E402
 import durability  # noqa: E402
 import ingest_keys  # noqa: E402
 import ingest_run  # noqa: E402
 import netem_lab  # noqa: E402
+import fault_keys  # noqa: E402
 import pull_keys  # noqa: E402
 import pull_run  # noqa: E402
 import real  # noqa: E402
@@ -156,6 +160,7 @@ class Run:
         record["background"] = background_load()
         media_path = media.build(self.profile)
         cam_server = None
+        stand_in = None
         server = None
         sampler = probe = durability_sampler = None
         readers: list[RtspReader] = []
@@ -168,12 +173,18 @@ class Run:
             cam_server.start()
             if pull_keys.pulled(self.data):
                 record["pull"] = pull_run.facts(self.data, cam_server)
+            if hass_keys.is_hass(self.data):
+                stand_in = hass_run.StandIn(self.dir / "hass", hass_keys.protocol(self.data),
+                                            f"http://127.0.0.1:{cam_server.signalling_port}",
+                                            stream_names(1)[0]).start()
+                record["hass"] = hass_run.facts(self.data, stand_in, cam_server.kind)
+            away = always_keys.never_started(self.data)  # AA02, AA03: the camera is never started
             for i in range(1, self.count + 1):
-                if i not in fed:  # a camera that publishes starts once the server under test is healthy
+                if i not in fed and not away:  # a camera that publishes starts once the server under test is healthy
                     self.publishers[i] = Publisher(i, media_path, self.profile, cam_server, self.dir / "cams").start()
             for pub in self.publishers.values():
                 pub.wait_ready()
-            if not fed:
+            if not fed and not away:
                 self._read_clock(cam_server, record)
             url = cam_server.url
             if stall_ms := scenarios.keyframe_stall_ms(self.data):
@@ -183,6 +194,8 @@ class Run:
             cameras = ([Camera(i, *(url(n) for n in stream_names(i))) for i in range(1, self.count + 1)]
                        if not pull_keys.pulled(self.data)
                        else pull_run.cameras(self.data, self.server_cls, cam_server, self.count))
+            if stand_in is not None:
+                cameras = hass_run.cameras(self.data, self.server_cls, stand_in)
             server = self.server_cls(self.dir / "server", cameras, layout=scenarios.layout(self.data),
                                      transcode_kbps=bitrate.synthetic(self.count, self.profile.width,
                                                                       self.profile.height, self.profile.fps))
@@ -195,7 +208,9 @@ class Run:
             self._feeds = ingest_run.feeds(self.data, server, self.profile)
             server.ingest, server.rtmp = ingest_run.targets(self._feeds), ingest_keys.needs_rtmp(self.data)
             server.record, server.playback = scenarios.record(self.data), scenarios.playback(self.data)
-            server.always = always_run.prepare(self.data, server, self.count, self.profile)
+            order = None if away or not always_keys.wanted(self.data) else always_run.camera_order(
+                cam_server.url(stream_names(1)[0]))
+            server.always = always_run.prepare(self.data, server, self.count, self.profile, order)
             server.start(wants)
             self._server = server
             record["server"] = server.describe()
@@ -258,12 +273,13 @@ class Run:
             record["server_alive_at_end"] = server.child.alive() if server.child else False
             record["faults"] = self.events
             record["browser"] = self._browser(raw)
-            always_run.finish(record, self.data, self.profile, self.events, readers, 1000 * (t0 + self.duration))
+            always_run.finish(record, self.data, self.profile, self.events, readers, 1000 * (t0 + self.duration),
+                              getattr(server, "always", None))
             record["status"] = "ok"
             problems = []
             if probe and (raw.get("error") or len(raw.get("viewers") or []) != len(viewers)):
                 problems.append(f"browser probe: {raw.get('error') or 'viewers missing'}")
-            if probe:
+            if probe and not away:  # with a camera that never starts, a viewer shown nothing is the figure (`no_picture`)
                 problems += viewer_problems(record["browser"]["viewers"])
             if not record["server_alive_at_end"]:
                 problems.append("server under test exited during the run")
@@ -298,6 +314,8 @@ class Run:
             if self._stall is not None:
                 record["stall"] = {"keyframe_ms": scenarios.keyframe_stall_ms(self.data), "keyframes": self._stall.keyframes}
                 self._stall.stop()
+            if stand_in is not None:
+                stand_in.stop()
             if cam_server is not None:
                 cam_server.stop()
             record["ended_at"] = datetime.now(UTC).isoformat()
@@ -335,6 +353,13 @@ class Run:
             return ingest_run.publisher(self._feeds[cam], self._server, cam_server, self.dir / "cams")
         return Publisher(cam, media_path, self.profile, cam_server, self.dir / "cams")
 
+    def _calibration_s(self) -> float:
+        """How long the emitter's clock is read: 8 s, and twice what a group of pictures lasts beyond 1.5 s (a reader
+        joins a camera at its next keyframe: with a GOP of 69 pictures at 14.3 a second, 4.8 s, WR01's camera 2 read
+        nothing in 8 s)."""
+        gop_s = self.profile.gop * self.profile.frame_ms / 1000
+        return 8.0 + 2 * max(0.0, gop_s - 1.5)
+
     def _calibrate(self, cam_server: CameraServer) -> dict:
         out: dict = {}
         threads = []
@@ -344,7 +369,7 @@ class Run:
             main, sub = stream_names(cam)
 
             def job(cam=cam, sub=sub):
-                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", 8.0)
+                out[str(cam)] = calibrate(cam_server.url(sub), self.profile, self.dir / "cams", self._calibration_s())
 
             t = threading.Thread(target=job, daemon=True)
             t.start()
@@ -358,6 +383,7 @@ class Run:
         for group in self.data.get("webrtc") or []:
             want = group.get("want", "copy")
             decode_left = int(group.get("decode_first", 0))
+            arrived = 0
             for cam in scenarios.camera_list(group, self.count):
                 for k in range(int(group.get("per_camera", 1))):
                     stream = server.stream(cam, want, sub=bool(group.get("sub")))
@@ -370,8 +396,10 @@ class Run:
                         spread_ms=int(group.get("spread_ms", 0)),
                         reconnect=bool(group.get("reconnect", False)),
                         classify=always_run.classifies(self.data) and decode_left > 0,
+                        start_ms=arrived * int(group.get("stagger_ms", 0)),
                     ))
                     decode_left -= 1
+                    arrived += 1
         return viewers
 
     def _faults(self, t0: float, cam_server: CameraServer, media_path: Path) -> None:
@@ -392,18 +420,23 @@ class Run:
                 return
             down = time.time() * 1000
             down_mono = time.monotonic()
+            upstream = fault_keys.target(fault) == "upstream"
             with self._lock:
                 for cam in cams:
                     self.publishers[cam].stop()
+                if upstream:  # the pull's connection is lost, not only its media (fault_keys.py)
+                    cam_server.stop()
             if self._halt.wait(fault["down_s"]):
                 return
             with self._lock:
                 if self._halt.is_set():
                     return
+                if upstream:
+                    cam_server.start()  # the same ports: a contender's source lines name them
                 for cam in cams:
                     self.publishers[cam] = self._publisher(cam, cam_server, media_path).start()
             self.events.append({"cameras": cams, "down_wall_ms": down, "up_wall_ms": time.time() * 1000,
-                                "down_s": fault["down_s"],
+                                "down_s": fault["down_s"], "target": fault_keys.target(fault),
                                 # the same instants on the readers' clock (always_metrics.reader)
                                 "down_mono_s": down_mono, "up_mono_s": time.monotonic()})
 
@@ -538,11 +571,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"skip {sid}: {data['status']}")
             continue
         # A binary may be tried to know what it serves (oxrtc_probe.py): not beside a measured run.
-        probed = ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
+        probed = (ingest_keys.features(data) or record_keys.features(data) or pull_keys.features(data)
+                  or hass_keys.features(data))
         tried = quiet_machine(f"{session}/{sid}-contenders") if probed else contextlib.nullcontext()
         with tried:
             reasons = {n: (family_unsupported(data, adapter(n)) or ingest_keys.unsupported(data, adapter(n))
-                           or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n)))
+                           or record_keys.unsupported(data, adapter(n)) or pull_keys.unsupported(data, adapter(n))
+                           or hass_keys.unsupported(data, adapter(n)))
                        for n in names}
         able = [n for n in names if scenarios.layout(data) in adapter(n).layouts and not reasons[n]]
         for name in sorted(set(names) - set(able)):

@@ -208,6 +208,7 @@ ffmpeg:
     assert_eq!(cfg.rtsp.max_connections_per_ip, Some(20));
     assert_eq!(cfg.webrtc.max_sessions_per_ip, Some(3));
     assert_eq!(cfg.webrtc.max_pull_sessions, Some(4));
+    assert_eq!(cfg.webrtc.pull_filters, oxrtc_api::config::WebRtcFilters::default(), "no pull key, no filter");
     assert_eq!(
         (cfg.webrtc.pull_stun_timeout_ms, cfg.webrtc.pull_handshake_timeout_ms, cfg.webrtc.pull_tracks_timeout_ms),
         (Some(1500), Some(20_000), Some(700))
@@ -615,4 +616,35 @@ fn the_log_file_limits_are_bounded() {
     let many = (0..17).map(|_| "stdout").collect::<Vec<_>>().join(", ");
     assert!(config::parse(&format!("log:\n  destinations: [{many}]\n")).is_err());
     assert!(config::parse("log:\n  file_keep: 100\n  file_max_mib: 4096\n").is_ok());
+}
+
+#[test]
+fn the_pull_filters_are_go2rtcs_vocabulary_under_their_own_keys_and_refused_naming_them() {
+    let (cfg, warnings) = config::parse(
+        "webrtc:\n  pull_interfaces: [eth0]\n  pull_ips: [192.168.1.5]\n  pull_networks: [UDP4]\n  pull_loopback: false\n  pull_udp_ports: [50000, 50100]\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let f = &cfg.webrtc.pull_filters;
+    assert_eq!(f.interfaces, Some(vec!["eth0".to_owned()]));
+    assert_eq!(f.ips, Some(vec!["192.168.1.5".parse().unwrap()]));
+    assert_eq!(
+        (f.networks.clone(), f.loopback, f.udp_ports),
+        (Some(vec!["udp4".to_owned()]), Some(false), Some((50000, 50100)))
+    );
+    assert_eq!(
+        cfg.webrtc.filters,
+        oxrtc_api::config::WebRtcFilters::default(),
+        "the server's filters are another section"
+    );
+    for (key, value) in [
+        ("pull_ips", "[nothing]"),
+        ("pull_networks", "[udp]"),
+        ("pull_loopback", "maybe"),
+        ("pull_udp_ports", "[60000, 50000]"),
+        ("pull_interfaces", "['']"),
+    ] {
+        let error = config::parse(&format!("webrtc:\n  {key}: {value}\n")).unwrap_err().to_string();
+        assert!(error.contains(&format!("webrtc.{key}")), "{key}: {error}");
+    }
 }

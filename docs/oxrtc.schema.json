@@ -1521,6 +1521,11 @@
           "description": "`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too",
           "type": "boolean"
         },
+        "allow_path_changes": {
+          "default": false,
+          "description": "the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`)",
+          "type": "boolean"
+        },
         "allow_paths": {
           "deprecated": true,
           "description": "Not served: use the api.allow_* switches: each route that changes the server is off until the file allows it"
@@ -1619,6 +1624,13 @@
           "default": 64,
           "description": "viewers, readers and preloads of one stream; one more is refused (`503` to an offer or an RTSP `DESCRIBE`)",
           "minimum": 1,
+          "type": "integer"
+        },
+        "max_dynamic_streams": {
+          "default": 256,
+          "description": "streams a `paths:` pattern or `all_others` entry may create from clients' requests at once, counted inside `api.max_streams`; one more is refused like an unknown name; `0` serves no name that is not written in the file",
+          "maximum": 65536,
+          "minimum": 0,
           "type": "integer"
         },
         "max_frame_mib": {
@@ -1931,7 +1943,7 @@
           "type": "integer"
         },
         "config": {
-          "description": "Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from (the import comes with the next step of N-HASS)",
+          "description": "Home Assistant's configuration directory (go2rtc's own key): where the camera files are read from",
           "type": "string"
         },
         "connect_timeout_ms": {
@@ -1942,7 +1954,7 @@
           "type": "integer"
         },
         "entities": {
-          "description": "a camera's name and the source that serves it (each a valid source, at most 4096 characters)",
+          "description": "a camera's name and the source that serves it (each a valid source, at most 4096 characters, never itself a `hass:` source)",
           "type": "object"
         },
         "max_connections": {
@@ -1979,7 +1991,7 @@
         },
         "refresh_s": {
           "default": 60,
-          "description": "how often the camera listing is read again",
+          "description": "how often Home Assistant's files (`hass.config`) and the camera listing are looked at again",
           "maximum": 86400,
           "minimum": 1,
           "type": "integer"
@@ -2336,6 +2348,105 @@
       },
       "type": "object"
     },
+    "record": {
+      "additionalProperties": false,
+      "properties": {
+        "delete_after_seconds": {
+          "default": 0,
+          "description": "how long a recording is kept, measured from the END of a segment; `0` keeps it, otherwise at least `record.segment_seconds`",
+          "maximum": 31536000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": false,
+          "description": "master switch: nothing is recorded to disk unless it is `true`",
+          "type": "boolean"
+        },
+        "format": {
+          "default": "fmp4",
+          "description": "the container of the segments: fragmented MP4 or MPEG-TS",
+          "enum": [
+            "fmp4",
+            "mpegts"
+          ]
+        },
+        "fsync": {
+          "default": "none",
+          "description": "durability beyond the operating system's: flushed to the disk after every part, after every segment, or left to the system",
+          "enum": [
+            "none",
+            "part",
+            "segment"
+          ]
+        },
+        "max_part_mib": {
+          "default": 32,
+          "description": "the most memory one recorder's open part takes; a part is closed before it would pass it",
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_stream_mib": {
+          "default": 0,
+          "description": "what one stream's recordings may take, oldest first; `0` for no bound",
+          "maximum": 16777216,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_streams": {
+          "default": 64,
+          "description": "recorders at once; a stream past it is not recorded and its state says so",
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_total_mib": {
+          "default": 0,
+          "description": "what every stream's recordings may take together, oldest first; `0` for no bound",
+          "maximum": 16777216,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_free_mib": {
+          "default": 2048,
+          "description": "the free space the volume of the recordings keeps: the oldest segments go first, and the recorders pause when nothing is left to delete",
+          "maximum": 1048576,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part_ms": {
+          "default": 1000,
+          "description": "how often a part is closed and appended to the file: what a crash can lose",
+          "maximum": 10000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "path": {
+          "default": "./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z",
+          "description": "where a segment goes, MediaMTX's template (`%path` is the stream, the rest is strftime's, `%f` microseconds, `%s` seconds since 1970) with `.mp4` or `.ts` added, so that either server reads the other's tree",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "segment_seconds": {
+          "default": 600,
+          "description": "how long a segment is: it is cut at the first keyframe once it holds this much",
+          "maximum": 86400,
+          "minimum": 10,
+          "type": "integer"
+        },
+        "streams": {
+          "description": "which streams are recorded: a list, or a map that gives an entry its own keys (`false` leaves a stream out of `*`); an entry is a stream name, a `~regular expression` (MediaMTX's, unanchored) or `*`"
+        },
+        "want": {
+          "description": "the tracks recorded, as go2rtc's `video&audio` query reads them (empty: all of them); what the camera sends is written, never transcoded"
+        }
+      },
+      "type": "object"
+    },
     "ring": {
       "description": "go2rtc's `ring:` section, accepted and not read: a cloud vendor's settings are `vendors.ring`.",
       "type": [
@@ -2458,6 +2569,25 @@
           "minimum": 1,
           "type": "integer"
         },
+        "max_publishers": {
+          "default": 64,
+          "description": "(oxrtc only, D80) publications held at once, over every protocol that publishes; the next is `503` (MediaMTX has no bound)",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_publishers_per_ip": {
+          "default": 16,
+          "description": "(oxrtc only, D80) publications one address holds at once (an IPv6 peer counts for its /64)",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "override_publisher": {
+          "default": true,
+          "description": "MediaMTX's `overridePublisher`: a client that publishes into a stream that has a publisher replaces it, whose connection ends and whose readers go on with the newcomer; `false` refuses the newcomer (`400` at `RECORD`, `path already has a publisher`)",
+          "type": "boolean"
+        },
         "password": {
           "description": "its password",
           "type": [
@@ -2472,6 +2602,31 @@
           "maximum": 1460,
           "minimum": 188,
           "type": "integer"
+        },
+        "publish": {
+          "default": "off",
+          "description": "(oxrtc only, D182) who may publish into a stream over RTSP, `ANNOUNCE rtsp://host/<stream>`: `off`, nobody (a closed server answers `403` and challenges nothing); `streams`, into a stream the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it",
+          "enum": [
+            "off",
+            "streams",
+            "any"
+          ]
+        },
+        "publish_password": {
+          "description": "its password",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "publish_username": {
+          "description": "(oxrtc only) the credential a publisher must give, as Digest or Basic, when it is not the readers'; both or neither",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
         },
         "queue_max_mib": {
           "default": 32,
@@ -2933,6 +3088,49 @@
           "minimum": 1,
           "type": "integer"
         },
+        "pull_interfaces": {
+          "description": "the interfaces a pulled WebRTC session takes its host candidates from (go2rtc's `filters.interfaces`, which in go2rtc applies to the server only); empty is every one",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array"
+        },
+        "pull_ips": {
+          "description": "the local addresses a pulled WebRTC session takes its host candidates from (go2rtc's `filters.ips`); empty is every one",
+          "items": {
+            "anyOf": [
+              {
+                "format": "ipv4",
+                "type": "string"
+              },
+              {
+                "format": "ipv6",
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "pull_loopback": {
+          "description": "whether a pulled session gathers a loopback host candidate: by default only when the signalling host is itself loopback (go2rtc cannot pull over loopback at all, measured 2026-12-01; MediaMTX can); `true` always, `false` never",
+          "type": "boolean"
+        },
+        "pull_networks": {
+          "description": "the transports and families a pulled WebRTC session gathers candidates of (go2rtc's `filters.networks`); `udp6` alone binds the session's socket on IPv6, `udp4` and `udp6` together bind IPv4; the `tcp` ones are ICE over TCP",
+          "items": {
+            "enum": [
+              "udp4",
+              "udp6",
+              "tcp4",
+              "tcp6"
+            ]
+          },
+          "type": "array"
+        },
         "pull_stun_timeout_ms": {
           "default": 5000,
           "description": "how long a pulled WebRTC source waits for a server-reflexive candidate (when `webrtc.ice_servers` names a STUN server) before it sends its offer regardless",
@@ -2946,6 +3144,25 @@
           "maximum": 600000,
           "minimum": 1,
           "type": "integer"
+        },
+        "pull_udp_ports": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 65535,
+                "minimum": 1024,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "pattern": "^[0-9]{4,5}-[0-9]{4,5}$",
+              "type": "string"
+            }
+          ],
+          "description": "the range the UDP port of each pulled WebRTC session is taken from, the first free one from a random start (go2rtc's `filters.udp_ports`, MediaMTX's `LocalRandomUDP` and the range of an interface); a range with no free port is a refusal naming this key"
         },
         "queue_max_mib": {
           "default": 8,

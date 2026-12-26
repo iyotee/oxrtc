@@ -3,6 +3,8 @@
 
 pub mod auto_camera;
 pub mod camera;
+pub mod front;
+pub mod peers;
 pub mod real;
 pub mod tls;
 pub mod udp_camera;

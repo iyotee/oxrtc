@@ -7,19 +7,36 @@
 //! - [`hashing`]: making those lines (`oxrtc auth hash`) and the Digest keys;
 //! - [`verify`]: checking a password against a secret, behind a gate that
 //!   bounds the hashing work;
+//! - [`pattern`], [`permission`], [`user`]: what a user may do, on which streams,
+//!   through which protocols, from which addresses;
+//! - [`config`], [`assemble`]: the `auth:` section read from the file (and
+//!   MediaMTX's spellings of it), the legacy keys, the start-up refusals;
+//! - [`engine`]: the internal method, [`oxrtc_core::auth::Authorizer`] over a
+//!   list of users; [`legacy`]: the old keys as users; [`digest`]: RFC 2617 and
+//!   7616 responses;
 //! - [`jwt`]: JSON Web Token verification (signature, claims, key families).
 //!
 //! Nothing here opens a socket. A secret is never shown: every error names
 //! what is wrong and never quotes the text it read.
 #![forbid(unsafe_code)]
 
+pub mod assemble;
+pub mod config;
 pub mod credential;
+pub mod digest;
+pub mod engine;
 pub mod hashing;
 pub mod jwt;
+pub mod legacy;
+pub mod pattern;
+pub mod permission;
+pub mod user;
 pub mod verify;
 
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+#[cfg(any(test, feature = "fuzzing"))]
+mod fuzzing_names;
 
 pub use credential::{MAX_SECRET_BYTES, Options, Secret, SecretError, SecretKind};
 pub use hashing::{Ha1Algorithm, REALM};
