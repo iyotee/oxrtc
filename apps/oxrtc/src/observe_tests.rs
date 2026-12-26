@@ -42,6 +42,20 @@ fn the_totals_grow_with_the_readers_and_never_fall_when_one_leaves() {
 }
 
 #[test]
+fn the_servers_own_consumers_deliver_to_nobody_and_are_not_counted() {
+    let mut tally = Tally::default();
+    tally.add(&stream(
+        "cam",
+        vec![consumer(1, "preload", 900, 90, 0), consumer(2, "rtsp", 100, 10, 0), consumer(3, "probe", 50, 5, 0)],
+    ));
+    assert_eq!((tally.of("cam").bytes, tally.of("cam").frames), (100, 10), "one viewer, one viewer's bytes");
+    for kind in ["rtsp", "webrtc", "webrtc/whep", "mp4", "mjpeg", "mse", "still", "ts", "hls"] {
+        assert!(!internal(kind), "{kind}");
+    }
+    assert!(internal("preload") && internal("probe") && internal("internal"));
+}
+
+#[test]
 fn only_the_kinds_mediamtx_has_a_reader_type_for_are_listed_as_its_sessions() {
     assert_eq!(reader_of("rtsp"), Some((Section::RtspSession, "rtspSession")));
     assert_eq!(reader_of("webrtc/whep"), Some((Section::WebrtcSession, "webRTCSession")));

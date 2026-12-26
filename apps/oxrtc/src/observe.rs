@@ -40,7 +40,17 @@ struct Totals {
     dropped: u64,
 }
 
-/// The totals by stream, and what each consumer had delivered when it was
+/// Whether a consumer kind is the server's own and not a reader's: the
+/// preload that holds a source, the probe that asks what it carries, and the
+/// internal ones. They read the stream and throw the media away, so the bytes
+/// "delivered" to them are not bytes anyone received: counted, a stream held
+/// by `preload:` would show twice the traffic its one viewer gets (measured
+/// against MediaMTX, whose path counts its readers only).
+fn internal(kind: &str) -> bool {
+    matches!(kind, "preload" | "probe" | "internal")
+}
+
+/// The totals by stream, and what each reader had delivered when it was
 /// last seen.
 #[derive(Default)]
 struct Tally {
@@ -53,7 +63,7 @@ impl Tally {
     fn add(&mut self, snapshot: &StreamSnapshot) {
         let total = self.streams.entry(snapshot.name.clone()).or_default();
         let mut present = Vec::with_capacity(snapshot.consumers.len());
-        for consumer in &snapshot.consumers {
+        for consumer in snapshot.consumers.iter().filter(|c| !internal(&c.kind)) {
             let key = (snapshot.name.clone(), consumer.id);
             let last = self.seen.get(&key).copied().unwrap_or_default();
             total.bytes = total.bytes.saturating_add(consumer.bytes.saturating_sub(last.bytes));
@@ -171,7 +181,7 @@ impl oxrtc_api::MetricsSource for HubSource {
             let labels = [("stream", snapshot.name.as_str())];
             out.counter(
                 "oxrtc_stream_delivered_bytes_total",
-                "Bytes delivered to the stream's consumers.",
+                "Bytes delivered to the stream's readers (not the server's own preload, probe and internal consumers).",
                 &labels,
                 total.bytes,
             );
