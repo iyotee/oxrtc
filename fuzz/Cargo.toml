@@ -17,7 +17,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 oxrtc-api = { path = "../crates/api", features = ["fuzzing"] }
-oxrtc-audio = { path = "../crates/audio", default-features = false, features = ["fuzzing"] }
+oxrtc-audio = { path = "../crates/audio", features = ["fuzzing"] }
 oxrtc-auth = { path = "../crates/auth", features = ["fuzzing"] }
 oxrtc-codec = { path = "../crates/codec", features = ["fuzzing"] }
 oxrtc-core = { path = "../crates/core" }
@@ -45,6 +45,7 @@ oxrtc-rtsp-client = { path = "../crates/rtsp-client", features = ["fuzzing"] }
 oxrtc-rtsp-server = { path = "../crates/rtsp-server", features = ["fuzzing"] }
 oxrtc-rtsp-tunnel = { path = "../crates/rtsp-tunnel", features = ["fuzzing"] }
 oxrtc-slate = { path = "../crates/slate", features = ["fuzzing"] }
+oxrtc-talk = { path = "../crates/talk", features = ["fuzzing"] }
 oxrtc-tplink = { path = "../crates/tplink", features = ["fuzzing"] }
 oxrtc-webrtc = { path = "../crates/webrtc", features = ["fuzzing"] }
 oxrtc-onvif-client = { path = "../crates/onvif-client", features = ["fuzzing"] }
@@ -352,6 +353,13 @@ bench = false
 [[bin]]
 name = "config_print"
 path = "fuzz_targets/config_print.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_env"
+path = "fuzz_targets/config_env.rs"
 test = false
 doc = false
 bench = false
@@ -884,6 +892,27 @@ bench = false
 [[bin]]
 name = "rtsp_target"
 path = "fuzz_targets/rtsp_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opus_decode"
+path = "fuzz_targets/opus_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "talk_feed"
+path = "fuzz_targets/talk_feed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtsp_talk"
+path = "fuzz_targets/rtsp_talk.rs"
 test = false
 doc = false
 bench = false

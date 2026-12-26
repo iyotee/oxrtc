@@ -1,0 +1,27 @@
+[package]
+name = "oxrtc-talk"
+description = "Two-way audio's sound side for oxrtc: a microphone's or a file's sound (Opus, G.711, L16, G.722, G.726) turned into what a camera's speaker takes, with loss concealment, pacing and levels (F12A2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# The harness of the fuzz target (`fuzz/`). Never enabled by a build of the server.
+fuzzing = []
+
+[dependencies]
+oxrtc-core.workspace = true
+oxrtc-audio.workspace = true
+bytes.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+fastrand.workspace = true
+oxrtc-core = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
+
+[lints]
+workspace = true

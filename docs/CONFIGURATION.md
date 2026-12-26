@@ -193,6 +193,74 @@ expression in its second line whose value needs quoting makes a file that does
 not parse (an error, never another structure). Put such a value on one line or
 in quotes.
 
+## Environment variables: `OXRTC_<SECTION>_<KEY>`
+
+Every key can be set from the environment, the way MediaMTX's `MTX_*` variables
+do (a Docker `-e` or a Compose `environment:` list). The name is `OXRTC_`, then
+the key's path in capitals with `.` turned into `_`: `OXRTC_API_LISTEN` is
+`api.listen`, `OXRTC_WEBRTC_MAX_SESSIONS` is `webrtc.max_sessions`. A key's own
+underscores are not ambiguous: the name is matched against the key registry,
+which knows every key (`OXRTC_API_MAX_CONNECTIONS_PER_IP` is
+`api.max_connections_per_ip`). The case of the name does not matter.
+
+**The environment is read last and beats every other source:** the files, an
+inline `-c '{...}'`, a `-c key=value` and `--strict` (go2rtc has no such
+override; MediaMTX's order is the same, a Docker `-e` beats the file in the
+image). A configuration made only of `OXRTC_*` variables is enough for a start
+that has a configuration to read at all (`OXRTC_API_USERNAME`,
+`OXRTC_API_PASSWORD`, `OXRTC_STREAMS_CAM`). `oxrtc --print-config` shows each
+value set this way as `# source N: env OXRTC_API_LISTEN`.
+
+| Key's kind | Written as | Example |
+| --- | --- | --- |
+| a boolean | `yes`, `no`, `true`, `false`, `on`, `off`, `1`, `0`, in any case | `OXRTC_APP_STRICT=yes` |
+| a count, milliseconds, seconds, MiB or KiB | a whole number in the key's range | `OXRTC_WEBRTC_MAX_SESSIONS=64` |
+| a name from a fixed set | the name, in any case | `OXRTC_LOG_LEVEL=debug` |
+| text, an address, a URL, a path | as it is | `OXRTC_API_LISTEN=127.0.0.1:1984` |
+| a list of text | separated by commas; an empty value is an empty list | `OXRTC_WEBRTC_CANDIDATES=192.168.1.20,203.0.113.5:8555` |
+| `api.origin`, `api.frame_ancestors` | `*`, an origin, or origins separated by commas | `OXRTC_API_ORIGIN=https://a.example,https://b.example` |
+| a list of maps (`webrtc.ice_servers`) | by index, one variable per field | `OXRTC_WEBRTC_ICE_SERVERS_0_URLS=turn:t.example.net:3478`, `OXRTC_WEBRTC_ICE_SERVERS_0_USERNAME`, `OXRTC_WEBRTC_ICE_SERVERS_0_CREDENTIAL` |
+| a value of several shapes (`always_available.streams`, `.text`) | the text, or a list or a map written between brackets | `OXRTC_ALWAYS_AVAILABLE_STREAMS=[garden, porch]` |
+
+An empty value of any other kind leaves the key at its default.
+
+**Maps by name.** `streams`, `publish`, `preload`, `ffmpeg` (the templates), `log`
+(the modules), `hass.entities`, `vendors` and `env` take the name after the
+section: `OXRTC_STREAMS_GARDEN=rtsp://...` is the stream `garden`,
+`OXRTC_LOG_RTSP=debug` the module `rtsp`, `OXRTC_FFMPEG_MJPEG=...` the template
+`mjpeg`, `OXRTC_VENDORS_ACME_BASE_URL=...` the vendor `acme`. **The name is
+lower case** (MediaMTX's rule; the exception is `env:`, whose names keep their
+capitals): a name that holds a capital letter, a `-` or a `.` is given with `-c`
+or a file. A key with a second name inside it (the headers of a hook endpoint,
+`hooks.endpoints.<name>.headers.<header>`: a header's name holds a `-`) has no
+variable either. A fixed key beats a name (`OXRTC_LOG_LEVEL` is `log.level`, never a
+module `level`). A stream's several sources are `OXRTC_STREAMS_GARDEN_0`,
+`OXRTC_STREAMS_GARDEN_1`, up to `_7`; a comma never splits a source (an FFmpeg
+source holds commas). A digit pair or a digit of 8 or more ends a name instead
+(`OXRTC_STREAMS_CAM_12` is the stream `cam_12`).
+
+**Paths.** The keys of a path are `OXRTC_PATHS_<NAME>_<KEY>` and the defaults
+`OXRTC_PATHDEFAULTS_<KEY>`, with MediaMTX's key in capitals (`SOURCEONDEMAND`)
+or in snake case (`SOURCE_ON_DEMAND`): `OXRTC_PATHS_CAM2_SOURCE=rtsp://...`. A
+list of numbers or networks is comma separated; the lists of maps
+(`forward`, `alwaysAvailableTracks`) and a path named by a regular expression
+(`~^cam`) cannot be written in a name and are given in a file.
+
+**What is not a key.** `OXRTC_CONFIG` (where the files are), `OXRTC_CONFKEY`,
+`OXRTC_FFMPEG`, `OXRTC_FFPROBE`, `OXRTC_GO2RTC`, `OXRTC_MEDIAMTX`, the
+`OXRTC_BENCH_*` and `OXRTC_REAL_*` variables of the benchmark and the proofs, and
+the daemon's own marker are left alone.
+
+**Errors name the variable and never its value**
+(`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least 1`) and stop
+the start with exit code 1. Two variables that set one key (`OXRTC_API_LISTEN`
+and `oxrtc_api_listen`, or a stream given both plainly and by index) are an
+error that names both. A variable that matches no key is a warning that names
+it (MediaMTX ignores it silently), so a typo is found at once, and an error
+under `app.strict`. A value of a credential key is hidden from every log like a
+password read from a file. A variable holds at most 64 KiB, and at most 4096
+`OXRTC_*` variables are read.
+
 ## Checking, printing and strict
 
     oxrtc --validate-conf [SOURCE...]    # MediaMTX's flag; --check is the same
@@ -460,6 +528,7 @@ api:
 | `rtsp.username` | string | none | with `rtsp.password`; no `:`; at most 256 bytes | the credential every RTSP reader must give, as Digest or Basic; both or neither (one alone refuses the file) |
 | `rtsp.password` | string | none | with `rtsp.username`; at most 256 bytes | its password |
 | `rtsp.local_auth` | true/false | `true` | | whether a reader on loopback must give the credential too; `false` lets loopback in unchecked, which is what go2rtc 1.9.15 always does |
+| `rtsp.allow_talk` | true/false | `true` | | (oxrtc only, F12D2) whether a client that asks for ONVIF's back channel (`Require: www.onvif.org/ver20/backchannel`, or go2rtc's `?backchannel=1`) is offered the stream's speakers and may talk to them; `false` makes the tag one this server does not know (`551`). The `551` carries an `Unsupported:` header naming the tag; go2rtc 1.9.15 and MediaMTX 1.21.3 ignore every `Require`, oxrtc answers a tag it does not know with `551` whatever this says (RFC 2326 section 11.1). The talk limits (`talk:`) apply either way, and `talk.max_lines: 0` is the same as `false` |
 | `rtsp.publish` | `off`, `streams` or `any` | `off` | those three | (**oxrtc only**, D182) who may publish into a stream over RTSP, `ANNOUNCE rtsp://host/<stream>`: `off`, nobody (a closed server answers `403` and challenges nothing); `streams`, into a stream the file or the API made; `any`, into any name that passes the rules, the stream being made for it and removed with it. `any` takes a name of 1 to 128 of `A-Z a-z 0-9 _ . -` (within `api.max_streams`), and a stream the file made meanwhile stays when its publisher leaves. MediaMTX publishes under any path its `paths:` allow, go2rtc into a declared stream and with no credential asked of loopback; the transcoders' own `_publish/<token>` paths are not this key's |
 | `rtsp.publish_username` | string | none | with `rtsp.publish_password`; no `:`; at most 256 bytes | (**oxrtc only**) the credential a publisher must give, as Digest or Basic, when it is not the readers'; both or neither. With neither key set a publisher gives `rtsp.username` and `rtsp.password`. A publisher is never asked for a reader's credential, and a reader's credential publishes nothing once this names another. With no credential at all, only a peer on loopback may publish (`403` for the others) |
 | `rtsp.publish_password` | string | none | with `rtsp.publish_username`; at most 256 bytes | its password |
@@ -824,6 +893,9 @@ MediaMTX has no two-way audio.
 | `talk.probe_cache_seconds` | seconds | `60` | 1 to 86400 | how long what a speaker takes is remembered |
 | `talk.negative_cache_seconds` | seconds | `600` | 1 to 86400 | how long "this camera has no speaker" is remembered, so that it is not asked again at every request (go2rtc asks every time) |
 | `talk.takeover` | string | `replace` | `replace`, `refuse` | what a newer line does to an older one on the same speaker: `replace` ends the older (go2rtc's play stops the previous playback), `refuse` answers the newer `busy` |
+| `talk.enabled` | true/false | `true` | | installs the sound adapter (F12A2, D207): any sound a microphone, a file or a voice sends is turned into what the speaker takes, in process (Opus, G.711, L16, G.722, G.726). `false` leaves only the inputs already in the speaker's own format, which is all go2rtc does (it converts nothing) |
+| `talk.max_lead_ms` | milliseconds | `200` | 0 to 2000 | how far ahead of real time a packet may be sent to a speaker: a file decoded faster than real time is held to the speaker's pace with this much in hand against the network's jitter; a live microphone is never delayed by it |
+| `talk.volume_percent` | percent | `100` | 0 to 400 | the gain applied to the sound sent to a speaker (saturating, never wrapping); `0` is mute; `100` leaves the sound bit for bit as it was |
 | `talk.max_per_ip` | count | `2` | 1 to 16 | lines one address's pages may hold open at once with their microphones (an IPv6 address counts for its `/64`); a page past it is told `unavailable` and its sound is dropped. A line counts from its first packet to its end, so a page that never speaks counts nothing; the page reads `unavailable: too many microphones from your address (talk.max_per_ip 2)` in a `talk` message of `/api/ws`. go2rtc has no such bound (F12B2) |
 
 ```yaml

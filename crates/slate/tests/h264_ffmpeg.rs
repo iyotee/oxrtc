@@ -277,6 +277,8 @@ async fn verify(dir: &Path, params: &Params, variant: usize, camera: Option<&Pat
 fn request(sps: Option<&[u8]>, width: u32, height: u32) -> GapRequest {
     let mut config = GapConfig::default();
     (config.width, config.height) = (width, height);
+    // These pictures are the same all through: no clock (the next test makes it tick).
+    config.clock = false;
     let mut track = TrackInfo::video(Codec::H264);
     if let Some(sps) = sps {
         track = track.with_params(CodecParams::H264 { sps: sps.to_vec().into(), pps: bytes::Bytes::new() });
@@ -329,5 +331,63 @@ async fn the_generator_makes_a_decodable_stream_with_a_keyframe_every_two_second
         assert_eq!(decoded.len(), size * 51);
         let first = &decoded[..size];
         assert!(decoded.chunks(size).all(|picture| picture == first), "every picture is the first");
+    }
+}
+
+/// The annex B stream of `frames`.
+fn stream_of(frames: &[oxrtc_core::GapFrame]) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for frame in frames {
+        let nals = avcc_nals(&frame.data);
+        let refs: Vec<&[u8]> = nals.iter().map(Vec::as_slice).collect();
+        stream.extend(annexb(&refs));
+    }
+    stream
+}
+
+#[tokio::test]
+async fn every_decoded_picture_is_the_canvas_drawn_for_it_across_clock_ticks_and_causes() {
+    if tools::ffmpeg().is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (sps, _) = camera(dir.path(), 1920, 1080, "high", "").await;
+    // Away since 59 min 55 s: the clock rolls to the hour (a longer line, a different shape) at 5 s.
+    for (sps, width, height, seconds) in [(None, 640, 360, 14u64), (Some(sps.as_slice()), 1280, 720, 14)] {
+        let mut req = request(sps, width, height);
+        req.config = Arc::new({
+            let mut config = (*req.config).clone();
+            config.clock = true;
+            config.text.failed = Some("%name\nFAILED".to_owned());
+            config
+        });
+        req.since = SystemTime::now() - Duration::from_secs(3595);
+        let mut slate = H264Slate::open(&req).unwrap();
+        let (mut frames, mut expected) = (Vec::new(), Vec::new());
+        for n in 0..seconds * 10 {
+            if n == 30 {
+                slate.update(GapCause::Failed, SystemTime::now());
+            }
+            if n == 90 {
+                slate.update(GapCause::Away, SystemTime::now());
+            }
+            let before = frames.len();
+            slate.poll(Duration::from_millis(n * 100), &mut frames);
+            assert_eq!(frames.len(), before + 1);
+            expected.push(visible(slate.canvas()));
+        }
+        let small = frames.iter().filter(|f| !f.keyframe && f.data.len() > 24).count();
+        assert!(small >= 6, "the clock and the causes made {small} P pictures with text");
+        let file = dir.path().join("ticks.h264");
+        std::fs::write(&file, stream_of(&frames)).unwrap();
+        let decoded = decode(dir.path(), &file).await;
+        let (w, h) = slate.size();
+        let size = (w * h * 3 / 2) as usize;
+        assert_eq!(decoded.len(), size * frames.len());
+        for (n, (got, want)) in decoded.chunks(size).zip(&expected).enumerate() {
+            assert!(got == want.as_slice(), "picture {n} of {width}x{height} is not the canvas drawn for its text");
+        }
+        let texts: std::collections::BTreeSet<Vec<u8>> = expected.iter().cloned().collect();
+        assert!(texts.len() >= 7, "{} distinct pictures", texts.len());
     }
 }

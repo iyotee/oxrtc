@@ -109,7 +109,20 @@ fn with_default(layers: Vec<Layer>) -> Result<Vec<Layer>, CliError> {
     let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
     let system: Vec<PathBuf> =
         if cfg!(unix) { cli::SYSTEM_FILES.iter().map(PathBuf::from).collect() } else { Vec::new() };
-    cli::default_layers(std::env::var_os(cli::CONFIG_ENV).as_deref(), Path::new("."), exe_dir.as_deref(), &system)
+    match cli::default_layers(std::env::var_os(cli::CONFIG_ENV).as_deref(), Path::new("."), exe_dir.as_deref(), &system)
+    {
+        // No file anywhere, but `OXRTC_*` variables: they are the configuration
+        // (the Docker case). A variable that cannot be read is reported by the
+        // load, which names it.
+        Err(CliError::NothingFound(_)) if environment_configures() => Ok(Vec::new()),
+        found => found,
+    }
+}
+
+/// Whether the environment sets, or tries to set, a key.
+fn environment_configures() -> bool {
+    use oxrtc_api::config::overrides;
+    !matches!(overrides::from_process().and_then(|vars| overrides::apply(&vars)), Ok(applied) if applied.pieces.is_empty())
 }
 
 /// `--strict` is `app.strict=true`, the last source: it beats a file that

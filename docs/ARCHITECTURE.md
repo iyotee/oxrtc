@@ -308,8 +308,8 @@ core, `oxrtc-audio` and `oxrtc-mp4` only (no network, no FFmpeg): `template.rs` 
 carries: G.711, L8, L16, L24, G.722, Opus, AAC-LC, MPEG audio layers II and III, one shared frame per track at the codec's natural cadence). The
 `h264/` (F24 G2, D171) is the H.264 slate: `sps.rs` reads the camera's SPS, `params.rs` writes the slate's own SPS and PPS at
 its profile, level and size, `picture.rs` writes the IDR picture (Intra16x16 background, `I_PCM` text) and the skipped P picture with `cavlc.rs`'s few codes,
-and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group, pts from the picture count); `text.rs` is what a slate says
-for each cause. The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
+`update.rs` writes the P picture that changes the text (the macroblocks that differ as `I_PCM`, the rest skipped), and `run.rs` is the `GapRun` (`H264Slate`: pictures at the stream's rate, a keyframe each group carrying the text of its moment, the `%elapsed` line and a new cause as small P pictures, pts from the picture count; D212); `text.rs` is what a slate says
+for each cause (and the clock line). The JPEG and file generators and the maker follow in the same crate (F24 G4 onward).
 
 `crates/hooks` (`oxrtc-hooks`, F23 HKA1) is a helper crate, beside `crates/net`: the
 web hooks (`docs/HOOKS.md`). The binary and the API depend on it, no protocol crate does.
@@ -1473,6 +1473,13 @@ reload engine refreshes at each accepted reload, which `GET /api/config?effectiv
 is `--validate-conf` (the load, then what a start checks before it binds, then every stream's specs) and `main.rs` prints with
 `--print-config`. The fuzz target `config_print` is `fuzzing_print.rs`.
 
+The environment is the last piece of every load (F22KY3, D186). `config/overrides.rs` matches each `OXRTC_*` variable
+against the rows of the key registry (a pattern per row: its literal head and tail, one wildcard for a name or an index),
+`overrides_value.rs` reads the text by the row's `Kind`, `overrides_paths.rs` reads `OXRTC_PATHS_<NAME>_<KEY>` against the table
+of `paths_keys.rs`, and `layers::load_layers_tree_with` merges one piece per key over the files, with the variable's name as the
+source of its leaves. `apps/oxrtc/src/main.rs` lets a start with no file run on the environment alone. The fuzz target
+`config_env` is `fuzzing_env.rs`.
+
 ### The configuration and the media routes of P7 (D69)
 
 | File | What it does |
@@ -2115,6 +2122,26 @@ behaviour); `crates/talk` (F12A2) is the adapter the binary installs. It is a
 third helper crate with the exception CLAUDE.md allows for `crates/net` and
 `crates/depacketize`: protocol crates depend on the core only and receive the
 adapter through the hub.
+
+### The sound side: `crates/talk` (`oxrtc-talk`, F12A2, D207)
+
+The adapter the binary installs in the hub (`talk.enabled`, default true): `AudioAdapter` implements the core's
+`TalkAdapter` and builds one `Feeder` per line, wrapped as a `TalkConverter`. It depends on the core and on
+`oxrtc-audio`, does no network I/O, and runs no FFmpeg for any format the audio crate has.
+
+| File | What it holds |
+|---|---|
+| `codec.rs` | the formats a line reads (A-law, mu-law, L16 mono or stereo, Opus 48000 with one or two channels, G.722, G.726) and writes (the same, one channel), `input_spec` / `output_spec`, the decoder and encoder of each |
+| `jitter.rs` | the reorder buffer: 5 frames or 100 ms behind a gap, 128 KiB, a duplicate dropped; adds nothing to sound that arrives in order |
+| `feeder.rs` | the chain of one line, a synchronous state machine with the clock passed in: reorder, gap (concealed up to 2 s, a pause past it), decode, gain, level meter, resample, cut to the speaker's `ptime`, encode, queue (4 s, oldest dropped and counted), `FeederStats` |
+| `pace.rs` | the pacer: a packet leaves no earlier than `talk.max_lead_ms` before its time; a stall re-sets the clock instead of releasing a burst |
+| `levels.rs` | peak and RMS per 100 ms of what the speaker is given |
+| `converter.rs` | `AudioAdapter` and `LineConverter`: the async `next()`, cancel-safe because every state change is in the synchronous calls |
+| `fuzzing.rs` | the harness of the fuzz target `talk_feed` and its proptest twins |
+
+The Opus decoder is in `crates/audio/src/opus_decode.rs` (`oxrtc_audio::opus::Decoder`): decode at any of libopus' rates,
+a packet's duration read from its TOC and held to 120 ms before any sample is asked for, packet-loss concealment in spans
+of at most 120 ms rounded to 2.5 ms, DTX packets counted; its fuzz target is `opus_decode`.
 
 ## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
 
@@ -2836,7 +2863,12 @@ Where the servers listen beyond a plain port, and who a peer really is.
   `PeerInfo` of `peer.rs` - the client's address, the address it reached,
   what carried it (TCP, TLS, later a WebSocket or an HTTP tunnel) and whether
   that is encrypted - so a wrapper of the socket touches no session) is the
-  same for both. `transport.rs` reads a `SETUP`'s `Transport` header whole into
+  same for both. `talk.rs`, `talk_sdp.rs` and `talk_rtp.rs` are the back channel of a
+  reading session (F12D2, D211): `talk_sdp.rs` reads `Require` (bounded, case-folded) and writes the
+  `a=sendonly` audio lines of the speaker formats `Stream::talk_formats` found, `talk.rs` is the session's
+  talk half (it sets one line up over TCP interleaved, opens `Stream::open_talk` at the first packet in a task
+  of its own, keeps what arrives meanwhile, and ends the connection when the line ends), `talk_rtp.rs` reads
+  the client's RTP, lengthens its clock and caps what is sent ahead of real time. `transport.rs` reads a `SETUP`'s `Transport` header whole into
   typed offers (its own parser, D78), takes the first offer in the client's
   order that `rtsp.transports` lists and the server runs, and writes the
   answer from numbers it chose; `reader.rs` and `recorder.rs` ask it, and

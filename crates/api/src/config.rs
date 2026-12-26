@@ -29,6 +29,9 @@ mod metrics;
 mod onvif;
 mod origins;
 mod output_memory;
+pub mod overrides;
+mod overrides_paths;
+mod overrides_value;
 mod own_auth;
 mod paths;
 mod paths_keys;
@@ -77,7 +80,10 @@ pub use hls::{
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
 pub use hooks::HOOKS_KEYS;
-pub use layers::{Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree};
+pub use layers::{
+    Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree,
+    load_layers_tree_with,
+};
 pub use log_section::{
     DEFAULT_LOG_FILE_KEEP, LOG_RESERVED_KEYS, LogSection, MAX_LOG_DESTINATIONS, MAX_LOG_FILE_KEEP, MAX_LOG_FILE_MIB,
     MAX_LOG_MODULE_BYTES, MAX_LOG_MODULES,
@@ -112,8 +118,8 @@ pub use rtsp_publish::{MAX_PUBLISHERS, RtspPublish};
 pub use serde_norway::Value as Tree;
 pub use sources::{SOURCES_KEYS, SourcesSection};
 pub use talk::{
-    DEFAULT_TALK_PER_IP, MAX_TALK_LINES, MAX_TALK_PER_IP, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS, MAX_TALK_SECONDS,
-    TALK_KEYS, TalkSection,
+    DEFAULT_TALK_PER_IP, MAX_TALK_LEAD_MS, MAX_TALK_LINES, MAX_TALK_PER_IP, MAX_TALK_QUEUE_KIB, MAX_TALK_QUEUE_MS,
+    MAX_TALK_SECONDS, MAX_TALK_VOLUME_PERCENT, TALK_KEYS, TalkSection,
 };
 pub use timeouts::{
     ApiTimeouts, MAX_HEAD_TIMEOUT_SECONDS, MAX_IDLE_TIMEOUT_SECONDS, MAX_PKT_SIZE, MAX_REQUEST_TIMEOUT_SECONDS,
@@ -390,6 +396,11 @@ pub struct RtspSection {
     /// loopback must give it too. `false` lets loopback in unchecked, which is
     /// what go2rtc 1.9.15 does (D24).
     pub local_auth: bool,
+    /// `rtsp.allow_talk` (oxrtc only, default `true`, F12D2): whether a client
+    /// that asks for ONVIF's back channel (`Require:
+    /// www.onvif.org/ver20/backchannel`, or go2rtc's `?backchannel=1`) is
+    /// offered the stream's speakers and may talk to them.
+    pub allow_talk: bool,
     /// `rtsp.max_connections` (oxrtc only, D83): connections held at once,
     /// every address together; `None` is the server's default.
     pub max_connections: Option<usize>,
@@ -445,6 +456,7 @@ impl Default for RtspSection {
             username: None,
             password: None,
             local_auth: true,
+            allow_talk: true,
             max_connections: None,
             max_connections_per_ip: None,
             queue: QueueLimits::default(),
@@ -471,6 +483,7 @@ impl fmt::Debug for RtspSection {
             .field("username", &self.username)
             .field("password", &secret(&self.password))
             .field("local_auth", &self.local_auth)
+            .field("allow_talk", &self.allow_talk)
             .field("max_connections", &self.max_connections)
             .field("max_connections_per_ip", &self.max_connections_per_ip)
             .field("queue", &self.queue)

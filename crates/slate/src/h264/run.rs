@@ -6,6 +6,18 @@
 //! [`Params::after_camera`]). Timestamps are on the 90 kHz clock, computed from
 //! the picture count (never accumulated), so a slate that runs for days does
 //! not drift. The first poll returns the IDR at once.
+//!
+//! # Text that changes
+//!
+//! Each picture's text is expanded for the time the picture stands for (the
+//! `%elapsed` line, the `%time` placeholder, a new cause). When it differs
+//! from the picture the decoder holds, the canvas is drawn again and the
+//! picture sent is a P picture carrying only the macroblocks that changed, as
+//! `I_PCM` ([`super::update`]): a ticking clock costs a few hundred bytes a
+//! second, not a new IDR. The next IDR, at the group boundary, carries the text
+//! of that moment, so a consumer that joins late is given an IDR and a few small
+//! pictures. A change that would cost more than an IDR picture, or that
+//! would take the group over [`GROUP_BUDGET`], is an IDR picture at once.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -17,7 +29,8 @@ use oxrtc_core::{
 
 use super::params::Params;
 use super::picture::{encode_idr, encode_skip};
-use crate::canvas::{Canvas, Rgb, layout};
+use super::update::encode_update;
+use crate::canvas::{Canvas, Layout, Rgb, layout};
 use crate::text::slate_text;
 
 /// Pictures a second when the configuration does not say.
@@ -31,6 +44,11 @@ pub const MAX_IDR_BYTES: usize = 1024 * 1024;
 /// the picture now due instead of sending a burst.
 pub const MAX_CATCH_UP: u64 = 3;
 
+/// What a group of pictures (an IDR and the pictures after it) may come to
+/// before the next change is an IDR picture that starts a new one; a group
+/// whose IDR alone is larger may hold two of them.
+pub const GROUP_BUDGET: usize = 256 * 1024;
+
 /// One H.264 slate.
 pub struct H264Slate {
     params: Params,
@@ -39,21 +57,32 @@ pub struct H264Slate {
     config: Arc<GapConfig>,
     cause: GapCause,
     since: SystemTime,
-    /// The wall time at `last_elapsed`, to give the text its clock.
+    /// The wall time at the open: picture `n` stands for `base_now + n / fps`.
     base_now: SystemTime,
     last_elapsed: Duration,
     foreground: Rgb,
     background: Rgb,
+    /// The text the decoder's picture shows.
     text: String,
+    /// The decoder's picture: what every picture sent so far adds up to.
+    canvas: Canvas,
+    /// A canvas to draw the next text in: the one before last, its buffers kept so that a clock's
+    /// tick does not allocate and page in three megabytes at 1080p.
+    spare: Option<Canvas>,
+    /// The IDR picture of `canvas`, valid unless `idr_stale`.
     idr: Bytes,
+    idr_stale: bool,
     idr_pic_id: u32,
+    /// The largest font scale the last IDR picture fitted in its size bound.
+    scale_cap: usize,
     fps: u32,
     gop: u32,
     /// The index of the next picture, from the open.
     next: u64,
     /// Pictures coded since the last IDR (0 right after it); `None` before the first.
     since_idr: Option<u32>,
-    refresh: bool,
+    /// Bytes of the group's pictures so far.
+    group_bytes: usize,
 }
 
 /// The `avcC`-style framing of the core: a four-byte length before each NAL unit.
@@ -82,6 +111,9 @@ impl H264Slate {
         let track =
             TrackInfo::video(Codec::H264).with_params(CodecParams::H264 { sps: sps_nal.clone(), pps: pps_nal.clone() });
         let now = SystemTime::now();
+        let background = colour(request.config.background);
+        let canvas = Canvas::new(params.width as usize, params.height as usize, background)
+            .map_err(|_| GapError::Invalid("slate size"))?;
         let mut slate = Self {
             params,
             track,
@@ -92,18 +124,22 @@ impl H264Slate {
             base_now: now,
             last_elapsed: Duration::ZERO,
             foreground: colour(request.config.foreground),
-            background: colour(request.config.background),
+            background,
             text: String::new(),
+            canvas,
+            spare: None,
             idr: Bytes::new(),
+            idr_stale: true,
             idr_pic_id: 0,
+            scale_cap: usize::MAX,
             fps,
             gop: 2 * fps,
             next: 0,
             since_idr: None,
-            refresh: false,
+            group_bytes: 0,
         };
-        slate.text = slate.expand(request.cause, now);
-        slate.idr = slate.make_idr(&slate.text.clone(), &sps_nal, &pps_nal)?;
+        let text = slate.expand(request.cause, now);
+        slate.make_idr(&text)?;
         Ok(slate)
     }
 
@@ -111,25 +147,61 @@ impl H264Slate {
         slate_text(&self.config, &self.name, cause, self.since, now, 0)
     }
 
-    /// The access unit of an IDR picture drawing `text`: the parameter sets,
-    /// then the slice. The text is drawn smaller until the picture is under
-    /// [`MAX_IDR_BYTES`].
-    fn make_idr(&mut self, text: &str, sps: &[u8], pps: &[u8]) -> Result<Bytes, GapError> {
-        let (width, height) = (self.params.width as usize, self.params.height as usize);
-        let mut laid = layout(text, width, height);
+    /// The text laid out for the picture, no larger than the last IDR picture could hold.
+    fn laid(&self, text: &str) -> Layout {
+        let mut laid = layout(text, self.params.width as usize, self.params.height as usize);
+        laid.scale = laid.scale.min(self.scale_cap);
+        laid
+    }
+
+    /// A canvas with the laid-out text drawn, in the spare one when there is one.
+    fn draw(&mut self, laid: &Layout) -> Result<Canvas, GapError> {
+        let mut canvas = match self.spare.take() {
+            Some(mut spare) => {
+                spare.clear();
+                spare
+            }
+            None => {
+                let (width, height) = (self.params.width as usize, self.params.height as usize);
+                Canvas::new(width, height, self.background).map_err(|_| GapError::Invalid("slate size"))?
+            }
+        };
+        canvas.draw_layout(laid, self.foreground);
+        Ok(canvas)
+    }
+
+    /// `canvas` becomes the decoder's picture; the one it replaces is kept as the spare.
+    fn adopt(&mut self, canvas: Canvas) {
+        self.spare = Some(std::mem::replace(&mut self.canvas, canvas));
+    }
+
+    /// Draws `text` and makes its IDR picture, which becomes the decoder's
+    /// picture and the cached one. The text is drawn smaller until the picture
+    /// is under [`MAX_IDR_BYTES`]. On an error nothing changes.
+    fn make_idr(&mut self, text: &str) -> Result<(), GapError> {
+        let mut laid = self.laid(text);
+        let mut shrunk = false;
         loop {
-            let mut canvas =
-                Canvas::new(width, height, self.background).map_err(|_| GapError::Invalid("slate size"))?;
-            canvas.draw_layout(&laid, self.foreground);
+            let canvas = self.draw(&laid)?;
             let id = self.idr_pic_id;
             if let Some(slice) = encode_idr(&self.params, &canvas, id, MAX_IDR_BYTES) {
+                let (sps, pps) = self.sets();
                 self.idr_pic_id = (id + 1) % 65_536;
-                return Ok(access_unit(&[sps, pps, &slice]));
+                self.idr = access_unit(&[&sps, &pps, &slice]);
+                self.adopt(canvas);
+                self.text = text.to_owned();
+                self.idr_stale = false;
+                if shrunk {
+                    self.scale_cap = laid.scale;
+                }
+                return Ok(());
             }
+            self.spare = Some(canvas);
             if laid.scale <= 1 {
                 return Err(GapError::Failed("a slate picture over 1 MiB at the smallest text".to_owned()));
             }
             laid.scale -= 1;
+            shrunk = true;
         }
     }
 
@@ -156,9 +228,74 @@ impl H264Slate {
         self.fps
     }
 
+    /// The text the picture the decoder holds shows.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The decoder's picture: the canvas every picture sent so far adds up to.
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
     fn due(&self, index: u64) -> Duration {
         let nanos = u128::from(index) * 1_000_000_000 / u128::from(self.fps);
         Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+    }
+
+    /// What a group may come to.
+    fn budget(&self) -> usize {
+        GROUP_BUDGET.max(self.idr.len().saturating_mul(2))
+    }
+
+    /// The IDR picture that opens a group, drawing `fresh` when the text moved on.
+    fn keyframe(&mut self, fresh: Option<&str>) -> Bytes {
+        let text = fresh.map_or_else(|| self.text.clone(), str::to_owned);
+        if (fresh.is_some() || self.idr_stale) && self.make_idr(&text).is_err() {
+            // The old picture is still the decoder's: send it again.
+            self.idr_stale = false;
+        }
+        self.since_idr = Some(0);
+        self.group_bytes = self.idr.len();
+        self.idr.clone()
+    }
+
+    /// The P picture that changes the text to `text`, or `None` when an IDR
+    /// picture is the better one (smaller, or the group is full).
+    fn change(&mut self, text: &str, coded: u32) -> Option<Bytes> {
+        let limit = self.budget().saturating_sub(self.group_bytes).min(self.idr.len());
+        let laid = self.laid(text);
+        let canvas = self.draw(&laid).ok()?;
+        let Some(nal) = encode_update(&self.params, &self.canvas, &canvas, coded % 256, limit) else {
+            self.spare = Some(canvas);
+            return None;
+        };
+        self.adopt(canvas);
+        self.text = text.to_owned();
+        self.idr_stale = true;
+        self.since_idr = Some(coded);
+        self.group_bytes += nal.len();
+        Some(access_unit(&[&nal]))
+    }
+
+    /// One picture: the data and whether it is a keyframe.
+    fn picture(&mut self, at: SystemTime) -> (Bytes, bool) {
+        let text = self.expand(self.cause, at);
+        let moved = (text != self.text).then_some(text);
+        let coded = self.since_idr.map_or(1, |n| n + 1);
+        if self.since_idr.is_none() || coded >= self.gop {
+            return (self.keyframe(moved.as_deref()), true);
+        }
+        if let Some(text) = &moved {
+            return match self.change(text, coded) {
+                Some(data) => (data, false),
+                None => (self.keyframe(Some(text)), true),
+            };
+        }
+        self.since_idr = Some(coded);
+        let skip = access_unit(&[&encode_skip(&self.params, coded % 256)]);
+        self.group_bytes += skip.len();
+        (skip, false)
     }
 }
 
@@ -178,24 +315,9 @@ impl GapRun for H264Slate {
         while self.next < due {
             let pts = u128::from(self.next) * 90_000 / u128::from(self.fps);
             let pts = i64::try_from(pts).unwrap_or(i64::MAX);
-            let key = self.refresh || self.since_idr.is_none_or(|n| n + 1 >= self.gop);
-            let data = if key {
-                if self.refresh {
-                    let (sps, pps) = self.sets();
-                    let text = self.text.clone();
-                    if let Ok(idr) = self.make_idr(&text, &sps, &pps) {
-                        self.idr = idr;
-                    }
-                    self.refresh = false;
-                }
-                self.since_idr = Some(0);
-                self.idr.clone()
-            } else {
-                let coded = self.since_idr.map_or(1, |n| n + 1);
-                self.since_idr = Some(coded);
-                access_unit(&[&encode_skip(&self.params, coded % 256)])
-            };
-            out.push(GapFrame { track: 0, pts, keyframe: key, data });
+            let at = self.base_now.checked_add(self.due(self.next)).unwrap_or(self.base_now);
+            let (data, keyframe) = self.picture(at);
+            out.push(GapFrame { track: 0, pts, keyframe, data });
             self.next += 1;
         }
     }
@@ -207,143 +329,9 @@ impl GapRun for H264Slate {
     fn update(&mut self, cause: GapCause, now: SystemTime) {
         self.base_now = now.checked_sub(self.last_elapsed).unwrap_or(now);
         self.cause = cause;
-        let text = self.expand(cause, now);
-        if text != self.text {
-            self.text = text;
-            self.refresh = true;
-        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-
-    fn request(width: u32, height: u32, config: impl FnOnce(&mut GapConfig)) -> GapRequest {
-        let mut cfg = GapConfig::default();
-        (cfg.width, cfg.height) = (width, height);
-        config(&mut cfg);
-        GapRequest {
-            stream: "porch".to_owned(),
-            cause: GapCause::Away,
-            shape: vec![TrackInfo::video(Codec::H264)],
-            since: SystemTime::UNIX_EPOCH,
-            config: Arc::new(cfg),
-        }
-    }
-
-    fn poll(slate: &mut H264Slate, at: Duration) -> Vec<GapFrame> {
-        let mut out = Vec::new();
-        slate.poll(at, &mut out);
-        out
-    }
-
-    #[test]
-    fn the_first_poll_is_the_idr_with_the_parameter_sets_in_band() {
-        let mut slate = H264Slate::open(&request(640, 360, |_| {})).unwrap();
-        let frames = poll(&mut slate, Duration::ZERO);
-        assert_eq!(frames.len(), 1);
-        let first = frames.first().unwrap();
-        assert!(first.keyframe && first.pts == 0 && first.track == 0);
-        let mut at = 0;
-        let mut types = Vec::new();
-        while at + 4 <= first.data.len() {
-            let len = u32::from_be_bytes(first.data[at..at + 4].try_into().unwrap()) as usize;
-            types.push(first.data[at + 4] & 0x1f);
-            at += 4 + len;
-        }
-        assert_eq!(types, [7, 8, 5]);
-        assert_eq!(at, first.data.len());
-        let tracks = slate.tracks();
-        let CodecParams::H264 { sps, pps } = &tracks[0].params else { panic!("no parameter sets") };
-        assert_eq!((sps[0] & 0x1f, pps[0] & 0x1f), (7, 8));
-    }
-
-    #[test]
-    fn a_keyframe_opens_every_group_and_the_pts_stay_on_the_clock() {
-        let mut slate = H264Slate::open(&request(320, 240, |c| c.fps = Some(25))).unwrap();
-        let mut frames = Vec::new();
-        for ms in (0..=4000).step_by(10) {
-            slate.poll(Duration::from_millis(ms), &mut frames);
-        }
-        assert_eq!(frames.len(), 101);
-        let keys: Vec<usize> = frames.iter().enumerate().filter(|(_, f)| f.keyframe).map(|(i, _)| i).collect();
-        assert_eq!(keys, [0, 50, 100]);
-        for (n, frame) in frames.iter().enumerate() {
-            assert_eq!(frame.pts, n as i64 * 3600);
-        }
-    }
-
-    #[test]
-    fn a_stalled_timer_catches_up_one_picture_not_a_burst() {
-        let mut slate = H264Slate::open(&request(320, 240, |_| {})).unwrap();
-        poll(&mut slate, Duration::ZERO);
-        let frames = poll(&mut slate, Duration::from_secs(600));
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].pts, 600 * 90_000);
-        assert_eq!(slate.next_due(), Duration::from_millis(600_100));
-    }
-
-    #[test]
-    fn the_pts_do_not_drift_over_days() {
-        let mut slate = H264Slate::open(&request(16, 16, |c| c.fps = Some(7))).unwrap();
-        let day = Duration::from_secs(86_400 * 3);
-        poll(&mut slate, day);
-        let frames = poll(&mut slate, day + Duration::from_secs(1));
-        // Seven pictures a second do not divide 90 kHz: the pts are rounded down from the count, never summed.
-        let last = frames.last().unwrap();
-        let count = slate.next - 1;
-        assert_eq!(last.pts, i64::try_from(u128::from(count) * 90_000 / 7).unwrap());
-    }
-
-    #[test]
-    fn a_change_of_text_makes_the_next_picture_a_keyframe_and_the_same_text_does_not() {
-        let mut slate = H264Slate::open(&request(320, 240, |_| {})).unwrap();
-        let first = poll(&mut slate, Duration::ZERO).remove(0).data;
-        slate.update(GapCause::Away, SystemTime::now());
-        let quiet = poll(&mut slate, Duration::from_millis(100));
-        assert!(!quiet[0].keyframe, "the same text: nothing to redraw");
-        slate.update(GapCause::Refused, SystemTime::now());
-        let redrawn = poll(&mut slate, Duration::from_millis(200));
-        assert!(redrawn[0].keyframe, "a new text is drawn at once");
-        assert_ne!(redrawn[0].data, first);
-        assert_eq!(redrawn[0].data, slate.idr, "kept as the group's picture");
-        let after = poll(&mut slate, Duration::from_millis(300));
-        assert!(!after[0].keyframe);
-    }
-
-    #[test]
-    fn an_idr_of_1080p_is_far_under_the_bound() {
-        let mut slate = H264Slate::open(&request(1920, 1080, |_| {})).unwrap();
-        let idr = poll(&mut slate, Duration::ZERO).remove(0);
-        assert!(idr.data.len() < 128 * 1024, "{} bytes", idr.data.len());
-        let skip = poll(&mut slate, Duration::from_millis(100)).remove(0);
-        assert!(skip.data.len() <= 24, "{} bytes", skip.data.len());
-    }
-
-    #[test]
-    fn long_text_at_8k_is_drawn_smaller_until_it_fits() {
-        let text = "WWWW WWWW ".repeat(25);
-        let mut slate = H264Slate::open(&request(8192, 4320, |c| c.text.away = Some(text.clone()))).unwrap();
-        let idr = poll(&mut slate, Duration::ZERO).remove(0);
-        assert!(idr.data.len() <= MAX_IDR_BYTES + 100, "{} bytes", idr.data.len());
-    }
-
-    #[test]
-    fn the_camera_size_wins_over_the_configured_one() {
-        let params = Params::after_camera(None, (640, 360));
-        let sps = Bytes::from(params.sps_nal());
-        let mut req = request(1280, 720, |_| {});
-        req.shape = vec![TrackInfo::video(Codec::H264).with_params(CodecParams::H264 { sps, pps: Bytes::new() })];
-        let slate = H264Slate::open(&req).unwrap();
-        assert_eq!(slate.size(), (640, 360));
-        // Parameter sets that are not a camera's (garbage) fall back to the configured size.
-        req.shape = vec![
-            TrackInfo::video(Codec::H264)
-                .with_params(CodecParams::H264 { sps: Bytes::from_static(&[0x67, 1, 2]), pps: Bytes::new() }),
-        ];
-        assert_eq!(H264Slate::open(&req).unwrap().size(), (1280, 720));
-    }
-}
+#[path = "run_tests.rs"]
+mod tests;

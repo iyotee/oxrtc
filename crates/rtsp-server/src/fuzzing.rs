@@ -551,6 +551,10 @@ pub use udp_harness::udp_datagram;
 mod transport_harness;
 pub use transport_harness::transport_header;
 
+#[path = "fuzzing_talk.rs"]
+mod talk_harness;
+pub use talk_harness::rtsp_talk;
+
 /// The valid file the harness builds on, for the property tests that mutate it.
 #[cfg(test)]
 pub(crate) fn jpeg_harness_seed() -> &'static [u8] {

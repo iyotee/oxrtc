@@ -194,6 +194,7 @@ fn rtsp_config(config: &Config, listen: SocketAddr) -> RtspServerConfig {
         // What the transcodes' FFmpeg waits on its input: a transcode's
         // answer is never held for the pace of its pictures past it (D36).
         transcode_timeout: oxrtc_ffmpeg::input_timeout(&config.ffmpeg.templates),
+        allow_talk: config.rtsp.allow_talk,
         request_timeout: seconds(config.rtsp.request_timeout_seconds, defaults.request_timeout),
         session_timeout: seconds(config.rtsp.session_timeout_seconds, defaults.session_timeout),
         setup_play_timeout: seconds(config.rtsp.setup_play_timeout_seconds, defaults.setup_play_timeout),
@@ -321,6 +322,16 @@ fn queue_budget(configured: QueueLimits, default: QueueBudget) -> QueueBudget {
 
 /// The hub's limits: the oxrtc-only keys of `api:` (D16) and the queue
 /// budgets of `rtsp:` and `webrtc:` (D15), each over its default.
+/// The sound adapter's settings: each key of `talk:` over its default.
+pub(crate) fn talk_settings(talk: &oxrtc_api::config::TalkSection) -> oxrtc_talk::Settings {
+    let defaults = oxrtc_talk::Settings::default();
+    oxrtc_talk::Settings {
+        max_lead: talk.max_lead_ms.map_or(defaults.max_lead, |ms| std::time::Duration::from_millis(ms as u64)),
+        volume: talk.volume_percent.map_or(defaults.volume, |percent| percent as f32 / 100.0),
+        ..defaults
+    }
+}
+
 pub(crate) fn hub_limits(config: &Config) -> Limits {
     let defaults = Limits::default();
     let streams = config.api.streams;
@@ -449,6 +460,11 @@ impl App {
         // it, one FFmpeg per stream, unless the file turns it off (D57).
         if config.ffmpeg.h265_to_h264.unwrap_or(oxrtc_ffmpeg::DEFAULT_H265_TO_H264) {
             hub.set_h264_transcode(h264_transcode_source);
+        }
+        // What a microphone or a file sends to a speaker, turned into what the
+        // speaker takes, in process (F12A2, D207), unless the file turns it off.
+        if config.talk.enabled.unwrap_or(true) {
+            hub.set_talk_adapter(Arc::new(oxrtc_talk::AudioAdapter::new(talk_settings(&config.talk))));
         }
 
         // The slates of `always_available:` (F24P2): the section's files are
