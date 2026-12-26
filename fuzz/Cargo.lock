@@ -1987,6 +1987,8 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
+ "oxrtc-core",
+ "oxrtc-flv",
  "thiserror 2.0.21",
 ]
 

@@ -571,6 +571,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtmp_commands"
+path = "fuzz_targets/rtmp_commands.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "recstore_name"
 path = "fuzz_targets/recstore_name.rs"
 test = false
