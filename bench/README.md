@@ -314,7 +314,7 @@ playback: true    # the playback listener (default: on with record:, off otherwi
 | REC1, REC1T | one and ten H.264 + AAC 1080p25 cameras recorded 120 s in 20 s segments of 1 s parts | the frame-code audit of the files once the server has stopped (`rec_audit.py`: pictures recorded over pictures the camera made) |
 | REC2 | a tree of 1000 segments (`record_tree:`) read through `/list` and `/get` | `playback_load:` (`rec_client.py`): cold and warm list, first byte of a 10 minute range at the start and the middle, eight gets at once; the CPU and RSS of that window |
 | REC3 | the server killed (kill -9) ten times 13 s into a segment, over a 1000-segment store | `crash:` (`rec_crash.py`): what FFmpeg makes of the torn file, the data lost, the time to write again, the time to `/list` the store |
-| REC4 | 3 s segments deleted 12 s after they close, 5 minutes | `DurabilitySampler`'s file count and dated deletions (`record_deleted`): the age of each deleted file against the age asked |
+| REC4, REC4S | 10 s segments deleted 30 s after they close, 5 minutes (REC4S: 3 s and 12 s, the plan's own, which oxrtc refuses: `record.segment_seconds` is 10 to 86400) | `DurabilitySampler`'s file count and dated deletions (`record_deleted`): the age of each deleted file against the age asked |
 | REC5 | ten cameras onto a 64 MiB tmpfs (`disk:`; **needs Linux**, as root) | the volume's free space twice a second; the server's log lines and CPU once it is full |
 | S02 | three cameras for 24 h with retention | `probe:` a list and a read of the newest seconds every minute; `python bench/soak.py <run.json>` gives the verdict (`rec_soak.py`: S01's flat memory, handles and threads, every probe answered, files bounded, the disk not creeping up, the retention deleting) |
 
