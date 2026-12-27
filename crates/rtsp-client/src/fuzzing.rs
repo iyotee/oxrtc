@@ -178,6 +178,83 @@ pub fn udp_stream(data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The speaker lines a camera's DESCRIBE answer holds, read from any bytes:
+/// `data` is the body of the answer to a request for the backchannel, once
+/// whole and once as the lines that follow a valid head and a valid audio line.
+///
+/// A body retina refuses is a refusal; one it reads gives at most
+/// [`crate::talk::MAX_LINES`] lines, each a format the core names and reads
+/// back (a clock of 1 to 192000 Hz, 1 to 8 channels), with no more than 256
+/// bytes of AAC configuration.
+pub fn talk_sdp(data: &[u8]) -> Result<(), String> {
+    const HEAD: &[u8] = b"v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    const AUDIO: &[u8] = b"m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=control:trackID=1\r\n";
+    let (first, rest) = data.split_first().map_or((0, data), |(first, rest)| (*first, rest));
+    let body = if first % 2 == 0 { rest.to_vec() } else { [HEAD, AUDIO, rest].concat() };
+    let lines = describe_lines(&body)?;
+    if lines.len() > crate::talk::MAX_LINES {
+        return Err(format!("{} speaker lines", lines.len()));
+    }
+    for format in &lines {
+        let name = format.name();
+        match oxrtc_core::TalkFormat::parse(&name) {
+            Some(read) if read.same_sound(format) => {}
+            _ => return Err(format!("the format {name} does not read back")),
+        }
+        if let oxrtc_core::CodecParams::Aac { config } = &format.params
+            && config.len() > 256
+        {
+            return Err(format!("{} bytes of AAC configuration", config.len()));
+        }
+    }
+    Ok(())
+}
+
+/// What retina reads of `body` as a DESCRIBE answer from a camera on the
+/// loopback, asked for its backchannel; `Ok(vec![])` when it refuses it.
+fn describe_lines(body: &[u8]) -> Result<Vec<oxrtc_core::TalkFormat>, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())?;
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| error.to_string())?;
+        let port = listener.local_addr().map_err(|error| error.to_string())?.port();
+        let body = body.to_vec();
+        let camera = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut head = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => head.extend_from_slice(chunk.get(..n).unwrap_or_default()),
+                }
+            }
+            let reply = format!(
+                "RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Base: rtsp://127.0.0.1:{port}/cam/\r\n\
+                 Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
+            let _ = socket.flush().await;
+            // Held until the client has read it.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.read(&mut chunk)).await;
+        });
+        let url = url::Url::parse(&format!("rtsp://127.0.0.1:{port}/cam")).map_err(|error| error.to_string())?;
+        let options = retina::client::SessionOptions::default().backchannel(true);
+        let described =
+            tokio::time::timeout(std::time::Duration::from_secs(2), retina::client::Session::describe(url, options))
+                .await;
+        let lines = match described {
+            Ok(Ok(session)) => crate::talk::lines_of(session.streams()).into_iter().map(|(_, format)| format).collect(),
+            Ok(Err(_)) | Err(_) => Vec::new(),
+        };
+        camera.abort();
+        Ok(lines)
+    })
+}
+
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;

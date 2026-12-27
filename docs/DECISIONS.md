@@ -12342,3 +12342,36 @@ to carry text; API.md says so, and DELETE then POST is the way to change it at o
 replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
 
 **Not claimed.** Nothing about the web player here (P3's browser proof).
+
+## D219 - The path table's dry run: `GET /api/paths/resolve` answers "why does my camera not appear" before a client asks (N-PATHS-REGEX PA3, 2026-12-27)
+
+**What MediaMTX 1.21.3 and go2rtc 1.9.15 do** (plan section 2, M1, measured on the binaries on 2026-12-01; read again
+in `refs/mediamtx` for this step). MediaMTX refuses a name that fits no entry with `path 'x' is not configured`, in
+its log, once, at the moment a client asks (an RTSP `DESCRIBE` answers a bare `404`/`400`); it has no route that tells
+which entry a name would select, what a pattern's source expands to or why a source is refused, and its control API
+lists entries and live paths only. go2rtc has no pattern, so the question does not arise for a name it lacks (`404 stream
+not found`).
+
+**What oxrtc does.** `GET /api/paths/resolve?name=N[&query=Q]` is a dry run of the table of the file: it names the entry
+the table selects (`kind` `plain`, `pattern`, `all_others`, `stream` for a stream no entry covers, or `none`), the
+captures, the sources as they would be expanded for that name and query (redacted), the settings in force, the keys the
+entry sets that this build reads and does not apply (`unserved`), whether a stream exists now, and the first reason the
+name would be refused (`bad_name`, `no_entry`, `bad_source`, `cap_reached`, `table_invalid`). It creates nothing and
+connects to nothing: it asks the hub only what `PUT /api/streams`'s check asks (`Hub::check`) and its counts. The
+answer is in the order of the real lookup because it is the real lookup: the file's section is turned into the core's
+`PathTable` by one conversion (`crates/api/src/paths_table.rs`, the file's `PathPartial` to the core's, a text that may
+hold a credential becoming a `Secret`, every other key a slot of its family), the table is compiled once per version of
+the section and reused, and `find` is the function the hub will call.
+
+**Why this is the same or better.** MediaMTX gives the operator the answer in a log after the failure; oxrtc gives it
+before, on demand, with the reason named and the expansion shown, and a refusal that the file itself already contains
+(`table_invalid`: a capture in a host the file did not allow) is shown instead of hidden. The cost of being better is
+bounded: 64 questions a minute per address, a name and a query of at most 1,024 bytes, the authenticated caller only,
+every source through the redaction of every other source.
+
+**Limits that are said, not hidden.** While PC3 is not on `main` the hub does not make a stream from a pattern, so the
+answer for such a name carries a note saying a request answers `404` until it does (`HUB_CREATES_FROM_PATTERNS`, one
+constant to flip); `unserved` is computed from the keys this build applies (`APPLIED` in `paths_resolve.rs`: `source`,
+`sources`, `sourceOnDemand`) and PC4 and the family lanes extend that list. The `api.max_dynamic_streams` cap is the hub's
+(PC3) and not in the answer yet; the hub's `max_streams` is (`cap_reached`). The keys are snake_case, as the native API;
+MediaMTX's runtime path object keeps its camelCase.
