@@ -18,6 +18,10 @@ to run it for good). The daemon inherits the parent's handles, so a script that
 reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
 (`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
+On both systems `-d` reads the configuration before it detaches, as `--validate-conf` does: one a start would
+refuse is `ERR: ...` on standard error and exit 1 in the terminal that asked, where go2rtc prints a PID and exits 0
+whatever its background run does with the file.
+
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
 keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
@@ -301,7 +305,10 @@ or the key of a `key.sub=value`; a list is one value, from the last source that
 wrote it. Warnings go to standard error, so the output is YAML and nothing else.
 **It never prints a secret:** every key the registry marks secret
 (`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
-and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every `paths:` / `pathDefaults:` key the path table
+marks secret or credential (`readUser`, `readPass`, `publishUser`, `publishPass`,
+`srtReadPassphrase`, `srtPublishPassphrase`, `whepBearerToken`), the value of a web hook header
+whose name says it carries a credential (`Authorization`, `Cookie`, `X-Api-Key`, ...), every value of the
 `env:` section, the user information and secret query values of every stream
 and push URL, and every value the process holds as a secret (a substituted
 `${NAME}`) are written `***`. The text is a source that can be fed back, and
@@ -745,7 +752,17 @@ encode whose templates name no thread count is given two (`-threads:v 2`):
 the same quality for 38 to 43 % less CPU on a 1080p transcode (D49).
 
 `timeout` is not an argument list but the value of `{timeout}` in the RTSP
-input templates, in seconds; a source's `#timeout=N` replaces it.
+input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
+`#timeout=N` replaces it.
+
+`hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
+`.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
+picture for the rest of a 32 s run when the origin held one segment for 60 s). A
+template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins
+for playlists. Like every http input it runs under `-protocol_whitelist http,https,tcp,tls,crypto` (D203): a playlist
+cannot send FFmpeg to a local file or a socket.
 
 | Template | Arguments |
 |---|---|
@@ -753,6 +770,7 @@ input templates, in seconds; a source's `#timeout=N` replaces it.
 | `timeout` | `5` |
 | `file` | `-re -i {input}` |
 | `http` | `-fflags nobuffer -flags low_delay -i {input}` |
+| `hls` | `-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}` |
 | `rtsp` | `-flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}` |
 | `rtsp/udp` | `-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}` |
 | `output` | `-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}` |

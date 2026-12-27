@@ -123,3 +123,42 @@ fn an_empty_tree_is_an_empty_map() {
     let shown = Effective::new(&Value::Null, &Provenance::default(), Vec::new());
     assert!(shown.to_yaml().lines().count() > 1, "defaults fill an empty document");
 }
+
+#[test]
+fn a_path_secret_and_a_credential_header_are_hidden_like_a_registry_secret() {
+    let shown =
+        text(&["{api: {allow_unauthenticated: true}, paths: {cam1: {readPass: rp-leak-1, publishPass: pp-leak-2, \
+         srtReadPassphrase: srt-leak-3, whepBearerToken: whep-leak-4, readUser: ru-leak-5}}, \
+         pathDefaults: {srtPublishPassphrase: srtpub-leak-6}, \
+         hooks: {endpoints: {h1: {url: 'http://host.example/hook', headers: {Authorization: 'Bearer hdr-leak-7', \
+         X-Api-Key: hdr-leak-8, Cookie: hdr-leak-9, X-Note: visible-note}}}}}"]);
+    for leak in [
+        "rp-leak-1",
+        "pp-leak-2",
+        "srt-leak-3",
+        "whep-leak-4",
+        "ru-leak-5",
+        "srtpub-leak-6",
+        "hdr-leak-7",
+        "hdr-leak-8",
+        "hdr-leak-9",
+    ] {
+        assert!(!shown.contains(leak), "{leak} in:\n{shown}");
+    }
+    assert!(shown.contains("visible-note"), "a header that carries no credential stays readable: {shown}");
+}
+
+#[test]
+fn a_mask_fed_back_into_a_path_secret_or_a_credential_header_is_refused() {
+    for (piece, key) in [
+        ("{paths: {cam1: {readPass: '***'}}}", "paths.cam1.readPass"),
+        ("{pathDefaults: {srtReadPassphrase: '***'}}", "pathDefaults.srtReadPassphrase"),
+        (
+            "{hooks: {endpoints: {h1: {url: 'http://host.example/hook', headers: {Authorization: '***'}}}}}",
+            "hooks.endpoints.h1.headers.Authorization",
+        ),
+    ] {
+        let error = load_layers_tree(&layers(&[piece])).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains(key) && error.contains("mask"), "{piece}: {error}");
+    }
+}

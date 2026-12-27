@@ -363,6 +363,14 @@ pub(crate) fn plan(spec: &SourceSpec, templates: &Templates, relay: &str, owner:
     })
 }
 
+/// Whether `url` names an HLS playlist: its path (before any query or fragment) ends in `.m3u8`
+/// (case aside), which is what FFmpeg itself goes by. One that does not (a token path, a
+/// `/playlist` route) is asked for with `#input=hls`.
+fn reads_a_playlist(url: &str) -> bool {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    url.get(..end).is_some_and(|path| path.to_ascii_lowercase().ends_with(".m3u8"))
+}
+
 /// The input part and the URL that replaces `{input}` in it.
 #[allow(clippy::too_many_arguments)]
 fn build_input(
@@ -388,7 +396,10 @@ fn build_input(
     };
     if let Some((scheme, _)) = base.split_once("://").filter(|(s, _)| !s.is_empty()) {
         return match scheme.to_ascii_lowercase().as_str() {
-            "http" | "https" => Ok((template("http")?, base.to_owned())),
+            "http" | "https" => {
+                let name = if reads_a_playlist(base) && !templates.is_changed("http") { "hls" } else { "http" };
+                Ok((template(name)?, base.to_owned()))
+            }
             "rtsp" | "rtsps" => {
                 let allowed = match (videos.is_empty(), audios.is_empty()) {
                     (false, true) => "video",
@@ -557,6 +568,10 @@ pub(crate) fn query_escape(text: &str) -> String {
 #[cfg(test)]
 #[path = "args_access_tests.rs"]
 mod access_tests;
+
+#[cfg(test)]
+#[path = "args_hls_tests.rs"]
+mod hls_tests;
 
 #[cfg(test)]
 #[path = "args_credential_tests.rs"]
