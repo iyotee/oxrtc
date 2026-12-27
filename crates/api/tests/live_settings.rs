@@ -229,3 +229,24 @@ async fn a_swap_under_200_requests_in_flight_is_never_half_seen() {
     swapper.await.unwrap();
     assert_eq!(x_seen + y_seen, 4000);
 }
+
+/// The vendor drivers' token store is the server's own: whether it may write
+/// the file is `api.allow_config_write` as it is NOW, not as it was when the
+/// store was handed out.
+#[tokio::test]
+async fn the_token_store_follows_allow_config_write_across_a_reload() {
+    use oxrtc_core::TokenStore;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oxrtc.yaml");
+    std::fs::write(&path, "api:\n  token: t\n").unwrap();
+    let state = ApiState::new(hub(Arc::new(FakeFactory::default())), "1.2.3-test", oxrtc_api::Auth::Unauthenticated)
+        .with_config_path(path.clone());
+    let handle = state.settings_handle();
+    handle.apply(settings("api:\n  token: t\n  allow_config_write: true\n"));
+    let store = state.token_store();
+    assert!(store.put("ring", "refresh_token", "r-1".into()).await.is_ok());
+    assert!(std::fs::read_to_string(&path).unwrap().contains("r-1"), "writable: it reached the file");
+    handle.apply(settings("api:\n  token: t\n"));
+    assert!(store.put("ring", "refresh_token", "r-2".into()).await.is_err(), "turned off by a reload: not persisted");
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("r-2"));
+}
