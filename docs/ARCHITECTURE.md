@@ -1538,6 +1538,20 @@ browser prompt). `ApiState::with_login_limits` sets the bounds
 (`LoginLimits`); the cookie and the login body are fuzzed together
 (`fuzz/fuzz_targets/login_request.rs`, `fuzzing::login_request`).
 
+`Auth::Users` (F20H3, D220) puts the API's principals in an
+`oxrtc_core::auth::Authorizer`: `auth.rs` hands the request to
+`authz/gate.rs` (the middleware), which reads who it is (the `Authorization`
+header, else the session cookie, else nobody), asks `authz::routes::resolve` what
+the route needs and the grant whether it may (`Grant::allows_through`, by the
+check's own protocol); `login.rs` identifies a login with
+`Authorizer::identify`, any principal included, and `session.rs` keeps the
+`Grant` in the session (`Sessions::open_with`, `lookup`), ended at its
+`expires_at` or when `is_current` turns false; `streams::list` filters its
+listing by the grant it finds in the request's extensions. The legacy
+variants (`Credentials`, `Unauthenticated`) keep their own path unchanged.
+`GET /api/auth/whoami` and the `user`, `actions`, `expires` of `GET
+/api/login` say who the grant is.
+
 ## The path sections of the file (`crates/api/src/config/paths*.rs`, N-PATHS-REGEX PF1, D141)
 
 `paths:` and `pathDefaults:` are read by five files, none over 470 lines.

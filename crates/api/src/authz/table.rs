@@ -315,6 +315,7 @@ pub const ROWS: &[Row] = &[
     row(ANY_HTTP, "/onvif/{*name}", Need::Own, "the ONVIF device's own credential (D199)"),
     row(GET_POST, "/api/login", Need::Public, "checks the credential itself (D58)"),
     row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
+    row(GET, "/api/auth/whoami", Need::Grant, "who the credential is and what it may do (F20H3)"),
     // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).
     row(GET, "/static", Need::Grant, "RTSPtoWeb's heartbeat"),
     // The older server's routes come before `/stream/{id}/...`: `receiver`

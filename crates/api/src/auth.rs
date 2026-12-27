@@ -5,6 +5,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
+use oxrtc_core::auth::{Authorizer, Protocol};
 use subtle::ConstantTimeEq;
 
 use crate::ApiState;
@@ -26,7 +27,23 @@ pub enum Auth {
     },
     /// Anyone. Only by explicit configuration.
     Unauthenticated,
+    /// Several principals, each with what it may do (F20H3): whoever the
+    /// [`Authorizer`] names. Never made by [`Auth::from_config`]: the
+    /// binary hands it the engine it built from the `auth:` section.
+    Users(Users),
 }
+
+/// The authorizer behind [`Auth::Users`], compared by identity.
+#[derive(Clone)]
+pub struct Users(pub std::sync::Arc<dyn Authorizer>);
+
+impl PartialEq for Users {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Users {}
 
 impl std::fmt::Debug for Auth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -37,11 +54,26 @@ impl std::fmt::Debug for Auth {
                 .field("bearer", &bearer.as_ref().map(|_| "***"))
                 .finish(),
             Self::Unauthenticated => f.write_str("Unauthenticated"),
+            Self::Users(_) => f.write_str("Users(..)"),
         }
     }
 }
 
 impl Auth {
+    /// The API as `users` decide it: logins, sessions and routes are
+    /// authorized by the [`Authorizer`], each principal for what it may do.
+    pub fn users(authorizer: std::sync::Arc<dyn Authorizer>) -> Self {
+        Self::Users(Users(authorizer))
+    }
+
+    /// The authorizer of [`Auth::Users`].
+    pub(crate) fn authorizer(&self) -> Option<&std::sync::Arc<dyn Authorizer>> {
+        match self {
+            Self::Users(users) => Some(&users.0),
+            _ => None,
+        }
+    }
+
     /// Reads `api.username`/`api.password`/`api.token`. Refuses a half
     /// credential (a user name without its password, or the reverse), and an
     /// API with no credential at all unless `api.allow_unauthenticated` is set.
@@ -64,6 +96,8 @@ impl Auth {
         let (basic, bearer) = match self {
             Self::Unauthenticated => return true,
             Self::Credentials { basic, bearer } => (basic, bearer),
+            // The engine's question is asynchronous: `authz::gate` asks it.
+            Self::Users(_) => return false,
         };
         let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return false };
         if value.len() > MAX_AUTHORIZATION_LEN {
@@ -90,6 +124,7 @@ impl Auth {
         let (basic, bearer) = match self {
             Self::Unauthenticated => return true,
             Self::Credentials { basic, bearer } => (basic, bearer),
+            Self::Users(_) => return false,
         };
         match login {
             Login::Token(token) => token_matches(bearer.as_deref(), token.as_bytes()),
@@ -102,7 +137,11 @@ impl Auth {
     /// Whether HTTP Basic is configured (its challenge is then the one a
     /// `401` gives).
     pub(crate) fn has_basic(&self) -> bool {
-        matches!(self, Self::Credentials { basic: Some(_), .. })
+        match self {
+            Self::Credentials { basic, .. } => basic.is_some(),
+            Self::Users(users) => users.0.challenge(Protocol::Http).basic,
+            Self::Unauthenticated => false,
+        }
     }
 }
 
@@ -147,6 +186,9 @@ fn token_matches(bearer: Option<&str>, given: &[u8]) -> bool {
 /// else is `401`.
 pub(crate) async fn require(State(state): State<ApiState>, mut request: Request, next: Next) -> Response {
     let settings = state.settings();
+    if let Auth::Users(users) = &*settings.auth {
+        return crate::authz::gate::require(&state, &settings, &users.0, request, next).await;
+    }
     if settings.auth.allows(request.headers()) {
         return next.run(request).await;
     }

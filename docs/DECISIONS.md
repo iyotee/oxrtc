@@ -12303,3 +12303,43 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D220 - The web login lets in any principal, and its session holds the grant (F20H3)
+
+**Decision.** `POST /api/login` takes {username, password} or {token} as before
+and, when the API's principals are an authorizer's users (`Auth::Users`),
+asks `Authorizer::identify` (a new method of the contract, default
+`authorize`): the grant of whoever the credentials name, **whatever that
+principal may do**. A viewer of one stream, an operator and a user with no
+permission at all log in; only a user with a secret of its own can be a login
+(the `any` user and a proxy-named one are not a proof of identity). The session
+table keeps the `Grant`; a request carrying the cookie is asked what the grant
+allows through `authz::gate` (one function, `authz::routes::resolve` says what
+the route needs: `Grant::allows_through` takes the check's protocol, since a
+session opened over HTTP reads a stream by HLS or WebRTC); a stream the
+principal has no rule for is `403` for a session and `401` after the 250 ms
+pause for a credential in a header; the listing of `GET /api/streams` shows what
+the grant may read (an `api` grant sees all) and every other listing is refused
+to a grant restricted to some streams until its handler filters. The session
+ends at the grant's `expires_at` (the session sweep) and when
+`Authorizer::is_current` turns false (read at the next use of the cookie); a
+login answered `503` with `Retry-After` when the authorizer cannot decide, and
+that is no failure of the address. `GET /api/login` adds `user`, `actions` and
+`expires`; `GET /api/auth/whoami` says the same to a program.
+
+**What the references do.** go2rtc has one credential and no session. MediaMTX
+has no login page and no session: a browser's Basic prompt, one credential per
+request, every route the `api` action (measured in F20's plan, section 2). Both
+let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
+
+**Not done here.** The failed-login limiter of D58 is not yet the contract's
+failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
+table is shared across protocols when A4 does); the `Authorization` header of
+the other routes is read by `authz::gate::credentials_of` (Basic, Bearer) and
+not yet by H1's extraction (query tokens, the forwarded client address, proxy
+identity); the API takes `Auth::Users` from a program that builds it - the
+binary hands it the engine only with F20A5's wiring; a JWT typed in the token
+box needs the method chain (A5, X-steps); WHEP and HLS resources are asked for
+a grant, not yet for their creating user; the socket's grant is checked at the
+upgrade for the stream its query names; the web page's `auth.html` and the
+management routes are H4 and H5.
