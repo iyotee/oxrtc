@@ -12303,3 +12303,66 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D216 - The signing keys of the `jwt` method: fetched at first use, renewed on a rotation, kept through an outage (F20X3, 2026-12-27)
+
+`crates/auth/src/jwt/{jwks,keyset,discovery}.rs` and `crates/auth/src/transport.rs` give the `jwt` method its keys from
+a JWKS: read from a document, fetched through a trait (`HttpTransport`: the binary implements it with F20X1's bounded
+client, a test with a script or a socket), renewed on a schedule and on a miss. What MediaMTX 1.21.3 does, measured with
+`scripts/auth_jwks_rotation_mtx.py` (MediaMTX on a Python stand-in that counts what it is asked; 404 = authenticated,
+401 = refused): go2rtc 1.9.15 has no JWT. MediaMTX fetches the JWKS **at the first request after an hour** (`jwksRefreshPeriod`)
+and on `POST /v3/auth/jwks/refresh`, and at no other time: a token of a key published a second ago is **refused (401)
+until the hour is up** (measured: refused at once and 5 s later, accepted after the API call, which cost one fetch);
+**200 tokens with invented kids cost 0 fetches** (it never looks again, which is also why a rotation is not followed);
+while the stand-in answers 500 **each of 20 requests makes a fetch** (20 fetches, 20 answers of 401: an outage of the
+identity server reads as "wrong credentials", and a client that retries makes the identity server's outage worse); the
+first request after it recovers passes. The refresh endpoint is open when the configuration excludes `api` (the
+stand-in's did), which is a way to make the server fetch at will.
+
+- **First use, not start.** Nothing is fetched at start (an identity server that is down at boot must not stop the
+  gateway); the first token fetches. A fetch that fails is `Unavailable` (503, `retry_after`), not a refusal, and the
+  next attempt waits 1 s, then 2, 4... up to 60 s: 20 requests in one second cost **one** fetch (the socket test counts
+  it on a real stand-in). Better than MediaMTX on the two rows it loses: the answer says "not judged" and the identity
+  server is asked in proportion to its health.
+- **Periodic.** Every `jwt.refresh_s` (3600, MediaMTX's constant) the first request that finds the set old fetches it;
+  the others go on with the keys they have, they do not queue behind a slow fetch (MediaMTX holds its mutex for the whole
+  call: every request waits). A conditional GET (`ETag` / `If-None-Match`) turns a renewal into a 304 where the server
+  speaks it; a body equal to the last one changes nothing and keeps the memory of verified tokens, a different one
+  replaces the keys and forgets that memory (a revoked key does not keep vouching).
+- **A miss fetches at once, at most every `jwt.refresh_min_s` (60).** A token the keys cannot verify (unknown `kid`, or a
+  signature that fails: a token without `kid`, or a rotation that reused a name) fetches the set and is verified again
+  on the same request. A rotation is followed in at most a minute, not an hour (MediaMTX: never, without the API call), and
+  a flood of invented kids or forged signatures costs one fetch a minute whatever its size (measured over a socket:
+  300 tokens, 2 requests at the stand-in). The price is said: for up to a minute after a fetch a token of a key published
+  since is refused, and a client that retries then succeeds.
+- **Stale keys serve, then stop.** A renewal that fails (the server down, 500, an unreadable or empty document, a body
+  past 128 KiB) keeps the keys that work, up to `jwt.max_stale_s` (86400) after the last good fetch; then the set is
+  dropped and the answer is 503 again. An identity server that is down for an hour does not log everybody out (MediaMTX:
+  an error from the first request after the hour). A refresh that gives a document with no usable key never replaces
+  working keys.
+- **What a document may hold.** At most 128 KiB and 64 keys (a bigger document is refused whole; MediaMTX reads at most 128 KiB), strict JSON (a repeated member is refused at any depth); RSA, EC P-256/384/521 and OKP Ed25519 by
+  `kty`/`crv`; `use` other than `sig`, `key_ops` without `verify`, an `alg` that names another family than the key's
+  (an RSA key saying `HS256`), a JWK that carries private members, a curve or type the verifier does not read, and an RSA
+  key under 2048 bits are **skipped** with a reason that never quotes the key (`GET /api/auth` will show the count); `x5c`
+  and unknown members are ignored. A document with no usable key is refused whole. golang-jwt's `keyfunc` takes any
+  well-formed key (a 1024-bit RSA key verified in D155's measurement).
+- **`oct` keys only where a secret may travel.** A shared secret in a JWKS is taken from a local file, or from an
+  `https` source whose certificate is pinned (`jwks_fingerprint`); from an `http` or unpinned source it is skipped
+  (`jwks::Skip::SecretFromOpenSource`). MediaMTX cannot hold a shared secret through a JWKS at all.
+- **Discovery.** `issuer_discovery: true` reads `<issuer>/.well-known/openid-configuration` (the trailing slash dropped,
+  OpenID Connect Discovery section 4), requires its `issuer` to be the configured one and its `jwks_uri` to be on the
+  issuer's origin (scheme, host, port), asks it once and asks again only after a failed fetch. MediaMTX has no
+  discovery: the operator copies the `jwks_uri` into `authJWTJWKS`.
+- **A file** (`jwks_file`) is looked at every 5 s by its length and modification time, read again only when they
+  change, and looked at again one second after the last look when a token's key is unknown. A file that vanishes keeps
+  the keys in use and shows the error.
+- **The pin** (`jwks_fingerprint`, MediaMTX's `authJWTJWKSFingerprint`) is a SHA-256 digest in hex, either case, with or
+  without colons, with or without `sha256:`; refused beside an `http` URL or a file.
+- **Forced refresh** (`KeySet::refresh_now`, for `POST /api/auth/jwks/refresh`, which needs the `api` action where
+  MediaMTX's was open): at most once a second, answers with the number of keys or the failure.
+
+Not done, and said: the binary does not implement `HttpTransport` yet (F20X1's client has not landed: the `https` and
+pinned paths are proven by the pin's parser and by the transport contract, not by a handshake; the real-socket tests are
+`http` on loopback), the `jwt:` keys are not read from the file (`KeySetConfig` is built by the caller until the method
+is assembled), and Keycloak itself was not run (no Docker here): its multivalued-attribute and string claims are
+covered by D155's fixtures.

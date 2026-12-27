@@ -2372,3 +2372,18 @@ the replacement of a sound by a newer one on the same camera, `file=` before
 purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
 option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
 second of go2rtc's wait before closing replaced by the line's own queue age.
+
+## JWT signing keys from a JWKS against MediaMTX 1.21.3 (F20X3, D216)
+
+Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python identity-server stand-in that counts its requests, `authMethod: jwt`, tokens sent as `Authorization: Bearer` to HLS (404 authenticated, 401 refused). go2rtc 1.9.15 has no JWT.
+
+| Case | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| The identity server answers 500, 20 requests in a row | 20 fetches, 20 answers of 401, the first request after it recovers passes | 1 fetch, 20 answers of 503 with a `Retry-After`, the next attempt after 1 s, 2 s... up to 60 s |
+| A key is published; a token of the new key arrives at once | 401, and 5 s later; accepted after `POST /v3/auth/jwks/refresh` (1 fetch), otherwise after an hour | refused until a minute after the last fetch (`refresh_min_s`), then the fetch happens on that request and the token is accepted; `POST /api/auth/jwks/refresh` at once |
+| 200 tokens with invented kids | 0 fetches | at most 1 fetch a minute (300 tokens: 2 requests at the stand-in, `tests/jwks_socket.rs`) |
+| The renewal fails an hour after the last good fetch | an error from the first request | the keys that work keep serving for `max_stale_s` (24 h), then 503 |
+| `oct` keys in a JWKS | cannot be used ("key is of invalid type") | from a file, or a pinned `https` source |
+| Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
+
+Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
