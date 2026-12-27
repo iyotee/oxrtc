@@ -254,12 +254,14 @@ impl DialectRegistry {
         Self::default()
     }
 
-    /// What this build has: WHEP and go2rtc's WebSocket. The step that builds a
+    /// What this build has: WHEP, go2rtc's WebSocket, Creality's and Milestone's. The step that builds a
     /// dialect adds its line here.
     pub fn standard() -> Self {
         let mut registry = Self::empty();
         registry.register(DialectKey::plain(Signalling::Http), Arc::new(super::whep::Whep));
         registry.register(DialectKey::plain(Signalling::Ws), Arc::new(super::go2rtc_ws::Go2rtcWs));
+        registry.register(DialectKey::vendor(Signalling::Http, "creality"), Arc::new(super::creality::Creality));
+        registry.register(DialectKey::vendor(Signalling::Http, "milestone"), Arc::new(super::milestone::Milestone));
         registry
     }
 

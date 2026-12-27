@@ -25,6 +25,8 @@ mod signal;
 mod source;
 pub use crate::client::fuzz::pull_datagrams;
 pub use crate::client::fuzz_admit::ice_candidate_line;
+#[path = "fuzzing_vendor.rs"]
+mod vendor;
 #[path = "fuzzing_whep.rs"]
 mod whep;
 #[path = "fuzzing_whip.rs"]
@@ -32,6 +34,7 @@ mod whip;
 pub use mic::{mic_rtp, whep_offer};
 pub use signal::ws_signal;
 pub use source::pull_source;
+pub use vendor::{creality_envelope, milestone_json};
 pub use whep::{whep_link, whep_response_head};
 pub use whip::whip_offer;
 

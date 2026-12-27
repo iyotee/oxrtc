@@ -45,6 +45,7 @@ fn allow_all() -> Permissions {
         hooks_test: true,
         path_changes: true,
         talk: true,
+        ingest: false,
     }
 }
 

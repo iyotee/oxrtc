@@ -501,7 +501,8 @@ impl App {
             tracing::warn!("api.unix_listen: Unix sockets are not served on this platform, ignored");
         }
         let mut rtsp_settings = rtsp_config(config, rtsp_addr);
-        rtsp_settings.ingest = crate::ingest::build(config, &hub);
+        let ingest = crate::ingest::build(config, &hub);
+        rtsp_settings.ingest = crate::ingest::rtsp_ingest(config, &ingest);
         if let (Some(server), Some(listen)) = (rtsp_tls, rtsp_tls_addr) {
             rtsp_settings.tls = Some(oxrtc_rtsp_server::TlsListener { listen, server });
         }
@@ -607,6 +608,7 @@ impl App {
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
+            .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
