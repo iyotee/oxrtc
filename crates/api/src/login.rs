@@ -225,6 +225,10 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
             return refused(StatusCode::BAD_REQUEST, shape);
         }
     };
+    // The generation of sessions BEFORE the credential that judges this login
+    // is read: a reload that swaps the credential ends every session, and a
+    // login the old one let in must not open one after that.
+    let epoch = state.sessions.epoch();
     let settings = state.settings();
     if *settings.auth == Auth::Unauthenticated {
         state.logins.refund(attempt);
@@ -246,7 +250,10 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
     };
     state.logins.succeeded(attempt);
     let who = grant.as_ref().map(|g| g.user.to_string());
-    let Some(id) = state.sessions.open_with(now, grant) else {
+    let Some(id) = state.sessions.open_in(now, grant, Some(epoch)) else {
+        if epoch != state.sessions.epoch() {
+            return refused(StatusCode::SERVICE_UNAVAILABLE, "the credential changed while logging in: log in again");
+        }
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a session");
     };
     tracing::info!(peer = %shown(peer), user = who.as_deref().unwrap_or("api"), "api: web session opened");

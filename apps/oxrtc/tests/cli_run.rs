@@ -280,3 +280,18 @@ async fn daemon_mode_starts_a_background_server_and_prints_its_pid() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `-d` with a configuration a start would refuse says so on the terminal that asked and exits 1:
+/// the background run has no terminal, so it would die unseen after the parent had answered 0.
+#[test]
+fn daemon_mode_with_a_bad_configuration_fails_in_the_foreground() {
+    let dir = temp_dir("cli-daemon-bad");
+    let bad = dir.join("bad.yaml");
+    std::fs::write(&bad, "api:\n  token: t\n  max_streams: hunter2\n").unwrap();
+    let out = run(&["-d", "-c", bad.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("ERR:") && said.contains("api.max_streams") && !said.contains("hunter2"), "{said}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Running in daemon mode"), "{out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

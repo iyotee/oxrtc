@@ -202,6 +202,13 @@ fn hash(paths: &[PathBuf]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for path in paths {
         path.hash(&mut hasher);
+        // Only a regular file is opened: opening a FIFO with no writer never
+        // returns, and this runs with the watcher's lock held, so a file
+        // replaced by one would stop every reload.
+        if std::fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
+            1u8.hash(&mut hasher);
+            continue;
+        }
         match std::fs::File::open(path) {
             Ok(file) => {
                 let mut bytes = Vec::new();

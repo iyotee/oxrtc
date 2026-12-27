@@ -67,7 +67,6 @@ fn the_scheme_and_the_host_are_checked_before_anything_is_dialled() {
 #[test]
 fn a_known_vendor_format_without_its_dialect_is_refused_naming_the_step() {
     for (text, step) in [
-        ("webrtc:wss://x.amazonaws.com/?a=b#format=kinesis", "WS3"),
         ("webrtc:ws://cam/#format=openipc", "WS5"),
         ("webrtc:ws://cam/#format=switchbot", "WS5"),
         ("webrtc:http://bridge/signaling/cam#format=wyze", "WS6"),

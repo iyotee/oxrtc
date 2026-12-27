@@ -47,8 +47,12 @@ const RESERVED_SECTIONS: [&str; 12] = [
 pub struct FileTokenStore {
     /// The server's configuration file, when it has one.
     path: Option<PathBuf>,
-    /// `api.allow_config_write`.
+    /// `api.allow_config_write`, as it was when the store was made.
     allow_write: bool,
+    /// The running API's settings, when the store is the server's own: the
+    /// permission is then read at each write, so a reload that turns
+    /// `api.allow_config_write` off (or on) is the next write's (F22RL3).
+    live: Option<crate::live::Live<crate::live::Settings>>,
     /// Held across a read-then-write so two values `put` at once never race
     /// each other onto the file.
     lock: Arc<Mutex<()>>,
@@ -70,7 +74,18 @@ impl FileTokenStore {
     /// ([`crate::ApiState::token_store`]), so that a token written at the
     /// same moment as a stream is never lost to the other's read-modify-write.
     pub(crate) fn sharing(path: Option<PathBuf>, allow_write: bool, lock: Arc<Mutex<()>>) -> Self {
-        Self { path, allow_write, lock, memory: Arc::new(Mutex::new(HashMap::new())) }
+        Self { path, allow_write, live: None, lock, memory: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    /// Reads `api.allow_config_write` from `live` at each write.
+    pub(crate) fn following(mut self, live: crate::live::Live<crate::live::Settings>) -> Self {
+        self.live = Some(live);
+        self
+    }
+
+    /// Whether a write may reach the file now.
+    fn may_write(&self) -> bool {
+        self.live.as_ref().map_or(self.allow_write, |live| live.snapshot().permissions.config_write)
     }
 
     fn cached(&self, namespace: &str, key: &str) -> Option<String> {
@@ -119,7 +134,7 @@ impl TokenStore for FileTokenStore {
             if RESERVED_SECTIONS.contains(&namespace) {
                 return Err(TokenStoreError::NotPersisted);
             }
-            let Some(path) = self.path.clone().filter(|_| self.allow_write) else {
+            let Some(path) = self.path.clone().filter(|_| self.may_write()) else {
                 return Err(TokenStoreError::NotPersisted);
             };
             let (namespace, key) = (namespace.to_owned(), key.to_owned());

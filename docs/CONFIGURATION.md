@@ -18,6 +18,10 @@ to run it for good). The daemon inherits the parent's handles, so a script that
 reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
 (`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
+On both systems `-d` reads the configuration before it detaches, as `--validate-conf` does: one a start would
+refuse is `ERR: ...` on standard error and exit 1 in the terminal that asked, where go2rtc prints a PID and exits 0
+whatever its background run does with the file.
+
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
 keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
@@ -218,6 +222,7 @@ value set this way as `# source N: env OXRTC_API_LISTEN`.
 | a name from a fixed set | the name, in any case | `OXRTC_LOG_LEVEL=debug` |
 | text, an address, a URL, a path | as it is | `OXRTC_API_LISTEN=127.0.0.1:1984` |
 | a list of text | separated by commas; an empty value is an empty list | `OXRTC_WEBRTC_CANDIDATES=192.168.1.20,203.0.113.5:8555` |
+| a pair of UDP ports (`webrtc.pull_udp_ports`, `rtsp.client.udp_ports`) | `first-last`, `first,last` or `[first, last]` | `OXRTC_WEBRTC_PULL_UDP_PORTS=40000,41000` |
 | `api.origin`, `api.frame_ancestors` | `*`, an origin, or origins separated by commas | `OXRTC_API_ORIGIN=https://a.example,https://b.example` |
 | a list of maps (`webrtc.ice_servers`) | by index, one variable per field | `OXRTC_WEBRTC_ICE_SERVERS_0_URLS=turn:t.example.net:3478`, `OXRTC_WEBRTC_ICE_SERVERS_0_USERNAME`, `OXRTC_WEBRTC_ICE_SERVERS_0_CREDENTIAL` |
 | a value of several shapes (`always_available.streams`, `.text`) | the text, or a list or a map written between brackets | `OXRTC_ALWAYS_AVAILABLE_STREAMS=[garden, porch]` |
@@ -251,9 +256,12 @@ list of numbers or networks is comma separated; the lists of maps
 `OXRTC_BENCH_*` and `OXRTC_REAL_*` variables of the benchmark and the proofs, and
 the daemon's own marker are left alone.
 
-**Errors name the variable and never its value**
+**Errors of the variable itself name it and never its value**
 (`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least 1`) and stop
-the start with exit code 1. Two variables that set one key (`OXRTC_API_LISTEN`
+the start with exit code 1. A value that reads as a number or a word but that the
+key's own check then refuses is reported as a file's would be, by the key
+(`api.listen: ... is not an address`), and may show that value: only a credential is
+hidden (below). Two variables that set one key (`OXRTC_API_LISTEN`
 and `oxrtc_api_listen`, or a stream given both plainly and by index) are an
 error that names both. A variable that matches no key is a warning that names
 it (MediaMTX ignores it silently), so a typo is found at once, and an error
@@ -301,7 +309,10 @@ or the key of a `key.sub=value`; a list is one value, from the last source that
 wrote it. Warnings go to standard error, so the output is YAML and nothing else.
 **It never prints a secret:** every key the registry marks secret
 (`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
-and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every `paths:` / `pathDefaults:` key the path table
+marks secret or credential (`readUser`, `readPass`, `publishUser`, `publishPass`,
+`srtReadPassphrase`, `srtPublishPassphrase`, `whepBearerToken`), the value of a web hook header
+whose name says it carries a credential (`Authorization`, `Cookie`, `X-Api-Key`, ...), every value of the
 `env:` section, the user information and secret query values of every stream
 and push URL, and every value the process holds as a secret (a substituted
 `${NAME}`) are written `***`. The text is a source that can be fed back, and
@@ -342,7 +353,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
-| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.allow_ingest`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.allow_ingest`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. The ONVIF device at `/onvif/` that has no `onvif.username` is guarded by the API's Basic pair and follows it: a rotated `api.password` stops opening it at once (a file that would leave a served device with no credential behind an API that has one is refused; `onvif.username` and `onvif.password` themselves wait for a restart). `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -745,7 +756,17 @@ encode whose templates name no thread count is given two (`-threads:v 2`):
 the same quality for 38 to 43 % less CPU on a 1080p transcode (D49).
 
 `timeout` is not an argument list but the value of `{timeout}` in the RTSP
-input templates, in seconds; a source's `#timeout=N` replaces it.
+input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
+`#timeout=N` replaces it.
+
+`hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
+`.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
+picture for the rest of a 32 s run when the origin held one segment for 60 s). A
+template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins
+for playlists. Like every http input it runs under `-protocol_whitelist http,https,tcp,tls,crypto` (D203): a playlist
+cannot send FFmpeg to a local file or a socket.
 
 | Template | Arguments |
 |---|---|
@@ -753,6 +774,7 @@ input templates, in seconds; a source's `#timeout=N` replaces it.
 | `timeout` | `5` |
 | `file` | `-re -i {input}` |
 | `http` | `-fflags nobuffer -flags low_delay -i {input}` |
+| `hls` | `-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}` |
 | `rtsp` | `-flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}` |
 | `rtsp/udp` | `-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}` |
 | `output` | `-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}` |
@@ -1136,7 +1158,7 @@ hooks:
   streams:                                        # MediaMTX's hooks, as web addresses
     cam1:
       on_available: http://hass.lan:8123/api/webhook/cam1-up
-      runOnUnavailable: http://hass.lan:8123/api/webhook/cam1-down
+      on_unavailable: http://hass.lan:8123/api/webhook/cam1-down
       on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
 ```
 

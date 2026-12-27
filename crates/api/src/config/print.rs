@@ -20,6 +20,7 @@ use serde_norway::{Mapping, Value};
 use super::ConfigError;
 use super::key_paths::{child, key_text};
 use super::keys::{self, Kind};
+use super::paths_keys;
 use super::provenance::Provenance;
 
 /// What replaces a secret.
@@ -106,7 +107,41 @@ fn class_of(rows: &[Row], segs: &[Seg]) -> Class {
     if matches!(segs, [Seg::Key(first), _, ..] if first == "env") {
         return Class::Mask;
     }
-    if rows.iter().any(|row| !row.url_values && names(row, segs)) { Class::Mask } else { Class::Open }
+    if rows.iter().any(|row| !row.url_values && names(row, segs)) || is_path_secret(segs) || is_credential_header(segs)
+    {
+        Class::Mask
+    } else {
+        Class::Open
+    }
+}
+
+/// `paths.<name>.<key>` and `pathDefaults.<key>` where the path key table says
+/// the value is a secret or a credential (`readPass`, `srtReadPassphrase`,
+/// `whepBearerToken`): the table is not part of the registry, so the rows do
+/// not know them.
+fn is_path_secret(segs: &[Seg]) -> bool {
+    let key = match segs {
+        [Seg::Key(top), Seg::Key(_), Seg::Key(key)] if top == "paths" => key,
+        [Seg::Key(top), Seg::Key(key)] if top == "pathDefaults" => key,
+        _ => return false,
+    };
+    matches!(paths_keys::spec(key).map(|spec| spec.kind), Some(paths_keys::Kind::Secret | paths_keys::Kind::Credential))
+}
+
+/// A web hook's header whose name says it carries a credential
+/// (`hooks.endpoints.<name>.headers.<header>` is not a secret key, a
+/// credential belongs in `headers_env`, but the load does not refuse one).
+fn is_credential_header(segs: &[Seg]) -> bool {
+    const WORDS: [&str; 9] = ["auth", "cookie", "token", "key", "secret", "pass", "credential", "signature", "session"];
+    match segs {
+        [Seg::Key(a), Seg::Key(b), Seg::Key(_), Seg::Key(c), Seg::Key(header)]
+            if a == "hooks" && b == "endpoints" && c == "headers" =>
+        {
+            let header = header.to_ascii_lowercase();
+            WORDS.iter().any(|word| header.contains(word))
+        }
+        _ => false,
+    }
 }
 
 fn is_url_value(rows: &[Row], segs: &[Seg]) -> bool {

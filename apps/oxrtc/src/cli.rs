@@ -21,7 +21,7 @@ pub const USAGE: &str = "usage of oxrtc:
                  With no -c: the files named by OXRTC_CONFIG (separated as PATH is), else
                  the first oxrtc.yaml in the working directory, beside oxrtc, /usr/local/etc,
                  /usr/etc or /etc/oxrtc, else go2rtc.yaml in the working directory
-  -d, --daemon   Run in background (not on Windows)
+  -d, --daemon   Run in background (on Windows a detached process of its own)
   -v, --version  Print version and exit
       --validate-conf [SOURCE...]
                  Read the configuration as a start would (sources as -c, or the default
