@@ -484,6 +484,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jwks_doc"
+path = "fuzz_targets/jwks_doc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
 test = false
