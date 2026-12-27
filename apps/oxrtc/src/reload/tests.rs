@@ -338,3 +338,18 @@ fn the_log_line_names_keys_and_is_one_line() {
     let empty = super::serve::line(&ReloadReport::default());
     assert!(empty.contains("nothing changed"), "{empty}");
 }
+
+#[test]
+fn a_file_replaced_by_something_that_is_not_a_file_is_refused_and_not_opened() {
+    let f = File::new(&file(""));
+    let mut engine = f.engine();
+    // A directory stands for what cannot be told from here on every platform
+    // (a FIFO with no writer, which `File::open` never returns from).
+    std::fs::remove_file(&f.path).expect("remove");
+    std::fs::create_dir(&f.path).expect("a directory in its place");
+    let report = run(&mut engine);
+    let _ = std::fs::remove_dir(&f.path);
+    assert!(!report.ok);
+    assert_eq!(report.failed[0].component, "load");
+    assert!(report.failed[0].error.contains("not a regular file"), "{}", report.failed[0].error);
+}

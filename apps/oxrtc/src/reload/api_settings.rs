@@ -10,6 +10,7 @@
 //! | `api.frame_ancestors` | the next page served |
 //! | `api.web_ui` | the next request for a page |
 //! | `api.reported_version` | the next `GET /api` |
+//! | `api.username`, `api.password` as the ONVIF device's fallback pair | the device at `/onvif/`, when it has no `onvif.username`: its next request |
 //! | `api.local_auth` | nothing: oxrtc always authenticates loopback callers (D7), so the key never had an effect to move |
 //!
 //! A candidate that would leave the API with no credential and no
@@ -19,24 +20,38 @@
 //! granted when it began.
 
 use oxrtc_api::{Settings, SettingsHandle, Swapped};
+use oxrtc_onvif_server::Credential;
 
 use super::{Applied, Change, Component, Prepared};
+use crate::onvif_device::Guard;
 
 /// Applies the live API settings to a running API.
 pub struct ApiSettingsComponent {
     handle: SettingsHandle,
+    /// The ONVIF device, which falls back to the API's Basic pair: it follows.
+    onvif: Option<Guard>,
 }
 
 impl ApiSettingsComponent {
     /// A component that changes the settings `handle` holds.
     pub fn new(handle: SettingsHandle) -> Self {
-        Self { handle }
+        Self { handle, onvif: None }
+    }
+
+    /// Also moves the credential of the served ONVIF device that falls back to
+    /// the API's Basic pair (`/onvif/` must not go on taking a password the
+    /// operator has just replaced).
+    #[must_use]
+    pub(crate) fn with_onvif(mut self, guard: Option<Guard>) -> Self {
+        self.onvif = guard;
+        self
     }
 }
 
 struct PreparedSettings {
     handle: SettingsHandle,
     wanted: Settings,
+    onvif: Option<(Guard, Option<Credential>)>,
 }
 
 /// What a commit says in the log: the groups that moved, never a value.
@@ -58,6 +73,9 @@ fn moved(swapped: Swapped) -> String {
 impl Prepared for PreparedSettings {
     fn commit(self: Box<Self>) -> Applied {
         let open = self.wanted.is_unauthenticated();
+        if let Some((guard, credential)) = self.onvif {
+            guard.apply(credential);
+        }
         let swapped = self.handle.apply(self.wanted);
         if swapped.any() {
             tracing::info!(moved = %moved(swapped), "reload: api settings applied");
@@ -82,7 +100,11 @@ impl Component for ApiSettingsComponent {
 
     fn prepare(&self, change: &Change) -> Result<Box<dyn Prepared>, String> {
         let wanted = Settings::from_config(&change.new.api).map_err(|e| oxrtc_core::spec::redact(&e.to_string()))?;
-        Ok(Box::new(PreparedSettings { handle: self.handle.clone(), wanted }))
+        let onvif = match &self.onvif {
+            Some(guard) => Some((guard.clone(), guard.credential(&change.new, wanted.is_unauthenticated())?)),
+            None => None,
+        };
+        Ok(Box::new(PreparedSettings { handle: self.handle.clone(), wanted, onvif }))
     }
 }
 
@@ -103,6 +125,7 @@ const PREFIXES: &[&str] = &[
     "api.allow_hooks_test",
     "api.allow_path_changes",
     "api.allow_talk",
+    "api.allow_ingest",
     "api.origin",
     "api.frame_ancestors",
     "api.reported_version",

@@ -85,6 +85,10 @@ fn a_stream_change_is_checked_on_the_name_it_writes() {
         [need(Action::Streams, Protocol::Http, named("b")), need(Action::Streams, Protocol::Http, named("a"))]
     );
     assert_eq!(checks("DELETE", "/api/streams?src=cam1"), [need(Action::Streams, Protocol::Http, named("cam1"))]);
+    // A maintenance slate changes what the stream's readers see (F24P3).
+    for method in ["POST", "DELETE"] {
+        assert_eq!(checks(method, "/api/slate?src=cam1"), [need(Action::Streams, Protocol::Http, named("cam1"))]);
+    }
     assert_eq!(
         checks("DELETE", "/api/publish?id=7"),
         [need(Action::Streams, Protocol::Http, Subject::ById("7".into()))]
