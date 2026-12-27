@@ -54,6 +54,13 @@ pub struct Permissions {
     /// time (`talk:`). `webrtc.allow_microphone` is the same switch on the
     /// WebRTC side: either `false` refuses the line, with the key named.
     pub talk: bool,
+    /// `api.allow_ingest` (default `false`, F14 TSOUT3, D48's rule): `POST
+    /// /api/stream.ts?dst=<stream>` and `POST /api/stream?dst=<stream>`, a
+    /// sender (FFmpeg, a script) pushing media into a stream over HTTP. Off
+    /// because it makes the server read a body for as long as the sender
+    /// writes it and replaces what feeds the stream; go2rtc allows it to
+    /// whoever holds the API credential.
+    pub ingest: bool,
 }
 
 impl Default for Permissions {
@@ -69,6 +76,7 @@ impl Default for Permissions {
             hooks_test: false,
             path_changes: false,
             talk: true,
+            ingest: false,
         }
     }
 }
@@ -104,7 +112,7 @@ pub(super) fn reported_version(value: &Value, path: &str) -> Result<ReportedVers
 }
 
 /// Every `api.` key of a permission, in the order the documents list them.
-pub const PERMISSION_KEYS: [&str; 10] = [
+pub const PERMISSION_KEYS: [&str; 11] = [
     "allow_stream_changes",
     "allow_config_read",
     "allow_config_write",
@@ -115,6 +123,7 @@ pub const PERMISSION_KEYS: [&str; 10] = [
     "allow_hooks_test",
     "allow_path_changes",
     "allow_talk",
+    "allow_ingest",
 ];
 
 /// Reads `api.<key>` into `permissions` when it is a permission; whether it was.
@@ -130,6 +139,7 @@ pub(super) fn key(permissions: &mut Permissions, key: &str, value: &Value, path:
         "allow_hooks_test" => &mut permissions.hooks_test,
         "allow_path_changes" => &mut permissions.path_changes,
         "allow_talk" => &mut permissions.talk,
+        "allow_ingest" => &mut permissions.ingest,
         _ => return Ok(false),
     };
     match value {

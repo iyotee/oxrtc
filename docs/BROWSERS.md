@@ -67,3 +67,14 @@ only HLS exists, the browser's own), then MJPEG, each until
 its first picture, and shows the mode it plays; `mode=` forces one. Measured in
 headless Edge on the release build: each mode forced and advancing, the
 fall-back as features are taken away, a phone's width in dark mode.
+
+## A maintenance slate over WebRTC and MSE (F24P3, headless Edge, 2026-12-27)
+
+`scripts/slate_page_proof.mjs` against the real binary and a real camera (go2rtc 1.9.15
+serving FFmpeg's test card at 640x360): the player's WebRTC session and its MSE socket
+stay open across `POST /api/slate` and `DELETE /api/slate` (one offer, one socket from
+the first picture to the last), the video's picture goes from the card (luma deviation
+84 to 86) to a flat slate (22 over WebRTC, 12 over MSE) at the camera's own size and
+back, and over WebRTC `currentTime` and the decoded-frame count rise under the slate. Not measured:
+Firefox and Safari (F24P5), the gap between the last camera picture and the first slate
+picture on the screen.

@@ -116,6 +116,11 @@ td.actions .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .state-connecting, .state-waking, .state-retrying { color: var(--warn); }
 .state-failed { color: var(--bad); }
 .state-idle { color: var(--muted); }
+/* A slate stands in for the source: one colour a cause (F24). */
+.slate-connecting { color: var(--warn); }
+.slate-away, .slate-refused, .slate-failed { color: var(--bad); }
+.slate-forced { color: var(--accent); }
+.badge.slate { min-width: 0; font-variant-numeric: tabular-nums; }
 .error-text { color: var(--bad); }
 details > summary { cursor: pointer; }
 @media (max-width: 720px) {
@@ -194,6 +199,7 @@ table.log td.message { overflow-wrap: anywhere; }
 /* Dialog and messages */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--fg); padding: 1.25rem; max-width: min(32rem, 92vw); }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog input[type="text"] { width: min(26rem, 70vw); }
 dialog .row { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
 #toasts { position: fixed; right: 1rem; bottom: 1rem; display: grid; gap: 0.5rem; z-index: 20; max-width: min(28rem, 92vw); }
 #toasts .toast { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 0.6rem 0.9rem; border-radius: var(--radius); box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }

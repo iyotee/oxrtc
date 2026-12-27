@@ -78,9 +78,18 @@ pub(crate) fn graph(streams: &[StreamSnapshot]) -> String {
             producers.push(producer);
             let host = quoted(&host_of(&source.url));
             let scheme = source.url.split_once(':').map_or("source", |(scheme, _)| scheme);
-            let title = format!("stream={}\nurl={}\nstate={}", stream.name, source.url, source.state.as_str());
+            let slate = source.gap.as_ref().filter(|gap| gap.active);
+            let mut title = format!("stream={}\nurl={}\nstate={}", stream.name, source.url, source.state.as_str());
+            // A slate stands in for the source: the graph says so.
+            let label = match slate {
+                Some(gap) => {
+                    let _ = write!(title, "\nslate={}", gap.cause.name());
+                    format!("{scheme} (slate)")
+                }
+                None => scheme.to_owned(),
+            };
             let _ = writeln!(out, "{host} [group=host];");
-            let _ = writeln!(out, "{producer} [group=producer, label={}, title={}];", quoted(scheme), quoted(&title));
+            let _ = writeln!(out, "{producer} [group=producer, label={}, title={}];", quoted(&label), quoted(&title));
             let _ = writeln!(out, "{host} -> {producer} [label={}];", quoted(&human_bytes(source.bytes)));
             for (index, track) in source.tracks.iter().enumerate() {
                 let node = id();

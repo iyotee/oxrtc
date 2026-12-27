@@ -393,6 +393,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ingest_query"
+path = "fuzz_targets/ingest_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "paths_query"
 path = "fuzz_targets/paths_query.rs"
 test = false
@@ -479,6 +486,13 @@ bench = false
 [[bin]]
 name = "jwt_token"
 path = "fuzz_targets/jwt_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwks_doc"
+path = "fuzz_targets/jwks_doc.rs"
 test = false
 doc = false
 bench = false
@@ -619,6 +633,13 @@ bench = false
 [[bin]]
 name = "rtmp_chunks"
 path = "fuzz_targets/rtmp_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_url"
+path = "fuzz_targets/rtmp_url.rs"
 test = false
 doc = false
 bench = false
@@ -848,6 +869,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "creality_envelope"
+path = "fuzz_targets/creality_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "milestone_json"
+path = "fuzz_targets/milestone_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rtp_sdp"
 path = "fuzz_targets/rtp_sdp.rs"
 test = false
@@ -927,6 +962,13 @@ bench = false
 [[bin]]
 name = "talk_sdp"
 path = "fuzz_targets/talk_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_reject"
+path = "fuzz_targets/rtmp_reject.rs"
 test = false
 doc = false
 bench = false

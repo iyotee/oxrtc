@@ -51,6 +51,11 @@ pub(super) struct GapState {
     /// before a keyframe are of no use and are not kept.
     held: VecDeque<Frame>,
     held_bytes: usize,
+    /// How many frames have left the front of `held` since it was last
+    /// cleared: with `pending_at`, which frame the held keyframe is.
+    popped: u64,
+    /// The count `popped` has when the held keyframe falls out of the bound.
+    pending_at: u64,
     /// The slate runs at least until then ([`GapConfig::min_slate`](crate::GapConfig)):
     /// a source that comes back sooner waits, its first keyframe held with
     /// what follows it, and the cutover is made by the first frame after.
@@ -65,6 +70,10 @@ pub(super) struct GapState {
     origin: Instant,
     /// Where each track of the slate has got to.
     tail: Vec<Option<Tail>>,
+    /// The operator's maintenance slate: the source's frames do not end it
+    /// (they are not kept either), only the operator lifting it lets the
+    /// source's next keyframe do so.
+    forced: bool,
 }
 
 impl GapState {
@@ -83,21 +92,20 @@ impl GapState {
     fn hold(&mut self, frame: Frame, now: Instant) {
         self.held_bytes = self.held_bytes.saturating_add(frame.data.len());
         self.held.push_back(frame);
-        let mut dropped = false;
         while self.held_bytes > CUTOVER_MAX_BYTES
             || self.held.front().is_some_and(|front| now.saturating_duration_since(front.received) > CUTOVER_MAX_AGE)
         {
             match self.held.pop_front() {
                 Some(gone) => {
                     self.held_bytes = self.held_bytes.saturating_sub(gone.data.len());
-                    dropped = true;
+                    self.popped = self.popped.saturating_add(1);
                 }
                 None => break,
             }
         }
-        if dropped && self.pending.is_some() {
-            // The keyframe waited for fell out of the bound: the cutover waits
-            // for the next one.
+        if self.pending.is_some() && self.popped > self.pending_at {
+            // The keyframe waited for fell out of the bound (the sound that
+            // aged before it does not count): the cutover waits for the next one.
             self.held.clear();
             self.held_bytes = 0;
             self.pending = None;
@@ -173,7 +181,19 @@ impl Channel {
 
     /// [`Self::gap_begin`] for a slate that runs at least `min` before a
     /// source that came back takes over ([`GapConfig::min_slate`](crate::GapConfig)).
+    #[cfg(test)]
     pub(crate) fn gap_begin_for(&self, tracks: Vec<TrackInfo>, min: Duration) -> Result<(), PublishError> {
+        self.gap_begin_with(tracks, min, false)
+    }
+
+    /// [`Self::gap_begin_for`] for a maintenance slate when `forced`: the
+    /// source's frames do not end it ([`Self::gap_force`]).
+    pub(crate) fn gap_begin_with(
+        &self,
+        tracks: Vec<TrackInfo>,
+        min: Duration,
+        forced: bool,
+    ) -> Result<(), PublishError> {
         if tracks.is_empty() {
             return Err(PublishError::InvalidTracks("no track"));
         }
@@ -192,10 +212,13 @@ impl Channel {
             live_since: None,
             held: VecDeque::new(),
             held_bytes: 0,
+            popped: 0,
+            pending_at: 0,
             min_until,
             pending: None,
             origin: Instant::now(),
             tail: vec![None; tracks.len()],
+            forced,
         });
         inner.timelines.restart();
         inner.install_tracks(tracks.clone(), false);
@@ -247,6 +270,27 @@ impl Channel {
         self.finish_gap(&mut inner, None, false);
     }
 
+    /// Whether the source has spoken (announced tracks) since the slate began.
+    pub(crate) fn gap_source_spoke(&self) -> bool {
+        self.lock().gap.as_ref().is_some_and(|gap| gap.live_tracks.is_some())
+    }
+
+    /// Tells the slate that runs whether it is the operator's maintenance
+    /// slate: while it is, the source's frames neither end it nor are kept;
+    /// once it is not, the source's next keyframe takes over as from any
+    /// slate (or, as from any, its first frame after 3 s with a discontinuity).
+    pub(crate) fn gap_force(&self, forced: bool) {
+        let mut inner = self.lock();
+        if let Some(gap) = inner.gap.as_mut()
+            && gap.forced != forced
+        {
+            gap.forced = forced;
+            // The wait for a keyframe counts from now, not from the first
+            // frame the maintenance slate set aside.
+            gap.live_since = None;
+        }
+    }
+
     /// Makes the cutover a source held for the slate's minimum length, once the
     /// minimum has passed: the slate's controller calls it at that moment, so a
     /// source that sends nothing more still takes over.
@@ -285,6 +329,9 @@ impl Channel {
         // cadence goes on.
         inner.last_frame = Some(now);
         inner.cadence.frame(now);
+        if gap.forced {
+            return Ok(());
+        }
         let on_keyframe = kind == MediaKind::Video && frame.keyframe;
         let cut = on_keyframe || !has_video;
         if let Some(trigger) = gap.pending {
@@ -300,6 +347,7 @@ impl Channel {
         }
         if cut && gap.waiting(now) {
             gap.pending = Some(frame.received);
+            gap.pending_at = gap.popped.saturating_add(gap.held.len() as u64);
             gap.hold(frame, now);
             return Ok(());
         }

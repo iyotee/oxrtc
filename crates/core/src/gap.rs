@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use thiserror::Error;
 
+pub use crate::gap_force::{ForcedGap, GapForce, MAX_FORCE};
 use crate::media::{Codec, TrackInfo};
 
 /// What a slot carries: the track list a consumer is told (kinds, codecs, clock
