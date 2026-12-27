@@ -174,6 +174,12 @@ pub const ROWS: &[Row] = &[
         "a push; a `dst` naming a stream plays `src` on that stream's speaker (F12C2): the handler then needs Talk on `dst` and api.allow_talk, not Streams",
     ),
     row(&["DELETE"], "/api/streams", Need::Checks(STREAM_DELETE), ""),
+    row(
+        &["POST", "DELETE"],
+        "/api/slate",
+        Need::Checks(STREAM_DELETE),
+        "a maintenance slate on the stream `src` (F24P3): it changes what the stream's readers see, so a Streams grant on it, as removing it",
+    ),
     row(GET, "/api/streams.dot", Need::Checks(API), "the whole graph"),
     row(GET, "/api/publish", Need::Checks(PUSH_LIST), "pushes listed by their stream"),
     row(&["DELETE"], "/api/publish", Need::Checks(PUSH_STOP), "names one by id"),

@@ -84,6 +84,7 @@ mod resource;
 mod routes;
 pub mod rtsptoweb;
 mod session;
+mod slate;
 mod slots;
 mod snapshot;
 mod streams;

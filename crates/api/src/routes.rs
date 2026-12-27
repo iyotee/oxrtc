@@ -175,6 +175,8 @@ pub fn router(state: ApiState) -> Router {
                 .delete(crate::streams::delete),
         )
         .route("/api/streams.dot", get(crate::streams::dot))
+        // The operator's maintenance slate (F24P3, D215).
+        .route("/api/slate", post(crate::slate::post).delete(crate::slate::delete))
         .route("/api/publish", get(crate::publish::list).delete(crate::publish::delete))
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
         .route("/api/restart", post(crate::control::restart))

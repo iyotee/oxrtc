@@ -12320,8 +12320,8 @@ the slate comes.
 the slate on `garden` whatever its source does (cause `forced`, default text
 `garden MAINTENANCE`), `DELETE /api/slate?src=garden` lifts it; both need
 `api.allow_stream_changes`. `text` is at most 256 bytes without a control character
-(a line break is allowed), `for` is a number of seconds from 1 to 86400 (or a duration
-as the other keys write: `90s`, `15m`, `2h`), the stream must exist (404) and a bad value
+(a line break is allowed), `for` is a whole number of seconds from 1 to 86400 (as `duration=` of
+the talk routes), the stream must exist (404) and a bad value
 is a 400 naming the rule. A stream with no `always_available` entry is given the default
 slate while it is forced: the route does not need a configuration, because an operator
 who has to edit the file first has no maintenance mode.
@@ -12338,8 +12338,7 @@ on until the source's next keyframe, the cutover of any slate (the picture is ne
 a broken one), and the log says the stream is online then; with a source that never
 spoke and is not away it ends at once. (4) A text sent while a slate runs is read by
 the next slate: replacing a running slate's picture would need the generator's `update`
-to carry text; the route says so in its answer (`applied: next`), and DELETE then POST
-is the way to change it at once. (5) The timer of `for` is a task owned by the entry:
+to carry text; API.md says so, and DELETE then POST is the way to change it at once. (5) The timer of `for` is a task owned by the entry:
 replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
 
 **Not claimed.** Nothing about the web player here (P3's browser proof).

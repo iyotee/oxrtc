@@ -32,7 +32,7 @@ pub(crate) fn forbidden(key: &str) -> Fail {
     text(StatusCode::FORBIDDEN, format!("disabled by configuration: set api.{key}: true in the file to allow it"))
 }
 
-fn may_change(state: &ApiState) -> Result<(), Fail> {
+pub(crate) fn may_change(state: &ApiState) -> Result<(), Fail> {
     if state.settings().permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
 }
 
