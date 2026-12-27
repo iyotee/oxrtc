@@ -81,6 +81,37 @@ pub fn token(data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `data` as a JWKS document (read from an open source, then from a
+/// trusted one) and as a discovery document. Returns what broke an invariant:
+/// a shared secret taken from an open source, more keys than the bound, a
+/// `kid` longer than the bound, a `jwks_uri` that is not on the issuer's
+/// origin.
+pub fn jwks_doc(data: &[u8]) -> Result<(), String> {
+    use super::discovery::{Origin, jwks_uri};
+    use super::jwks::{MAX_KEYS, MAX_KID_BYTES, parse};
+
+    if let Ok(parsed) = parse(data, false)
+        && parsed.keys.iter().any(|key| key.family() == super::Family::Hmac)
+    {
+        return Err("a shared secret was taken from an open source".into());
+    }
+    if let Ok(parsed) = parse(data, true) {
+        if parsed.keys.is_empty() || parsed.keys.len() + parsed.skipped.len() > MAX_KEYS {
+            return Err("a document gave no key or more than the bound".into());
+        }
+        if parsed.keys.iter().any(|key| key.kid().is_some_and(|kid| kid.len() > MAX_KID_BYTES)) {
+            return Err("a kid longer than the bound was taken".into());
+        }
+    }
+    let issuer = "https://idp.example/realms/main";
+    if let Ok(uri) = jwks_uri(data, issuer)
+        && Origin::of(&uri).ok() != Origin::of(issuer).ok()
+    {
+        return Err("a jwks_uri on another origin was taken".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "fuzzing_tests.rs"]
 mod tests;

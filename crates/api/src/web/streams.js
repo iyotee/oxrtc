@@ -24,6 +24,48 @@
     return (producer.medias || []).map(m => m.split(',').slice(2).join(',').trim() || m);
   }
 
+  /** `00:02:10`: the time since `iso`, as a clock. */
+  function clock(iso) {
+    const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+    const pad = n => String(n).padStart(2, '0');
+    return pad(Math.floor(seconds / 3600)) + ':' + pad(Math.floor(seconds % 3600 / 60)) + ':' + pad(seconds % 60);
+  }
+
+  /**
+   * What a slate that stands in for a source says: `slate: away 00:02:10`
+   * (the clock runs by itself, see `tickSlates`), or `slate: forced (set)`
+   * for a maintenance slate that waits for a viewer.
+   */
+  function slateItems(slate) {
+    if (!slate) return [];
+    const running = slate.active && slate.since;
+    const prefix = 'slate: ' + slate.cause + (running ? ' ' : slate.active ? '' : ' (set)');
+    const badge = el('span', {
+      class: 'badge slate slate-' + slate.cause,
+      title: slate.cause === 'forced' ? 'A maintenance slate is shown instead of this source' : 'A slate is shown instead of this source',
+      data: running ? { since: slate.since, prefix } : {},
+    }, prefix + (running ? clock(slate.since) : ''));
+    const forced = slate.forced || {};
+    return [
+      el('div', {}, badge),
+      forced.text ? el('div', { class: 'muted' }, 'says ', el('code', { text: forced.text.slice(0, 80) })) : null,
+      forced.until ? el('div', { class: 'muted' }, 'until ', new Date(forced.until).toLocaleTimeString()) : null,
+    ];
+  }
+
+  /** Keeps the clocks of the slate badges running between two refreshes. */
+  function tickSlates() {
+    for (const node of document.querySelectorAll('.badge.slate[data-since]')) {
+      node.textContent = node.dataset.prefix + clock(node.dataset.since);
+    }
+  }
+  setInterval(tickSlates, 1000);
+
+  /** Whether a maintenance slate is set on the stream. */
+  function slateSet(info) {
+    return (info && info.sources || []).some(s => s.slate && s.slate.forced);
+  }
+
   function sourceItems(name, info) {
     const sources = Array.isArray(info.sources) && info.sources.length
       ? info.sources
@@ -38,6 +80,7 @@
         el('code', { text: source.url }),
         codecs.length ? el('div', { class: 'muted' }, codecs.join(' · ')) : null,
         source.reads ? el('div', { class: 'muted' }, 'reads ', el('code', { text: source.reads })) : null,
+        slateItems(source.slate),
         source.derived ? el('div', { class: 'muted' }, 'run by this server for its Motion JPEG readers') : null,
         source.error ? el('div', { class: 'error-text' }, source.error) : null,
         source.frames ? el('div', { class: 'muted' }, source.frames + ' frames, ' + OX.bytes(source.bytes)) : null);
@@ -72,11 +115,72 @@
       publish ? el('a', { class: 'button small', href: 'publish.html?dst=' + q(name), title: 'Send this browser\'s camera, microphone or screen into the stream' }, 'Publish') : null,
       el('a', { class: 'button small', href: 'net.html?src=' + q(name) }, 'Connections'));
     if (allow.stream_changes) {
+      const set = slateSet(latest[name]);
       row.append(
+        el('button', {
+          type: 'button',
+          class: 'small',
+          title: set ? 'Stop showing the maintenance slate; the camera comes back at its next keyframe' : 'Show a slate with a message instead of this stream, for its maintenance',
+          onclick: () => (set ? lift(name) : show(name)),
+        }, set ? 'Lift slate' : 'Slate'),
         el('a', { class: 'button small', href: 'add.html?name=' + q(name) }, 'Edit'),
         el('button', { type: 'button', class: 'small danger', onclick: () => remove(name) }, 'Delete'));
     }
     return row;
+  }
+
+  /** Asks what the maintenance slate says and for how long; null when cancelled. */
+  function askSlate(name) {
+    return new Promise(resolve => {
+      const text = el('input', { type: 'text', id: 'slate-text', maxlength: 256, placeholder: 'default: ' + name + ' MAINTENANCE', autocomplete: 'off' });
+      const lasts = el('select', { id: 'slate-for' },
+        el('option', { value: '', selected: true }, 'until I lift it'),
+        el('option', { value: '900' }, '15 minutes'),
+        el('option', { value: '3600' }, '1 hour'),
+        el('option', { value: '14400' }, '4 hours'),
+        el('option', { value: '86400' }, '24 hours'));
+      const ok = el('button', { type: 'submit', class: 'primary' }, 'Show the slate');
+      const cancel = el('button', { type: 'button' }, 'Cancel');
+      const form = el('form', { method: 'dialog' },
+        el('h2', { id: 'slate-title', text: 'Maintenance slate on ' + name }),
+        el('p', { class: 'muted' }, 'Its viewers see a picture with this message instead of the camera. They stay connected, and see the camera again when you lift it.'),
+        el('p', {}, el('label', { for: 'slate-text' }, 'Message'), ' ', text),
+        el('p', {}, el('label', { for: 'slate-for' }, 'Lasts'), ' ', lasts),
+        el('div', { class: 'row' }, cancel, ok));
+      const dialog = el('dialog', { 'aria-labelledby': 'slate-title' }, form);
+      let answer = null;
+      form.addEventListener('submit', () => { answer = { text: text.value.trim(), seconds: lasts.value }; });
+      cancel.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(answer); });
+      document.body.append(dialog);
+      dialog.showModal();
+      text.focus();
+    });
+  }
+
+  async function show(name) {
+    const asked = await askSlate(name);
+    if (!asked) return;
+    const query = ['src=' + q(name)];
+    if (asked.text) query.push('text=' + q(asked.text));
+    if (asked.seconds) query.push('for=' + asked.seconds);
+    try {
+      await OX.api('api/slate?' + query.join('&'), { method: 'POST' });
+      OX.say('Slate shown on ' + name, 'ok');
+      refresh.now();
+    } catch (error) {
+      OX.say('Not shown: ' + error.message, 'bad');
+    }
+  }
+
+  async function lift(name) {
+    try {
+      await OX.api('api/slate?src=' + q(name), { method: 'DELETE' });
+      OX.say('Slate lifted on ' + name, 'ok');
+      refresh.now();
+    } catch (error) {
+      OX.say('Not lifted: ' + error.message, 'bad');
+    }
   }
 
   async function remove(name) {
@@ -140,7 +244,7 @@
       const row = rowOf(name);
       update(row, 'sources', [info.sources, info.producers], () => sourceItems(name, info));
       update(row, 'viewers', info.consumers || [], () => viewerItems(info));
-      update(row, 'actions', [takesPublisher(info), !!allow.stream_changes], () => actions(name));
+      update(row, 'actions', [takesPublisher(info), !!allow.stream_changes, slateSet(info)], () => actions(name));
       const visible = matches(name, info, text);
       row.tr.hidden = !visible;
       if (visible) shown++;

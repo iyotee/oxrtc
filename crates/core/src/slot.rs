@@ -135,6 +135,26 @@ impl Slot {
         self.gap.forced.send_if_modified(|current| std::mem::replace(current, forced) != forced);
     }
 
+    /// What this source's slate is now, when one runs or the operator set a
+    /// maintenance slate on its stream.
+    pub(crate) fn gap_snapshot(&self) -> Option<crate::info::GapSnapshot> {
+        let running = self.gap.running().filter(|_| self.channel.gap_active());
+        let forced = self.gap.link.get().and_then(|link| link.forced());
+        if running.is_none() && forced.is_none() {
+            return None;
+        }
+        let counters = &self.channel.counters;
+        Some(crate::info::GapSnapshot {
+            active: running.is_some(),
+            cause: running.map_or(crate::gap::GapCause::Forced, |(cause, _)| cause),
+            since: running.map(|(_, since)| since),
+            frames: counters.gap_frames.load(Ordering::Relaxed),
+            bytes: counters.gap_bytes.load(Ordering::Relaxed),
+            runs: counters.gap_runs.load(Ordering::Relaxed),
+            forced,
+        })
+    }
+
     /// Ties this source to its stream's gate (the hub, when it builds it).
     pub(crate) fn bind_gate(&self, link: GateLink) {
         let _ = self.gate.set(link);

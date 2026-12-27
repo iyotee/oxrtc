@@ -98,7 +98,7 @@ impl Facts {
             }
         }
         self.fatal = matches!(slot.state(), SourceState::Failed { .. });
-        self.forced = *slot.gap.forced.borrow();
+        self.forced = slot.gap.forced_now();
         self.cause = slot.gap.last_cause();
     }
 
@@ -155,6 +155,8 @@ struct Active {
     shape: Vec<TrackInfo>,
     opened: Instant,
     cause: GapCause,
+    /// When the source went away, on the wall clock.
+    since: SystemTime,
     _counted: Counted,
 }
 
@@ -212,7 +214,14 @@ fn start(
         return Start::Not(None);
     }
     let cause = facts.cause();
-    let wall = SystemTime::now().checked_sub(now.saturating_duration_since(since)).unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut wall =
+        SystemTime::now().checked_sub(now.saturating_duration_since(since)).unwrap_or(SystemTime::UNIX_EPOCH);
+    if cause == GapCause::Forced
+        && let Some(forced) = link.hub.forced(&link.stream)
+    {
+        // A maintenance slate counts from the moment it was set.
+        wall = forced.since;
+    }
     let request = GapRequest { stream: link.stream.clone(), cause, shape, since: wall, config: config.clone() };
     let run = match maker.open(&request) {
         Ok(run) => run,
@@ -221,13 +230,13 @@ fn start(
             return Start::Not(None);
         }
     };
-    if let Err(error) = slot.channel.gap_begin_for(run.tracks(), config.min_slate) {
+    if let Err(error) = slot.channel.gap_begin_with(run.tracks(), config.min_slate, facts.forced) {
         said(&format!("slate not started: {error}"));
         return Start::Not(None);
     }
     slot.gap.said.store(false, Ordering::SeqCst);
     tracing::info!(stream = %link.stream, cause = cause.name(), "stream is offline: slate started");
-    Start::Began(Active { shape: run.tracks(), run, opened: now, cause, _counted: counted })
+    Start::Began(Active { shape: run.tracks(), run, opened: now, cause, since: wall, _counted: counted })
 }
 
 /// Runs until `cancel`: the demand on the slot ended, or the slot was stopped.
@@ -251,14 +260,22 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
         let mut wake: Option<Instant> = None;
         if let Some(running) = active.as_mut() {
             slot.channel.gap_release();
-            // A maintenance slate the operator lifted ends when the source is not away.
+            // A maintenance slate the operator set or lifted: the source's
+            // frames end it only once it is lifted, at its next keyframe (it
+            // says "maintenance" until then); when the source has not spoken
+            // and is not away, lifting ends it at once.
+            slot.channel.gap_force(facts.forced);
+            let handing_back = running.cause == GapCause::Forced && !facts.forced && slot.channel.gap_source_spoke();
             let lifted = running.cause == GapCause::Forced
                 && !facts.forced
+                && !handing_back
                 && setup.as_ref().is_some_and(|(_, config)| {
                     let quiet = config.quiet.unwrap_or_else(|| default_quiet(&slot));
                     matches!(decide(&facts, config, quiet, now), Verdict::Wait(_))
                 });
-            if setup.is_none() || lifted || !slot.channel.gap_active() {
+            // (A maintenance slate of a stream with no section of its own has
+            // no configuration once lifted: it is handed back all the same.)
+            if (setup.is_none() && !handing_back) || lifted || !slot.channel.gap_active() {
                 if slot.channel.gap_active() {
                     slot.channel.gap_end();
                 }
@@ -266,7 +283,7 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
                 tell_shape(&slot, &link, &running.shape);
                 active = None;
             } else {
-                let cause = facts.cause();
+                let cause = if handing_back { GapCause::Forced } else { facts.cause() };
                 if cause != running.cause {
                     running.cause = cause;
                     running.run.update(cause, SystemTime::now());
@@ -305,6 +322,7 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
                 }
             }
         }
+        slot.gap.set_running(active.as_ref().map(|running| (running.cause, running.since)));
         tokio::select! {
             biased;
             () = cancel.cancelled() => break,
@@ -324,6 +342,7 @@ pub(in crate::slot) async fn control(slot: Arc<Slot>, cancel: CancellationToken)
     if active.is_some() && slot.channel.gap_active() {
         slot.channel.gap_end();
     }
+    slot.gap.set_running(None);
 }
 
 /// Says in the log, once, that the source that took over from the slate is of

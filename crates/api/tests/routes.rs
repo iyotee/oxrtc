@@ -10,7 +10,7 @@ use bytes::Bytes;
 use common::*;
 use oxrtc_api::{AnswerError, ApiState, Auth, MAX_BODY_BYTES, SnapshotError};
 use oxrtc_core::{Codec, ConsumerClass, ConsumerTag, Event, TrackInfo, Want};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn version() {
@@ -119,9 +119,17 @@ async fn streams_put_get_delete() {
     // Every source a producer, its URL alone until it connects, as go2rtc
     // lists an idle one (Home Assistant compares that URL with its camera's).
     let producers = json!([{"url": "fake:cam1"}, {"url": "fake:cam1#timeout=5"}]);
-    assert_eq!(all.json(), json!({"cam": {"producers": producers, "consumers": [], "sources": sources}}));
+    // `available` and `online` are MediaMTX's two words, here too (F24).
+    let words = |value: Value| {
+        let mut value = value;
+        value["available"] = false.into();
+        value["online"] = false.into();
+        value
+    };
+    let shown = words(json!({"producers": producers, "consumers": [], "sources": sources}));
+    assert_eq!(all.json(), json!({"cam": shown}));
     let one = api.call(Method::GET, "/api/streams?src=cam").await;
-    assert_eq!(one.json(), json!({"producers": producers, "consumers": [], "sources": sources}));
+    assert_eq!(one.json(), shown);
     let missing = api.call(Method::GET, "/api/streams?src=nope").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 

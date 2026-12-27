@@ -12394,6 +12394,191 @@ than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
 
+## D214 - Creality and Milestone XProtect are two dialects of the pulled WebRTC source, written from go2rtc's clients and Milestone's own sample, with the HTTP of WHEP shared (F29 WH3, 2026-12-27)
+
+F29 WH3 (`crates/webrtc/src/source/{creality,creality_wire,milestone,milestone_wire,milestone_api,milestone_session,http}.rs`).
+
+**What the references do, measured on the binaries and read in the sources.** MediaMTX 1.21.3 has neither: its path
+`source: http://127.0.0.1:1/call/webrtc_local#format=creality` starts an HLS source (`[HLS source] started`) and
+`source: xprotect://127.0.0.1/api` is refused at load with `invalid source`. go2rtc 1.9.15's `crealityClient` posts the
+complete offer as the base64 of `{"type":"offer","sdp":...}` with `Content-Type: plain/text`, checks no status, reads
+the answer the same way and removes from the first media section the first payload type, its `rtpmap` and `fmtp`, and
+every `fmtp` or `rtpmap` that says `x-google`; an answer with no media section is an index out of range. Its
+`milestoneClient` logs in (`GrantValidatorClient`, password grant), `POST`s a session with `cameraId`, `streamId` and
+an always-present `playbackTimeNode`, answers the server's offer and `PATCH`s `{answerSDP}`; it uses the token once,
+never renews it, exchanges no candidate and sends no `DELETE`. Milestone's own sample (`mipsdk-samples-protocol/
+WebRTC_JavaScript`, `rest.js` and `tokenCommunication.js`) shows what go2rtc leaves out: the token lives `expires_in`
+seconds (an hour by default) and is renewed a minute early with `PATCH /Session/<id> {token}`, candidates go both ways
+through `/IceCandidates/<id>`, the request names the camera `deviceId`, takes `includeAudio` and `iceServers`, and a
+playback speed is above 0 and at most 32. The sample's text says `PUT` for the answer where its code and go2rtc's say
+`PATCH`; it documents no `DELETE`.
+
+**What oxrtc does.** Both dialects are registered; the `WH3` refusals are gone. The HTTP client and the headers of a
+session were WHEP's private code and are now `source/http.rs`, used by WHEP, Creality and Milestone alike (one
+`TlsMode`, one redirect policy, one place for a credential to be a sensitive header). Creality is go2rtc's exchange
+with a tolerant reader (padded or unpadded, URL-safe, unwrapped JSON, bare SDP) and a sanitizer that only ever removes
+from the first media section, also drops the skipped codec's `rtcp-fb`, never empties an `m=` line, matches a payload
+type exactly (go2rtc's `HasPrefix` would take `96` for `960`) and is counted. Milestone is go2rtc's exchange plus what
+the sample shows: a token renewed before it ends and given to the session, one new login on a `401` (a second is an
+authentication failure), candidates exchanged for the handshake's bound where the gateway has the endpoint, the
+`DELETE` of the session on close and on a failed run (`404`, `405` and `501` taken as no such call), both camera field
+names, `includeAudio` from `#media`, the source's own ICE servers (never the server's), and the sample's playback
+bound. Its credentials are `#username` and `#password` only: the address's userinfo, `#token` and an `Authorization`
+header are refused, so that the login's credential and a bearer cannot be confused.
+
+**Why this is the same or better.** Everything go2rtc's two clients do is done, with a class for each failure where
+go2rtc is silent (a status, a body that is not an envelope, a reply that is not a session) and a bound on each reply
+(token 16 KiB, session and answer 128 KiB). MediaMTX has neither, so the rows cannot be lost to it. What is not known:
+no printer and no VMS were available, so both endpoints are fakes written from the references (a translator in front
+of go2rtc's WHEP server with the printer's quirk injected; a str0m camera behind a gateway that follows the sample),
+and go2rtc's own client dials each of them first as the oracle. A real XProtect that wants the sample's
+`videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
+anticipate. Listed in the ROADMAP's WH3 line.
+
+## D218 - HTTP ingest: `POST /api/stream.ts?dst=` and `POST /api/stream?dst=` feed an existing stream through the core's ingest registry, opt-in, one publisher a stream, bounded (F14 TSOUT3, 2026-12-27)
+
+**What the references do, measured on 2026-12-27 on the reference binaries.** go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `inputMpegTS`, `internal/http/http.go`
+`apiStream`): `POST /api/stream.ts?dst=<stream>` reads the body with `mpegts.Open`, `POST /api/stream?dst=` with `magic.Open` (any sniffed format), adds the sender
+to the stream's producers and returns when the body ends. Measured: a `dst` that is unknown or empty answers `404 stream not found`; a body of 4,096 zero bytes
+answers `500 mpegts: wrong sync byte` (`stream.ts`) and `500 magic: unsupported header: 00000000` (`stream`); FFmpeg's chunked `-f mpegts` push shows as a producer
+of the stream 1.44 s after FFmpeg starts (H.264, `-re`) and ends `200` with FFmpeg exiting 0; **two pushes to one stream are both producers at once** (ids 2 and
+4, each with its own `bytes_recv`) and both end normally; it needs no setting beyond the API's credential, bounds nothing (no number of ingests, no rate, no
+idle time) and lets any body run for as long as it is written. MediaMTX 1.21.3 has no HTTP ingest (its publishers are RTSP, RTMP, SRT, WebRTC, HLS pulls and
+the like), so there is no row to be measured against.
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **The same two routes, the same words where go2rtc has them**: `dst` names the stream and it must exist (`404 stream not found`, an empty `dst` too); the
+   body is read at the pace the sender writes it, chunked or with a `Content-Length`; the response ends when the body does (`200`); `stream.ts` forces
+   MPEG-TS (a stray body is not guessed), `stream` tells the format from the first 64 KiB and reads what the raw-format registry does (MPEG-TS on 188, 192 and 204
+   bytes, H.264 and H.265 Annex B, ADTS, WAV, Y4M, Motion JPEG).
+2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
+   `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
+   `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher
+   in the stream's listing (`publisher.protocol: http`, the sender's address) and the operator's `kick`. The bytes go through the raw-format `Pump` with the
+   transport-stream reader of the `udp://` source (D168), so consumers see tracks and frames exactly as from a camera and the stream recovers, its readers resuming
+   at a keyframe, when a push ends and another begins.
+3. **Off unless the file turns it on**: `api.allow_ingest` (default `false`, read at every request, so a reload moves it), `403` naming the key. go2rtc allows
+   the push to whoever holds the API credential; oxrtc's write routes are opt-in (D48). The request also needs the API's credential like every route and, with
+   scoped credentials, `Publish` on `dst` (`authz/table.rs`); the registry itself asks for no second one on HTTP (`apps/oxrtc/src/ingest.rs` `Gate`: the API has
+   authenticated the request before the registry sees it).
+4. **Bounded where go2rtc is not**: `api.max_ingests` (8) and `api.max_ingests_per_ip` (2) open at once, `503` past them; `api.ingest_max_mbit` (100) a
+   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due); 15 s without a
+   byte, or without a frame once the format is told, ends the push (`408`/`400`); the sender's address is the registry's per-address count too. No total size:
+   a live feed is one request, which is why the routes sit under no deadline and no body limit (`routes.rs`, the `ingest` group).
+5. **A body that is not media is told so**: `400` with the reason for bytes no format claims (go2rtc `500`), `415` for a format the build recognises and does not
+   read as a source; nothing of the body is printed (the first bytes go to the debug log only, as the pump's rule is).
+
+**Proven on the real path** (`apps/oxrtc/tests/ingest_http.rs`, FFmpeg 8.0.1 as the sender with `-re`, its HTTP muxer chunked, the API's Basic credential in a
+header): H.264 and AAC pushed as MPEG-TS and read back through `ffprobe` over `stream.ts` and over RTSP (both `h264` and `aac`), the listing naming the
+publisher, the push ending `200` and leaving the stream unfed, a second push feeding it again; `-f h264` and `-f adts` pushed to `/api/stream` and told by
+their first bytes; the refusals (`403` naming the key, `401`, `404`, `400`); a second push cutting the first (FFmpeg exits non-zero within 12 s of a 20 s
+push); a body that goes quiet ended by the server. go2rtc 1.9.15 received the same push as the peer (a producer after 1.44 s, FFmpeg exiting 0). Not done in
+this step: HEVC with Opus and the browser read of the pushed stream (headless Edge, WebRTC frame code), the bench TS06 (TSOUT6), a fuzz target of the query
+(`dst` and the sniff verdict are covered by the pump's and the sniffer's own targets).
+
+## D215 - A maintenance slate: the operator shows a slate on a healthy stream, and lifting it hands the stream back at a keyframe (F24 P3, 2026-12-27)
+
+**What the references do.** Neither has it. MediaMTX 1.21.3 makes the slate of
+`alwaysAvailable` only when a path's source is offline (`internal/stream/offline_sub_stream.go`
+is started by the path when the source goes away); its API (`api/openapi.yaml`) can set
+`alwaysAvailable` in a path's configuration, which takes effect when the path is next
+without a source, not on a live one, and has no route that puts a picture on a healthy
+path. go2rtc 1.9.15 has no slate at all (a camera that goes away freezes its readers; a
+read of its sources finds neither a slate nor a maintenance mode). An operator who
+needs "back at 5" for a camera under repair has, with either, to stop the camera and hope
+the slate comes.
+
+**What oxrtc does.** `POST /api/slate?src=garden&text=BACK%20AT%205&for=3600` shows
+the slate on `garden` whatever its source does (cause `forced`, default text
+`garden MAINTENANCE`), `DELETE /api/slate?src=garden` lifts it; both need
+`api.allow_stream_changes`. `text` is at most 256 bytes without a control character
+(a line break is allowed), `for` is a whole number of seconds from 1 to 86400 (as `duration=` of
+the talk routes), the stream must exist (404) and a bad value
+is a 400 naming the rule. A stream with no `always_available` entry is given the default
+slate while it is forced: the route does not need a configuration, because an operator
+who has to edit the file first has no maintenance mode.
+
+**Design choices.**
+(1) The state lives in the hub by stream name, not on a slot: a stream rebuilt by a reload
+or a `PUT` keeps its maintenance slate, a removed stream forgets it, and every slot
+of a stream sees it. (2) While it runs, the source's frames neither end it nor are kept:
+the channel's cutover is for a source that comes back, and a healthy source "coming
+back" every keyframe made the slate flash (found by the first test: two generators opened
+in two seconds). They still count for the watchdog and the cadence, so a camera that dies
+behind a maintenance slate is restarted as ever. (3) Lifting does not cut: the slate goes
+on until the source's next keyframe, the cutover of any slate (the picture is never
+a broken one), and the log says the stream is online then; with a source that never
+spoke and is not away it ends at once. (4) A text sent while a slate runs is read by
+the next slate: replacing a running slate's picture would need the generator's `update`
+to carry text; API.md says so, and DELETE then POST is the way to change it at once. (5) The timer of `for` is a task owned by the entry:
+replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
+
+**Not claimed.** Nothing about the web player here (P3's browser proof).
+
+## D216 - The signing keys of the `jwt` method: fetched at first use, renewed on a rotation, kept through an outage (F20X3, 2026-12-27)
+
+`crates/auth/src/jwt/{jwks,keyset,discovery}.rs` and `crates/auth/src/transport.rs` give the `jwt` method its keys from
+a JWKS: read from a document, fetched through a trait (`HttpTransport`: the binary implements it with F20X1's bounded
+client, a test with a script or a socket), renewed on a schedule and on a miss. What MediaMTX 1.21.3 does, measured with
+`scripts/auth_jwks_rotation_mtx.py` (MediaMTX on a Python stand-in that counts what it is asked; 404 = authenticated,
+401 = refused): go2rtc 1.9.15 has no JWT. MediaMTX fetches the JWKS **at the first request after an hour** (`jwksRefreshPeriod`)
+and on `POST /v3/auth/jwks/refresh`, and at no other time: a token of a key published a second ago is **refused (401)
+until the hour is up** (measured: refused at once and 5 s later, accepted after the API call, which cost one fetch);
+**200 tokens with invented kids cost 0 fetches** (it never looks again, which is also why a rotation is not followed);
+while the stand-in answers 500 **each of 20 requests makes a fetch** (20 fetches, 20 answers of 401: an outage of the
+identity server reads as "wrong credentials", and a client that retries makes the identity server's outage worse); the
+first request after it recovers passes. The refresh endpoint is open when the configuration excludes `api` (the
+stand-in's did), which is a way to make the server fetch at will.
+
+- **First use, not start.** Nothing is fetched at start (an identity server that is down at boot must not stop the
+  gateway); the first token fetches. A fetch that fails is `Unavailable` (503, `retry_after`), not a refusal, and the
+  next attempt waits 1 s, then 2, 4... up to 60 s: 20 requests in one second cost **one** fetch (the socket test counts
+  it on a real stand-in). Better than MediaMTX on the two rows it loses: the answer says "not judged" and the identity
+  server is asked in proportion to its health.
+- **Periodic.** Every `jwt.refresh_s` (3600, MediaMTX's constant) the first request that finds the set old fetches it;
+  the others go on with the keys they have, they do not queue behind a slow fetch (MediaMTX holds its mutex for the whole
+  call: every request waits). A conditional GET (`ETag` / `If-None-Match`) turns a renewal into a 304 where the server
+  speaks it; a body equal to the last one changes nothing and keeps the memory of verified tokens, a different one
+  replaces the keys and forgets that memory (a revoked key does not keep vouching).
+- **A miss fetches at once, at most every `jwt.refresh_min_s` (60).** A token the keys cannot verify (unknown `kid`, or a
+  signature that fails: a token without `kid`, or a rotation that reused a name) fetches the set and is verified again
+  on the same request. A rotation is followed in at most a minute, not an hour (MediaMTX: never, without the API call), and
+  a flood of invented kids or forged signatures costs one fetch a minute whatever its size (measured over a socket:
+  300 tokens, 2 requests at the stand-in). The price is said: for up to a minute after a fetch a token of a key published
+  since is refused, and a client that retries then succeeds.
+- **Stale keys serve, then stop.** A renewal that fails (the server down, 500, an unreadable or empty document, a body
+  past 128 KiB) keeps the keys that work, up to `jwt.max_stale_s` (86400) after the last good fetch; then the set is
+  dropped and the answer is 503 again. An identity server that is down for an hour does not log everybody out (MediaMTX:
+  an error from the first request after the hour). A refresh that gives a document with no usable key never replaces
+  working keys.
+- **What a document may hold.** At most 128 KiB and 64 keys (a bigger document is refused whole; MediaMTX reads at most 128 KiB), strict JSON (a repeated member is refused at any depth); RSA, EC P-256/384/521 and OKP Ed25519 by
+  `kty`/`crv`; `use` other than `sig`, `key_ops` without `verify`, an `alg` that names another family than the key's
+  (an RSA key saying `HS256`), a JWK that carries private members, a curve or type the verifier does not read, and an RSA
+  key under 2048 bits are **skipped** with a reason that never quotes the key (`GET /api/auth` will show the count); `x5c`
+  and unknown members are ignored. A document with no usable key is refused whole. golang-jwt's `keyfunc` takes any
+  well-formed key (a 1024-bit RSA key verified in D155's measurement).
+- **`oct` keys only where a secret may travel.** A shared secret in a JWKS is taken from a local file, or from an
+  `https` source whose certificate is pinned (`jwks_fingerprint`); from an `http` or unpinned source it is skipped
+  (`jwks::Skip::SecretFromOpenSource`). MediaMTX cannot hold a shared secret through a JWKS at all.
+- **Discovery.** `issuer_discovery: true` reads `<issuer>/.well-known/openid-configuration` (the trailing slash dropped,
+  OpenID Connect Discovery section 4), requires its `issuer` to be the configured one and its `jwks_uri` to be on the
+  issuer's origin (scheme, host, port), asks it once and asks again only after a failed fetch. MediaMTX has no
+  discovery: the operator copies the `jwks_uri` into `authJWTJWKS`.
+- **A file** (`jwks_file`) is looked at every 5 s by its length and modification time, read again only when they
+  change, and looked at again one second after the last look when a token's key is unknown. A file that vanishes keeps
+  the keys in use and shows the error.
+- **The pin** (`jwks_fingerprint`, MediaMTX's `authJWTJWKSFingerprint`) is a SHA-256 digest in hex, either case, with or
+  without colons, with or without `sha256:`; refused beside an `http` URL or a file.
+- **Forced refresh** (`KeySet::refresh_now`, for `POST /api/auth/jwks/refresh`, which needs the `api` action where
+  MediaMTX's was open): at most once a second, answers with the number of keys or the failure.
+
+Not done, and said: the binary does not implement `HttpTransport` yet (F20X1's client has not landed: the `https` and
+pinned paths are proven by the pin's parser and by the transport contract, not by a handshake; the real-socket tests are
+`http` on loopback), the `jwt:` keys are not read from the file (`KeySetConfig` is built by the caller until the method
+is assembled), and Keycloak itself was not run (no Docker here): its multivalued-attribute and string claims are
+covered by D155's fixtures.
+
 ## D220 - The web login lets in any principal, and its session holds the grant (F20H3)
 
 **Decision.** `POST /api/login` takes {username, password} or {token} as before
