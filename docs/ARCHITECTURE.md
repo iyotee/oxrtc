@@ -164,6 +164,7 @@ JWK's numbers, a shared secret) and never lets one change family, `verify.rs` is
 `claims.rs` reads the payload (through `json.rs`, a reader that refuses a repeated key) into an `Identity`, and `mod.rs`'s
 `Verifier` runs them in that order with a bounded memory of verified tokens. It reads no clock and opens no socket: the
 caller passes `now` and the keys.
+`jwt/jwks.rs`, `jwt/keyset.rs` and `jwt/discovery.rs` with `transport.rs` (F20X3, D216) give it keys from a JWKS: `jwks::parse` reads a document (128 KiB, 64 keys, strict JSON, a key skipped with a reason that never quotes it: encryption, no `verify`, private members, another family's `alg`, a short RSA key, an `oct` from an open source), `KeySet` fetches it through the `HttpTransport` trait (the binary implements it with F20X1's one-shot client; this crate opens no socket) at first use, every `refresh_s`, at once on a token its keys cannot verify but at most every `refresh_min_s`, keeps stale keys to `max_stale_s`, backs off 1 s to 60 s after a failure (503, not 401), reads a `jwks_file` by its length and time, and follows `issuer_discovery` to a `jwks_uri` on the issuer's own origin; `state()` is what `GET /api/auth` shows (no key material) and `refresh_now()` is `POST /api/auth/jwks/refresh`.
 
 `crates/rtsp-tunnel` (`oxrtc-rtsp-tunnel`, F13T1, D82) is a seventh: RTSP carried
 over WebSocket and over HTTP (the QuickTime tunnel), as state machines on bytes
@@ -408,10 +409,23 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   process (`Channel::last_shape`, never from a slate), else H.264 alone; a video codec the maker cannot make becomes
   `codec` or H.264, a sound it cannot make is dropped. The task publishes what the generator has due (1,024 frames
   a poll at most, 5 ms to 1 s between polls) and stops it when the channel cut over, when the stream lost its
-  configuration or when a maintenance slate was lifted; `always_available.max_active` generators run at once over
+  configuration; `always_available.max_active` generators run at once over
   the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
   has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
   probe deadline for a codec it already knows.
+  The operator's maintenance slate (F24P3, D215; `gap_force.rs`): `Hub::force_gap(stream, Some(GapForce { text, lasts }))`
+  gives a stream the cause `forced` on a healthy source, `None` lifts it, `Hub::forced_gap` reads it. The hub keeps
+  it by stream name (`ForcedSet`, 4096 at most, text 256 bytes without a control character, `lasts` from 1 s to 24 h
+  with a timer task aborted when the entry is replaced or lifted; `Hub::remove` forgets it), and a stream with no
+  `always_available` entry is given the default `GapConfig` for as long as it is forced, the operator's text being
+  its `forced` text. The controller reads it with its other facts, so it needs a reader to run, as any slate does;
+  while it runs, the source's frames neither end it nor are kept (`Channel::gap_force`: they still count for the
+  watchdog and the cadence, so a source that dies behind it is still restarted), and lifting hands the stream back at
+  the source's next keyframe as from any slate (its text stays "maintenance" until then), at once when the source
+  never spoke and is not away. A text sent while one runs is read when the next slate starts. `SourceSnapshot::gap`
+  (`GapSnapshot`: active, cause, since, the slate's own frames, bytes and runs, the maintenance slate set) and
+  `StreamSnapshot::{available, online}` (MediaMTX's two words: a slate makes a stream available, only a source that
+  delivers makes it online) are the one definition the listings read.
   The switch is made invisible in both directions (F24A3, D169). The slate's frames are dated from its origin (the
   instant `gap_begin` ran: `received = origin + pts`, not the moment the generator was polled), so every track of a
   slate shares one origin and a sound and its picture start together; the channel keeps where each slate track got to
@@ -1694,7 +1708,7 @@ speak only to the API: what they show and do is what any client can (D50).
 | `web.rs` | the files, their routes, their headers (the policy and the tag of any `Host` and `If-None-Match` fuzzed: `fuzz/fuzz_targets/web_headers.rs`, `fuzzing::web_headers`) |
 | `web/login.html`, `login.js` | the login (D58): the token, or the user name and password, `POST`ed once as JSON to `/api/login`, never stored; straight on to `next` (a page name of this server only) when `GET /api` already answers; the wrong-credential and limit messages |
 | `web/common.js` | `OX`: an element builder that writes text, never HTML; `api` (`fetch` with the server's words on a refusal, the login page on a `401`), *Log out* in the header where `GET /api` says `session: true`, the footer (`GET /api`: version, uptime, output memory, the file), `data-needs` (an element shown only where `GET /api`'s `allow` says the route answers, removed otherwise), the copy button (the clipboard API on a secure page, a selection otherwise), the polling that pauses while the page is hidden, the modal question (`<dialog>`) |
-| `web/index.html`, `streams.js` | the streams (`GET /api/streams` each second): sources with their state, codecs and error, viewers, play (several at once, in the modes ticked), links, edit, delete; a row's cell written again only when what it shows changed (focus and open details kept) |
+| `web/index.html`, `streams.js` | the streams (`GET /api/streams` each second): sources with their state, codecs and error, viewers, play (several at once, in the modes ticked), links, edit, delete; a row's cell written again only when what it shows changed (focus and open details kept); a source a slate stands in for carries a badge `slate: away 00:02:10` (the cause and a clock that runs by itself between two refreshes; `slate: forced (set)` for a maintenance slate waiting for a reader) and the stream a **Slate** button that asks for a message and a time (`POST /api/slate`) or, while one is set, **Lift slate** (`DELETE /api/slate`), behind `api.allow_stream_changes` like Edit and Delete (F24P3, D215) |
 | `web/stream.html`, `session.js`, `player.js` | the player (`player.js`: the players, go2rtc's query; `session.js`: one attempt in one mode and what the browser can play): what the browser has is read once (`RTCPeerConnection`, `MediaSource` or `ManagedMediaSource` and the codecs `isTypeSupported` takes, `canPlayType` of HLS), never its `User-Agent`; WebRTC (WHEP: `POST /api/webrtc`, the resource deleted at the end), MSE (`/api/ws`'s `mse`, the buffer held near its live edge and trimmed), HLS (`hls.js` over MSE, the browser's own where it has no MSE), MJPEG (`stream.mjpeg` in an `<img>`), tried in that order (or go2rtc's `mode`, the n-th the n-th `src`'s, `webrtc/tcp` with the answer's UDP candidates left out, `mp4` as MJPEG), each until its first picture (30 s at most), the next on failure, the same again after a pause that grows to 15 s when one stops; the mode shown and forced by hand; a `src` that names no stream of this server played only once the operator clicks for it (its `/api/ws` and `frame.jpeg` would set a stream from it: a link of another site must not) |
 | `web/hls.js` | `OXHls.Reader`: this server's fMP4 playlists read over MSE - the master's `CODECS`, the init segment, then each complete segment from the newest, the playlist read again at 0.4 of its target duration |
 | `web/links.html`, `links.js` | every address of a stream (the player in each mode, WHEP, `/api/ws`, `stream.mp4`, `frame.mp4`, `stream.m3u8` in both forms, `stream.mpd`, `stream.mjpeg`, `frame.jpeg`, RTSP on the port `GET /api` gives, an FFplay line, the state, the probe, the graph), each with a copy button |
@@ -2058,7 +2072,10 @@ never a value.
 client both: the two ends share the wire, where RTSP's server and client share
 nothing. Today it is the wire alone, as state machines on bytes with no socket
 and no clock; nothing listens yet (SRV3). Its commands are read and answered by
-the server session (SRV2, D204).
+the server session (SRV2, D204). The client's address book (`url.rs`, `client_tls.rs`,
+CLI2, D92) is pure too - no socket - and depends on `oxrtc-core` for
+`SourceSpec`'s notation and redaction, which every other driver's URL already
+uses.
 
 | Module | What it does | Bounds |
 |---|---|---|
@@ -2067,12 +2084,15 @@ the server session (SRV2, D204).
 | `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
 | `message.rs` | the message types and the control messages 1 to 6 | |
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
+| `url.rs` | `RtmpUrl::parse` for `rtmp`/`rtmps`/`rtmpx` (CLI2, D92): host, port (scheme default when absent), `user:pass@`, the application/key split (the whole rest of the path and query is the key, unlike go2rtc's one segment), `#app=`/`#key=` overrides, `#flashver=`/`#swfurl=`/`#pageurl=`, `tc_url()` and `play_path()`; `Display`/`Debug` go through `SourceSpec::redacted` | the key and any password never shown outside `redacted()`; `tc_url` never carries the key |
+| `client_tls.rs` | the TLS policy of `rtmps`/`rtmpx` (CLI2, D92): verify a name by default, not an IP literal, never on `rtmpx`, `#verify`/`#insecure`/`#fingerprint=` override it; pure - `oxrtc_net::Tls` runs the handshake this decides (CLI3, CLI4) | `rtmp://` has no policy at all |
+| `challenge.rs` | the answer to an authentication challenge (CLI2, D92): `parse_rejection` reads the description of a rejected `connect` (Adobe `authmod=adobe`, Limelight `authmod=llnw`), `Challenge::answer` builds the query of the next `connect` (the user step, or the response: `base64(md5(base64(md5(user+salt+password))+opaque+nonce))` for Adobe, matching FFmpeg 8.0.1), `with_query` joins it to the application; pure, no socket | description 2 KiB, a value 256 bytes of printable ASCII with no `?` or `#`, a user without `& ? #` or a space; the password only hashed, never shown |
 | `command.rs` | a command or data message as a `Command` (name, transaction, arguments) and a `Request` (one variant a command: `connect`, `publish`, `play`, `createStream`...), the `connect` object bounded (`ConnectInfo`, `fourCcList`), where a `play` starts (`PlayStart`, FFmpeg's milliseconds too) | text fields 2048 characters, 32 four-cc codes of 8, AMF within `oxrtc_flv::amf::Limits` |
 | `reply.rs` | `_result`, `_error`, `onStatus`, `onFCPublish`, `\|RtmpSampleAccess` as messages, the status codes as constants, the chunk stream ids | descriptions chosen by the session, never the key |
 | `names.rs` | how an address reaches a stream: candidates `app/key`, `app`, `key`, credentials out of the query, the rest the reader's wish | 128 characters a name, 2048 of query |
 | `session/server.rs`, `session/answers.rs` | `ServerSession`: `on_message` to `Action`s (`Send`, `SetChunkSize`, `Event`, `Close`), the caller's answers (`publish_started`, `publish_refused`, `play_started`, `play_refused`, `stream_ended`), `received` for acknowledgements, `finish` for the streams to release | 4 message streams, 64 commands before the first publish or play, 64 unknown commands |
 | `session/aggregate.rs`, `session/data.rs` | aggregate messages split onto the connection's clock; `@setDataFrame` and `onMetaData` | 256 messages an aggregate |
-| `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+| `fuzzing.rs` | the harnesses of `rtmp_handshake`, `rtmp_chunks`, `rtmp_url` and `rtmp_reject` | |
 
 `tests/session.rs` drives the server session on a real socket: FFmpeg 8.0.1
 publishes through it (every tag arrives as an event, in order) and plays from

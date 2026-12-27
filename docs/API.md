@@ -366,6 +366,46 @@ and carries `publisher`: `protocol`, `remote_addr`, `user`, `age_ms`; as a
 producer it is named by the protocol (`format_name`). go2rtc shows a source that
 keeps failing as nothing at all.
 
+**A slate (F24).** `StreamInfo` also has `available` (the stream has tracks to
+read, a slate's included) and `online` (a source delivers its own media), the
+two words of MediaMTX's paths. While a slate runs on a source, or the operator
+set one (`POST /api/slate`), its entry in `sources` carries
+`slate`: `active`, `cause` (`connecting`, `away`, `refused`, `failed`,
+`forced`), `since` (RFC 3339: when the source went away or the maintenance slate
+was set), `shape` (the codecs it carries, while it runs), its own `frames`, `bytes`
+and `runs`, and `forced` (`text`, `until`) for a maintenance slate. The source's
+own `frames` and `bytes` never count it, `state` stays what the source's is
+(`retrying`, `connecting`...), and its `producers` entry lists no `medias`, so a
+client that asks which cameras deliver (openIVR, Home Assistant's `go2rtc-client`
+reads only the `url`) never reads a slate as one that does.
+
+### `POST /api/slate`
+
+**oxrtc only. `api.allow_stream_changes`.** `?src=<name>[&text=<text>][&for=<seconds>]`
+shows a slate on the stream whatever its source does (cause `forced`), for the
+maintenance of a camera: its readers keep their session and see the slate from
+the next picture, `for` ends it by itself after 1 to 86400 whole seconds, and
+the stream does not need an `always_available` entry (the default slate is made
+for it while it is forced). `text` is at most 256 bytes with no control
+character (a line break is allowed; placeholders as `always_available.text`),
+default the stream's `always_available.text.forced`, else its name over
+`MAINTENANCE`. `200 {"src", "text", "until"}`; `400` with the reason for a bad
+`text` or `for` or a missing `src`; `403` while the permission is off or for a page
+of another site; `404` for a name that is no stream; `501` for a build with no
+slate maker. A slate needs a reader to run (as any slate does) and is listed
+as set, `active: false`, until one comes. The same request again changes
+nothing a reader sees; a new text is read by the next slate, so lift one and set
+another to change what a running one says. Not saved in the file, and gone with
+the stream or at a restart.
+
+### `DELETE /api/slate`
+
+**oxrtc only. `api.allow_stream_changes`.** `?src=<name>` lifts the maintenance
+slate; `200` also when none was set, `404` for a name that is no stream. The
+stream goes back to its source at the source's next keyframe, as from any slate
+(its readers never see a broken picture, and no session ends), at once when the
+source has not spoken.
+
 ### `PUT /api/streams`
 
 **`api.allow_stream_changes`** (on by default). `?name=<name>&src=<source>[&src=...]`

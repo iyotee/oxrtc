@@ -484,6 +484,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jwks_doc"
+path = "fuzz_targets/jwks_doc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "origins"
 path = "fuzz_targets/origins.rs"
 test = false
@@ -619,6 +626,13 @@ bench = false
 [[bin]]
 name = "rtmp_chunks"
 path = "fuzz_targets/rtmp_chunks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_url"
+path = "fuzz_targets/rtmp_url.rs"
 test = false
 doc = false
 bench = false
@@ -927,6 +941,13 @@ bench = false
 [[bin]]
 name = "talk_sdp"
 path = "fuzz_targets/talk_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_reject"
+path = "fuzz_targets/rtmp_reject.rs"
 test = false
 doc = false
 bench = false

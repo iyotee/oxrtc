@@ -54,3 +54,14 @@ fn a_source_a_client_publishes_into_is_live_as_a_running_one_is() {
     assert!(NET.contains("OX.live(state)"));
     assert!(!STREAMS.contains("=== 'running'") && !NET.contains("=== 'running'"));
 }
+
+#[test]
+fn every_cause_of_a_slate_has_its_colour_and_the_page_asks_the_server_for_the_maintenance_slate() {
+    for cause in oxrtc_core::GapCause::ALL {
+        let class = format!(".slate-{}", cause.name());
+        assert!(STYLE.contains(&class), "style.css has no {class}");
+    }
+    // The page's slate button is the API's two routes, nothing of its own.
+    assert!(STREAMS.contains("'api/slate?'") && STREAMS.contains("api/slate?src="));
+    assert!(STREAMS.contains("method: 'POST'") && STREAMS.contains("method: 'DELETE'"));
+}

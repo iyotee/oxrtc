@@ -436,6 +436,8 @@ components:
     StreamInfo:
       type: object
       properties:
+        available: { type: boolean, description: "oxrtc only (MediaMTX's word): the stream has tracks to read, a slate's included." }
+        online: { type: boolean, description: "oxrtc only (MediaMTX's word): a source delivers its own media; false while a slate stands in for it." }
         producers:
           type: array
           description: Every source; its url alone until it has connected.
@@ -487,6 +489,23 @@ components:
                   user: { type: string }
                   age_ms: { type: integer }
               derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources (the Motion JPEG transcode, the publisher: source a client's publication added); written only when true" }
+              slate:
+                type: object
+                description: "oxrtc only: written while a slate runs on the source or a maintenance slate is set (always_available, POST /api/slate); the source's own counters above never count it, and its producer lists no media"
+                properties:
+                  active: { type: boolean, description: "Whether it runs now; a maintenance slate set while nobody reads does not." }
+                  cause: { type: string, enum: [connecting, away, refused, failed, forced] }
+                  since: { type: string, format: date-time, description: "When the source went away, or the maintenance slate was set." }
+                  shape: { type: array, items: { type: string }, description: "What it carries, as codec names, while it runs." }
+                  frames: { type: integer }
+                  bytes: { type: integer }
+                  runs: { type: integer }
+                  forced:
+                    type: object
+                    description: The maintenance slate set on the stream.
+                    properties:
+                      text: { type: string }
+                      until: { type: string, format: date-time }
 
 paths:
   /api:
@@ -823,6 +842,39 @@ paths:
         - { name: src, in: query, description: Repeat for several streams; every stream without., schema: { type: string } }
       responses:
         "200": { description: OK, content: { text/vnd.graphviz: {} } }
+
+  /api/slate:
+    post:
+      tags: [Streams]
+      summary: Show a maintenance slate on a stream whatever its source does, until it is lifted or its time is up (oxrtc only) (api.allow_stream_changes)
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: text, in: query, description: "What it says: at most 256 bytes, no control character (a line break is allowed); placeholders as always_available.text. Default: the stream's always_available.text.forced, else the stream's name and MAINTENANCE.", schema: { type: string } }
+        - { name: for, in: query, description: "Whole seconds from 1 to 86400 after which it ends by itself; absent: until it is lifted.", schema: { type: integer, minimum: 1, maximum: 86400 } }
+      responses:
+        "200":
+          description: Set (a reader sees it from its next picture; with no reader it starts with the first).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  src: { type: string }
+                  text: { type: string }
+                  until: { type: string, format: date-time }
+        "400": { description: "src missing, or a text or for refused with its reason." }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
+        "501": { description: This build installs no slate maker. }
+    delete:
+      tags: [Streams]
+      summary: Lift the maintenance slate; the stream is handed back at its source's next keyframe (oxrtc only) (api.allow_stream_changes)
+      parameters: [{ $ref: "#/components/parameters/src" }]
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: src missing. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
 
   /api/preload:
     get:

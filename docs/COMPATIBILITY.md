@@ -1720,6 +1720,7 @@ openIVR's side of the switch (listed in the ROADMAP too).
 | `PUT /api/streams?name=N&src=A&src=B`, 200 or 201 read as success; a `400` whose body holds `yaml:` makes openIVR rewrite the file and restart (no oxrtc answer says `yaml:`) | `:2094`, `:2156` | `routes.rs:147`; `routes.rs` `streams_put_get_delete` | ok |
 | `DELETE /api/streams?src=N` for the stream and its `_sub`, `_rec`, `_src`; only the main one's `200` or `204` is read | `:979-993` | `routes.rs:168` | ok |
 | `GET /api/streams`: `producers[].medias` strings (`"audio, recvonly, PCMA/16000"`, direction seen from the server), `producers[].receivers[].codec.codec_type` and `.packets` (omitted at 0), `consumers[].format_name == "preload"`, `consumers[].medias` (`"audio, sendonly, OPUS"`) | `:252-355` | `info.rs`; `routes.rs` `streams_json_shape` | ok |
+| `GET /api/streams` gains `available`, `online` (MediaMTX's two words) and `sources[].slate` while a slate runs or one is set (F24P3); a slate is no producer: its `producers` entry keeps the `url` alone, so a client reading the go2rtc shape (Home Assistant's `go2rtc-client` takes `url`, openIVR's liveness takes `medias`) never reads it as a camera that delivers; `POST`/`DELETE /api/slate` has no equivalent in either reference (D215) | none (additive keys; go2rtc 1.9.15 and MediaMTX 1.21.3 have no maintenance slate) | `slate_routes.rs`, `routes.rs` `streams_put_get_delete` | new |
 | `PUT /api/preload?src=camera_N_rec&audio=opus` and `&video=` (an empty value): `200` once the tracks are known, `500` with a reason when a wanted media cannot be produced, waited for up to 90 s; one at a time from openIVR, but oxrtc takes them in parallel | `:1328`, `:189` | `preload.rs` (every case) | ok |
 | A preload of a stream that does not exist: go2rtc answers `500 streams: stream not found: N`. A `404` would be read as "no preload in this server" and every hold given up until the next restart (`_holds_unsupported`) | `:1089-1098` | `routes.rs:184`; `preload.rs` `a_preload_of_an_unknown_stream_is_a_500_not_a_404` | fixed |
 | A second preload replaces the first once it holds; a failed one leaves the first | `:1119-1167` | `preload.rs` `a_new_preload_holds_before_the_old_one_is_released`, `a_replacement_that_fails_leaves_the_hold` | ok |
@@ -2372,3 +2373,18 @@ the replacement of a sound by a newer one on the same camera, `file=` before
 purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
 option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
 second of go2rtc's wait before closing replaced by the line's own queue age.
+
+## JWT signing keys from a JWKS against MediaMTX 1.21.3 (F20X3, D216)
+
+Measured with `scripts/auth_jwks_rotation_mtx.py`: MediaMTX 1.21.3 on a Python identity-server stand-in that counts its requests, `authMethod: jwt`, tokens sent as `Authorization: Bearer` to HLS (404 authenticated, 401 refused). go2rtc 1.9.15 has no JWT.
+
+| Case | MediaMTX 1.21.3 | oxrtc |
+|---|---|---|
+| The identity server answers 500, 20 requests in a row | 20 fetches, 20 answers of 401, the first request after it recovers passes | 1 fetch, 20 answers of 503 with a `Retry-After`, the next attempt after 1 s, 2 s... up to 60 s |
+| A key is published; a token of the new key arrives at once | 401, and 5 s later; accepted after `POST /v3/auth/jwks/refresh` (1 fetch), otherwise after an hour | refused until a minute after the last fetch (`refresh_min_s`), then the fetch happens on that request and the token is accepted; `POST /api/auth/jwks/refresh` at once |
+| 200 tokens with invented kids | 0 fetches | at most 1 fetch a minute (300 tokens: 2 requests at the stand-in, `tests/jwks_socket.rs`) |
+| The renewal fails an hour after the last good fetch | an error from the first request | the keys that work keep serving for `max_stale_s` (24 h), then 503 |
+| `oct` keys in a JWKS | cannot be used ("key is of invalid type") | from a file, or a pinned `https` source |
+| Discovery (`issuer_discovery`) | none: the operator copies `jwks_uri` | `jwks_uri` on the issuer's origin, the document's `issuer` equal to the configured one |
+
+Keycloak itself was not run (no Docker on the machine that built this): its mapper's multivalued JSON attribute and its string-shaped permissions claim are covered by the fixtures of F20X2 (`perms_as_string`, `aud_array`) and by the stand-in; the `https` and pinned paths wait for the binary's `HttpTransport` (F20X1), so the cases above were measured over `http` on loopback.
