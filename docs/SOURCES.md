@@ -198,14 +198,15 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 | `webrtc:http://host:1984/api/webrtc?src=hall`, `webrtc:https://...` | WHEP over HTTP, go2rtc's spelling |
 | `whep://host:8889/hall/whep`, `wheps://host/hall/whep` | WHEP over HTTP and over TLS, MediaMTX's spelling |
 | `webrtc:ws://host:1984/api/ws?src=hall`, `webrtc:wss://...` | go2rtc's own WebSocket signalling |
-| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis`, `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
+| `webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=<id>` | Amazon Kinesis Video Streams' WebRTC as a viewer, the signed URL given as go2rtc takes it |
+| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis` (built), `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
 
 **What is built, and what is not.** The address, every fragment below, the
 credentials' redaction, the driver (one run is one session, closed at the peer
 when the source stops, listed with go2rtc's `protocol` word `http+udp` or
 `ws+udp`), the dialect registry, WHEP over HTTP (`whep://`, `wheps://`,
-`webrtc:http(s)://`, D174) and go2rtc's WebSocket (`webrtc:ws(s)://`, D197) are
-in this build. The media engine is built
+`webrtc:http(s)://`, D174), go2rtc's WebSocket (`webrtc:ws(s)://`, D197) and
+Amazon Kinesis as a viewer (`#format=kinesis`, D222) are in this build. The media engine is built
 (`crates/webrtc/src/client`, [ARCHITECTURE.md](ARCHITECTURE.md)); the vendors'
 dialects are the next steps of the F29 programme ([ROADMAP.md](ROADMAP.md)).
 A `#format=` whose
@@ -369,7 +370,8 @@ another machine, a camera with its own WHEP endpoint, later a vendor's cloud
 | `webrtc:http://host:1984/api/webrtc?src=hall`, `webrtc:https://...` | WHEP over HTTP, go2rtc's spelling |
 | `whep://host:8889/hall/whep`, `wheps://host/hall/whep` | WHEP over HTTP and over TLS, MediaMTX's spelling |
 | `webrtc:ws://host:1984/api/ws?src=hall`, `webrtc:wss://...` | go2rtc's own WebSocket signalling |
-| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis`, `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
+| `webrtc:wss://v-<id>.kinesisvideo.<region>.amazonaws.com/?X-Amz-...#format=kinesis#client_id=<id>` | Amazon Kinesis Video Streams' WebRTC as a viewer, the signed URL given as go2rtc takes it |
+| `webrtc:...#format=<name>` | a vendor's dialect: `kinesis` (built), `openipc`, `switchbot` (WebSocket); `milestone`, `creality`, `wyze` (HTTP) |
 
 **What is built, and what is not.** The address, every fragment below, the
 credentials' redaction, the driver (one run is one session, closed at the peer
@@ -382,6 +384,29 @@ spellings is accepted, checked, and listed. The media engine is built
 never played as something else. A `#format=` whose
 dialect is not built is refused when the source is read, naming the step that
 brings it: go2rtc plays an unknown `#format` as the plain dialect.
+
+**Amazon Kinesis Video Streams, in the order it goes** (D222): the signed
+socket is opened exactly as go2rtc's is (the same 10 s, no redirect, no `Origin`;
+the URL is the credential, so no header is added unless `#token` or `#header=`
+says so); video and audio are offered receive-only, `{"action": "SDP_OFFER",
+"recipientClientId": <client id>, "messagePayload": <base64 of {"type":
+"offer", "sdp": ...}>}` goes first and the viewer's candidates follow as
+`ICE_CANDIDATE` (the payload is the candidate as a browser's
+`RTCIceCandidateInit`, named by the offer's first section), never before the
+offer; the master's `SDP_ANSWER` and `ICE_CANDIDATE` are read in whichever order
+they arrive (a candidate before the answer is held and given to the engine
+after it), 64 candidates each way, the answer awaited 10 s. A message the service
+cut short, a payload that is not base64 or not the JSON its type names, a
+`GO_AWAY`, a `RECONNECT_ICE_SERVER` and any message type nobody knows are
+skipped; a `STATUS_RESPONSE` whose code is not 200 is kept and quoted when no
+answer comes. The client id is `#client_id=`, else the signed URL's
+`X-Amz-ClientId`; a source with neither is refused when it is read, naming
+`#client_id`. The servers are `#ice_servers=` (the TURN list the service hands
+out, `turns:` over TLS included; at most 8, none by default, never put in a
+message). The socket stays until ICE is up and 5 s more, so a candidate the
+master finds last is not lost (go2rtc closes at the connection). A signed URL
+expires: the upgrade refused with `401` or `403` is `authentication refused`
+and the log says a signed URL expires. Nothing signs a URL yet (WS4).
 
 | Fragment | Default | What it does |
 |---|---|---|

@@ -153,6 +153,13 @@ fn first_section(sdp: &str) -> Option<Section<'_>> {
     })
 }
 
+/// The `mid` and the ICE user fragment of `sdp`'s first media section, which
+/// a signalling that sends candidates as JSON (Amazon Kinesis') names them
+/// by. `None` when the SDP has no media section or no ICE credentials.
+pub fn first_mid_and_ufrag(sdp: &str) -> Option<(String, String)> {
+    first_section(sdp).map(|section| (section.mid.to_owned(), section.ufrag.to_owned()))
+}
+
 /// The candidate `line` (no leading `a=`) as the body of a `PATCH`, written as
 /// MediaMTX writes it: the offer's first media line, its `mid`, the ICE
 /// credentials and the candidate. `None` when the offer has no media section

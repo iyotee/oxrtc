@@ -6,13 +6,16 @@ use super::*;
 use crate::source::testing::Scripted;
 
 #[test]
-fn the_standard_registry_has_the_two_plain_dialects_and_no_vendor() {
+fn the_standard_registry_has_the_two_plain_dialects_and_kinesis_among_the_vendors() {
     let registry = DialectRegistry::standard();
     assert_eq!(registry.get(DialectKey::plain(Signalling::Http)).unwrap().name(), "whep");
     assert_eq!(registry.get(DialectKey::plain(Signalling::Ws)).unwrap().name(), "go2rtc-ws");
+    let built = ["kinesis"];
     for (format, signalling, _) in FORMATS {
-        assert!(registry.get(DialectKey::vendor(signalling, format)).is_none(), "{format}");
+        let found = registry.get(DialectKey::vendor(signalling, format));
+        assert_eq!(found.is_some(), built.contains(&format), "{format}");
     }
+    assert_eq!(registry.get(DialectKey::vendor(Signalling::Ws, "kinesis")).unwrap().name(), "kinesis");
 }
 
 #[test]

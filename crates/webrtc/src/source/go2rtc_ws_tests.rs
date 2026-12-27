@@ -12,9 +12,12 @@ use oxrtc_core::peer_testing::{FakeCall, FakePeer, FakePeerScript};
 use oxrtc_core::{CancellationToken, PeerConfig, PeerError, SourceSpec};
 use serde_json::json;
 
+use oxrtc_net::ws::WsError;
+
 use super::*;
 use crate::source::dialect::{DialectKey, DialectRegistry, Signalling};
 use crate::source::go2rtc_ws_fake::{Script, Server, serve};
+use crate::source::signal::MAX_MESSAGE;
 use crate::source::spec;
 use crate::source::testing::sink;
 
