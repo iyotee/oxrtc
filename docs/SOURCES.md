@@ -479,6 +479,24 @@ streams:
   attic: "ffmpeg:http://192.168.1.53/mjpg/video.mjpg#video=h264"
 ```
 
+### HLS through FFmpeg (HSPR2, D223)
+
+`ffmpeg:https://host/live/index.m3u8#video=copy#audio=aac` reads an HLS playlist with FFmpeg, as go2rtc's own
+README advises for what its reader cannot (fMP4 segments, AES-128, a master playlist, an AAC that FFmpeg must
+re-wrap): it is the fallback for what the native HLS reader refuses. A URL whose path ends in `.m3u8` is given
+the `hls` input template ([CONFIGURATION.md](CONFIGURATION.md)); any other URL that is a playlist (a token path, a
+`/playlist` route) says `#input=hls`. Proven on the real path with FFmpeg 8.0.1 packaging a live window: MPEG-TS and
+fMP4 segments, a master playlist, AES-128 (FFmpeg fetches the key and decrypts), a playlist that has ended
+(`#EXT-X-ENDLIST`, read with `-re` as a template of the file), the picture copied or transcoded to H.264, a WebRTC viewer
+decoding it from a keyframe (`apps/oxrtc/tests/hls_source_ffmpeg.rs`).
+
+What FFmpeg does not do, and the native reader does: it exits when the origin's playlist answers an error for ten
+seconds (oxrtc starts it again, and the viewer waits for the next first picture), it cannot be asked to start at the
+newest segment without waiting a segment for it (`-live_start_index -1` made the first picture 2.4 s later,
+measured), and it reads a playlist's segments from any http host the playlist names. Every http input runs under
+`-protocol_whitelist http,https,tcp,tls,crypto`, so a playlist cannot send FFmpeg to a file or a socket
+([THREAT_MODEL.md](THREAT_MODEL.md)).
+
 ## `rtp://` and `udp+rtp://` - an encoder pushes RTP
 
 The source **listens**: the URL names the local address and port, an encoder

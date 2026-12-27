@@ -756,7 +756,17 @@ encode whose templates name no thread count is given two (`-threads:v 2`):
 the same quality for 38 to 43 % less CPU on a 1080p transcode (D49).
 
 `timeout` is not an argument list but the value of `{timeout}` in the RTSP
-input templates, in seconds; a source's `#timeout=N` replaces it.
+input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
+`#timeout=N` replaces it.
+
+`hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
+`.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
+picture for the rest of a 32 s run when the origin held one segment for 60 s). A
+template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins
+for playlists. Like every http input it runs under `-protocol_whitelist http,https,tcp,tls,crypto` (D203): a playlist
+cannot send FFmpeg to a local file or a socket.
 
 | Template | Arguments |
 |---|---|
@@ -764,6 +774,7 @@ input templates, in seconds; a source's `#timeout=N` replaces it.
 | `timeout` | `5` |
 | `file` | `-re -i {input}` |
 | `http` | `-fflags nobuffer -flags low_delay -i {input}` |
+| `hls` | `-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}` |
 | `rtsp` | `-flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}` |
 | `rtsp/udp` | `-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}` |
 | `output` | `-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}` |

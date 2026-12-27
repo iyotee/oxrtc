@@ -2261,6 +2261,44 @@ words are equal and its figures are within 25 %). Nothing in it is quoted before
 (not published yet: two passes after the `Replay.lead` fix must agree first, HSPR1's remaining work)
 <!-- /hls-src-matrix -->
 
+### HLS through FFmpeg: go2rtc's `http` template against oxrtc's `hls` (N-HLS-SRC HSPR2, D223)
+
+go2rtc 1.9.15 gives FFmpeg the same template for every http input, a playlist included: `-fflags nobuffer -flags low_delay
+-i URL` (its README: `ffmpeg:http://...m3u8#video=copy` is the advised way to read what its own reader cannot).
+MediaMTX 1.21.3 has no FFmpeg path (its HLS source is gohlslib). oxrtc has carried go2rtc's template since M5 and gives a
+playlist its own, `hls` (`-extension_picky 0 -rw_timeout {timeout}` before the same two flags). Measured
+2026-12-27 with FFmpeg 8.0.1 and `bench/hls_src/ffmpeg_path.py` (a live FFmpeg packager, 2 s segments, window of 6, the
+bench's origin; the reader started cold; packets timed as they leave it; A B B A, 3 repetitions, on a PC that other
+builds were using, so the figures are said to the tenth of a second only):
+
+| Row | What | go2rtc's template | oxrtc's `hls` |
+|---|---|---|---|
+| a segment URL with no extension (`/seg0`, a token path) | go2rtc 1.9.15 `ffmpeg:http://.../noext.m3u8#video=copy`, FFmpeg 8.0.1 | refused: `URL .../seg0 is not in allowed_segment_extensions` (go2rtc's log, no stream) | read |
+| first picture, cold, TS | seconds to the first video packet | 0.51 | 0.48 |
+| age of a picture once flowing | seconds behind the packager (the constant of the packager's start delay is in every figure) | 2.87 | 2.93 |
+| a segment that answers `500` once | pictures received in 30 s (25 fps, 2 s segments), largest jump between two pictures' timestamps | 798, 0.04 s (no hole: FFmpeg asks again by itself) | 798, 0.04 s |
+| a segment the origin holds for 60 s | the last picture of a 32 s run, the longest silence | none after 12.6 s (the reader is blocked for the rest of the run, 3 runs of 3) | 30.1 s, 7.2 s (flowing again, 3 runs of 3) |
+| the playlist answers `503` for 10 s | the reader | exits, as every template does (`-reconnect` did not help: it is for connections, not for answers) | exits: oxrtc starts it again |
+| `-live_start_index -1` or `-2` instead of FFmpeg's default of `-3` | first picture, age once flowing | | 2.37 s and 0.78 s to the first picture against 0.48 s; no difference once flowing (2.9 to 3.2): the default is kept |
+
+What was measured and found to change nothing, so left out of the template: `-http_persistent 1` (FFmpeg's default
+already: 4 connections for 31 requests with or without it), `-http_multiple 1`, `-reconnect*` (a playlist that answers an
+error is not a dropped connection), `-seg_max_retry 3` (a segment that answers `500` once or drops its connection leaves
+no hole in the timestamps with FFmpeg's default of 0, three runs of 3 each), `-live_start_index -3` (the default). The `hls` template applies to a URL whose path
+ends in `.m3u8` (and `#input=hls`), unless the file has its own `http` template, which wins for every http input
+(go2rtc's rule); the playlist read in full on the real path is `apps/oxrtc/tests/hls_source_ffmpeg.rs`.
+
+**Hardening, measured.** FFmpeg 8.0.1's HLS demuxer refuses by itself, for a playlist read over HTTP, a segment, a key or a
+map that names `tcp:`, `udp:`, `rtp:`, `file:`, `concat:`, `subfile` or `data:` (it opens only `http`, `https`, `crypto`
+and, for a local playlist, `file`; "Invalid data found when processing input", no connection made, with and without
+`-extension_picky 0` and with `-protocol_whitelist` of go2rtc's kind): measured with a listening socket as the
+witness. go2rtc 1.9.15 passes the URL to that same FFmpeg unchecked, so it is as safe as the FFmpeg it runs. oxrtc's own
+`-protocol_whitelist http,https,tcp,tls,crypto` (F16 FFIN3, D203) is the layer that holds for an `ffmpeg.bin` that is
+older or built differently; the test names nine hostile playlists (a socket, a datagram, a file, `concat:`, `subfile`,
+`crypto:`, `data:` with real pictures) and asserts no picture and no connection, beside a lawful playlist of the same shape
+that plays. `-allowed_extensions` is left at FFmpeg's own default: only the extension filter `-extension_picky` is
+off, and only for a playlist.
+
 ## The metrics page against MediaMTX's (F21O3, D166)
 
 | | MediaMTX 1.21.3 | oxrtc |
