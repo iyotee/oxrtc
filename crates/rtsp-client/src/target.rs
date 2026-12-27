@@ -12,6 +12,7 @@ use retina::client::Credentials;
 use url::Url;
 
 use crate::options::{self, ClientTransport, Transport, UdpSettings};
+use crate::talk_options::{self, TalkOptions};
 use crate::tls::host_of;
 use crate::tunnel::{Kind, PROTOCOL_BINARY, PROTOCOL_ONVIF, TunnelTarget};
 
@@ -78,6 +79,8 @@ pub(crate) struct CameraTarget {
     pub(crate) bind: Option<IpAddr>,
     /// `#any_port`: the camera's datagrams are taken from any of its ports.
     pub(crate) any_port: bool,
+    /// How the camera's speaker is reached (`#backchannel`, `#talk_*`).
+    pub(crate) talk: TalkOptions,
 }
 
 impl CameraTarget {
@@ -113,6 +116,7 @@ impl fmt::Debug for CameraTarget {
             .field("udp", &self.udp)
             .field("bind", &self.bind)
             .field("any_port", &self.any_port)
+            .field("talk", &self.talk)
             .finish()
     }
 }
@@ -269,7 +273,7 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         return Ok(Target::Loopback { name, query });
     }
     let stall_timeout = spec.timeout(defaults.stall_timeout)?;
-    options::backchannel(spec)?;
+    let talk = talk_options::parse(spec, stall_timeout)?;
     let creds = credentials(&url)?;
     // The tunnel, when there is one, and how the media is carried inside it.
     let (transport, tunnel) = match by_scheme {
@@ -340,6 +344,7 @@ pub(crate) fn parse(spec: &SourceSpec, loopback_ports: &[u16], defaults: Default
         udp: defaults.udp,
         bind: defaults.bind,
         any_port,
+        talk,
     })))
 }
 
