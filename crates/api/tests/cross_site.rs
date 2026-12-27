@@ -30,6 +30,7 @@ fn allow_all() -> Permissions {
         hooks_test: false,
         path_changes: false,
         talk: false,
+        ingest: false,
     }
 }
 

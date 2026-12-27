@@ -312,9 +312,9 @@ without a file, `404` when it cannot be read.
 merged, `${NAME}` replaced, the defaults of the keys nobody set filled in, and after each value `# source N: <file|inline|key>` or
 `# default` (`200` `application/yaml`). `&format=json` gives `{"config": <tree>, "provenance": {"api.listen": "source 1: x.yaml"},
 "sources": ["x.yaml"]}` (`format` is `yaml` or `json`, `400` otherwise). Same right as the file (`api.allow_config_read` or
-`api.allow_config_write`), but a secret is `***` even for a reader who may read the file: a key the registry marks secret, an `env:`
+`api.allow_config_write`), but a secret is `***` even for a reader who may read the file: a key the registry marks secret, a `paths:` secret or credential key (`readPass`, `srtReadPassphrase`...), a web hook header that names a credential, an `env:`
 value, the user information of a stream URL, a value the process holds as a secret. It answers the configuration the server last
-loaded (the start, or the last accepted reload), and works with no file (an inline-only run). `501` where the server was not given one.
+loaded (the start, or the last accepted reload: a key whose change needs a restart shows its new value from that reload on, and `GET /api/reload`'s `pending_restart` says which ones do not run yet), and works with no file (an inline-only run). `501` where the server was not given one.
 
 ### `POST /api/config`
 
@@ -984,6 +984,46 @@ its queue and resumes at the next keyframe (`dropped` in the listing, one log
 line per 10 s). `500 codecs not matched` when the stream has no track the
 writer takes (go2rtc's words); `503` past the response bounds, which
 `stream.mp4` and `stream.aac` share.
+
+### `POST /api/stream.ts`
+
+go2rtc's HTTP ingest (F14 TSOUT3, D218): a sender writes an MPEG-TS in the
+body of the request and the stream `dst` is fed by it until the body ends,
+for `ffmpeg -re -i file -c copy -f mpegts "http://host:1984/api/stream.ts?dst=camera1"`
+(FFmpeg's HTTP muxer posts chunked; a body with a `Content-Length` is read the
+same way). The stream must exist (`stream not found`, `404`, as go2rtc's: a
+`streams:` entry with no source, `camera1:`, is the one made for it); the
+request is read at the pace the sender writes it, with no total size, so a
+live feed is one request. Whatever FFmpeg or a script writes, the stream's
+readers see tracks and frames as from a camera: H.264 and H.265 with AAC,
+Opus or G.711, read by the transport-stream reader of the `udp://` source
+(D168), and WebRTC, RTSP, HLS, `stream.mp4` and the recorders read them as
+any stream's. The response ends when the body does (`200` empty); the push
+stopping leaves the stream as it was, and the next push feeds it again.
+
+oxrtc adds what go2rtc leaves open. **`api.allow_ingest: true` is needed**
+(`403`, naming the key, without it: go2rtc lets whoever holds the API
+credential push); the request needs the API's credential and, with scoped
+credentials, a grant that may publish to `dst`. One publisher feeds a stream:
+a second push replaces the first (MediaMTX's `overridePublisher`; go2rtc adds
+a producer to the stream), whose request ends with `409`. At most
+`api.max_ingests` (8) are open, `api.max_ingests_per_ip` (2) from one address
+(`503` past them); a sender is held to `api.ingest_max_mbit` (100 Mbit/s) by
+the connection's own flow control, not cut; one that writes nothing for 15 s
+(a stalled link, a half-open connection) ends with `408`, and one that sends
+no media for 15 s too. A body that is not media this build reads is `400`
+(FLV and the like, which the build recognises and does not read as a source,
+`415`), told from the first 64 KiB. The push is listed on the stream
+(`publisher.protocol` is `http`, with the sender's address). MediaMTX has no HTTP ingest.
+
+### `POST /api/stream`
+
+The same for any format this build reads, told from the first bytes (go2rtc's
+`magic.Open`): MPEG-TS (188-, 192- and 204-byte packets), H.264 and H.265
+as Annex B, ADTS AAC, WAV, YUV4MPEG2 and Motion JPEG: `ffmpeg -re -i file -c copy -f h264 "http://host:1984/api/stream?dst=camera1"`
+or `-f adts`. The answers, the bounds and `api.allow_ingest` are
+`POST /api/stream.ts`'s; `stream.ts` forces MPEG-TS (a body that is not is `400`),
+`stream` tells it.
 
 ### `GET /api/stream.y4m`
 

@@ -259,6 +259,11 @@ pub fn router(state: ApiState) -> Router {
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout))
         .layer(DefaultBodyLimit::max(crate::config::MAX_CONFIG_BYTES))
         .layer(RequestBodyLimitLayer::new(crate::config::MAX_CONFIG_BYTES));
+    // The senders that push media in the body of a POST (F14 TSOUT3): the
+    // route's own idle, rate and count bounds (`ingest.rs`) replace them.
+    let ingest = Router::new()
+        .route("/api/stream.ts", post(crate::ingest::post_ts))
+        .route("/api/stream", post(crate::ingest::post_any));
     // The web interface (D50): files of the binary, under the same
     // authentication and cross-site rule as the API itself.
     // Always mounted: `api.web_ui` and `api.frame_ancestors` are read at
@@ -281,6 +286,9 @@ pub fn router(state: ApiState) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .merge(config)
+        // HTTP ingest (F14 TSOUT3): a body that lasts as long as its sender
+        // writes, so under neither the deadlines nor the size bound above.
+        .merge(ingest)
         // `GET /api/v1/profile`, when `profiling:` is on (F21D2).
         .merge(crate::debug_routes::extra(&state))
         .merge(web)

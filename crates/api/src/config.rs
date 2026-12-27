@@ -21,6 +21,7 @@ mod filters;
 mod hass;
 mod hls;
 mod hooks;
+mod ingest;
 pub mod key_paths;
 pub mod keys;
 mod layers;
@@ -50,6 +51,7 @@ mod rtsp_publish;
 pub mod schema;
 mod schema_kind;
 mod schema_paths;
+mod secrets;
 mod sources;
 mod talk;
 mod timeouts;
@@ -80,6 +82,10 @@ pub use hls::{
     MAX_HLS_WAIT_SECONDS, MIN_HLS_PART_MS, MIN_HLS_SEGMENT_COUNT, MIN_HLS_SEGMENT_MS,
 };
 pub use hooks::HOOKS_KEYS;
+pub use ingest::{
+    DEFAULT_MAX_INGESTS, DEFAULT_MAX_MBIT, DEFAULT_MAX_PER_IP, IngestSettings, MAX_MAX_INGESTS, MAX_MAX_MBIT,
+    MAX_MAX_PER_IP,
+};
 pub use layers::{
     Layer, LoadedTree, MAX_LAYERS, MAX_SET_DEPTH, is_strict_warning, load_layers, load_layers_tree,
     load_layers_tree_with,
@@ -303,6 +309,9 @@ pub struct ApiConfig {
     /// the RTSPtoWeb routes, the streams they may make, how long one is kept
     /// with no viewer.
     pub rtsp_to_web: crate::RtspToWebSettings,
+    /// `api.ingest_max_mbit`, `max_ingests`, `max_ingests_per_ip` (F14
+    /// TSOUT3): the bounds of the senders that push into a stream over HTTP.
+    pub ingest: IngestSettings,
 }
 
 /// The streams' limits, in `api:` (D16); `None` is the hub's default
@@ -379,6 +388,7 @@ impl Default for ApiConfig {
             base_path: String::new(),
             trusted_proxies: oxrtc_net::TrustedProxies::default(),
             rtsp_to_web: crate::RtspToWebSettings::default(),
+            ingest: IngestSettings::default(),
         }
     }
 }
@@ -707,6 +717,7 @@ impl fmt::Debug for ApiConfig {
             .field("base_path", &self.base_path)
             .field("trusted_proxies", &self.trusted_proxies)
             .field("rtsp_to_web", &self.rtsp_to_web)
+            .field("ingest", &self.ingest)
             .finish()
     }
 }
