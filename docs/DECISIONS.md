@@ -12303,3 +12303,43 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D215 - A maintenance slate: the operator shows a slate on a healthy stream, and lifting it hands the stream back at a keyframe (F24 P3, 2026-12-27)
+
+**What the references do.** Neither has it. MediaMTX 1.21.3 makes the slate of
+`alwaysAvailable` only when a path's source is offline (`internal/stream/offline_sub_stream.go`
+is started by the path when the source goes away); its API (`api/openapi.yaml`) can set
+`alwaysAvailable` in a path's configuration, which takes effect when the path is next
+without a source, not on a live one, and has no route that puts a picture on a healthy
+path. go2rtc 1.9.15 has no slate at all (a camera that goes away freezes its readers; a
+read of its sources finds neither a slate nor a maintenance mode). An operator who
+needs "back at 5" for a camera under repair has, with either, to stop the camera and hope
+the slate comes.
+
+**What oxrtc does.** `POST /api/slate?src=garden&text=BACK%20AT%205&for=3600` shows
+the slate on `garden` whatever its source does (cause `forced`, default text
+`garden MAINTENANCE`), `DELETE /api/slate?src=garden` lifts it; both need
+`api.allow_stream_changes`. `text` is at most 256 bytes without a control character
+(a line break is allowed), `for` is a number of seconds from 1 to 86400 (or a duration
+as the other keys write: `90s`, `15m`, `2h`), the stream must exist (404) and a bad value
+is a 400 naming the rule. A stream with no `always_available` entry is given the default
+slate while it is forced: the route does not need a configuration, because an operator
+who has to edit the file first has no maintenance mode.
+
+**Design choices.**
+(1) The state lives in the hub by stream name, not on a slot: a stream rebuilt by a reload
+or a `PUT` keeps its maintenance slate, a removed stream forgets it, and every slot
+of a stream sees it. (2) While it runs, the source's frames neither end it nor are kept:
+the channel's cutover is for a source that comes back, and a healthy source "coming
+back" every keyframe made the slate flash (found by the first test: two generators opened
+in two seconds). They still count for the watchdog and the cadence, so a camera that dies
+behind a maintenance slate is restarted as ever. (3) Lifting does not cut: the slate goes
+on until the source's next keyframe, the cutover of any slate (the picture is never
+a broken one), and the log says the stream is online then; with a source that never
+spoke and is not away it ends at once. (4) A text sent while a slate runs is read by
+the next slate: replacing a running slate's picture would need the generator's `update`
+to carry text; the route says so in its answer (`applied: next`), and DELETE then POST
+is the way to change it at once. (5) The timer of `for` is a task owned by the entry:
+replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
+
+**Not claimed.** Nothing about the web player here (P3's browser proof).

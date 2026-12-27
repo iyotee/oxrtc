@@ -408,10 +408,23 @@ the server runs, `layer.rs` reads an event into a line in the layout in force, a
   process (`Channel::last_shape`, never from a slate), else H.264 alone; a video codec the maker cannot make becomes
   `codec` or H.264, a sound it cannot make is dropped. The task publishes what the generator has due (1,024 frames
   a poll at most, 5 ms to 1 s between polls) and stops it when the channel cut over, when the stream lost its
-  configuration or when a maintenance slate was lifted; `always_available.max_active` generators run at once over
+  configuration; `always_available.max_active` generators run at once over
   the hub (beyond it: today's behaviour, said once, asked again each second). A slot with no tracks yet whose slate
   has a shape it is sure of (configured, or the source's last list) offers it, so a viewer is not made to wait for the
   probe deadline for a codec it already knows.
+  The operator's maintenance slate (F24P3, D215; `gap_force.rs`): `Hub::force_gap(stream, Some(GapForce { text, lasts }))`
+  gives a stream the cause `forced` on a healthy source, `None` lifts it, `Hub::forced_gap` reads it. The hub keeps
+  it by stream name (`ForcedSet`, 4096 at most, text 256 bytes without a control character, `lasts` from 1 s to 24 h
+  with a timer task aborted when the entry is replaced or lifted; `Hub::remove` forgets it), and a stream with no
+  `always_available` entry is given the default `GapConfig` for as long as it is forced, the operator's text being
+  its `forced` text. The controller reads it with its other facts, so it needs a reader to run, as any slate does;
+  while it runs, the source's frames neither end it nor are kept (`Channel::gap_force`: they still count for the
+  watchdog and the cadence, so a source that dies behind it is still restarted), and lifting hands the stream back at
+  the source's next keyframe as from any slate (its text stays "maintenance" until then), at once when the source
+  never spoke and is not away. A text sent while one runs is read when the next slate starts. `SourceSnapshot::gap`
+  (`GapSnapshot`: active, cause, since, the slate's own frames, bytes and runs, the maintenance slate set) and
+  `StreamSnapshot::{available, online}` (MediaMTX's two words: a slate makes a stream available, only a source that
+  delivers makes it online) are the one definition the listings read.
   The switch is made invisible in both directions (F24A3, D169). The slate's frames are dated from its origin (the
   instant `gap_begin` ran: `received = origin + pts`, not the moment the generator was polled), so every track of a
   slate shares one origin and a sound and its picture start together; the channel keeps where each slate track got to

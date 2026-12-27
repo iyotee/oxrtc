@@ -65,6 +65,10 @@ pub(super) struct GapState {
     origin: Instant,
     /// Where each track of the slate has got to.
     tail: Vec<Option<Tail>>,
+    /// The operator's maintenance slate: the source's frames do not end it
+    /// (they are not kept either), only the operator lifting it lets the
+    /// source's next keyframe do so.
+    forced: bool,
 }
 
 impl GapState {
@@ -173,7 +177,19 @@ impl Channel {
 
     /// [`Self::gap_begin`] for a slate that runs at least `min` before a
     /// source that came back takes over ([`GapConfig::min_slate`](crate::GapConfig)).
+    #[cfg(test)]
     pub(crate) fn gap_begin_for(&self, tracks: Vec<TrackInfo>, min: Duration) -> Result<(), PublishError> {
+        self.gap_begin_with(tracks, min, false)
+    }
+
+    /// [`Self::gap_begin_for`] for a maintenance slate when `forced`: the
+    /// source's frames do not end it ([`Self::gap_force`]).
+    pub(crate) fn gap_begin_with(
+        &self,
+        tracks: Vec<TrackInfo>,
+        min: Duration,
+        forced: bool,
+    ) -> Result<(), PublishError> {
         if tracks.is_empty() {
             return Err(PublishError::InvalidTracks("no track"));
         }
@@ -196,6 +212,7 @@ impl Channel {
             pending: None,
             origin: Instant::now(),
             tail: vec![None; tracks.len()],
+            forced,
         });
         inner.timelines.restart();
         inner.install_tracks(tracks.clone(), false);
@@ -247,6 +264,27 @@ impl Channel {
         self.finish_gap(&mut inner, None, false);
     }
 
+    /// Whether the source has spoken (announced tracks) since the slate began.
+    pub(crate) fn gap_source_spoke(&self) -> bool {
+        self.lock().gap.as_ref().is_some_and(|gap| gap.live_tracks.is_some())
+    }
+
+    /// Tells the slate that runs whether it is the operator's maintenance
+    /// slate: while it is, the source's frames neither end it nor are kept;
+    /// once it is not, the source's next keyframe takes over as from any
+    /// slate (or, as from any, its first frame after 3 s with a discontinuity).
+    pub(crate) fn gap_force(&self, forced: bool) {
+        let mut inner = self.lock();
+        if let Some(gap) = inner.gap.as_mut()
+            && gap.forced != forced
+        {
+            gap.forced = forced;
+            // The wait for a keyframe counts from now, not from the first
+            // frame the maintenance slate set aside.
+            gap.live_since = None;
+        }
+    }
+
     /// Makes the cutover a source held for the slate's minimum length, once the
     /// minimum has passed: the slate's controller calls it at that moment, so a
     /// source that sends nothing more still takes over.
@@ -285,6 +323,9 @@ impl Channel {
         // cadence goes on.
         inner.last_frame = Some(now);
         inner.cadence.frame(now);
+        if gap.forced {
+            return Ok(());
+        }
         let on_keyframe = kind == MediaKind::Video && frame.keyframe;
         let cut = on_keyframe || !has_video;
         if let Some(trigger) = gap.pending {
