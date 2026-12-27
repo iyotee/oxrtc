@@ -1,6 +1,6 @@
 //! The `StreamInfo` JSON of `GET /api/streams`, in go2rtc's shape.
 
-use oxrtc_core::{Codec, MediaKind, MediaWant, SourceState, StreamSnapshot, TrackInfo, Want};
+use oxrtc_core::{Codec, MediaKind, MediaWant, SourceSnapshot, SourceState, StreamSnapshot, TrackInfo, Want};
 use serde::Serialize;
 
 /// One stream, as openIVR reads it, plus `sources` (oxrtc only).
@@ -8,6 +8,10 @@ use serde::Serialize;
 pub(crate) struct StreamInfo {
     producers: Vec<Producer>,
     consumers: Vec<Consumer>,
+    /// MediaMTX's two words (oxrtc only): the stream has tracks to read, a
+    /// slate's included; and a source delivers its own media.
+    available: bool,
+    online: bool,
     /// Every source in order, running or not: what go2rtc does not show (a
     /// source that keeps failing is no producer there, and says nothing).
     sources: Vec<SourceInfo>,
@@ -73,6 +77,60 @@ struct SourceInfo {
     /// leaves it out; written only when true.
     #[serde(skip_serializing_if = "is_false")]
     derived: bool,
+    /// While a slate runs on the source, or the operator set one (oxrtc
+    /// only, F24).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slate: Option<SlateInfo>,
+}
+
+/// A source's slate: why it runs, since when, what it carries, and the
+/// maintenance slate that is set.
+#[derive(Debug, Serialize)]
+struct SlateInfo {
+    /// Whether it runs now: a maintenance slate set while nobody reads the
+    /// stream does not.
+    active: bool,
+    /// `connecting`, `away`, `refused`, `failed` or `forced`.
+    cause: &'static str,
+    /// When the source went away (when the maintenance slate was set), RFC 3339.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
+    /// What it carries now, as codec names (`h264`, `pcma`), while it runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shape: Vec<&'static str>,
+    /// Its own frames and bytes, never counted in the source's.
+    frames: u64,
+    bytes: u64,
+    runs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forced: Option<ForcedInfo>,
+}
+
+/// The maintenance slate set on the stream (`POST /api/slate`).
+#[derive(Debug, Serialize)]
+struct ForcedInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    /// When it ends by itself, RFC 3339.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<String>,
+}
+
+fn slate_info(source: &SourceSnapshot) -> Option<SlateInfo> {
+    let gap = source.gap.as_ref()?;
+    Some(SlateInfo {
+        active: gap.active,
+        cause: gap.cause.name(),
+        since: gap.since.map(crate::hls::playlist::rfc3339),
+        shape: if gap.active { source.tracks.iter().map(|t| t.codec.as_str()).collect() } else { Vec::new() },
+        frames: gap.frames,
+        bytes: gap.bytes,
+        runs: gap.runs,
+        forced: gap
+            .forced
+            .as_ref()
+            .map(|f| ForcedInfo { text: f.text.clone(), until: f.until.map(crate::hls::playlist::rfc3339) }),
+    })
 }
 
 /// Who publishes into a source (oxrtc only).
@@ -231,7 +289,12 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
         .sources
         .iter()
         .map(|s| {
-            if !matches!(s.state, SourceState::Running | SourceState::Publishing) && s.tracks.is_empty() {
+            // A slate's tracks are not a producer's: a client that asks which
+            // cameras deliver (openIVR, Home Assistant) must not read a slate
+            // as one that does.
+            if (!matches!(s.state, SourceState::Running | SourceState::Publishing) && s.tracks.is_empty())
+                || s.slate_active()
+            {
                 return Producer {
                     url: s.url.clone(),
                     format_name: None,
@@ -326,9 +389,10 @@ pub(crate) fn stream_info(snapshot: &StreamSnapshot, own: usize, preload: Option
             // its client: a client that sets the stream again from its
             // listing leaves it out.
             derived: index >= own || s.publisher.as_ref().is_some_and(|p| p.transient),
+            slate: slate_info(s),
         })
         .collect();
-    StreamInfo { producers, consumers, sources }
+    StreamInfo { producers, consumers, available: snapshot.available(), online: snapshot.online(), sources }
 }
 
 #[cfg(test)]

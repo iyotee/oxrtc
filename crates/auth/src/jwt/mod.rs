@@ -18,8 +18,12 @@
 pub mod alg;
 pub mod claims;
 mod der;
+pub mod discovery;
 pub mod json;
+pub mod jwks;
 pub mod key;
+pub mod keyset;
+mod keyset_types;
 mod pem;
 pub mod token;
 mod verify;

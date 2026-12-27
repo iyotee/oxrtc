@@ -22,6 +22,7 @@ fn source(url: &str, state: SourceState, tracks: Vec<TrackInfo>) -> SourceSnapsh
         talk: None,
         detail: None,
         publisher: None,
+        gap: None,
     }
 }
 

@@ -491,6 +491,24 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases()))]
+
+    /// The `dst` of an ingest in the shapes a client sends and in any bytes, and the head of a
+    /// body that is anything.
+    #[test]
+    fn an_ingest_names_a_stream_a_recorder_could_write_and_its_head_is_told_stably(
+        dst in prop_oneof!["[ -~]{0,40}", "(%[0-9A-Fa-f]{2}|[a-z./:#=?&_-]){0,60}", Just("..".to_owned()), Just("_publish".to_owned())],
+        head in proptest::collection::vec(any::<u8>(), 0..600),
+        raw in proptest::collection::vec(any::<u8>(), 0..300),
+    ) {
+        let mut data = format!("dst={dst}\0").into_bytes();
+        data.extend_from_slice(&head);
+        prop_assert_eq!(ingest_query(&data), Ok(()));
+        prop_assert_eq!(ingest_query(&raw), Ok(()));
+    }
+}
+
 #[test]
 fn a_long_value_is_refused_not_played() {
     let long = "a".repeat(70_000);

@@ -36,6 +36,7 @@ pub mod error;
 pub mod eviction;
 pub mod frame;
 pub mod gap;
+mod gap_force;
 pub mod gate;
 pub mod h264_transcode;
 pub mod h265;
@@ -102,8 +103,8 @@ pub use error::{FrameError, HubError, PublishError, SpecError, SubEnd, Subscribe
 pub use eviction::Unheard;
 pub use frame::Frame;
 pub use gap::{
-    GapCause, GapConfig, GapError, GapFile, GapFrame, GapMaker, GapRequest, GapResolver, GapRun, GapText, NoGapMaker,
-    Shape,
+    ForcedGap, GapCause, GapConfig, GapError, GapFile, GapForce, GapFrame, GapMaker, GapRequest, GapResolver, GapRun,
+    GapText, MAX_FORCE, NoGapMaker, Shape,
 };
 pub use gate::{GateCtx, GatePolicy, SourceGate, Verdict as GateVerdict};
 pub use hub::Hub;

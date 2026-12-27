@@ -436,6 +436,8 @@ components:
     StreamInfo:
       type: object
       properties:
+        available: { type: boolean, description: "oxrtc only (MediaMTX's word): the stream has tracks to read, a slate's included." }
+        online: { type: boolean, description: "oxrtc only (MediaMTX's word): a source delivers its own media; false while a slate stands in for it." }
         producers:
           type: array
           description: Every source; its url alone until it has connected.
@@ -487,6 +489,23 @@ components:
                   user: { type: string }
                   age_ms: { type: integer }
               derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources (the Motion JPEG transcode, the publisher: source a client's publication added); written only when true" }
+              slate:
+                type: object
+                description: "oxrtc only: written while a slate runs on the source or a maintenance slate is set (always_available, POST /api/slate); the source's own counters above never count it, and its producer lists no media"
+                properties:
+                  active: { type: boolean, description: "Whether it runs now; a maintenance slate set while nobody reads does not." }
+                  cause: { type: string, enum: [connecting, away, refused, failed, forced] }
+                  since: { type: string, format: date-time, description: "When the source went away, or the maintenance slate was set." }
+                  shape: { type: array, items: { type: string }, description: "What it carries, as codec names, while it runs." }
+                  frames: { type: integer }
+                  bytes: { type: integer }
+                  runs: { type: integer }
+                  forced:
+                    type: object
+                    description: The maintenance slate set on the stream.
+                    properties:
+                      text: { type: string }
+                      until: { type: string, format: date-time }
 
 paths:
   /api:
@@ -823,6 +842,39 @@ paths:
         - { name: src, in: query, description: Repeat for several streams; every stream without., schema: { type: string } }
       responses:
         "200": { description: OK, content: { text/vnd.graphviz: {} } }
+
+  /api/slate:
+    post:
+      tags: [Streams]
+      summary: Show a maintenance slate on a stream whatever its source does, until it is lifted or its time is up (oxrtc only) (api.allow_stream_changes)
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: text, in: query, description: "What it says: at most 256 bytes, no control character (a line break is allowed); placeholders as always_available.text. Default: the stream's always_available.text.forced, else the stream's name and MAINTENANCE.", schema: { type: string } }
+        - { name: for, in: query, description: "Whole seconds from 1 to 86400 after which it ends by itself; absent: until it is lifted.", schema: { type: integer, minimum: 1, maximum: 86400 } }
+      responses:
+        "200":
+          description: Set (a reader sees it from its next picture; with no reader it starts with the first).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  src: { type: string }
+                  text: { type: string }
+                  until: { type: string, format: date-time }
+        "400": { description: "src missing, or a text or for refused with its reason." }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
+        "501": { description: This build installs no slate maker. }
+    delete:
+      tags: [Streams]
+      summary: Lift the maintenance slate; the stream is handed back at its source's next keyframe (oxrtc only) (api.allow_stream_changes)
+      parameters: [{ $ref: "#/components/parameters/src" }]
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: src missing. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
 
   /api/preload:
     get:
@@ -1328,6 +1380,46 @@ paths:
         "404": { description: The stream does not exist }
         "500": { description: "The stream has no track the writer takes (codecs not matched, as go2rtc says)" }
         "503": { description: Too many responses open, in all or from this address }
+    post:
+      tags: [Media]
+      summary: "MPEG-TS pushed into a stream (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends; a new push replaces the previous one"
+      parameters:
+        - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
+      requestBody:
+        required: true
+        content: { video/mp2t: {} }
+      responses:
+        "200": { description: The body ended; the stream is no longer fed by it }
+        "400": { description: "The body is not media this build reads, or carries nothing the stream can use" }
+        "401": { description: The API's credential is missing }
+        "403": { description: "api.allow_ingest is off (the reason names it), or the grant may not publish to dst" }
+        "404": { description: stream not found }
+        "408": { description: The sender stopped writing media for 15 s }
+        "409": { description: Another push to the same stream replaced this one }
+        "410": { description: The stream was removed or its publication ended by an operator }
+        "415": { description: The body is a format this build recognises and does not read as a source }
+        "503": { description: Too many ingests open, in all (api.max_ingests) or from this address (api.max_ingests_per_ip) }
+
+  /api/stream:
+    post:
+      tags: [Media]
+      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV, Y4M, FLV, Motion JPEG), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends; a new push replaces the previous one"
+      parameters:
+        - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/octet-stream: {} }
+      responses:
+        "200": { description: The body ended; the stream is no longer fed by it }
+        "400": { description: "The body is not media this build reads, or carries nothing the stream can use" }
+        "401": { description: The API's credential is missing }
+        "403": { description: "api.allow_ingest is off (the reason names it), or the grant may not publish to dst" }
+        "404": { description: stream not found }
+        "408": { description: The sender stopped writing media for 15 s }
+        "409": { description: Another push to the same stream replaced this one }
+        "410": { description: The stream was removed or its publication ended by an operator }
+        "415": { description: The body is a format this build recognises and does not read as a source }
+        "503": { description: Too many ingests open, in all (api.max_ingests) or from this address (api.max_ingests_per_ip) }
 
   /api/stream.mjpeg:
     get:

@@ -393,6 +393,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ingest_query"
+path = "fuzz_targets/ingest_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "paths_query"
 path = "fuzz_targets/paths_query.rs"
 test = false
@@ -479,6 +486,13 @@ bench = false
 [[bin]]
 name = "jwt_token"
 path = "fuzz_targets/jwt_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwks_doc"
+path = "fuzz_targets/jwks_doc.rs"
 test = false
 doc = false
 bench = false

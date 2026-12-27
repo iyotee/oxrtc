@@ -14,7 +14,10 @@
 //! - [`engine`]: the internal method, [`oxrtc_core::auth::Authorizer`] over a
 //!   list of users; [`legacy`]: the old keys as users; [`digest`]: RFC 2617 and
 //!   7616 responses;
-//! - [`jwt`]: JSON Web Token verification (signature, claims, key families).
+//! - [`jwt`]: JSON Web Token verification (signature, claims, key families,
+//!   and the JWKS fetched, kept and renewed: `jwt::keyset`);
+//! - [`transport`]: what the engine asks of the network, as a trait the binary
+//!   implements.
 //!
 //! Nothing here opens a socket. A secret is never shown: every error names
 //! what is wrong and never quotes the text it read.
@@ -30,6 +33,7 @@ pub mod jwt;
 pub mod legacy;
 pub mod pattern;
 pub mod permission;
+pub mod transport;
 pub mod user;
 pub mod verify;
 
