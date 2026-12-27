@@ -320,6 +320,7 @@ impl Walker {
                 }
                 other if super::permissions::key(&mut api.permissions, other, value, &path)? => {}
                 other if super::timeouts::api_key(&mut api.timeouts, other, value, &path)? => {}
+                other if super::ingest::api_key(&mut api.ingest, other, value, &path)? => {}
                 other => self.warn_unknown("api.", other),
             }
         }

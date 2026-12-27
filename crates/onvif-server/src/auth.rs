@@ -18,7 +18,7 @@
 
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use base64::Engine;
 use oxrtc_onvif::fault::{Fault, Side, subcode};
@@ -147,6 +147,10 @@ pub fn is_pre_auth(operation: &QName) -> bool {
 #[derive(Debug)]
 pub struct Authenticator {
     config: AuthConfig,
+    /// The credential in force: the one the device started with until
+    /// [`Authenticator::set_credential`] says another (F22RL3: the API's
+    /// own pair, which the device falls back to, rotates while it serves).
+    credential: RwLock<Option<Arc<Credential>>>,
     nonces: Mutex<NonceCache>,
     digest: DigestTable,
     limiter: FailureLimiter,
@@ -161,6 +165,7 @@ impl Authenticator {
     pub fn new(config: AuthConfig, limits: &Limits) -> Self {
         let digest = DigestTable::new(&config.realm, limits);
         Self {
+            credential: RwLock::new(config.credential.clone().map(Arc::new)),
             config,
             nonces: Mutex::new(NonceCache::with_capacity(oxrtc_onvif::wsse::NONCE_CACHE_MAX)),
             digest,
@@ -168,14 +173,28 @@ impl Authenticator {
         }
     }
 
-    /// The configuration it runs with.
+    /// The configuration it started with (its `credential` is the first
+    /// one: [`Authenticator::credential`] is the one in force).
     pub fn config(&self) -> &AuthConfig {
         &self.config
     }
 
+    /// The credential in force now.
+    pub fn credential(&self) -> Option<Arc<Credential>> {
+        self.credential.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Makes `credential` the one every request from now on is judged by;
+    /// a request already being judged keeps the one it began with. Nonces
+    /// already issued are checked against the new one, so a Digest exchange
+    /// in flight fails once and starts again.
+    pub fn set_credential(&self, credential: Option<Credential>) {
+        *self.credential.write().unwrap_or_else(PoisonError::into_inner) = credential.map(Arc::new);
+    }
+
     /// Whether the device has a credential at all.
     pub fn is_open(&self) -> bool {
-        self.config.credential.is_none()
+        self.credential().is_none()
     }
 
     fn challenges(&self, peer: Option<IpAddr>, now: i64, stale: bool) -> Vec<String> {
@@ -188,7 +207,8 @@ impl Authenticator {
 
     /// The decision on `attempt`.
     pub fn check(&self, attempt: &Attempt<'_>) -> Verdict {
-        let Some(credential) = &self.config.credential else { return Verdict::Open };
+        let Some(credential) = self.credential() else { return Verdict::Open };
+        let credential = &*credential;
         if is_pre_auth(attempt.operation) {
             return Verdict::PreAuth;
         }

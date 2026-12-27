@@ -254,13 +254,15 @@ impl DialectRegistry {
         Self::default()
     }
 
-    /// What this build has: WHEP, go2rtc's WebSocket and Amazon Kinesis. The step that builds a
+    /// What this build has: WHEP, go2rtc's WebSocket, Amazon Kinesis, Creality's and Milestone's. The step that builds a
     /// dialect adds its line here.
     pub fn standard() -> Self {
         let mut registry = Self::empty();
         registry.register(DialectKey::plain(Signalling::Http), Arc::new(super::whep::Whep));
         registry.register(DialectKey::plain(Signalling::Ws), Arc::new(super::go2rtc_ws::Go2rtcWs));
         registry.register(DialectKey::vendor(Signalling::Ws, "kinesis"), Arc::new(super::kinesis::KinesisViewer));
+        registry.register(DialectKey::vendor(Signalling::Http, "creality"), Arc::new(super::creality::Creality));
+        registry.register(DialectKey::vendor(Signalling::Http, "milestone"), Arc::new(super::milestone::Milestone));
         registry
     }
 

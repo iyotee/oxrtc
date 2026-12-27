@@ -18,6 +18,10 @@ to run it for good). The daemon inherits the parent's handles, so a script that
 reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
 (`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
+On both systems `-d` reads the configuration before it detaches, as `--validate-conf` does: one a start would
+refuse is `ERR: ...` on standard error and exit 1 in the terminal that asked, where go2rtc prints a PID and exits 0
+whatever its background run does with the file.
+
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
 keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`
@@ -301,7 +305,10 @@ or the key of a `key.sub=value`; a list is one value, from the last source that
 wrote it. Warnings go to standard error, so the output is YAML and nothing else.
 **It never prints a secret:** every key the registry marks secret
 (`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
-and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every `paths:` / `pathDefaults:` key the path table
+marks secret or credential (`readUser`, `readPass`, `publishUser`, `publishPass`,
+`srtReadPassphrase`, `srtPublishPassphrase`, `whepBearerToken`), the value of a web hook header
+whose name says it carries a credential (`Authorization`, `Cookie`, `X-Api-Key`, ...), every value of the
 `env:` section, the user information and secret query values of every stream
 and push URL, and every value the process holds as a secret (a substituted
 `${NAME}`) are written `***`. The text is a source that can be fed back, and
@@ -342,7 +349,7 @@ What a reload applies today, and what waits:
 | `streams.*` | applied | the file's delta, below |
 | `log.*` | applied | the logger's levels, format, time and sinks change at once; a level, a module, a format, a time or a destination the logger does not know, or a file it cannot open, is refused (a start would warn and use the default) and what runs stays |
 | `api.max_streams`, `api.max_consumers_per_stream`, `api.idle_grace_ms`, `api.transcode_idle_grace_ms`, `api.gop_cache_mib`, `webrtc.queue_max_mib`, `webrtc.queue_max_seconds`, `rtsp.queue_max_mib`, `rtsp.queue_max_seconds` | applied | the hub's limits change while it runs (D147): a raised limit admits the next stream, consumer or queue, a lowered one refuses the next and never cuts what is held; a shorter idle grace is read at a source's next idle check; a keyframe cache made smaller drops a cached group that no longer fits at once. No viewer or reader notices |
-| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
+| `api.username`, `api.password`, `api.token`, `api.allow_unauthenticated`, `api.local_auth`, `api.allow_stream_changes`, `api.allow_config_read`, `api.allow_config_write`, `api.allow_restart`, `api.allow_exit`, `api.allow_reload`, `api.allow_kick`, `api.allow_hooks_test`, `api.allow_path_changes`, `api.allow_talk`, `api.allow_ingest`, `api.origin`, `api.frame_ancestors`, `api.reported_version`, `api.web_ui` | applied | the API's settings are swapped as one (D187): the next request reads the new credential, permissions and origin policy from ONE snapshot taken at its top, so no request sees half of a change. A candidate that leaves the API with no credential and no `api.allow_unauthenticated`, or with half of a Basic pair, is refused and the old settings stay. A changed credential ends every web login session (the next request of the old cookie is `401`, the login page takes the new token); a WebSocket or WHEP session that is open keeps playing, it was granted when it began. A reload that keeps `api.allow_unauthenticated: true` warns again, as a start does. The ONVIF device at `/onvif/` that has no `onvif.username` is guarded by the API's Basic pair and follows it: a rotated `api.password` stops opening it at once (a file that would leave a served device with no credential behind an API that has one is refused; `onvif.username` and `onvif.password` themselves wait for a restart). `api.local_auth` has no effect to move (loopback callers are always authenticated, D7). MediaMTX applies `authInternalUsers` live and closes its API listener for `apiAllowOrigins`; oxrtc applies every one live |
 | every other key | **pending restart** | named in `pending_restart` of every report, never half applied, until the file says again what the server started with; `POST /api/restart` applies them |
 
 A report:
@@ -490,6 +497,10 @@ log:
 | `api.allow_hooks_test` | true/false | `false` | | `POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23). `POST /api/hooks/flush` follows `api.allow_kick`; the reads of `/api/hooks` need no key |
 | `api.allow_path_changes` | true/false | `false` | | the routes that add, patch, replace and delete a `paths:` entry or `pathDefaults:` while the server runs answer; `false` refuses them `403` (they write the file too only with `api.allow_config_write`) |
 | `api.allow_talk` | true/false | `true` | | a page may talk to a stream's speaker with its WebRTC microphone line (`/api/ws` and `POST /api/webrtc`), and `POST /api/ffmpeg`, `POST /api/streams?dst=<stream>&src=` and `DELETE /api/talk` make a camera's speaker play a sound or stop it; `false` refuses them, naming this key; the listing `GET /api/talk` always answers. Sounds (F12C2): `403` naming this key. The reason a page is told (F12B2) is `talking is switched off (api.allow_talk)`: the page's other lines are answered as without it, and `/api/ws` tells the page in a `talk` message. Read at every offer: a reload applies it to the next page, and a page already talking goes on. `webrtc.allow_microphone: false` is the same switch on the WebRTC side (read at the start); either one refuses the line. go2rtc has no such key (a page may always talk to a camera that has a speaker) |
+| `api.allow_ingest` | true/false | `false` | | (oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request: a reload applies it to the next push, and a push already open goes on. The sender needs the API's credential like every write route, and (with scoped credentials) a grant that may publish to `dst` |
+| `api.ingest_max_mbit` | number | `100` | 1 to 10000 | (oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest |
+| `api.max_ingests` | count | `8` | 1 to 256 | (oxrtc only, F14 TSOUT3) HTTP ingests open at once, every address together; one more is refused `503` |
+| `api.max_ingests_per_ip` | count | `2` | 1 to 64 | (oxrtc only, F14 TSOUT3) HTTP ingests one address keeps open at once; one more is refused `503` |
 | `api.reported_version` | `go2rtc` or `oxrtc` | `go2rtc` | | what `GET /api`'s `version` says: `go2rtc`, the go2rtc API this server answers with oxrtc's release as build metadata (`1.9.15+oxrtc.0.2.0`, which Home Assistant's client checks); `oxrtc`, the release alone. `oxrtc_version` has the release either way |
 | `api.v3` | true/false | `true` | | serves MediaMTX's control API under `/v3` on the API's listener (paths, forward destinations, static sources; the session kinds as they land), behind the API's credential; `false` answers `404` there and leaves `/api/v1` as it is |
 | `api.web_ui` | true/false | `true` | | serves the web interface (`/`, go2rtc's page names, `/ui/`); `false` answers `404` there and leaves the API as it is |
@@ -741,7 +752,17 @@ encode whose templates name no thread count is given two (`-threads:v 2`):
 the same quality for 38 to 43 % less CPU on a 1080p transcode (D49).
 
 `timeout` is not an argument list but the value of `{timeout}` in the RTSP
-input templates, in seconds; a source's `#timeout=N` replaces it.
+input templates and in `hls` (as FFmpeg's `-rw_timeout`), in seconds; a source's
+`#timeout=N` replaces it.
+
+`hls` is oxrtc's, not go2rtc's (D223): the input template of an `ffmpeg:http(s)://` source whose path ends in
+`.m3u8`, or that says `#input=hls`. Against `http` it accepts a segment URL with no extension
+(`-extension_picky 0`: token paths, `/segment/123`; FFmpeg 8.0.1 refuses them by default) and gives up on a segment the
+origin holds for longer than `timeout` (`-rw_timeout`: without it FFmpeg waits as long as the origin does, measured: no
+picture for the rest of a 32 s run when the origin held one segment for 60 s). A
+template of yours named `http` still wins for every http input, playlists included (go2rtc's rule); one named `hls` wins
+for playlists. Like every http input it runs under `-protocol_whitelist http,https,tcp,tls,crypto` (D203): a playlist
+cannot send FFmpeg to a local file or a socket.
 
 | Template | Arguments |
 |---|---|
@@ -749,6 +770,7 @@ input templates, in seconds; a source's `#timeout=N` replaces it.
 | `timeout` | `5` |
 | `file` | `-re -i {input}` |
 | `http` | `-fflags nobuffer -flags low_delay -i {input}` |
+| `hls` | `-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}` |
 | `rtsp` | `-flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -rtsp_flags prefer_tcp -i {input}` |
 | `rtsp/udp` | `-fflags nobuffer -flags low_delay -timeout {timeout} -user_agent go2rtc/ffmpeg -i {input}` |
 | `output` | `-user_agent ffmpeg/go2rtc -rtsp_transport tcp -f rtsp {output}` |

@@ -111,6 +111,15 @@ impl Engine {
     /// The candidate, read and checked as a start checks it: anything a
     /// start would refuse refuses the reload, and nothing has changed.
     fn load(&self) -> Result<LoadedTree, String> {
+        // A FIFO, a device or a directory is not read twice: opening a FIFO
+        // with no writer would block the one task that runs every reload.
+        for layer in &self.layers {
+            if let Layer::File(path) = layer
+                && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file())
+            {
+                return Err(format!("{}: not a regular file, a reload reads it again", path.display()));
+            }
+        }
         let loaded = load_layers_tree(&self.layers).map_err(|e| redact(&e.to_string()))?;
         oxrtc_api::Auth::from_config(&loaded.config.api).map_err(|e| redact(&e.to_string()))?;
         crate::check::check_config(&loaded.config).map_err(|e| redact(&e))?;

@@ -70,7 +70,6 @@ fn a_known_vendor_format_without_its_dialect_is_refused_naming_the_step() {
         ("webrtc:ws://cam/#format=openipc", "WS5"),
         ("webrtc:ws://cam/#format=switchbot", "WS5"),
         ("webrtc:http://bridge/signaling/cam#format=wyze", "WS6"),
-        ("webrtc:http://printer:8000/call/webrtc_local#format=creality", "WH3"),
     ] {
         assert!(matches!(read(text), Err(SpecError::Unsupported(r)) if r.contains(step)), "{text}");
     }

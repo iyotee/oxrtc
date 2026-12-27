@@ -108,6 +108,8 @@ pub struct App {
     reload: Option<oxrtc_api::ReloadHandle>,
     /// The recorders of `record:` (F19), when it is enabled.
     recording: Option<crate::record::Recording>,
+    /// What a reload moves of the ONVIF device, when one is served (F22RL3).
+    onvif: Option<crate::onvif_device::Guard>,
 }
 
 impl std::fmt::Debug for App {
@@ -499,7 +501,8 @@ impl App {
             tracing::warn!("api.unix_listen: Unix sockets are not served on this platform, ignored");
         }
         let mut rtsp_settings = rtsp_config(config, rtsp_addr);
-        rtsp_settings.ingest = crate::ingest::build(config, &hub);
+        let ingest = crate::ingest::build(config, &hub);
+        rtsp_settings.ingest = crate::ingest::rtsp_ingest(config, &ingest);
         if let (Some(server), Some(listen)) = (rtsp_tls, rtsp_tls_addr) {
             rtsp_settings.tls = Some(oxrtc_rtsp_server::TlsListener { listen, server });
         }
@@ -605,6 +608,7 @@ impl App {
             .with_rtsp_to_web(config.api.rtsp_to_web)
             .with_webrtc(Arc::new(Answerer(webrtc.clone(), pull_servers)))
             .with_publisher(Arc::new(crate::backends_publish::NoPublishers))
+            .with_ingest(ingest.clone(), &config.api.ingest)
             .with_raw_video(Arc::new(RawY4m(Arc::new(RawVideo::new(ffmpeg.clone())))))
             .with_snapshots(Arc::new(Snapshots(Arc::new(Stills::new(ffmpeg)))))
             .with_playback(Arc::new(playback))
@@ -711,7 +715,8 @@ impl App {
         }
         // The WebRTC server logs its own "webrtc listening" line.
 
-        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload, recording })
+        let onvif = onvif_device.map(|device| crate::onvif_device::Guard::new(device, config));
+        Ok(Self { hub, api, webrtc, peers, cancel, tasks, addrs, reload, recording, onvif })
     }
 
     /// The bound addresses.
@@ -729,6 +734,11 @@ impl App {
     /// `api:` section through (F22RL3).
     pub fn api_settings(&self) -> oxrtc_api::SettingsHandle {
         self.api.settings_handle()
+    }
+
+    /// The served ONVIF device's credential, as a reload moves it.
+    pub(crate) fn onvif_guard(&self) -> Option<crate::onvif_device::Guard> {
+        self.onvif.clone()
     }
 
     /// The connector of pulled WebRTC sessions, for the factories of the
@@ -758,7 +768,7 @@ impl App {
     /// server to have no holder left but this one: its UDP port is bound
     /// until then. Returns whether all of it ended in time.
     pub async fn shutdown(self) -> bool {
-        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _, recording } = self;
+        let Self { hub, api, webrtc, peers: _, cancel, tasks, addrs: _, reload: _, recording, onvif: _ } = self;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_DEADLINE;
         cancel.cancel();
         // The segments being written are closed first, with their durations
