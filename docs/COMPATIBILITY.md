@@ -1537,6 +1537,32 @@ FFmpeg unconfined (said at startup), which is how the rest was read under the
 emulator: the relay of an RTSP camera copied, probed and decoded by FFmpeg
 7.1.5 arm64, the H.264 and Opus transcodes, a snapshot.
 
+**`#hardware` (F16 FFHW3, D226).** The argument line of a source with `#hardware=<engine>`
+is go2rtc 1.9.15's, word for word, read on the reference binary (its child's
+command line, 2026-12-27) and on `internal/ffmpeg/hardware/hardware.go`:
+`#video=h264#hardware=vaapi` runs `-hwaccel vaapi -hwaccel_output_format vaapi
+-hwaccel_flags allow_profile_mismatch ... -c:v h264_vaapi ... -vf
+"format=vaapi|nv12,hwupload,scale_vaapi=out_color_matrix=bt709:out_range=tv:format=nv12"`
+on both. Where they differ, oxrtc's line is the one that runs on FFmpeg 8.0.1
+here (this PC, an RTX 4080 SUPER):
+
+| Source | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `#video=mjpeg#hardware=cuda` | `-hwaccel cuda -hwaccel_output_format cuda ... -an -f mjpeg -`: no encoder at all (its table has no `mjpeg/cuda`), which FFmpeg 8.0.1 refuses ("Impossible to convert between the formats supported by the filter") | software Motion JPEG as written |
+| `#rotate=180#hardware=cuda` (any `transpose`, `drawtext`, inline `-vf`) | `-hwaccel_output_format nv12 ... -vf "...,hwupload"`: `hwupload` ends in "A hardware device reference is required to upload frames to" on 8.0.1 | the same flags with no `hwupload`: NVENC reads system-memory pictures itself (measured) |
+| `#hardware=dxva2` with a rotation or a filter of the operator's | the pictures mapped to QSV and `transpose` run on them (its own test of it is switched off) | `-hwaccel dxva2` and the filters on system-memory pictures |
+| `#hardware=videotoolbox` with a filter | `scale=` run on VideoToolbox pictures (its own test is switched off) | `-hwaccel videotoolbox` and the filters on system-memory pictures |
+| `#hardware=<a word that is no engine>` | ignored: the source runs in software | refused with the list of engines |
+| `#hardware` alone | `h265` is never probed (a "temporary" skip): software | H.265 is probed and taken like H.264 |
+| `-threads:v 2` (D49) | none | an x264 encode only: a hardware encoder is given none |
+
+Measured on this PC, a 1080p25 H.265 or H.264 source for 20 s (`-re`) to a
+640x360 or 1080p H.264, the child FFmpeg's CPU: x264 `superfast` with two
+threads 14.1 to 14.3 s (H.265 in, no scale) and 10.1 to 11.0 s (H.264 in);
+`h264_nvenc` with `h264_cuvid`-class decode and the picture kept on the GPU
+(`scale_cuda`) 0.8 to 1.2 s, 70 MiB more resident (the CUDA context); the
+same with the picture brought back for a CPU `scale` 3.9 to 4.4 s.
+
 A line older than 6.1 (Debian 12's 5.1, Ubuntu 22.04's 4.4) is neither
 refused nor tested.
 

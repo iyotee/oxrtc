@@ -12527,3 +12527,53 @@ of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exe
 **Not done.** UDP, the choice among several formats of a line, the shared-session mode and the cameras' quirks (Reolink's
 packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
 the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).
+
+## D226 - `#hardware` is go2rtc's `MakeHardware` on typed pieces, with the engine chosen when the run starts and a software line where go2rtc's does not run (F16 FFHW3, 2026-12-27)
+
+**Decision.** `#hardware` (the first engine of the platform's order whose probe worked for the codec) and
+`#hardware=<engine>` (cuda, vaapi, v4l2m2m, dxva2, videotoolbox, rkmpp, and oxrtc's qsv, amf, mf) rewrite a source's
+argument vector as go2rtc's `MakeHardware` does: the flags `-hwaccel ... -hwaccel_output_format ...` in front of the
+input, the engine's template (`<codec>/<engine>`, go2rtc's fifteen verbatim plus oxrtc's `qsv`, `amf`, `mf`) in the
+software encoder's place, `scale=` renamed to the engine's own (`scale_vaapi`, `scale_cuda`, `scale_qsv`,
+`scale_rkrga`), `transpose=` to `transpose_vaapi` and `vpp_rkrga`, an upload in front of them, and the software pixel path
+(`-hwaccel_output_format nv12`) when a filter needs system memory. The pieces are kept typed (`Recipe`, `FilterChain`) and
+joined when the run starts, because choosing an engine runs a probe and `build` never waits for a process. A forced engine
+is not probed (as go2rtc); a missing encoder is refused naming the engine, at build once FFmpeg's `-encoders` is read.
+
+**What go2rtc 1.9.15 does, measured on its binary (the command line of its FFmpeg child, 2026-12-27) and read in
+`hardware.go`, and what oxrtc does instead.**
+
+- A word that is no engine (`#hardware=foo`) runs in software silently; `#hardware=true` too. oxrtc refuses it with the
+  list (D6: a source that cannot be honoured is not run as another). `#hardware=software` and `#hardware` on a `copy` change
+  nothing, as in go2rtc.
+- A codec the engine has no template for (`mjpeg` on `cuda`) gets an empty encoder line: `-hwaccel cuda
+  -hwaccel_output_format cuda ... -an -f mjpeg -`, which FFmpeg 8.0.1 refuses. oxrtc keeps that source in software,
+  as written, and says so in its log. Several `#video=` share one engine: the flags go in front once, and one codec
+  the engine lacks keeps all of them in software.
+- The software pixel path of `cuda` ends in `hwupload`, which FFmpeg 8.0.1 answers "A hardware device reference is required
+  to upload frames to" (measured; `hwupload_cuda` works, and so does no upload at all: NVENC reads system-memory pictures
+  itself). oxrtc writes none.
+- `dxva2` and `videotoolbox` send a `transpose`, a `drawtext` or a `scale` to filters that cannot read their pictures (go2rtc's
+  own tests of both engines are switched off). oxrtc decodes to system memory for those (`-hwaccel dxva2`, `-hwaccel
+  videotoolbox`); not run here, no such machine.
+- `#hardware` alone skips H.265 in go2rtc ("temporary disable probe for H265"). oxrtc probes and takes it like H.264 (D-FFHW1).
+- A filter go2rtc cannot rename (an inline `-vf`, a built-in layout) would run on GPU pictures; here it marks the chain
+  software-only and takes the software pixel path.
+- x264's `-threads:v 2` (D49) is written for `libx264` only, so a hardware encoder never gets it.
+
+**Auto order** is `Platform::auto_order`: Windows cuda, dxva2, qsv, amf, mf; Linux x86 cuda, vaapi, qsv; ARM v4l2m2m,
+rkmpp; macOS videotoolbox. qsv takes `-init_hw_device qsv=hw` as its probe does; amf and mf take the pictures in system
+memory, as v4l2m2m does in go2rtc. MediaMTX has no hardware option (an operator writes the FFmpeg command in
+`runOnDemand`).
+
+**Measured on this PC (RTX 4080 SUPER, FFmpeg 8.0.1), the child FFmpeg's CPU for 20 s of a 1080p25 source in real time:**
+x264 `superfast` with two threads 14.1 to 14.3 s from H.265 and 10.1 to 11.0 s from H.264 (scaling to 640x360: 6.5 and
+4.6 s); `h264_nvenc` with the picture kept on the GPU (`scale_cuda`) 0.8 to 1.2 s; the same with the picture brought back for
+a CPU scale 3.9 to 4.4 s; 70 MiB more resident for the CUDA context. A real browser (headless Edge over WebRTC) decodes
+the stream at its size (640x360, a rotated 360x640, an H.265 one) and the stream carries no x264 signature.
+
+**Not decided here.** The engine's failure at run time (the encoder exists, the GPU refuses a session): FFHW4. The first
+picture of the full-GPU `cuda` path took 13 to 20 s through oxrtc's relay with the fake camera of the tests, against 4 to 7 s
+for the same stream in software and for the `cuda` stream that brings pictures back (three runs of each); FFmpeg alone
+on a file (1.0 s) and on a live RTSP source (5.1 s for every variant, MediaMTX's) shows no such difference: the cause is
+not found and is left open (ROADMAP).

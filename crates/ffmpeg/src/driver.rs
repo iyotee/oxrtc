@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 use crate::args::{Plan, plan};
 use crate::caps::probe::CapsProbe;
+use crate::hardware::{Engine, HardwareProbe, Request};
 use crate::limiter::Limiter;
 use crate::native::{AudioHttp, NativeDriver};
 use crate::process::{Launch, Process, Tail, command, drain, spawn};
@@ -41,6 +42,7 @@ pub struct FfmpegFactory {
     limiter: Limiter,
     target: Arc<dyn PublishTarget>,
     caps: Arc<CapsProbe>,
+    hardware: HardwareProbe,
     native_audio: bool,
     http: Option<Arc<dyn AudioHttp>>,
 }
@@ -57,6 +59,7 @@ impl std::fmt::Debug for FfmpegFactory {
 impl FfmpegFactory {
     /// A factory running `config.bin`, publishing through `target`.
     pub fn new(config: FfmpegConfig, target: Arc<dyn PublishTarget>) -> Self {
+        let hardware = HardwareProbe::new(&config);
         Self {
             templates: Templates::new(&config.templates),
             limiter: Limiter::new(config.max_processes),
@@ -65,6 +68,7 @@ impl FfmpegFactory {
             start_timeout: config.start_timeout,
             target,
             caps: Arc::default(),
+            hardware,
             native_audio: config.native_audio,
             http: None,
         }
@@ -75,6 +79,13 @@ impl FfmpegFactory {
     /// kept; `None` when FFmpeg did not answer (the next call asks again).
     pub async fn caps(&self) -> Option<Arc<crate::Caps>> {
         self.caps.caps(&self.launch).await
+    }
+
+    /// The hardware probe `#hardware` asks, the same one `GET /api/ffmpeg/hardware`
+    /// answers from (an engine tried once is not tried again by the next route).
+    #[must_use]
+    pub fn hardware(&self) -> HardwareProbe {
+        self.hardware.clone()
     }
 
     /// FFmpeg processes running now (sources and the audio player) and the cap
@@ -120,7 +131,13 @@ impl SourceFactory for FfmpegFactory {
             limiter: self.limiter.clone(),
             target: self.target.clone(),
             caps: self.caps.clone(),
+            hardware: self.hardware.clone(),
         });
+        // An engine the source names is known now; `#hardware` alone is chosen when the run starts.
+        let forced = match ffmpeg.plan.hardware() {
+            Some((Request::Engine(engine), _)) if ffmpeg.plan.hardware_lacks(engine).is_none() => engine,
+            _ => Engine::Software,
+        };
         let native = crate::native::plan(spec, &self.templates, &self.relay, ctx.stream_name())
             .filter(|native| self.native_audio && (self.http.is_some() || native.input.is_stream()));
         // A transcode this FFmpeg cannot encode is refused now, naming the
@@ -128,9 +145,9 @@ impl SourceFactory for FfmpegFactory {
         // transcodes needs none (and falls back to FFmpeg only when it cannot).
         if native.is_none()
             && let Some(caps) = self.caps.get()
-            && let Some(missing) = caps.missing_encoder(&ffmpeg.plan.args_reading_as("", None, caps))
+            && let Some(missing) = caps.missing_encoder(&ffmpeg.plan.args_for(forced, "", None, caps))
         {
-            return Err(missing_encoder(&missing, caps));
+            return Err(missing_encoder(&missing, caps, forced));
         }
         let Some(native) = native else { return Ok(ffmpeg) };
         Ok(Arc::new(NativeDriver {
@@ -152,6 +169,7 @@ pub(crate) struct FfmpegDriver {
     limiter: Limiter,
     target: Arc<dyn PublishTarget>,
     caps: Arc<CapsProbe>,
+    hardware: HardwareProbe,
 }
 
 impl SourceDriver for FfmpegDriver {
@@ -200,11 +218,33 @@ impl FfmpegDriver {
         credential: Option<&(String, String)>,
     ) -> Result<Vec<String>, SourceError> {
         let caps = self.caps.caps(&self.launch).await.unwrap_or_default();
-        let args = self.plan.args_reading_as(output, credential.map(|(u, p)| (u.as_str(), p.as_str())), &caps);
+        let engine = self.engine().await;
+        let args = self.plan.args_for(engine, output, credential.map(|(u, p)| (u.as_str(), p.as_str())), &caps);
         match caps.missing_encoder(&args) {
-            Some(missing) => Err(SourceError::Unsupported(missing_encoder_text(&missing, &caps))),
+            Some(missing) => Err(SourceError::Unsupported(missing_encoder_text(&missing, &caps, engine))),
             None => Ok(args),
         }
+    }
+
+    /// The engine this run encodes with (`#hardware`, F16 FFHW3): the one the
+    /// source names, or for `#hardware` alone the first of this machine's order
+    /// whose probe worked for the codec ([`HardwareProbe::auto_engine`]);
+    /// [`Engine::Software`] when the source asks for none, when none worked, or
+    /// when the engine has no template for one of its codecs (go2rtc writes an
+    /// empty encoder line there).
+    async fn engine(&self) -> Engine {
+        let Some((request, codec)) = self.plan.hardware() else { return Engine::Software };
+        let engine = match request {
+            Request::Engine(engine) => engine,
+            Request::Auto => self.hardware.auto_engine(codec).await,
+        };
+        if engine == Engine::Software {
+            tracing::info!(source = %self.label, "#hardware: no engine of this machine encodes {codec}: software");
+        } else if let Some(lacking) = self.plan.hardware_lacks(engine) {
+            tracing::info!(source = %self.label, "#hardware={engine} has no {lacking} encoder: software");
+            return Engine::Software;
+        }
+        engine
     }
 
     pub(crate) async fn run_once(&self, sink: ProducerSink, cancel: CancellationToken) -> Result<(), SourceError> {
@@ -303,15 +343,17 @@ fn declined_by_input(tail: &str) -> bool {
 }
 
 /// Why a source is refused: the encoder it needs is not in this FFmpeg.
-fn missing_encoder_text(encoder: &str, caps: &crate::Caps) -> String {
-    format!(
-        "ffmpeg: this source needs the encoder {encoder}, which {} was not built with",
-        caps.version.as_deref().map_or_else(|| "this FFmpeg".to_owned(), |v| format!("FFmpeg {v}"))
-    )
+fn missing_encoder_text(encoder: &str, caps: &crate::Caps, engine: Engine) -> String {
+    let built = caps.version.as_deref().map_or_else(|| "this FFmpeg".to_owned(), |v| format!("FFmpeg {v}"));
+    if engine == Engine::Software {
+        format!("ffmpeg: this source needs the encoder {encoder}, which {built} was not built with")
+    } else {
+        format!("ffmpeg: #hardware={engine} needs the encoder {encoder}, which {built} was not built with")
+    }
 }
 
-fn missing_encoder(encoder: &str, caps: &crate::Caps) -> SpecError {
-    SpecError::Invalid(missing_encoder_text(encoder, caps))
+fn missing_encoder(encoder: &str, caps: &crate::Caps, engine: Engine) -> SpecError {
+    SpecError::Invalid(missing_encoder_text(encoder, caps, engine))
 }
 
 #[cfg(test)]

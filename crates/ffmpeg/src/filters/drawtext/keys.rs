@@ -108,7 +108,8 @@ pub(super) const REFUSED: [(&str, &str); 14] = [
     ("rate", "it is not offered"),
 ];
 
-/// The option `name` of the table.
+/// The option `name` of the table (the fuzz harness and the tests read it; the builder walks the table itself).
+#[cfg(any(test, feature = "fuzzing"))]
 pub(super) fn find(name: &str) -> Option<Kind> {
     KEYS.iter().find(|(key, _)| *key == name).map(|(_, kind)| *kind)
 }

@@ -24,6 +24,7 @@
 
 mod access;
 mod args;
+mod args_assemble;
 mod args_inline;
 mod caps;
 mod confine;

@@ -1311,6 +1311,7 @@ carries what it returns: WebSocket messages, or an HTTP body.
 | `ffmpeg_routes.rs` | `GET /api/ffmpeg/devices`, `/hardware`, `/files` and `/api/ffmpeg` (F16 FFAPI1, FFAPI2) over `FfmpegProbes` (`backend.rs`, which the binary implements in `apps/oxrtc/src/ffmpeg_probes.rs` over `oxrtc-ffmpeg`'s `HardwareProbe`, capability probe and `files.rs`): go2rtc's `{"sources"}` shape and its `404 no sources`; `Pace`: one probe of each kind at a time (`503`), a deadline per kind (`504`), a `?refresh=1` at most every 10 s; the hardware, device and summary routes are in the slow group (they start FFmpeg), the file walk in the quick one |
 | `talk_source.rs`, `talk_wire.rs`, `talk_play.rs`, `talk_routes.rs` | a sound played on a camera's speaker (F12C2, D213): `talk_source` reads the query of `POST /api/ffmpeg` and the `src` of `POST /api/streams?dst=` into one `Wanted` (input, origin, pacing, gain, duration; any `#` option outside a table is refused); `talk_wire` encodes the player's PCM in G.711 or L16 (`oxrtc-audio`'s tables), the speaker's own format; `talk_play` is the order (probe, player, line), the registry `Plays` and the task that carries PCM frames into the `TalkHandle`; `talk_routes` the routes (`POST /api/ffmpeg`, `GET` and `DELETE /api/talk`, and `play_into` for `POST /api/streams`), under `api.allow_talk`; `fuzzing_talk.rs` the `talk_query` harness |
 | `crates/ffmpeg/src/access.rs`, `paths.rs`, `protocols.rs` | what an `ffmpeg:` source may touch (F16 FFIN3, D203): `AccessPolicy` (`ffmpeg.allow_files`, `allow_devices`, `allow_screen`, `allow_listen`, all off, file only); `paths.rs` checks a file path (text refusals, Windows forms, canonical path under a root, `file:<path>` for FFmpeg, resolved again before each start, also used by `talk.media_dirs`); `protocols.rs` the `-protocol_whitelist` of each kind of input and the `-format_whitelist` of a local file; a plan carries the files and device nodes it opens, which `confine.rs` hands to `oxrtc-exec` as `--read` and `--device` |
+| `crates/ffmpeg/src/args_assemble.rs`, `hardware/transform.rs`, `hardware/request.rs`, `filters/chain.rs` | `#hardware` (F16 FFHW3, D226): the pieces of an argument vector (`Recipe`, `Assembled`) joined for an engine or for software, go2rtc's `MakeHardware` on a `FilterChain` (`add`, `add_software`, `insert_first`, `has_prefix`, `rename`), what `#hardware[=engine]` asks (`Request`) |
 | `crates/ffmpeg/src/files.rs` | the media files under `ffmpeg.allow_files` for `GET /api/ffmpeg/files`: three directories down, 1000 files, 2 s, links followed only inside their root, names that could not be a source left out, nothing read |
 
 A body is a stream of chunks (`futures_util::stream::unfold`) that owns the
@@ -2719,8 +2720,23 @@ was killed: a busy machine is not a verdict), one probe shared by every caller
 that arrives while it runs (a refresh joins it), the whole run cancelled with
 its caller. H.265 is probed and chosen like the others (go2rtc skips it in its
 automatic choice, "temporary disable probe for H265"). The probe is not
-reachable from the wire yet: `#hardware` (FFHW3) and `GET /api/ffmpeg/hardware`
-(FFAPI1) are built on it.
+reachable from the wire through `GET /api/ffmpeg/hardware` (FFAPI1) and `#hardware` (FFHW3, below).
+
+**`#hardware` in the argument pipeline** (`args_assemble.rs`, `hardware/{request,transform}.rs`,
+`filters/chain.rs`, F16 FFHW3, D226). `plan()` cuts a source into pieces once (`Pieces`: the global
+flags, the input, the encoder lines as text, a `FilterChain`, the output), joins them for software
+(`Recipe::assemble(Engine::Software)`, what runs without `#hardware`) and, for a source with
+`#hardware` and an encoder an engine can take, keeps them in a `Recipe` with the templates
+`<codec>/<engine>` of each engine. The engine is chosen when the run starts, never at build (the probe
+is a process): `FfmpegDriver::engine` takes the one the source names, or for `#hardware` alone
+`HardwareProbe::auto_engine(codec)` (the factory's own probe, the one `GET /api/ffmpeg/hardware`
+answers from), and `Plan::args_for(engine, ...)` joins the pieces again with
+`transform::apply`, go2rtc's `MakeHardware` on the typed chain (flags in front of the input, `scale=`
+renamed to the engine's own, an upload in front, the software pixel path for `drawtext`, a filter of
+the operator's or a transpose where the engine has none). A filter the chain cannot rename is marked
+software-only (`add_software`: a built-in layout, an inline `-vf`). A codec the engine has no
+template for keeps the whole source in software. A forced engine whose encoder is not in this FFmpeg
+is refused at build once the probe is read, at run before it, naming the engine and the encoder.
 
 **Inline arguments** (`crates/ffmpeg/src/rawargs/`, `args_inline.rs`, F16 FFRAW1-FFRAW2, D167).
 `Checker::raw(text)` and `Checker::input(text)` split a `#raw=` or `#input=` value with
