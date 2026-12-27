@@ -215,7 +215,10 @@ fn the_options_that_say_how_it_is_read_are_parsed_with_the_url() {
     assert_eq!((udp.transport.name(), udp.any_port, udp.udp), ("udp", true, UdpSettings::default()));
     assert!(!camera("rtsp://cam/x#transport=udp").any_port);
     assert!(matches!(target("rtsp://cam/x#any_port"), Err(SpecError::Invalid(_))), "any_port is UDP's");
-    assert!(matches!(target("rtsp://cam/x#backchannel=1"), Err(SpecError::Unsupported(_))));
+    // The speaker is asked for unless the source says not (F12A3).
+    assert!(camera("rtsp://cam/x").talk.enabled && camera("rtsp://cam/x#backchannel=1").talk.enabled);
+    assert!(!c.talk.enabled);
+    assert!(matches!(target("rtsp://cam/x#talk_transport=udp"), Err(SpecError::Unsupported(_))));
     assert!(matches!(target("rtsp://cam/x#media=text"), Err(SpecError::Invalid(_))));
     // A loopback relay takes none of it: the stream it names has its own.
     assert!(matches!(target("rtsp://127.0.0.1:8554/cam#transport=udp"), Ok(Target::Loopback { .. })));

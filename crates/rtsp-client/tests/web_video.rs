@@ -66,6 +66,20 @@ fn has_encoder(ffmpeg: &Path, name: &str) -> bool {
     String::from_utf8_lossy(&out.stdout).contains(&format!(" {name} "))
 }
 
+/// Whether this FFmpeg's RTP muxer can write `encoder`'s codec: FFmpeg 7.1 (Debian
+/// 13) has no AV1 packetizer ("Unsupported codec av1": measured on 7.1.5), 8.0 has
+/// it behind `-strict experimental`. That is a limit of the camera side the test
+/// plays, not of the client, so the row says so and goes on: the depacketizer's own
+/// proof on AV1 packets is `oxrtc-depacketize`'s `web_video_rtp.rs`, which reads
+/// captured packets and needs no muxer.
+fn rtp_can_carry(ffmpeg: &Path, encoder: &Encoder) -> bool {
+    let mut args: Vec<&str> = "-v error -f lavfi -i color=c=black:s=64x64:r=25 -frames:v 2".split(' ').collect();
+    args.extend(encoder.args);
+    args.extend("-strict experimental -f rtp rtp://127.0.0.1:9".split(' '));
+    let out = StdCommand::new(ffmpeg).args(args).output().unwrap();
+    !String::from_utf8_lossy(&out.stderr).contains("Could not write header")
+}
+
 /// The frames of an IVF file.
 fn ivf_frames(path: &Path) -> Vec<Vec<u8>> {
     let bytes = std::fs::read(path).unwrap();
@@ -201,6 +215,10 @@ async fn through_go2rtc(encoder: &Encoder) {
         common::skip(&format!("this FFmpeg has no {}", encoder.name));
         return;
     }
+    if !rtp_can_carry(&ffmpeg, encoder) {
+        eprintln!("SKIP: this FFmpeg's RTP muxer cannot write {:?} (FFmpeg 7.1 has no AV1 packetizer)", encoder.codec);
+        return;
+    }
     let Some(go2rtc) = Go2rtc::start("  cam:\n").await else { return };
     let scratch = Scratch::new("web-video-go2rtc");
     let url = format!("rtsp://127.0.0.1:{}/cam", go2rtc.rtsp);
@@ -217,6 +235,10 @@ async fn through_mediamtx(encoder: &Encoder) {
     };
     if !has_encoder(&ffmpeg, encoder.name) {
         common::skip(&format!("this FFmpeg has no {}", encoder.name));
+        return;
+    }
+    if !rtp_can_carry(&ffmpeg, encoder) {
+        eprintln!("SKIP: this FFmpeg's RTP muxer cannot write {:?} (FFmpeg 7.1 has no AV1 packetizer)", encoder.codec);
         return;
     }
     let scratch = Scratch::new("web-video-mediamtx");

@@ -8,11 +8,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::SystemTime;
 
 use tokio::sync::watch;
 
 use crate::driver::SourceError;
-use crate::gap::{GapCause, GapConfig, GapMaker, GapResolver, Shape};
+use crate::gap::{GapCause, GapConfig, GapError, GapMaker, GapResolver, Shape};
+use crate::gap_force::{ForcedGap, ForcedSet, GapForce};
 use crate::media::{Codec, CodecParams, MediaKind, TrackInfo};
 use crate::slot::Slot;
 
@@ -33,6 +35,8 @@ pub(crate) struct GapHub {
     active: AtomicUsize,
     /// Grows at each [`GapHub::set`], so a controller looks again.
     version: watch::Sender<u64>,
+    /// The maintenance slates ([`GapHub::force`]).
+    forced: ForcedSet,
 }
 
 impl GapHub {
@@ -83,12 +87,71 @@ impl GapHub {
 
     /// The configuration set for `stream`, else what the resolver says of it. A
     /// resolved one that breaks a bound ([`GapConfig::check`]) is no one.
+    ///
+    /// A stream with a maintenance slate ([`GapHub::force`]) always has one:
+    /// its own, or the default, with the operator's text for the `forced`
+    /// cause.
     pub(crate) fn config(&self, stream: &str) -> Option<Arc<GapConfig>> {
+        let base = self.base_config(stream);
+        let Some(forced) = self.forced.get(stream) else { return base };
+        let mut config = base.map(|base| (*base).clone()).unwrap_or_default();
+        if forced.text.is_some() {
+            config.text.forced = forced.text;
+        }
+        Some(Arc::new(config))
+    }
+
+    fn base_config(&self, stream: &str) -> Option<Arc<GapConfig>> {
         if let Some(own) = self.configs.read().unwrap_or_else(PoisonError::into_inner).get(stream) {
             return Some(own.clone());
         }
         let resolver = self.resolver.read().unwrap_or_else(PoisonError::into_inner).clone()?;
         resolver(stream).filter(|config| config.check().is_ok())
+    }
+
+    /// Shows `stream`'s readers a maintenance slate whatever its source does
+    /// (`Some`), or lifts it (`None`); the same request again changes nothing
+    /// a reader sees, and a reader is never dropped by either. It needs a
+    /// maker ([`GapHub::set_maker`]) and a running runtime when it has an end.
+    pub(crate) fn force(self: &Arc<Self>, stream: &str, force: Option<GapForce>) -> Result<(), GapError> {
+        if force.is_some() && self.maker().is_none() {
+            return Err(GapError::Invalid("no slate maker is installed"));
+        }
+        let hub = self.clone();
+        let name = stream.to_owned();
+        let changed = self.forced.set(stream, force, MAX_CONFIGURED, |generation, lasts| {
+            let runtime = tokio::runtime::Handle::try_current()
+                .map_err(|_| GapError::Invalid("a maintenance slate with an end needs a running server"))?;
+            Ok(runtime
+                .spawn(async move {
+                    tokio::time::sleep(lasts).await;
+                    if hub.forced.expire(&name, generation) {
+                        tracing::info!(stream = %name, "maintenance slate ended");
+                        hub.bump();
+                    }
+                })
+                .abort_handle())
+        })?;
+        if changed {
+            self.bump();
+        }
+        Ok(())
+    }
+
+    /// The maintenance slate set on `stream`, if any.
+    pub(crate) fn forced(&self, stream: &str) -> Option<ForcedGap> {
+        self.forced.get(stream)
+    }
+
+    /// A stream is gone: its maintenance slate with it.
+    pub(crate) fn forget(&self, stream: &str) {
+        if self.forced.forget(stream) {
+            self.bump();
+        }
+    }
+
+    fn bump(&self) {
+        self.version.send_modify(|v| *v = v.wrapping_add(1));
     }
 
     /// Generators running now.
@@ -133,6 +196,11 @@ impl GapLink {
         &self.stream
     }
 
+    /// The maintenance slate set on this stream.
+    pub(super) fn forced(&self) -> Option<ForcedGap> {
+        self.hub.forced(&self.stream)
+    }
+
     /// What makes this stream's slate and how, when it has both.
     pub(super) fn setup(&self) -> Option<(Arc<dyn GapMaker>, Arc<GapConfig>)> {
         Some((self.hub.maker()?, self.hub.config(&self.stream)?))
@@ -156,6 +224,8 @@ pub(crate) struct SlotGap {
     /// The last change of shape told in the log, so that the same change at
     /// every outage is told once.
     changed: Mutex<Option<String>>,
+    /// The slate running now: its cause and when the source went away.
+    running: Mutex<Option<(GapCause, SystemTime)>>,
 }
 
 impl Default for SlotGap {
@@ -168,6 +238,7 @@ impl Default for SlotGap {
             delivery: Mutex::new(None),
             said: AtomicBool::new(false),
             changed: Mutex::new(None),
+            running: Mutex::new(None),
         }
     }
 }
@@ -175,6 +246,22 @@ impl Default for SlotGap {
 impl SlotGap {
     pub(crate) fn note_error(&self, error: Option<&SourceError>) {
         *self.cause.lock().unwrap_or_else(PoisonError::into_inner) = error.map(cause_of);
+    }
+
+    /// The controller says which slate runs (`None`: none).
+    pub(super) fn set_running(&self, running: Option<(GapCause, SystemTime)>) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = running;
+    }
+
+    pub(crate) fn running(&self) -> Option<(GapCause, SystemTime)> {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the operator's maintenance slate is set on this source: the
+    /// slot's own flag ([`Slot::set_forced`]) or its stream's
+    /// ([`GapHub::force`]).
+    pub(super) fn forced_now(&self) -> bool {
+        *self.forced.borrow() || self.link.get().is_some_and(|link| link.hub.forced(&link.stream).is_some())
     }
 
     pub(crate) fn note_delivery(&self, at: tokio::time::Instant) {

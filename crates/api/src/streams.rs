@@ -32,7 +32,7 @@ pub(crate) fn forbidden(key: &str) -> Fail {
     text(StatusCode::FORBIDDEN, format!("disabled by configuration: set api.{key}: true in the file to allow it"))
 }
 
-fn may_change(state: &ApiState) -> Result<(), Fail> {
+pub(crate) fn may_change(state: &ApiState) -> Result<(), Fail> {
     if state.settings().permissions.stream_changes { Ok(()) } else { Err(forbidden("allow_stream_changes")) }
 }
 
@@ -43,11 +43,27 @@ fn info_of(state: &ApiState, stream: &Arc<Stream>) -> crate::info::StreamInfo {
 /// `GET /api/streams`: every stream by name, or one (`src`, `404` when
 /// absent); with `video`, `audio` or `microphone` (go2rtc's probe) the
 /// stream is opened for those media first, at most [`PROBE_WAIT`].
-pub(crate) async fn list(State(state): State<ApiState>, headers: HeaderMap, uri: Uri) -> Reply {
+pub(crate) async fn list(
+    State(state): State<ApiState>,
+    grant: Option<axum::Extension<oxrtc_core::auth::Grant>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Reply {
     let query = Query::of(&uri)?;
     if query.first("src").is_none() {
-        let all: BTreeMap<String, _> =
-            state.hub.streams().iter().map(|s| (s.name().to_owned(), info_of(&state, s))).collect();
+        // A principal sees the streams it may read, not the others' names (F20H2).
+        let shown = |name: &str| {
+            grant.as_ref().is_none_or(|g| {
+                g.allows(oxrtc_core::auth::Action::Read, name) || g.allows(oxrtc_core::auth::Action::Api, "")
+            })
+        };
+        let all: BTreeMap<String, _> = state
+            .hub
+            .streams()
+            .iter()
+            .filter(|s| shown(s.name()))
+            .map(|s| (s.name().to_owned(), info_of(&state, s)))
+            .collect();
         return Ok(json(&all));
     }
     let stream = query.stream(&state)?;

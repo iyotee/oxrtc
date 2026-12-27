@@ -71,12 +71,19 @@ async fn patch_defaults(state: State<ApiState>, request: Request) -> Result<Resp
 /// A fixed window of a minute per address.
 #[derive(Debug)]
 pub(crate) struct Changes {
+    limit: u32,
     window: Mutex<(Instant, HashMap<IpAddr, u32>)>,
 }
 
 impl Changes {
     pub(crate) fn new() -> Self {
-        Self { window: Mutex::new((Instant::now(), HashMap::new())) }
+        Self::with_limit(CHANGES_PER_MINUTE)
+    }
+
+    /// A window that lets one address through `limit` times a minute (the
+    /// dry run of PA3 counts its questions the same way).
+    pub(crate) fn with_limit(limit: u32) -> Self {
+        Self { limit, window: Mutex::new((Instant::now(), HashMap::new())) }
     }
 
     /// Whether `address` may change the table at `now`; counts the call when it may.
@@ -89,7 +96,7 @@ impl Changes {
             return false;
         }
         let count = held.1.entry(address).or_insert(0);
-        if *count >= CHANGES_PER_MINUTE {
+        if *count >= self.limit {
             return false;
         }
         *count += 1;

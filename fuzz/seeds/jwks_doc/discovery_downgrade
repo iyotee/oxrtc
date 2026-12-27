@@ -1,0 +1,1 @@
+{"issuer":"https://idp.example/realms/main/","jwks_uri":"http://idp.example:80/certs"}

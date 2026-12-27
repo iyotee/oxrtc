@@ -162,6 +162,7 @@ pub fn router(state: ApiState) -> Router {
     let (quick_timeout, slow_timeout) = (state.timeouts.request(), state.timeouts.slow());
     let quick = Router::new()
         .route("/api", get(crate::control::info))
+        .route("/api/auth/whoami", get(crate::login::whoami))
         .route("/api/schemes", get(crate::control::schemes))
         .route("/api/openapi.yaml", get(crate::control::openapi))
         .route("/api/schema.json", get(crate::control::schema))
@@ -175,6 +176,8 @@ pub fn router(state: ApiState) -> Router {
                 .delete(crate::streams::delete),
         )
         .route("/api/streams.dot", get(crate::streams::dot))
+        // The operator's maintenance slate (F24P3, D215).
+        .route("/api/slate", post(crate::slate::post).delete(crate::slate::delete))
         .route("/api/publish", get(crate::publish::list).delete(crate::publish::delete))
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
         // The stack: tasks, threads, sources and processes (F21D4).
@@ -192,6 +195,8 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::paths_routes::router())
         // The configuration of the paths, MediaMTX's semantics (PA2).
         .merge(crate::paths_config_routes::router())
+        // The dry run of the path table (PA3).
+        .merge(crate::paths_resolve_routes::router())
         // MediaMTX's control API, runtime side (F21C3), unless `api.v3` is off.
         .merge(if state.v3 { crate::v3::router() } else { Router::new() })
         // RTSPtoWeb's management routes, when `api.rtsp_to_web` allows (HASSHM1).

@@ -351,3 +351,32 @@ async fn an_unknown_password_that_is_too_long_is_refused_without_hashing_it() {
     assert!(any_user_can(&[user("alice", Some("pw"), &[], vec![perm("api", "")])], Action::Api));
     assert!(!any_user_can(&[user("alice", Some("pw"), &[], vec![perm("read", "")])], Action::Api));
 }
+
+#[tokio::test]
+async fn a_login_names_any_principal_whatever_it_may_do_and_never_an_anonymous_one() {
+    let engine = engine(vec![
+        user("any", None, &[], vec![perm("read", "open*")]),
+        user("viewer", Some("pw"), &[], vec![perm("read", "cam1")]),
+        user("nobody", Some("zz"), &["192.0.2.0/24"], vec![]),
+    ]);
+    // The ask is for the API, which the viewer may not use: a login does not ask.
+    let ask = |who: &str, pass: &str, from: &str| request(Action::Api, "", Protocol::Http, from, password(who, pass));
+    let grant = engine.identify(&ask("viewer", "pw", "10.0.0.5")).await.expect("the viewer logs in");
+    assert_eq!(&*grant.user, "viewer");
+    assert!(
+        grant.allows(Action::Read, "cam1") && !grant.allows(Action::Read, "cam2") && !grant.allows(Action::Api, "")
+    );
+    assert!(engine.authorize(&ask("viewer", "pw", "10.0.0.5")).await.is_err(), "it still may not use the API");
+    // A wrong password, an unknown name and the `any` user are no login.
+    for (who, pass) in [("viewer", "no"), ("ghost", "pw"), ("any", ""), ("", "")] {
+        assert!(engine.identify(&ask(who, pass, "10.0.0.5")).await.is_err(), "{who}");
+    }
+    // The address list of the user still holds, and a principal with no permission may log in.
+    assert!(engine.identify(&ask("nobody", "zz", "10.0.0.5")).await.is_err());
+    let nobody = engine.identify(&ask("nobody", "zz", "192.0.2.9")).await.expect("in its network");
+    assert!(nobody.actions().is_empty());
+    // `user:pass` in a token field, as a login's token box may carry it.
+    let by_token = request(Action::Api, "", Protocol::Http, "10.0.0.5", Credentials::Token("viewer:pw".into()));
+    assert_eq!(&*engine.identify(&by_token).await.expect("by token").user, "viewer");
+    assert!(engine.is_current(&grant));
+}

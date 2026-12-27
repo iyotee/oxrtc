@@ -599,6 +599,7 @@ impl Stream {
                 talk: None,
                 detail: None,
                 publisher: None,
+                gap: None,
             },
         }
     }
@@ -633,6 +634,7 @@ fn slot_snapshot(spec: &SourceSpec, slot: &Slot) -> SourceSnapshot {
         talk: slot.talker().is_some().then(|| slot.talk.snapshot()),
         detail: slot.detail(),
         publisher: slot.publisher().map(|publisher| publisher.snapshot()),
+        gap: slot.gap_snapshot(),
     }
 }
 

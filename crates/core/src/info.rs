@@ -1,7 +1,8 @@
 //! Read-only views of the hub, for an API to serialize.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use crate::gap::{ForcedGap, GapCause};
 use crate::media::TrackInfo;
 use crate::queue::ConsumerClass;
 
@@ -168,6 +169,61 @@ pub struct SourceSnapshot {
     /// For a source a client publishes into ([`crate::publisher`]) while one
     /// does: who.
     pub publisher: Option<crate::publisher::PublisherSnapshot>,
+    /// While a slate runs on it, or the operator set a maintenance slate
+    /// ([`crate::Hub::force_gap`]): what it is. In that case `tracks` are the
+    /// slate's, not the source's.
+    pub gap: Option<GapSnapshot>,
+}
+
+impl SourceSnapshot {
+    /// Whether this source delivers its own media now: it runs and no slate
+    /// stands in for it (a maintenance slate on a healthy source is not that
+    /// source being away).
+    pub fn delivers(&self) -> bool {
+        matches!(self.state, SourceState::Running | SourceState::Publishing)
+            && !self.gap.as_ref().is_some_and(|gap| gap.active && gap.cause != GapCause::Forced)
+    }
+
+    /// Whether a slate runs on it now.
+    pub fn slate_active(&self) -> bool {
+        self.gap.as_ref().is_some_and(|gap| gap.active)
+    }
+}
+
+impl StreamSnapshot {
+    /// MediaMTX's `online`: a real source delivers its media.
+    pub fn online(&self) -> bool {
+        self.sources.iter().any(SourceSnapshot::delivers)
+    }
+
+    /// MediaMTX's `available`: the stream has tracks to read, a slate's
+    /// included.
+    pub fn available(&self) -> bool {
+        self.online() || self.sources.iter().any(SourceSnapshot::slate_active)
+    }
+}
+
+/// A source's slate ([`SourceSnapshot::gap`], F24).
+#[derive(Debug, Clone)]
+pub struct GapSnapshot {
+    /// Whether a slate runs now (a maintenance slate set while nobody reads
+    /// the stream does not: it starts with the next reader).
+    pub active: bool,
+    /// Why it runs: its cause, or `Forced` for a maintenance slate not yet
+    /// running.
+    pub cause: GapCause,
+    /// When the source went away (when the maintenance slate was set), while
+    /// it runs.
+    pub since: Option<SystemTime>,
+    /// Slate frames published, their bytes, and slates begun, since the
+    /// stream was created: never counted as the source's `frames`, `bytes`.
+    pub frames: u64,
+    /// Their bytes.
+    pub bytes: u64,
+    /// Slates begun.
+    pub runs: u64,
+    /// The maintenance slate set on the stream, when there is one.
+    pub forced: Option<ForcedGap>,
 }
 
 /// One consumer of a stream.

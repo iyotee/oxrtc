@@ -436,6 +436,8 @@ components:
     StreamInfo:
       type: object
       properties:
+        available: { type: boolean, description: "oxrtc only (MediaMTX's word): the stream has tracks to read, a slate's included." }
+        online: { type: boolean, description: "oxrtc only (MediaMTX's word): a source delivers its own media; false while a slate stands in for it." }
         producers:
           type: array
           description: Every source; its url alone until it has connected.
@@ -487,6 +489,23 @@ components:
                   user: { type: string }
                   age_ms: { type: integer }
               derived: { type: boolean, description: "oxrtc only: not one of the stream's own sources (the Motion JPEG transcode, the publisher: source a client's publication added); written only when true" }
+              slate:
+                type: object
+                description: "oxrtc only: written while a slate runs on the source or a maintenance slate is set (always_available, POST /api/slate); the source's own counters above never count it, and its producer lists no media"
+                properties:
+                  active: { type: boolean, description: "Whether it runs now; a maintenance slate set while nobody reads does not." }
+                  cause: { type: string, enum: [connecting, away, refused, failed, forced] }
+                  since: { type: string, format: date-time, description: "When the source went away, or the maintenance slate was set." }
+                  shape: { type: array, items: { type: string }, description: "What it carries, as codec names, while it runs." }
+                  frames: { type: integer }
+                  bytes: { type: integer }
+                  runs: { type: integer }
+                  forced:
+                    type: object
+                    description: The maintenance slate set on the stream.
+                    properties:
+                      text: { type: string }
+                      until: { type: string, format: date-time }
 
 paths:
   /api:
@@ -635,6 +654,9 @@ paths:
                 properties:
                   session: { type: boolean }
                   methods: { type: array, items: { type: string, enum: [token, password] } }
+                  user: { type: string, description: Who the open session is (F20H3); present with a session of a principal. }
+                  actions: { type: array, items: { type: string }, description: What that principal has a rule for. }
+                  expires: { type: [string, "null"], format: date-time, description: When the session ends with its grant. }
     post:
       tags: [Application]
       summary: The web interface's login - the token, or the user name and password, for a session cookie (D58)
@@ -664,6 +686,25 @@ paths:
         "413": { description: Larger than 4 KiB. }
         "415": { description: Not application/json. }
         "429": { description: Too many failed logins; Retry-After says when to try again. }
+        "503": { description: The credentials cannot be checked now (the hashing gate is busy); Retry-After says when to try again. }
+
+  /api/auth/whoami:
+    get:
+      tags: [Application]
+      summary: Who the credential is and what it may do (F20H3)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { type: string }
+                  actions: { type: array, items: { type: string } }
+                  expires: { type: [string, "null"], format: date-time }
+                  session: { type: boolean, description: The cookie of a login named it. }
+        "401": { $ref: "#/components/responses/unauthorized" }
 
   /api/logout:
     post:
@@ -808,6 +849,39 @@ paths:
         - { name: src, in: query, description: Repeat for several streams; every stream without., schema: { type: string } }
       responses:
         "200": { description: OK, content: { text/vnd.graphviz: {} } }
+
+  /api/slate:
+    post:
+      tags: [Streams]
+      summary: Show a maintenance slate on a stream whatever its source does, until it is lifted or its time is up (oxrtc only) (api.allow_stream_changes)
+      parameters:
+        - { $ref: "#/components/parameters/src" }
+        - { name: text, in: query, description: "What it says: at most 256 bytes, no control character (a line break is allowed); placeholders as always_available.text. Default: the stream's always_available.text.forced, else the stream's name and MAINTENANCE.", schema: { type: string } }
+        - { name: for, in: query, description: "Whole seconds from 1 to 86400 after which it ends by itself; absent: until it is lifted.", schema: { type: integer, minimum: 1, maximum: 86400 } }
+      responses:
+        "200":
+          description: Set (a reader sees it from its next picture; with no reader it starts with the first).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  src: { type: string }
+                  text: { type: string }
+                  until: { type: string, format: date-time }
+        "400": { description: "src missing, or a text or for refused with its reason." }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
+        "501": { description: This build installs no slate maker. }
+    delete:
+      tags: [Streams]
+      summary: Lift the maintenance slate; the stream is handed back at its source's next keyframe (oxrtc only) (api.allow_stream_changes)
+      parameters: [{ $ref: "#/components/parameters/src" }]
+      responses:
+        "200": { $ref: "#/components/responses/ok" }
+        "400": { description: src missing. }
+        "403": { $ref: "#/components/responses/forbidden" }
+        "404": { description: No such stream. }
 
   /api/preload:
     get:
@@ -1805,6 +1879,68 @@ paths:
         "403": { description: api.allow_path_changes is false. }
         "404": { description: "path not found: a second delete.", content: { application/json: { schema: { $ref: "#/components/schemas/PathError" } } } }
         "429": { description: More than 20 changes in a minute from one address. }
+
+  /api/paths/resolve:
+    get:
+      tags: [Paths]
+      summary: The dry run of the path table - which entry a name selects and why it would be refused (oxrtc only)
+      description: >-
+        Creates nothing and connects to nothing. Answers the entry the table selects (kind plain, pattern, all_others,
+        stream or none), the captures, the sources as they would be expanded for the name and the query (redacted), the
+        settings in force, the keys the entry sets that this build reads and does not apply, whether a stream of the
+        name exists now, and the first reason the name would be refused. At most 64 questions a minute from one address.
+      parameters:
+        - { name: name, in: query, required: true, description: "The name a client would ask for, at most 1024 bytes.", schema: { type: string } }
+        - { name: query, in: query, description: "The query a reader would send, at most 1024 bytes ($MTX_QUERY).", schema: { type: string } }
+      responses:
+        "200":
+          description: The answer; a refused name is a 200 with a reason.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  accepted: { type: boolean }
+                  kind: { type: string, enum: [plain, pattern, all_others, stream, none] }
+                  conf_name: { type: [string, "null"] }
+                  captures: { type: array, items: { type: string } }
+                  source: { type: string, enum: [publisher, pull, redirect, none] }
+                  templates: { type: array, items: { type: string } }
+                  sources: { type: array, items: { type: string } }
+                  redirect: { type: [string, "null"] }
+                  settings: { type: [object, "null"] }
+                  unserved: { type: array, items: { type: object, properties: { key: { type: string }, family: { type: string } } } }
+                  live: { type: boolean }
+                  reason:
+                    type: [object, "null"]
+                    properties:
+                      code: { type: string, enum: [bad_name, no_entry, bad_source, cap_reached, table_invalid] }
+                      message: { type: string }
+                  notes: { type: array, items: { type: string } }
+        "400": { description: No name, or a name or a query over 1024 bytes. }
+        "429": { description: More than 64 questions in a minute from one address. }
+        "501": { description: The build holds no path table. }
+
+  /api/paths/table:
+    get:
+      tags: [Paths]
+      summary: The path table in the order a lookup tries it, with the live streams placed in it (oxrtc only; the paths page reads it)
+      responses:
+        "200":
+          description: >-
+            entries (position, conf_name, kind plain, pattern or all_others, source, templates redacted, families that set a
+            key, settings) and live (name, conf_name, kind, captures; at most 500 streams, live_count says how many there are).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries: { type: array, items: { type: object } }
+                  live: { type: array, items: { type: object } }
+                  live_count: { type: integer }
+        "422": { description: The file's paths section cannot be turned into a table; the message says why. }
+        "501": { description: The build holds no path table. }
 
   /api/paths/defaults:
     get:

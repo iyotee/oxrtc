@@ -156,7 +156,7 @@ impl Engine {
     /// The same decision the listeners get, without a grant: the dry run
     /// behind `oxrtc auth check`.
     pub async fn explain(&self, request: &AuthRequest<'_>) -> Explanation {
-        match self.decide(request).await {
+        match self.decide(request, false).await {
             Ok((decision, _, _)) => Explanation::Allowed(decision),
             Err(denied) => Explanation::Denied { kind: denied.kind, ask_credentials: denied.ask_credentials },
         }
@@ -175,14 +175,33 @@ impl Engine {
         }
     }
 
-    async fn decide(&self, request: &AuthRequest<'_>) -> Result<(Decision, usize, u64), Denied> {
+    async fn grant(&self, request: &AuthRequest<'_>, login: bool) -> Result<Grant, Denied> {
+        let (_, index, revision) = self.decide(request, login).await?;
+        let snapshot = self.snapshot();
+        let user = snapshot.users.get(index).ok_or_else(|| Denied::credentials("the users changed"))?;
+        let name = if user.is_any() { ANONYMOUS } else { user.name() };
+        let scope: Arc<dyn Scope> = Arc::clone(user.rules()) as Arc<dyn Scope>;
+        Ok(Grant::new(name, None, request.protocol, scope, revision))
+    }
+
+    async fn decide(&self, request: &AuthRequest<'_>, login: bool) -> Result<(Decision, usize, u64), Denied> {
         let snapshot = self.snapshot();
         let mut seen = Seen::default();
         for (index, user) in snapshot.users.iter().enumerate() {
             if !user.networks().allows(request.ip) {
                 continue;
             }
-            let Some(permission) = user.rules().find(request.action, request.path, request.protocol) else { continue };
+            // A login names a principal, whatever it may do: no permission is
+            // asked, and only a user with a secret of its own can be one.
+            if login && !matches!(user.credential(), Credential::Password(_) | Credential::Token(_)) {
+                continue;
+            }
+            let permission = if login {
+                0
+            } else {
+                let Some(found) = user.rules().find(request.action, request.path, request.protocol) else { continue };
+                found
+            };
             let proven = match (user.credential(), &request.credentials) {
                 (Credential::None, Credentials::ProxyUser(name)) => {
                     user.is_proxy_only() && request.peer_trusted_proxy && name == user.name()
@@ -248,14 +267,11 @@ impl Snapshot {
 
 impl Authorizer for Engine {
     fn authorize<'a>(&'a self, request: &'a AuthRequest<'a>) -> BoxFuture<'a, Result<Grant, Denied>> {
-        Box::pin(async move {
-            let (_, index, revision) = self.decide(request).await?;
-            let snapshot = self.snapshot();
-            let user = snapshot.users.get(index).ok_or_else(|| Denied::credentials("the users changed"))?;
-            let name = if user.is_any() { ANONYMOUS } else { user.name() };
-            let scope: Arc<dyn Scope> = Arc::clone(user.rules()) as Arc<dyn Scope>;
-            Ok(Grant::new(name, None, request.protocol, scope, revision))
-        })
+        Box::pin(self.grant(request, false))
+    }
+
+    fn identify<'a>(&'a self, request: &'a AuthRequest<'a>) -> BoxFuture<'a, Result<Grant, Denied>> {
+        Box::pin(self.grant(request, true))
     }
 
     fn challenge(&self, protocol: Protocol) -> Challenge {

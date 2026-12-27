@@ -24,6 +24,8 @@ use crate::auto::First;
 use crate::codec::{classify_error, depacketizer_of, stream_codec, track_of};
 use crate::options::{ClientTransport, Transport as Carry};
 use crate::stale::{MAX_STALE_WAIT, StaleWait};
+use crate::talk::RtspTalker;
+use crate::talk_gate::AuthGate;
 use crate::target::CameraTarget;
 use crate::tls::TlsConnector;
 use crate::transport::{AutoPolicy, HEALTHY_AFTER, Wire};
@@ -90,7 +92,7 @@ const UDP_STATS_EVERY: u64 = 32;
 
 /// Runs one camera.
 pub(crate) struct RtspDriver {
-    pub(crate) target: CameraTarget,
+    pub(crate) target: Arc<CameraTarget>,
     /// The source, redacted: what the logs name.
     pub(crate) label: String,
     /// What this source has learned of whether UDP works to its camera: used
@@ -101,6 +103,10 @@ pub(crate) struct RtspDriver {
     group: Arc<SessionGroup>,
     /// How an `rtsps` source reaches its camera; none for plain `rtsp`.
     connector: Option<Arc<dyn Connector>>,
+    /// The refused logins of this camera, for this session and the speaker's.
+    gate: Arc<AuthGate>,
+    /// The camera's speaker (F12A3); none for a source that says `#backchannel=0`.
+    talker: Option<Arc<RtspTalker>>,
     /// Whether the unchecked certificate has been said already.
     said_unverified: AtomicBool,
     /// What this camera has shown of its TEARDOWN: how long to wait for it.
@@ -143,9 +149,66 @@ impl Drop for Said<'_> {
     }
 }
 
+/// Waits, as long as the camera has shown it is worth, for the TEARDOWN of the
+/// session the source's `group` still holds (see `stale.rs`). Whether the wait
+/// was shorter than the longest one, so that a refusal that follows can take
+/// the full wait back.
+pub(crate) async fn settle(label: &str, group: &SessionGroup, stale_wait: &StaleWait) -> bool {
+    let stale = group.stale_sessions();
+    if stale.num_sessions == 0 {
+        return false;
+    }
+    let budget = stale_wait.budget();
+    let shortened = budget < MAX_STALE_WAIT;
+    // A silent camera is not waited for: its old session ends with
+    // its connection, and the wait would only delay the first picture.
+    if !budget.is_zero() {
+        let settled = tokio::time::timeout(budget, group.await_stale_sessions(&stale)).await.is_ok();
+        stale_wait.waited(settled);
+        if !settled {
+            debug!(source = %label, "previous session not torn down yet; connecting anyway");
+        }
+    }
+    shortened
+}
+
+/// What every session of a source is opened with, the reading one and the
+/// speaker's: the credentials, the local address, the user agent, the group
+/// that tracks its TEARDOWNs.
+pub(crate) fn common_options(
+    target: &CameraTarget,
+    user_agent: &str,
+    group: &Arc<SessionGroup>,
+    wire: Wire,
+) -> SessionOptions {
+    SessionOptions::default()
+        .creds(target.creds.clone())
+        .bind(target.bind)
+        // Over UDP the camera paces and adapts by what it is told of the
+        // loss and the jitter; over TCP nobody asks for reports.
+        .receiver_reports(if wire == Wire::Udp { ReceiverReportPolicy::Always } else { ReceiverReportPolicy::Default })
+        .user_agent(user_agent.to_owned())
+        .session_group(group.clone())
+        .teardown(TeardownPolicy::Auto)
+        // Some cameras answer each SETUP with a different session id.
+        .session_id(SessionIdPolicy::UseFirst)
+        .max_message_size(MAX_RTSP_MESSAGE_BYTES)
+}
+
 impl RtspDriver {
     pub(crate) fn new(target: CameraTarget, label: String, user_agent: String, tls: Arc<Tls>) -> Self {
         let connector = connector(&target, tls, &user_agent);
+        let target = Arc::new(target);
+        let gate = Arc::new(AuthGate::default());
+        let talker = target.talk.enabled.then(|| {
+            Arc::new(RtspTalker::new(
+                target.clone(),
+                label.clone(),
+                user_agent.clone(),
+                connector.clone(),
+                gate.clone(),
+            ))
+        });
         Self {
             target,
             label,
@@ -153,6 +216,8 @@ impl RtspDriver {
             user_agent,
             group: Arc::new(SessionGroup::default()),
             connector,
+            gate,
+            talker,
             said_unverified: AtomicBool::new(false),
             stale_wait: StaleWait::default(),
             live: Mutex::new(None),
@@ -228,22 +293,7 @@ impl RtspDriver {
     }
 
     fn base_options(&self, wire: Wire) -> SessionOptions {
-        SessionOptions::default()
-            .creds(self.target.creds.clone())
-            .bind(self.target.bind)
-            // Over UDP the camera paces and adapts by what it is told of the
-            // loss and the jitter; over TCP nobody asks for reports.
-            .receiver_reports(if wire == Wire::Udp {
-                ReceiverReportPolicy::Always
-            } else {
-                ReceiverReportPolicy::Default
-            })
-            .user_agent(self.user_agent.clone())
-            .session_group(self.group.clone())
-            .teardown(TeardownPolicy::Auto)
-            // Some cameras answer each SETUP with a different session id.
-            .session_id(SessionIdPolicy::UseFirst)
-            .max_message_size(MAX_RTSP_MESSAGE_BYTES)
+        common_options(&self.target, &self.user_agent, &self.group, wire)
     }
 
     /// Bounds one handshake step by the stall timeout and classifies its error.
@@ -284,22 +334,19 @@ impl RtspDriver {
                 warn!(source = %self.label, "rtsps: the certificate is not checked (add #verify to check it)");
             }
         }
-        let stale = self.group.stale_sessions();
-        let mut shortened = false;
-        if stale.num_sessions > 0 {
-            let budget = self.stale_wait.budget();
-            shortened = budget < MAX_STALE_WAIT;
-            // A silent camera is not waited for: its old session ends with
-            // its connection, and the wait would only delay the first picture.
-            if !budget.is_zero() {
-                let settled = tokio::time::timeout(budget, self.group.await_stale_sessions(&stale)).await.is_ok();
-                self.stale_wait.waited(settled);
-                if !settled {
-                    debug!(source = %self.label, "previous session not torn down yet; connecting anyway");
-                }
-            }
+        if let Some(left) = self.gate.closed_for() {
+            // The speaker's session met the refusal, or this one did a moment
+            // ago: the camera is left alone for the rest of the delay.
+            debug!(source = %self.label, "credentials refused a moment ago; not asking for {} s", left.as_secs());
+            return Err(SourceError::Auth);
         }
+        let shortened = settle(&self.label, &self.group, &self.stale_wait).await;
         let result = self.handshake(wire, max_frame).await;
+        match &result {
+            Err(SourceError::Auth) => self.gate.refused(),
+            Ok(_) => self.gate.accepted(),
+            Err(_) => {}
+        }
         if result.is_err() && shortened {
             // The camera may have refused for want of the old session's end.
             self.stale_wait.connection_failed();
@@ -535,6 +582,10 @@ impl SourceDriver for RtspDriver {
                 dropped: self.dropped.load(Ordering::Relaxed),
             }),
         })
+    }
+
+    fn talker(&self) -> Option<Arc<dyn oxrtc_core::Talker>> {
+        self.talker.clone().map(|talker| talker as Arc<dyn oxrtc_core::Talker>)
     }
 
     /// A refused attempt is one TCP connection, or one DESCRIBE answered.
