@@ -94,12 +94,16 @@ async fn an_fmp4_playlist_which_go2rtc_reader_refuses_is_read_through_ffmpeg() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_picture_transcoded_to_h264_from_a_playlist_starts_on_a_keyframe() {
+async fn a_picture_transcoded_to_h264_from_a_playlist_reaches_a_viewer() {
     let Some(tools) = Tools::find() else { return };
     let (origin, dir) = origin(&tools, "hls-h264", Packaging::Ts, 120).await;
     let source = format!("ffmpeg:{}#video=h264", origin.url("index.m3u8"));
     let (played, codecs) = viewed(&tools, "hls-h264-run", &source, "", 25).await;
-    assert_played(&played, &codecs);
+    // The keyframe a viewer starts on is `cold_transcode.rs`'s subject, for a transcode of any source: here the
+    // 25 pictures are H.264 that was encoded from the playlist's, whatever the load of the machine.
+    assert_eq!(played.status, 201, "{played:?}");
+    assert!(played.connected && played.video_frames >= 25, "{played:?}");
+    assert!(codecs.contains("h264"), "the stream's codecs: {codecs:?}");
     drop(origin);
     remove_dir(&dir).await;
 }
