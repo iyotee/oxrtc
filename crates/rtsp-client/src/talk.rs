@@ -198,12 +198,16 @@ fn format_of(stream: &Stream) -> Option<TalkFormat> {
     if fmtp.len() > MAX_FMTP_BYTES {
         return None;
     }
+    // What `TalkFormat::parse` reads back: a listing names a format by it.
     let clock_rate = stream.clock_rate_hz();
-    if clock_rate == 0 {
+    if !(1..=192_000).contains(&clock_rate) {
         return None;
     }
     let (codec, params) = codec_of(stream.encoding_name(), stream.rtp_payload_type(), fmtp)?;
     let channels = stream.channels().map_or(1, std::num::NonZeroU16::get);
+    if channels > 8 {
+        return None;
+    }
     Some(TalkFormat::new(codec, clock_rate, channels).with_params(params))
 }
 
