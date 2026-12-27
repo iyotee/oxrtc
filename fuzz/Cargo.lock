@@ -2049,7 +2049,9 @@ name = "oxrtc-rtmp"
 version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
+ "base64",
  "bytes",
+ "md-5",
  "oxrtc-core",
  "oxrtc-flv",
  "thiserror 2.0.21",

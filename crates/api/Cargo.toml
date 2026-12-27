@@ -60,6 +60,8 @@ thiserror = "2"
 fuzzing = ["oxrtc-hooks/fuzzing"]
 
 [dev-dependencies]
+# A real engine of users behind the login's tests (F20H3).
+oxrtc-auth = { path = "../auth" }
 # The in-memory speakers of the talk tests (F12C2).
 oxrtc-core = { workspace = true, features = ["testing"] }
 oxrtc-net = { workspace = true, features = ["testing"] }

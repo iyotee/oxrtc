@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 684289ccc53301ebb64b36423d3fd5d0c11da5e438197a931262b94ede1495d1 # shrinks to scheme = "rtmp", userinfo = None, host = "cam.example", port = None, app = "-", key = "", query = None, fragments = []

@@ -1,0 +1,1 @@
+[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=needauth&user=alice&salt=c2FsdHNhbHQ=&challenge=Y2hhbGxlbmdl&opaque=b3BhcXVl

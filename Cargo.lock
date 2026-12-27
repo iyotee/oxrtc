@@ -1882,6 +1882,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "oxrtc-audio",
+ "oxrtc-auth",
  "oxrtc-core",
  "oxrtc-diag",
  "oxrtc-hooks",
@@ -2333,7 +2334,9 @@ name = "oxrtc-rtmp"
 version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
+ "base64",
  "bytes",
+ "md-5",
  "oxrtc-core",
  "oxrtc-flv",
  "proptest",

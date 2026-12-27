@@ -67,6 +67,13 @@ impl Grant {
         self.scope.allows(action, path, self.protocol)
     }
 
+    /// [`Grant::allows`] for a request that arrives by `protocol` rather than
+    /// the one the grant was given for: a web session opened at the login
+    /// (HTTP) is asked about a stream read over HLS or WebRTC.
+    pub fn allows_through(&self, action: Action, path: &str, protocol: Protocol) -> bool {
+        self.scope.allows(action, path, protocol)
+    }
+
     /// The actions this grant has a rule for.
     pub fn actions(&self) -> Vec<Action> {
         self.scope.actions()
@@ -216,6 +223,18 @@ pub struct Challenge {
 pub trait Authorizer: Send + Sync + 'static {
     /// The grant for `request`, or why not.
     fn authorize<'a>(&'a self, request: &'a AuthRequest<'a>) -> BoxFuture<'a, Result<Grant, Denied>>;
+
+    /// The grant of whoever the credentials in `request` name, whatever that
+    /// principal may do (`request.action` and `request.path` are not asked): a
+    /// web login lets in any principal, a viewer of one stream included, and
+    /// its session then carries what the principal may do. Only a proof of
+    /// identity counts: a user that needs no credential (`any`) or a name a
+    /// trusted proxy asserts is not a login. The default asks
+    /// [`Authorizer::authorize`], which is right for an authorizer with
+    /// nothing to tell principals apart by.
+    fn identify<'a>(&'a self, request: &'a AuthRequest<'a>) -> BoxFuture<'a, Result<Grant, Denied>> {
+        self.authorize(request)
+    }
 
     /// What a 401 on `protocol` may offer.
     fn challenge(&self, protocol: Protocol) -> Challenge;
