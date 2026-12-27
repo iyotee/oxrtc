@@ -18,6 +18,10 @@ to run it for good). The daemon inherits the parent's handles, so a script that
 reads the output of `oxrtc -d` through a pipe waits for the daemon to end: redirect it
 (`oxrtc -d -c f.yaml > NUL`) or read the PID some other way.
 
+On both systems `-d` reads the configuration before it detaches, as `--validate-conf` does: one a start would
+refuse is `ERR: ...` on standard error and exit 1 in the terminal that asked, where go2rtc prints a PID and exits 0
+whatever its background run does with the file.
+
 `-c` may be given up to 16 times, as in go2rtc: each is a file, a text that
 starts with `{` (YAML or JSON), or `key.sub=value` (`-c log.level=debug`, 2 to 8
 keys). A key may be quoted to hold a dot of its own: `-c streams."cam.1"=rtsp://h/x`

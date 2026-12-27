@@ -36,11 +36,17 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
+/// Whether this process is the background run already (the one a `-d` started,
+/// or an orphan of init), which has nothing left to detach.
+pub fn is_daemon() -> bool {
+    std::env::var_os(CHILD_MARKER).is_some() || parent_is_init()
+}
+
 /// Moves the run to the background: starts this program again with `args`,
 /// its standard streams closed, in its own process group (detached from the
 /// console on Windows).
 pub fn detach(args: &[String]) -> Daemon {
-    if std::env::var_os(CHILD_MARKER).is_some() || parent_is_init() {
+    if is_daemon() {
         return Daemon::Here;
     }
     let exe = match std::env::current_exe() {

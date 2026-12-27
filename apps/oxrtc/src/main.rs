@@ -42,21 +42,31 @@ fn main() -> ExitCode {
         Ok(Command::Service(command)) => return service(command),
         Ok(Command::Auth(command)) => return auth(command),
         Ok(Command::Run { layers, daemon, strict }) => match with_default(layers).map(|l| with_strict(l, strict)) {
-            Ok(layers) if daemon => match daemon::detach(&args) {
-                Daemon::Here => layers,
-                Daemon::Started(pid) => {
-                    println!("Running in daemon mode with PID: {pid}");
-                    return ExitCode::SUCCESS;
-                }
-                Daemon::Unsupported => {
-                    println!("{}", daemon::UNSUPPORTED);
+            Ok(layers) if daemon => {
+                // A configuration a start would refuse is said here, to the terminal that asked:
+                // the background run has none, and go2rtc exits 0 whatever its child does.
+                if !daemon::is_daemon()
+                    && let Err(error) = oxrtc::check::check_layers(&layers)
+                {
+                    eprintln!("ERR: {error}");
                     return ExitCode::FAILURE;
                 }
-                Daemon::Failed(error) => {
-                    println!("Failed to start daemon: {error}");
-                    return ExitCode::FAILURE;
+                match daemon::detach(&args) {
+                    Daemon::Here => layers,
+                    Daemon::Started(pid) => {
+                        println!("Running in daemon mode with PID: {pid}");
+                        return ExitCode::SUCCESS;
+                    }
+                    Daemon::Unsupported => {
+                        println!("{}", daemon::UNSUPPORTED);
+                        return ExitCode::FAILURE;
+                    }
+                    Daemon::Failed(error) => {
+                        println!("Failed to start daemon: {error}");
+                        return ExitCode::FAILURE;
+                    }
                 }
-            },
+            }
             Ok(layers) => layers,
             Err(error) => return usage_error(&error),
         },
