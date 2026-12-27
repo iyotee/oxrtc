@@ -379,6 +379,7 @@ impl ApiState {
             self.settings().permissions.config_write,
             self.config_lock.clone(),
         )
+        .following(self.live.clone())
     }
 
     /// Serves every route under `base_path` (`api.base_path`: `/rtc`, as

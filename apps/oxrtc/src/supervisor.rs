@@ -47,6 +47,10 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             reload: Some(ask.clone()),
             effective: None,
         };
+        // What the files are BEFORE they are read: a save that lands while the
+        // server starts is then a change at the first look, not one the
+        // watcher took for what was loaded.
+        let watcher = Watcher::new(layers);
         let started_from_file = match oxrtc_api::config::load_layers_tree(layers) {
             Ok(loaded) => match logs.prepare(&loaded.config.log) {
                 // A file the log cannot be written to refuses the start, the
@@ -98,7 +102,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             let mut engine = Engine::new(layers.to_vec(), &loaded).with_view(view.clone());
             engine.register(Box::new(StreamsComponent::new(app.hub().clone())));
             engine.register(Box::new(LimitsComponent::new(app.hub().clone())));
-            engine.register(Box::new(ApiSettingsComponent::new(app.api_settings())));
+            engine.register(Box::new(ApiSettingsComponent::new(app.api_settings()).with_onvif(app.onvif_guard())));
             let applier = logs.applier();
             engine.register(Box::new(LogComponent::new(Arc::new(move |section| {
                 let prepared = applier.prepare(section)?;
@@ -110,7 +114,7 @@ pub async fn serve(layers: &[Layer], logs: &LogHandle, stop: CancellationToken, 
             // settings are the file's, and a reload moves them.
             let (settings, current) = tokio::sync::watch::channel(reload::WatchSettings::of(&loaded.config.app));
             engine.register(Box::new(WatchComponent::new(settings)));
-            let watching = Watching { watcher: Watcher::new(layers), settings: current };
+            let watching = Watching { watcher, settings: current };
             tokio::spawn(reload::serve(engine, asks, handle, Some(watching), reloading.clone()))
         });
         ran = Some(loaded);
