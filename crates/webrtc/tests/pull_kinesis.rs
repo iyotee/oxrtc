@@ -61,7 +61,8 @@ async fn oxrtc_pulls_from_a_kinesis_channel_offering_first_and_trickling_after()
 /// loopback candidate (its `NewAPI` takes no filter), so it can only reach a peer on an interface address.
 async fn mediamtx_lan(binary: std::path::PathBuf) -> (common::refs::Proc, u16, u16) {
     let [rtsp, http, udp] = [(); 3].map(|()| free_port());
-    let off = ["metrics", "pprof", "playback", "hls", "rtmp", "srt", "moq", "api"].map(|p| format!("{p}: no\n")).concat();
+    let off =
+        ["metrics", "pprof", "playback", "hls", "rtmp", "srt", "moq", "api"].map(|p| format!("{p}: no\n")).concat();
     let config = format!(
         "{off}rtspTransports: [tcp]\nrtspAddress: 127.0.0.1:{rtsp}\nwebrtcAddress: 127.0.0.1:{http}\n\
          webrtcLocalUDPAddress: :{udp}\nwebrtcLocalTCPAddress: ''\nwebrtcIPsFromInterfaces: yes\npaths:\n  cam:\n"

@@ -277,7 +277,7 @@ fn the_ice_servers_are_the_sources_own_up_to_eight_with_turns_over_tls_and_no_de
     let none = spec::parse(&SourceSpec::parse("webrtc:wss://h/?X-Amz-ClientId=a#format=kinesis").unwrap(), &registry())
         .unwrap();
     assert!(none.options.ice_servers.is_empty(), "no public server by default");
-    let nine = format!("[{}]", vec![r#"{"urls":"stun:s.example:3478"}"#; 9].join(","));
+    let nine = format!("[{}]", [r#"{"urls":"stun:s.example:3478"}"#; 9].join(","));
     assert!(parse(&nine).is_err(), "at most eight");
 }
 
