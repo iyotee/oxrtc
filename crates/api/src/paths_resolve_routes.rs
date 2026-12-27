@@ -21,7 +21,7 @@ use crate::ApiState;
 use crate::control_v1::authz::{self, Action};
 use crate::control_v1::{V1Error, fail, ok};
 use crate::paths_config_routes::backend;
-use crate::paths_resolve::{MAX_ASKED_NAME, resolve};
+use crate::paths_resolve::{MAX_ASKED_NAME, listing, resolve};
 use crate::routes::Query;
 
 /// Questions one address may ask in a minute.
@@ -29,7 +29,18 @@ pub(crate) const QUESTIONS_PER_MINUTE: u32 = 64;
 
 /// The route, merged into [`crate::routes::router`] behind its layers.
 pub(crate) fn router() -> Router<ApiState> {
-    Router::new().route("/api/paths/resolve", get(ask))
+    Router::new().route("/api/paths/resolve", get(ask)).route("/api/paths/table", get(table))
+}
+
+/// `GET /api/paths/table`: the table in the order a lookup tries it, with
+/// the hub's streams placed in it; what the web interface's page shows.
+async fn table(State(state): State<ApiState>) -> Result<Response, V1Error> {
+    authz::allow(&state, Action::Read)?;
+    let section = backend(&state)?.current();
+    let built = state.path_table.table(&section).map_err(|why| {
+        fail(StatusCode::UNPROCESSABLE_ENTITY, format!("the paths: section cannot be turned into a table: {why}"))
+    })?;
+    Ok(ok(&listing(&built, &state.hub)))
 }
 
 async fn ask(State(state): State<ApiState>, request: Request) -> Result<Response, V1Error> {

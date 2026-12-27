@@ -1882,6 +1882,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "oxrtc-audio",
+ "oxrtc-auth",
  "oxrtc-core",
  "oxrtc-diag",
  "oxrtc-hooks",

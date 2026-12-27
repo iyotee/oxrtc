@@ -17,10 +17,11 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::http::{HeaderMap, header};
 use base64::Engine;
+use oxrtc_core::auth::Grant;
 use subtle::{ConditionallySelectable, ConstantTimeEq};
 
 /// The cookie's name over plain HTTP.
@@ -74,6 +75,9 @@ struct Session {
     id: [u8; ID_BYTES],
     opened: Instant,
     used: Instant,
+    /// What the principal who logged in may do (F20H3). `None`: the API's
+    /// own credential, which may do everything a session may.
+    grant: Option<Grant>,
 }
 
 /// The open sessions, at most [`LoginLimits::max_sessions`].
@@ -108,15 +112,24 @@ impl Sessions {
 
     fn sweep(&self, open: &mut Vec<Session>, now: Instant) {
         let LoginLimits { session_idle, session_lifetime, .. } = self.limits;
+        let wall = SystemTime::now();
         open.retain(|s| {
             now.saturating_duration_since(s.used) < session_idle
                 && now.saturating_duration_since(s.opened) < session_lifetime
+                // The session ends with its grant: a token's `exp`, a backend's `expireAt`.
+                && s.grant.as_ref().and_then(|g| g.expires_at).is_none_or(|end| end > wall)
         });
     }
 
     /// Opens a session and gives the cookie's value; `None` when the
     /// operating system gives no randomness.
+    #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn open(&self, now: Instant) -> Option<String> {
+        self.open_with(now, None)
+    }
+
+    /// [`Sessions::open`] for a principal that logged in with `grant`.
+    pub(crate) fn open_with(&self, now: Instant, grant: Option<Grant>) -> Option<String> {
         let mut id = [0u8; ID_BYTES];
         getrandom::fill(&mut id).ok()?;
         let mut open = self.lock();
@@ -126,7 +139,7 @@ impl Sessions {
             open.swap_remove(oldest);
             tracing::info!("api: the least recently used web session was closed for a new one");
         }
-        open.push(Session { id, opened: now, used: now });
+        open.push(Session { id, opened: now, used: now, grant });
         Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id))
     }
 
@@ -144,13 +157,21 @@ impl Sessions {
     }
 
     /// Whether `value` names an open session, which is then used now.
+    #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn touch(&self, value: &str, now: Instant) -> bool {
-        let Some(id) = decode(value) else { return false };
+        self.lookup(value, now).is_some()
+    }
+
+    /// [`Sessions::touch`] giving the grant the session holds: `None` when
+    /// `value` names no open session, `Some(None)` for the API's own
+    /// credential.
+    pub(crate) fn lookup(&self, value: &str, now: Instant) -> Option<Option<Grant>> {
+        let id = decode(value)?;
         let mut open = self.lock();
         self.sweep(&mut open, now);
-        let Some(session) = Self::find(&open, &id).and_then(|i| open.get_mut(i)) else { return false };
+        let session = Self::find(&open, &id).and_then(|i| open.get_mut(i))?;
         session.used = now;
-        true
+        Some(session.grant.clone())
     }
 
     /// Closes the session `value` names; whether there was one.
