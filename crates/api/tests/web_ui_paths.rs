@@ -57,6 +57,7 @@ async fn every_page_with_a_menu_links_to_the_paths_page() {
         "/net.html",
         "/publish.html",
         "/hooks.html",
+        "/recordings.html",
         "/paths.html",
     ] {
         let text = get(&api, path).await;
