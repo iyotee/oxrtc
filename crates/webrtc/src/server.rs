@@ -448,7 +448,11 @@ impl WebRtcServer {
             }
         }
         info!(session = id, stream = stream.name(), relayed = local.relayed.len(), "webrtc session negotiated");
-        tokio::spawn(session::run(shared.clone(), session, subscription, outputs, tracks, mic));
+        oxrtc_core::tasks::spawn_named(
+            "session",
+            &format!("webrtc {} #{id}", stream.name()),
+            session::run(shared.clone(), session, subscription, outputs, tracks, mic),
+        );
         Ok(Answered { sdp, resource, mic: outcome })
     }
 

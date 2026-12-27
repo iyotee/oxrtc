@@ -34,7 +34,7 @@ use tokio::time::Duration;
 
 use crate::FfmpegConfig;
 use crate::limiter::Limiter;
-use crate::process::{Launch, Tail, command, drain, spawn};
+use crate::process::{Launch, Tail, command, drain, spawn_as};
 use crate::split::quote_split;
 use crate::stills::{MAX_WIDTH, annex_b, shape_filters};
 use crate::templates::Templates;
@@ -178,9 +178,10 @@ impl RawVideo {
         }
         args.extend(split("raw", "-c:v rawvideo")?);
         args.extend(["-f", "yuv4mpegpipe", "pipe:1"].map(String::from));
-        let mut process = spawn(command(&self.launch, &args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
-            .await
-            .map_err(RawError::Spawn)?;
+        let mut process =
+            spawn_as("raw", command(&self.launch, &args, Stdio::piped(), Stdio::piped()), &self.launch.bin)
+                .await
+                .map_err(RawError::Spawn)?;
         let child = &mut process.child;
         let (Some(mut stdin), Some(mut stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())

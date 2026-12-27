@@ -178,6 +178,7 @@ pub const ROWS: &[Row] = &[
     row(GET, "/api/publish", Need::Checks(PUSH_LIST), "pushes listed by their stream"),
     row(&["DELETE"], "/api/publish", Need::Checks(PUSH_STOP), "names one by id"),
     row(GET_DELETE, "/api/log", Need::Checks(API), ""),
+    row(GET, "/api/stack", Need::Checks(API), ""),
     row(POST, "/api/restart", Need::Checks(API), "also behind api.allow_restart, a cap over any grant"),
     row(POST, "/api/exit", Need::Checks(API), "also behind api.allow_exit, a cap over any grant"),
     row(PUT, "/api/webrtc/ice", Need::Checks(API), ""),
@@ -265,6 +266,7 @@ pub const ROWS: &[Row] = &[
     row(POST, "/api/v1/streams/{name}/kick", Need::Checks(API), ""),
     row(GET, "/api/v1/listeners", Need::Checks(API), ""),
     row(GET, "/api/v1/limits", Need::Checks(API), ""),
+    row(GET, "/api/v1/diagnostics", Need::Checks(CONFIG), "holds the configuration: also behind api.allow_config_read"),
     row(GET, "/api/v1/config/streams", Need::Checks(LIST_READ), "F21G3, D189: listed by the names the grant may read"),
     row(GET, "/api/v1/config/streams/{name}", Need::Checks(CONFIG_STREAM_READ), ""),
     row(

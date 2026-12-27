@@ -27,7 +27,7 @@ use crate::play_input::PlayInput;
 use crate::play_loop::{Item, Ring, Sink, Timing, run};
 use crate::play_native::NativeSource;
 use crate::play_process::ProcessSource;
-use crate::process::{Launch, command, spawn};
+use crate::process::{Launch, command, spawn_as};
 
 /// Frames waiting for a reader; a slow reader holds FFmpeg through its pipe.
 const QUEUE: usize = 8;
@@ -247,7 +247,7 @@ impl AudioPlayer {
             None => self.launch.clone(),
         };
         let command = command(&launch, &args, std::process::Stdio::null(), std::process::Stdio::piped());
-        let process = spawn(command, &launch.bin)
+        let process = spawn_as("play", command, &launch.bin)
             .await
             .map_err(|e| PlayError::Spawn(format!("{e}: the ffmpeg.bin key names the FFmpeg executable")))?;
         Ok(ProcessSource::new(process, permit, input.to_string()))

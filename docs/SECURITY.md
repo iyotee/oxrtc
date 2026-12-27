@@ -190,6 +190,16 @@ object, an `rtsps` camera without `#verify` against someone who can answer in
 its place. Release archives carry a SHA-256 sum and an SBOM, and are not
 signed.
 
+## What to send with a bug report
+
+`GET /api/v1/diagnostics` (needs `api.allow_config_read: true`) answers a zip of 8 MiB at most. It holds the effective
+configuration, the versions of oxrtc, the compiler and FFmpeg, the listeners and limits, the readers by kind, what
+`GET /api/stack` says, the metrics page and the last 2,000 log lines. Every credential, every secret query value,
+every value the server was told is a secret and every user name of the configuration is `***` in every file, and
+client addresses are left out unless you add `?addresses=1`. Read it before you send it: stream names, host names of
+your cameras and the log's wording are in it. A non-zero `oxrtc_panics_total` (or `panics:` in `GET /api/stack`) is a
+bug in oxrtc: say so in the report.
+
 ## Verifying a release
 
 Every archive and `SHA256SUMS` of a release has a Sigstore bundle beside it

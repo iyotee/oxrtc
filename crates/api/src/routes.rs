@@ -177,6 +177,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/streams.dot", get(crate::streams::dot))
         .route("/api/publish", get(crate::publish::list).delete(crate::publish::delete))
         .route("/api/log", get(crate::control::log).delete(crate::control::clear_log))
+        // The stack: tasks, threads, sources and processes (F21D4).
+        .route("/api/stack", get(crate::stack::stack))
         .route("/api/restart", post(crate::control::restart))
         .route("/api/exit", post(crate::control::exit))
         .route("/api/webrtc/ice", put(crate::ice::put_ice_servers))
@@ -203,6 +205,8 @@ pub fn router(state: ApiState) -> Router {
         .merge(crate::talk_routes::stop())
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, quick_timeout));
     let slow = Router::new()
+        // The support bundle: configuration, versions, stack, metrics, log (F21D4).
+        .route("/api/v1/diagnostics", get(crate::diagnostics::get))
         .route("/api/preload", get(list_preloads).put(put_preload).delete(delete_preload))
         .route("/api/webrtc", post(webrtc))
         // Awaited up to 30 s for the engine's report (F22RL1, 4.2); the

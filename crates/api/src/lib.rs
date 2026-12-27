@@ -39,6 +39,7 @@ mod cross_site;
 mod debug_heap;
 mod debug_query;
 mod debug_routes;
+mod diagnostics;
 mod dot;
 mod edge;
 mod ffmpeg_routes;
@@ -86,6 +87,7 @@ pub mod rtsptoweb;
 mod session;
 mod slots;
 mod snapshot;
+mod stack;
 mod streams;
 mod talk_play;
 mod talk_routes;
@@ -118,7 +120,7 @@ pub use backend::{
 };
 pub use codecs::carries;
 pub use control::{Command, GO2RTC_API_VERSION, reported_version};
-pub use debug_heap::ProcessProbe;
+pub use debug_heap::{ProcessProbe, ThreadRow};
 pub use debug_routes::profiler_router;
 pub use edge::{ALPN, Binding, Edge, serve_on};
 #[cfg(unix)]
@@ -255,6 +257,10 @@ pub struct ApiState {
     /// What `GET /api/config?effective` shows (F22LD3); `None` answers `501`.
     effective: Option<config::EffectiveView>,
     profiling: Option<Arc<debug_routes::Profiler>>,
+    /// What the binary tells of its own process: `GET /api/stack` (F21D4).
+    process: Option<Arc<dyn ProcessProbe>>,
+    /// One support bundle at a time (`GET /api/v1/diagnostics`, F21D4).
+    bundle_gate: Arc<tokio::sync::Semaphore>,
     /// The Prometheus page, when `metrics:` is on (F21O3).
     metrics: Option<Arc<metrics_route::Metrics>>,
     /// What the API counts of its own requests, for that page.
@@ -352,6 +358,8 @@ impl ApiState {
             reloader: None,
             effective: None,
             profiling: None,
+            process: None,
+            bundle_gate: Arc::new(tokio::sync::Semaphore::new(1)),
             metrics: None,
             stats: Arc::default(),
         }
@@ -431,7 +439,16 @@ impl ApiState {
         self
     }
 
+    /// What the binary tells of its own process (resident memory, threads),
+    /// for `GET /api/stack` (F21D4).
+    #[must_use]
+    pub fn with_process(mut self, process: Arc<dyn ProcessProbe>) -> Self {
+        self.process = Some(process);
+        self
+    }
+
     /// The log lines `GET /api/log` answers.
+    #[must_use]
     pub fn with_logs(mut self, logs: Arc<LogRing>) -> Self {
         self.logs = Some(logs);
         self

@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use oxrtc_api::config::Config;
-use oxrtc_api::{ApiState, ProcessProbe};
+use oxrtc_api::{ApiState, ProcessProbe, ThreadRow};
 use oxrtc_core::CancellationToken;
 use tokio::net::TcpListener;
 use tokio_util::task::TaskTracker;
@@ -26,6 +26,10 @@ impl ProcessProbe for Process {
 
     fn threads(&self) -> Option<Vec<(String, u64)>> {
         threads()
+    }
+
+    fn thread_table(&self) -> Option<Vec<ThreadRow>> {
+        thread_table()
     }
 }
 
@@ -58,6 +62,43 @@ fn threads() -> Option<Vec<(String, u64)>> {
 
 #[cfg(not(target_os = "linux"))]
 fn threads() -> Option<Vec<(String, u64)>> {
+    None
+}
+
+/// Most threads read for the table: a runaway count is not worth the walk.
+#[cfg(target_os = "linux")]
+const MAX_THREAD_ROWS: usize = 4096;
+
+/// One row per thread: its id, its name and the CPU time it has used
+/// (`utime` and `stime` of `/proc/self/task/<tid>/stat`, in clock ticks of
+/// 1/100 s: the kernel's `USER_HZ` on every Linux port this builds for).
+#[cfg(target_os = "linux")]
+fn thread_table() -> Option<Vec<ThreadRow>> {
+    let mut rows = Vec::new();
+    for task in std::fs::read_dir("/proc/self/task").ok()?.flatten().take(MAX_THREAD_ROWS) {
+        let id = task.file_name().to_string_lossy().parse::<u64>().ok()?;
+        let name = std::fs::read_to_string(task.path().join("comm")).unwrap_or_default().trim().to_owned();
+        let cpu_seconds = std::fs::read_to_string(task.path().join("stat")).ok().as_deref().and_then(cpu_of_stat);
+        rows.push(ThreadRow { id, name, cpu_seconds });
+    }
+    rows.sort_by_key(|row| row.id);
+    Some(rows)
+}
+
+/// Seconds of CPU a `stat` line says: fields 14 and 15, counted after the
+/// parenthesised name (which may hold spaces and parentheses itself).
+#[cfg(any(target_os = "linux", test))]
+fn cpu_of_stat(stat: &str) -> Option<f64> {
+    let after = stat.get(stat.rfind(')')? + 1..)?;
+    let mut fields = after.split_whitespace();
+    // The state is field 3: utime and stime are 11 and 12 fields further.
+    let utime: u64 = fields.by_ref().nth(11)?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some((utime + stime) as f64 / 100.0)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_table() -> Option<Vec<ThreadRow>> {
     None
 }
 
@@ -110,6 +151,16 @@ pub(crate) fn serve(listener: TcpListener, api: &ApiState, cancel: CancellationT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cpu_time_of_a_thread_is_read_past_a_name_with_parentheses() {
+        // utime 250 and stime 50 ticks: 3 s, whatever the name holds.
+        let stat =
+            "4242 (tokio (rt) worker) S 1 4242 4242 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 8 0 100 1000 100 1844";
+        assert_eq!(cpu_of_stat(stat), Some(3.0));
+        assert_eq!(cpu_of_stat("garbage"), None);
+        assert_eq!(cpu_of_stat("1 (x) S 1"), None);
+    }
 
     #[test]
     fn this_process_tells_its_resident_memory_and_on_linux_its_threads() {

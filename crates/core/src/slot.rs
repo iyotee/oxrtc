@@ -352,7 +352,14 @@ impl Slot {
             // Before the task runs: a caller watching the state must not read
             // the previous run's failure as this one's.
             self.set_state(SourceState::Connecting { attempt: 0 });
-            handle.spawn(supervise(self.clone(), cancel, run));
+            // In the census of `GET /api/stack`: the stream, the run and the
+            // scheme, never the address.
+            let label = format!(
+                "{} run {run} {}",
+                self.gap.link.get().map_or("", |link| link.stream_name()),
+                self.spec.scheme()
+            );
+            handle.spawn(crate::tasks::track("source", &label, supervise(self.clone(), cancel, run)));
         }
         DemandGuard { slot: self.clone() }
     }

@@ -128,6 +128,11 @@ impl GapLink {
         Self { hub, stream: stream.to_owned() }
     }
 
+    /// The stream this source belongs to.
+    pub(super) fn stream_name(&self) -> &str {
+        &self.stream
+    }
+
     /// What makes this stream's slate and how, when it has both.
     pub(super) fn setup(&self) -> Option<(Arc<dyn GapMaker>, Arc<GapConfig>)> {
         Some((self.hub.maker()?, self.hub.config(&self.stream)?))
