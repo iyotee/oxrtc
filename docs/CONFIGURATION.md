@@ -218,6 +218,7 @@ value set this way as `# source N: env OXRTC_API_LISTEN`.
 | a name from a fixed set | the name, in any case | `OXRTC_LOG_LEVEL=debug` |
 | text, an address, a URL, a path | as it is | `OXRTC_API_LISTEN=127.0.0.1:1984` |
 | a list of text | separated by commas; an empty value is an empty list | `OXRTC_WEBRTC_CANDIDATES=192.168.1.20,203.0.113.5:8555` |
+| a pair of UDP ports (`webrtc.pull_udp_ports`, `rtsp.client.udp_ports`) | `first-last`, `first,last` or `[first, last]` | `OXRTC_WEBRTC_PULL_UDP_PORTS=40000,41000` |
 | `api.origin`, `api.frame_ancestors` | `*`, an origin, or origins separated by commas | `OXRTC_API_ORIGIN=https://a.example,https://b.example` |
 | a list of maps (`webrtc.ice_servers`) | by index, one variable per field | `OXRTC_WEBRTC_ICE_SERVERS_0_URLS=turn:t.example.net:3478`, `OXRTC_WEBRTC_ICE_SERVERS_0_USERNAME`, `OXRTC_WEBRTC_ICE_SERVERS_0_CREDENTIAL` |
 | a value of several shapes (`always_available.streams`, `.text`) | the text, or a list or a map written between brackets | `OXRTC_ALWAYS_AVAILABLE_STREAMS=[garden, porch]` |
@@ -251,9 +252,12 @@ list of numbers or networks is comma separated; the lists of maps
 `OXRTC_BENCH_*` and `OXRTC_REAL_*` variables of the benchmark and the proofs, and
 the daemon's own marker are left alone.
 
-**Errors name the variable and never its value**
+**Errors of the variable itself name it and never its value**
 (`OXRTC_WEBRTC_MAX_SESSIONS: expected a whole number of at least 1`) and stop
-the start with exit code 1. Two variables that set one key (`OXRTC_API_LISTEN`
+the start with exit code 1. A value that reads as a number or a word but that the
+key's own check then refuses is reported as a file's would be, by the key
+(`api.listen: ... is not an address`), and may show that value: only a credential is
+hidden (below). Two variables that set one key (`OXRTC_API_LISTEN`
 and `oxrtc_api_listen`, or a stream given both plainly and by index) are an
 error that names both. A variable that matches no key is a warning that names
 it (MediaMTX ignores it silently), so a typo is found at once, and an error
