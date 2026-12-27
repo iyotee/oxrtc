@@ -70,7 +70,7 @@ fn effective() -> EffectiveView {
 /// The server knows its secrets, as the binary tells it after loading the file.
 fn register_secrets() {
     for secret in PLANTED.iter().filter(|s| s.contains("pass") || s.contains("token") || s.contains("cred")) {
-        std::mem::forget(oxrtc_core::secret_values::register(secret));
+        let _ = oxrtc_core::secret_values::register(secret);
     }
 }
 
