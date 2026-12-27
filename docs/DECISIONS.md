@@ -6929,3 +6929,57 @@ loopback that close, refuse or take):
 
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
+
+## D92 - The RTMP client's address book: the whole path and query is the key, rtmps verifies a name but not an IP, rtmpx never (2026-12-08)
+
+F10 CLI2: `crates/rtmp/src/url.rs` (`RtmpUrl`) and `client_tls.rs`
+(`TlsPolicy`), both pure (no socket, no clock): CLI3's pull source and CLI4's
+push driver build their `connect`/`play`/`publish` and their TLS handshake
+from these alone. `challenge.rs` (Adobe/llnw authentication) is not built
+yet: it needs FFmpeg's own challenge/response observed against a stand-in
+server, which this step ran out of time for; CLI3 or a follow-up step builds
+it from the method this decision already uses.
+
+**App/key split, measured on FFmpeg 8.0.1 and read from go2rtc 1.9.15's
+source** (`refs/go2rtc` `pkg/rtmp/client.go` `NewClient`; MediaMTX's RTMP
+source takes a path directly from its `source: rtmp://` configuration, not
+from a third party's `connect`, so it has no split of its own to compare).
+A throw-away stand-in server (`oxrtc-lanes/rtmpcli-work/tap_server3.py`: a
+plain handshake, canned `_result` replies to `connect` and `createStream`)
+captured FFmpeg's real `connect` (`tcUrl`) and `play` (the stream argument)
+commands for the five corpus addresses:
+
+| URL | FFmpeg's `tcUrl` app | FFmpeg's `play` argument | go2rtc's split (`NewClient`) |
+|---|---|---|---|
+| `rtmp://host/bcs/channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | `bcs` | `channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | the same (2 path segments: `args[1]` app, `args[2]` + `?RawQuery` stream) |
+| `rtmps://dc.rtmp.t.me/s/1234567:AbCdEfGhIjKlMnOp` | `s` | `1234567:AbCdEfGhIjKlMnOp` | the same |
+| `rtmps://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx` | `live2` | `xxxx-xxxx-xxxx-xxxx` | the same |
+| `rtmps://live.twitch.tv/app/live_123456789_abcDEF` | `app` | `live_123456789_abcDEF` | the same |
+| `rtmps://live-api-s.facebook.com/rtmp/FB-key-123?s_bl=1&s_psm=1` | `rtmp` | `FB-key-123?s_bl=1&s_psm=1` | the same |
+
+Every one of the five matches `RtmpUrl`'s own split exactly (`app()` the
+first path segment, `key()` the rest of the path and the query). They also
+happen to match go2rtc's `NewClient`, because none has a **third** path
+segment: `strings.Split(u.Path, "/")` only ever reads `args[1]` (app) and
+`args[2]` plus the raw query (stream), and silently drops `args[3:]` - a key
+with a literal `/` in it (none of the five corpus addresses have one, but
+nothing rules it out for a server that puts one there) loses everything past
+the second slash in go2rtc and nothing in `RtmpUrl`, which takes the rest of
+the path and the query as the key regardless of how many slashes it holds.
+
+**TLS policy** (`client_tls.rs`): go2rtc's dialer (`pkg/tcp/dial.go`)
+verifies a DNS name and never an IP for `rtmps`, and never verifies for
+`rtmpx`; MediaMTX's RTMP source (`internal/staticsources/rtmp/source.go`)
+verifies against the system roots unless `sourceFingerprint` pins the leaf.
+`RtmpUrl::tls_policy` keeps go2rtc's name/IP default (public push
+destinations are real hosts with real certificates and a secret key in the
+URL; a bare IP is almost always a LAN relay with a certificate of its own)
+and adds MediaMTX's pinning as `#fingerprint=`, plus `#verify`/`#insecure` to
+override either default, consistent with `rtsps://`'s own three options
+(D20) though the default itself differs (rtsps never verifies without
+`#verify`; rtmps verifies a name without needing it) because an RTMP push
+carries the secret key RTSP never does.
+
+Changes if: a real push target needs `rtmpx`'s default loosened, or
+`challenge.rs` finds the Adobe/llnw sequence needs a field this module does
+not yet expose.

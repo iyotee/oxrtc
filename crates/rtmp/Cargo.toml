@@ -20,14 +20,15 @@ thiserror.workspace = true
 # the lock through rustls and the DTLS stack: no new package (with rustls's
 # features, so that this crate alone builds on Windows without NASM).
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# `url.rs` (CLI2) parses the client's addresses on top of the source-spec
+# notation (`SourceSpec`, fragments, redaction) every other driver uses: no
+# second URL type.
+oxrtc-core.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "process", "fs", "net", "io-util", "sync"] }
 tempfile = "3"
-# `tools` of the real-path tests (how FFmpeg is found and run) is the RTSP
-# server's, shared by path as the MP4 and MPEG-TS crates do.
-oxrtc-core.workspace = true
 
 [lints]
 workspace = true

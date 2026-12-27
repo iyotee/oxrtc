@@ -1273,8 +1273,11 @@ never a value.
 
 `oxrtc-rtmp` (M6 F10, SRV1, D86) is the protocol crate of RTMP, server and
 client both: the two ends share the wire, where RTSP's server and client share
-nothing. Today it is the wire alone, as state machines on bytes with no socket
-and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
+nothing. The wire (handshake, chunks, messages) is state machines on bytes
+with no socket and no clock; nothing listens yet (SRV3) and no command is read
+(SRV2). The client's address book (`url.rs`, `client_tls.rs`, CLI2, D92) is
+pure too - no socket - and depends on `oxrtc-core` for `SourceSpec`'s
+notation and redaction, which every other driver's URL already uses.
 
 | Module | What it does | Bounds |
 |---|---|---|
@@ -1283,7 +1286,9 @@ and no clock; nothing listens yet (SRV3) and no command is read (SRV2).
 | `chunk/writer.rs` | messages to chunks, each message whole; formats 1 and 2 for what follows on a stream, format 3 for further chunks only | a message of 16 MiB less a byte |
 | `message.rs` | the message types and the control messages 1 to 6 | |
 | `flow.rs` | the acknowledgements and the answers a control message calls for | one acknowledgement a read at most |
-| `fuzzing.rs` | the harnesses of `rtmp_handshake` and `rtmp_chunks` | |
+| `url.rs` | `RtmpUrl::parse` for `rtmp`/`rtmps`/`rtmpx` (CLI2, D92): host, port (scheme default when absent), `user:pass@`, the application/key split (the whole rest of the path and query is the key, unlike go2rtc's one segment), `#app=`/`#key=` overrides, `#flashver=`/`#swfurl=`/`#pageurl=`, `tc_url()` and `play_path()`; `Display`/`Debug` go through `SourceSpec::redacted` | the key and any password never shown outside `redacted()`; `tc_url` never carries the key |
+| `client_tls.rs` | the TLS policy of `rtmps`/`rtmpx` (CLI2, D92): verify a name by default, not an IP literal, never on `rtmpx`, `#verify`/`#insecure`/`#fingerprint=` override it; pure - `oxrtc_net::Tls` runs the handshake this decides (CLI3, CLI4) | `rtmp://` has no policy at all |
+| `fuzzing.rs` | the harnesses of `rtmp_handshake`, `rtmp_chunks` and `rtmp_url` | |
 
 The caller sets the deadlines. `tests/ffmpeg.rs` has FFmpeg publish into these
 state machines and play from them, `tests/references.rs` go2rtc 1.9.15 and

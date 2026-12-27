@@ -343,3 +343,10 @@ path = "fuzz_targets/rtmp_chunks.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rtmp_url"
+path = "fuzz_targets/rtmp_url.rs"
+test = false
+doc = false
+bench = false
