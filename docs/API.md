@@ -253,15 +253,45 @@ credential is needed (with `api.allow_unauthenticated` the answer is `204`
 and no cookie). The log says each refusal (at most once a second) and each
 login with the peer's address, never the credential or the session.
 
+When the API's principals are an authorizer's users (`Auth::Users`, F20H3:
+the engine of the `auth:` section's users), the same two bodies name a user:
+`{"username", "password"}`, or a token (`user:password` too, as the
+authorizer reads a bearer), and **any** principal may log in - a viewer of one
+stream, a user with no permission at all - because the login only says who
+the principal is. The session then holds that principal's grant, and every
+request that carries the cookie is asked what the grant allows (a stream the
+viewer has no `read` rule for is `403`, a listing shows only what it may
+read). A wrong password, an unknown name, a user whose `ips` list leaves out
+the peer and a user that needs no credential (`any`) are one `401` after the
+contract's 250 ms pause, counted as a failure of the address (the `429` rule
+above); an authorizer that cannot decide (its hashing gate is busy) is `503`
+with `Retry-After` and no failure. The session ends at the grant's end (a
+token's `exp`, a backend's `expireAt`) and as soon as the user is removed or
+changed (`Authorizer::is_current`, read at the session's next use).
+
 ### `GET /api/login`
 
 Whether the request's cookie names an open session (taken as every route
 takes it: from a page of this server) and which credentials a login takes:
 `200` `{"session": false, "methods": ["token", "password"]}` (`methods`
-empty with `api.allow_unauthenticated`), `Cache-Control: no-store`. No
+empty with `api.allow_unauthenticated`), `Cache-Control: no-store`. For the
+session of a user's login the answer adds `user`, `actions` (the actions the
+user has a rule for: `read`, `streams`, `api`...) and `expires` (RFC 3339, or
+`null`); `methods` then follows the users' credentials (`password` when a
+user has one, `token` when one is reached by a token). No
 credential is needed and none is read (a `token` in the query is ignored);
 never `401`, so that the login page asks it without a refusal in the
 browser's console. The login page goes straight on when `session` is true.
+
+### `GET /api/auth/whoami`
+
+Who the request's credential is and what it may do (F20H3), for a program as
+for a page: `200` `{"user": "viewer", "actions": ["read"], "expires": null,
+"session": false}`, `Cache-Control: no-store`. Any valid grant may ask (an
+`Authorization` header, or the session cookie, which sets `session`); `401`
+without one. With the API's own credential (`api.username`, `api.token`) the
+user is `api` and every action is listed (the `api.allow_*` switches still cap
+them); where the API is open it is `anonymous`.
 
 ### `POST /api/logout`
 
@@ -1426,6 +1456,16 @@ API: only MediaMTX's runtime path object keeps its camelCase. `400` for no name 
 past 64 questions a minute from one address, `501` when the build holds no path table. The route is read-only, so it needs
 no `api.allow_*` switch; the web interface's paths page (`/paths.html`) calls it.
 
+### `GET /api/paths/table`
+
+oxrtc's own: the table the dry run reads, in the order a lookup tries it, for the web interface's paths page. `entries` lists
+each entry as `{position, conf_name, kind, source, templates, families, settings}` (`kind` is `plain`, `pattern` or `all_others`;
+the exact names first, then the patterns in the byte order of their text, then `all_others`; `templates` are redacted;
+`families` names the families of the keys the entry sets that this build does not apply yet; `settings` is the dry run's).
+`live` places the hub's streams in it, `{name, conf_name, kind, captures}`, at most 500 by name (`live_count` is how many
+the hub holds; a stream no entry covers has `conf_name: null`). `422` when the file's section cannot be turned into a table,
+`501` when the build holds no path table.
+
 - **Switch.** A change answers `403` unless the file sets `api.allow_path_changes: true` (default `false`); a read never needs it.
   The body must be sent as `Content-Type: application/json` (`415` otherwise: MediaMTX does not ask, a cross-site form
   could send the same bytes), is at most 64 KiB, and a caller makes at most 20 changes a minute (`429`).
@@ -1775,11 +1815,14 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
 | `/hooks.html` | the web hooks (F23 HKB2): four tabs, each linkable by its `#fragment`: Endpoints (state `ok` or `suspect`, queue, outcomes and drops by word, last success and failure, last error class and HTTP status, latency p50 and p99; a Drop button where something waits, behind `api.allow_kick`), Deliveries (the engine's ring, filtered by endpoint, event and outcome, the receiver's answer opened on demand), Catalogue (every event with the MediaMTX hook it replaces, its variables, what fires it, "not yet fired" where nothing in this build does) and Test (one synthetic event to one endpoint, offered only where `GET /api`'s `allow.hooks_test` is true); a server with no `hooks:` section says so and shows a sample section. It reads only the five `/api/hooks` routes of this server |
+| `/paths.html` | the paths page (N-PATHS-REGEX PA3, D219): the entries of `paths:` in the order a lookup tries them (`GET /api/paths/table`, redrawn only when it changed so the keyboard keeps its place) with the kind, the source templates (redacted), the settings and the families set and not applied yet; the live streams with their entry and captures; a box that asks the dry run (`GET /api/paths/resolve`) and explains a refusal; add, edit and delete of an entry through `/api/paths/config` when `allow.path_changes` shows it (a source shown redacted keeps its secret when left as it is; other keys as JSON). Text by `textContent` only; `404` when `api.web_ui` is false |
+| `/recordings.html` | the recordings (F19B3): `?src=<stream>&day=YYYY-MM-DD`; a picker of the streams that have recordings (from `GET /api/recordings`, with the live "recording" mark), a timeline of the local day built from `GET /api/recordings/list` (a bar a span, gaps left empty, a now marker, the wheel and the buttons zoom, the arrow keys move the cursor), a click plays from that time through `GET /api/recordings/get` (a click in a gap plays from the next span; at the end of a span it goes on to the next), a drag chooses a clip with two handles (keys move them) and Download asks `get` with `filename=`; the stream and day stay in the address. It reads only this server's `/api/recordings` routes, builds every element by `textContent`, and plays the fragmented MP4 in a `<video>` (the browser's own `canPlayType` says whether it can) |
 | `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
 | `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
-| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
 

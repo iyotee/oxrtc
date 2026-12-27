@@ -264,6 +264,15 @@ impl PathTable {
         self.by_text.values()
     }
 
+    /// The entries in the order a lookup tries them: the exact names (in the
+    /// order of their text: a name is found by itself, so the order only
+    /// reads well), then the patterns as [`Self::find`] tries them, then the
+    /// alias that covers every other name.
+    pub fn in_match_order(&self) -> impl Iterator<Item = &Arc<PathEntry>> {
+        let exact = self.by_text.values().filter(|entry| matches!(entry.key, PathKey::Exact(_)));
+        exact.chain(self.patterns.iter()).chain(self.all_others.iter())
+    }
+
     /// The entry written under `key` (`all` finds `all_others`).
     pub fn entry(&self, key: &str) -> Option<&Arc<PathEntry>> {
         self.by_text.get(if is_alias(key) { "all_others" } else { key })

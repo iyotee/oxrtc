@@ -7081,6 +7081,96 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
+## D92 - The RTMP client's address book: the whole path and query is the key, rtmps verifies a name but not an IP, rtmpx never (2026-12-08)
+
+F10 CLI2: `crates/rtmp/src/url.rs` (`RtmpUrl`) and `client_tls.rs`
+(`TlsPolicy`), both pure (no socket, no clock): CLI3's pull source and CLI4's
+push driver build their `connect`/`play`/`publish` and their TLS handshake
+from these alone, and so does `challenge.rs` (Adobe and Limelight authentication),
+which answers a rejected `connect` (below).
+
+**App/key split, measured on FFmpeg 8.0.1 and read from go2rtc 1.9.15's
+source** (`refs/go2rtc` `pkg/rtmp/client.go` `NewClient`; MediaMTX's RTMP
+source takes a path directly from its `source: rtmp://` configuration, not
+from a third party's `connect`, so it has no split of its own to compare).
+A throw-away stand-in server (`oxrtc-lanes/rtmpcli-work/tap_server3.py`: a
+plain handshake, canned `_result` replies to `connect` and `createStream`)
+captured FFmpeg's real `connect` (`tcUrl`) and `play` (the stream argument)
+commands for the five corpus addresses:
+
+| URL | FFmpeg's `tcUrl` app | FFmpeg's `play` argument | go2rtc's split (`NewClient`) |
+|---|---|---|---|
+| `rtmp://host/bcs/channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | `bcs` | `channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | the same (2 path segments: `args[1]` app, `args[2]` + `?RawQuery` stream) |
+| `rtmps://dc.rtmp.t.me/s/1234567:AbCdEfGhIjKlMnOp` | `s` | `1234567:AbCdEfGhIjKlMnOp` | the same |
+| `rtmps://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx` | `live2` | `xxxx-xxxx-xxxx-xxxx` | the same |
+| `rtmps://live.twitch.tv/app/live_123456789_abcDEF` | `app` | `live_123456789_abcDEF` | the same |
+| `rtmps://live-api-s.facebook.com/rtmp/FB-key-123?s_bl=1&s_psm=1` | `rtmp` | `FB-key-123?s_bl=1&s_psm=1` | the same |
+
+Every one of the five matches `RtmpUrl`'s own split exactly (`app()` the
+first path segment, `key()` the rest of the path and the query). They also
+happen to match go2rtc's `NewClient`, because none has a **third** path
+segment: `strings.Split(u.Path, "/")` only ever reads `args[1]` (app) and
+`args[2]` plus the raw query (stream), and silently drops `args[3:]` - a key
+with a literal `/` in it (none of the five corpus addresses have one, but
+nothing rules it out for a server that puts one there) loses everything past
+the second slash in go2rtc and nothing in `RtmpUrl`, which takes the rest of
+the path and the query as the key regardless of how many slashes it holds.
+
+**TLS policy** (`client_tls.rs`): go2rtc's dialer (`pkg/tcp/dial.go`)
+verifies a DNS name and never an IP for `rtmps`, and never verifies for
+`rtmpx`; MediaMTX's RTMP source (`internal/staticsources/rtmp/source.go`)
+verifies against the system roots unless `sourceFingerprint` pins the leaf.
+`RtmpUrl::tls_policy` keeps go2rtc's name/IP default (public push
+destinations are real hosts with real certificates and a secret key in the
+URL; a bare IP is almost always a LAN relay with a certificate of its own)
+and adds MediaMTX's pinning as `#fingerprint=`, plus `#verify`/`#insecure` to
+override either default, consistent with `rtsps://`'s own three options
+(D20) though the default itself differs (rtsps never verifies without
+`#verify`; rtmps verifies a name without needing it) because an RTMP push
+carries the secret key RTSP never does.
+
+**Authentication** (`challenge.rs`). go2rtc's RTMP client has none (it
+cannot answer `NetConnection.Connect.Rejected`) and MediaMTX's RTMP source
+has none either (its own server asks for credentials, its client side never
+answers a challenge); FFmpeg 8.0.1 answers both Adobe's and Limelight's. A
+stand-in server (`oxrtc-lanes/rtmpcli-work/tap_auth.py`) rejected FFmpeg's
+`connect` with scripted descriptions and the application string of FFmpeg's
+next `connect` was captured, for `rtmp://alice:secretpw@host/live/stream1`:
+
+| Description sent | FFmpeg's next `connect` application |
+|---|---|
+| `[ authmod=adobe ] : ?reason=needauth&user=alice&salt=S&challenge=C&opaque=O` | `live?authmod=adobe&user=alice&challenge=<8 hex>&response=<base64>&opaque=O` |
+| the same with `user=bob` | `...&user=bob&...` (the server's user, not the URL's) |
+| `...&challenge=C&opaque=` | `...&opaque=` (response computed with the empty opaque value) |
+| `...&challenge=&opaque=` | `...&opaque=` (empty challenge: same response as an empty mix) |
+| `?reason=needauth&user=&salt=&challenge=&opaque=` | `...user=&challenge=..&response=..` (a response over empty values: no server accepts it) |
+| `?reason=authfailed&user=alice` | no new connection: "Incorrect username/password" |
+| `[ code=403 need auth; authmod=llnw ] : ...` | `live?authmod=llnw&user=alice` (the user step) |
+
+The response of Adobe's scheme was recomputed from those captures and matches
+to the byte: `base64(md5(base64(md5(user + salt + password)) + opaque + clientnonce))`,
+the client's nonce being the `challenge=` it sent (8 hex digits). `answer()`
+reproduces all of them (`challenge_tests.rs` holds the captured strings). Two
+differences from FFmpeg, both on purpose: a challenge that is empty (the
+server only asks who) is answered with the user step
+(`?authmod=adobe&user=alice`, what Adobe's documentation and rtmpdump do)
+instead of a response over empty values; and a server that sends a challenge
+with an empty opaque value gets the challenge mixed in (the scheme's own
+definition) where FFmpeg mixes the empty opaque. A description is read as
+hostile (2 KiB, values of printable ASCII up to 256 bytes with no `?` or `#`),
+and a user that would break the query (`&`, `?`, `#`, space, control) is
+refused. **Limelight's step three is not proven**: FFmpeg answered the user
+step but never sent a response to a nonce, in three variants of the stand-in's
+second rejection (with and without `code=403 need auth;`, nonce in the first or
+second rejection); `LlnwChallenge::answer` implements the documented
+HTTP-digest shape (realm `live`, qop `auth`, verb and `/app` as URI), checked
+against an independent Python computation only. Limelight itself closed in
+2023 (Edgio); it is built for the servers that still speak it and listed as
+unproven in ROADMAP.
+
+Changes if: a real push target needs `rtmpx`'s default loosened, or a live
+service shows the Limelight digest is not the documented one.
+
 ## D101 - A `-c key.sub=value` key may quote a segment that itself holds a dot (2026-12-08)
 
 F22LD1 (configuration loading). D63 gave oxrtc go2rtc's `-c key.sub=value`
@@ -12343,6 +12433,46 @@ replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
 
 **Not claimed.** Nothing about the web player here (P3's browser proof).
 
+## D220 - The web login lets in any principal, and its session holds the grant (F20H3)
+
+**Decision.** `POST /api/login` takes {username, password} or {token} as before
+and, when the API's principals are an authorizer's users (`Auth::Users`),
+asks `Authorizer::identify` (a new method of the contract, default
+`authorize`): the grant of whoever the credentials name, **whatever that
+principal may do**. A viewer of one stream, an operator and a user with no
+permission at all log in; only a user with a secret of its own can be a login
+(the `any` user and a proxy-named one are not a proof of identity). The session
+table keeps the `Grant`; a request carrying the cookie is asked what the grant
+allows through `authz::gate` (one function, `authz::routes::resolve` says what
+the route needs: `Grant::allows_through` takes the check's protocol, since a
+session opened over HTTP reads a stream by HLS or WebRTC); a stream the
+principal has no rule for is `403` for a session and `401` after the 250 ms
+pause for a credential in a header; the listing of `GET /api/streams` shows what
+the grant may read (an `api` grant sees all) and every other listing is refused
+to a grant restricted to some streams until its handler filters. The session
+ends at the grant's `expires_at` (the session sweep) and when
+`Authorizer::is_current` turns false (read at the next use of the cookie); a
+login answered `503` with `Retry-After` when the authorizer cannot decide, and
+that is no failure of the address. `GET /api/login` adds `user`, `actions` and
+`expires`; `GET /api/auth/whoami` says the same to a program.
+
+**What the references do.** go2rtc has one credential and no session. MediaMTX
+has no login page and no session: a browser's Basic prompt, one credential per
+request, every route the `api` action (measured in F20's plan, section 2). Both
+let nobody in "as a viewer of one stream": oxrtc does, and refuses the rest.
+
+**Not done here.** The failed-login limiter of D58 is not yet the contract's
+failure table (F20A4 has not landed: the numbers and the `429` are D58's, the
+table is shared across protocols when A4 does); the `Authorization` header of
+the other routes is read by `authz::gate::credentials_of` (Basic, Bearer) and
+not yet by H1's extraction (query tokens, the forwarded client address, proxy
+identity); the API takes `Auth::Users` from a program that builds it - the
+binary hands it the engine only with F20A5's wiring; a JWT typed in the token
+box needs the method chain (A5, X-steps); WHEP and HLS resources are asked for
+a grant, not yet for their creating user; the socket's grant is checked at the
+upgrade for the stream its query names; the web page's `auth.html` and the
+management routes are H4 and H5.
+
 ## D219 - The path table's dry run: `GET /api/paths/resolve` answers "why does my camera not appear" before a client asks (N-PATHS-REGEX PA3, 2026-12-27)
 
 **What MediaMTX 1.21.3 and go2rtc 1.9.15 do** (plan section 2, M1, measured on the binaries on 2026-12-01; read again
@@ -12375,3 +12505,64 @@ constant to flip); `unserved` is computed from the keys this build applies (`APP
 `sources`, `sourceOnDemand`) and PC4 and the family lanes extend that list. The `api.max_dynamic_streams` cap is the hub's
 (PC3) and not in the answer yet; the hub's `max_streams` is (`cap_reached`). The keys are snake_case, as the native API;
 MediaMTX's runtime path object keeps its camelCase.
+
+## D217 - A camera's speaker over RTSP is a session of its own, on by default, and one refused login costs the camera once (F12A3, 2026-12-27)
+
+F12A3 is the talker of the RTSP driver (`crates/rtsp-client/src/talk.rs`, `talk_session.rs`): ONVIF Streaming
+Specification 5.3 over the TCP connection of a session that is not the one that reads the camera. D66 chose the
+shape (a `Talker` beside the driver, one line per source); this decision is what the RTSP side of it does and what
+the two references do, measured on the binaries against the bench's speaker fixture (`bench/cams/speaker.py`) with a
+logging proxy in front of it (2026-12-27).
+
+**What the references send as RTSP clients.**
+
+| camera | go2rtc 1.9.15 (`GET /api/streams?src=cam&video=all&audio=all&microphone`) | MediaMTX 1.21.3 (`source: rtsp://...`, TCP) |
+|---|---|---|
+| answers `551` to the feature tag | connection 1: `DESCRIBE` with `Require: www.onvif.org/ver20/backchannel`; connection 2, a new one: `DESCRIBE` without it, then `SETUP` of the video, `PLAY`, `TEARDOWN` | never sends the tag: `OPTIONS`, `DESCRIBE` (no `Require`), `SETUP` of the video, `PLAY` |
+| offers the speaker line (to the tag, or to every `DESCRIBE`) | one connection: `DESCRIBE` with the tag, `SETUP` of the video and of the sendonly line (`Transport` only: **no `Require` on the `SETUP`**), `TEARDOWN` | `SETUP` of the video alone, the sendonly line is never set up (stream online, 1 track) |
+
+Also measured on go2rtc as a camera server (`crates/rtsp-client/tests/talk_go2rtc.rs`): a stream whose producers are a
+video and an `exec:` speaker is offered a sendonly `a=rtpmap:0 PCMA/8000` line (payload type 0, the number of PCMU,
+under the name of PCMA) to `?backchannel=1` and **not** to the `Require` tag (go2rtc's server reads the query only);
+and it listens on RTSP seconds before its modules have registered the schemes of its streams (a `DESCRIBE` in the gap
+is `404`). MediaMTX has no server back channel.
+
+**Decision.**
+
+1. *The speaker is asked for by default and in a session of its own.* `#backchannel=1` (the default, go2rtc's) lets
+the source be a speaker; `#backchannel=0` never asks (a doorbell that chokes on the request). The probe
+(`Talker::formats`: one `DESCRIBE` with the tag, a short connection) and each line (`DESCRIBE`, `SETUP` of the sending
+line alone with `Require` on it, `PLAY`, the frames) never touch the session that reads the camera: where go2rtc closes
+its reading session and opens it again, so that every viewer sees a gap (D66), oxrtc's viewers see nothing. go2rtc
+sends no `Require` on the `SETUP` of the sending line; oxrtc does, as the standard's example does.
+2. *A camera with no speaker is asked once.* `551` and the statuses cameras that choke on a header answer (`400`,
+`405`, `406`, `415`, `501`) and an answer with no `a=sendonly` audio line are `TalkError::NoSpeaker`, which the core
+keeps for `talk.negative_cache` (10 minutes): go2rtc dials again at every request, MediaMTX never asks.
+3. *One memory of refused credentials.* A login the camera refuses closes the camera to the reading session and the
+speaker for 30 s, doubling to 10 minutes, and a login that works opens it again (`talk_gate.rs`; the hub's
+`auth_backoff_*` is the same rule for the reading session alone). A source that is read and talked to asks twice as
+often in go2rtc (two sessions, two clocks); here it asks as often as one source does. Credentials and TLS (`rtsps`,
+`#verify`, `#fingerprint`, the tunnels) are the reading session's own (`common_options`, the same connector).
+4. *Errors.* `453`, `461` and the 5xx are `Busy` with the camera's words, an unreachable camera or a step with no
+answer within `#talk_timeout` (default: the stall timeout) is `Unreachable`, `403` is `Declined`; no message carries a
+credential (retina names the request and the status, and the URL it is given has no user information).
+5. *Formats.* Every `a=sendonly` audio line becomes a `TalkFormat` (A-law, mu-law, L16, Opus, G.722, G.726 with its bit
+rate and packing, AAC with its configuration), at most 8 lines, a clock of 1 to 192000 Hz, 1 to 8 channels, a line whose
+`a=fmtp` is over 512 bytes left out. retina describes the first format of a line: choosing among several is F12A4's
+(`#talk_format=` narrows what is listed). `#talk_transport=udp|auto` is refused naming F12A4.
+6. *A line.* Retina fills in the SSRC, the sequence number and the payload type; the timestamp is the line's `pts`
+(wrapped to 32 bits), keeps advancing while the converter is silent, and the sender never waits: a camera that stops
+reading ends the line after `#talk_timeout`, its queue being the core's bound. The camera's side of the connection is
+read by a future of its own (keepalives, RTCP, a flood sent back are read and thrown away), TEARDOWN is retina's, on
+drop, within a second.
+
+**Checked on the real path.** The core's conformance suite on the RTSP talker over a real loopback camera
+(`crates/rtsp-client/tests/talk.rs`: 14 tests: the tag on the `DESCRIBE`s and the `SETUP`, only the speaker's line set up,
+Basic and Digest, a wrong password asked once, the shared memory with the reading session, 453 and 461, 551, a camera
+that chokes, a camera with no speaker line, `#backchannel=0`, every codec name, a `SETUP` that never answers, the query
+of the URL); ten seconds of a 1 kHz tone from the talker to go2rtc 1.9.15's `exec:` speaker producer
+(`talk_go2rtc.rs`): the file FFmpeg wrote is 10.000 s, the tone only, no gap. Fuzz target `talk_sdp` with proptest twins.
+
+**Not done.** UDP, the choice among several formats of a line, the shared-session mode and the cameras' quirks (Reolink's
+packet profile, Dahua and Amcrest's two backchannels) are F12A4 and F12A5; the per-line counters of `GET /api/talk` beyond
+the core's; the proof through the binary and `/api/ws` (F12B2's `talk_ws.rs`, F12D3's TW01).

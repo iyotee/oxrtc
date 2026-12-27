@@ -624,6 +624,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rtmp_url"
+path = "fuzz_targets/rtmp_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "playback_query"
 path = "fuzz_targets/playback_query.rs"
 test = false
@@ -927,6 +934,13 @@ bench = false
 [[bin]]
 name = "talk_sdp"
 path = "fuzz_targets/talk_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtmp_reject"
+path = "fuzz_targets/rtmp_reject.rs"
 test = false
 doc = false
 bench = false

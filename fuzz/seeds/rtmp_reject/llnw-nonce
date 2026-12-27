@@ -1,0 +1,1 @@
+[ AccessManager.Reject ] : [ code=403 need auth; authmod=llnw ] : ?reason=needauth&user=alice&nonce=nonce123456

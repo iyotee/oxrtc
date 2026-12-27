@@ -1,0 +1,1 @@
+[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=authfailed&user=alice
