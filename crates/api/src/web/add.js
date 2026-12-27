@@ -33,6 +33,19 @@
     sourceRow(list, 'publisher:').focus();
   }
 
+  /**
+   * A finder's source goes into the first empty source field, or a new one;
+   * the `...` of a hardware row, where the input goes, is left selected.
+   */
+  function useSource(list, text) {
+    const empty = [...list.querySelectorAll('input')].find(i => !i.value.trim());
+    const input = empty || sourceRow(list, '');
+    input.value = text;
+    input.focus();
+    const dots = text.indexOf('...');
+    if (dots >= 0) input.setSelectionRange(dots, dots + 3);
+  }
+
   function relabel(list) {
     [...list.children].forEach((row, i) => {
       row.querySelector('input').setAttribute('aria-label', 'Source ' + (i + 1));
@@ -89,6 +102,8 @@
           'Tried in order: the first that has what a viewer asks for serves it. ',
           editing ? 'A source shown with *** keeps its password while it is left as it is. ' : '',
           schemes.length ? 'This server reads: ' + schemes.join(', ') + '.' : '')),
+      OX.addFinders(text => useSource(list, text)),
+      OX.addVirtual(text => useSource(list, text)),
       el('details', {}, el('summary', {}, 'Examples'),
         el('ul', {}, examples.map(([text, what]) => el('li', {}, el('code', { text }), ' - ' + what)))),
       el('p', { class: 'hint' }, written),
