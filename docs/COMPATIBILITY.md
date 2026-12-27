@@ -1586,6 +1586,13 @@ the same in front of go2rtc:
   13's 7.1.5, from go2rtc 1.9.15's RTSP server as from oxrtc's: `-t 5 -c copy`
   wrote 111 video packets and no audio, with `-copyinkf:a` 126 and 76. FFmpeg
   6.1 and 8.0 copy it as it is, and so does `stream.aac` read by 7.1.
+- **FFmpeg 6.1 and 7.1 cannot RTP-mux AV1** (`[rtp] Unsupported codec av1`,
+  measured on 2026-12-27 with Debian 13's 7.1.5): a camera simulated by
+  `ffmpeg -f rtsp` publishing AV1 needs 8.0 (with `-strict experimental`, as VP9
+  does on every version). oxrtc reads AV1 from any server that sends it; the
+  `go2rtc_serves_av1...` row of `rtsp-client/tests/web_video.rs` probes the
+  muxer and skips itself on 7.1 (the AV1 depacketizer is proven on captured
+  packets by `oxrtc-depacketize`'s `web_video_rtp.rs`, which needs no muxer).
 - **`frame=` of `-progress` with `-c copy`** is not printed by FFmpeg 6.1 (it
   counts encoded pictures only there; 7.1 and 8.0 count copied packets too).
   A reader that counts frames that way reads none with 6.1 from any server.
