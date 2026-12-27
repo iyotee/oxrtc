@@ -20,7 +20,8 @@
 //!   timeout of the source, in seconds; `#media=` sets up only the kinds it
 //!   names; `#transport=` names how the media is carried (only `tcp` is done:
 //!   the others are refused as [`SpecError::Unsupported`] naming the step that
-//!   brings them), `#backchannel=0` is accepted and changes nothing. While it
+//!   brings them). The camera's speaker (ONVIF's backchannel) is the source's `talker`
+//!   (`talk.rs`, F12A3), a session of its own; `#backchannel=0` never asks for it. While it
 //!   plays the driver says where it is connected and counts its packets
 //!   ([`SourceDriver::detail`]).
 //!
@@ -43,6 +44,10 @@ mod driver;
 pub mod fuzzing;
 mod options;
 mod stale;
+mod talk;
+mod talk_gate;
+mod talk_options;
+mod talk_session;
 mod target;
 mod tls;
 mod transport;

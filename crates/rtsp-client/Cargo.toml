@@ -23,12 +23,13 @@ retina = "0.4.22"
 url = "2.5"
 bytes = "1.12"
 tokio = { version = "1.54", default-features = false, features = ["time", "macros", "rt", "net", "io-util"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 tracing = "0.1"
 percent-encoding = "2.3"
 
 [dev-dependencies]
 proptest.workspace = true
+oxrtc-core = { workspace = true, features = ["testing"] }
 # The tunnel front of the integration tests: the Digest check is written from the RFC.
 md-5 = "0.10"
 base64 = "0.22"
