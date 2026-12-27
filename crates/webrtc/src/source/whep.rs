@@ -28,35 +28,24 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use base64::Engine;
 use oxrtc_core::{
     BoxFuture, CancellationToken, LocalCandidate, LocalCandidates, PeerConnector, PeerError, PeerMedia, SpecError,
 };
-use oxrtc_rest::{
-    Client, ClientConfig, HeaderName, HeaderValue, RedirectPolicy, RedirectScope, RequestBuilder, RestResponse,
-    TlsMode, header,
-};
+use oxrtc_rest::{HeaderValue, RestResponse, header};
 use tokio::time::timeout;
 use tracing::debug;
-use url::Url;
 
 use super::dialect::{CLOSE_BOUND, Dialect, DialectRequest, DialectSession, Signalled};
+use super::http::Http;
 use super::link::ice_servers;
 use super::spec::{PullOptions, Trickle};
 use super::whep_wire::{Answer, allows_patch, answer_of, transport, trickle_fragment, with_candidates};
 
 /// Longest answer to any request, in bytes (MediaMTX reads the same).
 pub const MAX_ANSWER_BYTES: usize = 128 * 1024;
-/// How long one HTTP request may take, headers to body; connecting is
-/// bounded by the same figure on its own.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// Redirects followed.
-pub const MAX_REDIRECTS: u8 = 3;
+pub use super::http::{MAX_REDIRECTS, REQUEST_TIMEOUT};
 /// Trickle `PATCH`es of one session (the server side's own bound).
 pub const MAX_PATCHES: usize = 64;
-
-/// The headers every request of a session carries.
-type Headers = Vec<(HeaderName, HeaderValue)>;
 
 /// WHEP over HTTP(S).
 pub struct Whep;
@@ -84,79 +73,6 @@ impl Dialect for Whep {
     ) -> BoxFuture<'static, Result<Arc<dyn DialectSession>, PeerError>> {
         Box::pin(establish(request, connector))
     }
-}
-
-/// One session's HTTP: the client and the headers every request carries.
-struct Http {
-    client: Client,
-    headers: Headers,
-}
-
-impl Http {
-    /// The client of a source, and its address without the user and password
-    /// it may have been written with.
-    fn new(options: &PullOptions, raw: &str) -> Result<(Self, String), PeerError> {
-        let mut url = Url::parse(raw).map_err(|_| PeerError::Unsupported("the address is not a URL".to_owned()))?;
-        let headers = headers_of(options, &url)?;
-        let _ = url.set_username("");
-        let _ = url.set_password(None);
-        let tls = match (options.insecure, options.tls_pin) {
-            (_, Some(pin)) => TlsMode::Pinned(*pin.as_bytes()),
-            (true, None) => TlsMode::Insecure,
-            (false, None) => TlsMode::Verified,
-        };
-        let scope = if options.spec().fragment("redirect") == Some("any") {
-            RedirectScope::AnyHost
-        } else {
-            RedirectScope::SameHost
-        };
-        let client = Client::new(ClientConfig {
-            tls,
-            connect_timeout: REQUEST_TIMEOUT,
-            request_timeout: REQUEST_TIMEOUT,
-            body_cap: MAX_ANSWER_BYTES,
-            max_in_flight: 4,
-            redirects: RedirectPolicy { max: MAX_REDIRECTS, scope },
-            ..ClientConfig::default()
-        });
-        Ok((Self { client, headers }, url.into()))
-    }
-
-    fn with_headers<'a>(&self, mut request: RequestBuilder<'a>) -> RequestBuilder<'a> {
-        for (name, value) in &self.headers {
-            request = request.header(name.clone(), value.clone());
-        }
-        request
-    }
-}
-
-/// `Authorization` and the operator's own headers, each held as sensitive.
-fn headers_of(options: &PullOptions, url: &Url) -> Result<Headers, PeerError> {
-    let invalid = |what: &str| PeerError::Unsupported(format!("{what} cannot be sent as an HTTP header"));
-    let mut headers: Headers = Vec::new();
-    let mut sensitive = |name: HeaderName, value: &str| -> Result<(), PeerError> {
-        let mut value = HeaderValue::from_str(value).map_err(|_| invalid("a credential"))?;
-        value.set_sensitive(true);
-        headers.push((name, value));
-        Ok(())
-    };
-    let own_authorization = options.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization"));
-    if let Some(token) = &options.token {
-        sensitive(header::AUTHORIZATION, &format!("Bearer {}", token.expose()))?;
-    } else if !url.username().is_empty() && !own_authorization {
-        let pair = format!("{}:{}", decoded(url.username()), decoded(url.password().unwrap_or_default()));
-        sensitive(header::AUTHORIZATION, &format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair)))?;
-    }
-    for h in &options.headers {
-        let name = HeaderName::from_bytes(h.name.as_bytes()).map_err(|_| invalid("a #header name"))?;
-        sensitive(name, &h.value)?;
-    }
-    Ok(headers)
-}
-
-/// A URL's percent-encoded user or password, as the text it stands for.
-fn decoded(text: &str) -> String {
-    String::from_utf8_lossy(&percent_encoding::percent_decode_str(text).collect::<Vec<u8>>()).into_owned()
 }
 
 /// What `OPTIONS` told: whether `PATCH` is taken and the ICE servers offered.
@@ -248,7 +164,7 @@ async fn post_offer(http: &Http, url: &str, offer: &str) -> Result<Answer, PeerE
 
 /// The offer with every candidate gathered within `bound`, for a server that
 /// does not trickle: the candidates the offer lacks are written into it.
-async fn complete(offer: String, candidates: &mut LocalCandidates, bound: Duration) -> String {
+pub(crate) async fn complete(offer: String, candidates: &mut LocalCandidates, bound: Duration) -> String {
     let mut lines = Vec::new();
     let gather = async {
         while let Some(next) = candidates.recv().await {
@@ -324,7 +240,7 @@ async fn establish(
     connector: Arc<dyn PeerConnector>,
 ) -> Result<Arc<dyn DialectSession>, PeerError> {
     let DialectRequest { url, options, mut config, sink, cancel } = request;
-    let (http, url) = Http::new(&options, &url)?;
+    let (http, url) = Http::new(&options, &url, MAX_ANSWER_BYTES, REQUEST_TIMEOUT)?;
     let http = Arc::new(http);
     let offered = probe(&http, &url).await;
     config.ice_servers.extend(offered.servers);
