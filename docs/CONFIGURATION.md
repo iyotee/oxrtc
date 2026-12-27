@@ -1158,7 +1158,7 @@ hooks:
   streams:                                        # MediaMTX's hooks, as web addresses
     cam1:
       on_available: http://hass.lan:8123/api/webhook/cam1-up
-      runOnUnavailable: http://hass.lan:8123/api/webhook/cam1-down
+      on_unavailable: http://hass.lan:8123/api/webhook/cam1-down
       on_read: http://x/webhook?path=$MTX_PATH&reader=$MTX_READER_TYPE
 ```
 
