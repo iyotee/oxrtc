@@ -67,6 +67,13 @@ impl Grant {
         self.scope.allows(action, path, self.protocol)
     }
 
+    /// [`Grant::allows`] for a request that arrives by `protocol` rather than
+    /// the one the grant was given for: a web session opened at the login
+    /// (HTTP) is asked about a stream read over HLS or WebRTC.
+    pub fn allows_through(&self, action: Action, path: &str, protocol: Protocol) -> bool {
+        self.scope.allows(action, path, protocol)
+    }
+
     /// The actions this grant has a rule for.
     pub fn actions(&self) -> Vec<Action> {
         self.scope.actions()

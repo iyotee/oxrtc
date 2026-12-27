@@ -51,6 +51,11 @@ pub(super) struct GapState {
     /// before a keyframe are of no use and are not kept.
     held: VecDeque<Frame>,
     held_bytes: usize,
+    /// How many frames have left the front of `held` since it was last
+    /// cleared: with `pending_at`, which frame the held keyframe is.
+    popped: u64,
+    /// The count `popped` has when the held keyframe falls out of the bound.
+    pending_at: u64,
     /// The slate runs at least until then ([`GapConfig::min_slate`](crate::GapConfig)):
     /// a source that comes back sooner waits, its first keyframe held with
     /// what follows it, and the cutover is made by the first frame after.
@@ -83,21 +88,20 @@ impl GapState {
     fn hold(&mut self, frame: Frame, now: Instant) {
         self.held_bytes = self.held_bytes.saturating_add(frame.data.len());
         self.held.push_back(frame);
-        let mut dropped = false;
         while self.held_bytes > CUTOVER_MAX_BYTES
             || self.held.front().is_some_and(|front| now.saturating_duration_since(front.received) > CUTOVER_MAX_AGE)
         {
             match self.held.pop_front() {
                 Some(gone) => {
                     self.held_bytes = self.held_bytes.saturating_sub(gone.data.len());
-                    dropped = true;
+                    self.popped = self.popped.saturating_add(1);
                 }
                 None => break,
             }
         }
-        if dropped && self.pending.is_some() {
-            // The keyframe waited for fell out of the bound: the cutover waits
-            // for the next one.
+        if self.pending.is_some() && self.popped > self.pending_at {
+            // The keyframe waited for fell out of the bound (the sound that
+            // aged before it does not count): the cutover waits for the next one.
             self.held.clear();
             self.held_bytes = 0;
             self.pending = None;
@@ -192,6 +196,8 @@ impl Channel {
             live_since: None,
             held: VecDeque::new(),
             held_bytes: 0,
+            popped: 0,
+            pending_at: 0,
             min_until,
             pending: None,
             origin: Instant::now(),
@@ -300,6 +306,7 @@ impl Channel {
         }
         if cut && gap.waiting(now) {
             gap.pending = Some(frame.received);
+            gap.pending_at = gap.popped.saturating_add(gap.held.len() as u64);
             gap.hold(frame, now);
             return Ok(());
         }

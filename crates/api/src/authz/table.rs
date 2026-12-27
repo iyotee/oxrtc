@@ -236,6 +236,13 @@ pub const ROWS: &[Row] = &[
         Need::Checks(API),
         "pathDefaults; a change also needs api.allow_path_changes",
     ),
+    row(GET, "/api/paths/resolve", Need::Checks(API), "the dry run of the path table: creates nothing"),
+    row(
+        GET,
+        "/api/paths/table",
+        Need::Checks(API),
+        "the path table in match order, with the live streams placed in it",
+    ),
     row(GET, "/api/hooks", Need::Checks(API), ""),
     row(GET, "/api/hooks/deliveries", Need::Checks(API), ""),
     row(GET, "/api/hooks/catalog", Need::Checks(API), ""),
@@ -315,6 +322,7 @@ pub const ROWS: &[Row] = &[
     row(ANY_HTTP, "/onvif/{*name}", Need::Own, "the ONVIF device's own credential (D199)"),
     row(GET_POST, "/api/login", Need::Public, "checks the credential itself (D58)"),
     row(POST, "/api/logout", Need::Public, "ends the session the cookie names (D58)"),
+    row(GET, "/api/auth/whoami", Need::Grant, "who the credential is and what it may do (F20H3)"),
     // RTSPtoWeb's routes, when `api.rtsp_to_web` allows (HASSHM1).
     row(GET, "/static", Need::Grant, "RTSPtoWeb's heartbeat"),
     // The older server's routes come before `/stream/{id}/...`: `receiver`
