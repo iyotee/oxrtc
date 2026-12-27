@@ -10,7 +10,7 @@
   /** Where to go once logged in: a page of this server only. */
   function next() {
     const asked = new URLSearchParams(location.search).get('next') || '';
-    return /^[a-z]+\.html(\?[^#]*)?$/.test(asked) ? asked : 'index.html';
+    return /^([a-z]+\.html|[A-Za-z0-9_.-]+\/(publish)?)(\?[^#]*)?$/.test(asked) ? asked : 'index.html';
   }
 
   function mode() {
