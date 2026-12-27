@@ -12336,3 +12336,42 @@ constant to flip); `unserved` is computed from the keys this build applies (`APP
 `sources`, `sourceOnDemand`) and PC4 and the family lanes extend that list. The `api.max_dynamic_streams` cap is the hub's
 (PC3) and not in the answer yet; the hub's `max_streams` is (`cap_reached`). The keys are snake_case, as the native API;
 MediaMTX's runtime path object keeps its camelCase.
+
+## D223 - An HLS playlist read through FFmpeg gets an input template of its own, `hls`, and the protocol whitelist stays the barrier (N-HLS-SRC HSPR2, 2026-12-27)
+
+oxrtc reads `ffmpeg:http(s)://.../index.m3u8` with FFmpeg as go2rtc does (its README advises it for what its native
+reader cannot read), and until now gave it go2rtc's `http` template: `-fflags nobuffer -flags low_delay -i {input}`.
+HSPR2 measured that template against an HLS origin that misbehaves on purpose (`bench/hls_src/ffmpeg_path.py`, FFmpeg
+8.0.1, go2rtc 1.9.15 run for the first row) and put the result in [COMPATIBILITY.md](COMPATIBILITY.md) ("HLS through
+FFmpeg").
+
+- **What go2rtc does.** The same template for every http input. Measured on 1.9.15: `ffmpeg:http://.../noext.m3u8
+  #video=copy`, whose segments are `/seg0`, `/seg1`, has no stream and logs `URL .../seg0 is not in
+  allowed_segment_extensions`; with `.ts` names it plays. A segment the origin holds blocks the reader for as long as the
+  origin holds it (60 s held: no picture after 12.6 s in a 32 s run, three runs of three).
+- **What MediaMTX does.** Nothing through FFmpeg: its HLS source is gohlslib, which oxrtc's native reader (HSEN) is
+  measured against, not this path.
+- **What oxrtc does.** A built-in template `hls` (CONFIGURATION.md, the list its test holds to the code):
+  `-extension_picky 0 -rw_timeout {timeout} -fflags nobuffer -flags low_delay -i {input}`. It is chosen
+  for an `ffmpeg:http(s)://` source whose path (before `?` or `#`) ends in `.m3u8`, case aside, and by `#input=hls` for a
+  playlist with no such name. `{timeout}` is the `timeout` template (5 s) or the source's `#timeout=N`, in FFmpeg's
+  microseconds. **A template of the operator's named `http` still wins for every http input** (go2rtc's rule: their
+  `http` is theirs), one named `hls` wins for playlists. Each of the two options has a measurement that moved:
+  extensionless segments read, and a stalled segment ends after `timeout` seconds and the reader recovers (7.2 s of
+  silence against the rest of the run). What did not move was left out: `-seg_max_retry 3` (a segment that answers `500`
+  once or drops its connection leaves no hole in the pictures' timestamps with FFmpeg's default, three runs of three),
+  `-http_persistent` and `-live_start_index -3` are FFmpeg's defaults,
+  `-http_multiple` and `-reconnect*` changed nothing measurable (a playlist that answers an error is not a dropped
+  connection: FFmpeg exits after 10 s of `503` with every template, and oxrtc starts it again), and `-live_start_index
+  -1` or `-2` moved the first picture 1.9 s and 0.3 s later without lowering the latency once flowing. First picture and
+  steady latency equal go2rtc's template within the noise of three A B B A passes (0.48 s against 0.51 s; 2.9 s behind
+  against 2.9 s), listed as ties: this path is FFmpeg, and the lower numbers belong to the native reader.
+- **The barrier does not change.** `-protocol_whitelist http,https,tcp,tls,crypto` (D203) is put in front of the `hls`
+  template like every http input, and `-extension_picky 0` is its only loosening, for a playlist only (never a file:
+  a local file stays on `-format_whitelist` without `hls`). Measured the same day, FFmpeg 8.0.1's HLS demuxer itself
+  refuses a segment, key or map of an HTTP playlist that names `tcp:`, `udp:`, `rtp:`, `file:`, `concat:`, `subfile` or
+  `data:`; go2rtc is as safe as the FFmpeg it runs, oxrtc's whitelist is what keeps that true for an `ffmpeg.bin` built
+  or versioned otherwise. `-allowed_extensions` stays at FFmpeg's default.
+- **Not done here.** A playlist host is followed wherever the playlist names it (http only): an SSRF the native reader
+  closes with its address policy (HSEN2), not this path; the answers a playlist origin gives for ten seconds or more
+  end FFmpeg, which oxrtc restarts, where the native reader keeps its state.
