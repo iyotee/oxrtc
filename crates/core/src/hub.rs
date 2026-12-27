@@ -159,6 +159,24 @@ impl Hub {
         self.gap.running()
     }
 
+    /// The operator's maintenance slate: while `stream` is read, its readers
+    /// see a slate with the cause `forced` whatever its source does (`Some`),
+    /// until it is lifted (`None`) or its `lasts` is up; the stream's own
+    /// configuration, or the default, makes it, and the cutover is the one of
+    /// any slate, in both directions, with no reader dropped. The stream must
+    /// exist and a maker be installed ([`Self::set_gap_maker`]).
+    pub fn force_gap(&self, stream: &str, force: Option<crate::gap::GapForce>) -> Result<(), crate::gap::GapError> {
+        if force.is_some() && self.get(stream).is_none() {
+            return Err(crate::gap::GapError::Invalid("unknown stream"));
+        }
+        self.gap.force(stream, force)
+    }
+
+    /// The maintenance slate set on `stream`, when there is one.
+    pub fn forced_gap(&self, stream: &str) -> Option<crate::gap::ForcedGap> {
+        self.gap.forced(stream)
+    }
+
     /// Sets the output memory budget, once: a later call is ignored and
     /// returns `false`.
     pub fn set_output_memory(&self, budget: Arc<crate::memory::MemoryBudget>) -> bool {
@@ -402,6 +420,7 @@ impl Hub {
         match removed {
             Some(stream) => {
                 stream.close();
+                self.gap.forget(name);
                 true
             }
             None => false,

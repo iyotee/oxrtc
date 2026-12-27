@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use bytes::Bytes;
 use proptest::prelude::*;
 
+use crate::challenge::fuzzing::rejection_invariants;
 use crate::chunk::ChunkWriter;
 use crate::fuzzing::{chunk_bytes, commands_bytes, handshake_bytes};
 use crate::handshake::{ClientHandshake, Scheme};
 use crate::message::{AUDIO, COMMAND_AMF0, Control, LimitType, Message, UserControl, VIDEO};
+use crate::url::fuzzing::url_invariants;
 
 /// Cases per property: 1000 in `cargo test`, more with
 /// `OXRTC_PROPTEST_CASES=200000` (see `fuzz/README.md`).
@@ -92,6 +94,66 @@ proptest! {
         let data = [&[1u8][..], &data].concat();
         prop_assert_eq!(chunk_bytes(&data), Ok(()));
     }
+
+    #[test]
+    fn url_random_text(text in ".{0,300}") {
+        prop_assert_eq!(url_invariants(&text), Ok(()));
+    }
+
+    /// A URL shaped close to a real one: scheme, optional user information, a
+    /// host, an optional port, an application and key with a query, and the
+    /// client's own fragments (`#app=`, `#key=`, the TLS options).
+    #[test]
+    fn url_of_plausible_urls(
+        scheme in prop::sample::select(vec!["rtmp", "rtmps", "rtmpx"]),
+        userinfo in prop::option::of("[A-Za-z0-9]{1,8}:[A-Za-z0-9]{1,8}"),
+        host in prop::sample::select(vec!["cam.example", "192.0.2.10", "[2001:db8::1]"]),
+        port in prop::option::of(1u16..65535),
+        app in "[A-Za-z0-9_-]{1,8}",
+        key in "[A-Za-z0-9:_-]{0,16}",
+        query in prop::option::of("[A-Za-z0-9&=_-]{0,20}"),
+        fragments in prop::collection::vec(
+            prop_oneof![
+                "[A-Za-z0-9_-]{1,8}".prop_map(|v| format!("#app={v}")),
+                "[A-Za-z0-9:_-]{0,16}".prop_map(|v| format!("#key={v}")),
+                Just("#verify".to_owned()),
+                Just("#insecure".to_owned()),
+                "[0-9a-fA-F]{64}".prop_map(|v| format!("#fingerprint=sha256:{v}")),
+            ],
+            0..4,
+        ),
+    ) {
+        let auth = userinfo.map(|u| format!("{u}@")).unwrap_or_default();
+        let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+        let query = query.map(|q| format!("?{q}")).unwrap_or_default();
+        let text = format!("{scheme}://{auth}{host}{port}/{app}/{key}{query}{}", fragments.concat());
+        prop_assert_eq!(url_invariants(&text), Ok(()));
+    }
+
+    #[test]
+    fn rejection_random_text(text in ".{0,400}") {
+        prop_assert_eq!(rejection_invariants(&text), Ok(()));
+    }
+
+    /// A description shaped like a server's: the scheme's token, the query with
+    /// the fields at any length and any content a server could put there.
+    #[test]
+    fn rejection_of_plausible_descriptions(
+        authmod in prop::sample::select(vec!["adobe", "llnw", "basic"]),
+        code in prop::option::of("code=[0-9]{3} need auth; "),
+        reason in prop::sample::select(vec!["needauth", "authfailed", "nosuchuser", "other", ""]),
+        user in "[A-Za-z0-9@._-]{0,12}",
+        salt in "[A-Za-z0-9+/=]{0,300}",
+        challenge in "[A-Za-z0-9+/=]{0,40}",
+        opaque in "[A-Za-z0-9+/=]{0,40}",
+        nonce in "[A-Za-z0-9]{0,40}",
+    ) {
+        let code = code.unwrap_or_default();
+        let text = format!(
+            "[ AccessManager.Reject ] : [ {code}authmod={authmod} ] : ?reason={reason}&user={user}&salt={salt}&challenge={challenge}&opaque={opaque}&nonce={nonce}"
+        );
+        prop_assert_eq!(rejection_invariants(&text), Ok(()));
+    }
 }
 
 /// A short session as a publisher writes it: controls, a command, media.
@@ -162,6 +224,40 @@ fn written_seeds() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     ]
 }
 
+/// The real services' addresses (CLI2's corpus, `url_tests.rs`) as `rtmp_url`
+/// seeds, plus the adversarial shapes that drove its parser's edge cases.
+fn url_seeds() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("reolink", "rtmp://192.0.2.1/bcs/channel0_main.bcs?channel=0&stream=0&user=admin&password=x"),
+        ("telegram", "rtmps://dc.rtmp.t.me/s/1234567:AbCdEfGhIjKlMnOp"),
+        ("youtube", "rtmps://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx"),
+        ("twitch", "rtmps://live.twitch.tv/app/live_123456789_abcDEF"),
+        ("facebook", "rtmps://live-api-s.facebook.com/rtmp/FB-key-123?s_bl=1&s_psm=1"),
+        ("ipv6", "rtmps://[2001:db8::1]:1936/live/cam1#fingerprint=sha256:ab#verify"),
+        ("adversarial", "rtmp://:@host#\u{0}\u{7f}"),
+    ]
+}
+
+/// The descriptions the stand-in server of CLI2 sent to FFmpeg 8.0.1, as
+/// `rtmp_reject` seeds (`challenge_tests.rs` holds what FFmpeg answered).
+fn reject_seeds() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "adobe-empty",
+            "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=needauth&user=&salt=&challenge=&opaque=",
+        ),
+        (
+            "adobe-full",
+            "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=needauth&user=alice&salt=c2FsdHNhbHQ=&challenge=Y2hhbGxlbmdl&opaque=b3BhcXVl",
+        ),
+        ("adobe-failed", "[ AccessManager.Reject ] : [ authmod=adobe ] : ?reason=authfailed&user=alice"),
+        (
+            "llnw-nonce",
+            "[ AccessManager.Reject ] : [ code=403 need auth; authmod=llnw ] : ?reason=needauth&user=alice&nonce=nonce123456",
+        ),
+        ("oddities", "[ authmod=adobe ] : ?reason=needauth&user=a&b&&=&salt=="),
+    ]
+}
 #[test]
 fn the_committed_seeds_pass() {
     for (target, harness) in [
@@ -176,6 +272,22 @@ fn the_committed_seeds_pass() {
             assert_eq!(harness(&std::fs::read(&seed).unwrap()), Ok(()), "{}", seed.display());
         }
     }
+    let dir = seed_dir("rtmp_url");
+    let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(!found.is_empty(), "no seed in {}", dir.display());
+    for seed in found {
+        let bytes = std::fs::read(&seed).unwrap();
+        let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        assert_eq!(url_invariants(text), Ok(()), "{}", seed.display());
+    }
+    let dir = seed_dir("rtmp_reject");
+    let found: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(!found.is_empty(), "no seed in {}", dir.display());
+    for seed in found {
+        let bytes = std::fs::read(&seed).unwrap();
+        let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        assert_eq!(rejection_invariants(text), Ok(()), "{}", seed.display());
+    }
 }
 
 /// Writes the seeds made here again (`cargo test -p oxrtc-rtmp --
@@ -187,5 +299,15 @@ fn write_seeds() {
         let dir = seed_dir(target);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(name), data).unwrap();
+    }
+    let dir = seed_dir("rtmp_url");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in url_seeds() {
+        std::fs::write(dir.join(name), text.as_bytes()).unwrap();
+    }
+    let dir = seed_dir("rtmp_reject");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in reject_seeds() {
+        std::fs::write(dir.join(name), text.as_bytes()).unwrap();
     }
 }

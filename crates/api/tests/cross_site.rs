@@ -61,6 +61,8 @@ async fn a_page_of_another_site_cannot_change_the_server() {
         (Method::PATCH, "/api/streams?name=cam&src=fake:cam2"),
         (Method::DELETE, "/api/streams?src=cam"),
         (Method::DELETE, "/api/log"),
+        (Method::POST, "/api/slate?src=cam&text=x"),
+        (Method::DELETE, "/api/slate?src=cam"),
         (Method::PUT, "/api/preload?src=cam"),
         (Method::POST, "/api/webrtc?src=cam"),
     ] {

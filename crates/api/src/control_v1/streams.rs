@@ -207,6 +207,7 @@ mod tests {
             talk: None,
             detail: None,
             publisher: None,
+            gap: None,
         }
     }
 

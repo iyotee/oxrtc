@@ -11,10 +11,18 @@
 //! - [`message`]: the message types and the protocol control messages;
 //! - [`flow`]: the acknowledgements the two ends owe each other;
 //! - [`command`], [`reply`], [`names`] and [`session`]: what a server does with
-//!   the commands of a client, and how its address reaches a stream (SRV2).
+//!   the commands of a client, and how its address reaches a stream (SRV2);
+//! - [`challenge`]: the client's answer to an Adobe or Limelight
+//!   authentication challenge (CLI2, D92);
+//! - [`url`]: the client's address book - `rtmp(s|x)://` parsed into what a
+//!   `connect`/`play`/`publish` needs (CLI2, D92);
+//! - [`client_tls`]: the client's TLS policy - what `rtmps`/`rtmpx` verify,
+//!   from the URL alone (CLI2, D92).
 #![forbid(unsafe_code)]
 
+pub mod challenge;
 pub mod chunk;
+pub mod client_tls;
 pub mod command;
 pub mod flow;
 pub mod handshake;
@@ -22,14 +30,17 @@ pub mod message;
 pub mod names;
 pub mod reply;
 pub mod session;
+pub mod url;
 
 pub use chunk::{ChunkError, ChunkLimits, ChunkReader, ChunkWriter, ReaderStats};
+pub use client_tls::TlsPolicy;
 pub use command::{Command, ConnectInfo, PlayStart, PublishKind, Request};
 pub use flow::Flow;
 pub use handshake::{ClientHandshake, Form, HandshakeError, Scheme, ServerHandshake};
 pub use message::{Control, LimitType, Message, UserControl};
 pub use names::Target;
 pub use session::{Action, CloseReason, Event, Refusal, ServerSession, SessionConfig};
+pub use url::{DEFAULT_FLASH_VER, RtmpScheme, RtmpUrl};
 
 /// The harness of the fuzz targets (`fuzz/`) and their property tests.
 #[cfg(any(test, feature = "fuzzing"))]

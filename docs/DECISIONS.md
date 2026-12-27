@@ -7081,6 +7081,96 @@ loopback that close, refuse or take):
 Changes if: a service needs another cadence than the three schedules, or
 operators need pushes added by the API to survive a restart.
 
+## D92 - The RTMP client's address book: the whole path and query is the key, rtmps verifies a name but not an IP, rtmpx never (2026-12-08)
+
+F10 CLI2: `crates/rtmp/src/url.rs` (`RtmpUrl`) and `client_tls.rs`
+(`TlsPolicy`), both pure (no socket, no clock): CLI3's pull source and CLI4's
+push driver build their `connect`/`play`/`publish` and their TLS handshake
+from these alone, and so does `challenge.rs` (Adobe and Limelight authentication),
+which answers a rejected `connect` (below).
+
+**App/key split, measured on FFmpeg 8.0.1 and read from go2rtc 1.9.15's
+source** (`refs/go2rtc` `pkg/rtmp/client.go` `NewClient`; MediaMTX's RTMP
+source takes a path directly from its `source: rtmp://` configuration, not
+from a third party's `connect`, so it has no split of its own to compare).
+A throw-away stand-in server (`oxrtc-lanes/rtmpcli-work/tap_server3.py`: a
+plain handshake, canned `_result` replies to `connect` and `createStream`)
+captured FFmpeg's real `connect` (`tcUrl`) and `play` (the stream argument)
+commands for the five corpus addresses:
+
+| URL | FFmpeg's `tcUrl` app | FFmpeg's `play` argument | go2rtc's split (`NewClient`) |
+|---|---|---|---|
+| `rtmp://host/bcs/channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | `bcs` | `channel0_main.bcs?channel=0&stream=0&user=admin&password=x` | the same (2 path segments: `args[1]` app, `args[2]` + `?RawQuery` stream) |
+| `rtmps://dc.rtmp.t.me/s/1234567:AbCdEfGhIjKlMnOp` | `s` | `1234567:AbCdEfGhIjKlMnOp` | the same |
+| `rtmps://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx` | `live2` | `xxxx-xxxx-xxxx-xxxx` | the same |
+| `rtmps://live.twitch.tv/app/live_123456789_abcDEF` | `app` | `live_123456789_abcDEF` | the same |
+| `rtmps://live-api-s.facebook.com/rtmp/FB-key-123?s_bl=1&s_psm=1` | `rtmp` | `FB-key-123?s_bl=1&s_psm=1` | the same |
+
+Every one of the five matches `RtmpUrl`'s own split exactly (`app()` the
+first path segment, `key()` the rest of the path and the query). They also
+happen to match go2rtc's `NewClient`, because none has a **third** path
+segment: `strings.Split(u.Path, "/")` only ever reads `args[1]` (app) and
+`args[2]` plus the raw query (stream), and silently drops `args[3:]` - a key
+with a literal `/` in it (none of the five corpus addresses have one, but
+nothing rules it out for a server that puts one there) loses everything past
+the second slash in go2rtc and nothing in `RtmpUrl`, which takes the rest of
+the path and the query as the key regardless of how many slashes it holds.
+
+**TLS policy** (`client_tls.rs`): go2rtc's dialer (`pkg/tcp/dial.go`)
+verifies a DNS name and never an IP for `rtmps`, and never verifies for
+`rtmpx`; MediaMTX's RTMP source (`internal/staticsources/rtmp/source.go`)
+verifies against the system roots unless `sourceFingerprint` pins the leaf.
+`RtmpUrl::tls_policy` keeps go2rtc's name/IP default (public push
+destinations are real hosts with real certificates and a secret key in the
+URL; a bare IP is almost always a LAN relay with a certificate of its own)
+and adds MediaMTX's pinning as `#fingerprint=`, plus `#verify`/`#insecure` to
+override either default, consistent with `rtsps://`'s own three options
+(D20) though the default itself differs (rtsps never verifies without
+`#verify`; rtmps verifies a name without needing it) because an RTMP push
+carries the secret key RTSP never does.
+
+**Authentication** (`challenge.rs`). go2rtc's RTMP client has none (it
+cannot answer `NetConnection.Connect.Rejected`) and MediaMTX's RTMP source
+has none either (its own server asks for credentials, its client side never
+answers a challenge); FFmpeg 8.0.1 answers both Adobe's and Limelight's. A
+stand-in server (`oxrtc-lanes/rtmpcli-work/tap_auth.py`) rejected FFmpeg's
+`connect` with scripted descriptions and the application string of FFmpeg's
+next `connect` was captured, for `rtmp://alice:secretpw@host/live/stream1`:
+
+| Description sent | FFmpeg's next `connect` application |
+|---|---|
+| `[ authmod=adobe ] : ?reason=needauth&user=alice&salt=S&challenge=C&opaque=O` | `live?authmod=adobe&user=alice&challenge=<8 hex>&response=<base64>&opaque=O` |
+| the same with `user=bob` | `...&user=bob&...` (the server's user, not the URL's) |
+| `...&challenge=C&opaque=` | `...&opaque=` (response computed with the empty opaque value) |
+| `...&challenge=&opaque=` | `...&opaque=` (empty challenge: same response as an empty mix) |
+| `?reason=needauth&user=&salt=&challenge=&opaque=` | `...user=&challenge=..&response=..` (a response over empty values: no server accepts it) |
+| `?reason=authfailed&user=alice` | no new connection: "Incorrect username/password" |
+| `[ code=403 need auth; authmod=llnw ] : ...` | `live?authmod=llnw&user=alice` (the user step) |
+
+The response of Adobe's scheme was recomputed from those captures and matches
+to the byte: `base64(md5(base64(md5(user + salt + password)) + opaque + clientnonce))`,
+the client's nonce being the `challenge=` it sent (8 hex digits). `answer()`
+reproduces all of them (`challenge_tests.rs` holds the captured strings). Two
+differences from FFmpeg, both on purpose: a challenge that is empty (the
+server only asks who) is answered with the user step
+(`?authmod=adobe&user=alice`, what Adobe's documentation and rtmpdump do)
+instead of a response over empty values; and a server that sends a challenge
+with an empty opaque value gets the challenge mixed in (the scheme's own
+definition) where FFmpeg mixes the empty opaque. A description is read as
+hostile (2 KiB, values of printable ASCII up to 256 bytes with no `?` or `#`),
+and a user that would break the query (`&`, `?`, `#`, space, control) is
+refused. **Limelight's step three is not proven**: FFmpeg answered the user
+step but never sent a response to a nonce, in three variants of the stand-in's
+second rejection (with and without `code=403 need auth;`, nonce in the first or
+second rejection); `LlnwChallenge::answer` implements the documented
+HTTP-digest shape (realm `live`, qop `auth`, verb and `/app` as URI), checked
+against an independent Python computation only. Limelight itself closed in
+2023 (Edgio); it is built for the servers that still speak it and listed as
+unproven in ROADMAP.
+
+Changes if: a real push target needs `rtmpx`'s default loosened, or a live
+service shows the Limelight digest is not the documented one.
+
 ## D101 - A `-c key.sub=value` key may quote a segment that itself holds a dot (2026-12-08)
 
 F22LD1 (configuration loading). D63 gave oxrtc go2rtc's `-c key.sub=value`
@@ -12303,6 +12393,108 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D215 - A maintenance slate: the operator shows a slate on a healthy stream, and lifting it hands the stream back at a keyframe (F24 P3, 2026-12-27)
+
+**What the references do.** Neither has it. MediaMTX 1.21.3 makes the slate of
+`alwaysAvailable` only when a path's source is offline (`internal/stream/offline_sub_stream.go`
+is started by the path when the source goes away); its API (`api/openapi.yaml`) can set
+`alwaysAvailable` in a path's configuration, which takes effect when the path is next
+without a source, not on a live one, and has no route that puts a picture on a healthy
+path. go2rtc 1.9.15 has no slate at all (a camera that goes away freezes its readers; a
+read of its sources finds neither a slate nor a maintenance mode). An operator who
+needs "back at 5" for a camera under repair has, with either, to stop the camera and hope
+the slate comes.
+
+**What oxrtc does.** `POST /api/slate?src=garden&text=BACK%20AT%205&for=3600` shows
+the slate on `garden` whatever its source does (cause `forced`, default text
+`garden MAINTENANCE`), `DELETE /api/slate?src=garden` lifts it; both need
+`api.allow_stream_changes`. `text` is at most 256 bytes without a control character
+(a line break is allowed), `for` is a whole number of seconds from 1 to 86400 (as `duration=` of
+the talk routes), the stream must exist (404) and a bad value
+is a 400 naming the rule. A stream with no `always_available` entry is given the default
+slate while it is forced: the route does not need a configuration, because an operator
+who has to edit the file first has no maintenance mode.
+
+**Design choices.**
+(1) The state lives in the hub by stream name, not on a slot: a stream rebuilt by a reload
+or a `PUT` keeps its maintenance slate, a removed stream forgets it, and every slot
+of a stream sees it. (2) While it runs, the source's frames neither end it nor are kept:
+the channel's cutover is for a source that comes back, and a healthy source "coming
+back" every keyframe made the slate flash (found by the first test: two generators opened
+in two seconds). They still count for the watchdog and the cadence, so a camera that dies
+behind a maintenance slate is restarted as ever. (3) Lifting does not cut: the slate goes
+on until the source's next keyframe, the cutover of any slate (the picture is never
+a broken one), and the log says the stream is online then; with a source that never
+spoke and is not away it ends at once. (4) A text sent while a slate runs is read by
+the next slate: replacing a running slate's picture would need the generator's `update`
+to carry text; API.md says so, and DELETE then POST is the way to change it at once. (5) The timer of `for` is a task owned by the entry:
+replaced or lifted, it is aborted, so repeated requests keep no sleeping task.
+
+**Not claimed.** Nothing about the web player here (P3's browser proof).
+
+## D216 - The signing keys of the `jwt` method: fetched at first use, renewed on a rotation, kept through an outage (F20X3, 2026-12-27)
+
+`crates/auth/src/jwt/{jwks,keyset,discovery}.rs` and `crates/auth/src/transport.rs` give the `jwt` method its keys from
+a JWKS: read from a document, fetched through a trait (`HttpTransport`: the binary implements it with F20X1's bounded
+client, a test with a script or a socket), renewed on a schedule and on a miss. What MediaMTX 1.21.3 does, measured with
+`scripts/auth_jwks_rotation_mtx.py` (MediaMTX on a Python stand-in that counts what it is asked; 404 = authenticated,
+401 = refused): go2rtc 1.9.15 has no JWT. MediaMTX fetches the JWKS **at the first request after an hour** (`jwksRefreshPeriod`)
+and on `POST /v3/auth/jwks/refresh`, and at no other time: a token of a key published a second ago is **refused (401)
+until the hour is up** (measured: refused at once and 5 s later, accepted after the API call, which cost one fetch);
+**200 tokens with invented kids cost 0 fetches** (it never looks again, which is also why a rotation is not followed);
+while the stand-in answers 500 **each of 20 requests makes a fetch** (20 fetches, 20 answers of 401: an outage of the
+identity server reads as "wrong credentials", and a client that retries makes the identity server's outage worse); the
+first request after it recovers passes. The refresh endpoint is open when the configuration excludes `api` (the
+stand-in's did), which is a way to make the server fetch at will.
+
+- **First use, not start.** Nothing is fetched at start (an identity server that is down at boot must not stop the
+  gateway); the first token fetches. A fetch that fails is `Unavailable` (503, `retry_after`), not a refusal, and the
+  next attempt waits 1 s, then 2, 4... up to 60 s: 20 requests in one second cost **one** fetch (the socket test counts
+  it on a real stand-in). Better than MediaMTX on the two rows it loses: the answer says "not judged" and the identity
+  server is asked in proportion to its health.
+- **Periodic.** Every `jwt.refresh_s` (3600, MediaMTX's constant) the first request that finds the set old fetches it;
+  the others go on with the keys they have, they do not queue behind a slow fetch (MediaMTX holds its mutex for the whole
+  call: every request waits). A conditional GET (`ETag` / `If-None-Match`) turns a renewal into a 304 where the server
+  speaks it; a body equal to the last one changes nothing and keeps the memory of verified tokens, a different one
+  replaces the keys and forgets that memory (a revoked key does not keep vouching).
+- **A miss fetches at once, at most every `jwt.refresh_min_s` (60).** A token the keys cannot verify (unknown `kid`, or a
+  signature that fails: a token without `kid`, or a rotation that reused a name) fetches the set and is verified again
+  on the same request. A rotation is followed in at most a minute, not an hour (MediaMTX: never, without the API call), and
+  a flood of invented kids or forged signatures costs one fetch a minute whatever its size (measured over a socket:
+  300 tokens, 2 requests at the stand-in). The price is said: for up to a minute after a fetch a token of a key published
+  since is refused, and a client that retries then succeeds.
+- **Stale keys serve, then stop.** A renewal that fails (the server down, 500, an unreadable or empty document, a body
+  past 128 KiB) keeps the keys that work, up to `jwt.max_stale_s` (86400) after the last good fetch; then the set is
+  dropped and the answer is 503 again. An identity server that is down for an hour does not log everybody out (MediaMTX:
+  an error from the first request after the hour). A refresh that gives a document with no usable key never replaces
+  working keys.
+- **What a document may hold.** At most 128 KiB and 64 keys (a bigger document is refused whole; MediaMTX reads at most 128 KiB), strict JSON (a repeated member is refused at any depth); RSA, EC P-256/384/521 and OKP Ed25519 by
+  `kty`/`crv`; `use` other than `sig`, `key_ops` without `verify`, an `alg` that names another family than the key's
+  (an RSA key saying `HS256`), a JWK that carries private members, a curve or type the verifier does not read, and an RSA
+  key under 2048 bits are **skipped** with a reason that never quotes the key (`GET /api/auth` will show the count); `x5c`
+  and unknown members are ignored. A document with no usable key is refused whole. golang-jwt's `keyfunc` takes any
+  well-formed key (a 1024-bit RSA key verified in D155's measurement).
+- **`oct` keys only where a secret may travel.** A shared secret in a JWKS is taken from a local file, or from an
+  `https` source whose certificate is pinned (`jwks_fingerprint`); from an `http` or unpinned source it is skipped
+  (`jwks::Skip::SecretFromOpenSource`). MediaMTX cannot hold a shared secret through a JWKS at all.
+- **Discovery.** `issuer_discovery: true` reads `<issuer>/.well-known/openid-configuration` (the trailing slash dropped,
+  OpenID Connect Discovery section 4), requires its `issuer` to be the configured one and its `jwks_uri` to be on the
+  issuer's origin (scheme, host, port), asks it once and asks again only after a failed fetch. MediaMTX has no
+  discovery: the operator copies the `jwks_uri` into `authJWTJWKS`.
+- **A file** (`jwks_file`) is looked at every 5 s by its length and modification time, read again only when they
+  change, and looked at again one second after the last look when a token's key is unknown. A file that vanishes keeps
+  the keys in use and shows the error.
+- **The pin** (`jwks_fingerprint`, MediaMTX's `authJWTJWKSFingerprint`) is a SHA-256 digest in hex, either case, with or
+  without colons, with or without `sha256:`; refused beside an `http` URL or a file.
+- **Forced refresh** (`KeySet::refresh_now`, for `POST /api/auth/jwks/refresh`, which needs the `api` action where
+  MediaMTX's was open): at most once a second, answers with the number of keys or the failure.
+
+Not done, and said: the binary does not implement `HttpTransport` yet (F20X1's client has not landed: the `https` and
+pinned paths are proven by the pin's parser and by the transport contract, not by a handshake; the real-socket tests are
+`http` on loopback), the `jwt:` keys are not read from the file (`KeySetConfig` is built by the caller until the method
+is assembled), and Keycloak itself was not run (no Docker here): its multivalued-attribute and string claims are
+covered by D155's fixtures.
 
 ## D220 - The web login lets in any principal, and its session holds the grant (F20H3)
 

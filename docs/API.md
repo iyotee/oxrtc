@@ -366,6 +366,46 @@ and carries `publisher`: `protocol`, `remote_addr`, `user`, `age_ms`; as a
 producer it is named by the protocol (`format_name`). go2rtc shows a source that
 keeps failing as nothing at all.
 
+**A slate (F24).** `StreamInfo` also has `available` (the stream has tracks to
+read, a slate's included) and `online` (a source delivers its own media), the
+two words of MediaMTX's paths. While a slate runs on a source, or the operator
+set one (`POST /api/slate`), its entry in `sources` carries
+`slate`: `active`, `cause` (`connecting`, `away`, `refused`, `failed`,
+`forced`), `since` (RFC 3339: when the source went away or the maintenance slate
+was set), `shape` (the codecs it carries, while it runs), its own `frames`, `bytes`
+and `runs`, and `forced` (`text`, `until`) for a maintenance slate. The source's
+own `frames` and `bytes` never count it, `state` stays what the source's is
+(`retrying`, `connecting`...), and its `producers` entry lists no `medias`, so a
+client that asks which cameras deliver (openIVR, Home Assistant's `go2rtc-client`
+reads only the `url`) never reads a slate as one that does.
+
+### `POST /api/slate`
+
+**oxrtc only. `api.allow_stream_changes`.** `?src=<name>[&text=<text>][&for=<seconds>]`
+shows a slate on the stream whatever its source does (cause `forced`), for the
+maintenance of a camera: its readers keep their session and see the slate from
+the next picture, `for` ends it by itself after 1 to 86400 whole seconds, and
+the stream does not need an `always_available` entry (the default slate is made
+for it while it is forced). `text` is at most 256 bytes with no control
+character (a line break is allowed; placeholders as `always_available.text`),
+default the stream's `always_available.text.forced`, else its name over
+`MAINTENANCE`. `200 {"src", "text", "until"}`; `400` with the reason for a bad
+`text` or `for` or a missing `src`; `403` while the permission is off or for a page
+of another site; `404` for a name that is no stream; `501` for a build with no
+slate maker. A slate needs a reader to run (as any slate does) and is listed
+as set, `active: false`, until one comes. The same request again changes
+nothing a reader sees; a new text is read by the next slate, so lift one and set
+another to change what a running one says. Not saved in the file, and gone with
+the stream or at a restart.
+
+### `DELETE /api/slate`
+
+**oxrtc only. `api.allow_stream_changes`.** `?src=<name>` lifts the maintenance
+slate; `200` also when none was set, `404` for a name that is no stream. The
+stream goes back to its source at the source's next keyframe, as from any slate
+(its readers never see a broken picture, and no session ends), at once when the
+source has not spoken.
+
 ### `PUT /api/streams`
 
 **`api.allow_stream_changes`** (on by default). `?name=<name>&src=<source>[&src=...]`
@@ -1416,6 +1456,16 @@ API: only MediaMTX's runtime path object keeps its camelCase. `400` for no name 
 past 64 questions a minute from one address, `501` when the build holds no path table. The route is read-only, so it needs
 no `api.allow_*` switch; the web interface's paths page (`/paths.html`) calls it.
 
+### `GET /api/paths/table`
+
+oxrtc's own: the table the dry run reads, in the order a lookup tries it, for the web interface's paths page. `entries` lists
+each entry as `{position, conf_name, kind, source, templates, families, settings}` (`kind` is `plain`, `pattern` or `all_others`;
+the exact names first, then the patterns in the byte order of their text, then `all_others`; `templates` are redacted;
+`families` names the families of the keys the entry sets that this build does not apply yet; `settings` is the dry run's).
+`live` places the hub's streams in it, `{name, conf_name, kind, captures}`, at most 500 by name (`live_count` is how many
+the hub holds; a stream no entry covers has `conf_name: null`). `422` when the file's section cannot be turned into a table,
+`501` when the build holds no path table.
+
 - **Switch.** A change answers `403` unless the file sets `api.allow_path_changes: true` (default `false`); a read never needs it.
   The body must be sent as `Content-Type: application/json` (`415` otherwise: MediaMTX does not ask, a cross-site form
   could send the same bytes), is at most 64 KiB, and a caller makes at most 20 changes a minute (`429`).
@@ -1765,11 +1815,13 @@ server's own pages and of the sites `api.frame_ancestors` lists (D59),
 | `/log.html` | the log, by level and words |
 | `/net.html` | each stream's sources and viewers, drawn |
 | `/hooks.html` | the web hooks (F23 HKB2): four tabs, each linkable by its `#fragment`: Endpoints (state `ok` or `suspect`, queue, outcomes and drops by word, last success and failure, last error class and HTTP status, latency p50 and p99; a Drop button where something waits, behind `api.allow_kick`), Deliveries (the engine's ring, filtered by endpoint, event and outcome, the receiver's answer opened on demand), Catalogue (every event with the MediaMTX hook it replaces, its variables, what fires it, "not yet fired" where nothing in this build does) and Test (one synthetic event to one endpoint, offered only where `GET /api`'s `allow.hooks_test` is true); a server with no `hooks:` section says so and shows a sample section. It reads only the five `/api/hooks` routes of this server |
+| `/paths.html` | the paths page (N-PATHS-REGEX PA3, D219): the entries of `paths:` in the order a lookup tries them (`GET /api/paths/table`, redrawn only when it changed so the keyboard keeps its place) with the kind, the source templates (redacted), the settings and the families set and not applied yet; the live streams with their entry and captures; a box that asks the dry run (`GET /api/paths/resolve`) and explains a refusal; add, edit and delete of an entry through `/api/paths/config` when `allow.path_changes` shows it (a source shown redacted keeps its secret when left as it is; other keys as JSON). Text by `textContent` only; `404` when `api.web_ui` is false |
 | `/recordings.html` | the recordings (F19B3): `?src=<stream>&day=YYYY-MM-DD`; a picker of the streams that have recordings (from `GET /api/recordings`, with the live "recording" mark), a timeline of the local day built from `GET /api/recordings/list` (a bar a span, gaps left empty, a now marker, the wheel and the buttons zoom, the arrow keys move the cursor), a click plays from that time through `GET /api/recordings/get` (a click in a gap plays from the next span; at the end of a span it goes on to the next), a drag chooses a clip with two handles (keys move them) and Download asks `get` with `filename=`; the stream and day stay in the address. It reads only this server's `/api/recordings` routes, builds every element by `textContent`, and plays the fragmented MP4 in a `<video>` (the browser's own `canPlayType` says whether it can) |
 | `/publish.html` | the browser as a camera: `?dst=<stream>[&compact=1]`; a camera, a microphone, a screen (with its sound, mixed with the microphone if asked) published by WHIP to `POST /api/webrtc?dst=` of this server only (no other address can be given), with the codec, a bit rate cap and the numbers of the session; the only page whose `Permissions-Policy` grants `camera`, `microphone` and `display-capture` (to itself), and whose policy names `mediastream:` for media; a page of another site that frames it delegates them with `allow="camera; microphone; display-capture"` once `api.frame_ancestors` lets it in |
 | `/webrtc.html` | go2rtc's "WebRTC Magic" page under its name: `?src=<stream>&media=video+audio` watches (`video`, `audio`), `?dst=<stream>&media=camera+microphone` (or `display+speaker`, `camera`, `microphone`, `display`) sends the browser's camera, microphone or screen; the query goes to `/api/ws` as it is (`webrtc/offer`, `webrtc/candidate`, `webrtc/answer`); a muted autoplay `<video>` fills the window; no STUN server named; with a microphone and a received picture (`video+audio+microphone`, two-way audio) the microphone is left out and the page says so until F12 lands; a camera or screen on a page the browser calls insecure gets the explanation with its two ways out. Same `Permissions-Policy` as `/publish.html` |
 | `/login.html` | the login: the token, or the user name and password, typed once for a session the browser keeps (`?next=` a page to go back to); read without a credential, as its script, the style sheet and the icon |
 | `/ui/style.css`, `/ui/icon.svg`, `/ui/logo-light.svg`, `/ui/logo-dark.svg` | the style sheet, the icon and the header's logo |
+| `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/paths.js`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 | `/ui/login.js`, `/ui/common.js`, `/ui/streams.js`, `/ui/session.js`, `/ui/player.js`, `/ui/hls.js`, `/ui/links.js`, `/ui/add.js`, `/ui/config.js`, `/ui/log.js`, `/ui/net.js`, `/ui/hooks.js`, `/ui/recordings_parts.js`, `/ui/recordings_timeline.js`, `/ui/recordings.js`, `/ui/recordings.css`, `/ui/whip_parts.js`, `/ui/whip.js`, `/ui/publish.js`, `/ui/webrtc_parts.js`, `/ui/webrtc.js`, `/ui/webrtc.css` | their scripts and style sheet |
 
 ## go2rtc's routes not served here
