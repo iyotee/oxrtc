@@ -2173,6 +2173,19 @@ The Opus decoder is in `crates/audio/src/opus_decode.rs` (`oxrtc_audio::opus::De
 a packet's duration read from its TOC and held to 120 ms before any sample is asked for, packet-loss concealment in spans
 of at most 120 ms rounded to 2.5 ms, DTX packets counted; its fuzz target is `opus_decode`.
 
+### The RTSP talker (`crates/rtsp-client/src/talk*.rs`, F12A3, D217)
+
+`RtspDriver::talker()` is a handle (`RtspTalker`) on what the speaker's sessions share (`Speaker`: the source's
+`CameraTarget`, its connector for `rtsps` and the tunnels, a `SessionGroup` of its own so that a speaker's torn-down
+sessions are waited for apart from the reader's, and the `AuthGate` it shares with the reading session). `talk.rs` has the
+probe (`formats`: one `DESCRIBE` with `Require: www.onvif.org/ver20/backchannel`, `lines_of` reads the `a=sendonly`
+audio lines into `TalkFormat`s) and the taxonomy of answers (`talk_error`); `talk_session.rs` opens a line (`DESCRIBE`,
+`SETUP` of the sending stream only, `PLAY`) and runs it as one task: retina's session is split, one future reads the
+camera's side (keepalives, RTCP, anything sent back) and one writes the line's frames as `SendingPacket`s, until the
+line is closed, the core's token fires (the line was dropped, taken over or abandoned) or the camera ends the session;
+dropping the session sends TEARDOWN. `talk_options.rs` reads `#backchannel`, `#talk_format`, `#talk_timeout`,
+`#talk_transport`; `talk_gate.rs` is the shared memory of refused logins.
+
 ## WebRTC as a client: the contract (`crates/core/src/peer*.rs`, F29 WP1, D111)
 
 A pulled WebRTC source (WHEP, go2rtc's WebSocket, a vendor's signalling) needs a
