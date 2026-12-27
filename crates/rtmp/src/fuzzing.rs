@@ -1,7 +1,9 @@
 //! The invariants the fuzz targets `rtmp_handshake` and `rtmp_chunks` check,
 //! each as an error naming what broke.
 
+pub use crate::challenge::fuzzing::rejection_invariants;
 pub use crate::fuzzing_commands::commands_bytes;
+pub use crate::url::fuzzing::url_invariants;
 
 use bytes::{Bytes, BytesMut};
 
