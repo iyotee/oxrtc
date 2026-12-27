@@ -1827,6 +1827,26 @@ paths:
         "429": { description: More than 64 questions in a minute from one address. }
         "501": { description: The build holds no path table. }
 
+  /api/paths/table:
+    get:
+      tags: [Paths]
+      summary: The path table in the order a lookup tries it, with the live streams placed in it (oxrtc only; the paths page reads it)
+      responses:
+        "200":
+          description: >-
+            entries (position, conf_name, kind plain, pattern or all_others, source, templates redacted, families that set a
+            key, settings) and live (name, conf_name, kind, captures; at most 500 streams, live_count says how many there are).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries: { type: array, items: { type: object } }
+                  live: { type: array, items: { type: object } }
+                  live_count: { type: integer }
+        "422": { description: The file's paths section cannot be turned into a table; the message says why. }
+        "501": { description: The build holds no path table. }
+
   /api/paths/defaults:
     get:
       tags: [Paths]

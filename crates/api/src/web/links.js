@@ -57,6 +57,9 @@
       link('GStreamer', 'whipclientsink (gst-plugin-webrtc); signaller::auth-token carries the API token', 'gst-launch-1.0 -e videotestsrc is-live=true ! videoconvert ! whipclientsink signaller::whip-endpoint="' + endpoint + '"', false));
   }
 
+  // The `paths:` entry that covers the stream, when one does (the dry run's answer).
+  let entry = null;
+
   function render(src, info, publisher) {
     const base = new URL('.', location.href).href;
     const api = path => new URL(path, base).href;
@@ -69,6 +72,9 @@
     fill(box,
       el('p', {}, 'Stream ', el('strong', { text: src }), ' · ', el('a', { href: 'stream.html?src=' + s }, 'play it here'),
         ' · ', el('a', { href: 'api/streams?src=' + s }, 'its state'), ' · ', el('a', { href: 'net.html?src=' + s }, 'its connections')),
+      entry ? el('p', { class: 'muted' }, 'Served by the ', entry.kind === 'plain' ? 'entry ' : entry.kind === 'all_others' ? 'entry ' : 'pattern ',
+        el('code', { text: entry.conf_name }), entry.captures.length ? [' with ', entry.captures.map((c, i) => el('span', {}, el('code', { text: '$G' + (i + 1) }), ' = ', el('code', { text: c }), ' '))] : null,
+        el('a', { href: 'paths.html' }, 'the paths table')) : null,
       section('This server\'s player',
         link('Player', 'WebRTC, then MSE, then HLS, then MJPEG, by what the browser can do', api('stream.html?src=' + s)),
         link('Player, WebRTC', 'every browser; H.264, Opus, G.711 (H.265 in Safari)', api('stream.html?src=' + s + '&mode=webrtc')),
@@ -116,6 +122,9 @@
   let publisher = false;
   const again = () => render(src, server, publisher);
   OX.ready.then(info => { server = info; again(); });
+  OX.json('api/paths/resolve?name=' + q(src)).then(found => {
+    if (found.conf_name) { entry = found; again(); }
+  }, () => { /* no path table in this build, or too many questions: the page reads without it */ });
   // A stream with a place for a publisher gets the links of a client that publishes.
   OX.json('api/streams?src=' + q(src)).then(stream => {
     publisher = (stream.sources || []).some(s => String(s.url || '').startsWith('publisher:'));

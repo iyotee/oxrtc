@@ -130,3 +130,26 @@ async fn a_section_the_core_refuses_is_said_not_hidden() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(answer["reason"]["code"], "table_invalid", "{answer}");
 }
+
+#[tokio::test]
+async fn the_table_is_listed_in_match_order_with_the_live_streams_placed_in_it() {
+    let api = api_with(cameras());
+    api.hub.upsert("cam7", &["rtsp://127.0.0.1:9/a"]).unwrap();
+    api.hub.upsert("loose", &["rtsp://127.0.0.1:9/b"]).unwrap();
+    let reply = api.send(Method::GET, "/api/paths/table", Vec::new(), Some(&basic(USER, PASS))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let table = reply.json();
+    let keys: Vec<&str> = table["entries"].as_array().unwrap().iter().filter_map(|e| e["conf_name"].as_str()).collect();
+    assert_eq!(keys, ["cam1", "~^bad(\\d+)$", "~^cam(\\d+)$"], "exact names first, then the patterns in byte order");
+    assert_eq!(table["entries"][2]["position"], 3);
+    assert_eq!(table["entries"][2]["families"][0], "general");
+    assert!(!table.to_string().contains("hunter2"));
+    assert_eq!(table["live_count"], 2);
+    let cam7 = &table["live"][0];
+    assert_eq!((cam7["name"].as_str(), cam7["conf_name"].as_str()), (Some("cam7"), Some("~^cam(\\d+)$")));
+    assert_eq!(cam7["captures"][0], "7");
+    assert_eq!(table["live"][1]["conf_name"], Value::Null, "a stream no entry covers");
+    let bare = Api::new();
+    let reply = bare.send(Method::GET, "/api/paths/table", Vec::new(), Some(&basic(USER, PASS))).await;
+    assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED);
+}

@@ -313,3 +313,20 @@ fn no_error_shows_a_credential() {
         assert!(!format!("{error:?}").contains(secret), "{error:?}");
     }
 }
+
+#[test]
+fn the_entries_read_in_the_order_a_lookup_tries_them() {
+    let entry = || on_demand("rtsp://h/x");
+    let t = table(&[
+        ("all_others", on_demand("rtsp://h/$MTX_PATH")),
+        ("~cam", entry()),
+        ("zeta", PathPartial::default()),
+        ("~^cam(\\d+)$", entry()),
+        ("alpha", PathPartial::default()),
+    ]);
+    let order: Vec<_> = t.in_match_order().map(|e| e.text().to_owned()).collect();
+    assert_eq!(order, ["alpha", "zeta", "~^cam(\\d+)$", "~cam", "all_others"]);
+    // The patterns' order is the one `find` uses.
+    assert_eq!(key_of(&t, "cam7"), "~^cam(\\d+)$");
+    assert_eq!(key_of(&t, "xcamx"), "~cam");
+}

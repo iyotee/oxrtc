@@ -278,3 +278,98 @@ pub(crate) fn resolve(
     answer.accepted = answer.reason.is_none();
     answer
 }
+
+/// One entry of the table, for the web interface's page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Row {
+    /// The place in the order a lookup tries the entries, from 1.
+    pub(crate) position: usize,
+    /// The key as the file writes it.
+    pub(crate) conf_name: String,
+    /// `plain`, `pattern` or `all_others`.
+    pub(crate) kind: &'static str,
+    /// `publisher`, `pull` or `redirect`.
+    pub(crate) source: &'static str,
+    /// The source templates, redacted.
+    pub(crate) templates: Vec<String>,
+    /// The families the entry sets a key of (`hooks`, `record`...).
+    pub(crate) families: Vec<&'static str>,
+    /// What the entry limits and holds.
+    pub(crate) settings: Settings,
+}
+
+/// A stream of the hub and the entry that covers its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Live {
+    pub(crate) name: String,
+    /// The entry's key, `None` for a stream no entry covers.
+    pub(crate) conf_name: Option<String>,
+    pub(crate) kind: &'static str,
+    pub(crate) captures: Vec<String>,
+}
+
+/// The most live streams the page lists (the rest are counted).
+pub(crate) const MAX_LIVE_ROWS: usize = 500;
+
+/// The table in match order, and the live streams with their entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Listing {
+    pub(crate) entries: Vec<Row>,
+    pub(crate) live: Vec<Live>,
+    /// How many streams the hub holds (more than `live` when it is cut).
+    pub(crate) live_count: usize,
+}
+
+/// The families of the keys `conf` sets that are not part of the stream's own
+/// source (the page's flags), by name.
+fn families(conf: &PathConf) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = unserved(conf).iter().map(|u| u.family).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn row_of(position: usize, entry: &oxrtc_core::paths::PathEntry) -> Row {
+    let conf = entry.conf();
+    let (source, templates) = match &conf.source {
+        SourceKind::Publisher => ("publisher", Vec::new()),
+        SourceKind::Redirect(target) => ("redirect", vec![redact(target.expose())]),
+        SourceKind::Sources(list) => ("pull", list.iter().map(|t| redact(t.as_str())).collect()),
+    };
+    let kind = match entry.key() {
+        oxrtc_core::paths::PathKey::Exact(_) => "plain",
+        oxrtc_core::paths::PathKey::Pattern(_) => "pattern",
+        oxrtc_core::paths::PathKey::AllOthers => "all_others",
+    };
+    Row {
+        position,
+        conf_name: entry.text().to_owned(),
+        kind,
+        source,
+        templates,
+        families: families(conf),
+        settings: settings(conf),
+    }
+}
+
+/// The table in match order with the hub's streams placed in it.
+pub(crate) fn listing(table: &PathTable, hub: &Hub) -> Listing {
+    let entries = table.in_match_order().enumerate().map(|(at, entry)| row_of(at + 1, entry)).collect();
+    let mut streams = hub.streams();
+    streams.sort_by(|a, b| a.name().cmp(b.name()));
+    let live_count = streams.len();
+    let live = streams
+        .iter()
+        .take(MAX_LIVE_ROWS)
+        .map(|stream| match table.find(stream.name()) {
+            Ok(found) => Live {
+                name: redact(stream.name()),
+                conf_name: Some(found.entry().text().to_owned()),
+                kind: kind_of(found.via()),
+                captures: found.captures().to_vec(),
+            },
+            Err(_) => Live { name: redact(stream.name()), conf_name: None, kind: "none", captures: Vec::new() },
+        })
+        .collect();
+    Listing { entries, live, live_count }
+}
