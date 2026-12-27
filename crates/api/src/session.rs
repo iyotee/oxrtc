@@ -84,6 +84,10 @@ struct Session {
 pub(crate) struct Sessions {
     open: Mutex<Vec<Session>>,
     limits: LoginLimits,
+    /// Counts the times every session was ended at once ([`Sessions::clear`]):
+    /// a login that began before one and finishes after it is not opened
+    /// ([`Sessions::open_in`]).
+    epoch: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -103,7 +107,13 @@ fn decode(value: &str) -> Option<[u8; ID_BYTES]> {
 
 impl Sessions {
     pub(crate) fn new(limits: LoginLimits) -> Self {
-        Self { open: Mutex::new(Vec::new()), limits }
+        Self { open: Mutex::new(Vec::new()), limits, epoch: std::sync::atomic::AtomicU64::new(0) }
+    }
+
+    /// Which generation of sessions is open now: read it BEFORE the
+    /// credential a login is judged by, give it to [`Sessions::open_in`].
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Session>> {
@@ -125,14 +135,22 @@ impl Sessions {
     /// operating system gives no randomness.
     #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn open(&self, now: Instant) -> Option<String> {
-        self.open_with(now, None)
+        self.open_in(now, None, None)
     }
 
-    /// [`Sessions::open`] for a principal that logged in with `grant`.
-    pub(crate) fn open_with(&self, now: Instant, grant: Option<Grant>) -> Option<String> {
+    /// Opens a session for a principal that logged in with `grant`, for a login judged by the credential of
+    /// generation `epoch` ([`Sessions::epoch`]): `None` when every session
+    /// was ended since, so that a login the old credential let in while a
+    /// reload swapped it does not outlive the swap.
+    pub(crate) fn open_in(&self, now: Instant, grant: Option<Grant>, epoch: Option<u64>) -> Option<String> {
         let mut id = [0u8; ID_BYTES];
         getrandom::fill(&mut id).ok()?;
         let mut open = self.lock();
+        // Under the lock `clear` takes: the epoch cannot move between the
+        // check and the push.
+        if epoch.is_some_and(|seen| seen != self.epoch()) {
+            return None;
+        }
         self.sweep(&mut open, now);
         while open.len() >= self.limits.max_sessions.max(1) {
             let oldest = open.iter().enumerate().min_by_key(|(_, s)| s.used).map(|(i, _)| i)?;
@@ -191,6 +209,7 @@ impl Sessions {
     /// how many there were.
     pub(crate) fn clear(&self) -> usize {
         let mut open = self.lock();
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let count = open.len();
         open.clear();
         count

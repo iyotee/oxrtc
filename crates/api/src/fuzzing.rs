@@ -48,6 +48,10 @@ pub use paths_query_harness::paths_query;
 mod talk_harness;
 pub use talk_harness::talk_query;
 
+#[path = "fuzzing_ingest.rs"]
+mod ingest_harness;
+pub use ingest_harness::ingest_query;
+
 #[path = "fuzzing_reload.rs"]
 mod reload_harness;
 pub use reload_harness::reload_plan;

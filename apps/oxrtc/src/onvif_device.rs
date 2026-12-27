@@ -42,6 +42,60 @@ impl OnvifDevice for Device {
     }
 }
 
+/// A user name and password that are both set.
+fn pair(user: &Option<String>, password: &Option<String>) -> Option<Credential> {
+    match (user, password) {
+        (Some(u), Some(p)) => Some(Credential { username: u.clone(), password: p.clone() }),
+        _ => None,
+    }
+}
+
+/// The device's own pair (`onvif.username`, `onvif.password`).
+pub(crate) fn own_credential(config: &Config) -> Option<Credential> {
+    pair(&config.onvif.username, &config.onvif.password)
+}
+
+/// The API's Basic pair, which guards the device when it has none of its own.
+fn api_credential(config: &Config) -> Option<Credential> {
+    pair(&config.api.username, &config.api.password)
+}
+
+/// What a reload moves of a served device (F22RL3): the credential it falls
+/// back to is the API's, so a changed `api.username` or `api.password` has to
+/// reach it, or the password an operator rotated would go on opening `/onvif/`.
+/// A device with a pair of its own (`onvif.username`) keeps it: those keys
+/// wait for a restart.
+#[derive(Clone)]
+pub(crate) struct Guard {
+    device: Arc<Device>,
+    own: Option<Credential>,
+}
+
+impl Guard {
+    /// The guard of `device`, served from `started`.
+    pub(crate) fn new(device: Arc<Device>, started: &Config) -> Self {
+        Self { device, own: own_credential(started) }
+    }
+
+    /// The credential the device is to have under `config`, or why it can have
+    /// none: a device that was guarded is never left open behind an API that
+    /// still has a credential (the start refuses that too).
+    pub(crate) fn credential(&self, config: &Config, api_open: bool) -> Result<Option<Credential>, String> {
+        let credential = self.own.clone().or_else(|| api_credential(config));
+        if credential.is_none() && !api_open {
+            return Err("the ONVIF device at /onvif/ is served with the API's Basic pair and this file has none: \
+set api.username and api.password, or onvif.username and onvif.password"
+                .to_owned());
+        }
+        Ok(credential)
+    }
+
+    /// Guards the device with `credential` from its next request.
+    pub(crate) fn apply(&self, credential: Option<Credential>) {
+        self.device.0.authenticator().set_credential(credential);
+    }
+}
+
 /// The host's name, as the system gives it without an operating system call
 /// of our own: what a serial number is derived from.
 fn host_name() -> String {
@@ -69,12 +123,7 @@ pub(crate) fn build(
     if section.enabled == Some(false) {
         return Ok(None);
     }
-    let pair = |user: &Option<String>, password: &Option<String>| match (user, password) {
-        (Some(u), Some(p)) => Some(Credential { username: u.clone(), password: p.clone() }),
-        _ => None,
-    };
-    let credential =
-        pair(&section.username, &section.password).or_else(|| pair(&config.api.username, &config.api.password));
+    let credential = own_credential(config).or_else(|| api_credential(config));
     if credential.is_none() && *auth != Auth::Unauthenticated {
         if section.enabled == Some(true) {
             return Err(StartError::Config(

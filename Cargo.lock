@@ -1891,6 +1891,8 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-playback",
+ "oxrtc-rawfmt",
+ "oxrtc-rawnet",
  "oxrtc-record",
  "proptest",
  "rustls",

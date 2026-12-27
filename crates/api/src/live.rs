@@ -228,6 +228,22 @@ mod tests {
     }
 
     #[test]
+    fn a_login_the_old_credential_let_in_does_not_open_a_session_after_the_swap() {
+        let live = Live::new(Settings::from_config(&api("one")).unwrap());
+        let sessions = Arc::new(Sessions::new(crate::LoginLimits::default()));
+        let handle = SettingsHandle::new(live, sessions.clone());
+        let now = std::time::Instant::now();
+        // A login read the generation, then the old credential, and judged
+        // the caller by it...
+        let began = sessions.epoch();
+        // ...while the reload swapped the credential and ended the sessions.
+        assert!(handle.apply(Settings::from_config(&api("two")).unwrap()).credential);
+        assert!(sessions.open_in(now, None, Some(began)).is_none(), "the login of the old credential is refused");
+        assert!(sessions.open_in(now, None, Some(sessions.epoch())).is_some(), "a login of the new one opens");
+        assert_eq!(sessions.len(now), 1);
+    }
+
+    #[test]
     fn applying_names_what_moved_and_ends_sessions_only_for_a_credential() {
         let live = Live::new(Settings::from_config(&api("one")).unwrap());
         let sessions = Arc::new(Sessions::new(crate::LoginLimits::default()));

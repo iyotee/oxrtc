@@ -1644,6 +1644,8 @@ dependencies = [
  "oxrtc-mpegts",
  "oxrtc-net",
  "oxrtc-playback",
+ "oxrtc-rawfmt",
+ "oxrtc-rawnet",
  "oxrtc-record",
  "serde",
  "serde_json",

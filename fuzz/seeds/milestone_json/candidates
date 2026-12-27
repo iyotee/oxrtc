@@ -1,0 +1,1 @@
+{"candidates": ["{\"candidate\": \"candidate:1 1 udp 1 192.0.2.9 5000 typ host\", \"sdpMid\": \"0\"}", {"candidate": "a=candidate:2 1 udp 1 192.0.2.9 5001 typ host"}]}

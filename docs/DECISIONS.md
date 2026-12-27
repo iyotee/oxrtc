@@ -12059,6 +12059,19 @@ framing, and a swap under 200 requests in flight, each answered by exactly the o
 `apps/oxrtc/src/reload/api_settings/tests.rs` (the component) and `apps/oxrtc/tests/reload.rs` (the built binary: a user
 name changed by a real reload, the old one `401`, a file with no credential refused) and `bench/clients/live_settings_probe.mjs` (headless Edge on a built server: the login page, the token change ending the session, a page of another origin blocked, allowed and blocked again across two reloads).
 
+**Review additions (2026-12-27).** Two holes found reading the step and closed with a test that failed first.
+(1) The ONVIF device at `/onvif/` falls back to `api.username` and `api.password` and copied them at start, so a
+rotated password was refused by the API and still opened the device: the device's authenticator now holds its credential
+in a cell (`Authenticator::set_credential`, one reader for both the check and `GetUsers`), and the `api-settings`
+component moves it with the API's pair; a device with a pair of its own (`onvif.username`) keeps it, and a file that
+would leave a served device with no credential behind an API that has one is refused as a whole, as the start refuses it.
+(2) A login that the old credential let in while a reload swapped it could open its session after `Sessions::clear` and
+so outlive the swap: the login reads the sessions' epoch before the credential and `Sessions::open_in` refuses to open
+under a changed epoch (`503`, "log in again"). Also: the reload engine and the watcher no longer open a configuration
+path that is not a regular file (a FIFO with no writer blocked the one task that runs every reload), and the watcher
+is made before the file is read at start, so a save that lands while the server starts is a change at its first look.
+The vendor drivers' token store (`ApiState::token_store`) copied `api.allow_config_write` when it was handed out; it now
+reads it at each write, so a reload that turns it off stops the next write to the file.
 ## D213 - A sound is played on a speaker through three spellings of one request, in the speaker's own codec, behind its own switch and its own file policy (F12C2, 2026-12-26)
 
 go2rtc 1.9.15 plays a file, a live URL or a phrase on a camera through `POST
@@ -12404,6 +12417,89 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D214 - Creality and Milestone XProtect are two dialects of the pulled WebRTC source, written from go2rtc's clients and Milestone's own sample, with the HTTP of WHEP shared (F29 WH3, 2026-12-27)
+
+F29 WH3 (`crates/webrtc/src/source/{creality,creality_wire,milestone,milestone_wire,milestone_api,milestone_session,http}.rs`).
+
+**What the references do, measured on the binaries and read in the sources.** MediaMTX 1.21.3 has neither: its path
+`source: http://127.0.0.1:1/call/webrtc_local#format=creality` starts an HLS source (`[HLS source] started`) and
+`source: xprotect://127.0.0.1/api` is refused at load with `invalid source`. go2rtc 1.9.15's `crealityClient` posts the
+complete offer as the base64 of `{"type":"offer","sdp":...}` with `Content-Type: plain/text`, checks no status, reads
+the answer the same way and removes from the first media section the first payload type, its `rtpmap` and `fmtp`, and
+every `fmtp` or `rtpmap` that says `x-google`; an answer with no media section is an index out of range. Its
+`milestoneClient` logs in (`GrantValidatorClient`, password grant), `POST`s a session with `cameraId`, `streamId` and
+an always-present `playbackTimeNode`, answers the server's offer and `PATCH`s `{answerSDP}`; it uses the token once,
+never renews it, exchanges no candidate and sends no `DELETE`. Milestone's own sample (`mipsdk-samples-protocol/
+WebRTC_JavaScript`, `rest.js` and `tokenCommunication.js`) shows what go2rtc leaves out: the token lives `expires_in`
+seconds (an hour by default) and is renewed a minute early with `PATCH /Session/<id> {token}`, candidates go both ways
+through `/IceCandidates/<id>`, the request names the camera `deviceId`, takes `includeAudio` and `iceServers`, and a
+playback speed is above 0 and at most 32. The sample's text says `PUT` for the answer where its code and go2rtc's say
+`PATCH`; it documents no `DELETE`.
+
+**What oxrtc does.** Both dialects are registered; the `WH3` refusals are gone. The HTTP client and the headers of a
+session were WHEP's private code and are now `source/http.rs`, used by WHEP, Creality and Milestone alike (one
+`TlsMode`, one redirect policy, one place for a credential to be a sensitive header). Creality is go2rtc's exchange
+with a tolerant reader (padded or unpadded, URL-safe, unwrapped JSON, bare SDP) and a sanitizer that only ever removes
+from the first media section, also drops the skipped codec's `rtcp-fb`, never empties an `m=` line, matches a payload
+type exactly (go2rtc's `HasPrefix` would take `96` for `960`) and is counted. Milestone is go2rtc's exchange plus what
+the sample shows: a token renewed before it ends and given to the session, one new login on a `401` (a second is an
+authentication failure), candidates exchanged for the handshake's bound where the gateway has the endpoint, the
+`DELETE` of the session on close and on a failed run (`404`, `405` and `501` taken as no such call), both camera field
+names, `includeAudio` from `#media`, the source's own ICE servers (never the server's), and the sample's playback
+bound. Its credentials are `#username` and `#password` only: the address's userinfo, `#token` and an `Authorization`
+header are refused, so that the login's credential and a bearer cannot be confused.
+
+**Why this is the same or better.** Everything go2rtc's two clients do is done, with a class for each failure where
+go2rtc is silent (a status, a body that is not an envelope, a reply that is not a session) and a bound on each reply
+(token 16 KiB, session and answer 128 KiB). MediaMTX has neither, so the rows cannot be lost to it. What is not known:
+no printer and no VMS were available, so both endpoints are fakes written from the references (a translator in front
+of go2rtc's WHEP server with the printer's quirk injected; a str0m camera behind a gateway that follows the sample),
+and go2rtc's own client dials each of them first as the oracle. A real XProtect that wants the sample's
+`videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
+anticipate. Listed in the ROADMAP's WH3 line.
+
+## D218 - HTTP ingest: `POST /api/stream.ts?dst=` and `POST /api/stream?dst=` feed an existing stream through the core's ingest registry, opt-in, one publisher a stream, bounded (F14 TSOUT3, 2026-12-27)
+
+**What the references do, measured on 2026-12-27 on the reference binaries.** go2rtc 1.9.15 (`internal/mpeg/mpeg.go` `inputMpegTS`, `internal/http/http.go`
+`apiStream`): `POST /api/stream.ts?dst=<stream>` reads the body with `mpegts.Open`, `POST /api/stream?dst=` with `magic.Open` (any sniffed format), adds the sender
+to the stream's producers and returns when the body ends. Measured: a `dst` that is unknown or empty answers `404 stream not found`; a body of 4,096 zero bytes
+answers `500 mpegts: wrong sync byte` (`stream.ts`) and `500 magic: unsupported header: 00000000` (`stream`); FFmpeg's chunked `-f mpegts` push shows as a producer
+of the stream 1.44 s after FFmpeg starts (H.264, `-re`) and ends `200` with FFmpeg exiting 0; **two pushes to one stream are both producers at once** (ids 2 and
+4, each with its own `bytes_recv`) and both end normally; it needs no setting beyond the API's credential, bounds nothing (no number of ingests, no rate, no
+idle time) and lets any body run for as long as it is written. MediaMTX 1.21.3 has no HTTP ingest (its publishers are RTSP, RTMP, SRT, WebRTC, HLS pulls and
+the like), so there is no row to be measured against.
+
+**What oxrtc does, and why it is the same or better.**
+
+1. **The same two routes, the same words where go2rtc has them**: `dst` names the stream and it must exist (`404 stream not found`, an empty `dst` too); the
+   body is read at the pace the sender writes it, chunked or with a `Content-Length`; the response ends when the body does (`200`); `stream.ts` forces
+   MPEG-TS (a stray body is not guessed), `stream` tells the format from the first 64 KiB and reads what the raw-format registry does (MPEG-TS on 188, 192 and 204
+   bytes, H.264 and H.265 Annex B, ADTS, WAV, Y4M, Motion JPEG).
+2. **No parallel mechanism: the core's `Ingest` registry** (the one RTSP `ANNOUNCE`, WHIP and RTMP take), under the protocol name `http` and the policy
+   `streams` (an existing stream, as go2rtc). The registry gives what go2rtc has none of: one publisher a stream (a newcomer replaces the holder, MediaMTX's
+   `overridePublisher: true`, and the replaced request is told `409`; go2rtc keeps both, which makes a stream's tracks the union of two senders'), the publisher
+   in the stream's listing (`publisher.protocol: http`, the sender's address) and the operator's `kick`. The bytes go through the raw-format `Pump` with the
+   transport-stream reader of the `udp://` source (D168), so consumers see tracks and frames exactly as from a camera and the stream recovers, its readers resuming
+   at a keyframe, when a push ends and another begins.
+3. **Off unless the file turns it on**: `api.allow_ingest` (default `false`, read at every request, so a reload moves it), `403` naming the key. go2rtc allows
+   the push to whoever holds the API credential; oxrtc's write routes are opt-in (D48). The request also needs the API's credential like every route and, with
+   scoped credentials, `Publish` on `dst` (`authz/table.rs`); the registry itself asks for no second one on HTTP (`apps/oxrtc/src/ingest.rs` `Gate`: the API has
+   authenticated the request before the registry sees it).
+4. **Bounded where go2rtc is not**: `api.max_ingests` (8) and `api.max_ingests_per_ip` (2) open at once, `503` past them; `api.ingest_max_mbit` (100) a
+   sender (a sender above it is slowed by the connection's own flow control, not cut: the next read waits until the bytes taken are due); 15 s without a
+   byte, or without a frame once the format is told, ends the push (`408`/`400`); the sender's address is the registry's per-address count too. No total size:
+   a live feed is one request, which is why the routes sit under no deadline and no body limit (`routes.rs`, the `ingest` group).
+5. **A body that is not media is told so**: `400` with the reason for bytes no format claims (go2rtc `500`), `415` for a format the build recognises and does not
+   read as a source; nothing of the body is printed (the first bytes go to the debug log only, as the pump's rule is).
+
+**Proven on the real path** (`apps/oxrtc/tests/ingest_http.rs`, FFmpeg 8.0.1 as the sender with `-re`, its HTTP muxer chunked, the API's Basic credential in a
+header): H.264 and AAC pushed as MPEG-TS and read back through `ffprobe` over `stream.ts` and over RTSP (both `h264` and `aac`), the listing naming the
+publisher, the push ending `200` and leaving the stream unfed, a second push feeding it again; `-f h264` and `-f adts` pushed to `/api/stream` and told by
+their first bytes; the refusals (`403` naming the key, `401`, `404`, `400`); a second push cutting the first (FFmpeg exits non-zero within 12 s of a 20 s
+push); a body that goes quiet ended by the server. go2rtc 1.9.15 received the same push as the peer (a producer after 1.44 s, FFmpeg exiting 0). Not done in
+this step: HEVC with Opus and the browser read of the pushed stream (headless Edge, WebRTC frame code), the bench TS06 (TSOUT6), a fuzz target of the query
+(`dst` and the sniff verdict are covered by the pump's and the sniffer's own targets).
 
 ## D215 - A maintenance slate: the operator shows a slate on a healthy stream, and lifting it hands the stream back at a keyframe (F24 P3, 2026-12-27)
 

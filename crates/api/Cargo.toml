@@ -18,6 +18,10 @@ oxrtc-metrics.workspace = true
 # The fragmented MP4 of `mse` over `/api/ws` (F3) and of `stream.mp4` (F4).
 oxrtc-mp4.workspace = true
 oxrtc-mpegts.workspace = true
+# HTTP ingest (F14 TSOUT3): the pump that reads a request body into a stream and
+# the transport-stream reader it builds frames with.
+oxrtc-rawfmt.workspace = true
+oxrtc-rawnet.workspace = true
 # What a request of the recordings asks, and what answers it (F19).
 oxrtc-playback.workspace = true
 # The recorder (F19): `record:` reads into its settings and selector types.

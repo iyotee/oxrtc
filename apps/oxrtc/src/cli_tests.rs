@@ -237,3 +237,10 @@ fn the_schema_is_asked_with_schema_and_takes_no_value() {
     }
     assert_eq!(run(&["--schema=x"]), Err(CliError::Unknown("--schema=x".into())));
 }
+
+#[test]
+fn the_help_does_not_say_that_daemon_mode_is_missing_on_windows() {
+    // D112: `-d` runs on Windows too; the help text said otherwise.
+    let line = USAGE.lines().find(|line| line.contains("--daemon")).unwrap_or_default();
+    assert!(!line.contains("not on Windows"), "{line}");
+}

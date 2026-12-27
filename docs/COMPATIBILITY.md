@@ -908,6 +908,25 @@ oxrtc is the same or stricter where the others follow a server's word
 (`Location`, redirects) and the same or looser where they refuse an answer that
 is plainly an SDP.
 
+### Creality and Milestone XProtect as sources: `#format=creality`, `#format=milestone` (F29 WH3, D214)
+
+| What | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc |
+|---|---|---|---|
+| Creality printer (`#format=creality`) | not read: an `http://` source is an HLS source | base64 JSON offer, `plain/text`, answer repaired by dropping the first codec and every `x-google` line | the same envelope; the answer also read as JSON or bare SDP, padded or not; repaired in the first media section only and counted; never empties an `m=` line; no media section is an error where go2rtc panics |
+| Milestone XProtect (`#format=milestone`) | not read: `invalid source` | login, session, answer by `PATCH`; the token is used once | the same; the token is renewed and given to the session, a `401` is one new login, candidates are exchanged through `/IceCandidates`, the session is `DELETE`d on close |
+| playback | - | `#playbackTime`, `#skipGaps`, `#speed` (any number) | the same fields; `#playbackTime` must be ISO 8601 with a zone, `#speed` above 0 and at most 32 (the sample's bound), both need a `#playbackTime` |
+| credentials | - | `#username`, `#password` | the same, percent-decoded; the user and password in the address, `#token` and an `Authorization` `#header` are refused (the dialect logs in itself) |
+| the camera and device fields | - | `cameraId` | `cameraId` and `deviceId` (Milestone's current sample) together |
+
+**What was proven, and what was not.** No Creality printer and no XProtect VMS were on the PC that wrote this: both
+endpoints are written from go2rtc's clients and from Milestone's own sample (`mipsdk-samples-protocol/WebRTC_JavaScript`,
+`rest.js` and `tokenCommunication.js`), with a real WebRTC peer behind each envelope (a translator in front of go2rtc's
+WHEP server with the printer's quirk injected into its answer; a str0m camera that offers and sends a real FFmpeg clip),
+and go2rtc's own client dialed each fake first, as the oracle that the fake speaks the dialect. What a real printer's
+firmware or a real VMS does beyond that (an XProtect that wants the `videoos-commands` data channel, a `PUT` where this
+sends the `PATCH` go2rtc and the sample's code send, a `DELETE` it refuses) is not known and is listed in the
+ROADMAP's WH3 line.
+
 ### go2rtc's WebSocket as a client: `webrtc:ws(s)://host/api/ws?src=` (F29 WS2, D197)
 
 Measured on go2rtc 1.9.15 on 2026-12-23 (a real hub, the real engine, an FFmpeg camera through MediaMTX's RTSP, 60 pictures decoded by
@@ -2373,6 +2392,21 @@ the replacement of a sound by a newer one on the same camera, `file=` before
 purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
 option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
 second of go2rtc's wait before closing replaced by the line's own queue age.
+
+## `POST /api/stream.ts` and `POST /api/stream` (F14 TSOUT3, D218)
+
+oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (libx264 ultrafast, 320x240 at 25) and AAC pushed with FFmpeg's chunked HTTP muxer.
+
+| Sender or case | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `ffmpeg -re ... -c copy -f mpegts http://host/api/stream.ts?dst=cam` | a producer of `cam` 1.44 s after FFmpeg starts; the push ends `200`, FFmpeg exits 0 | the stream feeds `ffprobe` (h264, aac) over `stream.ts` and RTSP; the push ends `200`, FFmpeg exits 0; needs `api.allow_ingest: true` and the API's credential |
+| `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
+| a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
+| 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
+| two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |
+| a sender that stops writing | no limit (the connection stays) | ends after 15 s |
+| without the opt-in | pushes allowed with the API credential alone | `403` naming `api.allow_ingest` |
+| MediaMTX 1.21.3 | has no HTTP ingest | - |
 
 ## JWT signing keys from a JWKS against MediaMTX 1.21.3 (F20X3, D216)
 
