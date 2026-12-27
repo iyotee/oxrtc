@@ -79,7 +79,7 @@ fn level(samples: &[i16], hz: f64) -> f64 {
 /// The samples of a 16-bit mono WAV, whatever its (possibly unfinished) sizes.
 fn samples_of(wav: &[u8]) -> Vec<i16> {
     let at = wav.windows(4).position(|w| w == b"data").expect("a data chunk");
-    wav[at + 8..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+    wav[at + 8..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect()
 }
 
 struct Go2rtc {
