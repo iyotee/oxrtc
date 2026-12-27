@@ -628,6 +628,9 @@ paths:
                 properties:
                   session: { type: boolean }
                   methods: { type: array, items: { type: string, enum: [token, password] } }
+                  user: { type: string, description: Who the open session is (F20H3); present with a session of a principal. }
+                  actions: { type: array, items: { type: string }, description: What that principal has a rule for. }
+                  expires: { type: [string, "null"], format: date-time, description: When the session ends with its grant. }
     post:
       tags: [Application]
       summary: The web interface's login - the token, or the user name and password, for a session cookie (D58)
@@ -657,6 +660,25 @@ paths:
         "413": { description: Larger than 4 KiB. }
         "415": { description: Not application/json. }
         "429": { description: Too many failed logins; Retry-After says when to try again. }
+        "503": { description: The credentials cannot be checked now (the hashing gate is busy); Retry-After says when to try again. }
+
+  /api/auth/whoami:
+    get:
+      tags: [Application]
+      summary: Who the credential is and what it may do (F20H3)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { type: string }
+                  actions: { type: array, items: { type: string } }
+                  expires: { type: [string, "null"], format: date-time }
+                  session: { type: boolean, description: The cookie of a login named it. }
+        "401": { $ref: "#/components/responses/unauthorized" }
 
   /api/logout:
     post:
