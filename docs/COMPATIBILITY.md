@@ -908,6 +908,25 @@ oxrtc is the same or stricter where the others follow a server's word
 (`Location`, redirects) and the same or looser where they refuse an answer that
 is plainly an SDP.
 
+### Creality and Milestone XProtect as sources: `#format=creality`, `#format=milestone` (F29 WH3, D214)
+
+| What | MediaMTX 1.21.3 | go2rtc 1.9.15 | oxrtc |
+|---|---|---|---|
+| Creality printer (`#format=creality`) | not read: an `http://` source is an HLS source | base64 JSON offer, `plain/text`, answer repaired by dropping the first codec and every `x-google` line | the same envelope; the answer also read as JSON or bare SDP, padded or not; repaired in the first media section only and counted; never empties an `m=` line; no media section is an error where go2rtc panics |
+| Milestone XProtect (`#format=milestone`) | not read: `invalid source` | login, session, answer by `PATCH`; the token is used once | the same; the token is renewed and given to the session, a `401` is one new login, candidates are exchanged through `/IceCandidates`, the session is `DELETE`d on close |
+| playback | - | `#playbackTime`, `#skipGaps`, `#speed` (any number) | the same fields; `#playbackTime` must be ISO 8601 with a zone, `#speed` above 0 and at most 32 (the sample's bound), both need a `#playbackTime` |
+| credentials | - | `#username`, `#password` | the same, percent-decoded; the user and password in the address, `#token` and an `Authorization` `#header` are refused (the dialect logs in itself) |
+| the camera and device fields | - | `cameraId` | `cameraId` and `deviceId` (Milestone's current sample) together |
+
+**What was proven, and what was not.** No Creality printer and no XProtect VMS were on the PC that wrote this: both
+endpoints are written from go2rtc's clients and from Milestone's own sample (`mipsdk-samples-protocol/WebRTC_JavaScript`,
+`rest.js` and `tokenCommunication.js`), with a real WebRTC peer behind each envelope (a translator in front of go2rtc's
+WHEP server with the printer's quirk injected into its answer; a str0m camera that offers and sends a real FFmpeg clip),
+and go2rtc's own client dialed each fake first, as the oracle that the fake speaks the dialect. What a real printer's
+firmware or a real VMS does beyond that (an XProtect that wants the `videoos-commands` data channel, a `PUT` where this
+sends the `PATCH` go2rtc and the sample's code send, a `DELETE` it refuses) is not known and is listed in the
+ROADMAP's WH3 line.
+
 ### go2rtc's WebSocket as a client: `webrtc:ws(s)://host/api/ws?src=` (F29 WS2, D197)
 
 Measured on go2rtc 1.9.15 on 2026-12-23 (a real hub, the real engine, an FFmpeg camera through MediaMTX's RTSP, 60 pictures decoded by

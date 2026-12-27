@@ -12303,3 +12303,44 @@ Not measured: the browser read (WebRTC in headless Edge), the encoders other
 than FFmpeg, CBR at 1 to 40 Mbit/s, the soak, go2rtc's CPU and loss, A B B A.
 `sources.probe_ms` does not exist: `#probe=` is the only way to change the probe
 (1000 ms, 100 to 30000).
+
+## D214 - Creality and Milestone XProtect are two dialects of the pulled WebRTC source, written from go2rtc's clients and Milestone's own sample, with the HTTP of WHEP shared (F29 WH3, 2026-12-27)
+
+F29 WH3 (`crates/webrtc/src/source/{creality,creality_wire,milestone,milestone_wire,milestone_api,milestone_session,http}.rs`).
+
+**What the references do, measured on the binaries and read in the sources.** MediaMTX 1.21.3 has neither: its path
+`source: http://127.0.0.1:1/call/webrtc_local#format=creality` starts an HLS source (`[HLS source] started`) and
+`source: xprotect://127.0.0.1/api` is refused at load with `invalid source`. go2rtc 1.9.15's `crealityClient` posts the
+complete offer as the base64 of `{"type":"offer","sdp":...}` with `Content-Type: plain/text`, checks no status, reads
+the answer the same way and removes from the first media section the first payload type, its `rtpmap` and `fmtp`, and
+every `fmtp` or `rtpmap` that says `x-google`; an answer with no media section is an index out of range. Its
+`milestoneClient` logs in (`GrantValidatorClient`, password grant), `POST`s a session with `cameraId`, `streamId` and
+an always-present `playbackTimeNode`, answers the server's offer and `PATCH`s `{answerSDP}`; it uses the token once,
+never renews it, exchanges no candidate and sends no `DELETE`. Milestone's own sample (`mipsdk-samples-protocol/
+WebRTC_JavaScript`, `rest.js` and `tokenCommunication.js`) shows what go2rtc leaves out: the token lives `expires_in`
+seconds (an hour by default) and is renewed a minute early with `PATCH /Session/<id> {token}`, candidates go both ways
+through `/IceCandidates/<id>`, the request names the camera `deviceId`, takes `includeAudio` and `iceServers`, and a
+playback speed is above 0 and at most 32. The sample's text says `PUT` for the answer where its code and go2rtc's say
+`PATCH`; it documents no `DELETE`.
+
+**What oxrtc does.** Both dialects are registered; the `WH3` refusals are gone. The HTTP client and the headers of a
+session were WHEP's private code and are now `source/http.rs`, used by WHEP, Creality and Milestone alike (one
+`TlsMode`, one redirect policy, one place for a credential to be a sensitive header). Creality is go2rtc's exchange
+with a tolerant reader (padded or unpadded, URL-safe, unwrapped JSON, bare SDP) and a sanitizer that only ever removes
+from the first media section, also drops the skipped codec's `rtcp-fb`, never empties an `m=` line, matches a payload
+type exactly (go2rtc's `HasPrefix` would take `96` for `960`) and is counted. Milestone is go2rtc's exchange plus what
+the sample shows: a token renewed before it ends and given to the session, one new login on a `401` (a second is an
+authentication failure), candidates exchanged for the handshake's bound where the gateway has the endpoint, the
+`DELETE` of the session on close and on a failed run (`404`, `405` and `501` taken as no such call), both camera field
+names, `includeAudio` from `#media`, the source's own ICE servers (never the server's), and the sample's playback
+bound. Its credentials are `#username` and `#password` only: the address's userinfo, `#token` and an `Authorization`
+header are refused, so that the login's credential and a bearer cannot be confused.
+
+**Why this is the same or better.** Everything go2rtc's two clients do is done, with a class for each failure where
+go2rtc is silent (a status, a body that is not an envelope, a reply that is not a session) and a bound on each reply
+(token 16 KiB, session and answer 128 KiB). MediaMTX has neither, so the rows cannot be lost to it. What is not known:
+no printer and no VMS were available, so both endpoints are fakes written from the references (a translator in front
+of go2rtc's WHEP server with the printer's quirk injected; a str0m camera behind a gateway that follows the sample),
+and go2rtc's own client dials each of them first as the oracle. A real XProtect that wants the sample's
+`videoos-commands` data channel, or a `PUT` where this sends `PATCH`, would need a change this decision does not
+anticipate. Listed in the ROADMAP's WH3 line.

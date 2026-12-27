@@ -395,6 +395,16 @@ brings it: go2rtc plays an unknown `#format` as the plain dialect.
 | `#codecs=<list>` | all | restricts the codecs offered: `h264`, `h265`, `opus`, `pcma`, `pcmu`; refused when with `#media` it leaves nothing to pull |
 | `#ice_servers=<json>` | none | this source's own servers, after `webrtc.ice_servers`: `[{"urls":["stun:host:3478"]},{"urls":"turn:host","username":"u","credential":"c"}]` (go2rtc's Kinesis and OpenIPC read the same JSON); at most 8 servers of 4 URLs, `stun:`, `stuns:`, `turn:` or `turns:` |
 | `#client_id=<id>` | none | the identity a signalling service asks for |
+| `#username=`, `#password=` | none | `#format=milestone`: the XProtect login (required; percent-decoded, `%23` is a `#`); the password is `***` in every listing |
+| `#cameraId=`, `#streamId=` | none | `#format=milestone`: the camera (required) and its stream |
+| `#playbackTime=<ISO 8601>`, `#skipGaps`, `#speed=N` | live | `#format=milestone`: play a recording from a zoned time (`2024-02-29T10:15:00Z`), skip the gaps between sequences, at a speed above 0 and at most 32; the last two need a `#playbackTime` |
+
+**Creality and Milestone** (F29 WH3, D214). `webrtc:http://printer:8000/call/webrtc_local#format=creality` sends the
+base64 JSON offer go2rtc sends (video only, `Content-Type: plain/text`) and repairs the printer's answer before it is
+applied. `webrtc:https://vms.example/api#format=milestone#username=op#password=...#cameraId=<guid>` logs in, opens a
+session, answers the server's offer, renews the token and ends the session; add `#playbackTime=2024-02-29T10:15:00Z`
+(`#skipGaps`, `#speed=2`) to play a recording. Neither has been tried on a real printer or a real VMS
+([COMPATIBILITY.md](COMPATIBILITY.md)).
 
 An unknown fragment is refused naming the ones the source reads, and a value
 is never quoted in a refusal (a token, a header and a TURN credential are

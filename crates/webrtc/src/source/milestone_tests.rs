@@ -374,3 +374,12 @@ fn a_playback_speed_inside_the_bound_and_a_zoned_time_are_taken() {
         #playbackTime=2020-07-10T17:00:00.000+02:00#speed=32#skipGaps=1";
     assert!(spec::parse(&SourceSpec::parse(source).unwrap(), &registry()).is_ok());
 }
+
+#[test]
+fn the_password_and_the_token_are_hidden_in_every_listing_of_the_source() {
+    let listed = oxrtc_core::spec::redact(
+        "webrtc:https://xp.example/api#format=milestone#username=op#password=secretvalue#cameraId=c1#token=tok",
+    );
+    assert!(!listed.contains("secretvalue") && !listed.contains("#token=tok"), "{listed}");
+    assert!(listed.contains("cameraId=c1"), "what is not a secret stays: {listed}");
+}
