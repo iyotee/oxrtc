@@ -16,14 +16,17 @@
 //! a JSON body: never in a URL, never in the log.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use oxrtc_core::auth::{Action, AuthRequest, Authorizer, Credentials, Denied, DenyKind, Grant, Protocol};
 
 use crate::ApiState;
 use crate::auth::{Auth, Login};
+use crate::live::Settings;
 use crate::ws::OriginPolicy;
 
 /// Largest login body.
@@ -48,14 +51,33 @@ fn from_this_server(headers: &HeaderMap, typed: bool) -> bool {
     }
 }
 
+/// The session the request's cookie names, when it comes from a page of this
+/// server: what its principal may do (`None` for one the API's own
+/// credential opened). A session whose principal was removed or changed
+/// since (`Authorizer::is_current`) is closed and not found.
+pub(crate) fn session_grant(state: &ApiState, settings: &Settings, headers: &HeaderMap) -> Option<Option<Grant>> {
+    if !from_this_server(headers, true) {
+        return None;
+    }
+    let now = Instant::now();
+    for value in crate::session::presented(headers) {
+        let Some(grant) = state.sessions.lookup(value, now) else { continue };
+        if let (Some(held), Some(users)) = (&grant, settings.auth.authorizer())
+            && !users.is_current(held)
+        {
+            state.sessions.close(value);
+            tracing::info!(user = &*held.user, "api: web session ended: its user was removed or changed");
+            continue;
+        }
+        return Some(grant);
+    }
+    None
+}
+
 /// Whether the request's session cookie names an open session and comes
 /// from a page of this server.
 pub(crate) fn session_of(state: &ApiState, headers: &HeaderMap) -> bool {
-    if !from_this_server(headers, true) {
-        return false;
-    }
-    let now = Instant::now();
-    crate::session::presented(headers).into_iter().any(|value| state.sessions.touch(value, now))
+    session_grant(state, &state.settings(), headers).is_some()
 }
 
 /// Whether the browser asked for a page to show it (a navigation), as its
@@ -209,22 +231,25 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
         // Nothing to log in to: the pages read the API without a credential.
         return StatusCode::NO_CONTENT.into_response();
     }
-    if !settings.auth.accepts_login(&given) {
-        // `attempt` was counted as failed when it was let in.
-        if let Some(refusals) = state.logins.refusals.refused() {
-            tracing::warn!(peer = %shown(peer), refusals, "api: login refused: wrong credential");
+    let grant = match settings.auth.authorizer() {
+        Some(users) => match identify(users, &given, peer).await {
+            Ok(grant) => Some(grant),
+            Err(denied) => return refusal(&state, attempt, peer, &denied).await,
+        },
+        None => {
+            if !settings.auth.accepts_login(&given) {
+                // `attempt` was counted as failed when it was let in.
+                return wrong_credential(&state, peer);
+            }
+            None
         }
-        let mut response = refused(StatusCode::UNAUTHORIZED, "wrong credential");
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BEARER_CHALLENGE));
-        return response;
-    }
+    };
     state.logins.succeeded(attempt);
-    let Some(id) = state.sessions.open(now) else {
+    let who = grant.as_ref().map(|g| g.user.to_string());
+    let Some(id) = state.sessions.open_with(now, grant) else {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a session");
     };
-    tracing::info!(peer = %shown(peer), "api: web session opened");
+    tracing::info!(peer = %shown(peer), user = who.as_deref().unwrap_or("api"), "api: web session opened");
     let name = crate::session::cookie_name(&headers, secure);
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Some(value) = cookie(&name, &id, secure) {
@@ -232,6 +257,63 @@ pub(crate) async fn login(State(state): State<ApiState>, request: Request) -> Re
     }
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// The `401` of a wrong credential, logged once per interval.
+fn wrong_credential(state: &ApiState, peer: Option<IpAddr>) -> Response {
+    if let Some(refusals) = state.logins.refusals.refused() {
+        tracing::warn!(peer = %shown(peer), refusals, "api: login refused: wrong credential");
+    }
+    let mut response = refused(StatusCode::UNAUTHORIZED, "wrong credential");
+    response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(crate::auth::BEARER_CHALLENGE));
+    response
+}
+
+/// Who the credential typed on the login page names, whatever that principal
+/// may do: any principal may log in, a viewer of one stream included.
+async fn identify(users: &Arc<dyn Authorizer>, given: &Login, peer: Option<IpAddr>) -> Result<Grant, Denied> {
+    let credentials = match given {
+        Login::Token(token) => Credentials::Token(token.clone()),
+        Login::Password { username, password } => {
+            Credentials::Password { user: username.clone(), pass: password.clone() }
+        }
+    };
+    let ip = peer.unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    let request = AuthRequest::new(Action::Api, "", Protocol::Http, ip).with_credentials(credentials);
+    users.identify(&request).await
+}
+
+/// The answer to a login the authorizer refused: a wrong credential waits
+/// the pause of the contract and is a `401` (a failure of its address,
+/// counted when the login was let in); a ban or an outage is no guess and
+/// is given back.
+async fn refusal(
+    state: &ApiState,
+    attempt: crate::session::Attempt,
+    peer: Option<IpAddr>,
+    denied: &Denied,
+) -> Response {
+    match denied.kind {
+        DenyKind::Banned | DenyKind::Unavailable => {
+            state.logins.refund(attempt);
+            let wait = denied.retry_after.unwrap_or(Duration::from_secs(1));
+            if denied.kind == DenyKind::Banned {
+                return too_many(state, peer, wait);
+            }
+            let mut response = refused(StatusCode::SERVICE_UNAVAILABLE, "the credentials cannot be checked now");
+            response.headers_mut().insert(header::RETRY_AFTER, retry_seconds(wait));
+            response
+        }
+        DenyKind::Credentials | DenyKind::Expired => {
+            tokio::time::sleep(denied.pause).await;
+            wrong_credential(state, peer)
+        }
+    }
+}
+
+fn retry_seconds(wait: Duration) -> HeaderValue {
+    let seconds = wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0)).max(1);
+    HeaderValue::from(seconds)
 }
 
 fn shown(peer: Option<IpAddr>) -> String {
@@ -242,11 +324,8 @@ fn too_many(state: &ApiState, peer: Option<IpAddr>, wait: Duration) -> Response 
     if let Some(refusals) = state.logins.refusals.refused() {
         tracing::warn!(peer = %shown(peer), refusals, "api: login refused: too many failed logins");
     }
-    let seconds = wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0)).max(1);
     let mut response = refused(StatusCode::TOO_MANY_REQUESTS, "too many failed logins: try again later");
-    if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
-        response.headers_mut().insert(header::RETRY_AFTER, value);
-    }
+    response.headers_mut().insert(header::RETRY_AFTER, retry_seconds(wait));
     response
 }
 
@@ -284,11 +363,56 @@ pub(crate) async fn status(State(state): State<ApiState>, headers: HeaderMap) ->
         Auth::Credentials { basic, bearer } => {
             [bearer.is_some().then_some("token"), basic.is_some().then_some("password")].into_iter().flatten().collect()
         }
+        Auth::Users(users) => {
+            let asks = users.0.challenge(Protocol::Http);
+            [asks.bearer.then_some("token"), asks.basic.then_some("password")].into_iter().flatten().collect()
+        }
     };
-    let mut response = crate::routes::json(&serde_json::json!({
-        "session": session_of(&state, &headers),
-        "methods": methods,
-    }));
+    let session = session_grant(&state, &settings, &headers);
+    let mut body = serde_json::json!({ "session": session.is_some(), "methods": methods });
+    if let (Some(Some(grant)), Some(map)) = (&session, body.as_object_mut()) {
+        map.extend(who_is(grant));
+    }
+    let mut response = crate::routes::json(&body);
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// What a grant says of itself: `user`, `actions` (the contract's names) and
+/// `expires` (RFC 3339, `null` when it has no end).
+pub(crate) fn who_is(grant: &Grant) -> serde_json::Map<String, serde_json::Value> {
+    let actions: Vec<&str> = grant.actions().into_iter().map(Action::as_str).collect();
+    let expires = grant.expires_at.map(crate::hls::playlist::rfc3339);
+    let mut map = serde_json::Map::new();
+    map.insert("user".into(), grant.user.to_string().into());
+    map.insert("actions".into(), actions.into());
+    map.insert("expires".into(), expires.into());
+    map
+}
+
+/// `GET /api/auth/whoami`: who the request's credential is and what it may
+/// do, for a program and for the pages (`user`, `actions`, `expires`, and
+/// `session` when a login's cookie said it). The API's own credential, and
+/// nobody where the API is open, may do every action, as far as the file's
+/// `api.allow_*` switches let any caller.
+pub(crate) async fn whoami(
+    grant: Option<axum::Extension<Grant>>,
+    session: Option<axum::Extension<BySession>>,
+    State(state): State<ApiState>,
+) -> Response {
+    let mut body = match grant {
+        Some(axum::Extension(grant)) => who_is(&grant),
+        None => {
+            let open = *state.settings().auth == Auth::Unauthenticated;
+            let mut map = serde_json::Map::new();
+            map.insert("user".into(), if open { "anonymous" } else { "api" }.into());
+            map.insert("actions".into(), Action::ALL.iter().map(|a| a.as_str()).collect::<Vec<_>>().into());
+            map.insert("expires".into(), serde_json::Value::Null);
+            map
+        }
+    };
+    body.insert("session".into(), session.is_some().into());
+    let mut response = crate::routes::json(&body);
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }

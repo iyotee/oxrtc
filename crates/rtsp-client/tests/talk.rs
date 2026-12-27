@@ -203,3 +203,16 @@ async fn the_speaker_never_disturbs_the_camera_s_reading_connection_count() {
     drop(handle);
     assert!(eventually(Duration::from_secs(1), || camera.open() == 0).await);
 }
+
+#[tokio::test]
+async fn the_query_of_the_url_is_on_the_wire_as_go2rtc_servers_want_it() {
+    // go2rtc's server offers its speaker to `?backchannel=1`, not to the tag.
+    let camera = SpeakerCamera::start().await;
+    let stream = stream_of(&format!("{}?backchannel=1", camera.url("", "")));
+    formats_of(&stream).await.unwrap();
+    let describe = &camera.requests("DESCRIBE")[0];
+    assert!(
+        describe.starts_with(&format!("DESCRIBE rtsp://127.0.0.1:{}/cam?backchannel=1 RTSP/1.0", camera.port)),
+        "{describe}"
+    );
+}
