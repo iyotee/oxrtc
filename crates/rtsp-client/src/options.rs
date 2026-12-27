@@ -1,5 +1,5 @@
 //! The options of a camera source that say how it is read, decided without
-//! any I/O: `#transport` and `#backchannel` (go2rtc's spellings, and the names of
+//! any I/O: `#transport` (go2rtc's spelling, and the names of
 //! MediaMTX's `rtspTransport`); `#media` is the core's `MediaFilter`.
 //!
 //! An option that is well formed but not done yet is refused as
@@ -173,20 +173,6 @@ pub(crate) fn any_port(spec: &SourceSpec, transport: &Transport) -> Result<bool,
     Ok(on)
 }
 
-/// `#backchannel`: go2rtc asks the camera for its speaker with `=1` (and,
-/// with no `#` option at all, by default). Here a speaker is F12's, so `0`
-/// (what go2rtc files carry for cameras that choke on it) is accepted and
-/// changes nothing, and `1` is refused naming the step.
-pub(crate) fn backchannel(spec: &SourceSpec) -> Result<(), SpecError> {
-    match spec.fragment("backchannel") {
-        None | Some("" | "0" | "false") => Ok(()),
-        Some("1" | "true") => Err(SpecError::Unsupported(
-            "#backchannel=1 is not done yet (step F12): the camera's speaker is not asked for".into(),
-        )),
-        Some(_) => Err(invalid("#backchannel must be 0 or 1")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,17 +251,5 @@ mod tests {
         }
         assert_eq!(any_port(&spec("rtsp://c/x#any_port=0"), &tcp), Ok(false));
         assert!(matches!(any_port(&spec("rtsp://c/x#any_port=maybe"), &udp), Err(SpecError::Invalid(_))));
-    }
-
-    #[test]
-    fn backchannel_zero_is_accepted_and_one_is_refused_naming_f12() {
-        for ok in ["rtsp://c/x", "rtsp://c/x#backchannel=0", "rtsp://c/x#backchannel=false", "rtsp://c/x#backchannel"] {
-            assert_eq!(backchannel(&spec(ok)), Ok(()), "{ok}");
-        }
-        for step in ["rtsp://c/x#backchannel=1", "rtsp://c/x#backchannel=true"] {
-            let Err(SpecError::Unsupported(why)) = backchannel(&spec(step)) else { panic!("{step}") };
-            assert!(why.contains("F12"), "{why}");
-        }
-        assert!(matches!(backchannel(&spec("rtsp://c/x#backchannel=2")), Err(SpecError::Invalid(_))));
     }
 }
