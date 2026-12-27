@@ -301,7 +301,10 @@ or the key of a `key.sub=value`; a list is one value, from the last source that
 wrote it. Warnings go to standard error, so the output is YAML and nothing else.
 **It never prints a secret:** every key the registry marks secret
 (`api.password`, `api.token`, `rtsp.password`, `webrtc.ice_servers[]`'s `username`
-and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every value of the
+and `credential`, the TLS keys, `hass.token`, `profiling.token`, `profiling.password`), every `paths:` / `pathDefaults:` key the path table
+marks secret or credential (`readUser`, `readPass`, `publishUser`, `publishPass`,
+`srtReadPassphrase`, `srtPublishPassphrase`, `whepBearerToken`), the value of a web hook header
+whose name says it carries a credential (`Authorization`, `Cookie`, `X-Api-Key`, ...), every value of the
 `env:` section, the user information and secret query values of every stream
 and push URL, and every value the process holds as a secret (a substituted
 `${NAME}`) are written `***`. The text is a source that can be fed back, and
