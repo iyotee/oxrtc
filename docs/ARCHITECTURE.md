@@ -1970,7 +1970,7 @@ time after the presentation time, an empty AAC frame, a frame over 16 MiB) write
 Proof: `mux_tests.rs` (cadences, restarts, jumps, refusals, rate, options, datagrams, a join at every packet),
 `tests/stream_ffmpeg.rs` (FFmpeg 8.0.1: `-v warning -xerror` and `ffprobe -v warning` say nothing on H.264 with AAC,
 HEVC with Opus and AAC alone, every pts, dts and keyframe flag equals `ffprobe -show_packets`, a constant rate of
-4 Mbit/s measured within 5 %, a restart followed, and a reader that joins anywhere: this crate's source at 30 offsets
+4 Mbit/s measured within 5 %, a restart followed, and a reader that joins anywhere: this crate's source at 200 offsets
 and FFmpeg at 6), the fuzz target `mpegts_writer` through `fuzzing/mux.rs`.
 
 `TsSource` (`source.rs`, TSDMX2, D168) is the demuxer's other half: each PES goes to the reader of its stream, and

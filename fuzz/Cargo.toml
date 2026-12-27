@@ -923,3 +923,10 @@ path = "fuzz_targets/rtsp_talk.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "talk_sdp"
+path = "fuzz_targets/talk_sdp.rs"
+test = false
+doc = false
+bench = false
