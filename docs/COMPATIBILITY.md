@@ -2365,3 +2365,18 @@ the replacement of a sound by a newer one on the same camera, `file=` before
 purpose: no file outside `talk.media_dirs`, nothing a request says is an FFmpeg
 option, `api.allow_talk` and `talk.*` keys to switch it off or narrow it, a
 second of go2rtc's wait before closing replaced by the line's own queue age.
+
+## `POST /api/stream.ts` and `POST /api/stream` (F14 TSOUT3, D218)
+
+oxrtc 0.3.0 + this change, go2rtc 1.9.15, FFmpeg 8.0.1 (Windows), `-re` H.264 (libx264 ultrafast, 320x240 at 25) and AAC pushed with FFmpeg's chunked HTTP muxer.
+
+| Sender or case | go2rtc 1.9.15 | oxrtc |
+|---|---|---|
+| `ffmpeg -re ... -c copy -f mpegts http://host/api/stream.ts?dst=cam` | a producer of `cam` 1.44 s after FFmpeg starts; the push ends `200`, FFmpeg exits 0 | the stream feeds `ffprobe` (h264, aac) over `stream.ts` and RTSP; the push ends `200`, FFmpeg exits 0; needs `api.allow_ingest: true` and the API's credential |
+| `-f h264` / `-f adts` to `/api/stream?dst=cam` | read (`magic.Open`) | read: told from the first bytes, tracks H264 and MPEG4-GENERIC in the listing |
+| a `dst` that is unknown or empty | `404 stream not found` | `404 stream not found` |
+| 4,096 zero bytes as the body | `500 mpegts: wrong sync byte` (`stream.ts`), `500 magic: unsupported header: 00000000` (`stream`) | `400` with the reason; nothing of the body printed |
+| two pushes to one stream | both are producers at once, both end `200` | the second replaces the first, whose request ends `409` (FFmpeg exits non-zero); one publisher a stream |
+| a sender that stops writing | no limit (the connection stays) | ends after 15 s |
+| without the opt-in | pushes allowed with the API credential alone | `403` naming `api.allow_ingest` |
+| MediaMTX 1.21.3 | has no HTTP ingest | - |

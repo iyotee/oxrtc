@@ -1306,6 +1306,46 @@ paths:
         "404": { description: The stream does not exist }
         "500": { description: "The stream has no track the writer takes (codecs not matched, as go2rtc says)" }
         "503": { description: Too many responses open, in all or from this address }
+    post:
+      tags: [Media]
+      summary: "MPEG-TS pushed into a stream (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends; a new push replaces the previous one"
+      parameters:
+        - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
+      requestBody:
+        required: true
+        content: { video/mp2t: {} }
+      responses:
+        "200": { description: The body ended; the stream is no longer fed by it }
+        "400": { description: "The body is not media this build reads, or carries nothing the stream can use" }
+        "401": { description: The API's credential is missing }
+        "403": { description: "api.allow_ingest is off (the reason names it), or the grant may not publish to dst" }
+        "404": { description: stream not found }
+        "408": { description: The sender stopped writing media for 15 s }
+        "409": { description: Another push to the same stream replaced this one }
+        "410": { description: The stream was removed or its publication ended by an operator }
+        "415": { description: The body is a format this build recognises and does not read as a source }
+        "503": { description: Too many ingests open, in all (api.max_ingests) or from this address (api.max_ingests_per_ip) }
+
+  /api/stream:
+    post:
+      tags: [Media]
+      summary: "Any format this build reads (MPEG-TS, H.264 or H.265 Annex B, ADTS, WAV, Y4M, FLV, Motion JPEG), told from the first bytes (oxrtc: only with api.allow_ingest; go2rtc's HTTP ingest). The body is read at the pace the sender writes it, chunked or with a Content-Length, and feeds the stream until it ends; a new push replaces the previous one"
+      parameters:
+        - { name: dst, in: query, required: true, description: "The stream to feed; it must exist (go2rtc: stream not found)", schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/octet-stream: {} }
+      responses:
+        "200": { description: The body ended; the stream is no longer fed by it }
+        "400": { description: "The body is not media this build reads, or carries nothing the stream can use" }
+        "401": { description: The API's credential is missing }
+        "403": { description: "api.allow_ingest is off (the reason names it), or the grant may not publish to dst" }
+        "404": { description: stream not found }
+        "408": { description: The sender stopped writing media for 15 s }
+        "409": { description: Another push to the same stream replaced this one }
+        "410": { description: The stream was removed or its publication ended by an operator }
+        "415": { description: The body is a format this build recognises and does not read as a source }
+        "503": { description: Too many ingests open, in all (api.max_ingests) or from this address (api.max_ingests_per_ip) }
 
   /api/stream.mjpeg:
     get:

@@ -1516,6 +1516,11 @@
           "description": "`POST /api/hooks/test` answers: it sends one synthetic event to one configured webhook endpoint, at most one a second and 8 under way (F23)",
           "type": "boolean"
         },
+        "allow_ingest": {
+          "default": false,
+          "description": "(oxrtc only, F14 TSOUT3) a sender may push media into an existing stream over HTTP: `POST /api/stream.ts?dst=<stream>` (MPEG-TS) and `POST /api/stream?dst=<stream>` (any format the server reads, told from the first bytes), as `ffmpeg -re -i file -c copy -f mpegts http://host:1984/api/stream.ts?dst=camera1` does; the push replaces what feeds the stream until its body ends. `false` refuses them `403`, naming this key; go2rtc allows them to whoever holds the API credential. Read at every request",
+          "type": "boolean"
+        },
         "allow_kick": {
           "default": true,
           "description": "`POST /api/v1/streams/{name}/restart` and `/kick`, and the sessions `kick` of `/api/v1/sessions/{id}`: no more power than `DELETE /api/streams`, which is on by default too",
@@ -1602,6 +1607,13 @@
           "minimum": 6,
           "type": "integer"
         },
+        "ingest_max_mbit": {
+          "default": 100,
+          "description": "(oxrtc only, F14 TSOUT3) the most one HTTP ingest may write, in megabits a second; a sender above it is slowed by the connection's own flow control, not cut. go2rtc and MediaMTX bound no ingest",
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "listen": {
           "default": "127.0.0.1:1984",
           "description": "where the HTTP API, the web interface, MP4, MJPEG, HLS and DASH are served",
@@ -1642,6 +1654,20 @@
           "default": 8,
           "description": "the largest frame a source may deliver; a larger one is dropped and counted in the source's `rejected`, and a camera's frame still being built is cut there",
           "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_ingests": {
+          "default": 8,
+          "description": "(oxrtc only, F14 TSOUT3) HTTP ingests open at once, every address together; one more is refused `503`",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_ingests_per_ip": {
+          "default": 2,
+          "description": "(oxrtc only, F14 TSOUT3) HTTP ingests one address keeps open at once; one more is refused `503`",
+          "maximum": 64,
           "minimum": 1,
           "type": "integer"
         },

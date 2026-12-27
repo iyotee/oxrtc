@@ -393,6 +393,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ingest_query"
+path = "fuzz_targets/ingest_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "paths_query"
 path = "fuzz_targets/paths_query.rs"
 test = false

@@ -50,6 +50,8 @@ mod hooks;
 mod hooks_model;
 mod ice;
 mod info;
+mod ingest;
+mod ingest_io;
 mod linger;
 mod listener;
 pub mod live;
@@ -129,6 +131,7 @@ pub use hooks_model::{
     CatalogEntry, DeliveryView, EndpointState, EndpointStatus, FlushOutcome, HooksError, HooksStatus, HooksTotals,
     TestOutcome, TestRequest,
 };
+pub use ingest::PROTOCOL as INGEST_PROTOCOL;
 pub use linger::{LINGER_BYTES, LINGER_TIMEOUT};
 pub use listener::{
     HANDSHAKE_TIMEOUT, HEAD_TIMEOUT, IDLE_TIMEOUT, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, SHUTDOWN_GRACE,
@@ -191,6 +194,9 @@ pub struct ApiState {
     raw: Option<Arc<dyn RawVideo>>,
     /// The raw responses open, against their own small bounds.
     y4m: Arc<slots::Slots>,
+    /// The registry and the bounds of `POST /api/stream.ts` and `POST
+    /// /api/stream` (F14 TSOUT3); none answers `501`.
+    ingests: Option<ingest::Ingests>,
     preloads: Arc<Preloads>,
     preload_wait: Duration,
     /// Offers refused for want of a session slot, reported at most once per
@@ -322,6 +328,7 @@ impl ApiState {
             plays: Arc::default(),
             raw: None,
             y4m: Arc::new(slots::Slots::new("y4m response", y4m::MAX_READERS, y4m::MAX_READERS_PER_IP)),
+            ingests: None,
             preloads: Arc::new(Preloads::new(max_preloads)),
             preload_wait: PRELOAD_WAIT,
             busy: Refusals::new(),
@@ -535,6 +542,14 @@ impl ApiState {
     /// Enables publishers over `/api/ws?dst=` (WHIPR2).
     pub fn with_publisher(mut self, publisher: Arc<dyn PublisherAnswerer>) -> Self {
         self.publisher = Some(publisher);
+        self
+    }
+
+    /// Enables `POST /api/stream.ts` and `POST /api/stream` (F14 TSOUT3): the
+    /// senders are admitted through `registry` under [`INGEST_PROTOCOL`], and
+    /// held to `settings`. They still answer `403` until `api.allow_ingest`.
+    pub fn with_ingest(mut self, registry: Arc<oxrtc_core::Ingest>, settings: &config::IngestSettings) -> Self {
+        self.ingests = Some(ingest::Ingests::new(registry, settings));
         self
     }
 

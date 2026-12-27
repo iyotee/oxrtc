@@ -103,6 +103,7 @@ const PREFIXES: &[&str] = &[
     "api.allow_hooks_test",
     "api.allow_path_changes",
     "api.allow_talk",
+    "api.allow_ingest",
     "api.origin",
     "api.frame_ancestors",
     "api.reported_version",
